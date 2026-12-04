@@ -2,7 +2,7 @@ import { JsonRpcGatewayClient } from '../vendor/json-rpc-gateway';
 import type { SocketTicket } from './ticket';
 
 export const PROFILE = 'hermate-test';
-type Snapshot = { session_id: string; execution_generation: number | null };
+type Snapshot = { session_id: string; execution_generation: number | null; admission?: string };
 type Row = { name: string; canonical_session?: { id: string; resolved_id?: string } | null };
 
 export class Chat {
@@ -45,10 +45,14 @@ export class Chat {
         onClosed();
       }
     });
+    // Only our own turn: a shared Bot Chat can be running another client's admission (e.g. Desktop).
+    // Turn frames carry the owner's admission_id stamp (gateway/session_authority.py).
+    const mine = (e: { session_id?: string; admission_id?: string }) =>
+      !!this.current?.admission && e.session_id === this.current.session_id && e.admission_id === this.current.admission;
     this.rpc.onEvent((e) => {
       if (
         this.current &&
-        e.session_id === this.current.session_id &&
+        mine(e) &&
         ['message.start', 'message.delta', 'thinking.delta'].includes(e.type) &&
         typeof e.execution_generation === 'number'
       ) {
@@ -57,10 +61,10 @@ export class Chat {
       }
     });
     this.rpc.on('message.delta', (e) => {
-      if (this.current && e.session_id === this.current.session_id && e.payload?.text) delta(e.payload.text);
+      if (mine(e) && e.payload?.text) delta(e.payload.text);
     });
     this.rpc.on('message.complete', (e) => {
-      if (this.current && e.session_id === this.current.session_id)
+      if (mine(e))
         complete(
           String(e.payload?.status ?? 'complete'),
           typeof e.payload?.text === 'string' ? e.payload.text : undefined,
@@ -94,7 +98,8 @@ export class Chat {
       if (!row) throw Error('Test profile missing');
       return row.canonical_session?.resolved_id || row.canonical_session?.id;
     };
-    const resume = (id: string) => this.write<Snapshot>('session.resume', { session_id: id });
+    // The PoC shows no history: do not pull the transcript into memory.
+    const resume = (id: string) => this.write<Snapshot>('session.resume', { session_id: id, omit_messages: true });
     const id = bot && (await lookup());
     let result: Snapshot;
     if (id) result = await resume(id);
@@ -112,18 +117,21 @@ export class Chat {
       }
     }
     if (typeof result.session_id !== 'string' || !result.session_id) throw Error('Invalid session snapshot');
-    this.current = result;
+    this.current = { session_id: result.session_id, execution_generation: result.execution_generation ?? null };
   }
   async submit(text: string, submissionId: string) {
     const s = this.current;
     if (!s) throw Error('No session');
     // Queued admissions have no generation until the owner stamps a turn event.
     s.execution_generation = null;
-    const result = await this.write<{ execution_generation?: number }>('prompt.submit', {
+    s.admission = undefined;
+    const result = await this.write<{ admission_id?: string; execution_generation?: number }>('prompt.submit', {
       session_id: s.session_id,
       text,
       submission_id: submissionId,
     });
+    // shortcut: frames that arrive before this answer are not shown; message.complete still carries the final text.
+    s.admission = result.admission_id;
     if (typeof result.execution_generation === 'number') s.execution_generation = result.execution_generation;
   }
   async stop() {

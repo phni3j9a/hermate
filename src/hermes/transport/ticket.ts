@@ -26,9 +26,12 @@ export async function login(base: string, username: string, password: string): P
     if (!response.ok) throw Error(`Gateway HTTP ${response.status}`);
     return response;
   };
-  const { auth_providers } = await (await request('/api/status')).json();
-  const provider = auth_providers?.[0];
-  if (typeof provider !== 'string' || !provider) throw Error('No login provider');
+  // The first advertised provider may be OAuth-only: pick one that takes a password.
+  const { providers } = await (await request('/api/auth/providers')).json();
+  const provider = (providers as { name?: string; supports_password?: boolean }[] | undefined)?.find(
+    (p) => p.supports_password,
+  )?.name;
+  if (typeof provider !== 'string' || !provider) throw Error('No password login provider');
   await request('/auth/password-login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

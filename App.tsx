@@ -203,8 +203,9 @@ export default function App() {
                       status('Awaiting response');
                       canStop(false);
                       run(true);
-                      await c.submit(prompt.trim(), uuid.v4());
-                      edit('');
+                      const text = prompt.trim();
+                      await c.submit(text, uuid.v4());
+                      edit((draft) => (draft.trim() === text ? '' : draft)); // keep a newer draft
                     })
                   }
                 />
