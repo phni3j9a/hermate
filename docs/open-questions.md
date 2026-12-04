@@ -24,7 +24,7 @@ D-1（将来の更新への追従）の補足:
 
 D-5 の実施状況:
 
-- テスト Profile `hermate-test` を作成した（複製元なし、認証は default と共有、BotMeta は非表示）。
+- テスト Profile `hermate-test` を作成した。複製元なし、`auth.json` は default と共有、BotMeta は非表示。`.env` は Hermes の既定動作でミラーされる（hermes-api.md §5）。
 - 通常 Chat、停止、再接続、正規 Bot Chat の検証は完了した（hermes-api.md §5）。
 - **パスワードログイン経路は未検証**。`config.yaml` にはパスワードの scrypt ハッシュしか無く、平文のパスワードが手元に無いため。
 

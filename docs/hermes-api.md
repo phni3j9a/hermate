@@ -282,7 +282,11 @@ Computer Use の補足:
 
 - default Profile には読み取り専用の RPC だけを送った。
 - 書き込みは専用のテスト Profile `hermate-test` だけで行った。テスト Profile は次の設定で作成した。
-  - `poc/create-test-profile.ts` で作成。複製元なし、`share_auth:true` で、認証情報はコピーせず default と共有する。
+  - `poc/create-test-profile.ts` で、Desktop の Bot 作成と同じ方法で作成した。
+  - 複製元はなし。`auth.json`（OAuth）は `share_auth:true` でコピーせず、default と共有する。
+  - **`.env`（モデルの API キーなど）は Hermes の既定動作（`mirror_credentials`）でテスト Profile にコピーされる**。パーミッションは 0600 で同じホスト上にあり、`hermes profile delete hermate-test` を実行すると消える。
+    - Phase 0 前半の文書の「認証情報はコピーしない」は誤りだったので訂正する。独立レビューで指摘された。
+  - テスト Profile のモデルは `anthropic`（API キー）。共有している OAuth の provider（`openai-codex` / `nous`）を使うと、トークン更新の結果が default の `auth.json` に書き戻される可能性がある（`hermes_cli/auth_*.py`）。今回の検証ではこれらの provider は使っていない。
   - BotMeta を `hidden:true` にして、Desktop の Bot 一覧では非表示側に入るようにした。
 - テスト Profile への書き込みでは、チケットを `hermes -p hermate-test gateway attach` で取得し、接続先を `hermate-test` に限定した（`poc/lib.ts` で接続先を検査）。
 
