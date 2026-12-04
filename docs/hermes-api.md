@@ -1,0 +1,301 @@
+# Hermes API 調査メモ（Phase 0）
+
+hermate が利用する Hermes Gateway の接続・認証・RPC・イベントの調査結果。要件書 v0.1（`f47df1c`）にあった API 調査メモを、実際に稼働しているバージョンで検証し直したもの。
+
+確度は次の 3 段階で表記する。
+
+- **実機確認**: 稼働中の Gateway に対して実際に確認した。
+- **ソース確認**: 対象コミットのソースで確認した。動作は未検証。
+- **未確認**: 推測を含む、または未調査。
+
+## 1. 対象バージョン
+
+| 項目 | 値 | 確度 |
+|---|---|---|
+| 稼働中 Hermes | `Hermes Agent v0.23.6 (2026.9.24) · stable`、install method: git | 実機確認（`hermes --version`） |
+| 対象コミット | `a6d60eda2aa6d0bf59189a79647ca8e35600a141`（tag `v0.23.6`） | 実機確認（`gateway_state.json` の `code_sha`） |
+| 比較対象 `main` | `455e3b1c64e2`（2026-12-04）。v0.23.6 より 1676 コミット先行 | ソース確認 |
+| Gateway の runtime protocol | `hermes-gateway-v1`、`runtime_protocol: 1` | 実機確認（`hermes gateway attach --json`） |
+| Gateway の capability | attach 時: `durable-admission-v1`, `event-replay-v1`, `session-authority-v1`。`runtime.describe` では 13 件 | 実機確認 |
+
+**提案**: Phase 0〜1 は **v0.23.6 に固定**して検証・実装する。要件書 v0.1 の API メモは `main` を基に書かれており、主要ファイルの blob が v0.23.6 と異なる（下表）。main に追従するかどうかは [open-questions.md](open-questions.md) の D-1 で判断する。
+
+| ファイル | v0.23.6 と main |
+|---|---|
+| `apps/desktop/src/plugins/hermes-bots/canonical-chat.ts` | 差分あり。main はオープン失敗時の原因分類などを追加 |
+| `.../hermes-bots/data.ts`, `profile-ops.ts`, `cron.tsx` | 差分あり（Portal 反映、メタデータ再調停、表示変更） |
+| `.../hermes-bots/types.ts`, `screen-connection.ts`, `store/native-notifications.ts` | 同一 |
+| `tui_gateway/methods_profiles.py` | 差分あり。main は configure 前に「ユーザー設定を無視する状態」での書き込みを拒否 |
+| `tui_gateway/methods_vault.py` | 差分あり（`vault.source.set` の事前拒否 2 行） |
+| `tui_gateway/methods_tools.py` | 差分あり（約 218 行） |
+| `methods_session.py`, `methods_prompt.py`, `methods_groups.py`, `methods_connectors*.py` | 同一 |
+| `apps/shared/src/gateway-contract.openrpc.json` / `.generated.ts` | 差分あり（+413 / +70 行） |
+
+## 2. 一次情報: 生成済み API 契約
+
+RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRPC 契約**を使う。
+
+- `apps/shared/src/gateway-contract.openrpc.json`: `scripts/gen_gateway_contracts.py` が `tui_gateway/contracts/` から生成する。v0.23.6 の内訳は次のとおり。
+  - `methods`: 265 件（通常の tui_gateway メソッド）
+  - `x-canonical-methods`: 56 件（Gateway 本体の Session Authority が同名メソッドを上書きするもの、または固有のもの）
+  - `x-server-requests`: 16 件（サーバーからクライアントへの要求）
+  - `x-notifications`: 80 件（イベント）
+  - `components.schemas`: 922 件
+- `apps/shared/src/gateway-contract.generated.ts`: 上記の TypeScript 型。RN でもそのまま型として使える候補。
+
+### 2.1 2 つの実装層（重要）
+
+`hermes gateway run` が提供する `/api/ws` では、`session.*` と `prompt.*` の多くを **`gateway/session_controls.py`**（Session Authority、`session-authority-v1`）が処理する。`tui_gateway/methods_session.py` の同名メソッドとは仕様が異なる。
+
+その他のメソッド（`profiles.configure`、`cron.manage`、`connectors.*` など）は、`tui_gateway/methods_*.py` 側の実装が使われるとみている（未確認: 振り分けの全容は未追跡）。
+
+実機で確認した違いの例:
+
+- `session.list` は既定で `scope: "live"`（実行中のライブセッション）を返す。今回は 0 件だった。
+- 履歴一覧には `scope: "stored"` を指定する必要がある。今回は 8 件、`include_hidden: true` を付けると 9 件だった。
+- 1 件の差は hidden 作成される Bot Chat と推定（未確認: 中身は見ていない）。
+
+## 3. 接続と認証
+
+### 3.1 エンドポイント
+
+| 項目 | 内容 | 確度 |
+|---|---|---|
+| Listener | Gateway 自身の HTTP listener（uvicorn、Webapp = ブラウザ版 Desktop を配信）。`webapp.enabled/host/port/public_url` で設定（`gateway/webapp_listener.py`） | ソース確認 |
+| この環境 | `webapp: {enabled: true, host: 127.0.0.1, port: 9120, public_url: https://server-macmini.tail29f4a4.ts.net:8444}`。`tailscale serve` で `:8444`（tailnet 限定）を `127.0.0.1:9120` へ中継 | 実機確認 |
+| 公開状態 API | `GET /api/status`（認証不要）→ `version: "0.23.6"`, `auth_required: true`, `auth_providers: ["basic"]`, `auth_flows: ["cookie", "native_pkce"]` | 実機確認（loopback と tailnet URL の両方） |
+| JSON-RPC WS | `GET /api/ws`。Sec-WebSocket-Protocol に `hermes-gateway-v1` と `hermes-gateway-ticket.<ticket>` を指定（`?ticket=` も可） | 実機確認（attach 経路） |
+| 画面中継 WS | `/api/display/ws?display_ticket=...`（`hermes_cli/web_routers/display.py`）。profile の RFB Unix socket を WebSocket バイナリに中継する | ソース確認 |
+
+### 3.2 認証経路
+
+| 経路 | 手順 | 使う主体 | 確度 |
+|---|---|---|---|
+| A. ローカル同一ユーザー | `hermes gateway attach --json` → `url` と `protocols`（30 秒・1 回限りのチケット）→ WS | CLI / Ink / 本 PoC | **実機確認** |
+| B. SSH 経由 | `hermes gateway tickets --serve`（stdin/stdout）でチケットを取得し、loopback ポートを転送 | 公式 Desktop の SSH 接続。この環境の Desktop もこれを使用（`~/.hermes/desktop-ssh/*/backend.lock.json`） | ソース確認・環境確認 |
+| C. パスワードログイン | `POST /auth/password-login {provider, username, password}` → セッション Cookie → `POST /api/auth/ws-ticket`（30 秒・1 回限り）→ WS | **公式 Hermes Mobile（Android beta）**。issue #147361 の再現手順による | ソース確認。未確認: hermate からの実行 |
+| D. RFC 8252 native PKCE | `GET /auth/native/authorize`（redirect_uri は **`http://127.0.0.1` / `[::1]` の loopback のみ**）→ ログイン → `POST /auth/native/token` → bearer access/refresh → `POST /auth/native/refresh` | 公式 Desktop のリモート OAuth モード（`apps/desktop/electron/native-oauth.ts`） | ソース確認 |
+| E. デプロイ用トークン | `HERMES_DASHBOARD_SESSION_TOKEN` を bearer または `?token=` で送る | 運用者向け | ソース確認。この環境では未設定とみられる |
+
+補足:
+
+- **Gateway 側の上書き処理**: `gateway/run_api.py` 内のラッパーは、Gateway 独自の Webapp ゲートより前に WS の upgrade を処理する。
+- **#147361**: Origin なしで loopback 以外から来た upgrade を 4403 で拒否していた不具合。v0.23.6 のコードでは修正済み（`gateway/run_api.py:534`）。
+- **Tailscale serve 経由で来る接続**: Gateway からは peer が `127.0.0.1` に見える。そのため「native peer」の分岐を通る可能性がある。実機で挙動を確認する必要がある（未確認）。
+- **ログイン成功時に付く Cookie**: Webapp のサインインゲートが有効な場合、`hermes_webapp_signin_<gateway>` Cookie も付く。
+  - この Cookie は Webapp が保持するセッショントークンに紐付く。
+  - そのため `hermes webapp --sign-out` を実行すると全ブラウザのログインが失効する（`hermes_cli/webapp_sign_in.py`）。
+  - 同じ Cookie 方式を使うモバイルクライアントにも、同じことが起きるとみている（未確認）。
+
+### 3.3 WS のフレーム
+
+- JSON-RPC 2.0。
+  - 要求: `{"jsonrpc":"2.0","id":1,"method":"profiles.list","params":{}}`
+  - 応答: `result` または `error`。
+- イベントは `{"method":"event","params":{"type":"<name>","payload":{...}}}` の形で届く。
+- 最初のフレームは `gateway.ready` で、payload のキーは `change_events, heartbeat, replay_epoch, session_authority, skin`（実機確認）。
+- サーバーからクライアントへの要求（`approval`, `clarify`, `secret`, `sudo` など、`x-server-requests` 参照）は JSON-RPC の request として届く。
+  - tui_gateway 側には、`client.capabilities` で `server_requests: true` を宣言していないと即時失敗する経路がある（`tui_gateway/server_requests.py`）。
+  - 未確認: Session Authority 側でも同じかどうか。
+
+## 4. 機能別 RPC
+
+[C] は `x-canonical-methods`（Session Authority の仕様）。引数・応答の完全な定義は OpenRPC を参照。
+
+### 4.1 ランタイム・Profile・Bot
+
+| メソッド | 主な引数 → 応答 | 確度・備考 |
+|---|---|---|
+| `runtime.describe` [C] | `{}` → `instance_id, profile_id, authority_epoch, capabilities[], session_create{sources, parameters}, skin` | 実機確認 |
+| `gateway.capabilities` | `{}` → `{per_session_exclusive_submit: true}` | 実機確認 |
+| `profiles.list` [C] | `profile?, include_sessions?` → `profiles[], bot_mode_protocol, install_id` | 実機確認。下の補足を参照 |
+| `profiles.describe` | `name` → `soul, model, skills, toolsets, mcp_servers` | ソース確認 |
+| `profiles.create` | `name, description, clone_from, clone_all, clone_channels, soul, model, provider, ...` → `ok, name, path, mirrored, warnings` | ソース確認。複製は `clone_from` を使う。`clone_channels` は明示指定（既定では Bot token を複製しない） |
+| `profiles.configure` | `name, ui_meta, ui_meta_expected_revisions, soul, description, model, provider, disabled_skills, enabled_toolsets, enabled_mcp_servers` → `ok, applied{...}` | ソース確認。下の補足を参照 |
+| `profiles.get_asset` / `set_asset` | `name, asset:"avatar", data / clear` | ソース確認。PNG/JPEG/WebP、最大 2,000,000 bytes |
+| Profile 削除 | WS 契約に `profiles.delete` は無い。HTTP の `DELETE /api/profiles/<name>` がある（`native-profile-registry` チケット） | ソース確認。未確認: リモートからの可否 |
+
+`profiles.list` の補足:
+
+- 実機の profile 行のキー: `canonical_session, description, display_name, has_avatar, is_default, last_session, model, name, path, provider, skill_count, ui_meta_revisions, worker_session`。
+- `canonical_session` のキー: `id, last_active, message_count, preview, resolved_id, root_title, started_at, title`。
+- `ui_meta` は空でなければ行に含まれる。現在は空なので含まれていない。
+
+`profiles.configure` の補足:
+
+- セクションごとに個別に適用される。成功は `applied` で判定し、`ok` だけで判断しない。
+- `ui_meta` は namespace ごとの CAS で更新する。競合すると `applied.ui_meta_conflicts` が返る。
+- `ui_meta` の上限は 64KB。
+
+**正規 Bot Chat**（ソース確認、`canonical-chat.ts`）の作り方:
+
+1. `profiles.list` の `canonical_session`（タイトルが厳密に `Bot Chat`）で既存の Bot Chat を解決する。
+2. 無い場合は、作成直前にもう一度検索する。
+3. それでも無ければ `session.create {profile, title:"Bot Chat", hidden:true, follow_profile_config:true}` を呼ぶ。
+4. 作成時点では永続化が遅延するため、runtime の `session_id` に対して `session.title` を送り、行を確定させる。
+5. タイトル競合（同時作成）が起きたら一覧を再取得して勝者を採用し、自分が作った空セッションは破棄する。
+6. title の書き込みもできず、既存の不在も証明できない場合は作成を拒否する。
+
+**BotMeta**（ソース確認）:
+
+- `profile.yaml` の `ui_meta["hermes-bots"]` に保存される。
+- `pinned`, `hidden`, `sectionId`, `sectionName` はサーバー側に保存される。
+- **空のセクションとセクションの並び順は Desktop のローカルにのみ保存される**（`user-sections.ts`）。
+
+### 4.2 Session
+
+| メソッド | 主な引数 → 応答 | 確度・備考 |
+|---|---|---|
+| `session.list` [C] | 引数は下の補足を参照 → `sessions[], scope, next_cursor` | 実機確認（live 0 件 / stored 8 件 / hidden 込み 9 件）。行のキー: `session_id, id, title, source, started_at, message_count, running, model, resolved_id, root_title, preview, ...` |
+| `session.create` [C] | `profile, source, title, hidden, follow_profile_config, model, provider, reasoning, toolsets, skills, request_id, ...` → `session_id, stored_session_id, messages, running, authority_epoch, replay_epoch, last_sequence, subscription_id, revision, execution_generation, pending[], prompts[], info` | ソース確認 |
+| `session.resume` [C] | `session_id`（永続 ID）または `title` / `latest`, `defer_history, omit_messages` → create と同じスナップショット | ソース確認 |
+| `session.transcript` [C] | `session_id, cursor, limit, order: oldest/latest, inline_images` → `rows[], next_cursor, reset, running` | ソース確認。圧縮で分かれた lineage をまたいで、ページ単位で表示行を取得できる |
+| `session.info` [C] | `session_id` → 起動時ポリシー（provider, tools, skills, mcp_servers, system_prompt, ...） | ソース確認 |
+| `session.mutate` [C] | 引数は下の補足を参照 → `session_id, operation, revision` | ソース確認。revision で排他し、再試行しても結果が変わらない |
+| `session.detach` [C] | `session_id, subscription_id` | ソース確認。表示を閉じるときに購読を解除する |
+| `session.events.since` [C] | `session_id, last_sequence, replay_epoch` → `events[], latest_seq, truncated, snapshot_required, open_requests[]` | ソース確認。再接続時の差分取得 |
+| `inbox.list` / `inbox.read` [C] | `limit` → `items[{session_id, job_id, job_name, delivered_at, preview, unread, running}], unread_count` | ソース確認。cron の `deliver=inbox`。既読は session の `last_read_at` で管理され、**複数クライアント（モバイル含む）で共有**される（`gateway/session_inbox.py`） |
+| 旧 `session.history/title/delete/set_hidden/archive` | tui_gateway 版 | ソース確認。未確認: Session Authority 接続で使えるか、`session.mutate` に置き換えるべきか |
+
+`session.list` の引数:
+
+- `scope: "live" | "stored"`
+- `query`（検索）、`cursor`（ページング）
+- `include_hidden`, `title`（完全一致）, `limit ≤ 200`, `workspace`, `picker`
+
+`session.mutate` の引数:
+
+- `session_id, request_id, expected_revision, operation, payload`
+- `operation` は `rename, archive, sidebar`（ピン留め）, `branch, delete, rewind, reset, model, reasoning, workspace, edit_policy, compress, import`。
+
+Chat の履歴管理（検索・ピン留め・タイトル変更・削除）との対応（ソース確認）:
+
+- 検索: `session.list {scope:"stored", query}`
+- ピン留め: `session.mutate operation:"sidebar"`
+- タイトル変更: `operation:"rename"`
+- 削除: `operation:"delete"`
+- 未確認: 各 `operation` の `payload` の形式。
+
+### 4.3 送信・停止・承認
+
+| メソッド | 内容 | 確度 |
+|---|---|---|
+| `prompt.submit` [C] | 引数は下の補足を参照 → `admission_id, sequence, status: queued/started/unknown/terminal, outcome, execution_generation` | ソース確認 |
+| `prompt.receipt` / `prompt.cancel` / `prompt.resolve_unknown` [C] | 受付（admission）の状態確認、取消、Owner 再起動で失われたターンの確認。**`resolve_unknown` は入力を再投入しない** | ソース確認 |
+| `session.interrupt` [C] | `session_id, execution_generation` → `execution_state` | ソース確認 |
+| `session.steer` / `session.redirect` [C] | 実行中のターンへ指示を追加する | ソース確認 |
+| `prompt.background` | 別タスクで実行し、完了時に `background.complete` を発行 | ソース確認 |
+| サーバー要求 `approval` | `session_id, request_id, command, description, choices, kind, ...` → `choice: once/session/always/deny` | ソース確認 |
+| `approval.respond` [C] | `session_id, execution_generation, prompt_id, choice` → `status: resolved / already_resolved` | ソース確認。世代と ID で排他され、重複・古い回答は `already_resolved` になる |
+| サーバー要求 `clarify` / `clarify.respond` [C] | 1〜5 問の質問と、それへの世代つき回答 | ソース確認 |
+| `approval.pending` / `request.answer` | 再接続時に未回答要求を取り直す／フレームを受け取れなかった要求に回答する | ソース確認 |
+
+`prompt.submit` の引数:
+
+- `session_id, text, submission_id, attachments[], queued, model_override, display_kind, ...`
+
+`prompt.submit` 応答の扱い:
+
+- `submission_id` と `prompt.receipt` を使えば、成否が不明な送信を**再送せずに確認できる**（要件書「利用体験」のデータ整合性に対応）。
+
+主なイベント（`x-notifications`、ソース確認）:
+
+- 本文: `message.start / delta / complete`、`reasoning.delta`, `thinking.delta`
+- ツール: `tool.start / progress / complete`
+- 状態: `status.update`、`session.info`、`session.title`、`sessions.changed`、`cron.changed`
+- 要求の取消: `approval.cancelled`、`request.cancel`
+- その他: `notification.show`、`connection.update`、`display.lease`、`groups.changed`
+
+`message.complete.status` は `complete / error / interrupted` のいずれか。
+
+### 4.4 添付・成果物
+
+| メソッド | 転送方式 | 確度 |
+|---|---|---|
+| `image.attach_bytes` [C] | `content_base64` / `data`（ファイル名と拡張子は任意） | ソース確認 |
+| `pdf.attach` | `path` または `content_base64`（各ページを PNG 化） | ソース確認 |
+| `file.attach` | `path` または `data_url` + `name`、`staged_upload` | ソース確認 |
+| `session.export` [C] | `/save` 相当の内容を応答で返す（Gateway は書き込まない） | ソース確認 |
+| 成果物ダウンロード | HTTP ルーター `files.py`, `uploads.py`, `transfer.py` がある | 未確認（OPEN-06） |
+
+端末上のファイルはパスでは渡さず、base64 / data URL で送る。
+
+### 4.5 ルーティン（Cron）
+
+- `cron.manage`（ソース確認）:
+  - `action: list/add/remove/pause/resume`
+  - 引数: `name, schedule, prompt, repeat, continuity, deliver, profile, include_disabled`
+  - **このメソッドには「編集」「即時実行」が無い**。
+- Session Authority には `cron.submit/status/cancel/recover` [C] もある。未確認: 用途の違い。
+- 公式 Desktop の生成規約（ソース確認）:
+  - `name: "[bot:<profile>] <title>"`
+  - `prompt: routinePrompt(profile, title, task, activeProfile)`
+  - Bot Chat に配信する場合は `deliver: "bot-chat"`、継続性を持たせる場合は `continuity: true`
+- `deliver` に指定できる値（ソース確認、`tools/cronjob_tools.py`）:
+  - `local`, `all`, `origin`
+  - `bot-chat[:<profile>]`, `room:<id>`, `inbox`
+  - `<platform>:<chat_id>[:<thread>]`（例: ntfy, telegram）
+  - カンマ区切りで複数指定できる。
+- 実行場所: Gateway プロセス内の ticker が実行する（`gateway/run.py`）。**クライアントが未接続でも実行される**（ソース確認。未確認: 実機での配信確認）。
+- 変更通知は `cron.changed`。
+
+### 4.6 Groups・Bot 間通信
+
+- `groups.*`（23 メソッド）と `bot_relay.*`。
+- `groups.capabilities` で機能を検出してから使う設計になっている。
+- 未確認: 詳細な引数・応答、外部サービスへの依存。
+
+### 4.7 Connectors / MCP / Vault / Computer Use / Tools
+
+| 領域 | 主なメソッド | 要点 |
+|---|---|---|
+| Connectors | `connectors.catalog/list/connect/tools/accounts(.rename/.remove)/policy.get/set/operation.status/wake`, `connection.respond`。イベント `connection.update` | 未確認: OAuth の戻り先、Nous 契約の要否 |
+| MCP | `mcp.catalog`, `mcp.servers.list/status/add/set_api_key/test/remove/oauth.start/poll/cancel/callback` | 下の補足を参照 |
+| Vault | `vault.list/sources/source.set/unlock/lock/add/remove/preview.fill`。サーバー要求 `vault.code/save_login/unlock_prompt` | `list` はメタデータのみ。`unlock` と `add` は秘密値を**入力として**受け取る。`preview.fill` はクライアント側ブラウザへの `preview.act` を前提にしている |
+| Computer Use | `display.status/start/stop/thumbnail/observe/lease.acquire/release`。イベント `display.status`, `display.lease` | 下の補足を参照 |
+| Tools/Skills | `tools.list/configure/show`, `toolsets.list`, `skills.manage/reload` | 未確認: 有効化の引数 |
+| モデル | `model.options`, `config.get/set`、`session.mutate operation:model/reasoning` | 未確認: 引数の詳細 |
+
+MCP の補足:
+
+- `mcp.servers.add` は名前の重複を拒否する。編集専用の RPC は未確認。
+- OAuth の callback は既定で**サーバー側の loopback** に戻る。`client_redirect_uri` も HTTP loopback 限定。
+
+Computer Use の補足:
+
+- `display.observe` は **30 秒・1 回限り・profile と viewer に紐付く**チケットを返す。
+- 画面の WS は、キー・ポインター・クリップボード入力を lease 保持者にだけ渡す。
+
+## 5. 実機検証の結果（2026-12-04）
+
+本番の Gateway には読み取り専用の RPC だけを送った。
+
+| 検証 | 結果 |
+|---|---|
+| `GET /api/status`（loopback と tailnet URL） | ○ 上記 3.1 の値 |
+| `POST /api/auth/ws-ticket`（未認証、tailnet URL） | ○ 401 |
+| `node poc/hermes-probe.mjs attach` | ○ 下の補足を参照 |
+| `bun poc/shared-client-probe.ts` | ○ 公式 `apps/shared` の `JsonRpcGatewayClient` を**無改造**で使用。`socketFactory` でチケットのサブプロトコルを渡すだけで、`gateway.ready`・`runtime.describe`・`profiles.list`・`session.list` が動いた |
+| パスワードログイン経路（経路 C） | 未実施。パスワードの利用許可が必要 |
+| 書き込み系（テスト Profile、送信、Bot Chat 作成） | 未実施。許可が必要（[open-questions.md](open-questions.md) D-5） |
+
+`hermes-probe.mjs attach` で確認できたこと:
+
+- 接続して `gateway.ready` を受信できた。
+- `runtime.describe`、`gateway.capabilities`、`profiles.list`（profile は `default` の 1 件。`canonical_session` あり）、`session.list`（live / stored / hidden）の応答形を確認した。
+
+接続による副作用: WS 接続時に、クライアント生存マーカーの更新と watcher 登録が行われる（`tui_gateway/ws.py`）。データへの書き込みは無いとみている。
+
+## 6. 参照
+
+- 公式実装: https://github.com/NousResearch/hermes-agent/tree/v0.23.6（ローカル参照: `~/.cache/hermate/hermes-agent`）
+- 主要ファイル:
+  - `apps/shared/src/gateway-contract.openrpc.json`, `json-rpc-gateway.ts`
+  - `gateway/session_controls.py`, `gateway/run_api.py`, `gateway/webapp_listener.py`
+  - `hermes_cli/dashboard_auth/routes.py`, `hermes_cli/webapp_sign_in.py`
+  - `apps/desktop/electron/native-oauth.ts`, `connection-config.ts`
+  - `apps/desktop/src/plugins/hermes-bots/`
+- 公式 Hermes Mobile 関連の issue:
+  - #147361（モバイルの WS が 403 になる不具合）
+  - #147651（Push プラグインがカタログで見つからない）
+  - #147573（bot-chat 配信の表示）
