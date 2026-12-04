@@ -101,19 +101,22 @@ flowchart LR
   4. アプリが `preview_key` で復号し、該当する画面へ遷移する。
 - 詳細は [official-mobile.md](official-mobile.md) §3。
 
-## 6. RN 技術スタック案（未確定・未検証）
+## 6. RN 技術スタック
 
-| 項目 | 案 |
+Phase 0 で採用して実機で確認した項目と、Phase 1 での案をまとめる。
+
+| 項目 | 内容 |
 |---|---|
-| 実行環境 | **Expo development build + CNG（prebuild）**。Expo Go だけでは完結しない（Push・ネイティブモジュール）。native PKCE に切り替える場合は、loopback 受信のためにネイティブモジュールが要る |
+| 実行環境 | **採用: Expo SDK 58.1.1 / React Native 0.88.1 / React 19.3 の development build + CNG（prebuild）**。`android/` と `ios/` は生成物としてコミットしない。Expo Go だけでは完結しない（Push・ネイティブモジュール）。Expo Go だけでは完結しない（Push・ネイティブモジュール）。native PKCE に切り替える場合は、loopback 受信のためにネイティブモジュールが要る |
 | 言語 | TypeScript（strict） |
 | ナビゲーション | React Navigation（Chat / Bot / Connectors の 3 タブ + Chat 履歴のドロワー） |
 | 保存 | `expo-secure-store`（認証情報）、軽量な KV（設定） |
 | 外部ブラウザ | `expo-web-browser`（OAuth・Connectors） |
 | 画面中継 | WebView + noVNC |
+| 公式コードの取り込み | **採用**: `scripts/sync-hermes-shared.sh` が v0.23.6 から 4 ファイル（`json-rpc-gateway`, `json-rpc-channel`, `gateway-events`, `gateway-contract.generated`）を、LICENSE と VERSION と一緒に `src/hermes/vendor/` へ**無改造で**コピーする。import の `./x.js` は `metro.config.js` のリゾルバーで、vendor 内に限って `.ts` に読み替える。グローバルの polyfill は不要だった |
 | 開発機 | Pixel 3（Android 11 / API 30）が adb で接続済み。`~/Android/Sdk` あり |
 
-## 7. モジュール構成
+## 7. モジュール構成（案）
 
 要件書 v0.1 で提案されていた構成を基本にし、`hermes/transport` と `hermes/contracts` は**公式コードのコピーと薄い接着層**だけにする。
 

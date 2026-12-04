@@ -303,6 +303,7 @@ Computer Use の補足:
 | ターン中の切断と再接続 | ○ 下の補足 2 を参照 |
 | 正規 Bot Chat | ○ 下の補足 3 を参照 |
 | Desktop から同じデータが見えるか（`bun ./poc/verify-desktop-listing.ts`） | ○ 下の補足 4 を参照 |
+| RN 実機（Pixel 3、Expo 開発ビルド、`scripts/dev-attach.sh`） | ○ 下の補足 5 を参照 |
 | パスワードログイン経路（経路 C） | **未実施**。`config.yaml` にはパスワードのハッシュしか無く、平文のパスワードが手元に無い |
 
 補足 1（通常 Chat）:
@@ -330,6 +331,19 @@ Computer Use の補足:
   - `GET /api/sessions/search` で本文を検索できた。
   - Bot Chat は Desktop の Bot Mode が参照する `profiles.list.canonical_session` に反映された（補足 3）。
 - 未確認: Desktop の画面での目視確認。データと取得経路は Desktop と同じ。
+
+補足 5（RN 実機）:
+
+- 公式 `JsonRpcGatewayClient` を無改造で使い、`hermate-test` に限定したチケットで接続した。
+  - チケットは intent の URI に載せず、`run-as` でアプリ専用のキャッシュに渡し、読んだら削除する。
+  - 経路は `adb reverse tcp:9120` を使った。
+- 確認できたこと:
+  - 通常 Chat: ストリーミング → `complete`。
+  - Stop: `interrupted`。
+  - 既存の Bot Chat を開いての送受信。
+- Stop・ストリーミング表示・完了の判定は、自分の `prompt.submit` が返した `admission_id` が付いたイベントに限定した。同じ Bot Chat を Desktop が使っていても、そのターンを止めないため。
+  - 実行中のフレームに `admission_id` と `execution_generation` が付くこと、`prompt.submit` の応答（約 24ms）がターンの最初のイベントより先に届くことを確認した。
+- 画面の記録: `/tmp/hermate-rn-poc/01〜07.png`（コミット対象外）。
 
 `hermes-probe.mjs attach` で確認できたこと:
 

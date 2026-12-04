@@ -1,6 +1,8 @@
 # hermate
 
-Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native）。現在は **Phase 0（接続・互換性の技術検証）** の段階。
+Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
+
+**Phase 0（接続・互換性の技術検証）は完了**。現在のアプリは、検証用の 1 画面（接続、テスト Chat、Bot Chat）だけ。次は Phase 1（基本クライアント）。
 
 ## ドキュメント
 
@@ -9,6 +11,20 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 - [docs/hermes-api.md](docs/hermes-api.md): Hermes の API・認証・イベントの調査と実機検証の結果（対象: v0.23.6）
 - [docs/official-mobile.md](docs/official-mobile.md): 公式 Hermes Mobile と公式プラグイン `hermes-mobile-app-connector` の調査
 - [docs/architecture.md](docs/architecture.md): アーキテクチャ設計
+
+## アプリ（Android 開発ビルド）
+
+```sh
+npm ci
+export ANDROID_HOME=~/Android/Sdk
+npx expo run:android            # Pixel 3 などの実機に開発ビルドを入れる
+npm run typecheck
+bun poc/test-chat-guard.ts      # 偽の Gateway で、テスト Profile 以外への書き込みが拒否されることを確認
+bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限定のチケットで接続（チケットはログに出さない）
+```
+
+- `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
+- 書き込み（送信・停止など）は、接続先が `hermate-test` のときだけ許可している（`src/hermes/transport/chat.ts`）。
 
 ## Phase 0 PoC スクリプト
 
