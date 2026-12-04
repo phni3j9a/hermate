@@ -1,9 +1,8 @@
 # hermate アーキテクチャ案（Phase 0 時点）
 
-この文書は**提案**です。確定した仕様ではありません。
+この文書は設計案です。[open-questions.md](open-questions.md) の決定事項（D-1〜D-5）を反映しています。それ以外の部分は、実装や検証に合わせて変更します。
 
-- 根拠は [hermes-api.md](hermes-api.md) にまとめています。
-- 判断が必要な事項は [open-questions.md](open-questions.md) にまとめています。
+- 根拠は [hermes-api.md](hermes-api.md) と [official-mobile.md](official-mobile.md) にまとめています。
 - 基本方針は「Hermes の既存実装をそのまま使い、hermate 独自のサーバー・DB・スケジューラー・認証基盤は作らない」です。
 
 ## 1. 全体構成
@@ -20,7 +19,7 @@ flowchart LR
     SA --> Store[(HERMES_HOME: state.db / profiles / cron)]
     TG --> Store
     Cron[Gateway 内 cron ticker] --> Store
-    Plugin[[Push 用 Gateway プラグイン（Phase 2 候補）]] -.-> FCM[FCM] -.-> RN
+    Plugin[[公式プラグイン hermes-mobile-app-connector]] -.->|暗号化した通知| Relay[hermate リレー（自前・小規模）] -.-> FCM[FCM] -.-> RN
 ```
 
 - **接続先**: hermate は、公式 Hermes Mobile（beta）や公式 Webapp と同じく **Gateway の Webapp listener** に接続する。
@@ -46,13 +45,15 @@ flowchart LR
 - 代替案は git submodule と、Metro の `watchFolders` 設定の組み合わせ。
 - 未確認: Metro がソース中の `./x.js` という import を `.ts` ファイルに解決できるか。必要ならリゾルバー設定を追加する。
 
-## 3. 接続・認証の設計案
+## 3. 接続・認証の設計
+
+パスワードログイン（hermes-api.md §3.2 の経路 C）を使うことに決めた（D-3）。下の表は、検討した他の案も含めた比較。
 
 | 案 | 内容 | 長所 | 短所 |
 |---|---|---|---|
-| **A. パスワードログイン + Cookie**（推奨・初期案） | 公式 Hermes Mobile と同じ。`/auth/password-login` → Cookie を保存 → 接続のたびに `/api/auth/ws-ticket` → `/api/ws` | 既存のまま使える。追加の仕組みが要らない。公式アプリと同じ経路で動いている実績がある | パスワードを端末に保存するか毎回入力するかを決める必要がある。Cookie の寿命と更新の確認が必要。`hermes webapp --sign-out` で失効する |
-| B. native PKCE（RFC 8252） | システムブラウザでログインし、bearer と refresh トークンを受け取る | パスワードを端末に置かない。refresh が使える | redirect 先が **`http://127.0.0.1` の loopback 限定**。Android アプリ内で loopback の HTTP 受信を実装する必要がある。カスタムスキームを使うには上流の変更が要る |
-| C. デプロイ用トークン | `HERMES_DASHBOARD_SESSION_TOKEN` | 実装が最も簡単 | Gateway の環境変数を変え、再起動する必要がある。refresh が無い。本番の設定変更になる |
+| **パスワードログイン + Cookie**（採用） | 公式 Hermes Mobile と同じ。`/auth/password-login` → Cookie を保存 → 接続のたびに `/api/auth/ws-ticket` → `/api/ws` | 既存のまま使える。追加の仕組みが要らない。公式アプリと同じ経路で動いている実績がある | パスワードを端末に保存するか毎回入力するかを決める必要がある。Cookie の寿命と更新の確認が必要。`hermes webapp --sign-out` で失効する |
+| native PKCE（RFC 8252、経路 D） | システムブラウザでログインし、bearer と refresh トークンを受け取る | パスワードを端末に置かない。refresh が使える | redirect 先が **`http://127.0.0.1` の loopback 限定**。Android アプリ内で loopback の HTTP 受信を実装する必要がある。カスタムスキームを使うには上流の変更が要る |
+| デプロイ用トークン（経路 E） | `HERMES_DASHBOARD_SESSION_TOKEN` | 実装が最も簡単 | Gateway の環境変数を変え、再起動する必要がある。refresh が無い。本番の設定変更になる |
 
 **認証情報の扱い**: Cookie またはトークンは OS の安全な保存領域（例: `expo-secure-store`）に保存する。ログ・通知・クラッシュレポートには出力しない。
 
@@ -82,27 +83,29 @@ flowchart LR
 
 | 機能 | 使う Hermes の機能 | hermate 独自に作るもの |
 |---|---|---|
-| 通常 Chat | `session.list(stored, query)`, `session.create/resume/transcript/mutate`, `prompt.submit`, イベントの反映 | 表示とローカルの表示状態だけ |
-| Bot 一覧・Bot Chat | `profiles.list`、正規 Bot Chat の手順、`ui_meta["hermes-bots"]` | 空セクションと並び順の扱い（Desktop ではローカル保存。同期方法は未定。OPEN-07） |
+| 通常 Chat | 履歴は HTTP `GET /api/sessions`（Desktop と同じ）。会話は `session.create`（タイトルなし）/ `resume` / `transcript` / `mutate`、`prompt.submit`、イベントの反映 | 表示とローカルの表示状態だけ |
+| Bot 一覧・Bot Chat | `profiles.list`。`canonical_session` があれば `session.resume`、無ければタイトル付き `session.create`（サーバー側で既存を返すか作成する。実機で確認済み）。`ui_meta["hermes-bots"]` | 空セクションと並び順の扱い（Desktop ではローカル保存。同期方法は未定。OPEN-07） |
 | ルーティン | `cron.manage`、`[bot:<profile>]` の命名規約、`deliver: bot-chat / inbox` | 無し。編集・即時実行は RPC が見当たらない（OPEN） |
 | 未読・お知らせ | `inbox.list/read`（既読はクライアント間で共有）、`sessions.changed` / `cron.changed` | Bot Chat の未読の判定方法（未確認） |
 | 通知（Push） | 下の補足を参照 | — |
 | Computer Use | `display.observe` → `/api/display/ws`（RFB）、`display.lease.*` | RFB ビューア（WebView + noVNC 案）。Phase 2 |
 | Connectors / MCP / Vault | 各 RPC | OAuth の戻り先の扱い（OPEN-03） |
 
-通知（Push）の段階案:
+通知（Push）の方針（D-4）:
 
-- Phase 1: アプリ内の通知のみ。
-- Phase 2 の候補（OPEN-04）:
-  1. 既存の ntfy アダプタに cron の結果を `deliver` する。
-  2. **Gateway プラグイン**として FCM 送信を追加する。公式 Hermes Mobile は、公開されている公式プラグイン `hermes-mobile-app-connector`（MIT、Hermes 0.23.6 以上）で Push を送っている。
-  3. 公式プラグインを流用できるか調べる。
+- アプリを開いている間は、イベントと Inbox からアプリ内で通知する。
+- アプリを閉じている間は、公式プラグイン `hermes-mobile-app-connector` を改造せずに使う。仕組みは次のとおり。
+  1. アプリが `/pair` で自前リレーを登録する。
+  2. プラグインが、暗号化した通知を自前リレーに送る。
+  3. リレーが FCM 経由で端末に届ける。
+  4. アプリが `preview_key` で復号し、該当する画面へ遷移する。
+- 詳細は [official-mobile.md](official-mobile.md) §3。
 
 ## 6. RN 技術スタック案（未確定・未検証）
 
 | 項目 | 案 |
 |---|---|
-| 実行環境 | **Expo development build + CNG（prebuild）**。Expo Go だけでは完結しない（Push・ネイティブモジュール）。案 B を選ぶ場合は loopback 受信のためにネイティブモジュールが要る |
+| 実行環境 | **Expo development build + CNG（prebuild）**。Expo Go だけでは完結しない（Push・ネイティブモジュール）。native PKCE に切り替える場合は、loopback 受信のためにネイティブモジュールが要る |
 | 言語 | TypeScript（strict） |
 | ナビゲーション | React Navigation（Chat / Bot / Connectors の 3 タブ + Chat 履歴のドロワー） |
 | 保存 | `expo-secure-store`（認証情報）、軽量な KV（設定） |

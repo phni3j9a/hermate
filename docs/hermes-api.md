@@ -49,11 +49,17 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 
 その他のメソッド（`profiles.configure`、`cron.manage`、`connectors.*` など）は、`tui_gateway/methods_*.py` 側の実装が使われるとみている（未確認: 振り分けの全容は未追跡）。
 
-実機で確認した違いの例:
+実機で確認した違い（テスト Profile での書き込み検証を含む。§5 参照）:
 
-- `session.list` は既定で `scope: "live"`（実行中のライブセッション）を返す。今回は 0 件だった。
-- 履歴一覧には `scope: "stored"` を指定する必要がある。今回は 8 件、`include_hidden: true` を付けると 9 件だった。
-- 1 件の差は hidden 作成される Bot Chat と推定（未確認: 中身は見ていない）。
+- **`session.list` の `scope`**:
+  - `live`（既定）は、Session Authority が管理する通常のセッションを返す。テスト Profile で作ったセッションはここに出た。
+  - `stored` は、Session Authority 以前の「旧ローカル行」だけを、それを引き継げる native 接続に返す（`gateway/session_listing.py::stored_picker_sessions`）。default Profile では 8 件（hidden 込み 9 件）、テスト Profile では 0 件だった。
+  - **Chat の履歴一覧として `scope:"stored"` を使うのは誤り**（Phase 0 前半の記述を訂正）。公式 Desktop は HTTP の `GET /api/sessions`（全 Profile なら `GET /api/profiles/sessions`）で一覧を取る（`apps/desktop/src/api/sessions.ts`）。
+- **`session.title` が無い**: Session Authority の接続では提供されていない（`-32601 unknown_method`）。旧 `session.history/delete/set_hidden/archive` も Session Authority 側の一覧（`x-canonical-methods`）には無い。
+- **タイトル付きの `session.create`**: 同じタイトルの既存セッションがあればそれを返し、無ければ作成して命名する。この処理はオーナー単位のロックの下で一度に行われる（`gateway/session_controls.py::_create`）。
+  - **通常の Chat 作成ではタイトルを渡さない**。渡すと既存セッションが再利用される。実際に検証スクリプトの再実行で同じセッションが使い回された。
+- **ID**: `session_id` と `stored_session_id` は同じ値になる（`local-…`）。
+- **`prompt.submit` の応答**: `{status:"queued", execution_generation:null}` だった。`session.interrupt` に必要な世代番号は、ターンのイベント（`message.start` / `message.delta` などに付く `execution_generation`）から取る。
 
 ## 3. 接続と認証
 
@@ -127,14 +133,18 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 - `ui_meta` は namespace ごとの CAS で更新する。競合すると `applied.ui_meta_conflicts` が返る。
 - `ui_meta` の上限は 64KB。
 
-**正規 Bot Chat**（ソース確認、`canonical-chat.ts`）の作り方:
+**正規 Bot Chat** の作り方:
 
-1. `profiles.list` の `canonical_session`（タイトルが厳密に `Bot Chat`）で既存の Bot Chat を解決する。
-2. 無い場合は、作成直前にもう一度検索する。
-3. それでも無ければ `session.create {profile, title:"Bot Chat", hidden:true, follow_profile_config:true}` を呼ぶ。
-4. 作成時点では永続化が遅延するため、runtime の `session_id` に対して `session.title` を送り、行を確定させる。
-5. タイトル競合（同時作成）が起きたら一覧を再取得して勝者を採用し、自分が作った空セッションは破棄する。
-6. title の書き込みもできず、既存の不在も証明できない場合は作成を拒否する。
+- **Session Authority の Gateway（この環境）では、実機で確認した手順**:
+  1. `profiles.list` の `canonical_session.id` があれば、`session.resume` で開く。
+  2. 無ければ `session.create {title:"Bot Chat", hidden:true, follow_profile_config:true}` を呼ぶ。サーバー側で「既存があれば返し、無ければ作成」が一度に行われるため、同時に 2 回作成しても同じ ID が返った。
+  3. Bot Chat は既定の一覧に出ず、`include_hidden:true` のときだけ出る。
+- **公式 Desktop の手順**（ソース確認、`canonical-chat.ts`）は旧 Gateway にも対応している。
+  - 作成後に `session.title` で行を確定させる。
+  - タイトル競合（"already in use"）が起きたら勝者を採用する。
+  - title の書き込みが失敗した場合は、最初のプロンプトで行を永続化する。
+  - Session Authority では `session.title` が無いため、この最後の互換処理の側を通るとみられる。
+  - hermate では、上の 2 手順を基本にする。
 
 **BotMeta**（ソース確認）:
 
@@ -146,7 +156,9 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 
 | メソッド | 主な引数 → 応答 | 確度・備考 |
 |---|---|---|
-| `session.list` [C] | 引数は下の補足を参照 → `sessions[], scope, next_cursor` | 実機確認（live 0 件 / stored 8 件 / hidden 込み 9 件）。行のキー: `session_id, id, title, source, started_at, message_count, running, model, resolved_id, root_title, preview, ...` |
+| `session.list` [C] | 引数は下の補足を参照 → `sessions[], scope, next_cursor` | 実機確認。`live` = Session Authority のセッション、`stored` = 旧ローカル行（§2.1）。行のキー: `session_id, id, title, source, started_at, message_count, running, model, ...` |
+| HTTP `GET /api/sessions` | `limit ≤ 100, offset, min_messages, archived: exclude/include/only, order: recent/created, source(s), exclude_sources, profile` → `sessions[], total, limit, offset, storage` | **実機確認**。公式 Desktop の Chat 履歴一覧。hidden の Bot Chat は含まれない。ピン留めは期限外でも末尾に補われる |
+| HTTP `GET /api/sessions/search` | `q, limit, profile, source` → `results[]` | **実機確認**（本文の検索でヒット）。未確認: リネーム・削除の HTTP 経路（`hermes_cli/web_routers/sessions.py`） |
 | `session.create` [C] | `profile, source, title, hidden, follow_profile_config, model, provider, reasoning, toolsets, skills, request_id, ...` → `session_id, stored_session_id, messages, running, authority_epoch, replay_epoch, last_sequence, subscription_id, revision, execution_generation, pending[], prompts[], info` | ソース確認 |
 | `session.resume` [C] | `session_id`（永続 ID）または `title` / `latest`, `defer_history, omit_messages` → create と同じスナップショット | ソース確認 |
 | `session.transcript` [C] | `session_id, cursor, limit, order: oldest/latest, inline_images` → `rows[], next_cursor, reset, running` | ソース確認。圧縮で分かれた lineage をまたいで、ページ単位で表示行を取得できる |
@@ -155,7 +167,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 | `session.detach` [C] | `session_id, subscription_id` | ソース確認。表示を閉じるときに購読を解除する |
 | `session.events.since` [C] | `session_id, last_sequence, replay_epoch` → `events[], latest_seq, truncated, snapshot_required, open_requests[]` | ソース確認。再接続時の差分取得 |
 | `inbox.list` / `inbox.read` [C] | `limit` → `items[{session_id, job_id, job_name, delivered_at, preview, unread, running}], unread_count` | ソース確認。cron の `deliver=inbox`。既読は session の `last_read_at` で管理され、**複数クライアント（モバイル含む）で共有**される（`gateway/session_inbox.py`） |
-| 旧 `session.history/title/delete/set_hidden/archive` | tui_gateway 版 | ソース確認。未確認: Session Authority 接続で使えるか、`session.mutate` に置き換えるべきか |
+| 旧 `session.history/title/delete/set_hidden/archive` | tui_gateway 版 | **`session.title` は実機で -32601**（Session Authority では使えない）。それ以外も `session.mutate` / `session.transcript` / HTTP を使う前提にする |
 
 `session.list` の引数:
 
@@ -170,7 +182,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 
 Chat の履歴管理（検索・ピン留め・タイトル変更・削除）との対応（ソース確認）:
 
-- 検索: `session.list {scope:"stored", query}`
+- 一覧・検索: HTTP `GET /api/sessions`（Desktop の方式）。未確認: 検索パラメータ。`session.list {query}` は `scope:"stored"`（旧行）向けの検索
 - ピン留め: `session.mutate operation:"sidebar"`
 - タイトル変更: `operation:"rename"`
 - 削除: `operation:"delete"`
@@ -268,7 +280,11 @@ Computer Use の補足:
 
 ## 5. 実機検証の結果（2026-12-04）
 
-本番の Gateway には読み取り専用の RPC だけを送った。
+- default Profile には読み取り専用の RPC だけを送った。
+- 書き込みは専用のテスト Profile `hermate-test` だけで行った。テスト Profile は次の設定で作成した。
+  - `poc/create-test-profile.ts` で作成。複製元なし、`share_auth:true` で、認証情報はコピーせず default と共有する。
+  - BotMeta を `hidden:true` にして、Desktop の Bot 一覧では非表示側に入るようにした。
+- テスト Profile への書き込みでは、チケットを `hermes -p hermate-test gateway attach` で取得し、接続先を `hermate-test` に限定した（`poc/lib.ts` で接続先を検査）。
 
 | 検証 | 結果 |
 |---|---|
@@ -276,8 +292,40 @@ Computer Use の補足:
 | `POST /api/auth/ws-ticket`（未認証、tailnet URL） | ○ 401 |
 | `node poc/hermes-probe.mjs attach` | ○ 下の補足を参照 |
 | `bun poc/shared-client-probe.ts` | ○ 公式 `apps/shared` の `JsonRpcGatewayClient` を**無改造**で使用。`socketFactory` でチケットのサブプロトコルを渡すだけで、`gateway.ready`・`runtime.describe`・`profiles.list`・`session.list` が動いた |
-| パスワードログイン経路（経路 C） | 未実施。パスワードの利用許可が必要 |
-| 書き込み系（テスト Profile、送信、Bot Chat 作成） | 未実施。許可が必要（[open-questions.md](open-questions.md) D-5） |
+| `profiles.create` / `profiles.configure`（BotMeta の CAS） | ○ `applied.ui_meta: true`、revision 0 → 1 |
+| `hermes -p hermate-test gateway attach` | ○ 新しい Profile も Gateway が提供しており（`profile_id` が `.../profiles/hermate-test`）、その Profile に限定されたチケットが出る |
+| 通常 Chat（`bun ./poc/verify-test-profile.ts`） | ○ 下の補足 1 を参照 |
+| 停止 | ○ 最初の `message.delta` の後に `session.interrupt` → `message.complete.status = "interrupted"` |
+| ターン中の切断と再接続 | ○ 下の補足 2 を参照 |
+| 正規 Bot Chat | ○ 下の補足 3 を参照 |
+| Desktop から同じデータが見えるか（`bun ./poc/verify-desktop-listing.ts`） | ○ 下の補足 4 を参照 |
+| パスワードログイン経路（経路 C） | **未実施**。`config.yaml` にはパスワードのハッシュしか無く、平文のパスワードが手元に無い |
+
+補足 1（通常 Chat）:
+
+- `session.create`（タイトルなし）→ `prompt.submit`（応答は `queued`）→ ストリーミング → `message.complete.status = "complete"` → `prompt.receipt`（応答は `terminal` / `completed`）。
+- 1 ターンで届いたイベント: `session.info`, `message.start`, `agent.step`, `thinking.delta`, `message.delta`, `session.usage`, `message.complete`。
+
+補足 2（切断と再接続）:
+
+1. 最初の delta の後で WS を閉じ、8 秒後に新しいチケットで接続し直した（アプリを強制終了して開き直した想定）。
+2. `session.resume` の時点で `running:false` だった。
+3. `session.transcript` を見ると、切断後も応答が最後まで保存されていた。
+
+補足 3（正規 Bot Chat）:
+
+- `session.create {title:"Bot Chat", hidden:true, follow_profile_config:true}` を 2 回同時に呼ぶと、同じ ID が返った（既存の Bot Chat を採用）。
+- `profiles.list.canonical_session` に反映された。
+- 送信は正常に完了した。
+- 既定の一覧には出ず、`include_hidden:true` のときだけ出た。
+補足 4（Desktop とのデータ共有）:
+
+- 認証: Desktop の SSH 接続と同じ方式。`hermes -p hermate-test gateway tickets --serve` で `native-http` チケットを取り、`x-hermes-gateway-ticket` ヘッダーで送った。
+- 結果:
+  - Desktop が使う `GET /api/sessions` に、hermate 側（検証スクリプトと RN 実機）で作ったセッションが、自動で付いたタイトルと一緒に並んだ。
+  - `GET /api/sessions/search` で本文を検索できた。
+  - Bot Chat は Desktop の Bot Mode が参照する `profiles.list.canonical_session` に反映された（補足 3）。
+- 未確認: Desktop の画面での目視確認。データと取得経路は Desktop と同じ。
 
 `hermes-probe.mjs attach` で確認できたこと:
 
