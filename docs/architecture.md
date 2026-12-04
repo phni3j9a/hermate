@@ -70,7 +70,7 @@ flowchart LR
   - 実行中の ID は `session_id`（送信・購読に使う）。
   - この 2 つを別の型にして混同を防ぐ。
 - **排他・冪等性**: `revision`（`session.mutate`）、`execution_generation`（interrupt・approval・clarify）、`admission_id` と `submission_id`（送信）を保持する。
-- **送信の成否が分からないとき**: `prompt.receipt` で確認する。**自動で再送しない**（要件 §8）。
+- **送信の成否が分からないとき**: `prompt.receipt` で確認する。**自動で再送しない**。
 - **再接続**: `JsonRpcGatewayClient` に任せる。
   - 内部で `gateway.ready.replay_epoch` と `session.events.since` を使う。
   - 差分で追いつけない場合（`snapshot_required` / `truncated`）は `session.resume` で状態を取り直す。
@@ -95,7 +95,7 @@ flowchart LR
 - Phase 1: アプリ内の通知のみ。
 - Phase 2 の候補（OPEN-04）:
   1. 既存の ntfy アダプタに cron の結果を `deliver` する。
-  2. **Gateway プラグイン**として FCM 送信を追加する。公式 Hermes Mobile も `hermes-mobile-push` プラグイン方式をとっている。
+  2. **Gateway プラグイン**として FCM 送信を追加する。公式 Hermes Mobile は、公開されている公式プラグイン `hermes-mobile-app-connector`（MIT、Hermes 0.23.6 以上）で Push を送っている。
   3. 公式プラグインを流用できるか調べる。
 
 ## 6. RN 技術スタック案（未確定・未検証）
@@ -112,7 +112,7 @@ flowchart LR
 
 ## 7. モジュール構成
 
-要件書 §7.3 の構成を基本にし、`hermes/transport` と `hermes/contracts` は**公式コードのコピーと薄い接着層**だけにする。
+要件書 v0.1 で提案されていた構成を基本にし、`hermes/transport` と `hermes/contracts` は**公式コードのコピーと薄い接着層**だけにする。
 
 ```text
 src/

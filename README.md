@@ -4,7 +4,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 
 ## ドキュメント
 
-- [docs/requirements.md](docs/requirements.md): 要件定義（v0.1）
+- [docs/requirements.md](docs/requirements.md): プロダクト要件
 - [docs/hermes-api.md](docs/hermes-api.md): Hermes の API・認証・イベントの調査結果（対象: v0.23.6）
 - [docs/architecture.md](docs/architecture.md): アーキテクチャ案
 - [docs/open-questions.md](docs/open-questions.md): 未確定事項と判断待ちの項目

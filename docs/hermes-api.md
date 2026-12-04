@@ -1,6 +1,6 @@
 # Hermes API 調査メモ（Phase 0）
 
-hermate が利用する Hermes Gateway の接続・認証・RPC・イベントの調査結果。要件書 §6 を、実際に稼働しているバージョンで検証し直したもの。
+hermate が利用する Hermes Gateway の接続・認証・RPC・イベントの調査結果。要件書 v0.1（`f47df1c`）にあった API 調査メモを、実際に稼働しているバージョンで検証し直したもの。
 
 確度は次の 3 段階で表記する。
 
@@ -18,7 +18,7 @@ hermate が利用する Hermes Gateway の接続・認証・RPC・イベント�
 | Gateway の runtime protocol | `hermes-gateway-v1`、`runtime_protocol: 1` | 実機確認（`hermes gateway attach --json`） |
 | Gateway の capability | attach 時: `durable-admission-v1`, `event-replay-v1`, `session-authority-v1`。`runtime.describe` では 13 件 | 実機確認 |
 
-**提案**: Phase 0〜1 は **v0.23.6 に固定**して検証・実装する。要件書 §6 は `main` を基に書かれており、主要ファイルの blob が v0.23.6 と異なる（下表）。main に追従するかどうかは [open-questions.md](open-questions.md) の D-1 で判断する。
+**提案**: Phase 0〜1 は **v0.23.6 に固定**して検証・実装する。要件書 v0.1 の API メモは `main` を基に書かれており、主要ファイルの blob が v0.23.6 と異なる（下表）。main に追従するかどうかは [open-questions.md](open-questions.md) の D-1 で判断する。
 
 | ファイル | v0.23.6 と main |
 |---|---|
@@ -168,7 +168,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 - `session_id, request_id, expected_revision, operation, payload`
 - `operation` は `rename, archive, sidebar`（ピン留め）, `branch, delete, rewind, reset, model, reasoning, workspace, edit_policy, compress, import`。
 
-要件 CHAT-02 との対応（ソース確認）:
+Chat の履歴管理（検索・ピン留め・タイトル変更・削除）との対応（ソース確認）:
 
 - 検索: `session.list {scope:"stored", query}`
 - ピン留め: `session.mutate operation:"sidebar"`
@@ -196,7 +196,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 
 `prompt.submit` 応答の扱い:
 
-- `submission_id` と `prompt.receipt` を使えば、成否が不明な送信を**再送せずに確認できる**（要件 §8 の整合性要件に対応）。
+- `submission_id` と `prompt.receipt` を使えば、成否が不明な送信を**再送せずに確認できる**（要件書「利用体験」のデータ整合性に対応）。
 
 主なイベント（`x-notifications`、ソース確認）:
 

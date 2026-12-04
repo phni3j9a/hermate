@@ -1,6 +1,8 @@
 # 未確定事項・判断待ち（Phase 0 時点）
 
-調査の根拠は [hermes-api.md](hermes-api.md)、設計案は [architecture.md](architecture.md) にまとめた。この文書の内容は、勝手に確定させない。
+調査の根拠は [hermes-api.md](hermes-api.md)、設計案は [architecture.md](architecture.md) にまとめた。
+
+2026-12-04 の要件書更新（`17f386a`）で、アーキテクチャ・API・ライブラリ・実装方法・優先順位・検証方法は開発エージェントが決めてよいことになった。そのため D-1・D-3・D-4 は、次の作業でエージェントが決定して記録する。D-2（プロダクトの基本方針に関わる）と D-5（料金・認証情報の利用）は相談事項として残す。OPEN-xx の ID は要件書 v0.1 の未確定事項から引き継いだもの。
 
 ## ユーザー判断が必要な事項
 
@@ -22,8 +24,8 @@
   - 現在は満員で、ウェイトリスト制になっている。
   - 2026-11-13 に build 44 が出ている。
   - 正式リリースは年内という報道があるが、未確定。
-- **機能**: 自分の Gateway に接続し、ストリーミング Chat、承認、Bot とルーティンの管理、音声を扱える。Push は別途 `hermes-mobile-push` プラグインが必要。
-- **ソース**: リポジトリ内には無い。ソースが公開されているかは未確認。
+- **機能**: 自分の Gateway に接続し、ストリーミング Chat、承認、Bot とルーティンの管理、音声を扱える。Push には Gateway 側に公式プラグイン `hermes-mobile-app-connector` が必要。
+- **ソース**: アプリ本体は非公開（NousResearch の公開リポジトリに無い）。Gateway 側のプラグイン `hermes-mobile-app-connector` は `NousResearch/hermes-official-plugins` で MIT として公開されている。中継サーバー（relay）のソースは未確認。
 - **参照**: https://hermes-agent.nousresearch.com/mobile 、issue #147361 / #147269 / #147651
 
 決める必要があること:
@@ -49,7 +51,7 @@
 - **案**:
   - (1) cron の結果を既存の ntfy / Telegram に配信する。追加実装なし。
   - (2) hermate 用の Gateway プラグインから FCM へ送る。FCM プロジェクトと資格情報の運用が必要。
-  - (3) 公式 `hermes-mobile-push` を流用する（入手経路・ライセンスとも未確認）。
+  - (3) 公式プラグイン `hermes-mobile-app-connector`（MIT、旧 `hermes-mobile-push`）をそのまま使い、送信先の relay URL だけを自前の中継サーバーに向けて FCM に転送する。Hermes 本体の改造が不要になる可能性がある（未検証）。
 - **未確定の前提**: アプリを完全に終了している間の通知を、Phase 1 で必須にするか。
 
 ### D-5 書き込みを伴う検証の許可
