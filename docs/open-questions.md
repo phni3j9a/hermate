@@ -40,7 +40,7 @@ D-5 の実施状況:
 | OPEN-06 | ライブラリ・成果物 | 添付は base64 / data URL で送れる。成果物のダウンロード経路は未特定 | `hermes_cli/web_routers/files.py` / `transfer.py` を調査 |
 | OPEN-07 | Desktop 互換 | Bot Chat、BotMeta、Inbox の既読はサーバーで共有される。**空セクションと並び順は Desktop のローカル保存** | Bot Chat の未読判定方法と、空セクションの扱いを決める |
 | OPEN-08 | API バージョン | `runtime.describe.capabilities` と `/api/status.auth_flows` で機能を検出できる | 対応する capability の一覧を実装側で定義する |
-| OPEN-09 | RN 構成 | 公式 `JsonRpcGatewayClient` は無改造で動いた（bun） | Expo 開発ビルドで Metro による解決と、実機での WS 接続を確認 |
+| OPEN-09 | RN 構成 | **解決**: Expo 58.1.1 / RN 0.88.1 の開発ビルドで、公式クライアントが無改造のまま Pixel 3 上で動いた（hermes-api.md §5） | — |
 | OPEN-10 | 公式モバイルアプリ | beta が存在し、ソースは非公開。開発継続を決定（D-2） | 解決 |
 | OPEN-11 | 公開形態 | 個人利用を優先する（D-2） | ストア公開は必要になってから検討 |
 | OPEN-12 | 複数サーバー | 識別子の設計だけ用意した（接続先 ID + profile + stored ID） | Phase 3 |
@@ -49,6 +49,10 @@ OPEN-02 の補足:
 
 - tailscale serve を経由すると、Gateway からは接続元が loopback に見える。この扱いを確認する必要がある。
 - Cookie の寿命と自動更新も確認する。
+- RN の Android 版は WebSocket に `Origin` ヘッダーを自動で付ける。
+  - ローカル検証の接続（native attach）では、この `Origin` を空にしている。
+  - 経路 C ではヘッダーが付いたまま Webapp 側のチェックを通る想定（未確認）。
+- 独立レビューで、ログイン成功後に不要になった Cookie を端末に残さないよう指摘された。Phase 1 で Cookie の保存・再利用・破棄の方針と合わせて決める。
 
 Phase 0 で新たに見つかった事項:
 
