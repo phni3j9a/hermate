@@ -1,0 +1,132 @@
+[[head]]
+<header style="[[header]]">
+[[back to_connectors|コネクタに戻る]]
+<h1 style="[[htitle]]">アプリをつなぐ</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+
+<sc-if value="{{ signedOut }}" hint-placeholder-val="{{ false }}">
+<div style="[[card]]; margin: 0 16px 12px; padding: 16px; gap: 10px">
+<div style="display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; line-height: 22px">[[icon triangle-alert 19 2.2 yellow]]Nous アカウントが必要です</div>
+<p style="[[dialogbody]]"><span style="white-space: nowrap">アプリとの接続は Nous Portal が</span><span style="white-space: nowrap">仲立ちします。</span><span style="white-space: nowrap">サインインすると、ここから</span><span style="white-space: nowrap">接続できるようになります。</span></p>
+<a href="[[to_providers]]" class="hm-tap" style="[[primary]]; height: 48px; font-size: 15px">サインインの設定を開く</a>
+</div>
+</sc-if>
+
+<label style="[[search]]; flex: none; margin: 0 16px; background: [[surface]]; box-shadow: [[elev]]">[[icon search 18 2.2 fg2]]<input type="text" value="{{ q }}" onChange="{{ onQ }}" placeholder="アプリを検索" aria-label="アプリを検索" style="flex: 1; height: 44px; font-size: 15px"></label>
+
+<div style="flex: none; display: flex; flex-direction: column">
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
+<h2 style="[[sect]]; margin-top: 4px">{{ g.name }}</h2>
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="4">
+<div style="[[item]]; padding-right: 12px; color: {{ r.ink }}">
+<span style="[[tile]]; background: {{ r.bg }}; color: {{ r.fg }}">[[brandof r 22]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">{{ r.name }}</span><sc-if value="{{ r.fresh }}" hint-placeholder-val="{{ true }}"><span style="[[t14]]">{{ r.sub }}</span></sc-if><sc-if value="{{ r.stale }}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px">[[icon triangle-alert 15 2.2 yellow]]<span style="font-weight: 600">アクセスの期限切れ</span></span></sc-if></span>
+<sc-if value="{{ r.on }}" hint-placeholder-val="{{ false }}">
+<span style="flex: none; padding-right: 4px; display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px; color: [[fg2]]">[[icon check 16 2.6 green]]接続済み</span>
+</sc-if>
+<sc-if value="{{ r.stale }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" aria-label="{{ r.label }}" aria-disabled="{{ r.blocked }}" onClick="{{ r.open }}" style="[[pillhit]]"><span style="[[pill]]; color: {{ r.ink }}">再接続</span></button>
+</sc-if>
+<sc-if value="{{ r.off }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="{{ r.label }}" aria-disabled="{{ r.blocked }}" onClick="{{ r.open }}" style="[[pillhit]]"><span style="[[pill]]; color: {{ r.ink }}">つなぐ</span></button>
+</sc-if>
+</div>
+</sc-for>
+</sc-for>
+</div>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 48px; padding: 0 40px; text-align: center; [[emptybody]]">「{{ q }}」に一致するアプリはありません。<span style="white-space: nowrap">MCP サーバーなら追加できることがあります。</span></p>
+<a href="[[to_mcpadd]]" class="hm-tap" style="flex: none; align-self: center; margin-top: 12px; height: 44px; padding: 0 18px; border-radius: 22px; background: [[fill]]; color: [[fg]]; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px">[[icon server 16 2.2]]MCP サーバーを追加</a>
+</sc-if>
+[[gap 28]]
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ct-title" style="[[sheet]]">
+[[sheethead ct-title|{{ d.title }}|close]]
+<sc-if value="{{ asking }}" hint-placeholder-val="{{ true }}">
+<p style="margin-top: 4px; padding: 0 4px; [[dialogbody]]">{{ d.lead }}<span style="white-space: nowrap">サインインして、</span><span style="white-space: nowrap">Bot に次のことを許可します。</span></p>
+<ul style="margin-top: 10px; border-radius: 18px; background: [[fill2]]; padding: 6px 14px; display: flex; flex-direction: column">
+<sc-for list="{{ d.can }}" as="c" hint-placeholder-count="3">
+<li style="min-height: 40px; display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 22px">[[icon check 16 2.6 fg2]]<span>{{ c.t }}</span></li>
+</sc-for>
+</ul>
+<p style="margin-top: 10px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">許可する操作は、つないだあとで</span><span style="white-space: nowrap">1 つずつ切り替えられます。</span></p>
+<button type="button" class="hm-tap" onClick="{{ go }}" style="[[primary]]; margin-top: 14px">[[icon external-link 18 2.2]]ブラウザで続ける</button>
+</sc-if>
+<sc-if value="{{ waiting }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="margin-top: 14px; padding: 18px 0 8px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center">
+[[spin 28]]
+<p style="font-size: 16px; font-weight: 600; line-height: 22px">ブラウザでの許可を待っています</p>
+<p style="[[dialogbody]]; max-width: 280px">終わると自動でこの画面に戻ります。</p>
+</div>
+<button type="button" class="hm-tap" onClick="{{ close }}" style="[[secondary]]; flex: none; margin-top: 12px; height: 52px; border-radius: 26px">やめる</button>
+</sc-if>
+<sc-if value="{{ linked }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="margin-top: 14px; padding: 14px 0 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+<span aria-hidden="true" style="width: 52px; height: 52px; border-radius: 26px; background: [[green_t]]; display: flex; align-items: center; justify-content: center">[[icon check 26 2.4 green]]</span>
+<p style="font-size: 16px; font-weight: 600; line-height: 22px">{{ d.done }}</p>
+<p style="[[dialogbody]]">hana@example.com</p>
+</div>
+<div style="margin-top: 12px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ close }}" style="[[secondary]]; height: 52px; border-radius: 26px">閉じる</button>
+<a href="[[to_appdetail]]" class="hm-tap" style="[[primary]]; flex: 1.4">できることを選ぶ</a>
+</div>
+</sc-if>
+</section>
+</sc-if>
+
+[[logic account|Nous にサインイン済み,Nous に未サインイン|Nous にサインイン済み]]
+state = { q: '', open: null, step: 'ask', again: false, on: { gmail: true, gcal: true, notion: 'stale' } };
+apps = [
+{ id: 'gmail', name: 'Gmail', sub: 'メールを読む・下書き・送信', can: 'メールを検索して読む|下書きを作る|メールを送る' },
+{ id: 'gcal', name: 'Google カレンダー', sub: '予定を見る・入れる', can: '予定を見る|予定を作る・変更する' },
+{ id: 'gdrive', name: 'Google ドライブ', sub: 'ファイルを探す・読む', can: 'ファイルを検索して読む|ファイルを作る|共有の設定を変える' },
+{ id: 'gsheets', name: 'Google スプレッドシート', sub: '表を読む・書き込む', can: 'シートを読む|セルに書き込む' },
+{ id: 'notion', name: 'Notion', sub: 'ページを探す・書く', can: 'ページを検索して読む|ページを作る・書き換える' },
+{ id: 'slack', name: 'Slack', sub: 'メッセージを読む・送る', can: 'チャンネルのメッセージを読む|メッセージを送る' },
+{ id: 'github', name: 'GitHub', sub: 'Issue と PR を見る・書く', can: 'リポジトリと Issue を読む|Issue や PR にコメントする' },
+{ id: 'todoist', name: 'Todoist', sub: 'タスクを見る・追加', can: 'タスクを見る|タスクを追加・完了にする' },
+];
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[brandjs]]
+const signedOut = this.props.account === 'Nous に未サインイン';
+const sp = (n) => n + (n.charCodeAt(n.length - 1) < 128 ? ' ' : '');
+const q = s.q.trim().toLowerCase();
+const shown = this.apps.filter((a) => !q || a.name.toLowerCase().includes(q) || a.sub.includes(s.q.trim()));
+const row = (a) => {
+const on = s.on[a.id] === true;
+const stale = s.on[a.id] === 'stale';
+const mark = brandOf('[[brandstyle]]', a.id);
+return { name: a.name, sub: a.sub, i: { [a.id]: true }, fg: signedOut ? '[[fg2]]' : mark.fg, bg: signedOut ? '[[fill]]' : mark.bg, ink: signedOut ? '[[fg2]]' : '[[fg]]', on, stale, fresh: !stale, off: !on && !stale, blocked: signedOut, label: sp(a.name) + (stale ? 'を再接続' : 'をつなぐ'),
+open: () => { if (!signedOut) this.setState({ open: a.id, step: 'ask', again: stale }); } };
+};
+const mine = shown.filter((a) => s.on[a.id]);
+const rest = shown.filter((a) => !s.on[a.id]);
+const a = this.apps.find((x) => x.id === s.open);
+return {
+signedOut,
+q: s.q, onQ: (e) => this.setState({ q: e.target.value }),
+groups: [{ name: '接続済み', rows: mine.map(row) }, { name: 'つなげるアプリ', rows: rest.map(row) }].filter((g) => g.rows.length),
+none: shown.length === 0,
+sheetOpen: !!a,
+d: a ? { name: a.name, lead: 'ブラウザで ' + sp(a.name) + 'に', title: sp(a.name) + (s.again ? 'を再接続' : 'をつなぐ'), done: sp(a.name) + (s.again ? 'を再接続しました' : 'をつなぎました'), can: a.can.split('|').map((t) => ({ t })) } : { can: [] },
+asking: s.step === 'ask', waiting: s.step === 'wait', linked: s.step === 'done',
+go: () => {
+clearTimeout(this.timer);
+this.setState({ step: 'wait' });
+this.timer = setTimeout(() => this.setState({ step: 'done', on: Object.assign({}, s.on, { [a.id]: true }) }), 1800);
+},
+close: () => { clearTimeout(this.timer); this.setState({ open: null, step: 'ask' }); },
+};
+}
+[[end]]

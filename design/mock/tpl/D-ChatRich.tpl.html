@@ -1,0 +1,183 @@
+[[head]]
+<header style="[[header]]">
+<a href="[[to_history]]" class="hm-tap" aria-label="チャット履歴を開く" style="[[circle]]">[[icon menu-2 22 2]]</a>
+[[modelpill]]
+<a href="[[to_home]]" class="hm-tap" aria-label="新しいチャット" style="[[circle]]">[[icon square-pen 20 2]]</a>
+</header>
+
+<main class="hm-scroll" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse">
+<div style="flex: 1 0 auto; box-sizing: border-box; padding: 72px 16px {{ padB }}; display: flex; flex-direction: column; gap: 20px">
+
+<div style="align-self: flex-end; max-width: 308px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
+<button type="button" class="hm-tap" aria-label="添付ファイル build.log、48 KB" style="height: 60px; box-sizing: border-box; padding: 0 18px 0 10px; border-radius: 20px; background: [[fill]]; display: flex; align-items: center; gap: 10px">
+<span style="flex: none; width: 40px; height: 40px; border-radius: 13px; background: [[surface]]; display: flex; align-items: center; justify-content: center">[[icon file-text 20 1.9]]</span>
+<span style="display: flex; flex-direction: column"><span style="[[mono]]; font-size: 14px; font-weight: 500; line-height: 20px">build.log</span><span style="font-size: 12px; line-height: 16px; color: [[fg2]]">ログ · 48 KB</span></span>
+</button>
+<p style="[[mine]]">ビルドが落ちる。直し方を教えて。</p>
+</div>
+
+<div style="[[turn]]; gap: 10px">
+<button type="button" class="hm-tap" style="[[toolrow]]">[[icon check 16 2.6 green]]<span style="flex: none">ファイルを読み取り</span><code style="[[ell]]; font-size: 13px; color: [[fg]]">build.log</code>[[icon chevron-right 14 2.4]]</button>
+<h3 style="font-size: 17px; font-weight: 600; line-height: 26px">原因</h3>
+<p>通知用のライブラリが <code style="font-size: 13.5px; background: [[fill]]; padding: 3px 6px; border-radius: 6px">minSdkVersion</code> 26 以上を<span style="white-space: nowrap">求めていますが、</span>アプリは <strong style="font-weight: 600">24 のまま</strong>です。</p>
+<ul style="display: flex; flex-direction: column; gap: 6px">
+<li style="display: flex; gap: 10px"><span aria-hidden="true" style="flex: none; width: 5px; height: 5px; margin-top: 11px; border-radius: 3px; background: [[fg2]]"></span><span>ログの 212 行目に <code style="font-size: 13.5px; background: [[fill]]; padding: 3px 6px; border-radius: 6px">Manifest merger failed</code></span></li>
+<li style="display: flex; gap: 10px"><span aria-hidden="true" style="flex: none; width: 5px; height: 5px; margin-top: 11px; border-radius: 3px; background: [[fg2]]"></span><span>上げると Android 8.0 未満には入れられません</span></li>
+</ul>
+<h3 style="margin-top: 6px; font-size: 17px; font-weight: 600; line-height: 26px">直し方</h3>
+<p><code style="font-size: 13.5px; background: [[fill]]; padding: 3px 6px; border-radius: 6px">app.json</code> に<strong style="font-weight: 600">次の設定</strong>を足します。</p>
+
+<div style="border-radius: 16px; background: [[codebg0]]; overflow: hidden; display: flex; flex-direction: column">
+<div style="flex: none; height: 40px; padding: 0 4px 0 14px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; line-height: 16px; color: [[fg2]]"><span style="[[mono]]">app.json</span>
+<button type="button" class="hm-tap" aria-label="コードをコピー" onClick="{{ copy }}" style="height: 44px; margin: -2px 0; padding: 0 10px; display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: [[fg2]]"><sc-if value="{{ copied }}" hint-placeholder-val="{{ false }}">[[icon check 14 2.6 green]]<span role="status">コピーしました</span></sc-if><sc-if value="{{ fresh }}" hint-placeholder-val="{{ true }}">[[icon copy 14 2.2]]コピー</sc-if></button></div>
+<div class="hm-scroll" style="flex: none; padding: 0 14px 12px; overflow-x: auto; display: flex; flex-direction: column; [[mono]]; font-size: 13px; line-height: 21px">
+<sc-for list="{{ code }}" as="l" hint-placeholder-count="9">
+<span style="flex: none; white-space: pre; padding-left: {{ l.pad }}">{{ l.t }}</span>
+</sc-for>
+</div>
+</div>
+
+<div role="table" aria-label="変更の前後" style="border-radius: 16px; box-shadow: inset 0 0 0 1px [[line]]; overflow: hidden; display: flex; flex-direction: column; font-size: 14px; line-height: 20px">
+<div role="row" style="display: grid; grid-template-columns: 1.5fr 1fr 1fr; padding: 0 14px; background: [[fill]]; font-size: 13px; font-weight: 600; color: [[fg2]]"><span role="columnheader" style="padding: 9px 0">設定</span><span role="columnheader" style="padding: 9px 0">いま</span><span role="columnheader" style="padding: 9px 0">変更後</span></div>
+<div role="row" style="display: grid; grid-template-columns: 1.5fr 1fr 1fr; padding: 0 14px; align-items: center"><span role="cell" style="padding: 10px 0; [[mono]]; font-size: 13px">minSdkVersion</span><span role="cell" style="padding: 10px 0">24</span><span role="cell" style="padding: 10px 0; font-weight: 600">26</span></div>
+<div role="row" style="display: grid; grid-template-columns: 1.5fr 1fr 1fr; padding: 0 14px; align-items: center; border-top: 1px solid [[line]]"><span role="cell" style="padding: 10px 0">対応する Android</span><span role="cell" style="padding: 10px 0">7.0 以上</span><span role="cell" style="padding: 10px 0; font-weight: 600">8.0 以上</span></div>
+</div>
+
+<blockquote style="margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid [[fill2]]; font-size: 15px; line-height: 24px; color: [[fg2]]">変更したあとは、<code style="font-size: 13px; color: [[fg]]; white-space: nowrap">npx expo prebuild --clean</code> を<span style="white-space: nowrap">やり直してください。</span></blockquote>
+
+<div style="[[card]]; flex-direction: row; align-items: center; gap: 12px; padding: 12px 10px 12px 14px">
+<span style="[[tile2]]">[[icon file-diff 21 1.9]]</span>
+<span style="[[twoline]]"><span style="[[mono]]; font-size: 14px; font-weight: 500; line-height: 22px; [[ell]]">minsdk.patch</span><span style="[[note]]; line-height: 18px">変更案 · 312 B</span></span>
+<button type="button" class="hm-tap" aria-label="minsdk.patch を端末に保存" onClick="{{ save }}" style="[[pillhit]]"><span style="[[pill2]]"><sc-if value="{{ saved }}" hint-placeholder-val="{{ false }}">[[icon check 15 2.6 green]]<span role="status">保存しました</span></sc-if><sc-if value="{{ unsaved }}" hint-placeholder-val="{{ true }}">[[icon download 15 2.2]]保存</sc-if></span></button>
+</div>
+</div>
+
+<div style="align-self: flex-end; max-width: 308px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
+<button type="button" class="hm-tap" aria-label="添付した画像を開く" onClick="{{ openShot }}" style="width: 156px; height: 104px; box-sizing: border-box; padding: 16px 14px; border-radius: 20px; background: #21252b; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 7px">
+<span aria-hidden="true" style="width: 62px; height: 5px; border-radius: 3px; background: #5c6370"></span>
+<span aria-hidden="true" style="width: 112px; height: 5px; border-radius: 3px; background: #e5c07b"></span>
+<span aria-hidden="true" style="width: 90px; height: 5px; border-radius: 3px; background: #5c6370"></span>
+<span aria-hidden="true" style="width: 48px; height: 5px; border-radius: 3px; background: #5c6370"></span>
+<span aria-hidden="true" style="width: 74px; height: 5px; border-radius: 3px; background: #98c379"></span>
+<span aria-hidden="true" style="width: 30px; height: 5px; border-radius: 3px; background: #5c6370"></span>
+</button>
+<p style="[[mine]]">直った。今度はこの警告が出てる。</p>
+</div>
+
+<div style="[[turn]]">
+<button type="button" class="hm-tap" aria-expanded="{{ thinkOpen }}" onClick="{{ toggleThink }}" style="[[toolrow]]">[[icon brain 16 2.1]]<span>6 秒考えました</span><span aria-hidden="true" style="display: flex; transform: {{ thinkTurn }}; transition: transform .16s ease">[[icon chevron-right 14 2.4]]</span></button>
+<sc-if value="{{ thinkOpen }}" hint-placeholder-val="{{ false }}">
+<div style="margin: -2px 0 2px; padding: 2px 0 2px 14px; border-left: 3px solid [[fill2]]; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 22px; color: [[fg2]]; animation: hm-in .16s ease">
+<p>画像の黄色い行は警告で、エラーの行はない。</p>
+<p>中身は「古い書き方が使われている」という知らせ。最後の行でビルドは成功している。</p>
+</div>
+</sc-if>
+<p>これは<strong style="font-weight: 600">警告</strong>です。ビルドはすでに通っています。古い書き方の知らせなので、そのまま動きます。</p>
+<div style="display: flex; margin: -6px 0 -8px -13px; color: [[fg2]]">
+[[copybtn c1]]
+[[regenbtn r1]]
+</div>
+</div>
+
+</div>
+</main>
+
+<div style="[[dock]]">
+<div style="[[bar]]; height: auto; flex-direction: column; align-items: stretch">
+<sc-if value="{{ hasStaged }}" hint-placeholder-val="{{ true }}">
+<ul aria-label="送る前の添付" style="flex: none; padding: 10px 10px 2px; display: flex; gap: 10px">
+<sc-for list="{{ staged }}" as="a" hint-placeholder-count="2">
+<li style="position: relative; flex: none; width: 60px; height: 60px">
+<sc-if value="{{ a.isImage }}" hint-placeholder-val="{{ true }}">
+<span aria-hidden="true" style="width: 60px; height: 60px; box-sizing: border-box; padding: 13px 10px; border-radius: 16px; background: #21252b; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 5px"><span style="width: 24px; height: 4px; border-radius: 2px; background: #5c6370"></span><span style="width: 38px; height: 4px; border-radius: 2px; background: #e06c75"></span><span style="width: 30px; height: 4px; border-radius: 2px; background: #5c6370"></span><span style="width: 18px; height: 4px; border-radius: 2px; background: #5c6370"></span></span>
+</sc-if>
+<sc-if value="{{ a.isFile }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="width: 60px; height: 60px; border-radius: 16px; background: [[fill2]]; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px">[[icon file-text 20 1.9]]<span style="font-size: 10px; font-weight: 600; line-height: 12px; color: [[fg2]]">LOG</span></span>
+</sc-if>
+<button type="button" class="hm-tap" aria-label="{{ a.label }}" onClick="{{ a.remove }}" style="position: absolute; top: -14px; right: -14px; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><span style="width: 22px; height: 22px; border-radius: 11px; background: [[inv]]; color: [[invfg]]; box-shadow: 0 0 0 2px [[surface]]; display: flex; align-items: center; justify-content: center">[[icon x 13 2.8]]</span></button>
+</li>
+</sc-for>
+</ul>
+</sc-if>
+<div style="flex: none; height: 52px; display: flex; align-items: center">
+<button type="button" class="hm-tap" aria-label="ファイルや写真を追加" aria-expanded="{{ menuOpen }}" onClick="{{ toggleMenu }}" style="[[hit]]"><span style="display: flex; transition: transform .16s ease; transform: {{ plusTurn }}">[[icon plus 23 2]]</span></button>
+<input type="text" value="{{ text }}" placeholder="メッセージを入力" aria-label="メッセージを入力" onChange="{{ onType }}" style="flex: 1; height: 44px; font-size: 16px; padding: 0 2px">
+<button type="button" class="hm-tap" aria-label="音声入力" style="[[hit]]">[[icon mic 21 2]]</button>
+<button type="button" class="hm-tap" aria-label="送信" aria-disabled="{{ cantSend }}" style="[[hit]]"><span style="[[send]]; background: {{ sendBg }}; color: {{ sendFg }}">[[icon arrow-up 20 2.4]]</span></button>
+</div>
+</div>
+[[nav]]
+</div>
+
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="追加メニューを閉じる" onClick="{{ closeMenu }}" style="[[veil]]"></button>
+<div style="[[popover]]; left: 12px; bottom: {{ menuBottom }}; width: 216px; transform-origin: bottom left">
+<button type="button" class="hm-row" onClick="{{ addImage }}" style="[[poprow]]">[[icon image 20 2]]写真を選ぶ</button>
+<button type="button" class="hm-row" onClick="{{ addImage }}" style="[[poprow]]">[[icon camera 20 2]]カメラで撮る</button>
+<button type="button" class="hm-row" onClick="{{ addFile }}" style="[[poprow]]">[[icon paperclip 20 2]]ファイルを選ぶ</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ shotOpen }}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="添付した画像" style="position: absolute; inset: 0; z-index: 9; background: #0e0f12; color: #ffffff; display: flex; flex-direction: column; animation: hm-in .16s ease">
+<div style="flex: none; padding: 34px 12px 0; display: flex; justify-content: space-between">
+<button type="button" class="hm-tap" aria-label="画像を閉じる" onClick="{{ closeShot }}" style="width: 44px; height: 44px; border-radius: 22px; background: #2c2f36; display: flex; align-items: center; justify-content: center">[[icon x 22 2]]</button>
+<button type="button" class="hm-tap" aria-label="画像を端末に保存" style="width: 44px; height: 44px; border-radius: 22px; background: #2c2f36; display: flex; align-items: center; justify-content: center">[[icon download 20 2]]</button>
+</div>
+<div style="flex: 1; min-height: 0; padding: 0 16px; display: flex; align-items: center; justify-content: center">
+<div aria-hidden="true" style="width: 361px; height: 240px; box-sizing: border-box; padding: 34px 30px; border-radius: 14px; background: #21252b; display: flex; flex-direction: column; gap: 16px">
+<span style="width: 142px; height: 11px; border-radius: 6px; background: #5c6370"></span>
+<span style="width: 258px; height: 11px; border-radius: 6px; background: #e5c07b"></span>
+<span style="width: 206px; height: 11px; border-radius: 6px; background: #5c6370"></span>
+<span style="width: 110px; height: 11px; border-radius: 6px; background: #5c6370"></span>
+<span style="width: 170px; height: 11px; border-radius: 6px; background: #98c379"></span>
+<span style="width: 70px; height: 11px; border-radius: 6px; background: #5c6370"></span>
+</div>
+</div>
+<p style="flex: none; padding: 0 20px 36px; text-align: center; font-size: 13px; line-height: 20px; color: #b4b9c4">スクリーンショット · 10:52</p>
+</div>
+</sc-if>
+
+[[modelpop]]
+
+[[logic]]
+state = { think: false, copied: false, saved: false, shot: false, menu: false, text: '', n: 2, staged: [{ id: 1, kind: 'img' }, { id: 2, kind: 'file' }] };
+componentWillUnmount() {
+clearTimeout(this.tapTimer);
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[actsjs]]
+[[modeljs]]
+[[sendjs]]
+const has = s.staged.length > 0;
+const ready = has || s.text.trim() !== '';
+const add = (kind) => () => this.setState({ menu: false, n: s.n + 1, staged: s.staged.length < 4 ? s.staged.concat({ id: s.n + 1, kind }) : s.staged });
+const ind = '0|1|2|3|4|3|2|1|0'.split('|');
+const code = '{|"expo": {|"plugins": [|["expo-build-properties", {|"android": { "minSdkVersion": 26 }|}]|]|}|}'.split('|').map((t, i) => ({ t, pad: (ind[i] * 14) + 'px' }));
+return {
+acts, mm,
+padB: has ? '218px' : '[[dockpad]]', menuBottom: has ? '208px' : '136px',
+code,
+copied: s.copied, fresh: !s.copied,
+copy: () => {
+clearTimeout(this.timer);
+this.setState({ copied: true });
+this.timer = setTimeout(() => this.setState({ copied: false }), 1600);
+},
+saved: s.saved, unsaved: !s.saved, save: () => this.setState({ saved: true }),
+thinkOpen: s.think, thinkTurn: s.think ? 'rotate(90deg)' : 'rotate(0deg)',
+toggleThink: () => this.setState({ think: !s.think }),
+shotOpen: s.shot, openShot: () => this.setState({ shot: true }), closeShot: () => this.setState({ shot: false }),
+hasStaged: has,
+staged: s.staged.map((a) => ({ isImage: a.kind === 'img', isFile: a.kind === 'file', label: (a.kind === 'img' ? '画像' : 'ファイル') + 'を添付から外す',
+remove: () => this.setState({ staged: s.staged.filter((x) => x.id !== a.id) }) })),
+menuOpen: s.menu, plusTurn: s.menu ? 'rotate(45deg)' : 'rotate(0deg)',
+toggleMenu: () => this.setState({ menu: !s.menu }), closeMenu: () => this.setState({ menu: false }),
+addImage: add('img'), addFile: add('file'),
+text: s.text, onType: (e) => this.setState({ text: e.target.value }),
+cantSend: !ready, sendBg: send(ready).bg, sendFg: send(ready).fg,
+};
+}
+[[end]]

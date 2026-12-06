@@ -1,0 +1,141 @@
+[[head]]
+<header style="[[header]]">
+[[back to_settings|設定に戻る]]
+<h1 style="[[htitle]]">AI プロバイダー</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
+<h2 style="[[sect]]">{{ g.name }}</h2>
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="3">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.open }}" style="[[item]]">
+<span aria-hidden="true" style="[[tile]]; font-size: 17px; font-weight: 700; background: {{ r.bg }}; color: {{ r.fg }}"><sc-if value="{{ r.plain }}" hint-placeholder-val="{{ false }}">{{ r.mark }}</sc-if>[[brandof r 22]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">{{ r.name }}</span><span style="[[statline]]"><sc-if value="{{ r.set }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span></sc-if><span style="[[ell]]">{{ r.sub }}</span></span></span>
+<sc-if value="{{ r.set }}" hint-placeholder-val="{{ true }}">[[chev]]</sc-if>
+<sc-if value="{{ r.unset }}" hint-placeholder-val="{{ false }}"><span style="[[pill]]">つなぐ</span></sc-if>
+</button>
+</sc-for>
+</sc-for>
+
+<p style="flex: none; margin-top: 10px; padding: 0 20px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">ここでつないだプロバイダーのモデルを、</span><span style="white-space: nowrap">チャットと Bot で選べます。</span><span style="white-space: nowrap">キーはサーバーに保存され、端末には残りません。</span></span></p>
+[[gap 28]]
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="pv-title" style="[[sheet]]">
+[[sheethead pv-title|{{ d.title }}|close]]
+
+<sc-if value="{{ d.showInfo }}" hint-placeholder-val="{{ false }}">
+<dl style="margin-top: 6px; padding: 0 4px; display: flex; flex-direction: column">
+<div style="[[kv]]"><dt style="color: [[fg2]]">状態</dt><dd style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span>{{ d.state }}</dd></div>
+<div style="[[kv]]"><dt style="color: [[fg2]]">{{ d.idLabel }}</dt><dd style="[[ell]]">{{ d.idValue }}</dd></div>
+<div style="[[kv]]"><dt style="color: [[fg2]]">使えるモデル</dt><dd>{{ d.models }}</dd></div>
+</dl>
+<sc-if value="{{ calmOff }}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<sc-if value="{{ d.isKey }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ swap }}" style="[[secondary]]">[[icon refresh-cw 17 2.2]]キーを入れ替える</button>
+</sc-if>
+<button type="button" class="hm-tap" onClick="{{ askOff }}" style="[[danger]]">[[icon unplug 17 2.2 red]]{{ d.offLabel }}</button>
+</div>
+</sc-if>
+<sc-if value="{{ sure }}" hint-placeholder-val="{{ false }}">
+<p role="alert" style="margin-top: 8px; padding: 0 4px; [[dialogbody]]">{{ d.name }} のモデルを選べなくなります。<span style="white-space: nowrap">もう一度つなぐには、</span><span style="white-space: nowrap">キーやサインインが必要です。</span></p>
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ keepOn }}" style="[[secondary]]">やめる</button>
+<button type="button" class="hm-tap" onClick="{{ unlink }}" style="[[danger]]">[[icon unplug 17 2.2 red]]{{ d.offLabel }}</button>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{ d.showKey }}" hint-placeholder-val="{{ false }}">
+<label for="pv-key" style="[[lab]]; margin-top: 8px; padding: 0 4px">{{ d.keyLabel }}</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 6px 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center; gap: 8px">
+<input id="pv-key" type="{{ keyType }}" value="{{ draft }}" onChange="{{ onDraft }}" placeholder="キーを貼り付け" autocomplete="off" style="flex: 1; height: 52px; font-size: 16px; [[mono]]">
+<button type="button" class="hm-tap" aria-label="キーを表示" aria-pressed="{{ shown }}" onClick="{{ toggleShown }}" style="[[hit]]; color: [[fg2]]"><sc-if value="{{ shown }}" hint-placeholder-val="{{ false }}">[[icon eye-off 20 2]]</sc-if><sc-if value="{{ hidden }}" hint-placeholder-val="{{ true }}">[[icon eye 20 2]]</sc-if></button>
+</div>
+<p style="margin-top: 8px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon lock 14 2.2]]</span><span><span style="white-space: nowrap">保存するとサーバーに書き込まれます。</span><span style="white-space: nowrap">保存したあとは、このアプリにも表示されません。</span></span></p>
+<button type="button" class="hm-tap" aria-disabled="{{ cantSave }}" onClick="{{ save }}" style="[[primary]]; margin-top: 14px; background: {{ saveBg }}; color: {{ saveFg }}"><sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}">[[spin 16]]確認しています…</sc-if><sc-if value="{{ calm }}" hint-placeholder-val="{{ true }}">保存して確認</sc-if></button>
+</sc-if>
+
+<sc-if value="{{ d.showOauth }}" hint-placeholder-val="{{ false }}">
+<p style="margin-top: 6px; padding: 0 4px; [[dialogbody]]">ブラウザを開いて {{ d.name }} に<span style="white-space: nowrap">サインインします。</span><span style="white-space: nowrap">終わるとこの画面に戻ります。</span></p>
+<button type="button" class="hm-tap" aria-disabled="{{ busy }}" onClick="{{ signIn }}" style="[[primary]]; margin-top: 14px"><sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}">[[spin 16]]ブラウザで待っています…</sc-if><sc-if value="{{ calm }}" hint-placeholder-val="{{ true }}">[[icon external-link 18 2.2]]ブラウザでサインイン</sc-if></button>
+</sc-if>
+
+<sc-if value="{{ d.showLocal }}" hint-placeholder-val="{{ false }}">
+<label for="pv-url" style="[[lab]]; margin-top: 8px; padding: 0 4px">アドレス</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center">
+<input id="pv-url" type="url" value="{{ url }}" onChange="{{ onUrl }}" autocomplete="off" style="flex: 1; height: 52px; font-size: 15px; [[mono]]">
+</div>
+<p style="margin-top: 8px; padding: 0 4px; [[note]]">サーバーから見たアドレスを入れます。キーは要りません。</p>
+<button type="button" class="hm-tap" aria-disabled="{{ busy }}" onClick="{{ signIn }}" style="[[primary]]; margin-top: 14px"><sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}">[[spin 16]]確認しています…</sc-if><sc-if value="{{ calm }}" hint-placeholder-val="{{ true }}">保存して確認</sc-if></button>
+</sc-if>
+</section>
+</sc-if>
+
+[[logic]]
+state = { on: { anthropic: true, nous: true }, open: null, sure: false, swap: false, draft: '', shown: false, busy: false, url: 'http://localhost:11434' };
+list = [
+{ id: 'anthropic', name: 'Anthropic', kind: 'key', models: '3', saved: '12/1 に保存' },
+{ id: 'nous', name: 'Nous Portal', kind: 'oauth', models: '2', saved: 'hana@example.com' },
+{ id: 'openai', name: 'OpenAI', kind: 'key', models: '4' },
+{ id: 'gemini', name: 'Google Gemini', kind: 'key', models: '3' },
+{ id: 'openrouter', name: 'OpenRouter', kind: 'key', models: '多数' },
+{ id: 'ollama', name: 'Ollama', kind: 'local', models: '2' },
+];
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[brandjs]]
+const how = { key: 'API キー', oauth: 'サインイン', local: 'サーバー上のモデル' };
+const row = (p) => {
+const set = !!s.on[p.id];
+return Object.assign(brandOf('[[brandstyle]]', p.id), { i: { [p.id]: true }, name: p.name, mark: p.name.slice(0, 1), set, unset: !set, sub: set ? (p.kind === 'oauth' ? 'サインイン済み' : p.kind === 'local' ? '接続済み' : 'API キー · 設定済み') : how[p.kind],
+label: p.name + '、' + (set ? '接続済み' : '未接続'), open: () => this.setState({ open: p.id, sure: false, swap: false, draft: '', shown: false, busy: false }) });
+};
+const mine = this.list.filter((p) => s.on[p.id]);
+const rest = this.list.filter((p) => !s.on[p.id]);
+const p = this.list.find((x) => x.id === s.open);
+const set = !!p && !!s.on[p.id];
+const info = set && !s.swap;
+const typed = s.draft.trim().length >= 8;
+const finish = () => {
+clearTimeout(this.timer);
+this.setState({ busy: true });
+this.timer = setTimeout(() => this.setState({ busy: false, open: null, swap: false, draft: '', on: Object.assign({}, s.on, { [p.id]: true }) }), 1400);
+};
+return {
+groups: [{ name: '接続済み', rows: mine.map(row) }, { name: '追加できる', rows: rest.map(row) }].filter((g) => g.rows.length),
+sheetOpen: !!p,
+d: p ? {
+name: p.name, title: info ? p.name : set ? 'キーを入れ替える' : p.name + ' をつなぐ', keyLabel: set ? p.name + ' の新しいキー' : 'API キー',
+showInfo: info, isKey: p.kind === 'key',
+state: p.kind === 'oauth' ? 'サインイン済み' : p.kind === 'local' ? '接続済み' : '設定済み',
+idLabel: p.kind === 'oauth' ? 'アカウント' : p.kind === 'local' ? 'アドレス' : 'キー',
+idValue: p.kind === 'local' ? s.url : (p.saved || '今日保存'),
+models: p.models, offLabel: p.kind === 'oauth' ? 'サインアウト' : '接続を解除',
+showKey: p.kind === 'key' && !info, showOauth: p.kind === 'oauth' && !info, showLocal: p.kind === 'local' && !info,
+} : {},
+draft: s.draft, url: s.url, shown: s.shown, hidden: !s.shown, keyType: s.shown ? 'text' : 'password',
+busy: s.busy, calm: !s.busy,
+cantSave: !typed || s.busy, saveBg: typed ? '[[inv]]' : '[[fill2]]', saveFg: typed ? '[[invfg]]' : '[[fg2]]',
+onDraft: (e) => this.setState({ draft: e.target.value }),
+onUrl: (e) => this.setState({ url: e.target.value }),
+toggleShown: () => this.setState({ shown: !s.shown }),
+save: () => { if (typed && !s.busy) finish(); },
+signIn: () => { if (!s.busy) finish(); },
+swap: () => this.setState({ swap: true, draft: '', shown: false }),
+sure: s.sure, calmOff: !s.sure,
+askOff: () => this.setState({ sure: true }),
+keepOn: () => this.setState({ sure: false }),
+unlink: () => this.setState({ open: null, sure: false, on: Object.assign({}, s.on, { [p.id]: false }) }),
+close: () => { clearTimeout(this.timer); this.setState({ open: null, busy: false }); },
+};
+}
+[[end]]

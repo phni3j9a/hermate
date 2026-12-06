@@ -1,0 +1,137 @@
+[[head]]
+<header style="[[header]]">
+<a href="[[to_history]]" class="hm-tap" aria-label="チャット履歴を開く" style="[[circle]]">[[icon menu-2 22 2]]</a>
+<span style="[[hpill]]; padding: 0 12px 0 18px; gap: 4px; font-size: 15px; font-weight: 600">Sonnet 5.5[[icon chevron-down 16 2.4 fg2]]</span>
+<span aria-hidden="true" style="[[hspace]]"></span>
+</header>
+
+<main style="flex: 1; min-height: 0; box-sizing: border-box; padding: 64px 28px [[dockpad]]; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center">
+<sc-if value="{{ hearing }}" hint-placeholder-val="{{ true }}">
+<p role="status" style="[[statline]]; height: 24px; gap: 8px; color: [[fg2]]"><sc-if value="{{ isRec }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="flex: none; width: 8px; height: 8px; border-radius: 4px; background: [[fg]]; animation: hm-pulse 1.2s ease-in-out infinite"></span></sc-if><sc-if value="{{ isBusy }}" hint-placeholder-val="{{ false }}">[[spin 14]]</sc-if>{{ label }}</p>
+<p aria-live="polite" style="margin-top: 12px; min-height: 102px; font-size: 22px; font-weight: 600; line-height: 34px; letter-spacing: -0.01em">{{ heard }}<sc-if value="{{ isRec }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="display: inline-block; width: 2px; height: 24px; margin-left: 3px; vertical-align: -4px; border-radius: 1px; background: [[fg2]]; animation: hm-blink 1s steps(1) infinite"></span></sc-if></p>
+<a href="[[to_chatvoice]]" class="hm-tap" style="margin-top: 20px; height: 44px; padding: 0 18px 0 14px; border-radius: 22px; background: [[fill]]; color: [[fg]]; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">[[icon audio-lines 18 2.2]]声で会話する</a>
+</sc-if>
+<sc-if value="{{ resting }}" hint-placeholder-val="{{ false }}">
+<h1 style="font-size: 26px; font-weight: 600; line-height: 36px; letter-spacing: -0.01em; margin-top: -16px">何から始めますか？</h1>
+</sc-if>
+</main>
+
+<div style="[[dock]]">
+<sc-if value="{{ isRec }}" hint-placeholder-val="{{ true }}">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="音声入力をやめる" onClick="{{ cancel }}" style="[[hit]]">[[icon x 22 2]]</button>
+<div aria-hidden="true" style="flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; justify-content: center; gap: 3px; overflow: hidden">
+<sc-for list="{{ bars }}" as="b" hint-placeholder-count="30">
+<span style="flex: none; width: 3px; height: {{ b.h }}; border-radius: 2px; background: [[fg]]; animation: hm-wave {{ b.d }} ease-in-out {{ b.delay }} infinite"></span>
+</sc-for>
+</div>
+<span aria-label="録音の長さ 4 秒" style="flex: none; padding: 0 6px 0 8px; [[mono]]; font-size: 13px; line-height: 20px; color: [[fg2]]">0:04</span>
+<button type="button" class="hm-tap" aria-label="話し終えて文字にする" onClick="{{ done }}" style="[[hit]]"><span style="[[send]]; background: [[inv]]; color: [[invfg]]">[[icon check 20 2.6]]</span></button>
+</div>
+</sc-if>
+<sc-if value="{{ isBusy }}" hint-placeholder-val="{{ false }}">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="音声入力をやめる" onClick="{{ cancel }}" style="[[hit]]">[[icon x 22 2]]</button>
+<div aria-hidden="true" style="flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; justify-content: center; gap: 3px; overflow: hidden">
+<sc-for list="{{ bars }}" as="b" hint-placeholder-count="30">
+<span style="flex: none; width: 3px; height: 3px; border-radius: 2px; background: [[fg2]]"></span>
+</sc-for>
+</div>
+<span aria-hidden="true" style="[[hit]]"></span>
+</div>
+</sc-if>
+<sc-if value="{{ resting }}" hint-placeholder-val="{{ false }}">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="ファイルや写真を追加" aria-expanded="{{ am.open }}" onClick="{{ am.toggle }}" style="[[hit]]">[[plusmark]]</button>
+<input type="text" value="{{ text }}" placeholder="メッセージを入力" aria-label="メッセージを入力" onChange="{{ onType }}" style="flex: 1; height: 44px; font-size: 16px; padding: 0 2px">
+<button type="button" class="hm-tap" aria-label="音声入力" onClick="{{ again }}" style="[[hit]]">[[icon mic 21 2]]</button>
+<sc-if value="{{ typed }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_chat]]" class="hm-tap" aria-label="送信" style="[[hit]]; color: [[invfg]]"><span style="[[send]]; background: [[inv]]">[[icon arrow-up 20 2.4]]</span></a>
+</sc-if>
+<sc-if value="{{ blank }}" hint-placeholder-val="{{ true }}">
+<button type="button" aria-label="送信" aria-disabled="true" style="[[hit]]; cursor: default"><span style="[[send]]; background: [[fill]]; color: [[fg2]]">[[icon arrow-up 20 2.4]]</span></button>
+</sc-if>
+</div>
+</sc-if>
+[[nav]]
+</div>
+
+<sc-if value="{{ needPerm }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_home]]" aria-label="閉じる" style="[[shade]]"></a>
+<section role="dialog" aria-labelledby="dv-perm" style="[[sheet]]; padding-top: 24px; align-items: center; text-align: center">
+<span aria-hidden="true" style="flex: none; width: 56px; height: 56px; border-radius: 28px; background: [[fill2]]; display: flex; align-items: center; justify-content: center">[[icon mic 26 1.9]]</span>
+<h2 id="dv-perm" style="margin-top: 14px; [[dialogtitle]]">マイクを使えるようにしますか？</h2>
+<p style="margin-top: 6px; max-width: 300px; [[dialogbody]]"><span style="white-space: nowrap">話した内容を文字にするために使います。</span><span style="white-space: nowrap">マイクを使うのは、音声入力と音声会話の</span><span style="white-space: nowrap">あいだだけです。</span></p>
+<div style="align-self: stretch; margin-top: 18px; display: flex; gap: 8px">
+<a href="[[to_home]]" class="hm-tap" style="[[secondary]]; height: 52px; border-radius: 26px">あとで</a>
+<button type="button" class="hm-tap" onClick="{{ allow }}" style="[[primary]]; flex: 1.4">許可する</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ noServer }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_home]]" aria-label="閉じる" style="[[shade]]"></a>
+<section role="dialog" aria-labelledby="dv-srv" style="[[sheet]]; padding-top: 24px">
+<div style="display: flex; align-items: center; gap: 10px; padding: 0 4px">[[icon triangle-alert 20 2.2 yellow]]<h2 id="dv-srv" style="[[dialogtitle]]">音声入力はまだ使えません</h2></div>
+<p style="margin-top: 8px; padding: 0 4px; [[dialogbody]]"><span style="white-space: nowrap">サーバーで音声認識が使える状態になっていません。</span><span style="white-space: nowrap">サーバーの設定で音声認識の方法を選ぶと、ここから</span><span style="white-space: nowrap">話して入力できます。</span></p>
+<dl style="margin-top: 12px; border-radius: 16px; background: [[fill2]]; padding: 2px 14px; display: flex; flex-direction: column">
+<div style="[[kv]]"><dt style="color: [[fg2]]">設定の場所</dt><dd style="[[mono]]; font-size: 13px">config.yaml の stt</dd></div>
+<div style="[[kv]]; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">いまの状態</dt><dd role="status" style="display: flex; align-items: center; gap: 6px; font-size: 14px"><sc-if value="{{ checking }}" hint-placeholder-val="{{ false }}">[[spin 13]]確認しています…</sc-if><sc-if value="{{ calm }}" hint-placeholder-val="{{ true }}">使えません</sc-if></dd></div>
+</dl>
+<div style="margin-top: 16px; display: flex; gap: 8px">
+<a href="[[to_home]]" class="hm-tap" style="[[secondary]]; height: 52px; border-radius: 26px">閉じる</a>
+<button type="button" class="hm-tap" aria-disabled="{{ checking }}" onClick="{{ recheck }}" style="[[primary]]; flex: 1.4">[[icon refresh-cw 18 2.2]]もう一度確認</button>
+</div>
+</section>
+</sc-if>
+
+[[attachpop 136]]
+
+[[logic state|使える,マイクの許可が必要,サーバーで使えない|@state0]]
+state = { phase: null, text: '', checking: false };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && (this.state.phase || this.state.checking)) {
+clearTimeout(this.timer);
+this.setState({ phase: null, text: '', checking: false });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[attachjs]]
+const named = { '使える': 'rec', 'マイクの許可が必要': 'perm', 'サーバーで使えない': 'server' };
+const phase = s.phase || named[this.props.state] || 'rec';
+const full = '出張の持ち物リストをまとめて。来週、2 泊です。';
+const rec = phase === 'rec';
+const busy = phase === 'busy';
+const rest = phase === 'idle' || phase === 'perm' || phase === 'server';
+const hs = '8|14|22|12|28|18|10|24|16|30|20|12|26|14|32|22|10|18|28|16|24|12|30|20|14|26|10|22|16|8'.split('|');
+const typed = s.text.trim() !== '';
+return {
+am,
+hearing: rec || busy, isRec: rec, isBusy: busy, resting: rest,
+label: rec ? '聴いています' : '文字にしています…',
+heard: rec ? '出張の持ち物リストをまとめて。来週、2 泊で、' : full,
+bars: hs.map((h, i) => ({ h: h + 'px', d: (0.7 + (i % 5) * 0.14).toFixed(2) + 's', delay: '-' + ((i * 37) % 100 / 100).toFixed(2) + 's' })),
+done: () => {
+clearTimeout(this.timer);
+this.setState({ phase: 'busy' });
+this.timer = setTimeout(() => this.setState({ phase: 'idle', text: full }), 1300);
+},
+cancel: () => { clearTimeout(this.timer); this.setState({ phase: 'idle', text: '' }); },
+again: () => this.setState({ phase: 'rec', text: '' }),
+text: s.text, typed, blank: !typed,
+onType: (e) => this.setState({ text: e.target.value }),
+needPerm: phase === 'perm', allow: () => this.setState({ phase: 'rec' }),
+noServer: phase === 'server', checking: s.checking, calm: !s.checking,
+recheck: () => {
+if (s.checking) return;
+clearTimeout(this.timer);
+this.setState({ checking: true });
+this.timer = setTimeout(() => this.setState({ checking: false, phase: 'rec' }), 1500);
+},
+};
+}
+[[end]]

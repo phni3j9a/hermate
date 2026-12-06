@@ -1,0 +1,94 @@
+[[head]]
+<header style="[[header]]">
+[[back to_botdetail|コハルの詳細に戻る]]
+<h1 style="[[htitle]]; gap: 6px"><span style="flex: none; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center">[[face haru 34]]</span>コハルの機能</h1>
+<span aria-hidden="true" style="[[hspace]]"></span>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 58]]
+<div style="flex: none; display: flex; flex-direction: column">[[segs tabs|機能の種類]]</div>
+
+<label style="[[search]]; flex: none; margin-top: 12px; background: [[surface]]; box-shadow: [[elev]]">[[icon search 18 2.2 fg2]]<input type="text" value="{{ q }}" onChange="{{ onQ }}" placeholder="{{ qHint }}" aria-label="{{ qHint }}" style="flex: 1; height: 44px; font-size: 15px"></label>
+
+<p style="flex: none; margin-top: 12px; padding: 0 4px; display: flex; justify-content: space-between; gap: 12px; [[note]]"><span style="font-weight: 600">{{ countText }}</span><span>変更はすぐに反映されます</span></p>
+
+<sc-if value="{{ some }}" hint-placeholder-val="{{ true }}">
+<div style="[[card]]; margin-top: 6px">
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="7">
+<sc-if value="{{ r.line }}" hint-placeholder-val="{{ true }}">[[hr0]]</sc-if>
+<div style="[[row]]; min-height: 64px; padding-right: 12px"><span style="[[twoline]]; padding: 10px 0"><span style="display: flex; align-items: center; gap: 8px"><span style="font-weight: 500; [[ell]]">{{ r.name }}</span><sc-if value="{{ r.warn }}" hint-placeholder-val="{{ false }}"><span style="flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 18px; color: [[fg2]]"><span aria-hidden="true" style="[[dot]]; background: [[yellow]]"></span>認証が必要</span></sc-if></span><span style="[[note]]; [[ell]]">{{ r.desc }}</span></span>[[switch r.sw|有効]]</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 40px; text-align: center; [[emptybody]]">「{{ q }}」に一致するものはありません。</p>
+</sc-if>
+
+<sc-if value="{{ isTools }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 10px; padding: 0 4px; [[note]]">すべてオフにすると、既定のツールに戻ります。</p>
+</sc-if>
+<sc-if value="{{ isMcp }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_mcpadd]]" class="hm-tap" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: [[fg]]">[[icon plus 18 2.2]]MCP サーバーを追加</a>
+</sc-if>
+
+[[gap 28]]
+</main>
+
+[[logic]]
+state = { tab: 'スキル', q: '', off: { arxiv: true, 'competitor-news-monitor': true, terminal: true, image_gen: true, tts: true, github: true } };
+renderVals() {
+const s = this.state;
+[[swjs]]
+[[segjs]]
+const data = {
+'スキル': [
+{ id: 'google-workspace', desc: 'Gmail、カレンダー、ドライブを扱う' },
+{ id: 'email-inbox-triage', desc: '受信メールを仕分けて、要返信を出す' },
+{ id: 'weekly-review-planning', desc: '週次レビューと翌週の計画' },
+{ id: 'meeting-action-items', desc: '会議メモから宿題を抜き出す' },
+{ id: 'document-to-action-items', desc: '文書からやることを抜き出す' },
+{ id: 'pdf', desc: 'PDF を読む、まとめる' },
+{ id: 'maps', desc: '場所と経路を調べる' },
+{ id: 'microsoft-office', desc: 'Word、Excel、PowerPoint を扱う' },
+{ id: 'obsidian', desc: 'Obsidian のノートを読み書きする' },
+{ id: 'himalaya', desc: 'IMAP のメールを扱う' },
+{ id: 'grounded-citations', desc: '出典つきで答える' },
+{ id: 'product-price-monitor', desc: '商品の価格を見張る' },
+{ id: 'arxiv', desc: '論文を探して読む' },
+{ id: 'competitor-news-monitor', desc: '競合のニュースを追う' },
+],
+'ツール': [
+{ id: 'web', name: 'ウェブ検索', desc: '検索とページの取得' },
+{ id: 'browser', name: 'ブラウザ', desc: 'ページを開いて操作する' },
+{ id: 'file', name: 'ファイル', desc: '読む、書く、探す' },
+{ id: 'terminal', name: 'ターミナル', desc: 'コマンドを実行する' },
+{ id: 'vision', name: '画像を見る', desc: '画像の内容を読み取る' },
+{ id: 'image_gen', name: '画像を作る', desc: '画像を生成する' },
+{ id: 'memory', name: 'メモリ', desc: '覚えておく、思い出す' },
+{ id: 'cronjob', name: 'ルーティン', desc: '決まった時刻に動く' },
+{ id: 'delegation', name: 'ほかの Bot に頼む', desc: 'Bot どうしでやりとりする' },
+{ id: 'computer_use', name: 'コンピューター操作', desc: '画面を見て操作する' },
+{ id: 'tts', name: '読み上げ', desc: '返信を音声にする' },
+],
+'MCP': [
+{ id: 'context7', desc: '接続済み · 2 ツール' },
+{ id: 'github', desc: 'HTTP · OAuth', warn: true },
+],
+};
+const all = data[s.tab];
+const q = s.q.trim().toLowerCase();
+const shown = all.filter((r) => q === '' || ((r.name || '') + ' ' + r.id + ' ' + r.desc).toLowerCase().indexOf(q) >= 0);
+const onCount = all.filter((r) => !s.off[r.id]).length;
+return {
+tabs: seg(['スキル', 'ツール', 'MCP'], s.tab, (tab) => this.setState({ tab, q: '' })),
+q: s.q, onQ: (e) => this.setState({ q: e.target.value }),
+qHint: s.tab === 'スキル' ? 'スキルを絞り込み' : s.tab === 'ツール' ? 'ツールを絞り込み' : 'サーバーを絞り込み',
+countText: onCount + ' / ' + all.length + ' 有効',
+some: shown.length > 0, none: shown.length === 0,
+isTools: s.tab === 'ツール', isMcp: s.tab === 'MCP',
+rows: shown.map((r, i) => ({ name: r.name || r.id, desc: r.desc, warn: !!r.warn, line: i > 0, sw: sw(!s.off[r.id], () => this.setState({ off: Object.assign({}, s.off, { [r.id]: !s.off[r.id] }) })) })),
+};
+}
+[[end]]

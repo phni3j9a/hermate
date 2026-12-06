@@ -1,0 +1,72 @@
+[
+ [
+  "ChatRich",
+  "D-ChatRich",
+  "chat",
+  "Chat 会話 · 添付と Markdown",
+  {}
+ ],
+ [
+  "ToolDetail",
+  "D-ToolDetail",
+  "chat",
+  "Chat · ツールの詳細",
+  {
+   "tool0": "ファイルの読み取り"
+  }
+ ],
+ [
+  "ChatDictate",
+  "D-ChatDictate",
+  "chat",
+  "Chat · 音声入力",
+  {
+   "state0": "使える"
+  }
+ ],
+ [
+  "ChatVoice",
+  "D-ChatVoice",
+  "",
+  "Chat · 音声会話",
+  {
+   "state0": "聴いています"
+  }
+ ],
+ [
+  "ChatError",
+  "D-ChatError",
+  "chat",
+  "Chat 会話 · エラーと再接続",
+  {
+   "state0": "再接続中"
+  }
+ ],
+ [
+  "ChatSearch",
+  "D-ChatSearch",
+  "",
+  "Chat · 検索",
+  {
+   "q0": ""
+  }
+ ],
+ [
+  "ChatSearchHits",
+  "D-ChatSearch",
+  "",
+  "Chat · 検索結果",
+  {
+   "q0": "通知"
+  }
+ ],
+ [
+  "Archive",
+  "D-Archive",
+  "",
+  "アーカイブ済みチャット",
+  {
+   "state0": "あり"
+  }
+ ]
+]

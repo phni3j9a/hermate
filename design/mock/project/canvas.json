@@ -1,0 +1,1306 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-04T13:41:31Z"
+ },
+ "title": "HerMate モック",
+ "launch": {
+  "view": "canvas",
+  "page": "onehalf"
+ },
+ "pages": [
+  {
+   "id": "directions",
+   "name": "方向 3 案"
+  },
+  {
+   "id": "onehalf",
+   "name": "D One Half ライト"
+  },
+  {
+   "id": "onehalf-dark",
+   "name": "D One Half ダーク"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "A 紙 · Bot 一覧",
+   "is_interactive": true
+  },
+  "B-Bots.dc.html": {
+   "x": 473,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "B 夜 · Bot 一覧",
+   "is_interactive": true
+  },
+  "C-Bots.dc.html": {
+   "x": 946,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "C 色 · Bot 一覧",
+   "is_interactive": true
+  },
+  "A-Chat.dc.html": {
+   "x": 0,
+   "y": 906,
+   "w": 393,
+   "h": 786,
+   "title": "A 紙 · Chat",
+   "is_interactive": true
+  },
+  "B-Chat.dc.html": {
+   "x": 473,
+   "y": 906,
+   "w": 393,
+   "h": 786,
+   "title": "B 夜 · Chat",
+   "is_interactive": true
+  },
+  "C-Chat.dc.html": {
+   "x": 946,
+   "y": 906,
+   "w": 393,
+   "h": 786,
+   "title": "C 色 · Chat",
+   "is_interactive": true
+  },
+  "D-SignIn-Light.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "サインイン",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Offline-Light.dc.html": {
+   "x": 473,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "接続できません",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Settings-Light.dc.html": {
+   "x": 946,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Server-Light.dc.html": {
+   "x": 1419,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · 接続先",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ModelPicker-Light.dc.html": {
+   "x": 1892,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · 既定のモデル",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Providers-Light.dc.html": {
+   "x": 2365,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · AI プロバイダー",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Push-Light.dc.html": {
+   "x": 2838,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · プッシュ通知",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-About-Light.dc.html": {
+   "x": 3311,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · このアプリについて",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Home-Light.dc.html": {
+   "x": 0,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat ホーム",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Chat-Light.dc.html": {
+   "x": 473,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · 承認",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatAsk-Light.dc.html": {
+   "x": 946,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · 質問",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatRich-Light.dc.html": {
+   "x": 1419,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · 添付と Markdown",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ToolDetail-Light.dc.html": {
+   "x": 1892,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · ツールの詳細",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatDictate-Light.dc.html": {
+   "x": 2365,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 音声入力",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatVoice-Light.dc.html": {
+   "x": 2838,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 音声会話",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatError-Light.dc.html": {
+   "x": 3311,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · エラーと再接続",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-History-Light.dc.html": {
+   "x": 0,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "履歴ドロワー",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatSearch-Light.dc.html": {
+   "x": 473,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 検索",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ChatSearchHits-Light.dc.html": {
+   "x": 946,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 検索結果",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Archive-Light.dc.html": {
+   "x": 1419,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "アーカイブ済みチャット",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Inbox-Light.dc.html": {
+   "x": 1892,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "受信トレイ",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-InboxEmpty-Light.dc.html": {
+   "x": 2365,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "受信トレイ · 空",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Bots-Light.dc.html": {
+   "x": 0,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 一覧",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotsEmpty-Light.dc.html": {
+   "x": 473,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 一覧 · 空",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotMenu-Light.dc.html": {
+   "x": 946,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 一覧 · 長押しメニュー",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotSearch-Light.dc.html": {
+   "x": 1419,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 検索",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotChat-Light.dc.html": {
+   "x": 1892,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot Chat",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotDetail-Light.dc.html": {
+   "x": 2365,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 詳細",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotNew-Light.dc.html": {
+   "x": 2838,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 作成",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotEdit-Light.dc.html": {
+   "x": 3311,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 編集",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Avatar-Light.dc.html": {
+   "x": 3784,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · アイコンを選ぶ",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-BotModel-Light.dc.html": {
+   "x": 4257,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · モデルを選ぶ",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Skills-Light.dc.html": {
+   "x": 0,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · スキルとツール",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Library-Light.dc.html": {
+   "x": 473,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · ライブラリ",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Computer-Light.dc.html": {
+   "x": 946,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · コンピューター",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ComputerYou-Light.dc.html": {
+   "x": 1419,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · コンピューター · 手動操作",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Routines-Light.dc.html": {
+   "x": 1892,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン一覧",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-RoutinesEmpty-Light.dc.html": {
+   "x": 2365,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン一覧 · 空",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-RoutineNew-Light.dc.html": {
+   "x": 2838,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン作成",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-RoutineRuns-Light.dc.html": {
+   "x": 3311,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン · 実行履歴",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Group-Light.dc.html": {
+   "x": 0,
+   "y": 6030,
+   "w": 393,
+   "h": 786,
+   "title": "グループチャット",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-GroupNew-Light.dc.html": {
+   "x": 473,
+   "y": 6030,
+   "w": 393,
+   "h": 786,
+   "title": "グループ作成",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-GroupDetail-Light.dc.html": {
+   "x": 946,
+   "y": 6030,
+   "w": 393,
+   "h": 786,
+   "title": "グループ詳細",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Connectors-Light.dc.html": {
+   "x": 0,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ一覧",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ConnectorsEmpty-Light.dc.html": {
+   "x": 473,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ一覧 · 空",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Catalog-Light.dc.html": {
+   "x": 946,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · アプリをつなぐ",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-AppDetail-Light.dc.html": {
+   "x": 1419,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · アプリの詳細",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-McpAdd-Light.dc.html": {
+   "x": 1892,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · MCP サーバーを追加",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-McpDetail-Light.dc.html": {
+   "x": 2365,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · MCP サーバーの詳細",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-McpAuth-Light.dc.html": {
+   "x": 2838,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · MCP サーバー · 認証が必要",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Vault-Light.dc.html": {
+   "x": 3311,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · 保管庫",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-VaultItem-Light.dc.html": {
+   "x": 3784,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · ログインの詳細",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-VaultNew-Light.dc.html": {
+   "x": 4257,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · 保管庫に追加",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-Managers-Light.dc.html": {
+   "x": 4730,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · パスワード管理",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-ApiKeys-Light.dc.html": {
+   "x": 5203,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · API キー",
+   "page": "onehalf",
+   "is_interactive": true
+  },
+  "D-SignIn-Dark.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "サインイン",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Offline-Dark.dc.html": {
+   "x": 473,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "接続できません",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Settings-Dark.dc.html": {
+   "x": 946,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Server-Dark.dc.html": {
+   "x": 1419,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · 接続先",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ModelPicker-Dark.dc.html": {
+   "x": 1892,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · 既定のモデル",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Providers-Dark.dc.html": {
+   "x": 2365,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · AI プロバイダー",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Push-Dark.dc.html": {
+   "x": 2838,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · プッシュ通知",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-About-Dark.dc.html": {
+   "x": 3311,
+   "y": 0,
+   "w": 393,
+   "h": 786,
+   "title": "設定 · このアプリについて",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Home-Dark.dc.html": {
+   "x": 0,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat ホーム",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Chat-Dark.dc.html": {
+   "x": 473,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · 承認",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatAsk-Dark.dc.html": {
+   "x": 946,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · 質問",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatRich-Dark.dc.html": {
+   "x": 1419,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · 添付と Markdown",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ToolDetail-Dark.dc.html": {
+   "x": 1892,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · ツールの詳細",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatDictate-Dark.dc.html": {
+   "x": 2365,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 音声入力",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatVoice-Dark.dc.html": {
+   "x": 2838,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 音声会話",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatError-Dark.dc.html": {
+   "x": 3311,
+   "y": 1206,
+   "w": 393,
+   "h": 786,
+   "title": "Chat 会話 · エラーと再接続",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-History-Dark.dc.html": {
+   "x": 0,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "履歴ドロワー",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatSearch-Dark.dc.html": {
+   "x": 473,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 検索",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ChatSearchHits-Dark.dc.html": {
+   "x": 946,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "Chat · 検索結果",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Archive-Dark.dc.html": {
+   "x": 1419,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "アーカイブ済みチャット",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Inbox-Dark.dc.html": {
+   "x": 1892,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "受信トレイ",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-InboxEmpty-Dark.dc.html": {
+   "x": 2365,
+   "y": 2412,
+   "w": 393,
+   "h": 786,
+   "title": "受信トレイ · 空",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Bots-Dark.dc.html": {
+   "x": 0,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 一覧",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotsEmpty-Dark.dc.html": {
+   "x": 473,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 一覧 · 空",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotMenu-Dark.dc.html": {
+   "x": 946,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 一覧 · 長押しメニュー",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotSearch-Dark.dc.html": {
+   "x": 1419,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 検索",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotChat-Dark.dc.html": {
+   "x": 1892,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot Chat",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotDetail-Dark.dc.html": {
+   "x": 2365,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 詳細",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotNew-Dark.dc.html": {
+   "x": 2838,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 作成",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotEdit-Dark.dc.html": {
+   "x": 3311,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot 編集",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Avatar-Dark.dc.html": {
+   "x": 3784,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · アイコンを選ぶ",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-BotModel-Dark.dc.html": {
+   "x": 4257,
+   "y": 3618,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · モデルを選ぶ",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Skills-Dark.dc.html": {
+   "x": 0,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · スキルとツール",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Library-Dark.dc.html": {
+   "x": 473,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · ライブラリ",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Computer-Dark.dc.html": {
+   "x": 946,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · コンピューター",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ComputerYou-Dark.dc.html": {
+   "x": 1419,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "Bot · コンピューター · 手動操作",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Routines-Dark.dc.html": {
+   "x": 1892,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン一覧",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-RoutinesEmpty-Dark.dc.html": {
+   "x": 2365,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン一覧 · 空",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-RoutineNew-Dark.dc.html": {
+   "x": 2838,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン作成",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-RoutineRuns-Dark.dc.html": {
+   "x": 3311,
+   "y": 4824,
+   "w": 393,
+   "h": 786,
+   "title": "ルーティン · 実行履歴",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Group-Dark.dc.html": {
+   "x": 0,
+   "y": 6030,
+   "w": 393,
+   "h": 786,
+   "title": "グループチャット",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-GroupNew-Dark.dc.html": {
+   "x": 473,
+   "y": 6030,
+   "w": 393,
+   "h": 786,
+   "title": "グループ作成",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-GroupDetail-Dark.dc.html": {
+   "x": 946,
+   "y": 6030,
+   "w": 393,
+   "h": 786,
+   "title": "グループ詳細",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Connectors-Dark.dc.html": {
+   "x": 0,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ一覧",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ConnectorsEmpty-Dark.dc.html": {
+   "x": 473,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ一覧 · 空",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Catalog-Dark.dc.html": {
+   "x": 946,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · アプリをつなぐ",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-AppDetail-Dark.dc.html": {
+   "x": 1419,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · アプリの詳細",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-McpAdd-Dark.dc.html": {
+   "x": 1892,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · MCP サーバーを追加",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-McpDetail-Dark.dc.html": {
+   "x": 2365,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · MCP サーバーの詳細",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-McpAuth-Dark.dc.html": {
+   "x": 2838,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · MCP サーバー · 認証が必要",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Vault-Dark.dc.html": {
+   "x": 3311,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · 保管庫",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-VaultItem-Dark.dc.html": {
+   "x": 3784,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · ログインの詳細",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-VaultNew-Dark.dc.html": {
+   "x": 4257,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · 保管庫に追加",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-Managers-Dark.dc.html": {
+   "x": 4730,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · パスワード管理",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  },
+  "D-ApiKeys-Dark.dc.html": {
+   "x": 5203,
+   "y": 7236,
+   "w": 393,
+   "h": 786,
+   "title": "コネクタ · API キー",
+   "page": "onehalf-dark",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "B-Bots.dc.html",
+  "C-Bots.dc.html",
+  "A-Chat.dc.html",
+  "B-Chat.dc.html",
+  "C-Chat.dc.html",
+  "D-SignIn-Light.dc.html",
+  "D-Offline-Light.dc.html",
+  "D-Settings-Light.dc.html",
+  "D-Server-Light.dc.html",
+  "D-ModelPicker-Light.dc.html",
+  "D-Providers-Light.dc.html",
+  "D-Push-Light.dc.html",
+  "D-About-Light.dc.html",
+  "D-Home-Light.dc.html",
+  "D-Chat-Light.dc.html",
+  "D-ChatAsk-Light.dc.html",
+  "D-ChatRich-Light.dc.html",
+  "D-ToolDetail-Light.dc.html",
+  "D-ChatDictate-Light.dc.html",
+  "D-ChatVoice-Light.dc.html",
+  "D-ChatError-Light.dc.html",
+  "D-History-Light.dc.html",
+  "D-ChatSearch-Light.dc.html",
+  "D-ChatSearchHits-Light.dc.html",
+  "D-Archive-Light.dc.html",
+  "D-Inbox-Light.dc.html",
+  "D-InboxEmpty-Light.dc.html",
+  "D-Bots-Light.dc.html",
+  "D-BotsEmpty-Light.dc.html",
+  "D-BotMenu-Light.dc.html",
+  "D-BotSearch-Light.dc.html",
+  "D-BotChat-Light.dc.html",
+  "D-BotDetail-Light.dc.html",
+  "D-BotNew-Light.dc.html",
+  "D-BotEdit-Light.dc.html",
+  "D-Avatar-Light.dc.html",
+  "D-BotModel-Light.dc.html",
+  "D-Skills-Light.dc.html",
+  "D-Library-Light.dc.html",
+  "D-Computer-Light.dc.html",
+  "D-ComputerYou-Light.dc.html",
+  "D-Routines-Light.dc.html",
+  "D-RoutinesEmpty-Light.dc.html",
+  "D-RoutineNew-Light.dc.html",
+  "D-RoutineRuns-Light.dc.html",
+  "D-Group-Light.dc.html",
+  "D-GroupNew-Light.dc.html",
+  "D-GroupDetail-Light.dc.html",
+  "D-Connectors-Light.dc.html",
+  "D-ConnectorsEmpty-Light.dc.html",
+  "D-Catalog-Light.dc.html",
+  "D-AppDetail-Light.dc.html",
+  "D-McpAdd-Light.dc.html",
+  "D-McpDetail-Light.dc.html",
+  "D-McpAuth-Light.dc.html",
+  "D-Vault-Light.dc.html",
+  "D-VaultItem-Light.dc.html",
+  "D-VaultNew-Light.dc.html",
+  "D-Managers-Light.dc.html",
+  "D-ApiKeys-Light.dc.html",
+  "D-SignIn-Dark.dc.html",
+  "D-Offline-Dark.dc.html",
+  "D-Settings-Dark.dc.html",
+  "D-Server-Dark.dc.html",
+  "D-ModelPicker-Dark.dc.html",
+  "D-Providers-Dark.dc.html",
+  "D-Push-Dark.dc.html",
+  "D-About-Dark.dc.html",
+  "D-Home-Dark.dc.html",
+  "D-Chat-Dark.dc.html",
+  "D-ChatAsk-Dark.dc.html",
+  "D-ChatRich-Dark.dc.html",
+  "D-ToolDetail-Dark.dc.html",
+  "D-ChatDictate-Dark.dc.html",
+  "D-ChatVoice-Dark.dc.html",
+  "D-ChatError-Dark.dc.html",
+  "D-History-Dark.dc.html",
+  "D-ChatSearch-Dark.dc.html",
+  "D-ChatSearchHits-Dark.dc.html",
+  "D-Archive-Dark.dc.html",
+  "D-Inbox-Dark.dc.html",
+  "D-InboxEmpty-Dark.dc.html",
+  "D-Bots-Dark.dc.html",
+  "D-BotsEmpty-Dark.dc.html",
+  "D-BotMenu-Dark.dc.html",
+  "D-BotSearch-Dark.dc.html",
+  "D-BotChat-Dark.dc.html",
+  "D-BotDetail-Dark.dc.html",
+  "D-BotNew-Dark.dc.html",
+  "D-BotEdit-Dark.dc.html",
+  "D-Avatar-Dark.dc.html",
+  "D-BotModel-Dark.dc.html",
+  "D-Skills-Dark.dc.html",
+  "D-Library-Dark.dc.html",
+  "D-Computer-Dark.dc.html",
+  "D-ComputerYou-Dark.dc.html",
+  "D-Routines-Dark.dc.html",
+  "D-RoutinesEmpty-Dark.dc.html",
+  "D-RoutineNew-Dark.dc.html",
+  "D-RoutineRuns-Dark.dc.html",
+  "D-Group-Dark.dc.html",
+  "D-GroupNew-Dark.dc.html",
+  "D-GroupDetail-Dark.dc.html",
+  "D-Connectors-Dark.dc.html",
+  "D-ConnectorsEmpty-Dark.dc.html",
+  "D-Catalog-Dark.dc.html",
+  "D-AppDetail-Dark.dc.html",
+  "D-McpAdd-Dark.dc.html",
+  "D-McpDetail-Dark.dc.html",
+  "D-McpAuth-Dark.dc.html",
+  "D-Vault-Dark.dc.html",
+  "D-VaultItem-Dark.dc.html",
+  "D-VaultNew-Dark.dc.html",
+  "D-Managers-Dark.dc.html",
+  "D-ApiKeys-Dark.dc.html"
+ ],
+ "notes": {
+  "title-directions": {
+   "x": 0,
+   "y": -300,
+   "text": "見た目の方向 3 案",
+   "kind": "title1",
+   "maxW": 1339
+  },
+  "row-onehalf-0": {
+   "x": 0,
+   "y": -300,
+   "text": "はじめに・設定",
+   "kind": "title1",
+   "maxW": 3704,
+   "page": "onehalf"
+  },
+  "row-onehalf-1": {
+   "x": 0,
+   "y": 906,
+   "text": "Chat",
+   "kind": "title1",
+   "maxW": 3704,
+   "page": "onehalf"
+  },
+  "row-onehalf-2": {
+   "x": 0,
+   "y": 2112,
+   "text": "履歴と受信トレイ",
+   "kind": "title1",
+   "maxW": 2758,
+   "page": "onehalf"
+  },
+  "row-onehalf-3": {
+   "x": 0,
+   "y": 3318,
+   "text": "Bot",
+   "kind": "title1",
+   "maxW": 4650,
+   "page": "onehalf"
+  },
+  "row-onehalf-4": {
+   "x": 0,
+   "y": 4524,
+   "text": "Bot の機能",
+   "kind": "title1",
+   "maxW": 3704,
+   "page": "onehalf"
+  },
+  "row-onehalf-5": {
+   "x": 0,
+   "y": 5730,
+   "text": "グループチャット",
+   "kind": "title1",
+   "maxW": 1339,
+   "page": "onehalf"
+  },
+  "row-onehalf-6": {
+   "x": 0,
+   "y": 6936,
+   "text": "コネクタ",
+   "kind": "title1",
+   "maxW": 5596,
+   "page": "onehalf"
+  },
+  "row-onehalf-dark-0": {
+   "x": 0,
+   "y": -300,
+   "text": "はじめに・設定",
+   "kind": "title1",
+   "maxW": 3704,
+   "page": "onehalf-dark"
+  },
+  "row-onehalf-dark-1": {
+   "x": 0,
+   "y": 906,
+   "text": "Chat",
+   "kind": "title1",
+   "maxW": 3704,
+   "page": "onehalf-dark"
+  },
+  "row-onehalf-dark-2": {
+   "x": 0,
+   "y": 2112,
+   "text": "履歴と受信トレイ",
+   "kind": "title1",
+   "maxW": 2758,
+   "page": "onehalf-dark"
+  },
+  "row-onehalf-dark-3": {
+   "x": 0,
+   "y": 3318,
+   "text": "Bot",
+   "kind": "title1",
+   "maxW": 4650,
+   "page": "onehalf-dark"
+  },
+  "row-onehalf-dark-4": {
+   "x": 0,
+   "y": 4524,
+   "text": "Bot の機能",
+   "kind": "title1",
+   "maxW": 3704,
+   "page": "onehalf-dark"
+  },
+  "row-onehalf-dark-5": {
+   "x": 0,
+   "y": 5730,
+   "text": "グループチャット",
+   "kind": "title1",
+   "maxW": 1339,
+   "page": "onehalf-dark"
+  },
+  "row-onehalf-dark-6": {
+   "x": 0,
+   "y": 6936,
+   "text": "コネクタ",
+   "kind": "title1",
+   "maxW": 5596,
+   "page": "onehalf-dark"
+  }
+ },
+ "designSystems": []
+}

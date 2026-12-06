@@ -1,0 +1,127 @@
+[[head]]
+<header style="[[header]]">
+<sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}">
+[[back to_vault|保管庫に戻る]]
+</sc-if>
+<sc-if value="{{ isNew }}" hint-placeholder-val="{{ false }}">
+[[close to_vault|追加をやめる]]
+</sc-if>
+<h1 style="[[htitle]]">{{ title }}</h1>
+<sc-if value="{{ canSave }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_vault]]" class="hm-tap" style="[[hact]]">保存</a>
+</sc-if>
+<sc-if value="{{ cantSave }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-disabled="true" style="[[hactoff]]">保存</button>
+</sc-if>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<sc-if value="{{ isNew }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; margin-bottom: 16px; display: flex; flex-direction: column">[[segs kinds|種類]]</div>
+</sc-if>
+
+<div style="flex: none; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-name" style="[[lab]]; padding: 0 4px">名前</label>
+<div style="[[field]]"><input id="vi-name" type="text" value="{{ name }}" onChange="{{ onName }}" placeholder="例: レストラン予約" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-site" style="[[lab]]; padding: 0 4px">使うサイト</label>
+<div style="[[field]]">[[icon globe 18 2 fg2]]<input id="vi-site" type="url" value="{{ site }}" onChange="{{ onSite }}" placeholder="https://example.com" autocomplete="off" style="flex: 1; height: 52px; [[mono]]; font-size: 14px"></div>
+<p style="padding: 0 4px; [[note]]">このサイトでだけ使われます。ほかには入力されません。</p>
+</div>
+
+<sc-if value="{{ kLogin }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-user" style="[[lab]]; padding: 0 4px">ユーザー名</label>
+<div style="[[field]]"><input id="vi-user" type="text" value="{{ user }}" onChange="{{ onUser }}" placeholder="メールアドレスや ID" autocomplete="off" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-pass" style="[[lab]]; padding: 0 4px">パスワード</label>
+<sc-if value="{{ kept }}" hint-placeholder-val="{{ true }}">
+<div style="[[field]]; padding-right: 8px">[[icon lock 18 2 fg2]]<span style="[[grow]]; color: [[fg2]]">保存済み</span><button type="button" class="hm-tap" onClick="{{ swap }}" style="[[pillhit]]"><span style="[[pill2]]">入れ替える</span></button></div>
+<p style="padding: 0 4px; [[note]]"><span style="white-space: nowrap">保存したパスワードは表示できません。</span><span style="white-space: nowrap">変えるときは入れ替えます。</span></p>
+</sc-if>
+<sc-if value="{{ typing }}" hint-placeholder-val="{{ false }}">
+<div style="[[field]]; padding-right: 6px"><input id="vi-pass" type="{{ passType }}" value="{{ pass }}" onChange="{{ onPass }}" placeholder="パスワード" autocomplete="off" style="flex: 1; height: 52px"><button type="button" class="hm-tap" aria-label="パスワードを表示" aria-pressed="{{ shown }}" onClick="{{ toggleShown }}" style="[[hit]]; color: [[fg2]]"><sc-if value="{{ shown }}" hint-placeholder-val="{{ false }}">[[icon eye-off 20 2]]</sc-if><sc-if value="{{ hidden }}" hint-placeholder-val="{{ true }}">[[icon eye 20 2]]</sc-if></button></div>
+<p style="padding: 0 4px; [[note]]">保存すると、Bot にもこのアプリにも見えなくなります。</p>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ kPay }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-card" style="[[lab]]; padding: 0 4px">カード番号</label>
+<div style="[[field]]">[[icon credit-card 18 2 fg2]]<input id="vi-card" type="text" inputmode="numeric" value="{{ card }}" onChange="{{ onCard }}" placeholder="0000 0000 0000 0000" autocomplete="off" style="flex: 1; height: 52px; [[mono]]; font-size: 15px"></div>
+</div>
+<div style="flex: none; margin-top: 16px; display: flex; gap: 12px">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 6px"><label for="vi-exp" style="[[lab]]; padding: 0 4px">有効期限</label><div style="[[field]]"><input id="vi-exp" type="text" inputmode="numeric" placeholder="月 / 年" autocomplete="off" style="flex: 1; height: 52px; width: 100%"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 6px"><label for="vi-cvc" style="[[lab]]; padding: 0 4px">セキュリティコード</label><div style="[[field]]"><input id="vi-cvc" type="password" inputmode="numeric" placeholder="3 桁" autocomplete="off" style="flex: 1; height: 52px; width: 100%"></div></div>
+</div>
+<p style="flex: none; margin-top: 10px; border-radius: 16px; background: [[fill]]; padding: 10px 14px; display: flex; gap: 10px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon shield-check 16 2]]</span><span><span style="white-space: nowrap">カードを使うときは、毎回あなたに確認します。</span><span style="white-space: nowrap">ルーティンなど確認できない</span><span style="white-space: nowrap">場面では使いません。</span></span></p>
+</sc-if>
+
+<sc-if value="{{ kAddr }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-who" style="[[lab]]; padding: 0 4px">宛名</label>
+<div style="[[field]]"><input id="vi-who" type="text" placeholder="氏名" autocomplete="off" style="flex: 1; height: 52px"></div>
+</div>
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-addr" style="[[lab]]; padding: 0 4px">住所</label>
+<div style="[[field]]; height: auto; padding: 14px 16px; align-items: stretch"><textarea id="vi-addr" rows="3" placeholder="郵便番号、都道府県、市区町村、番地、建物名" style="flex: 1; height: 72px; font-size: 16px; line-height: 24px"></textarea></div>
+</div>
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="vi-tel" style="[[lab]]; padding: 0 4px">電話番号</label>
+<div style="[[field]]"><input id="vi-tel" type="tel" placeholder="任意" autocomplete="off" style="flex: 1; height: 52px"></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}">
+<dl style="[[card]]; margin-top: 20px; padding: 4px 16px">
+<div style="[[kv]]; height: 44px"><dt style="color: [[fg2]]">保管先</dt><dd>チャットの保管庫</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">追加</dt><dd>11/27 (金)</dd></div>
+</dl>
+<button type="button" class="hm-tap" onClick="{{ askDel }}" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon trash-2 18 2 red]]このログインを削除</button>
+</sc-if>
+[[gap 24]]
+</main>
+
+<sc-if value="{{ delOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 286|ログインを削除しますか？|<span style="white-space: nowrap">保管庫から消します。</span><span style="white-space: nowrap">Bot はこのサイトに</span><span style="white-space: nowrap">ログインできなくなります。</span><span style="white-space: nowrap">元に戻せません。</span>|closeDel|trash-2|削除する|@to_vault]]
+</sc-if>
+
+[[logic]]
+state = { kind: 'ログイン', name: '[[name0]]', site: '[[site0]]', user: '[[user0]]', pass: '', card: '', swap: false, shown: false, ask: false };
+renderVals() {
+const s = this.state;
+[[segjs]]
+const isNew = '[[mode]]' === 'new';
+const login = s.kind === 'ログイン';
+const typing = isNew || s.swap;
+const base = s.name.trim() !== '' && /^https?:\/\/.+/.test(s.site.trim());
+const ok = base && (!login || (s.user.trim() !== '' && (!typing || s.pass !== ''))) && (s.kind !== '支払い' || s.card.replace(/\D/g, '').length >= 12);
+return {
+isNew, isEdit: !isNew,
+title: isNew ? '保管庫に追加' : 'ログイン',
+kinds: seg(['ログイン', '支払い', '住所'], s.kind, (kind) => this.setState({ kind })),
+kLogin: login, kPay: s.kind === '支払い', kAddr: s.kind === '住所',
+name: s.name, site: s.site, user: s.user, pass: s.pass, card: s.card,
+onName: (e) => this.setState({ name: e.target.value }),
+onSite: (e) => this.setState({ site: e.target.value }),
+onUser: (e) => this.setState({ user: e.target.value }),
+onPass: (e) => this.setState({ pass: e.target.value }),
+onCard: (e) => this.setState({ card: e.target.value }),
+kept: !typing, typing,
+swap: () => this.setState({ swap: true, pass: '' }),
+shown: s.shown, hidden: !s.shown, passType: s.shown ? 'text' : 'password',
+toggleShown: () => this.setState({ shown: !s.shown }),
+canSave: ok, cantSave: !ok,
+delOpen: s.ask,
+askDel: () => this.setState({ ask: true }),
+closeDel: () => this.setState({ ask: false }),
+};
+}
+[[end]]

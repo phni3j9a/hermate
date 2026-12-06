@@ -1,0 +1,117 @@
+[[head]]
+<header style="[[header]]">
+[[back to_connectors|コネクタに戻る]]
+<h1 style="[[htitle]]">Gmail</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div style="[[card]]">
+<div style="[[row]]; min-height: 72px">
+<span style="[[tile2]]; background: [[bbg2 gmail]]; color: [[bfg2 gmail]]">[[brand gmail 22]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">Gmail</span><span style="[[statline]]; font-size: 13px; line-height: 18px"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span>{{ status }}</span></span>
+</div>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">アカウント</h2>
+<div style="[[card]]">
+<sc-for list="{{ accounts }}" as="a" hint-placeholder-count="2">
+<button type="button" class="hm-row" aria-label="{{ a.label }}" onClick="{{ a.open }}" style="[[row]]; min-height: 64px">
+<span aria-hidden="true" style="flex: none; width: 36px; height: 36px; border-radius: 18px; background: [[fill2]]; display: flex; align-items: center; justify-content: center">[[icon user-round 19 2]]</span>
+<span style="[[twoline]]; padding: 10px 0"><span style="display: flex; align-items: center; gap: 8px"><span style="font-weight: 500; [[ell]]">{{ a.alias }}</span><sc-if value="{{ a.main }}" hint-placeholder-val="{{ false }}"><span style="[[chip2]]; height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600">既定</span></sc-if></span><span style="[[note]]; [[ell]]">{{ a.mail }}</span></span>
+[[icon ellipsis 20 2.2 fg2]]
+</button>
+[[hr0]]
+</sc-for>
+<button type="button" class="hm-row" onClick="{{ add }}" style="[[row]]; font-weight: 500"><span aria-hidden="true" style="flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center">[[icon plus 20 2.2]]</span><span style="[[grow]]">アカウントを追加</span></button>
+</div>
+<p style="flex: none; margin-top: 8px; padding: 0 4px; [[note]]">Bot は、指定がないとき「既定」のアカウントを使います。</p>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0; justify-content: space-between"><span>Bot に許可する操作</span><span style="font-weight: 400">{{ toolCount }}</span></h2>
+<div style="[[card]]">
+<sc-for list="{{ tools }}" as="t" hint-placeholder-count="5">
+<sc-if value="{{ t.line }}" hint-placeholder-val="{{ true }}">[[hr0]]</sc-if>
+<div style="[[row]]; min-height: 60px; padding-right: 12px"><span style="[[twoline]]; padding: 9px 0"><span style="font-weight: 500">{{ t.name }}</span><span style="display: flex; align-items: center; gap: 6px; [[note]]"><sc-if value="{{ t.risky }}" hint-placeholder-val="{{ false }}">[[icon triangle-alert 13 2.2 yellow]]</sc-if>{{ t.kind }}</span></span>[[switch t.sw|許可]]</div>
+</sc-for>
+</div>
+<p style="flex: none; margin-top: 8px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">オフにした操作は、どの Bot も使えません。</span><span style="white-space: nowrap">変更はすぐに反映されます。</span></p>
+
+<button type="button" class="hm-tap" onClick="{{ askOff }}" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon unplug 18 2 red]]Gmail の接続を解除</button>
+[[gap 24]]
+</main>
+
+<sc-if value="{{ acctOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ad-acct" style="[[sheet]]">
+[[sheethead ad-acct|{{ d.mail }}|close]]
+<label for="ad-alias" style="[[lab]]; margin-top: 6px; padding: 0 4px">呼び名</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center">
+<input id="ad-alias" type="text" value="{{ d.alias }}" onChange="{{ onAlias }}" style="flex: 1; height: 52px; font-size: 16px">
+</div>
+<p style="margin-top: 8px; padding: 0 4px; [[note]]">Bot に「{{ d.alias }}のメールで」のように頼むときの名前です。</p>
+<div style="margin-top: 12px; display: flex; flex-direction: column">
+<sc-if value="{{ d.canMain }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-row" onClick="{{ makeMain }}" style="[[mrow]]">[[icon badge-check 20 2 fg2]]既定のアカウントにする</button>
+</sc-if>
+<button type="button" class="hm-row" onClick="{{ remove }}" style="[[mrow]]">[[icon user-round-minus 20 2 red]]このアカウントを外す</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ad-add" style="[[sheet]]">
+[[sheethead ad-add|アカウントを追加|close]]
+<p style="margin-top: 4px; padding: 0 4px; [[dialogbody]]"><span style="white-space: nowrap">ブラウザで、追加したい Google アカウントに</span><span style="white-space: nowrap">サインインします。</span><span style="white-space: nowrap">終わるとこの画面に戻ります。</span></p>
+<button type="button" class="hm-tap" aria-disabled="{{ busy }}" onClick="{{ goAdd }}" style="[[primary]]; margin-top: 14px"><sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}">[[spin 16]]ブラウザで待っています…</sc-if><sc-if value="{{ calm }}" hint-placeholder-val="{{ true }}">[[icon external-link 18 2.2]]ブラウザで続ける</sc-if></button>
+</section>
+</sc-if>
+
+<sc-if value="{{ offOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 280|Gmail の接続を解除しますか？|<span style="white-space: nowrap">すべてのアカウントを外します。</span><span style="white-space: nowrap">Bot やルーティンは、</span><span style="white-space: nowrap">Gmail を扱えなくなります。</span>|close|unplug|解除する|@to_connectors]]
+</sc-if>
+
+[[logic]]
+state = { open: null, busy: false, main: 'w', gone: {}, added: false, alias: { w: '仕事', p: '個人', n: 'サブ' }, off: { del: true } };
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[swjs]]
+const all = [{ id: 'w', mail: 'hana@example.com' }, { id: 'p', mail: 'hana.private@example.org' }, { id: 'n', mail: 'hana.sub@example.com' }];
+const list = all.filter((a) => !s.gone[a.id] && (a.id !== 'n' || s.added));
+const main = list.some((a) => a.id === s.main) ? s.main : (list.length ? list[0].id : null);
+const tools = [
+{ id: 'read', name: 'メールを検索して読む', kind: '読む' },
+{ id: 'draft', name: '下書きを作る', kind: '書く' },
+{ id: 'label', name: 'ラベルを付ける・既読にする', kind: '書く' },
+{ id: 'send', name: 'メールを送る', kind: '書く · 相手に届きます', risky: true },
+{ id: 'del', name: 'メールを削除する', kind: '取り消せない操作', risky: true },
+];
+const acct = list.find((a) => a.id === s.open);
+const onCount = tools.filter((t) => !s.off[t.id]).length;
+return {
+status: list.length ? '接続済み · ' + list.length + ' アカウント' : '接続済み · アカウントなし',
+accounts: list.map((a) => ({ alias: s.alias[a.id], mail: a.mail, main: a.id === main, label: s.alias[a.id] + '、' + a.mail, open: () => this.setState({ open: a.id }) })),
+tools: tools.map((t, i) => ({ name: t.name, kind: t.kind, risky: !!t.risky, line: i > 0, sw: sw(!s.off[t.id], () => this.setState({ off: Object.assign({}, s.off, { [t.id]: !s.off[t.id] }) })) })),
+toolCount: onCount + ' / ' + tools.length + ' 許可',
+acctOpen: !!acct, addOpen: s.open === 'add', offOpen: s.open === 'off',
+d: acct ? { mail: acct.mail, alias: s.alias[acct.id], canMain: acct.id !== main } : {},
+onAlias: (e) => this.setState({ alias: Object.assign({}, s.alias, { [acct.id]: e.target.value }) }),
+makeMain: () => this.setState({ main: acct.id, open: null }),
+remove: () => this.setState({ gone: Object.assign({}, s.gone, { [acct.id]: true }), open: null }),
+add: () => this.setState({ open: 'add', busy: false }),
+busy: s.busy, calm: !s.busy,
+goAdd: () => {
+if (s.busy) return;
+clearTimeout(this.timer);
+this.setState({ busy: true });
+this.timer = setTimeout(() => this.setState({ busy: false, open: null, added: true }), 1600);
+},
+askOff: () => this.setState({ open: 'off' }),
+close: () => { clearTimeout(this.timer); this.setState({ open: null, busy: false }); },
+};
+}
+[[end]]

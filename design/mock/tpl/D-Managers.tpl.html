@@ -1,0 +1,95 @@
+[[head]]
+<header style="[[header]]">
+[[back to_connectors|コネクタに戻る]]
+<h1 style="[[htitle]]">パスワード管理</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div style="[[card]]">
+<div style="[[row]]; min-height: 72px; padding-right: 12px">
+<span style="[[tile2]]; background: [[bbg2 onepassword]]; color: [[bfg2 onepassword]]">[[brand onepassword 22]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">1Password</span><span role="status" style="[[statline]]; font-size: 13px; line-height: 18px"><sc-if value="{{ locked }}" hint-placeholder-val="{{ true }}">[[icon lock 13 2.2]]</sc-if><sc-if value="{{ unlocked }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span></sc-if><sc-if value="{{ paused }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="[[dot]]; background: [[fg2]]"></span></sc-if><span style="[[ell]]">{{ opText }}</span></span></span>
+<sc-if value="{{ locked }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ askUnlock }}" style="[[pillhit]]"><span style="[[pill2]]">解除</span></button>
+</sc-if>
+<sc-if value="{{ unlocked }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" onClick="{{ lock }}" style="[[pillhit]]"><span style="[[pill2]]">ロック</span></button>
+</sc-if>
+</div>
+[[hr0]]
+<div style="[[row]]; padding-right: 12px"><span style="[[grow]]">Bot のログインに使う</span>[[switch useOp|1Password を Bot のログインに使う]]</div>
+</div>
+<p style="flex: none; margin-top: 8px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">解除すると、Bot が 1Password のログインをページに</span><span style="white-space: nowrap">入力できます。30 分使わないと自動でロックします。</span></p>
+
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; min-height: 72px">
+<span style="[[tile2]]; color: [[fg2]]">[[brand bitwarden 22]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">Bitwarden</span><span style="[[statline]]; font-size: 13px; line-height: 18px">サーバーに見つかりません</span></span>
+<button type="button" class="hm-tap" aria-expanded="{{ helpOpen }}" onClick="{{ toggleHelp }}" style="[[pillhit]]"><span style="[[pill2]]">使うには</span></button>
+</div>
+<sc-if value="{{ helpOpen }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px; display: flex; flex-direction: column; gap: 10px">
+<p style="[[dialogbody]]"><span style="white-space: nowrap">サーバーに Bitwarden のコマンドを入れて</span><span style="white-space: nowrap">サインインしておくと、自動で見つけて</span><span style="white-space: nowrap">使えるようになります。</span></p>
+<div style="border-radius: 14px; background: [[codebg]]; padding: 10px 14px"><code style="font-size: 13px; line-height: 20px">bw login</code></div>
+</div>
+</sc-if>
+</div>
+
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; min-height: 72px">
+<span style="[[tile2]]; color: [[fg2]]">[[icon app-window 22 1.9]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">ブラウザに保存したログイン</span><span style="[[statline]]; font-size: 13px; line-height: 18px">オフ</span></span>
+</div>
+<p style="padding: 0 16px 14px; [[note]]"><span style="white-space: nowrap">サーバーで「普段使いのブラウザを使う」設定を</span><span style="white-space: nowrap">オンにすると、そのブラウザが覚えているログインも</span><span style="white-space: nowrap">使えます。読み取り専用で、解除は要りません。</span></p>
+</div>
+
+<p style="flex: none; margin-top: 16px; border-radius: 18px; background: [[fill]]; padding: 12px 14px; display: flex; gap: 10px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon shield-check 16 2]]</span><span><span style="white-space: nowrap">どの方法でも、パスワードは</span><span style="white-space: nowrap">ページに直接入力されます。Bot にも</span><span style="white-space: nowrap">アプリにも見えません。</span></span></p>
+[[gap 24]]
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="mg-title" style="[[sheet]]">
+[[sheethead mg-title|1Password のロックを解除|close]]
+<label for="mg-pass" style="[[lab]]; margin-top: 6px; padding: 0 4px">マスターパスワード</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center">
+<input id="mg-pass" type="password" value="{{ pass }}" onChange="{{ onPass }}" placeholder="マスターパスワード" autocomplete="off" style="flex: 1; height: 52px; font-size: 16px">
+</div>
+<p style="margin-top: 8px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon lock 14 2.2]]</span><span>解除のためにサーバーへ送り、1Password に渡します。保存はされず、Bot にも見えません。</span></p>
+<button type="button" class="hm-tap" aria-disabled="{{ cantGo }}" onClick="{{ unlock }}" style="[[primary]]; margin-top: 14px; background: {{ goBg }}; color: {{ goFg }}"><sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}">[[spin 16]]解除しています…</sc-if><sc-if value="{{ calm }}" hint-placeholder-val="{{ true }}">[[icon lock-open 18 2.2]]解除</sc-if></button>
+</section>
+</sc-if>
+
+[[logic]]
+state = { locked: true, useOp: true, help: false, sheet: false, pass: '', busy: false };
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[swjs]]
+const typed = s.pass.length > 0;
+const off = !s.useOp;
+return {
+locked: s.locked && !off, unlocked: !s.locked && !off, paused: off,
+opText: off ? '使いません' : s.locked ? 'ロック中 · hana@example.com' : '解除済み · ログイン 14 件',
+useOp: flip('useOp'),
+helpOpen: s.help, toggleHelp: () => this.setState({ help: !s.help }),
+sheetOpen: s.sheet,
+askUnlock: () => this.setState({ sheet: true, pass: '', busy: false }),
+lock: () => this.setState({ locked: true }),
+pass: s.pass, onPass: (e) => this.setState({ pass: e.target.value }),
+busy: s.busy, calm: !s.busy,
+cantGo: !typed || s.busy, goBg: typed ? '[[inv]]' : '[[fill2]]', goFg: typed ? '[[invfg]]' : '[[fg2]]',
+unlock: () => {
+if (!typed || s.busy) return;
+clearTimeout(this.timer);
+this.setState({ busy: true });
+this.timer = setTimeout(() => this.setState({ busy: false, sheet: false, locked: false, pass: '' }), 1400);
+},
+close: () => { clearTimeout(this.timer); this.setState({ sheet: false, busy: false, pass: '' }); },
+};
+}
+[[end]]

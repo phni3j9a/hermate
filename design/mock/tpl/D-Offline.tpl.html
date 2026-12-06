@@ -1,0 +1,84 @@
+[[head]]
+<main style="flex: 1; min-height: 0; box-sizing: border-box; padding: 0 24px 28px; display: flex; flex-direction: column">
+
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px">
+<sc-if value="{{ isDown }}" hint-placeholder-val="{{ true }}">
+<span aria-hidden="true" style="[[emptymark]]">[[icon cloud-off 32 1.8]]</span>
+<h1 style="font-size: 22px; font-weight: 700; line-height: 30px">サーバーに接続できません</h1>
+<p style="[[emptybody]]; max-width: 300px"><span style="white-space: nowrap">ネットワークか VPN が切れているか、</span><span style="white-space: nowrap">サーバーが止まっている可能性があります。</span></p>
+</sc-if>
+<sc-if value="{{ isTrying }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="[[emptymark]]">[[spin 30]]</span>
+<h1 role="status" style="font-size: 22px; font-weight: 700; line-height: 30px">接続しています…</h1>
+<p style="[[emptybody]]; max-width: 300px">hermes.example.ts.net を呼び出しています。</p>
+</sc-if>
+<sc-if value="{{ isBack }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="[[emptymark]]; background: [[green_t]]; color: [[fg]]">[[icon check 32 2.2 green]]</span>
+<h1 role="status" style="font-size: 22px; font-weight: 700; line-height: 30px">接続が戻りました</h1>
+<p style="[[emptybody]]; max-width: 300px">会話と Bot の状態を読み込み直しました。</p>
+</sc-if>
+<sc-if value="{{ isAuth }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="[[emptymark]]">[[icon key-round 32 1.8]]</span>
+<h1 style="font-size: 22px; font-weight: 700; line-height: 30px">もう一度サインインしてください</h1>
+<p style="[[emptybody]]; max-width: 300px"><span style="white-space: nowrap">サインインの有効期限が切れました。</span><span style="white-space: nowrap">会話や Bot はサーバーに残っています。</span></p>
+</sc-if>
+
+<div style="margin-top: 14px; align-self: stretch; [[card]]; text-align: left">
+<div style="[[row]]; min-height: 64px">
+<span style="[[tile2]]">[[icon server 21 1.9]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">hermes.example.ts.net</span><span style="[[statline]]; font-size: 13px; line-height: 18px"><span aria-hidden="true" style="[[dot]]; background: {{ dot }}"></span>{{ status }}</span></span>
+</div>
+</div>
+
+<sc-if value="{{ showTips }}" hint-placeholder-val="{{ true }}">
+<ul aria-label="確認すること" style="margin-top: 14px; align-self: stretch; display: flex; flex-direction: column; gap: 8px; text-align: left; font-size: 14px; line-height: 20px; color: [[fg2]]">
+<li style="display: flex; gap: 10px; padding: 0 4px">[[icon wifi 18 2]]<span>この端末がネットワークにつながっているか</span></li>
+<li style="display: flex; gap: 10px; padding: 0 4px">[[icon shield-check 18 2]]<span>VPN（Tailscale など）がオンになっているか</span></li>
+<li style="display: flex; gap: 10px; padding: 0 4px">[[icon power 18 2]]<span>サーバーで Hermes が動いているか</span></li>
+</ul>
+</sc-if>
+</div>
+
+<div style="flex: none; display: flex; flex-direction: column; gap: 4px">
+<sc-if value="{{ isDown }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ retry }}" style="[[primary]]">[[icon refresh-cw 18 2.2]]再接続</button>
+</sc-if>
+<sc-if value="{{ isTrying }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" onClick="{{ stop }}" style="[[primary]]; background: [[fill]]; color: [[fg]]">やめる</button>
+</sc-if>
+<sc-if value="{{ isBack }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_home]]" class="hm-tap" style="[[primary]]">チャットに戻る</a>
+</sc-if>
+<sc-if value="{{ isAuth }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_signin]]" class="hm-tap" style="[[primary]]">サインイン</a>
+</sc-if>
+<a href="[[to_server]]" class="hm-tap" style="flex: none; align-self: center; height: 48px; padding: 0 16px; display: flex; align-items: center; font-size: 15px; font-weight: 600; color: [[fg]]">接続先を確認</a>
+<p style="min-height: 20px; text-align: center; [[note]]">{{ foot }}</p>
+</div>
+</main>
+
+[[logic state|接続できない,サインインが必要|接続できない]]
+state = { phase: null };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && this.state.phase) {
+clearTimeout(this.timer);
+this.setState({ phase: null });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+const phase = s.phase || (this.props.state === 'サインインが必要' ? 'auth' : 'down');
+const status = { down: '最後の接続 今日 9:12', trying: '接続中…', back: '接続中 · Hermes Agent 0.23.6', auth: 'サインインが必要' }[phase];
+const dot = { down: '[[fg2]]', trying: '[[blue]]', back: '[[green]]', auth: '[[yellow]]' }[phase];
+return {
+isDown: phase === 'down', isTrying: phase === 'trying', isBack: phase === 'back', isAuth: phase === 'auth',
+showTips: phase === 'down', status, dot,
+foot: phase === 'auth' ? 'サインインし直すと、続きから使えます。' : phase === 'back' ? '' : '接続が戻ると自動でつなぎ直します。',
+retry: () => { this.setState({ phase: 'trying' }); clearTimeout(this.timer); this.timer = setTimeout(() => this.setState({ phase: 'back' }), 1800); },
+stop: () => { clearTimeout(this.timer); this.setState({ phase: 'down' }); },
+};
+}
+[[end]]

@@ -1,0 +1,186 @@
+[[head]]
+<header style="[[header]]">
+<a href="[[to_history]]" class="hm-tap" aria-label="チャット履歴を開く" style="[[circle]]">[[icon menu-2 22 2]]</a>
+[[modelpill]]
+<a href="[[to_home]]" class="hm-tap" aria-label="新しいチャット" style="[[circle]]">[[icon square-pen 20 2]]</a>
+</header>
+
+<sc-if value="{{ banner }}" hint-placeholder-val="{{ true }}">
+<div role="status" style="position: absolute; z-index: 3; top: 88px; left: 0; right: 0; display: flex; justify-content: center; pointer-events: none; animation: hm-in .2s ease">
+<div style="pointer-events: auto; height: 44px; box-sizing: border-box; padding: 0 16px; border-radius: 22px; background: [[surface]]; box-shadow: [[elev]]; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; line-height: 20px">
+<sc-if value="{{ lost }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_offline]]" aria-label="接続が切れました。くわしく見る" style="height: 44px; display: flex; align-items: center; gap: 8px; color: [[fg]]">[[icon wifi-off 16 2.2 yellow]]接続が切れました</a>
+<button type="button" class="hm-tap" onClick="{{ reconnect }}" style="height: 44px; margin-right: -12px; display: flex; align-items: center"><span style="height: 32px; padding: 0 12px; border-radius: 16px; background: [[fill2]]; font-size: 13px; font-weight: 600; display: flex; align-items: center">再接続</span></button>
+</sc-if>
+<sc-if value="{{ trying }}" hint-placeholder-val="{{ false }}">[[spin 14]]再接続しています…</sc-if>
+<sc-if value="{{ back }}" hint-placeholder-val="{{ false }}">[[icon check 16 2.6 green]]再接続しました</sc-if>
+</div>
+</div>
+</sc-if>
+
+<main class="hm-scroll" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse">
+<div style="flex: 1 0 auto; box-sizing: border-box; padding: {{ padT }} 16px [[dockpad]]; display: flex; flex-direction: column; gap: 20px">
+
+<p style="[[mine]]">ポート 3000 を、tailnet の中だけに HTTPS で出したい。手順は？</p>
+
+<sc-if value="{{ hasReply }}" hint-placeholder-val="{{ true }}">
+<div style="[[turn]]; gap: 8px">
+<p>手順は 2 つです。</p>
+<p style="display: flex; gap: 6px"><span style="flex: none; width: 18px; color: [[fg2]]">1.</span><span>サーバーで次のコマンドを実行します。</span></p>
+<code class="hm-scroll" style="display: block; font-size: 13px; line-height: 22px; background: [[codebg0]]; padding: 11px 14px; border-radius: 14px; white-space: nowrap; overflow-x: auto"><span style="color: [[fg2]]">$ </span>tailscale serve --bg --https=8443 3000</code>
+<sc-if value="{{ full }}" hint-placeholder-val="{{ false }}">
+<p style="display: flex; gap: 6px"><span style="flex: none; width: 18px; color: [[fg2]]">2.</span><span><code style="font-size: 13.5px; background: [[fill]]; padding: 3px 6px; border-radius: 6px; white-space: nowrap">tailscale serve status</code> で、公開先の <span style="white-space: nowrap">URL を確かめます。</span></span></p>
+<p>同じ tailnet の端末からだけ開けます。</p>
+<div style="display: flex; margin: -6px 0 -8px -13px; color: [[fg2]]">
+[[copybtn c1]]
+[[regenbtn r1]]
+</div>
+</sc-if>
+<sc-if value="{{ streaming }}" hint-placeholder-val="{{ false }}">
+<span role="status" aria-label="応答を生成しています" style="width: 10px; height: 10px; margin: 4px 0 4px 2px; border-radius: 5px; background: [[fg]]; animation: hm-pulse 1.1s ease-in-out infinite"></span>
+</sc-if>
+<sc-if value="{{ away }}" hint-placeholder-val="{{ true }}">
+<p style="[[sysline]]">[[icon cloud-off 14 2.2]]応答の続きは、サーバーで進んでいます</p>
+</sc-if>
+<sc-if value="{{ stopped }}" hint-placeholder-val="{{ false }}">
+<p style="[[sysline]]">[[icon square 12 2.6]]生成を停止しました</p>
+<div style="display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ resume }}" style="[[pillhit]]"><span style="[[pill]]">[[icon play 14 2.4]]続きを生成</span></button>
+<button type="button" class="hm-tap" onClick="{{ resume }}" style="[[pillhit]]"><span style="[[pill]]">[[icon rotate-cw 14 2.4]]やり直す</span></button>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ failed }}" hint-placeholder-val="{{ false }}">
+<section aria-label="エラー" style="[[qcard]]">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<span style="flex: none; width: 36px; height: 36px; margin-top: 3px; border-radius: 18px; background: [[red_t]]; display: flex; align-items: center; justify-content: center">[[icon circle-alert 18 2.3 red]]</span>
+<div style="[[grow]]; display: flex; flex-direction: column; gap: 2px">
+<h2 style="font-size: 16px; font-weight: 600; line-height: 22px">応答を作れませんでした</h2>
+<p style="[[dialogbody]]"><span style="white-space: nowrap">モデルの利用上限に達しました。</span><span style="white-space: nowrap">少し待ってからもう一度試すか、</span><span style="white-space: nowrap">別のモデルに切り替えてください。</span></p>
+</div>
+</div>
+<sc-if value="{{ detailOpen }}" hint-placeholder-val="{{ false }}">
+<code style="display: block; font-size: 12.5px; line-height: 20px; background: [[codebg]]; padding: 10px 14px; border-radius: 14px; color: [[fg2]]"><span style="display: block">429 rate_limit_error</span><span style="display: block">provider: anthropic · model: sonnet-5.5</span></code>
+</sc-if>
+<div style="display: flex; gap: 8px">
+<a href="[[to_modelpicker]]" class="hm-tap" style="[[secondary]]">モデルを変更</a>
+<button type="button" class="hm-tap" onClick="{{ resume }}" style="flex: 1.3; height: 48px; border-radius: 24px; background: [[inv]]; color: [[invfg]]; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px">[[icon rotate-cw 16 2.4]]もう一度試す</button>
+</div>
+<button type="button" class="hm-tap" aria-expanded="{{ detailOpen }}" onClick="{{ toggleDetail }}" style="align-self: center; height: 44px; margin: -10px 0 -12px; padding: 0 10px; font-size: 13px; font-weight: 600; color: [[fg2]]">{{ detailLabel }}</button>
+</section>
+</sc-if>
+
+<sc-if value="{{ hasMine2 }}" hint-placeholder-val="{{ false }}">
+<div style="align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end">
+<p style="[[mine]]">status の見方も教えて</p>
+<sc-if value="{{ unsent }}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="height: 44px; margin-bottom: -10px; display: flex; align-items: center; font-size: 13px; line-height: 20px">[[icon circle-alert 15 2.2 red]]<span style="margin: 0 4px 0 6px">送信できませんでした</span>
+<button type="button" class="hm-tap" onClick="{{ resend }}" style="height: 44px; min-width: 44px; padding: 0 9px; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px">再送</button>
+<button type="button" class="hm-tap" onClick="{{ drop }}" style="height: 44px; min-width: 44px; padding: 0 9px; margin-right: -9px; font-size: 13px; font-weight: 600; color: [[fg2]]">削除</button>
+</div>
+</sc-if>
+<sc-if value="{{ sending }}" hint-placeholder-val="{{ false }}">
+<p role="status" style="height: 44px; margin-bottom: -10px; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: [[fg2]]">[[spin 13]]送信しています…</p>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ answered2 }}" hint-placeholder-val="{{ false }}">
+<div style="[[turn]]; animation: hm-in .2s ease">
+<p>実行すると、公開中のポートと転送先が出ます。何も出なければ、まだ公開されていません。</p>
+<div style="display: flex; margin: -6px 0 -8px -13px; color: [[fg2]]">
+[[copybtn c2]]
+[[regenbtn r2]]
+</div>
+</div>
+</sc-if>
+
+</div>
+</main>
+
+<div style="[[dock]]">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="ファイルや写真を追加" aria-expanded="{{ am.open }}" onClick="{{ am.toggle }}" style="[[hit]]">[[plusmark]]</button>
+<input type="text" placeholder="{{ ph }}" aria-label="メッセージを入力" onChange="{{ onType }}" style="flex: 1; height: 44px; font-size: 16px; padding: 0 2px">
+<button type="button" class="hm-tap" aria-label="音声入力" style="[[hit]]">[[icon mic 21 2]]</button>
+<sc-if value="{{ streaming }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" aria-label="生成を停止" onClick="{{ halt }}" style="[[hit]]"><span style="[[send]]; background: [[inv]]"><span style="width: 12px; height: 12px; border-radius: 3px; background: [[invfg]]"></span></span></button>
+</sc-if>
+<sc-if value="{{ settled }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="送信" aria-disabled="{{ cantSend }}" style="[[hit]]"><span style="[[send]]; background: {{ sendBg }}; color: {{ sendFg }}">[[icon arrow-up 20 2.4]]</span></button>
+</sc-if>
+</div>
+[[nav]]
+</div>
+
+[[modelpop]]
+
+[[attachpop 136]]
+
+[[logic state|再接続中,送信できませんでした,生成を停止,応答エラー|@state0]]
+state = { step: null, detail: false, typed: false };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && (this.state.step || this.state.detail)) {
+clearTimeout(this.timer);
+this.setState({ step: null, detail: false });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.tapTimer);
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[actsjs]]
+[[modeljs]]
+[[attachjs]]
+[[sendjs]]
+const named = { '再接続中': 'net', '送信できませんでした': 'send', '生成を停止': 'stop', '応答エラー': 'fail' };
+const kind = named[this.props.state] || 'net';
+const step = s.step;
+const running = step === 'running';
+const full = kind === 'send' || step === 'full' || step === 'back' || step === 'calm';
+const lost = kind === 'net' && step === null;
+const trying = kind === 'net' && step === 'trying';
+const back = kind === 'net' && step === 'back';
+const offline = lost || trying;
+const stopped = (kind === 'stop' && step === null) || step === 'cut';
+const failed = kind === 'fail' && step === null;
+const ok = s.typed && !offline;
+return {
+acts, mm, am,
+banner: lost || trying || back, lost, trying, back, padT: lost || trying || back ? '136px' : '72px',
+reconnect: () => {
+clearTimeout(this.timer);
+this.setState({ step: 'trying' });
+this.timer = setTimeout(() => {
+this.setState({ step: 'back' });
+this.timer = setTimeout(() => this.setState({ step: 'calm' }), 2200);
+}, 1600);
+},
+hasReply: !failed, full, streaming: running, away: offline, stopped,
+resume: () => {
+clearTimeout(this.timer);
+this.setState({ step: 'running', detail: false });
+this.timer = setTimeout(() => this.setState({ step: 'full' }), 1800);
+},
+halt: () => { clearTimeout(this.timer); this.setState({ step: kind === 'stop' ? null : 'cut' }); },
+failed, detailOpen: s.detail, detailLabel: s.detail ? '詳細を閉じる' : 'エラーの詳細',
+toggleDetail: () => this.setState({ detail: !s.detail }),
+hasMine2: kind === 'send' && step !== 'gone',
+unsent: kind === 'send' && step === null, sending: step === 'sending', answered2: kind === 'send' && step === 'sent',
+resend: () => {
+clearTimeout(this.timer);
+this.setState({ step: 'sending' });
+this.timer = setTimeout(() => this.setState({ step: 'sent' }), 1400);
+},
+drop: () => this.setState({ step: 'gone' }),
+settled: !running,
+ph: offline ? 'つながるまで送信できません' : 'メッセージを入力',
+cantSend: !ok, sendBg: send(ok).bg, sendFg: send(ok).fg,
+onType: (e) => this.setState({ typed: e.target.value.trim() !== '' }),
+};
+}
+[[end]]

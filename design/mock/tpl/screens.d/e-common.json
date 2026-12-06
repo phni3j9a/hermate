@@ -1,0 +1,79 @@
+[
+ [
+  "Offline",
+  "D-Offline",
+  "",
+  "接続できません",
+  {}
+ ],
+ [
+  "Server",
+  "D-Server",
+  "",
+  "設定 · 接続先",
+  {}
+ ],
+ [
+  "ModelPicker",
+  "D-ModelPicker",
+  "",
+  "設定 · 既定のモデル",
+  {
+   "back_to": "to_settings",
+   "backlabel": "設定に戻る",
+   "title": "既定のモデル",
+   "scope": "app"
+  }
+ ],
+ [
+  "BotModel",
+  "D-ModelPicker",
+  "",
+  "Bot · モデルを選ぶ",
+  {
+   "back_to": "to_botedit",
+   "backlabel": "Bot の編集に戻る",
+   "title": "コハルのモデル",
+   "scope": "bot"
+  }
+ ],
+ [
+  "Providers",
+  "D-Providers",
+  "",
+  "設定 · AI プロバイダー",
+  {}
+ ],
+ [
+  "Push",
+  "D-Push",
+  "",
+  "設定 · プッシュ通知",
+  {}
+ ],
+ [
+  "About",
+  "D-About",
+  "",
+  "設定 · このアプリについて",
+  {}
+ ],
+ [
+  "Inbox",
+  "D-Inbox",
+  "",
+  "受信トレイ",
+  {
+   "start": "full"
+  }
+ ],
+ [
+  "InboxEmpty",
+  "D-Inbox",
+  "",
+  "受信トレイ · 空",
+  {
+   "start": "empty"
+  }
+ ]
+]

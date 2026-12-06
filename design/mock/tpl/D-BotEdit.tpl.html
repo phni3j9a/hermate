@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<header style="[[header]]">
+<sc-if value="{{ isNew }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_bots]]" class="hm-tap" aria-label="作成をやめる" style="[[circle]]">[[icon x 22 2]]</a>
+</sc-if>
+<sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_botdetail]]" class="hm-tap" aria-label="詳細に戻る" style="[[circle]]">[[icon arrow-left 22 2]]</a>
+</sc-if>
+<h1 style="[[htitle]]">{{ title }}</h1>
+<sc-if value="{{ canSave }}" hint-placeholder-val="{{ true }}">
+<a href="[[donehref]]" class="hm-tap" style="[[hact]]">{{ doneLabel }}</a>
+</sc-if>
+<sc-if value="{{ cantSave }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-disabled="true" style="[[hactoff]]">{{ doneLabel }}</button>
+</sc-if>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+<div aria-hidden="true" style="flex: none; height: 52px"></div>
+
+<div style="flex: none; display: flex; flex-direction: column; align-items: center">
+<div style="width: 104px; height: 104px; display: flex; align-items: center; justify-content: center">
+<sc-if value="{{ f0 }}" hint-placeholder-val="{{ true }}">[[face haru 104]]</sc-if>
+<sc-if value="{{ f1 }}" hint-placeholder-val="{{ false }}">[[face tomo 104]]</sc-if>
+<sc-if value="{{ f2 }}" hint-placeholder-val="{{ false }}">[[face sora 104]]</sc-if>
+<sc-if value="{{ f3 }}" hint-placeholder-val="{{ false }}">[[face yui 104]]</sc-if>
+<sc-if value="{{ f4 }}" hint-placeholder-val="{{ false }}">[[face ren 104]]</sc-if>
+<sc-if value="{{ f5 }}" hint-placeholder-val="{{ false }}">[[face tsumugi 104]]</sc-if>
+<sc-if value="{{ f6 }}" hint-placeholder-val="{{ false }}">[[face test 104]]</sc-if>
+</div>
+<div style="display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ reroll }}" style="height: 44px; display: flex; align-items: center"><span style="height: 34px; padding: 0 14px 0 12px; border-radius: 17px; background: [[fill]]; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600">[[icon dices 16 2]]ランダム</span></button>
+<a href="[[to_avatar]]" class="hm-tap" style="height: 44px; display: flex; align-items: center; color: [[fg]]"><span style="height: 34px; padding: 0 14px 0 12px; border-radius: 17px; background: [[fill]]; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600">[[icon image 16 2]]アイコンを選ぶ</span></a>
+</div>
+</div>
+
+<div style="flex: none; margin-top: 10px; display: flex; flex-direction: column; gap: 6px">
+<label for="bot-name" style="[[lab]]; padding: 0 4px">名前</label>
+<div style="[[field]]"><input id="bot-name" type="text" value="{{ name }}" onChange="{{ onName }}" placeholder="例: コハル" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="bot-desc" style="[[lab]]; padding: 0 4px">説明</label>
+<div style="[[field]]"><input id="bot-desc" type="text" value="{{ desc }}" onChange="{{ onDesc }}" placeholder="この Bot は何を手伝いますか？" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px"><label for="bot-soul" style="[[lab]]">役割・指示</label><span style="font-size: 12px; line-height: 20px; color: [[fg2]]">任意</span></div>
+<div style="[[field]]; height: auto; padding: 14px 16px; align-items: stretch"><textarea id="bot-soul" rows="4" value="{{ soul }}" onChange="{{ onSoul }}" placeholder="口調や進め方、いつもやってほしいこと。&#10;空のままなら、説明をもとに用意します。" style="flex: 1; height: 96px; font-size: 15px; line-height: 24px"></textarea></div>
+</div>
+
+<div style="[[card]]; margin-top: 20px">
+<sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}"><a href="[[to_botmodel]]" class="hm-row" style="[[row]]">[[icon cpu 20 2 fg2]]<span style="flex: 1; min-width: 0">モデル</span><span style="[[val]]">{{ model }}</span>[[icon chevron-right 16 2.2 fg2]]</a></sc-if><sc-if value="{{ isNew }}" hint-placeholder-val="{{ false }}"><button type="button" class="hm-row" style="[[row]]">[[icon cpu 20 2 fg2]]<span style="flex: 1; min-width: 0">モデル</span><span style="[[val]]">{{ model }}</span>[[icon chevron-right 16 2.2 fg2]]</button></sc-if>
+<span aria-hidden="true" style="[[sep]]"></span>
+[[navrow to_skills|sliders-horizontal|詳細設定|スキル、ツール、MCP]]
+</div>
+
+<sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ askDelete }}" style="flex: none; align-self: center; height: 48px; margin-top: 12px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon trash-2 18 2 red]]Bot を削除</button>
+</sc-if>
+
+<div aria-hidden="true" style="flex: none; height: 28px"></div>
+</main>
+
+<sc-if value="{{ confirmOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="閉じる" onClick="{{ cancelDelete }}" style="position: absolute; inset: 0; z-index: 7; background: [[scrim]]; cursor: default; animation: hm-in .14s ease"></button>
+<div role="alertdialog" aria-labelledby="del-title" aria-describedby="del-body" style="position: absolute; z-index: 8; left: 28px; right: 28px; top: 268px; box-sizing: border-box; padding: 22px 20px 16px; border-radius: 28px; background: [[surface]]; box-shadow: [[elev2]]; display: flex; flex-direction: column; gap: 8px; animation: hm-pop .16s ease">
+<h2 id="del-title" style="font-size: 18px; font-weight: 600; line-height: 26px"><span style="white-space: nowrap">Bot とプロファイルを</span><span style="white-space: nowrap">削除しますか？</span></h2>
+<p id="del-body" style="font-size: 14px; line-height: 22px; color: [[fg2]]">{{ name }}と、<span style="white-space: nowrap">その Hermes プロファイルを</span><span style="white-space: nowrap">完全に削除します。</span><span style="white-space: nowrap">元に戻せません。</span></p>
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ cancelDelete }}" style="flex: 1; height: 48px; border-radius: 24px; background: [[fill2]]; font-size: 15px; font-weight: 600; text-align: center">キャンセル</button>
+<a href="[[to_bots]]" class="hm-tap" style="flex: 1; height: 48px; border-radius: 24px; background: [[red_t]]; color: [[fg]]; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px">[[icon trash-2 17 2.2 red]]削除する</a>
+</div>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = '[[mode]]' === 'new'
+? { face: 1, name: '', desc: '', soul: '', confirm: false }
+: { face: 0, name: 'コハル', desc: '秘書', soul: 'あなたは私の秘書です。\n毎朝、予定とメールをまとめて知らせて。\n返信が必要なものを先に。口調は短く。', confirm: false };
+renderVals() {
+const s = this.state;
+const isNew = '[[mode]]' === 'new';
+const ok = s.name.trim() !== '';
+const set = (k) => (e) => this.setState({ [k]: e.target.value });
+const out = {
+isNew, isEdit: !isNew,
+title: isNew ? '新しい Bot' : 'Bot を編集',
+doneLabel: isNew ? '作成' : '保存',
+canSave: ok, cantSave: !ok,
+name: s.name, desc: s.desc, soul: s.soul,
+model: isNew ? '既定のモデル' : 'Sonnet 5.5',
+onName: set('name'), onDesc: set('desc'), onSoul: set('soul'),
+reroll: () => this.setState({ face: (s.face + 1) % 7 }),
+confirmOpen: s.confirm,
+askDelete: () => this.setState({ confirm: true }),
+cancelDelete: () => this.setState({ confirm: false }),
+};
+for (let i = 0; i < 7; i += 1) out['f' + i] = s.face === i;
+return out;
+}
+}
+</script>
+</body>
+</html>

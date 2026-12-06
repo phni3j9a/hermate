@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="position: relative; width: 393px; height: 786px; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; background: [[bg]]; color: [[fg]]; font-family: Geist, 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI', Meiryo, sans-serif; line-break: strict; padding-top: 28px">
+
+<header style="position: absolute; z-index: 3; top: 0; left: 0; right: 0; height: 92px; box-sizing: border-box; padding: 34px 12px 0; display: flex; align-items: flex-start; justify-content: space-between; background: linear-gradient([[bg]] 82%, [[bg0]]); pointer-events: none">
+<a href="[[to_botsearch]]" class="hm-tap" aria-label="Bot とメッセージを検索" style="[[circle]]">[[icon search 21 2]]</a>
+<a href="[[to_inbox]]" class="hm-tap" aria-label="実行中 1、要対応 2。受信トレイを開く" style="pointer-events: auto; height: 44px; padding: 0 16px; border-radius: 22px; background: [[surface]]; box-shadow: [[elev]]; display: flex; align-items: center; gap: 14px; font-size: 13px; line-height: 20px; color: [[fg2]]">
+<span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 4px; background: [[blue]]; animation: hm-pulse 1.4s ease-in-out infinite"></span>実行中<span style="font-weight: 600; color: [[fg]]">1</span></span>
+<span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 4px; background: [[yellow]]"></span>要対応<span style="font-weight: 600; color: [[fg]]">2</span></span>
+</a>
+<button type="button" class="hm-tap" aria-label="Bot またはグループを作成" aria-expanded="{{ menuOpen }}" onClick="{{ toggleMenu }}" style="pointer-events: auto; width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; box-shadow: [[elev]]; background: [[inv]]; color: [[invfg]]">[[icon plus 22 2.3]]</button>
+</header>
+
+<main class="hm-scroll" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column">
+<div aria-hidden="true" style="flex: none; height: 60px"></div>
+
+<h2 style="flex: none; display: flex"><button type="button" class="hm-tap" aria-expanded="{{ favOpen }}" onClick="{{ favToggle }}" style="height: 44px; margin: -2px 0; padding: 4px 16px 0; display: flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: [[fg2]]">お気に入り<span style="display: flex; transition: transform .16s ease; transform: {{ favRot }}">[[icon chevron-down 15 2.4]]</span></button></h2>
+
+<sc-if value="{{ favOpen }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_botchat]]" class="hm-row" style="flex: none; color: [[fg]]; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face haru 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">コハル</span><span style="font-size: 12px; color: [[fg2]]">秘書</span></span>
+<span style="font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">明日の予定を 3 件にまとめました</span>
+</span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="font-size: 12px; line-height: 22px; color: [[fg2]]">10:41</span><span aria-label="未読 1 件" style="min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 10px; background: [[badge]]; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">1</span></span>
+</a>
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face ren-thinking 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">レン</span><span style="font-size: 12px; color: [[fg2]]">開発</span></span>
+<span style="min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px"><span aria-hidden="true" style="flex: none; width: 13px; height: 13px; margin: 0 1px; box-sizing: border-box; border-radius: 50%; border: 2px solid [[blue_t]]; border-top-color: [[blue]]; animation: hm-spin .9s linear infinite"></span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">実行中</span><span style="color: [[fg2]]"> · テストを回しています</span></span></span>
+</span>
+<span style="flex: none; align-self: flex-start; margin-top: 12px; font-size: 12px; line-height: 22px; color: [[fg2]]">いま</span>
+</button>
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face yui 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">ミナト</span><span style="font-size: 12px; color: [[fg2]]">リサーチ</span></span>
+<span style="font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">比較表を更新しました</span>
+</span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="font-size: 12px; line-height: 22px; color: [[fg2]]">9:58</span><span aria-label="未読 2 件" style="min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 10px; background: [[badge]]; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">2</span></span>
+</button>
+</sc-if>
+
+<h2 style="flex: none; display: flex"><button type="button" class="hm-tap" aria-expanded="{{ workOpen }}" onClick="{{ workToggle }}" style="height: 44px; margin: -2px 0; padding: 4px 16px 0; display: flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: [[fg2]]">仕事<span style="display: flex; transition: transform .16s ease; transform: {{ workRot }}">[[icon chevron-down 15 2.4]]</span>
+<sc-if value="{{ workDot }}" hint-placeholder-val="{{ false }}"><span aria-label="要対応あり" style="margin-left: 5px; width: 7px; height: 7px; border-radius: 4px; background: [[yellow]]"></span></sc-if>
+</button></h2>
+
+<sc-if value="{{ workOpen }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_group]]" class="hm-row" style="flex: none; color: [[fg]]; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; position: relative; width: 48px; height: 48px; border-radius: 24px; background: [[fill]]"><span style="position: absolute; left: 3px; top: 5px">[[face ren 22]]</span><span style="position: absolute; left: 23px; top: 5px">[[face yui 22]]</span><span style="position: absolute; left: 13px; top: 21px">[[face haru 22]]</span></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">サイト改修</span><span style="font-size: 12px; color: [[fg2]]">3 Bot</span></span>
+<span style="min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px">[[icon message-circle-question 15 2.2 yellow]]<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">レン: どちらの案で進めますか？</span></span>
+</span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="font-size: 12px; line-height: 22px; color: [[fg2]]">10:24</span><span style="height: 20px; display: flex; align-items: center"><span aria-label="要対応" style="width: 8px; height: 8px; border-radius: 4px; background: [[yellow]]"></span></span></span>
+</a>
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face tomo 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">カナデ</span><span style="font-size: 12px; color: [[fg2]]">議事録</span></span>
+<span style="font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">定例のメモを共有しました</span>
+</span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="font-size: 12px; line-height: 22px; color: [[fg2]]">昨日</span><span aria-label="未読 1 件" style="min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 10px; background: [[badge]]; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">1</span></span>
+</button>
+</sc-if>
+
+<h2 style="flex: none; display: flex"><button type="button" class="hm-tap" aria-expanded="{{ lifeOpen }}" onClick="{{ lifeToggle }}" style="height: 44px; margin: -2px 0; padding: 4px 16px 0; display: flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: [[fg2]]">くらし<span style="display: flex; transition: transform .16s ease; transform: {{ lifeRot }}">[[icon chevron-down 15 2.4]]</span>
+<sc-if value="{{ lifeDot }}" hint-placeholder-val="{{ false }}"><span aria-label="要対応あり" style="margin-left: 5px; width: 7px; height: 7px; border-radius: 4px; background: [[yellow]]"></span></sc-if>
+</button></h2>
+
+<sc-if value="{{ lifeOpen }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face tsumugi 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">ツムギ</span><span style="font-size: 12px; color: [[fg2]]">家計</span></span>
+<span style="min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px">[[icon shield-alert 15 2.2 yellow]]<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">承認待ち</span><span style="color: [[fg2]]"> · 振込メモの送信</span></span></span>
+</span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="font-size: 12px; line-height: 22px; color: [[fg2]]">9:12</span><span style="height: 20px; display: flex; align-items: center"><span aria-label="要対応" style="width: 8px; height: 8px; border-radius: 4px; background: [[yellow]]"></span></span></span>
+</button>
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face sora 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">ソラ</span><span style="font-size: 12px; color: [[fg2]]">旅行</span></span>
+<span style="font-size: 14px; line-height: 20px; color: [[fg2]]; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">旅行の宿の候補を 3 件に絞りました</span>
+</span>
+<span style="flex: none; align-self: flex-start; margin-top: 12px; font-size: 12px; line-height: 22px; color: [[fg2]]">月曜</span>
+</button>
+</sc-if>
+
+<button type="button" class="hm-tap" aria-expanded="{{ hiddenOpen }}" onClick="{{ toggleHidden }}" style="flex: none; align-self: flex-start; height: 44px; margin-top: 4px; padding: 0 16px; display: flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: [[fg2]]">非表示の Bot<span style="display: flex; transition: transform .16s ease; transform: {{ hiddenRot }}">[[icon chevron-right 15 2.4]]</span><span style="margin-left: 3px; font-weight: 500">1</span></button>
+
+<sc-if value="{{ hiddenOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px; animation: hm-in .18s ease">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face test 60]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: baseline; gap: 8px; line-height: 22px"><span style="font-size: 16px; font-weight: 600">テスト</span><span style="font-size: 12px; color: [[fg2]]">検証用</span></span>
+<span style="font-size: 14px; line-height: 20px; color: [[fg2]]; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">接続の確認が終わりました</span>
+</span>
+<span style="flex: none; align-self: flex-start; margin-top: 12px; font-size: 12px; line-height: 22px; color: [[fg2]]">12/1</span>
+</button>
+</sc-if>
+
+<div aria-hidden="true" style="flex: none; height: [[dockpad]]"></div>
+
+</main>
+
+<div style="[[dock]]">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="ファイルや写真を追加" aria-expanded="{{ am.open }}" onClick="{{ am.toggle }}" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">[[plusmark]]</button>
+<button type="button" class="hm-tap" aria-label="{{ toLabel }}" aria-expanded="{{ pickerOpen }}" onClick="{{ togglePicker }}" style="flex: none; height: 44px; margin-right: 6px; padding: 0 1px; display: flex; align-items: center">
+<span style="width: 30px; height: 30px; display: flex; align-items: center; justify-content: center">
+<sc-if value="{{ koharuOn }}" hint-placeholder-val="{{ true }}">[[face haru 40]]</sc-if>
+<sc-if value="{{ renOn }}" hint-placeholder-val="{{ false }}">[[face ren 40]]</sc-if>
+<sc-if value="{{ minatoOn }}" hint-placeholder-val="{{ false }}">[[face yui 40]]</sc-if>
+</span>[[icon chevron-down 12 2.8 fg2]]</button>
+<input type="text" placeholder="{{ toHint }}" aria-label="{{ toHint }}" onChange="{{ onType }}" style="flex: 1; height: 44px; font-size: 16px; padding: 0 2px">
+<button type="button" class="hm-tap" aria-label="音声入力" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">[[icon mic 21 2]]</button>
+<button type="button" class="hm-tap" aria-label="送信" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><span style="width: 36px; height: 36px; border-radius: 18px; background: {{ sendBg }}; color: {{ sendFg }}; display: flex; align-items: center; justify-content: center">[[icon arrow-up 20 2.4]]</span></button>
+</div>
+[[nav]]
+</div>
+
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="メニューを閉じる" onClick="{{ closeAll }}" style="position: absolute; inset: 0; z-index: 5; cursor: default"></button>
+<div style="position: absolute; z-index: 6; top: 86px; right: 12px; width: 232px; box-sizing: border-box; padding: 6px; border-radius: 22px; background: [[surface]]; box-shadow: [[elev2]]; display: flex; flex-direction: column; transform-origin: top right; animation: hm-pop .14s ease">
+<a href="[[to_botnew]]" class="hm-row" style="[[poprow]]">[[icon face 20 2]]新しい Bot</a>
+<a href="[[to_groupnew]]" class="hm-row" style="[[poprow]]">[[icon users 20 2]]新しいグループチャット</a>
+</div>
+</sc-if>
+
+<sc-if value="{{ pickerOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="送り先の一覧を閉じる" onClick="{{ closeAll }}" style="position: absolute; inset: 0; z-index: 5; cursor: default"></button>
+<div style="position: absolute; z-index: 6; left: 12px; bottom: 136px; width: 244px; box-sizing: border-box; padding: 6px; border-radius: 22px; background: [[surface]]; box-shadow: [[elev2]]; display: flex; flex-direction: column; transform-origin: bottom left; animation: hm-pop .14s ease">
+<span style="padding: 8px 10px 4px; font-size: 12px; font-weight: 600; line-height: 16px; color: [[fg2]]">送り先</span>
+<button type="button" class="hm-row" onClick="{{ koharuPick }}" style="height: 52px; padding: 0 10px 0 8px; border-radius: 16px; display: flex; align-items: center; gap: 10px"><span style="flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center">[[face haru 46]]</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; line-height: 20px">コハル</span><span style="font-size: 12px; line-height: 16px; color: [[fg2]]">秘書</span></span><sc-if value="{{ koharuOn }}" hint-placeholder-val="{{ true }}">[[icon check 18 2.4]]</sc-if></button>
+<button type="button" class="hm-row" onClick="{{ renPick }}" style="height: 52px; padding: 0 10px 0 8px; border-radius: 16px; display: flex; align-items: center; gap: 10px"><span style="flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center">[[face ren 46]]</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; line-height: 20px">レン</span><span style="font-size: 12px; line-height: 16px; color: [[fg2]]">開発</span></span><sc-if value="{{ renOn }}" hint-placeholder-val="{{ false }}">[[icon check 18 2.4]]</sc-if></button>
+<button type="button" class="hm-row" onClick="{{ minatoPick }}" style="height: 52px; padding: 0 10px 0 8px; border-radius: 16px; display: flex; align-items: center; gap: 10px"><span style="flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center">[[face yui 46]]</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; line-height: 20px">ミナト</span><span style="font-size: 12px; line-height: 16px; color: [[fg2]]">リサーチ</span></span><sc-if value="{{ minatoOn }}" hint-placeholder-val="{{ false }}">[[icon check 18 2.4]]</sc-if></button>
+</div>
+</sc-if>
+
+[[attachpop 136]]
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { fav: true, work: true, life: true, hidden: false, menu: false, picker: false, to: 'koharu', typed: false };
+renderVals() {
+const s = this.state;
+[[attachjs]]
+const turn = (open) => (open ? 'rotate(0deg)' : 'rotate(-90deg)');
+const names = { koharu: 'コハル', ren: 'レン', minato: 'ミナト' };
+const pick = (to) => () => this.setState({ to, picker: false });
+return {
+am,
+favOpen: s.fav, workOpen: s.work, lifeOpen: s.life, hiddenOpen: s.hidden,
+favRot: turn(s.fav), workRot: turn(s.work), lifeRot: turn(s.life), hiddenRot: s.hidden ? 'rotate(90deg)' : 'rotate(0deg)',
+workDot: !s.work, lifeDot: !s.life,
+menuOpen: s.menu, pickerOpen: s.picker,
+koharuOn: s.to === 'koharu', renOn: s.to === 'ren', minatoOn: s.to === 'minato',
+koharuPick: pick('koharu'), renPick: pick('ren'), minatoPick: pick('minato'),
+toHint: names[s.to] + 'にメッセージ', toLabel: '送り先: ' + names[s.to] + '。タップで変更',
+sendBg: s.typed ? '[[inv]]' : '[[fill]]', sendFg: s.typed ? '[[invfg]]' : '[[fg2]]',
+favToggle: () => this.setState({ fav: !s.fav }),
+workToggle: () => this.setState({ work: !s.work }),
+lifeToggle: () => this.setState({ life: !s.life }),
+toggleHidden: () => this.setState({ hidden: !s.hidden }),
+toggleMenu: () => this.setState({ menu: !s.menu, picker: false }),
+togglePicker: () => this.setState({ picker: !s.picker, menu: false }),
+closeAll: () => this.setState({ menu: false, picker: false }),
+onType: (e) => this.setState({ typed: e.target.value.trim() !== '' }),
+};
+}
+}
+</script>
+</body>
+</html>

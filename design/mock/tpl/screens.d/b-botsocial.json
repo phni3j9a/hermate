@@ -1,0 +1,44 @@
+[
+ [
+  "BotsEmpty",
+  "D-BotsEmpty",
+  "bots",
+  "Bot 一覧 · 空",
+  {}
+ ],
+ [
+  "BotMenu",
+  "D-BotMenu",
+  "bots",
+  "Bot 一覧 · 長押しメニュー",
+  {}
+ ],
+ [
+  "BotSearch",
+  "D-BotSearch",
+  "",
+  "Bot 検索",
+  {}
+ ],
+ [
+  "Group",
+  "D-Group",
+  "",
+  "グループチャット",
+  {}
+ ],
+ [
+  "GroupNew",
+  "D-GroupNew",
+  "",
+  "グループ作成",
+  {}
+ ],
+ [
+  "GroupDetail",
+  "D-GroupDetail",
+  "",
+  "グループ詳細",
+  {}
+ ]
+]

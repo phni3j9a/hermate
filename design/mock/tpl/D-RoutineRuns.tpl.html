@@ -1,0 +1,71 @@
+[[head]]
+<header style="[[header]]">
+[[back to_routines|ルーティンの一覧に戻る]]
+<h1 style="[[htitle]]">実行履歴</h1>
+<span aria-hidden="true" style="[[hspace]]"></span>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 62]]
+<div style="[[card]]; margin: 0 16px; padding: 14px 16px; gap: 8px">
+<h2 style="font-size: 16px; font-weight: 600; line-height: 22px">朝のブリーフィング</h2>
+<p style="display: flex; align-items: center; gap: 8px; [[note]]"><span style="[[chip2]]; padding: 0 10px 0 8px">[[icon calendar-clock 14 2.2 fg2]]毎日 7:00</span><span>次回 明日 7:00</span></p>
+</div>
+
+<sc-for list="{{ groups }}" as="grp" hint-placeholder-count="2">
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 20px 0">{{ grp.name }}</h2>
+<sc-for list="{{ grp.runs }}" as="r" hint-placeholder-count="4">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.open }}" style="flex: none; width: 100%; height: 60px; box-sizing: border-box; padding: 0 16px 0 20px; display: flex; align-items: center; gap: 14px">
+<span style="flex: none; width: 20px; display: flex; justify-content: center"><sc-if value="{{ r.ok }}" hint-placeholder-val="{{ true }}">[[icon check 18 2.8 green]]</sc-if><sc-if value="{{ r.bad }}" hint-placeholder-val="{{ false }}">[[icon x 18 2.8 red]]</sc-if><sc-if value="{{ r.half }}" hint-placeholder-val="{{ false }}">[[icon triangle-alert 18 2.2 yellow]]</sc-if></span>
+<span style="[[twoline]]"><span style="font-size: 16px; font-weight: 500; line-height: 22px; font-variant-numeric: tabular-nums">{{ r.when }}</span><span style="[[t14]]">{{ r.line }}</span></span>
+[[chev]]
+</button>
+</sc-for>
+</sc-for>
+
+<p style="flex: none; margin-top: 10px; padding: 0 20px; [[note]]">実行ごとの出力はサーバーに残ります。</p>
+[[gap 28]]
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="run-title" style="[[sheet]]">
+[[sheethead run-title|{{ d.when }} の実行|close]]
+<dl style="margin-top: 4px; padding: 0 4px; display: flex; flex-direction: column">
+<div style="[[kv]]"><dt style="color: [[fg2]]">結果</dt><dd style="display: flex; align-items: center; gap: 6px"><sc-if value="{{ d.ok }}" hint-placeholder-val="{{ true }}">[[icon check 16 2.8 green]]</sc-if><sc-if value="{{ d.bad }}" hint-placeholder-val="{{ false }}">[[icon x 16 2.8 red]]</sc-if><sc-if value="{{ d.half }}" hint-placeholder-val="{{ false }}">[[icon triangle-alert 16 2.2 yellow]]</sc-if>{{ d.result }}</dd></div>
+<div style="[[kv]]"><dt style="color: [[fg2]]">所要時間</dt><dd>{{ d.took }}</dd></div>
+<div style="[[kv]]"><dt style="color: [[fg2]]">結果の送信先</dt><dd>{{ d.to }}</dd></div>
+</dl>
+<h3 style="margin-top: 8px; padding: 0 4px; [[lab]]">{{ d.outLabel }}</h3>
+<p style="margin-top: 6px; padding: 12px 14px; border-radius: 16px; background: [[fill2]]; font-size: 14px; line-height: 22px; white-space: pre-line">{{ d.out }}</p>
+<sc-if value="{{ d.hasHint }}" hint-placeholder-val="{{ false }}">
+<p style="margin-top: 10px; padding: 0 4px; white-space: pre-line; [[note]]">{{ d.hint }}</p>
+</sc-if>
+<a href="[[to_botchat]]" class="hm-tap" style="[[secondary]]; flex: none; margin-top: 14px; color: [[fg]]">[[icon message-circle 17 2.2]]コハルのチャットを開く</a>
+</section>
+</sc-if>
+
+[[logic]]
+state = { open: null };
+runs = [
+{ id: 1, grp: '今週', when: '今日 7:00', kind: 'ok', took: '42 秒', out: 'おはようございます。今日の予定は 3 件です。\n10:00 定例ミーティング\n13:30 歯科検診\n19:00 夕食の予約（2 名）\n\n未読メールは 12 件、返信が必要なのは 2 件です。' },
+{ id: 2, grp: '今週', when: '昨日 7:00', kind: 'ok', took: '38 秒', out: 'おはようございます。今日の予定は 2 件です。\n11:00 打ち合わせ\n15:00 資料の締め切り\n\n未読メールは 7 件、返信は不要です。' },
+{ id: 3, grp: '今週', when: '12/7 (月) 7:00', kind: 'half', took: '40 秒', out: 'おはようございます。今日の予定は 3 件です。\n9:30 朝会\n14:00 面談\n18:00 買い物\n\n未読メールは 9 件、返信が必要なのは 1 件です。', hint: '実行は終わりましたが、チャットに届きませんでした。\nサーバーの接続を確認してください。' },
+{ id: 4, grp: '先週', when: '12/6 (日) 7:00', kind: 'ok', took: '45 秒', out: 'おはようございます。今日の予定は 1 件です。\n16:00 美容院\n\n未読メールは 3 件、返信は不要です。' },
+{ id: 5, grp: '先週', when: '12/5 (土) 7:00', kind: 'bad', took: '8 秒', out: 'AI プロバイダーが混み合っていて、\n応答を受け取れませんでした。', hint: '次回は予定どおり実行されます。' },
+{ id: 6, grp: '先週', when: '12/4 (金) 7:00', kind: 'ok', took: '41 秒', out: 'おはようございます。今日の予定は 2 件です。\n15:00 週次の報告\n20:00 オンライン英会話\n\n未読メールは 8 件、返信が必要なのは 3 件です。' },
+{ id: 7, grp: '先週', when: '12/3 (木) 7:00', kind: 'ok', took: '36 秒', out: 'おはようございます。今日の予定はありません。\n\n未読メールは 5 件、返信が必要なのは 1 件です。' },
+];
+renderVals() {
+const s = this.state;
+const word = { ok: '成功', bad: '失敗', half: '実行済み · 配信に失敗' };
+const row = (r) => ({ when: r.when, line: word[r.kind] + ' · ' + r.took, label: r.when + '、' + word[r.kind], ok: r.kind === 'ok', bad: r.kind === 'bad', half: r.kind === 'half', open: () => this.setState({ open: r.id }) });
+const r = this.runs.find((x) => x.id === s.open);
+return {
+groups: ['今週', '先週'].map((name) => ({ name, runs: this.runs.filter((x) => x.grp === name).map(row) })),
+sheetOpen: !!r,
+d: r ? { when: r.when, ok: r.kind === 'ok', bad: r.kind === 'bad', half: r.kind === 'half', result: word[r.kind], took: r.took, to: 'コハルのチャット', out: r.out, outLabel: r.kind === 'bad' ? 'エラー' : '出力', hasHint: !!r.hint, hint: r.hint || '' } : {},
+close: () => this.setState({ open: null }),
+};
+}
+[[end]]

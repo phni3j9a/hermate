@@ -1,0 +1,145 @@
+[[head]]
+<header style="[[header]]">
+[[back to_bots|Bot の一覧に戻る]]
+<a href="[[to_groupdetail]]" class="hm-tap" aria-label="サイト改修の詳細を開く" style="[[hpill]]; padding: 0 12px 0 10px; gap: 7px; font-size: 15px; font-weight: 600"><span aria-hidden="true" style="flex: none; display: flex; align-items: center"><span style="display: flex">[[face ren 26]]</span><span style="display: flex; margin-left: -6px">[[face yui 26]]</span><span style="display: flex; margin-left: -6px">[[face haru 26]]</span></span>サイト改修[[icon chevron-right 15 2.4 fg2]]</a>
+<button type="button" class="hm-tap" aria-label="この会話を検索" style="[[circle]]">[[icon search 21 2]]</button>
+</header>
+
+<main class="hm-scroll" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse">
+<div style="flex: 1 0 auto; box-sizing: border-box; padding: 72px 16px [[dockbpad]]; display: flex; flex-direction: column; gap: 18px">
+
+<p style="[[daymark]]">今日</p>
+
+<p style="[[mine]]">トップページの改修、どう進める？</p>
+
+<p style="[[sysline]]; margin: -6px 0">[[icon corner-down-right 14 2.2]]<span><span style="font-weight: 600; color: [[fg]]">レン</span> が ミナト と コハル に割り当てました</span></p>
+
+<article style="[[turn]]">
+<div style="[[who]]"><span style="[[whoface]]">[[face yui 32]]</span><span style="[[whoname]]">ミナト</span><span style="[[whotime]]">10:18</span></div>
+<button type="button" class="hm-tap" style="[[toolrow]]">[[icon check 16 2.6 green]]<span style="flex: none">ウェブを検索</span><span style="[[ell]]; color: [[fg]]">競合サイトのトップページ</span>[[icon chevron-right 14 2.4]]</button>
+<p>競合 3 サイトを見ました。うち 2 サイトは料金を最初の画面に置いています。</p>
+</article>
+
+<article style="[[turn]]">
+<div style="[[who]]"><span style="[[whoface]]">[[face haru 32]]</span><span style="[[whoname]]">コハル</span><span style="[[whotime]]">10:19</span></div>
+<p>公開できるのは来週の水曜以降です。それまでに案を決めてください。</p>
+</article>
+
+<p style="[[sysline]]; margin: -6px 0">[[icon corner-down-right 14 2.2]]<span><span style="font-weight: 600; color: [[fg]]">ミナト</span> が レン に依頼</span></p>
+
+<article style="[[turn]]">
+<div style="[[who]]"><span style="[[whoface]]">[[face ren 32]]</span><span style="[[whoname]]">レン</span><span style="[[chip]]; height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600">リーダー</span><span style="[[whotime]]">10:24</span></div>
+<p>調査をもとに 2 案つくりました。</p>
+<ul style="display: flex; flex-direction: column; gap: 6px">
+<li style="display: flex; gap: 10px"><span style="flex: none; font-weight: 600">A</span><span>料金を最初の画面に置く</span></li>
+<li style="display: flex; gap: 10px"><span style="flex: none; font-weight: 600">B</span><span>導入事例を最初の画面に置く</span></li>
+</ul>
+</article>
+
+<sc-if value="{{ asking }}" hint-placeholder-val="{{ true }}">
+<section aria-label="レンからの質問" style="[[qcard]]">
+<div style="display: flex; align-items: center; gap: 10px">
+<span style="flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center">[[face ren 46]]</span>
+<div style="[[grow]]; display: flex; flex-direction: column">
+<p style="font-size: 13px; line-height: 20px; color: [[fg2]]">レンからの質問</p>
+<h2 style="font-size: 16px; font-weight: 600; line-height: 22px">どちらの案で進めますか？</h2>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{ choices }}" as="c" hint-placeholder-count="2">
+<button type="button" class="hm-tap" aria-pressed="{{ c.on }}" onClick="{{ c.pick }}" style="[[choice]]; background: {{ c.bg }}; color: {{ c.fg }}"><span style="[[grow]]">{{ c.label }}</span></button>
+</sc-for>
+<input type="text" value="{{ other }}" onChange="{{ onOther }}" placeholder="その他（回答を入力）" aria-label="その他の回答" style="height: 48px; box-sizing: border-box; padding: 0 14px; border-radius: 16px; background: [[fill2]]; font-size: 15px">
+</div>
+<div style="display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ skip }}" style="[[secondary]]">スキップ</button>
+<button type="button" class="hm-tap" aria-disabled="{{ wait }}" onClick="{{ answerIt }}" style="flex: 1.6; height: 48px; border-radius: 24px; background: {{ goBg }}; color: {{ goFg }}; font-size: 15px; font-weight: 600; text-align: center; transition: background-color .12s ease">回答する</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ answered }}" hint-placeholder-val="{{ false }}">
+<div style="[[toolrow]]; margin: -8px 0; animation: hm-in .2s ease">[[icon check 16 2.6 green]]<span style="flex: none">レンに回答</span><span style="[[ell]]; color: [[fg]]">{{ answer }}</span></div>
+<article style="[[turn]]; animation: hm-in .2s ease">
+<div style="[[who]]"><span style="[[whoface]]">[[face ren 32]]</span><span style="[[whoname]]">レン</span><span style="[[chip]]; height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600">リーダー</span><span style="[[whotime]]">いま</span></div>
+<p style="white-space: pre-line">{{ reply }}</p>
+</article>
+<p style="[[daymark]]">完了 — 誰も追加の発言はありません</p>
+</sc-if>
+
+<sc-if value="{{ skipped }}" hint-placeholder-val="{{ false }}">
+<div style="height: 36px; margin: -8px 0; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; color: [[fg2]]">[[icon minus 16 2.6]]<span>質問をスキップしました</span></div>
+</sc-if>
+
+</div>
+</main>
+
+<div style="[[dockb]]">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="ファイルを添付" aria-expanded="{{ am.open }}" onClick="{{ am.toggle }}" style="[[hit]]">[[plusmark]]</button>
+<button type="button" class="hm-tap" aria-label="{{ toLabel }}" aria-expanded="{{ pickerOpen }}" onClick="{{ togglePicker }}" style="flex: none; height: 44px; margin-right: 6px; padding: 0 1px; display: flex; align-items: center">
+<span style="width: 30px; height: 30px; display: flex; align-items: center; justify-content: center">
+<sc-if value="{{ to.auto }}" hint-placeholder-val="{{ true }}">[[icon at-sign 20 2.1]]</sc-if>
+<sc-if value="{{ to.all }}" hint-placeholder-val="{{ false }}">[[icon users 20 2.1]]</sc-if>
+<sc-if value="{{ to.ren }}" hint-placeholder-val="{{ false }}">[[face ren 40]]</sc-if>
+<sc-if value="{{ to.minato }}" hint-placeholder-val="{{ false }}">[[face yui 40]]</sc-if>
+<sc-if value="{{ to.koharu }}" hint-placeholder-val="{{ false }}">[[face haru 40]]</sc-if>
+</span>[[icon chevron-down 12 2.8 fg2]]</button>
+<input type="text" placeholder="{{ toHint }}" aria-label="{{ toHint }}" onChange="{{ onType }}" style="flex: 1; height: 44px; font-size: 16px; padding: 0 2px">
+<button type="button" class="hm-tap" aria-label="送信" style="[[hit]]"><span style="[[send]]; background: {{ sendBg }}; color: {{ sendFg }}">[[icon arrow-up 20 2.4]]</span></button>
+</div>
+</div>
+
+<sc-if value="{{ pickerOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="宛先の一覧を閉じる" onClick="{{ closePicker }}" style="[[veil]]"></button>
+<div style="[[popover]]; left: 12px; bottom: 74px; width: 272px; transform-origin: bottom left">
+<span style="padding: 8px 10px 4px; font-size: 12px; font-weight: 600; line-height: 16px; color: [[fg2]]">宛先</span>
+<sc-for list="{{ targets }}" as="t" hint-placeholder-count="5">
+<button type="button" class="hm-row" aria-pressed="{{ t.on }}" onClick="{{ t.pick }}" style="height: 52px; padding: 0 10px 0 8px; border-radius: 16px; display: flex; align-items: center; gap: 10px"><span style="flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center"><sc-if value="{{ t.isAuto }}" hint-placeholder-val="{{ false }}">[[icon at-sign 21 2]]</sc-if><sc-if value="{{ t.isAll }}" hint-placeholder-val="{{ false }}">[[icon users 21 2]]</sc-if>[[faceof t 46]]</span><span style="[[grow]]; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; line-height: 20px">{{ t.name }}</span><span style="font-size: 12px; line-height: 16px; color: [[fg2]]">{{ t.sub }}</span></span><sc-if value="{{ t.on }}" hint-placeholder-val="{{ false }}">[[icon check 18 2.4]]</sc-if></button>
+</sc-for>
+</div>
+</sc-if>
+
+[[attachpop 74]]
+
+[[logic]]
+state = { pick: null, other: '', answer: null, skipped: false, to: 'auto', picker: false, typed: false };
+renderVals() {
+const s = this.state;
+[[attachjs]]
+[[paintjs]]
+[[sendjs]]
+const opts = ['A 案: 料金を最初の画面に置く', 'B 案: 導入事例を最初の画面に置く'];
+const choices = opts.map((label, i) => Object.assign({ label, pick: () => this.setState({ pick: i, other: '' }) }, paint(s.pick === i)));
+const other = s.other.trim();
+const ready = s.pick !== null || other !== '';
+const answer = s.answer || '';
+const rows = [
+{ key: 'auto', name: '指名しない', sub: 'リーダーが担当を決めます', isAuto: true },
+{ key: 'all', name: '全員', sub: '3 Bot すべてが答えます', isAll: true },
+{ key: 'ren', name: 'レン', sub: '開発 · リーダー', face: 'ren' },
+{ key: 'minato', name: 'ミナト', sub: 'リサーチ', face: 'yui' },
+{ key: 'koharu', name: 'コハル', sub: '秘書', face: 'haru' },
+];
+const hint = { auto: 'サイト改修にメッセージ', all: '全員にメッセージ', ren: 'レンにメッセージ', minato: 'ミナトにメッセージ', koharu: 'コハルにメッセージ' };
+const sb = send(s.typed);
+return {
+am,
+asking: s.answer === null && !s.skipped, answered: s.answer !== null, skipped: s.skipped,
+choices, other: s.other, answer,
+reply: answer.charAt(0) === 'B' ? 'B 案で進めます。\n事例の掲載許可をコハルに確認してもらいます。' : answer.charAt(0) === 'A' ? 'A 案で進めます。\n料金表の下書きを今日中に出します。' : 'わかりました。その方針で進めます。',
+wait: !ready, goBg: ready ? '[[inv]]' : '[[fill2]]', goFg: ready ? '[[invfg]]' : '[[fg2]]',
+answerIt: () => { if (ready) this.setState({ answer: other || opts[s.pick] }); },
+skip: () => this.setState({ skipped: true }),
+onOther: (e) => this.setState({ other: e.target.value, pick: e.target.value.trim() === '' ? s.pick : null }),
+to: { [s.to]: true },
+targets: rows.map((r) => ({ name: r.name, sub: r.sub, isAuto: !!r.isAuto, isAll: !!r.isAll, is: r.face ? { [r.face]: true } : {}, on: r.key === s.to, pick: () => this.setState({ to: r.key, picker: false }) })),
+toHint: hint[s.to], toLabel: '宛先: ' + rows.find((r) => r.key === s.to).name + '。タップで変更',
+pickerOpen: s.picker,
+togglePicker: () => this.setState({ picker: !s.picker }),
+closePicker: () => this.setState({ picker: false }),
+sendBg: sb.bg, sendFg: sb.fg,
+onType: (e) => this.setState({ typed: e.target.value.trim() !== '' }),
+};
+}
+[[end]]

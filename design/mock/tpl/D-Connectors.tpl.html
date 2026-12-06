@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<header style="[[header]]">
+<sc-if value="{{ browsing }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="コネクタを検索" onClick="{{ startSearch }}" style="[[circle]]">[[icon search 21 2]]</button>
+<button type="button" class="hm-tap" aria-label="{{ countLabel }}" aria-pressed="{{ only }}" onClick="{{ toggleOnly }}" style="[[hpill]]; padding: 0 16px; gap: 14px; font-size: 13px; line-height: 20px; color: [[fg2]]; box-shadow: {{ pillShadow }}; transition: box-shadow .14s ease">
+<span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 4px; background: [[green]]"></span>接続済み<span style="font-weight: 600; color: [[fg]]">{{ nOn }}</span></span>
+<span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 4px; background: [[yellow]]"></span>要対応<span style="font-weight: 600; color: [[fg]]">{{ nWarn }}</span></span>
+</button>
+<button type="button" class="hm-tap" aria-label="コネクタを追加" aria-expanded="{{ menuOpen }}" onClick="{{ toggleMenu }}" style="[[circleinv]]">[[icon plus 22 2.3]]</button>
+</sc-if>
+<sc-if value="{{ searching }}" hint-placeholder-val="{{ false }}">
+<label style="[[search]]; pointer-events: auto; padding-right: 0; background: [[surface]]; box-shadow: [[elev]]">[[icon search 18 2.2 fg2]]<input type="text" value="{{ q }}" onChange="{{ onQ }}" placeholder="コネクタを検索" aria-label="コネクタを検索" style="flex: 1; height: 44px; font-size: 16px"><sc-if value="{{ hasQ }}" hint-placeholder-val="{{ false }}"><button type="button" class="hm-tap" aria-label="入力を消す" onClick="{{ clearQ }}" style="[[hit]]">[[icon circle-x 18 2 fg2]]</button></sc-if></label>
+<button type="button" class="hm-tap" onClick="{{ endSearch }}" style="pointer-events: auto; flex: none; height: 44px; margin-right: -6px; padding: 0 10px 0 12px; display: flex; align-items: center; font-size: 15px; font-weight: 600">キャンセル</button>
+</sc-if>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+<div aria-hidden="true" style="flex: none; height: 60px"></div>
+
+<sc-if value="{{ sec.apps }}" hint-placeholder-val="{{ true }}"><h2 style="[[sect]]">アプリ</h2></sc-if>
+<sc-if value="{{ show.gmail }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_appdetail]]" class="hm-row" style="color: [[fg]]; flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: {{ b.gmail.bg }}; color: {{ b.gmail.fg }}; display: flex; align-items: center; justify-content: center">[[brand gmail 22]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">Gmail</span><span style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; color: [[fg2]]"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 4px; background: [[green]]"></span>接続済み · 2 アカウント</span></span>
+[[icon chevron-right 16 2.2 fg2]]
+</a>
+</sc-if>
+<sc-if value="{{ show.gcal }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-row" style="flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: {{ b.gcal.bg }}; color: {{ b.gcal.fg }}; display: flex; align-items: center; justify-content: center">[[brand gcal 22]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">Google カレンダー</span><span style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; color: [[fg2]]"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 4px; background: [[green]]"></span>接続済み</span></span>
+[[icon chevron-right 16 2.2 fg2]]
+</button>
+</sc-if>
+<sc-if value="{{ show.notion }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 68px; box-sizing: border-box; padding: 0 12px 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: {{ b.notion.bg }}; color: {{ b.notion.fg }}; display: flex; align-items: center; justify-content: center">[[brand notion 22]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">Notion</span><span role="status" style="display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px"><sc-if value="{{ notionStale }}" hint-placeholder-val="{{ true }}">[[icon triangle-alert 15 2.2 yellow]]<span style="font-weight: 600">アクセスの期限切れ</span></sc-if><sc-if value="{{ notionWait }}" hint-placeholder-val="{{ false }}">[[spin 13]]<span style="color: [[fg2]]; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">ブラウザでの許可を待っています</span></sc-if><sc-if value="{{ notionOk }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; margin-right: 1px; border-radius: 4px; background: [[green]]"></span><span style="color: [[fg2]]">接続済み</span></sc-if></span></span>
+<sc-if value="{{ notionStale }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="Notion を再接続" onClick="{{ reconnect }}" style="flex: none; height: 44px; display: flex; align-items: center"><span style="height: 36px; padding: 0 14px; border-radius: 18px; background: [[fill]]; font-size: 14px; font-weight: 600; display: flex; align-items: center">再接続</span></button>
+</sc-if>
+<sc-if value="{{ notionOk }}" hint-placeholder-val="{{ false }}">
+<span style="flex: none; padding-right: 4px; display: flex">[[icon chevron-right 16 2.2 fg2]]</span>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ sec.mcp }}" hint-placeholder-val="{{ true }}"><h2 style="[[sect]]">MCP サーバー</h2></sc-if>
+<sc-if value="{{ show.context7 }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_mcpdetail]]" class="hm-row" style="color: [[fg]]; flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: [[fill]]; display: flex; align-items: center; justify-content: center">[[icon book-open 22 1.9]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">context7</span><span style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; color: [[fg2]]"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 4px; background: [[green]]"></span>接続済み · ツール 2</span></span>
+[[icon chevron-right 16 2.2 fg2]]
+</a>
+</sc-if>
+<sc-if value="{{ show.linear }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 68px; box-sizing: border-box; padding: 0 12px 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: {{ b.linear.bg }}; color: {{ b.linear.fg }}; display: flex; align-items: center; justify-content: center">[[brand linear 22]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">linear</span><span style="display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px">[[icon triangle-alert 15 2.2 yellow]]<span style="font-weight: 600">認証が必要</span></span></span>
+<a href="[[to_mcpauth]]" class="hm-tap" style="flex: none; height: 44px; display: flex; align-items: center; color: [[fg]]"><span style="height: 36px; padding: 0 14px; border-radius: 18px; background: [[fill]]; font-size: 14px; font-weight: 600; display: flex; align-items: center">サインイン</span></a>
+</div>
+</sc-if>
+
+<sc-if value="{{ sec.pass }}" hint-placeholder-val="{{ true }}"><h2 style="[[sect]]">パスワードとログイン</h2></sc-if>
+<sc-if value="{{ show.vault }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_vault]]" class="hm-row" style="color: [[fg]]; flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: [[fill]]; display: flex; align-items: center; justify-content: center">[[icon vault 22 1.9]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">Hermes の保管庫</span><span style="font-size: 14px; line-height: 20px; color: [[fg2]]">ログイン 6 件</span></span>
+[[icon chevron-right 16 2.2 fg2]]
+</a>
+</sc-if>
+<sc-if value="{{ show.onepassword }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 68px; box-sizing: border-box; padding: 0 12px 0 16px; display: flex; align-items: center; gap: 12px">
+<a href="[[to_managers]]" aria-label="1Password の設定を開く" style="flex: 1; min-width: 0; height: 68px; display: flex; align-items: center; gap: 12px; color: [[fg]]">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: {{ b.onepassword.bg }}; color: {{ b.onepassword.fg }}; display: flex; align-items: center; justify-content: center">[[brand onepassword 22]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">1Password</span><span style="display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px; color: [[fg2]]">[[icon lock 14 2.2]]ロック中</span></span>
+</a>
+<a href="[[to_managers]]" class="hm-tap" aria-label="1Password のロックを解除" style="flex: none; height: 44px; display: flex; align-items: center; color: [[fg]]"><span style="height: 36px; padding: 0 14px; border-radius: 18px; background: [[fill]]; font-size: 14px; font-weight: 600; display: flex; align-items: center">解除</span></a>
+</div>
+</sc-if>
+<sc-if value="{{ show.apikeys }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_apikeys]]" class="hm-row" style="color: [[fg]]; flex: none; width: 100%; height: 68px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: [[fill]]; display: flex; align-items: center; justify-content: center">[[icon key-square 22 1.9]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px">API キー</span><span style="font-size: 14px; line-height: 20px; color: [[fg2]]">5 件</span></span>
+[[icon chevron-right 16 2.2 fg2]]
+</a>
+</sc-if>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 56px; padding: 0 40px; text-align: center; [[emptybody]]">{{ noneText }}</p>
+</sc-if>
+<div aria-hidden="true" style="flex: none; height: [[docktpad]]"></div>
+</main>
+
+<div style="[[dockt]]">
+[[nav]]
+</div>
+
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="メニューを閉じる" onClick="{{ closeMenu }}" style="[[veil]]"></button>
+<div style="[[popover]]; top: 86px; right: 12px; width: 248px; transform-origin: top right">
+<a href="[[to_catalog]]" class="hm-row" style="[[poprow]]">[[icon layout-grid 20 2]]アプリをつなぐ</a>
+<a href="[[to_mcpadd]]" class="hm-row" style="[[poprow]]">[[icon server 20 2]]MCP サーバーを追加</a>
+<a href="[[to_managers]]" class="hm-row" style="[[poprow]]">[[icon key-round 20 2]]パスワード管理をつなぐ</a>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { menu: false, notion: 'stale', only: false, find: false, q: '' };
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[brandjs]]
+const style = '[[brandstyle]]';
+const ok = s.notion === 'ok';
+const nOn = ok ? 4 : 3;
+const nWarn = ok ? 1 : 2;
+const q = s.find ? s.q.trim().toLowerCase() : '';
+const row = (sec, name, warn) => ({ sec, name, warn });
+const rows = { gmail: row('apps', 'Gmail', false), gcal: row('apps', 'Google カレンダー', false), notion: row('apps', 'Notion', !ok),
+context7: row('mcp', 'context7', false), linear: row('mcp', 'linear', true), vault: row('pass', 'Hermes の保管庫 ログイン', false),
+onepassword: row('pass', '1Password', false), apikeys: row('pass', 'API キー', false) };
+const show = {}, sec = { apps: false, mcp: false, pass: false };
+Object.keys(rows).forEach((k) => {
+const r = rows[k];
+show[k] = (!q || r.name.toLowerCase().includes(q)) && (!s.only || s.find || r.warn);
+if (show[k]) sec[r.sec] = true;
+});
+const none = !sec.apps && !sec.mcp && !sec.pass;
+return {
+show, sec, none, noneText: '「' + s.q.trim() + '」に一致するコネクタはありません。',
+browsing: !s.find, searching: s.find, q: s.q, hasQ: s.q !== '',
+startSearch: () => this.setState({ find: true, menu: false }),
+endSearch: () => this.setState({ find: false, q: '' }),
+clearQ: () => this.setState({ q: '' }),
+onQ: (e) => this.setState({ q: e.target.value }),
+only: s.only, toggleOnly: () => this.setState({ only: !s.only }),
+pillShadow: s.only ? 'inset 0 0 0 2px [[fg]], [[elev]]' : '[[elev]]',
+b: { gmail: brandOf(style, 'gmail'), gcal: brandOf(style, 'gcal'), notion: brandOf(style, 'notion'), linear: brandOf(style, 'linear'), onepassword: brandOf(style, 'onepassword') },
+menuOpen: s.menu,
+toggleMenu: () => this.setState({ menu: !s.menu }),
+closeMenu: () => this.setState({ menu: false }),
+nOn, nWarn, countLabel: '接続済み ' + nOn + '、要対応 ' + nWarn + (s.only ? '。要対応だけを表示中' : '。タップで要対応だけを表示'),
+notionStale: s.notion === 'stale', notionWait: s.notion === 'wait', notionOk: ok,
+reconnect: () => {
+clearTimeout(this.timer);
+this.setState({ notion: 'wait' });
+this.timer = setTimeout(() => this.setState({ notion: 'ok' }), 1800);
+},
+};
+}
+}
+</script>
+</body>
+</html>

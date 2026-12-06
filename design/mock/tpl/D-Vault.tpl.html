@@ -1,0 +1,95 @@
+[[head]]
+<header style="[[header]]">
+[[back to_connectors|コネクタに戻る]]
+<button type="button" class="hm-tap" aria-label="{{ scopeLabel }}" aria-expanded="{{ scopeOpen }}" onClick="{{ toggleScope }}" style="[[hpill]]; padding: 0 12px 0 16px; gap: 6px; font-size: 15px; font-weight: 600"><span style="flex: none; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center"><sc-if value="{{ sc.chat }}" hint-placeholder-val="{{ true }}">[[icon message-circle 18 2.2]]</sc-if><sc-if value="{{ sc.haru }}" hint-placeholder-val="{{ false }}">[[face haru 30]]</sc-if><sc-if value="{{ sc.ren }}" hint-placeholder-val="{{ false }}">[[face ren 30]]</sc-if></span><span>{{ scopeTitle }}</span>[[icon chevron-down 16 2.4 fg2]]</button>
+<a href="[[to_vaultnew]]" class="hm-tap" aria-label="追加" style="[[circleinv]]">[[icon plus 22 2.3]]</a>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+<div style="flex: none; padding: 0 16px; display: flex; flex-direction: column">[[segs tabs|種類]]</div>
+[[gap 8]]
+
+<sc-if value="{{ some }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ firstLink }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_vaultitem]]" class="hm-row" style="[[item]]">
+<span style="[[tile]]">[[icon globe 21 1.9]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">レストラン予約</span><span style="[[t14]]">hana@example.com · reserve.example.com</span></span>
+[[chev]]
+</a>
+</sc-if>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+<button type="button" class="hm-row" style="[[item]]">
+<span style="[[tile]]"><sc-if value="{{ r.isLogin }}" hint-placeholder-val="{{ true }}">[[icon globe 21 1.9]]</sc-if><sc-if value="{{ r.isPay }}" hint-placeholder-val="{{ false }}">[[icon credit-card 21 1.9]]</sc-if><sc-if value="{{ r.isAddr }}" hint-placeholder-val="{{ false }}">[[icon map-pin 21 1.9]]</sc-if></span>
+<span style="[[twoline]]"><span style="[[t16]]">{{ r.name }}</span><span style="[[t14]]">{{ r.sub }}</span></span>
+[[chev]]
+</button>
+</sc-for>
+<div style="flex: none; margin: 12px 16px 0; border-radius: 18px; background: [[fill]]; padding: 12px 14px; display: flex; gap: 10px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon shield-check 16 2]]</span><span style="white-space: pre-line">{{ note }}</span></div>
+[[gap 28]]
+</sc-if>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<div style="[[empty]]; padding-bottom: 80px">
+<span aria-hidden="true" style="[[emptymark]]">[[icon vault 32 1.8]]</span>
+<h2 style="[[emptytitle]]">{{ emptyTitle }}</h2>
+<p style="[[emptybody]]">{{ emptyBody }}</p>
+<a href="[[to_vaultnew]]" class="hm-tap" style="margin-top: 14px; height: 48px; padding: 0 22px; border-radius: 24px; background: [[fill]]; color: [[fg]]; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px">[[icon plus 18 2.4]]追加</a>
+</div>
+</sc-if>
+</main>
+
+<sc-if value="{{ scopeOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="閉じる" onClick="{{ closeScope }}" style="[[veil]]"></button>
+<div role="menu" aria-label="だれの保管庫か" style="[[popover]]; top: 86px; left: 68px; width: 256px; transform-origin: top center">
+<sc-for list="{{ scopes }}" as="o" hint-placeholder-count="3">
+<button type="button" class="hm-row" role="menuitemradio" aria-checked="{{ o.on }}" onClick="{{ o.pick }}" style="[[poprow]]; height: 52px">
+<span style="flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center"><sc-if value="{{ o.is.chat }}" hint-placeholder-val="{{ false }}">[[icon message-circle 20 2]]</sc-if><sc-if value="{{ o.is.haru }}" hint-placeholder-val="{{ false }}">[[face haru 36]]</sc-if><sc-if value="{{ o.is.ren }}" hint-placeholder-val="{{ false }}">[[face ren 36]]</sc-if></span>
+<span style="[[grow]]; display: flex; flex-direction: column"><span style="line-height: 20px">{{ o.name }}</span><span style="font-size: 12px; font-weight: 400; line-height: 16px; color: [[fg2]]">{{ o.count }}</span></span>
+<sc-if value="{{ o.on }}" hint-placeholder-val="{{ false }}">[[icon check 18 2.4]]</sc-if>
+</button>
+</sc-for>
+</div>
+</sc-if>
+
+[[logic]]
+state = { tab: 'ログイン', scope: 'chat', open: false };
+data = {
+chat: {
+'ログイン': 'ネットスーパー|hana · super.example.org;電気の明細|hana@example.com · denki.example.com;図書館|0012345 · library.example.org;旅行サイト|hana@example.com · travel.example.com;家計簿|hana · kakeibo.example.org',
+'支払い': 'メインのカード|クレジット · 末尾 4242 · shop.example.com;予備のカード|デビット · 末尾 0005 · super.example.org',
+'住所': '自宅|hana · 東京都;実家|hana · 長野県',
+},
+haru: { 'ログイン': 'カレンダー共有|haru-bot@example.com · cal.example.org', '支払い': '', '住所': '自宅|hana · 東京都' },
+ren: { 'ログイン': '', '支払い': '', '住所': '' },
+};
+renderVals() {
+const s = this.state;
+[[segjs]]
+const who = { chat: 'チャット', haru: 'コハル', ren: 'レン' };
+const raw = this.data[s.scope][s.tab];
+const rows = raw ? raw.split(';').map((x) => { const p = x.split('|'); return { name: p[0], sub: p[1], isLogin: s.tab === 'ログイン', isPay: s.tab === '支払い', isAddr: s.tab === '住所' }; }) : [];
+const firstLink = s.scope === 'chat' && s.tab === 'ログイン';
+const some = firstLink || rows.length > 0;
+const count = (k) => {
+const n = Object.keys(this.data[k]).reduce((sum, t) => sum + (this.data[k][t] ? this.data[k][t].split(';').length : 0), 0) + (k === 'chat' ? 1 : 0);
+return n ? n + ' 件' : '空';
+};
+const notes = {
+'ログイン': 'ログインするときに、ここから直接ページに\n入力します。パスワードは Bot にも\nアプリにも見えません。',
+'支払い': 'カードを使うときは、毎回あなたに確認します。\n登録したサイトでだけ使われ、\n番号はこのアプリに表示されません。',
+'住所': '登録したサイトの届け先や申し込みフォームの\n入力に使います。確認はありません。',
+};
+return {
+tabs: seg(['ログイン', '支払い', '住所'], s.tab, (tab) => this.setState({ tab })),
+sc: { [s.scope]: true }, scopeTitle: who[s.scope] + 'の保管庫', emptyBody: '保管庫は、チャットと Bot ごとに分かれています。ここに入れたものだけを' + who[s.scope] + 'が使えます。', scopeLabel: who[s.scope] + 'の保管庫。タップで切り替え',
+scopeOpen: s.open,
+toggleScope: () => this.setState({ open: !s.open }),
+closeScope: () => this.setState({ open: false }),
+scopes: Object.keys(who).map((k) => ({ name: k === 'chat' ? 'チャット' : who[k], count: count(k), is: { [k]: true }, on: k === s.scope, pick: () => this.setState({ scope: k, open: false }) })),
+some, none: !some, firstLink, rows,
+note: notes[s.tab],
+emptyTitle: who[s.scope] + 'の' + s.tab + 'はまだありません',
+};
+}
+[[end]]

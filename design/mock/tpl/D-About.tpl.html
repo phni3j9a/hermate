@@ -1,0 +1,59 @@
+[[head]]
+<header style="[[header]]">
+[[back to_settings|設定に戻る]]
+<h1 style="[[htitle]]">このアプリについて</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 70]]
+
+<div style="flex: none; display: flex; flex-direction: column; align-items: center; text-align: center">
+<span aria-hidden="true" style="width: 72px; height: 72px; border-radius: 22px; background: [[inv]]; color: [[invfg]]; display: flex; align-items: center; justify-content: center">[[icon face-fill 44 2]]</span>
+<h2 style="margin-top: 12px; font-size: 24px; font-weight: 700; line-height: 32px">HerMate</h2>
+<p style="font-size: 14px; line-height: 20px; color: [[fg2]]">バージョン 0.1.0 (12)</p>
+</div>
+
+<dl style="[[card]]; margin-top: 20px; padding: 4px 16px">
+<div style="[[kv]]; height: 44px"><dt style="color: [[fg2]]">つないでいるサーバー</dt><dd>Hermes Agent 0.23.6</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">対応するサーバー</dt><dd>0.23.6 以上</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">更新</dt><dd style="display: flex; align-items: center; gap: 6px">[[icon check 15 2.6 green]]最新です</dd></div>
+</dl>
+
+<div style="[[card]]; margin-top: 16px">
+<button type="button" class="hm-row" onClick="{{ openLic }}" style="[[row]]">[[icon scale 20 2 fg2]]<span style="[[grow]]">オープンソースライセンス</span>[[chev]]</button>
+[[hr]]
+<button type="button" class="hm-row" onClick="{{ copy }}" style="[[row]]">[[icon clipboard-list 20 2 fg2]]<span style="[[grow]]">診断情報をコピー</span><sc-if value="{{ copied }}" hint-placeholder-val="{{ false }}"><span role="status" style="[[val]]; display: flex; align-items: center; gap: 5px">[[icon check 16 2.6 green]]コピーしました</span></sc-if></button>
+</div>
+<p style="flex: none; margin-top: 8px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">診断情報にはアプリとサーバーのバージョン、</span><span style="white-space: nowrap">端末の機種が</span><span style="white-space: nowrap">入ります。会話の内容やパスワードは入りません。</span></p>
+
+<p style="flex: none; margin-top: 20px; padding: 0 4px; text-align: center; [[note]]"><span style="white-space: nowrap">HerMate は、自分の Hermes Agent につないで使う</span><span style="white-space: nowrap">非公式のアプリです。</span></p>
+[[gap 24]]
+</main>
+
+<sc-if value="{{ licOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn closeLic]]
+<section role="dialog" aria-labelledby="ab-lic" style="[[sheet]]">
+[[sheethead ab-lic|オープンソースライセンス|closeLic]]
+<ul style="margin-top: 4px; padding: 0 4px; display: flex; flex-direction: column">
+<sc-for list="{{ libs }}" as="l" hint-placeholder-count="7">
+<li style="[[kv]]; height: 44px; border-top: 1px solid {{ l.line }}"><span style="[[ell]]">{{ l.name }}</span><span style="flex: none; color: [[fg2]]; font-size: 13px; [[mono]]">{{ l.lic }}</span></li>
+</sc-for>
+</ul>
+<p style="margin-top: 8px; padding: 0 4px; [[note]]">各ライセンスの全文は、アプリに同梱しています。</p>
+</section>
+</sc-if>
+
+[[logic]]
+state = { lic: false, copied: false };
+renderVals() {
+const s = this.state;
+const libs = ['Hermes Agent|MIT', 'React Native|MIT', 'Expo|MIT', 'Lucide|ISC', 'Geist|OFL-1.1', 'One Half|MIT', 'blobatar|MIT'].map((x) => x.split('|'));
+return {
+licOpen: s.lic, copied: s.copied,
+libs: libs.map((l, i) => ({ name: l[0], lic: l[1], line: i ? '[[line]]' : 'transparent' })),
+openLic: () => this.setState({ lic: true }),
+closeLic: () => this.setState({ lic: false }),
+copy: () => this.setState({ copied: true }),
+};
+}
+[[end]]

@@ -1,0 +1,121 @@
+[[head]]
+<div aria-hidden="true" inert="true" style="position: absolute; inset: 0">
+<div style="[[header]]">
+<span style="[[circle]]">[[icon menu-2 22 2]]</span>
+<span style="[[hpill]]; padding: 0 12px 0 18px; gap: 4px; font-size: 15px; font-weight: 600">Sonnet 5.5[[icon chevron-down 16 2.4 fg2]]</span>
+<span style="[[circle]]">[[icon square-pen 20 2]]</span>
+</div>
+<p style="position: absolute; right: 16px; top: 100px; width: 308px; box-sizing: border-box; padding: 10px 16px; background: [[fill]]; border-radius: 22px; font-size: 16px; line-height: 26px">README の手順を 3 行にまとめて。依存関係も入れ直しておいて。</p>
+<div style="position: absolute; left: 16px; right: 16px; top: 198px; display: flex; flex-direction: column; gap: 8px; font-size: 16px; line-height: 26px">
+<span style="height: 36px; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; color: [[fg2]]">[[icon check 16 2.6 green]]<span>ファイルを読み取り</span><code style="font-size: 13px; color: [[fg]]">README.md</code>[[icon chevron-right 14 2.4]]</span>
+<p>セットアップは次の 3 手順です。</p>
+</div>
+<div style="[[dock]]">
+<div style="[[bar]]; justify-content: flex-end"><span style="[[hit]]">[[icon mic 21 2]]</span><span style="[[hit]]"><span style="[[send]]; background: [[fill]]; color: [[fg2]]">[[icon arrow-up 20 2.4]]</span></span></div>
+[[nav]]
+</div>
+</div>
+
+<a href="[[to_chat]]" aria-label="詳細を閉じて会話に戻る" style="[[shade]]"></a>
+
+<section role="dialog" aria-labelledby="td-title" style="[[sheet]]">
+<span aria-hidden="true" style="[[grab]]"></span>
+<div style="flex: none; margin-top: 12px; display: flex; align-items: center; gap: 12px">
+<span style="[[tile2]]"><sc-if value="{{ isFile }}" hint-placeholder-val="{{ true }}">[[icon file-text 21 1.9]]</sc-if><sc-if value="{{ isCmd }}" hint-placeholder-val="{{ false }}">[[icon terminal 21 1.9]]</sc-if></span>
+<div style="[[twoline]]">
+<h2 id="td-title" style="font-size: 17px; font-weight: 600; line-height: 24px">{{ title }}</h2>
+<p role="status" style="[[statline]]; font-size: 13px; line-height: 18px"><sc-if value="{{ ok }}" hint-placeholder-val="{{ true }}">[[icon check 14 2.8 green]]</sc-if><sc-if value="{{ bad }}" hint-placeholder-val="{{ false }}">[[icon circle-x 14 2.4 red]]</sc-if><span style="color: {{ statusFg }}">{{ status }}</span></p>
+</div>
+<a href="[[to_chat]]" class="hm-tap" aria-label="閉じる" style="[[xhit]]; color: [[fg]]"><span style="[[xdisc]]">[[icon x 17 2.4]]</span></a>
+</div>
+
+<h3 style="[[lab]]; margin-top: 14px; padding: 0 4px">入力</h3>
+<sc-if value="{{ isCmd }}" hint-placeholder-val="{{ false }}">
+<code style="flex: none; margin-top: 6px; display: block; font-size: 13px; line-height: 22px; background: [[codebg]]; padding: 10px 14px; border-radius: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: [[fg2]]">$ </span>{{ cmd }}</code>
+</sc-if>
+<dl style="flex: none; margin-top: 6px; border-radius: 16px; background: [[fill2]]; padding: 2px 14px; display: flex; flex-direction: column">
+<sc-for list="{{ args }}" as="a" hint-placeholder-count="2">
+<div style="[[kv]]; border-top: {{ a.line }}"><dt style="flex: none; color: [[fg2]]">{{ a.k }}</dt><dd style="[[ell]]; font-size: 14px">{{ a.v }}</dd></div>
+</sc-for>
+</dl>
+
+<div style="flex: none; margin-top: 10px; height: 44px; padding: 0 0 0 4px; display: flex; align-items: center; justify-content: space-between">
+<h3 style="[[lab]]">出力</h3>
+<button type="button" class="hm-tap" aria-label="出力をコピー" onClick="{{ copy }}" style="height: 44px; padding: 0 8px; display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: [[fg2]]"><sc-if value="{{ copied }}" hint-placeholder-val="{{ false }}">[[icon check 14 2.6 green]]<span role="status">コピーしました</span></sc-if><sc-if value="{{ fresh }}" hint-placeholder-val="{{ true }}">[[icon copy 14 2.2]]コピー</sc-if></button>
+</div>
+<div class="hm-scroll" tabindex="0" aria-label="出力の内容" style="flex: none; max-height: 224px; overflow: auto; border-radius: 14px; background: [[codebg]]; padding: 12px 14px; display: flex; flex-direction: column; [[mono]]; font-size: 12.5px; line-height: 20px">
+<sc-for list="{{ out }}" as="l" hint-placeholder-count="10">
+<span style="flex: none; min-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere">{{ l.t }}</span>
+</sc-for>
+</div>
+<sc-if value="{{ canMore }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 44px; padding: 0 4px; display: flex; align-items: center; justify-content: space-between; [[note]]"><span>{{ shown }}</span>
+<button type="button" class="hm-tap" aria-expanded="{{ more }}" onClick="{{ toggleMore }}" style="height: 44px; padding: 0 4px; font-size: 13px; font-weight: 600; color: [[fg]]">{{ moreLabel }}</button></div>
+</sc-if>
+<sc-if value="{{ bad }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 10px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">このあと、package-lock.json を作り直してから、</span><span style="white-space: nowrap">もう一度実行しました。</span></p>
+</sc-if>
+
+<dl style="flex: none; margin-top: 6px; padding: 0 4px; display: flex; flex-direction: column; border-top: 1px solid [[line]]">
+<div style="[[kv]]; font-size: 14px"><dt style="color: [[fg2]]">開始</dt><dd style="font-variant-numeric: tabular-nums">{{ at }}</dd></div>
+<div style="[[kv]]; font-size: 14px; margin-top: -8px"><dt style="color: [[fg2]]">かかった時間</dt><dd style="font-variant-numeric: tabular-nums">{{ took }}</dd></div>
+</dl>
+</section>
+
+[[logic tool|ファイルの読み取り,コマンドの実行,失敗したコマンド|@tool0]]
+state = { more: false, copied: false };
+kinds = {
+'ファイルの読み取り': {
+kind: 'file', title: 'ファイルを読み取り', status: '完了', at: '10:41:07', took: '0.2 秒',
+args: 'ファイル|README.md;読んだ範囲|1〜17 行（全体）',
+out: '# HerMate|Hermes Agent のモバイルクライアント。||## セットアップ|1. npm ci で依存関係を入れる|2. ANDROID_HOME を設定する|3. npx expo run:android で実機に入れる||## 開発|- npm test|- npm run lint|- npm run typecheck||## 構成|- app/ 画面|- lib/ サーバーとの通信|- docs/ 設計メモ',
+first: 11,
+},
+'コマンドの実行': {
+kind: 'cmd', title: 'コマンドを実行', status: '完了', at: '10:41:22', took: '38 秒', cmd: 'rm -rf node_modules && npm ci',
+args: '作業フォルダ|~/projects/hermate;承認|今回だけ許可',
+out: 'added 1284 packages, and audited 1285 packages in 38s||212 packages are looking for funding|  run `npm fund` for details||found 0 vulnerabilities',
+first: 0,
+},
+'失敗したコマンド': {
+kind: 'cmd', title: 'コマンドを実行', status: '失敗 · 終了コード 1', bad: true, at: '10:40:51', took: '1.4 秒', cmd: 'npm ci',
+args: '作業フォルダ|~/projects/hermate;承認|不要',
+out: 'npm error code EUSAGE|npm error|npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync. Please update your lock file with `npm install` before continuing.',
+first: 0,
+},
+};
+componentDidUpdate(prev) {
+if (prev.tool !== this.props.tool && (this.state.more || this.state.copied)) {
+clearTimeout(this.timer);
+this.setState({ more: false, copied: false });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+const d = this.kinds[this.props.tool] || this.kinds['ファイルの読み取り'];
+const all = d.out.split('|');
+const cut = d.first > 0 && !s.more;
+const lines = cut ? all.slice(0, d.first) : all;
+return {
+isFile: d.kind === 'file', isCmd: d.kind === 'cmd',
+title: d.title, status: d.status, ok: !d.bad, bad: !!d.bad, statusFg: d.bad ? '[[fg]]' : '[[fg2]]',
+cmd: d.cmd || '',
+args: d.args.split(';').map((x, i) => { const p = x.split('|'); return { k: p[0], v: p[1], line: i > 0 ? '1px solid [[line]]' : '0' }; }),
+out: lines.map((t) => ({ t })),
+canMore: d.first > 0, more: s.more,
+shown: s.more ? all.length + ' 行すべてを表示' : all.length + ' 行のうち ' + d.first + ' 行を表示',
+moreLabel: s.more ? '折りたたむ' : 'すべて表示',
+toggleMore: () => this.setState({ more: !s.more }),
+copied: s.copied, fresh: !s.copied,
+copy: () => {
+clearTimeout(this.timer);
+this.setState({ copied: true });
+this.timer = setTimeout(() => this.setState({ copied: false }), 1600);
+},
+at: d.at, took: d.took,
+};
+}
+[[end]]

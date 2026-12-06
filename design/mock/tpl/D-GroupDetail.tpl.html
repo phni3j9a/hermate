@@ -1,0 +1,101 @@
+[[head]]
+<header style="[[header]]">
+[[back to_group|会話に戻る]]
+<button type="button" class="hm-tap" onClick="{{ askName }}" style="[[hpill]]; padding: 0 16px 0 14px; gap: 7px; font-size: 15px; font-weight: 600">[[icon pencil 17 2.2]]名前を変更</button>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 44]]
+
+<div style="flex: none; display: flex; flex-direction: column; align-items: center; text-align: center">
+<span aria-hidden="true" style="position: relative; width: 104px; height: 104px; border-radius: 52px; background: [[fill]]"><span style="position: absolute; left: 8px; top: 12px">[[face ren 46]]</span><span style="position: absolute; left: 50px; top: 12px">[[face yui 46]]</span><span style="position: absolute; left: 29px; top: 48px">[[face haru 46]]</span></span>
+<h1 style="margin-top: 10px; font-size: 24px; font-weight: 700; line-height: 32px">{{ name }}</h1>
+<p style="font-size: 14px; line-height: 20px; color: [[fg2]]">グループチャット · 3 Bot</p>
+</div>
+
+<h2 style="[[sect]]; margin-top: 12px; padding: 4px 4px 0">メンバー</h2>
+<div style="[[card]]">
+<a href="[[to_botdetail]]" class="hm-row" style="[[row]]; min-height: 60px; padding: 0 16px 0 12px"><span style="flex: none; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center">[[face ren 50]]</span><span style="[[grow]]; display: flex; align-items: baseline; gap: 8px"><span style="font-weight: 600">レン</span><span style="[[btag]]">開発</span></span><span style="[[chip2]]; height: 22px; padding: 0 8px; font-size: 12px; font-weight: 600">リーダー</span>[[chev]]</a>
+<span aria-hidden="true" style="[[sep0]]; margin-left: 64px"></span>
+<a href="[[to_botdetail]]" class="hm-row" style="[[row]]; min-height: 60px; padding: 0 16px 0 12px"><span style="flex: none; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center">[[face yui 50]]</span><span style="[[grow]]; display: flex; align-items: baseline; gap: 8px"><span style="font-weight: 600">ミナト</span><span style="[[btag]]">リサーチ</span></span>[[chev]]</a>
+<span aria-hidden="true" style="[[sep0]]; margin-left: 64px"></span>
+<a href="[[to_botdetail]]" class="hm-row" style="[[row]]; min-height: 60px; padding: 0 16px 0 12px"><span style="flex: none; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center">[[face haru 50]]</span><span style="[[grow]]; display: flex; align-items: baseline; gap: 8px"><span style="font-weight: 600">コハル</span><span style="[[btag]]">秘書</span></span>[[chev]]</a>
+</div>
+<p style="flex: none; margin-top: 8px; padding: 0 4px; [[note]]">メンバーはグループ作成時に決まります。</p>
+
+<h2 style="[[sect]]; height: auto; margin-top: 12px; padding: 8px 4px 8px; line-height: 20px">誰も指名されていないメッセージに答えるのは</h2>
+<div role="radiogroup" aria-label="誰も指名されていないメッセージに答えるのは" style="[[card]]">
+<sc-for list="{{ routes }}" as="r" hint-placeholder-count="3">
+<button type="button" class="hm-row" role="radio" aria-checked="{{ r.on }}" onClick="{{ r.pick }}" style="[[row]]; min-height: 64px; align-items: center">
+<span style="[[grow]]; display: flex; flex-direction: column; padding: 9px 0"><span style="font-weight: 500">{{ r.name }}</span><span style="[[note]]">{{ r.hint }}</span></span>
+<span aria-hidden="true" style="flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; box-shadow: inset 0 0 0 2px {{ r.ring }}; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{ r.dot }}"></span></span>
+</button>
+</sc-for>
+</div>
+
+<div style="flex: none; margin-top: 20px; display: flex; flex-direction: column; gap: 6px">
+<label for="g-purpose" style="[[lab]]; padding: 0 4px">目的</label>
+<div style="[[field]]"><input id="g-purpose" type="text" value="{{ purpose }}" onChange="{{ onPurpose }}" placeholder="このグループの目的を一行で" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="g-notes" style="[[lab]]; padding: 0 4px">共有メモ</label>
+<div style="[[field]]; height: auto; padding: 14px 16px; align-items: stretch"><textarea id="g-notes" rows="3" value="{{ notes }}" onChange="{{ onNotes }}" placeholder="全メンバーが覚えておくべきこと" style="flex: 1; height: 72px; font-size: 15px; line-height: 24px"></textarea></div>
+</div>
+
+<div style="[[card]]; margin-top: 20px">
+<div style="[[row]]; padding-right: 12px">[[icon bell 20 2 fg2]]<span style="[[grow]]">通知</span>[[switch notify|通知]]</div>
+[[hr]]
+<div style="[[row]]; padding-right: 12px">[[icon star 20 2 fg2]]<span style="[[grow]]">お気に入り</span>[[switch fav|お気に入り]]</div>
+[[hr]]
+<button type="button" class="hm-row" style="[[row]]">[[icon folder 20 2 fg2]]<span style="[[grow]]">フォルダ</span><span style="[[val]]">仕事</span>[[chev]]</button>
+</div>
+
+<button type="button" class="hm-tap" onClick="{{ askEnd }}" style="flex: none; align-self: center; height: 48px; margin-top: 12px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon trash-2 18 2 red]]グループを解散</button>
+
+[[gap 28]]
+</main>
+
+<sc-if value="{{ endOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 280|グループチャットを解散しますか？|{{ name }}<span style="white-space: nowrap">を解散します。</span><span style="white-space: nowrap">Bot はそのまま残ります。</span><span style="white-space: nowrap">元に戻せません。</span>|closeAll|trash-2|解散する|@to_bots]]
+</sc-if>
+
+<sc-if value="{{ nameOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn closeAll]]
+<div role="dialog" aria-labelledby="rn-title" style="[[dialog]]; top: 248px">
+<h2 id="rn-title" style="[[dialogtitle]]">グループ名を変更</h2>
+<input type="text" value="{{ draft }}" onChange="{{ onDraft }}" aria-label="グループ名" style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; font-size: 16px">
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ closeAll }}" style="[[secondary]]">キャンセル</button>
+<button type="button" class="hm-tap" aria-disabled="{{ draftBad }}" onClick="{{ saveName }}" style="flex: 1; height: 48px; border-radius: 24px; background: {{ saveBg }}; color: {{ saveFg }}; font-size: 15px; font-weight: 600; text-align: center">保存</button>
+</div>
+</div>
+</sc-if>
+
+[[logic]]
+state = { name: 'サイト改修', draft: 'サイト改修', route: 'lead', purpose: 'トップページの改修を今月中に公開する', notes: '公開は水曜。料金は税込で書く。', notify: true, fav: false, open: null };
+renderVals() {
+const s = this.state;
+[[swjs]]
+const routes = [
+['all', '全員が答える', '全メンバーが順に答えます。'],
+['lead', 'リーダー: レン', 'リーダーが担当者を選びます。'],
+['auto', '回答者を自動で選ぶ', '内容から宛先を選びます。'],
+];
+const ok = s.draft.trim() !== '';
+return {
+name: s.name, draft: s.draft, purpose: s.purpose, notes: s.notes,
+notify: flip('notify'), fav: flip('fav'),
+routes: routes.map((r) => ({ name: r[1], hint: r[2], on: s.route === r[0], ring: s.route === r[0] ? '[[inv]]' : '[[fg2]]', dot: s.route === r[0] ? '[[inv]]' : 'transparent', pick: () => this.setState({ route: r[0] }) })),
+endOpen: s.open === 'end', nameOpen: s.open === 'name',
+askEnd: () => this.setState({ open: 'end' }),
+askName: () => this.setState({ open: 'name', draft: s.name }),
+closeAll: () => this.setState({ open: null }),
+onDraft: (e) => this.setState({ draft: e.target.value }),
+onPurpose: (e) => this.setState({ purpose: e.target.value }),
+onNotes: (e) => this.setState({ notes: e.target.value }),
+draftBad: !ok, saveBg: ok ? '[[inv]]' : '[[fill2]]', saveFg: ok ? '[[invfg]]' : '[[fg2]]',
+saveName: () => { if (ok) this.setState({ name: s.draft.trim(), open: null }); },
+};
+}
+[[end]]

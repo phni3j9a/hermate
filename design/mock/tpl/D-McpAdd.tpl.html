@@ -1,0 +1,124 @@
+[[head]]
+<header style="[[header]]">
+[[close to_connectors|追加をやめる]]
+<h1 style="[[htitle]]">MCP サーバーを追加</h1>
+<sc-if value="{{ canAdd }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_mcpdetail]]" class="hm-tap" style="[[hact]]">追加</a>
+</sc-if>
+<sc-if value="{{ cantAdd }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-disabled="true" style="[[hactoff]]">追加</button>
+</sc-if>
+<sc-if value="{{ isPreset }}" hint-placeholder-val="{{ true }}">
+<span aria-hidden="true" style="[[hspace]]"></span>
+</sc-if>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+<div style="flex: none; padding: 0 16px; display: flex; flex-direction: column">[[segs tabs|追加のしかた]]</div>
+
+<sc-if value="{{ isPreset }}" hint-placeholder-val="{{ true }}">
+<label style="[[search]]; flex: none; margin: 12px 16px 0; background: [[surface]]; box-shadow: [[elev]]">[[icon search 18 2.2 fg2]]<input type="text" value="{{ q }}" onChange="{{ onQ }}" placeholder="サーバーを検索" aria-label="サーバーを検索" style="flex: 1; height: 44px; font-size: 15px"></label>
+[[gap 6]]
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="8">
+<div style="[[item]]; padding-right: 12px">
+<span aria-hidden="true" style="[[tile]]; font-size: 17px; font-weight: 700; background: {{ r.bg }}; color: {{ r.fg }}"><sc-if value="{{ r.plain }}" hint-placeholder-val="{{ false }}">{{ r.mark }}</sc-if>[[brandof r 22]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">{{ r.name }}</span><span style="[[t14]]">{{ r.sub }}</span></span>
+<sc-if value="{{ r.on }}" hint-placeholder-val="{{ false }}">
+<span style="flex: none; padding-right: 4px; display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 20px; color: [[fg2]]">[[icon check 16 2.6 green]]追加済み</span>
+</sc-if>
+<sc-if value="{{ r.off }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="{{ r.label }}" onClick="{{ r.add }}" style="[[pillhit]]"><span style="[[pill]]">追加</span></button>
+</sc-if>
+</div>
+</sc-for>
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 40px; padding: 0 40px; text-align: center; [[emptybody]]">「{{ q }}」は一覧にありません。「自分で設定」から URL で追加できます。</p>
+</sc-if>
+<p style="flex: none; margin-top: 10px; padding: 0 20px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">Hermes が確認したサーバーの一覧です。</span><span style="white-space: nowrap">サインインが要るものは、追加のあとで案内します。</span></span></p>
+</sc-if>
+
+<sc-if value="{{ isCustom }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; padding: 16px 16px 0; display: flex; flex-direction: column">
+<label for="ma-name" style="[[lab]]; padding: 0 4px">名前</label>
+<div style="[[field]]; margin-top: 6px"><input id="ma-name" type="text" value="{{ name }}" onChange="{{ onName }}" placeholder="例: my-tools" autocomplete="off" style="flex: 1; height: 52px; [[mono]]; font-size: 15px"></div>
+
+<h2 id="ma-how" style="[[lab]]; margin-top: 18px; padding: 0 4px">つなぎ方</h2>
+<div style="margin-top: 6px; display: flex; flex-direction: column">[[segs hows|つなぎ方]]</div>
+
+<sc-if value="{{ byUrl }}" hint-placeholder-val="{{ true }}">
+<label for="ma-url" style="[[lab]]; margin-top: 18px; padding: 0 4px">URL</label>
+<div style="[[field]]; margin-top: 6px"><input id="ma-url" type="url" value="{{ url }}" onChange="{{ onUrl }}" placeholder="https://mcp.example.com/mcp" autocomplete="off" style="flex: 1; height: 52px; [[mono]]; font-size: 14px"></div>
+
+<h2 style="[[lab]]; margin-top: 18px; padding: 0 4px">認証</h2>
+<div role="radiogroup" aria-label="認証" style="[[card]]; margin-top: 6px">
+<sc-for list="{{ auths }}" as="a" hint-placeholder-count="3">
+<sc-if value="{{ a.line }}" hint-placeholder-val="{{ true }}">[[hr0]]</sc-if>
+<button type="button" class="hm-row" role="radio" aria-checked="{{ a.on }}" onClick="{{ a.pick }}" style="[[row]]; min-height: 56px">
+<span style="[[twoline]]; padding: 8px 0"><span style="font-weight: 500">{{ a.name }}</span><span style="[[note]]">{{ a.hint }}</span></span>
+<span aria-hidden="true" style="flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; box-shadow: inset 0 0 0 2px {{ a.ring }}; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{ a.dot }}"></span></span>
+</button>
+</sc-for>
+</div>
+<sc-if value="{{ needKey }}" hint-placeholder-val="{{ false }}">
+<label for="ma-key" style="[[lab]]; margin-top: 18px; padding: 0 4px">API キー</label>
+<div style="[[field]]; margin-top: 6px"><input id="ma-key" type="password" value="{{ key }}" onChange="{{ onKey }}" placeholder="キーを貼り付け" autocomplete="off" style="flex: 1; height: 52px; [[mono]]; font-size: 15px"></div>
+<p style="margin-top: 8px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon lock 14 2.2]]</span><span>キーはサーバーに保存され、保存したあとは表示されません。</span></p>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{ byCmd }}" hint-placeholder-val="{{ false }}">
+<label for="ma-cmd" style="[[lab]]; margin-top: 18px; padding: 0 4px">コマンド</label>
+<div style="[[field]]; margin-top: 6px"><input id="ma-cmd" type="text" value="{{ cmd }}" onChange="{{ onCmd }}" placeholder="npx -y @example/mcp-server" autocomplete="off" style="flex: 1; height: 52px; [[mono]]; font-size: 14px"></div>
+<p style="margin-top: 10px; border-radius: 16px; background: [[warnbg]]; color: [[warnfg]]; padding: 10px 14px; display: flex; gap: 10px; font-size: 13px; line-height: 20px"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon terminal 16 2.2]]</span><span>コマンドは Hermes のサーバー上で実行されます。信頼できるものだけを追加してください。</span></p>
+</sc-if>
+</div>
+</sc-if>
+[[gap 28]]
+</main>
+
+[[logic]]
+state = { tab: 'おすすめ', q: '', on: { context7: true, linear: true }, name: '', how: 'URL', url: '', auth: 'none', key: '', cmd: '' };
+list = [
+{ id: 'context7', name: 'context7', sub: 'ライブラリの資料を調べる' },
+{ id: 'linear', name: 'linear', sub: 'Issue を探す・作る' },
+{ id: 'notion', name: 'notion', sub: 'ページを検索して読む・書く' },
+{ id: 'sentry', name: 'sentry', sub: 'エラーの発生状況を調べる' },
+{ id: 'figma', name: 'figma', sub: 'デザインの内容を読み取る' },
+{ id: 'deepwiki', name: 'deepwiki', sub: 'リポジトリの解説を読む' },
+{ id: 'cloudflare', name: 'cloudflare', sub: '設定やログを確認する' },
+{ id: 'supabase', name: 'supabase', sub: 'データベースを調べる・操作する' },
+{ id: 'todoist', name: 'todoist', sub: 'タスクを見る・追加する' },
+];
+renderVals() {
+const s = this.state;
+[[brandjs]]
+[[segjs]]
+const custom = s.tab === '自分で設定';
+const q = s.q.trim().toLowerCase();
+const shown = this.list.filter((p) => !q || p.name.includes(q) || p.sub.includes(s.q.trim()));
+const byUrl = s.how === 'URL';
+const valid = s.name.trim() !== '' && (byUrl ? /^https?:\/\/.+/.test(s.url.trim()) && (s.auth !== 'key' || s.key.trim() !== '') : s.cmd.trim() !== '');
+const auths = [
+{ id: 'none', name: 'なし', hint: 'だれでも使えるサーバー' },
+{ id: 'oauth', name: 'サインイン（OAuth）', hint: '追加のあと、ブラウザでサインインします' },
+{ id: 'key', name: 'API キー', hint: 'キーをヘッダーに付けてつなぎます' },
+];
+return {
+tabs: seg(['おすすめ', '自分で設定'], s.tab, (tab) => this.setState({ tab })),
+isPreset: !custom, isCustom: custom, canAdd: custom && valid, cantAdd: custom && !valid,
+q: s.q, onQ: (e) => this.setState({ q: e.target.value }),
+rows: shown.map((p) => Object.assign(brandOf('[[brandstyle]]', p.id), { i: { [p.id]: true }, name: p.name, sub: p.sub, mark: p.name.slice(0, 1).toUpperCase(), on: !!s.on[p.id], off: !s.on[p.id], label: p.name + ' を追加',
+add: () => this.setState({ on: Object.assign({}, s.on, { [p.id]: true }) }) })),
+none: shown.length === 0,
+name: s.name, url: s.url, key: s.key, cmd: s.cmd,
+onName: (e) => this.setState({ name: e.target.value }),
+onUrl: (e) => this.setState({ url: e.target.value }),
+onKey: (e) => this.setState({ key: e.target.value }),
+onCmd: (e) => this.setState({ cmd: e.target.value }),
+hows: seg(['URL', 'コマンド'], s.how, (how) => this.setState({ how })),
+byUrl, byCmd: !byUrl, needKey: s.auth === 'key',
+auths: auths.map((a, i) => ({ name: a.name, hint: a.hint, line: i > 0, on: s.auth === a.id, ring: s.auth === a.id ? '[[inv]]' : '[[fg2]]', dot: s.auth === a.id ? '[[inv]]' : 'transparent', pick: () => this.setState({ auth: a.id }) })),
+};
+}
+[[end]]
