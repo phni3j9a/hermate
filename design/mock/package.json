@@ -1,0 +1,10 @@
+{
+  "name": "hermate-mock",
+  "private": true,
+  "description": "Icon sources for the screen mock. Read by build.py; not part of the app.",
+  "dependencies": {
+    "@tabler/icons": "3.55.0",
+    "lucide-static": "1.87.0",
+    "simple-icons": "16.39.0"
+  }
+}

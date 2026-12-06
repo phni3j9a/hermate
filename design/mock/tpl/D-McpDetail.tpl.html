@@ -1,0 +1,112 @@
+[[head]]
+<header style="[[header]]">
+[[back to_connectors|コネクタに戻る]]
+<h1 style="[[htitle]]">[[server]]</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div style="[[card]]">
+<div role="status" style="[[row]]; min-height: 72px">
+<span style="[[tile2]]; background: {{ mark.bg }}; color: {{ mark.fg }}"><sc-if value="{{ isDocs }}" hint-placeholder-val="{{ true }}">[[icon book-open 22 1.9]]</sc-if><sc-if value="{{ isBoard }}" hint-placeholder-val="{{ false }}">[[brand linear 22]]</sc-if></span>
+<span style="[[twoline]]"><span style="[[t16]]">[[server]]</span><span style="[[statline]]; font-size: 13px; line-height: 18px"><sc-if value="{{ isOn }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span></sc-if><sc-if value="{{ isAuth }}" hint-placeholder-val="{{ false }}">[[icon triangle-alert 14 2.2 yellow]]</sc-if><sc-if value="{{ isDown }}" hint-placeholder-val="{{ false }}">[[icon circle-x 14 2.2 red]]</sc-if><sc-if value="{{ isBusy }}" hint-placeholder-val="{{ false }}">[[spin 12]]</sc-if><sc-if value="{{ isPaused }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="[[dot]]; background: [[fg2]]"></span></sc-if><span style="[[ell]]">{{ status }}</span></span></span>
+<sc-if value="{{ isOn }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ test }}" style="[[pillhit]]"><span style="[[pill2]]">[[icon activity 15 2.2]]テスト</span></button>
+</sc-if>
+</div>
+
+<sc-if value="{{ isAuth }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px">
+<p style="[[dialogbody]]"><span style="white-space: nowrap">[[server]] のツールを使うには、ブラウザで</span><span style="white-space: nowrap">サインインして許可する必要があります。</span></p>
+<button type="button" class="hm-tap" onClick="{{ signIn }}" style="[[primary]]; height: 48px; font-size: 15px">[[icon external-link 17 2.2]]ブラウザでサインイン</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isDown }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px">
+<p style="[[dialogbody]]"><span style="white-space: nowrap">30 秒待ちましたが、サーバーから応答が</span><span style="white-space: nowrap">ありませんでした。URL と、サーバーが</span><span style="white-space: nowrap">動いているかを確認してください。</span></p>
+<button type="button" class="hm-tap" onClick="{{ test }}" style="[[secondary]]; flex: none">[[icon refresh-cw 17 2.2]]もう一度試す</button>
+</div>
+</sc-if>
+</div>
+
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; padding-right: 12px"><span style="[[grow]]">このサーバーを使う</span>[[switch use|このサーバーを使う]]</div>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">接続</h2>
+<dl style="[[card]]; padding: 4px 16px">
+<div style="[[kv]]; height: 44px"><dt style="color: [[fg2]]">つなぎ方</dt><dd>URL（HTTP）</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="flex: none; color: [[fg2]]">URL</dt><dd style="[[ell]]; [[mono]]; font-size: 13px">[[url]]</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">認証</dt><dd>{{ authText }}</dd></div>
+</dl>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0; justify-content: space-between"><span>ツール</span><span style="font-weight: 400">{{ toolCount }}</span></h2>
+<sc-if value="{{ hasTools }}" hint-placeholder-val="{{ true }}">
+<div style="[[card]]">
+<sc-for list="{{ tools }}" as="t" hint-placeholder-count="2">
+<sc-if value="{{ t.line }}" hint-placeholder-val="{{ true }}">[[hr0]]</sc-if>
+<div style="[[row]]; min-height: 60px; padding-right: 12px"><span style="[[twoline]]; padding: 9px 0"><span style="[[mono]]; font-size: 14px; font-weight: 500; color: {{ toolFg }}; [[ell]]">{{ t.name }}</span><span style="[[note]]; [[ell]]">{{ t.desc }}</span></span>[[switch t.sw|有効]]</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ noTools }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; border-radius: 22px; background: [[fill]]; padding: 16px; text-align: center; [[emptybody]]">つながると、使えるツールがここに並びます。</p>
+</sc-if>
+
+<button type="button" class="hm-tap" onClick="{{ askDel }}" style="flex: none; align-self: center; height: 48px; margin-top: 12px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon trash-2 18 2 red]]このサーバーを削除</button>
+[[gap 24]]
+</main>
+
+<sc-if value="{{ delOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 286|{{ delTitle }}|<span style="white-space: nowrap">設定とサインイン情報を消します。</span><span style="white-space: nowrap">このサーバーのツールは、</span><span style="white-space: nowrap">どの Bot も使えなくなります。</span>|closeDel|trash-2|削除する|@to_connectors]]
+</sc-if>
+
+[[logic state|接続済み,認証が必要,接続できない|@state0]]
+state = { phase: null, from: null, use: true, off: {}, ask: false, tested: false };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && this.state.phase) {
+clearTimeout(this.timer);
+this.setState({ phase: null, from: null });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[brandjs]]
+[[swjs]]
+const named = { '接続済み': 'on', '認証が必要': 'auth', '接続できない': 'down' };
+const phase = s.phase || named[this.props.state] || 'on';
+const needsAuth = '[[auth]]' === 'oauth' || this.props.state === '認証が必要';
+const live = phase === 'on' && s.use;
+const names = '[[tools]]'.split(';').map((x) => { const p = x.split('|'); return { id: p[0], desc: p[1] }; });
+const onCount = names.filter((n) => !s.off[n.id]).length;
+const linked = phase === 'on' || (phase === 'busy' && s.from === 'on');
+const later = (to) => () => {
+clearTimeout(this.timer);
+this.setState({ phase: 'busy', from: phase });
+this.timer = setTimeout(() => this.setState({ phase: to, tested: true }), 1500);
+};
+return {
+isOn: live, isPaused: linked && !s.use, isAuth: phase === 'auth', isDown: phase === 'down', isBusy: phase === 'busy',
+status: phase === 'auth' ? '認証が必要' : phase === 'down' ? '接続できません' : phase === 'busy' ? '確認しています…'
+: !s.use ? '停止中' : s.tested ? '正常です · ツール ' + names.length : '接続済み · ツール ' + names.length,
+use: flip('use'),
+authText: needsAuth ? (linked ? 'サインイン済み' : 'サインイン（OAuth）') : 'なし',
+hasTools: linked, noTools: !linked,
+toolCount: !linked ? '' : s.use ? onCount + ' / ' + names.length + ' 有効' : 'サーバーが停止中',
+toolFg: s.use ? '[[fg]]' : '[[fg2]]',
+tools: names.map((n, i) => ({ name: n.id, desc: n.desc, line: i > 0, sw: sw(!s.off[n.id], () => this.setState({ off: Object.assign({}, s.off, { [n.id]: !s.off[n.id] }) })) })),
+test: later('on'), signIn: later('on'),
+isDocs: '[[server]]' === 'context7', isBoard: '[[server]]' !== 'context7',
+mark: brandOf('[[brandstyle]]', '[[server]]', true),
+delTitle: '[[server]] を削除しますか？',
+delOpen: s.ask,
+askDel: () => this.setState({ ask: true }),
+closeDel: () => this.setState({ ask: false }),
+};
+}
+[[end]]

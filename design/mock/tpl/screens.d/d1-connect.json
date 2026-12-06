@@ -1,0 +1,56 @@
+[
+ [
+  "ConnectorsEmpty",
+  "D-ConnectorsEmpty",
+  "connectors",
+  "コネクタ一覧 · 空",
+  {}
+ ],
+ [
+  "Catalog",
+  "D-Catalog",
+  "",
+  "コネクタ · アプリをつなぐ",
+  {}
+ ],
+ [
+  "AppDetail",
+  "D-AppDetail",
+  "",
+  "コネクタ · アプリの詳細",
+  {}
+ ],
+ [
+  "McpAdd",
+  "D-McpAdd",
+  "",
+  "コネクタ · MCP サーバーを追加",
+  {}
+ ],
+ [
+  "McpDetail",
+  "D-McpDetail",
+  "",
+  "コネクタ · MCP サーバーの詳細",
+  {
+   "server": "context7",
+   "url": "https://mcp.context7.com/mcp",
+   "auth": "none",
+   "state0": "接続済み",
+   "tools": "resolve-library-id|ライブラリ名から ID を調べる;get-library-docs|ライブラリの資料を取得する"
+  }
+ ],
+ [
+  "McpAuth",
+  "D-McpDetail",
+  "",
+  "コネクタ · MCP サーバー · 認証が必要",
+  {
+   "server": "linear",
+   "url": "https://mcp.linear.app/mcp",
+   "auth": "oauth",
+   "state0": "認証が必要",
+   "tools": "list_issues|Issue を探す;get_issue|Issue の内容を読む;create_issue|Issue を作る;update_issue|Issue を書き換える;create_comment|コメントを書く"
+  }
+ ]
+]

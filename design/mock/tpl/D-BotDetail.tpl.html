@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<header style="[[header]]">
+<a href="[[to_botchat]]" class="hm-tap" aria-label="会話に戻る" style="[[circle]]">[[icon arrow-left 22 2]]</a>
+<a href="[[to_botedit]]" class="hm-tap" style="[[hpill]]; padding: 0 16px 0 14px; gap: 7px; font-size: 15px; font-weight: 600">[[icon pencil 17 2.2]]編集</a>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+<div aria-hidden="true" style="flex: none; height: 40px"></div>
+
+<div style="flex: none; display: flex; flex-direction: column; align-items: center; text-align: center">
+[[face haru 112]]
+<h1 style="margin-top: 2px; font-size: 24px; font-weight: 700; line-height: 32px">コハル</h1>
+<p style="font-size: 14px; line-height: 20px; color: [[fg2]]">秘書</p>
+</div>
+
+<div style="[[card]]; margin-top: 20px">
+<a href="[[to_routines]]" class="hm-row" style="[[row]]">[[icon calendar-clock 20 2 fg2]]<span style="flex: 1; min-width: 0">ルーティン</span><span style="[[val]]">3 件</span>[[icon chevron-right 16 2.2 fg2]]</a>
+<span aria-hidden="true" style="[[sep]]"></span>
+[[navrow to_skills|puzzle|スキル|12 個]]
+<span aria-hidden="true" style="[[sep]]"></span>
+<a href="[[to_connectors]]" class="hm-row" style="[[row]]">[[icon plug 20 2 fg2]]<span style="flex: 1; min-width: 0">コネクタ</span><span style="[[val]]">3 個</span>[[icon chevron-right 16 2.2 fg2]]</a>
+<span aria-hidden="true" style="[[sep]]"></span>
+[[navrow to_library|library|ライブラリ|8 件]]
+<span aria-hidden="true" style="[[sep]]"></span>
+[[navrow to_computer|monitor|コンピューター|操作中]]
+<span aria-hidden="true" style="[[sep]]"></span>
+<div style="[[row]]; padding-right: 12px">[[icon bell 20 2 fg2]]<span style="flex: 1; min-width: 0">通知</span>[[switch notify|通知]]</div>
+</div>
+
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; padding-right: 12px">[[icon star 20 2 fg2]]<span style="flex: 1; min-width: 0">お気に入り</span>[[switch fav|お気に入り]]</div>
+<span aria-hidden="true" style="[[sep]]"></span>
+<button type="button" class="hm-row" style="[[row]]">[[icon folder 20 2 fg2]]<span style="flex: 1; min-width: 0">フォルダ</span><span style="[[val]]">なし</span>[[icon chevron-right 16 2.2 fg2]]</button>
+<span aria-hidden="true" style="[[sep]]"></span>
+<div style="[[row]]; padding-right: 12px">[[icon eye-off 20 2 fg2]]<span style="flex: 1; min-width: 0">一覧に表示しない</span>[[switch hide|一覧に表示しない]]</div>
+</div>
+
+<div aria-hidden="true" style="flex: none; height: 28px"></div>
+</main>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { notify: true, fav: true, hide: false };
+renderVals() {
+const s = this.state;
+[[swjs]]
+return { notify: flip('notify'), fav: flip('fav'), hide: flip('hide') };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]; padding: 28px 24px 0">
+
+<div style="flex: none; margin-top: 60px; display: flex; flex-direction: column; align-items: flex-start">
+<span aria-hidden="true" style="width: 60px; height: 60px; border-radius: 19px; background: [[inv]]; color: [[invfg]]; display: flex; align-items: center; justify-content: center">[[icon face-fill 36 2]]</span>
+<h1 style="margin-top: 18px; font-size: 28px; font-weight: 700; line-height: 36px; letter-spacing: -0.01em">HerMate</h1>
+<p style="margin-top: 2px; font-size: 15px; line-height: 22px; color: [[fg2]]">自分の Hermes サーバーにつないで使います</p>
+</div>
+
+<div style="flex: none; margin-top: 28px; display: flex; flex-direction: column; gap: 6px">
+<label for="si-server" style="[[lab]]; padding: 0 4px">サーバー</label>
+<div style="[[field]]; box-shadow: {{ serverRing }}">
+<input id="si-server" type="url" value="{{ server }}" onChange="{{ onServer }}" placeholder="https://" style="flex: 1; height: 52px; font-size: 15px">
+<sc-if value="{{ isUp }}" hint-placeholder-val="{{ true }}">[[icon check 18 2.6 green]]</sc-if>
+</div>
+<sc-if value="{{ isUp }}" hint-placeholder-val="{{ true }}">
+<p style="padding: 0 4px; font-size: 13px; line-height: 20px; color: [[fg2]]">Hermes Agent 0.23.6 · 接続できます</p>
+</sc-if>
+<sc-if value="{{ isDown }}" hint-placeholder-val="{{ false }}">
+<p role="alert" style="padding: 0 4px; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px">[[icon circle-alert 15 2.2 red]]届きません。Tailscale の接続を確認してください</p>
+</sc-if>
+</div>
+
+<div style="flex: none; margin-top: 14px; display: flex; flex-direction: column; gap: 6px">
+<label for="si-user" style="[[lab]]; padding: 0 4px">ユーザー名</label>
+<div style="[[field]]"><input id="si-user" type="text" value="{{ user }}" onChange="{{ onUser }}" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 14px; display: flex; flex-direction: column; gap: 6px">
+<label for="si-pw" style="[[lab]]; padding: 0 4px">パスワード</label>
+<div style="[[field]]; padding-right: 4px; box-shadow: {{ pwRing }}">
+<input id="si-pw" type="{{ pwType }}" value="{{ pw }}" onChange="{{ onPw }}" style="flex: 1; height: 52px">
+<button type="button" class="hm-tap" aria-label="{{ eyeLabel }}" aria-pressed="{{ shown }}" onClick="{{ toggleShow }}" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: [[fg2]]">
+<sc-if value="{{ hidden }}" hint-placeholder-val="{{ true }}">[[icon eye 20 2]]</sc-if>
+<sc-if value="{{ shown }}" hint-placeholder-val="{{ false }}">[[icon eye-off 20 2]]</sc-if>
+</button>
+</div>
+<sc-if value="{{ isAuth }}" hint-placeholder-val="{{ false }}">
+<p role="alert" style="padding: 0 4px; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px">[[icon circle-alert 15 2.2 red]]ユーザー名かパスワードが違います</p>
+</sc-if>
+</div>
+
+<sc-if value="{{ isUp }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_home]]" class="hm-tap" style="[[primary]]; margin-top: 24px">サインイン</a>
+</sc-if>
+<sc-if value="{{ isDown }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-disabled="true" style="[[primary]]; margin-top: 24px; background: [[fill]]; color: [[fg2]]; cursor: default">サインイン</button>
+</sc-if>
+
+<p style="flex: none; margin-top: auto; padding-bottom: 28px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; line-height: 18px; color: [[fg2]]">[[icon lock 13 2.2]]パスワードはこの端末の安全な領域に保存されます</p>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"status":{"editor":"enum","options":["接続できる","サーバーに届かない","認証エラー"],"default":"接続できる"},"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { server: 'https://hermes.example.ts.net:8444', user: 'hana', pw: 'tsukimi-dango-42', show: false };
+renderVals() {
+const s = this.state;
+const st = { '接続できる': 'up', 'サーバーに届かない': 'down', '認証エラー': 'auth' }[this.props.status] || 'up';
+const alarm = '0 0 0 1.5px [[red]]';
+return {
+server: s.server, user: s.user, pw: s.pw,
+pwType: s.show ? 'text' : 'password',
+shown: s.show, hidden: !s.show, eyeLabel: s.show ? 'パスワードを隠す' : 'パスワードを表示',
+isUp: st !== 'down', isDown: st === 'down', isAuth: st === 'auth',
+serverRing: st === 'down' ? alarm : '[[elev]]', pwRing: st === 'auth' ? alarm : '[[elev]]',
+onServer: (e) => this.setState({ server: e.target.value }),
+onUser: (e) => this.setState({ user: e.target.value }),
+onPw: (e) => this.setState({ pw: e.target.value }),
+toggleShow: () => this.setState({ show: !s.show }),
+};
+}
+}
+</script>
+</body>
+</html>

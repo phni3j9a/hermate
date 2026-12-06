@@ -1,0 +1,75 @@
+[[head]]
+<header style="[[header]]">
+[[back to_botdetail|コハルの詳細に戻る]]
+<h1 style="[[htitle]]; gap: 6px"><span style="flex: none; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center">[[face haru 34]]</span>コハルのライブラリ</h1>
+<span aria-hidden="true" style="[[hspace]]"></span>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+<div style="flex: none; padding: 0 16px; display: flex; flex-direction: column">[[segs tabs|種類]]</div>
+[[gap 8]]
+
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="8">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.open }}" style="[[item]]">
+<span style="[[tile]]"><sc-if value="{{ r.isImage }}" hint-placeholder-val="{{ false }}">[[icon image 21 1.9]]</sc-if><sc-if value="{{ r.isFile }}" hint-placeholder-val="{{ true }}">[[icon file-text 21 1.9]]</sc-if><sc-if value="{{ r.isLink }}" hint-placeholder-val="{{ false }}">[[icon link 21 1.9]]</sc-if></span>
+<span style="[[twoline]]"><span style="[[t16]]; font-weight: 500">{{ r.name }}</span><span style="[[t14]]">{{ r.meta }}</span></span>
+<span style="flex: none; [[btime]]">{{ r.when }}</span>
+</button>
+</sc-for>
+
+<p style="flex: none; margin-top: 10px; padding: 0 20px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">コハルが会話の中で作った画像、ファイル、</span><span style="white-space: nowrap">リンクが並びます。</span></span></p>
+[[gap 28]]
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="lib-title" style="[[sheet]]">
+[[sheethead lib-title|{{ d.name }}|close]]
+<sc-if value="{{ d.isImage }}" hint-placeholder-val="{{ false }}">
+<div role="img" aria-label="画像のプレビュー" style="margin-top: 8px; height: 168px; border-radius: 18px; background: [[fill2]]; color: [[fg2]]; display: flex; align-items: center; justify-content: center">[[icon image 34 1.6]]</div>
+</sc-if>
+<dl style="margin-top: 6px; padding: 0 4px; display: flex; flex-direction: column">
+<div style="[[kv]]"><dt style="color: [[fg2]]">種類</dt><dd>{{ d.kind }}</dd></div>
+<div style="[[kv]]"><dt style="flex: none; color: [[fg2]]">{{ d.whereLabel }}</dt><dd style="[[ell]]; [[mono]]; font-size: 13px">{{ d.where }}</dd></div>
+<div style="[[kv]]"><dt style="color: [[fg2]]">作成</dt><dd>{{ d.made }}</dd></div>
+<div style="[[kv]]"><dt style="flex: none; color: [[fg2]]">会話</dt><dd style="[[ell]]">{{ d.chat }}</dd></div>
+</dl>
+<button type="button" class="hm-tap" onClick="{{ close }}" style="[[primary]]; margin-top: 12px"><sc-if value="{{ d.isLink }}" hint-placeholder-val="{{ false }}">[[icon external-link 18 2.2]]リンクを開く</sc-if><sc-if value="{{ d.notLink }}" hint-placeholder-val="{{ true }}">[[icon download 18 2.2]]ダウンロード</sc-if></button>
+<div style="margin-top: 8px; display: flex; gap: 8px">
+<a href="[[to_botchat]]" class="hm-tap" style="[[secondary]]">[[icon message-circle 17 2.2]]会話を開く</a>
+<button type="button" class="hm-tap" onClick="{{ copy }}" style="[[secondary]]"><sc-if value="{{ copied }}" hint-placeholder-val="{{ false }}">[[icon check 17 2.6 green]]コピーしました</sc-if><sc-if value="{{ notCopied }}" hint-placeholder-val="{{ true }}">[[icon copy 17 2.2]]{{ d.copyLabel }}</sc-if></button>
+</div>
+</section>
+</sc-if>
+
+[[logic]]
+state = { tab: 'すべて', open: null, copied: false };
+items = [
+{ id: 2, kind: 'ファイル', name: '予定の比較表.xlsx', meta: 'Excel · 18 KB', when: '昨日', where: '~/library/schedule-compare.xlsx', made: '12/8 (火) 10:20', chat: '打ち合わせの候補日' },
+{ id: 3, kind: '画像', name: '座席表の案.png', meta: 'PNG · 240 KB', when: '昨日', where: '~/library/seating.png', made: '12/8 (火) 9:41', chat: '忘年会の準備' },
+{ id: 1, kind: 'ファイル', name: '週次レビュー_12月1週.md', meta: 'Markdown · 4 KB', when: '金曜', where: '~/library/weekly-review-w1.md', made: '12/4 (金) 17:02', chat: '週次レビューの下書き' },
+{ id: 4, kind: 'ファイル', name: '出張の領収書まとめ.pdf', meta: 'PDF · 1.2 MB', when: '12/1', where: '~/library/receipts-nov.pdf', made: '12/1 (火) 18:30', chat: '11 月の経費' },
+{ id: 5, kind: '画像', name: '会場までの地図.png', meta: 'PNG · 512 KB', when: '11/28', where: '~/library/venue-map.png', made: '11/28 (土) 12:05', chat: '忘年会の準備' },
+{ id: 6, kind: 'リンク', name: 'レストランの予約ページ', meta: 'example.com', when: '11/27', where: 'https://example.com/reserve', made: '11/27 (金) 19:12', chat: '忘年会の準備' },
+{ id: 7, kind: 'ファイル', name: '忘年会の出欠.csv', meta: 'CSV · 2 KB', when: '11/25', where: '~/library/attendance.csv', made: '11/25 (水) 8:15', chat: '忘年会の準備' },
+{ id: 8, kind: 'リンク', name: '手土産の候補', meta: 'example.org', when: '11/20', where: 'https://example.org/gifts', made: '11/20 (金) 13:44', chat: '取引先への手土産' },
+];
+renderVals() {
+const s = this.state;
+[[segjs]]
+const want = { 'すべて': null, '画像': '画像', 'ファイル': 'ファイル', 'リンク': 'リンク' }[s.tab];
+const shown = this.items.filter((it) => !want || it.kind === want);
+const it = this.items.find((x) => x.id === s.open);
+const link = !!it && it.kind === 'リンク';
+return {
+tabs: seg(['すべて', '画像', 'ファイル', 'リンク'], s.tab, (tab) => this.setState({ tab })),
+rows: shown.map((r) => ({ name: r.name, meta: r.meta, when: r.when, label: r.name + '、' + r.kind, isImage: r.kind === '画像', isFile: r.kind === 'ファイル', isLink: r.kind === 'リンク', open: () => this.setState({ open: r.id, copied: false }) })),
+sheetOpen: !!it,
+d: it ? { name: it.name, kind: it.meta, where: it.where, whereLabel: link ? 'URL' : '場所', made: it.made, chat: it.chat, isImage: it.kind === '画像', isLink: link, notLink: !link, copyLabel: link ? 'URL をコピー' : 'パスをコピー' } : {},
+copied: s.copied, notCopied: !s.copied,
+copy: () => this.setState({ copied: true }),
+close: () => this.setState({ open: null }),
+};
+}
+[[end]]

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<header style="[[header]]">
+<a href="[[to_history]]" class="hm-tap" aria-label="戻る" style="[[circle]]">[[icon arrow-left 22 2]]</a>
+<h1 style="[[htitle]]">設定</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+<div aria-hidden="true" style="flex: none; height: 62px"></div>
+
+<div style="[[card]]">
+<a href="[[to_server]]" class="hm-row" aria-label="接続先。hermes.example.ts.net、接続中" style="[[row]]; min-height: 72px">
+<span style="flex: none; width: 44px; height: 44px; border-radius: 14px; background: [[fill2]]; display: flex; align-items: center; justify-content: center">[[icon server 22 1.9]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">hermes.example.ts.net</span><span style="display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; color: [[fg2]]"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 4px; background: [[green]]"></span>接続中 · Hermes Agent 0.23.6</span></span>
+[[icon chevron-right 16 2.2 fg2]]
+</a>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<div style="[[row]]"><span style="flex: 1; min-width: 0">アカウント</span><span style="[[val]]">hana</span></div>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">チャット</h2>
+<div style="[[card]]">
+<a href="[[to_modelpicker]]" class="hm-row" style="[[row]]"><span style="flex: 1; min-width: 0">既定のモデル</span><span style="[[val]]">Sonnet 5.5</span>[[icon chevron-right 16 2.2 fg2]]</a>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<a href="[[to_modelpicker]]" class="hm-row" style="[[row]]"><span style="flex: 1; min-width: 0">思考の深さ</span><span style="[[val]]">中</span>[[icon chevron-right 16 2.2 fg2]]</a>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<a href="[[to_providers]]" class="hm-row" style="[[row]]"><span style="flex: 1; min-width: 0">AI プロバイダー</span><span style="[[val]]">2 件</span>[[icon chevron-right 16 2.2 fg2]]</a>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<a href="[[to_archive]]" class="hm-row" style="[[row]]"><span style="flex: 1; min-width: 0">アーカイブ済みのチャット</span><span style="[[val]]">4 件</span>[[icon chevron-right 16 2.2 fg2]]</a>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">通知</h2>
+<div style="[[card]]">
+<div style="[[row]]; padding-right: 12px"><span style="flex: 1; min-width: 0">返信が届いたとき</span>[[switch reply|返信が届いたとき]]</div>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<div style="[[row]]; padding-right: 12px"><span style="flex: 1; min-width: 0">承認や質問があるとき</span>[[switch ask|承認や質問があるとき]]</div>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<div style="[[row]]; padding-right: 12px"><span style="flex: 1; min-width: 0">ルーティンの結果</span>[[switch routine|ルーティンの結果]]</div>
+<span aria-hidden="true" style="[[sep0]]"></span>
+<a href="[[to_push]]" class="hm-row" style="[[row]]"><span style="flex: 1; min-width: 0">プッシュ通知</span><span style="[[val]]">この端末: オン</span>[[icon chevron-right 16 2.2 fg2]]</a>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">表示</h2>
+<div style="[[card]]">
+<div style="[[row]]; min-height: 56px; padding-right: 10px"><span id="theme-label" style="flex: 1; min-width: 0">テーマ</span>
+<div role="group" aria-labelledby="theme-label" style="flex: none; display: flex; padding: 3px; border-radius: 18px; background: [[seg]]">
+<sc-for list="{{ themes }}" as="t" hint-placeholder-count="3">
+<button type="button" class="hm-tap" aria-pressed="{{ t.on }}" onClick="{{ t.pick }}" style="height: 44px; margin: -4px 0; display: flex; align-items: center"><span style="min-width: 58px; height: 30px; box-sizing: border-box; padding: 0 10px; border-radius: 15px; background: {{ t.bg }}; box-shadow: {{ t.shadow }}; color: {{ t.fg }}; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{ t.name }}</span></button>
+</sc-for>
+</div>
+</div>
+</div>
+
+<div style="[[card]]; margin-top: 16px">
+<a href="[[to_about]]" class="hm-row" style="[[row]]"><span style="flex: 1; min-width: 0">このアプリについて</span><span style="[[val]]">0.1.0</span>[[icon chevron-right 16 2.2 fg2]]</a>
+</div>
+
+<a href="[[to_signin]]" class="hm-tap" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: [[fg]]">[[icon log-out 18 2 red]]サインアウト</a>
+
+<div aria-hidden="true" style="flex: none; height: 24px"></div>
+</main>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { reply: true, ask: true, routine: false, theme: '自動' };
+renderVals() {
+const s = this.state;
+[[swjs]]
+return {
+reply: flip('reply'), ask: flip('ask'), routine: flip('routine'),
+themes: ['自動', 'ライト', 'ダーク'].map((name) => {
+const on = name === s.theme;
+return { name, on, bg: on ? '[[segon]]' : 'transparent', shadow: on ? '[[elev]]' : 'none', fg: on ? '[[fg]]' : '[[fg2]]', pick: () => this.setState({ theme: name }) };
+}),
+};
+}
+}
+</script>
+</body>
+</html>

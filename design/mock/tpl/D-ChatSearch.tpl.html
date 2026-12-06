@@ -1,0 +1,92 @@
+[[head]]
+<header style="[[header]]; justify-content: flex-start; gap: 8px">
+[[back to_history|履歴に戻る]]
+<label style="[[search]]; pointer-events: auto; background: [[surface]]; box-shadow: [[elev]]; padding-right: 0">[[icon search 18 2.2 fg2]]<input type="text" value="{{ q }}" onChange="{{ onQ }}" placeholder="チャットを検索" aria-label="チャットを検索" style="flex: 1; height: 44px; font-size: 16px">
+<sc-if value="{{ hasQ }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" aria-label="入力を消す" onClick="{{ clear }}" style="[[hit]]; color: [[fg2]]">[[icon x 18 2.2]]</button>
+</sc-if>
+<sc-if value="{{ noQ }}" hint-placeholder-val="{{ true }}">
+<span aria-hidden="true" style="flex: none; width: 14px"></span>
+</sc-if>
+</label>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 62]]
+
+<sc-if value="{{ noQ }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 44px; padding: 0 6px 0 16px; display: flex; align-items: center; justify-content: space-between">
+<h2 style="font-size: 13px; font-weight: 600; color: [[fg2]]">最近の検索</h2>
+<sc-if value="{{ hasRecents }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ forget }}" style="height: 44px; padding: 0 10px; font-size: 13px; font-weight: 600; color: [[fg2]]">消去</button>
+</sc-if>
+</div>
+<sc-for list="{{ recents }}" as="r" hint-placeholder-count="3">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.pick }}" style="flex: none; height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 14px; font-size: 16px; line-height: 22px">[[icon history 19 2 fg2]]<span style="[[grow]]; [[ell]]">{{ r.t }}</span>[[icon arrow-up-left 17 2.2 fg2]]</button>
+</sc-for>
+<sc-if value="{{ noRecents }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; padding: 4px 16px 0; [[note]]">最近の検索はありません。</p>
+</sc-if>
+<p style="flex: none; margin: 14px 16px 0; border-radius: 18px; background: [[fill]]; padding: 12px 14px; display: flex; gap: 10px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon text-search 16 2]]</span><span>チャットの名前と、やりとりの本文から探します。</span></p>
+</sc-if>
+
+<sc-if value="{{ hasHits }}" hint-placeholder-val="{{ false }}">
+<h2 role="status" style="[[sect]]; height: 44px">{{ count }}</h2>
+<sc-for list="{{ hits }}" as="h" hint-placeholder-count="2">
+<a href="[[to_chat]]" class="hm-row" aria-label="{{ h.label }}" style="flex: none; padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 3px; color: [[fg]]">
+<span style="display: flex; align-items: baseline; gap: 10px"><span style="[[grow]]; [[t16]]">{{ h.ta }}<sc-if value="{{ h.inTitle }}" hint-placeholder-val="{{ false }}"><span style="background: [[fill2]]; box-shadow: 0 0 0 2px [[fill2]]; border-radius: 2px">{{ h.tm }}</span></sc-if>{{ h.tb }}</span><span style="flex: none; [[btime]]">{{ h.when }}</span></span>
+<span style="font-size: 14px; line-height: 22px; color: [[fg2]]; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{{ h.a }}<sc-if value="{{ h.inText }}" hint-placeholder-val="{{ true }}"><span style="background: [[fill2]]; box-shadow: 0 0 0 2px [[fill2]]; border-radius: 2px; color: [[fg]]; font-weight: 600">{{ h.m }}</span></sc-if>{{ h.b }}</span>
+</a>
+</sc-for>
+[[gap 24]]
+</sc-if>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<div style="[[empty]]; padding-bottom: 120px">
+<span aria-hidden="true" style="[[emptymark]]">[[icon search 30 1.8]]</span>
+<h2 style="[[emptytitle]]">{{ noneTitle }}</h2>
+<p style="[[emptybody]]">短い言葉や、別の言い方で試してください。</p>
+</div>
+</sc-if>
+</main>
+
+[[logic]]
+state = { q: '[[q0]]', recents: ['通知', '見積もり', 'バックアップ'] };
+chats = [
+{ t: 'HerMate の設計メモ', w: 'ピン留め', x: '通知は端末へ直接ではなく、リレーを通して届けます。届く内容は端末の中で復号します。' },
+{ t: 'README の手順まとめ', w: '今日', x: 'セットアップは次の 3 手順です。npm ci で依存関係を入れる、ANDROID_HOME を設定する、npx expo run:android で実機に入れる。' },
+{ t: 'Tailscale serve の設定', w: '今日', x: 'サーバーで tailscale serve を実行します。開けるのは、同じ tailnet の端末だけです。' },
+{ t: 'Expo の通知まわりを調査', w: '昨日', x: 'ビルドが落ちる原因は、通知用のライブラリでした。' },
+{ t: '確定申告の準備リスト', w: '昨日', x: '医療費の領収書と、ふるさと納税の受領証明書をそろえます。' },
+{ t: '京都 2 泊 3 日の行程', w: '月曜', x: '2 日目は嵐山から。朝のうちに竹林と渡月橋を歩いて、昼は湯豆腐の店へ向かいます。' },
+{ t: '引っ越しの見積もりを比べる', w: '月曜', x: 'B 社の見積もりのほうが、合計で 15,900 円安いですが、エアコンの取り外しは別料金です。' },
+{ t: 'バックアップの世代を見直す', w: '金曜', x: '日次を 7 世代、週次を 4 世代残す設定にすると、バックアップの容量を半分に減らせます。' },
+{ t: '読書メモ: 設計の本', w: '12/1', x: '第 3 章の要点は、変える理由ごとに部品を分けることです。' },
+];
+renderVals() {
+const s = this.state;
+const q = s.q.trim();
+const low = q.toLowerCase();
+const hits = !q ? [] : this.chats.map((c) => {
+const ti = c.t.toLowerCase().indexOf(low);
+const xi = c.x.toLowerCase().indexOf(low);
+if (ti < 0 && xi < 0) return null;
+const from = xi > 16 ? xi - 12 : 0;
+return {
+label: c.t, when: c.w,
+inTitle: ti >= 0, ta: ti >= 0 ? c.t.slice(0, ti) : c.t, tm: ti >= 0 ? c.t.slice(ti, ti + q.length) : '', tb: ti >= 0 ? c.t.slice(ti + q.length) : '',
+inText: xi >= 0, a: xi >= 0 ? (from > 0 ? '…' : '') + c.x.slice(from, xi) : c.x, m: xi >= 0 ? c.x.slice(xi, xi + q.length) : '', b: xi >= 0 ? c.x.slice(xi + q.length) : '',
+};
+}).filter(Boolean);
+return {
+q: s.q, hasQ: s.q !== '', noQ: s.q === '',
+onQ: (e) => this.setState({ q: e.target.value }),
+clear: () => this.setState({ q: '' }),
+recents: s.recents.map((t) => ({ t, label: '「' + t + '」で検索', pick: () => this.setState({ q: t }) })),
+hasRecents: s.recents.length > 0, noRecents: s.recents.length === 0,
+forget: () => this.setState({ recents: [] }),
+hasHits: hits.length > 0, hits, count: hits.length + ' 件のチャット',
+none: q !== '' && hits.length === 0, noneTitle: '「' + q + '」は見つかりませんでした',
+};
+}
+[[end]]

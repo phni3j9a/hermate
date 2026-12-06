@@ -1,0 +1,129 @@
+[[head]]
+<header style="[[header]]">
+[[back to_settings|設定に戻る]]
+<h1 style="[[htitle]]">プッシュ通知</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div style="[[card]]">
+<div role="status" style="[[row]]; min-height: 72px">
+<span style="[[tile2]]"><sc-if value="{{ isOk }}" hint-placeholder-val="{{ true }}">[[icon bell-ring 22 1.9]]</sc-if><sc-if value="{{ isPerm }}" hint-placeholder-val="{{ false }}">[[icon bell-off 22 1.9]]</sc-if><sc-if value="{{ isPlugin }}" hint-placeholder-val="{{ false }}">[[icon puzzle 22 1.9]]</sc-if><sc-if value="{{ isOff }}" hint-placeholder-val="{{ false }}">[[icon bell-off 22 1.9]]</sc-if><sc-if value="{{ isBusy }}" hint-placeholder-val="{{ false }}">[[spin 20]]</sc-if></span>
+<span style="[[twoline]]"><span style="[[t16]]">{{ title }}</span><span style="[[statline]]; font-size: 13px; line-height: 18px"><sc-if value="{{ isOk }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span></sc-if><sc-if value="{{ warn }}" hint-placeholder-val="{{ false }}">[[icon triangle-alert 14 2.2 yellow]]</sc-if><span style="[[ell]]">{{ sub }}</span></span></span>
+</div>
+
+<sc-if value="{{ isPerm }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px">
+<p style="[[dialogbody]]"><span style="white-space: nowrap">Bot からの報告や、承認の依頼に</span><span style="white-space: nowrap">すぐ気づけるように使います。</span><span style="white-space: nowrap">あとから端末の設定でいつでも止められます。</span></p>
+<button type="button" class="hm-tap" onClick="{{ allow }}" style="[[primary]]; height: 48px; font-size: 15px">通知を許可</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isPlugin }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px; display: flex; flex-direction: column; gap: 10px">
+<p style="[[dialogbody]]"><span style="white-space: nowrap">サーバーに、通知を送るためのプラグインが</span><span style="white-space: nowrap">入っていません。サーバーで次のコマンドを</span><span style="white-space: nowrap">実行してください。</span></p>
+<div style="border-radius: 14px; background: [[codebg]]; padding: 4px 4px 4px 14px; display: flex; align-items: center; gap: 4px">
+<code style="flex: 1; min-width: 0; padding: 8px 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere">hermes plugins install <span style="white-space: nowrap">hermes-mobile-app-connector</span></code>
+<button type="button" class="hm-tap" aria-label="コマンドをコピー" onClick="{{ copy }}" style="[[hit]]; color: [[fg2]]"><sc-if value="{{ copied }}" hint-placeholder-val="{{ false }}">[[icon check 18 2.6 green]]</sc-if><sc-if value="{{ notCopied }}" hint-placeholder-val="{{ true }}">[[icon copy 18 2]]</sc-if></button>
+</div>
+<button type="button" class="hm-tap" onClick="{{ recheck }}" style="[[secondary]]; flex: none">[[icon refresh-cw 17 2.2]]もう一度確認</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isOff }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px; display: flex; flex-direction: column">
+<button type="button" class="hm-tap" onClick="{{ recheck }}" style="[[primary]]; height: 48px; font-size: 15px">受け取りを始める</button>
+</div>
+</sc-if>
+</div>
+
+<div style="flex: none; display: flex; flex-direction: column">
+<sc-if value="{{ isOk }}" hint-placeholder-val="{{ true }}">
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; padding-right: 12px"><span style="[[grow]]">通知に内容を表示</span>[[switch preview|通知に内容を表示]]</div>
+</div>
+<p style="margin-top: 8px; padding: 0 4px; white-space: pre-line; [[note]]">{{ previewNote }}</p>
+</sc-if>
+
+<div style="margin-top: 14px; border-radius: 22px; background: [[fill]]; padding: 12px 14px; display: flex; gap: 12px; align-items: flex-start">
+<span aria-hidden="true" style="flex: none; width: 36px; height: 36px; border-radius: 10px; background: [[inv]]; color: [[invfg]]; display: flex; align-items: center; justify-content: center">[[icon face-fill 22 2]]</span>
+<span style="[[grow]]; display: flex; flex-direction: column"><span style="display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; line-height: 20px"><span style="font-weight: 600">HerMate</span><span style="color: [[fg2]]">いま</span></span><span style="font-size: 14px; font-weight: 600; line-height: 20px">{{ sampleTitle }}</span><span style="font-size: 14px; line-height: 20px; color: [[fg2]]">{{ sampleBody }}</span></span>
+</div>
+<p style="margin-top: 6px; padding: 0 4px; font-size: 12px; line-height: 16px; color: [[fg2]]">通知の見え方の例</p>
+
+<sc-if value="{{ isOk }}" hint-placeholder-val="{{ true }}">
+<div style="[[card]]; margin-top: 16px">
+<button type="button" class="hm-row" onClick="{{ sendTest }}" style="[[row]]">[[icon send 20 2 fg2]]<span style="[[grow]]">テスト通知を送る</span><sc-if value="{{ sent }}" hint-placeholder-val="{{ false }}"><span role="status" style="[[val]]; display: flex; align-items: center; gap: 5px">[[icon check 16 2.6 green]]送りました</span></sc-if></button>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">この端末</h2>
+<dl style="[[card]]; padding: 4px 16px">
+<div style="[[kv]]; height: 44px"><dt style="color: [[fg2]]">端末</dt><dd>Pixel 3</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">登録</dt><dd>{{ since }}</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="flex: none; color: [[fg2]]">届ける経路</dt><dd style="[[ell]]">サーバー → リレー → 端末</dd></div>
+</dl>
+</sc-if>
+</div>
+
+<sc-if value="{{ isOk }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" onClick="{{ askStop }}" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon bell-off 18 2 red]]この端末への通知を止める</button>
+</sc-if>
+
+<p style="flex: none; margin-top: 8px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">どの知らせを受け取るかは、</span><span style="white-space: nowrap">設定の「通知」で選べます。</span></span></p>
+[[gap 24]]
+</main>
+
+<sc-if value="{{ stopOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 290|通知を止めますか？|<span style="white-space: nowrap">この端末の登録を消します。</span><span style="white-space: nowrap">Bot やルーティンはそのまま動き、</span><span style="white-space: nowrap">結果はアプリを開くと確認できます。</span>|closeStop|bell-off|止める|stop]]
+</sc-if>
+
+[[logic state|受け取れる,許可が必要,サーバーの準備が必要|受け取れる]]
+state = { phase: null, preview: true, sent: false, copied: false, ask: false };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && this.state.phase) {
+clearTimeout(this.timer);
+this.setState({ phase: null });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[swjs]]
+const named = { '受け取れる': 'ok', '許可が必要': 'perm', 'サーバーの準備が必要': 'plugin' };
+const phase = s.phase || named[this.props.state] || 'ok';
+const ok = phase === 'ok';
+const text = ({
+ok: 'この端末で受け取れます|Pixel 3 · 12/1 に登録',
+perm: '通知が許可されていません|この端末の設定で止められています',
+plugin: 'サーバーの準備が必要です|通知用のプラグインが見つかりません',
+off: 'この端末では受け取りません|登録を消しました',
+busy: '確認しています…|サーバーに問い合わせ中',
+})[phase].split('|');
+return {
+isOk: ok, isPerm: phase === 'perm', isPlugin: phase === 'plugin', isOff: phase === 'off', isBusy: phase === 'busy',
+warn: phase === 'perm' || phase === 'plugin', notOk: !ok,
+title: text[0], sub: ok && s.phase ? 'Pixel 3 · 今日登録' : text[1],
+preview: flip('preview'),
+previewNote: s.preview ? '内容は暗号化して届き、この端末で開きます。' : '「新しい動きがあります」とだけ表示します。\nロック画面を人に見られても安心です。',
+sampleTitle: s.preview ? 'ツムギ · 承認待ち' : '新しい動きがあります',
+sampleBody: s.preview ? '振込メモを送信してもよいですか？' : 'タップして確認',
+sent: s.sent && ok, since: ok && s.phase ? '今日 10:42' : '12/1 (火) 9:20',
+copied: s.copied, notCopied: !s.copied,
+copy: () => this.setState({ copied: true }),
+allow: () => this.setState({ phase: 'ok' }),
+recheck: () => {
+clearTimeout(this.timer);
+this.setState({ phase: 'busy' });
+this.timer = setTimeout(() => this.setState({ phase: 'ok' }), 1400);
+},
+sendTest: () => { if (ok) this.setState({ sent: true }); },
+stopOpen: s.ask,
+askStop: () => this.setState({ ask: true }),
+closeStop: () => this.setState({ ask: false }),
+stop: () => this.setState({ ask: false, phase: 'off', sent: false }),
+};
+}
+[[end]]

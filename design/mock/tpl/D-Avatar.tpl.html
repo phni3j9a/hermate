@@ -1,0 +1,91 @@
+[[head]]
+<header style="[[header]]">
+[[back to_botedit|編集に戻る]]
+<h1 style="[[htitle]]">アイコン</h1>
+<a href="[[to_botedit]]" class="hm-tap" style="[[hact]]">完了</a>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 58]]
+
+<div style="flex: none; height: 136px; display: flex; align-items: center; justify-content: center">
+<sc-if value="{{ showFace }}" hint-placeholder-val="{{ true }}">[[faceof cur 124]]</sc-if>
+<sc-if value="{{ showImage }}" hint-placeholder-val="{{ false }}"><span role="img" aria-label="生成した画像" style="width: 112px; height: 112px; border-radius: 36px; background: [[fill]]; color: [[fg2]]; display: flex; align-items: center; justify-content: center; animation: hm-pop .2s ease">[[icon sparkles 40 1.6]]</span></sc-if>
+</div>
+
+<div style="flex: none; margin-top: 4px; display: flex; flex-direction: column">[[segs tabs|アイコンの種類]]</div>
+
+<sc-if value="{{ tabFace }}" hint-placeholder-val="{{ true }}">
+<div role="radiogroup" aria-label="顔" style="flex: none; margin-top: 16px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px">
+<sc-for list="{{ faces }}" as="f" hint-placeholder-count="7">
+<button type="button" class="hm-tap" role="radio" aria-checked="{{ f.on }}" aria-label="{{ f.label }}" onClick="{{ f.pick }}" style="position: relative; height: 82px; border-radius: 22px; background: [[surface]]; box-shadow: {{ f.ring }}; display: flex; align-items: center; justify-content: center">[[faceof f 60]]<sc-if value="{{ f.on }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="position: absolute; right: 6px; top: 6px; width: 20px; height: 20px; border-radius: 10px; background: [[inv]]; color: [[invfg]]; display: flex; align-items: center; justify-content: center">[[icon check 13 3.2]]</span></sc-if></button>
+</sc-for>
+<button type="button" class="hm-tap" onClick="{{ reroll }}" style="height: 82px; border-radius: 22px; background: [[fill]]; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 600">[[icon dices 24 1.9]]ランダム</button>
+</div>
+
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; min-height: 64px; padding-right: 12px"><span style="[[twoline]]; padding: 10px 0"><span>顔を固定</span><span style="[[note]]">{{ lockHint }}</span></span>[[switch lock|顔を固定]]</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ tabGen }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<label for="av-desc" style="[[lab]]; padding: 0 4px">どんなアイコンにしますか？</label>
+<div style="[[field]]; height: auto; padding: 14px 16px; align-items: stretch"><textarea id="av-desc" rows="3" value="{{ desc }}" onChange="{{ onDesc }}" placeholder="例: 丸いめがねをかけた、やさしい水色のキャラクター" style="flex: 1; height: 72px; font-size: 15px; line-height: 24px"></textarea></div>
+<p style="[[note]]; padding: 0 4px">空のままなら、名前と説明から自動で作ります。</p>
+</div>
+<button type="button" class="hm-tap" aria-disabled="{{ busy }}" onClick="{{ generate }}" style="[[primary]]; margin-top: 16px">
+<sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}">[[spin 16]]生成中…</sc-if>
+<sc-if value="{{ idle }}" hint-placeholder-val="{{ true }}">[[icon sparkles 18 2]]{{ genLabel }}</sc-if>
+</button>
+<p style="flex: none; margin-top: 10px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">サーバーに画像モデルが</span><span style="white-space: nowrap">設定されているときに使えます。</span></span></p>
+</sc-if>
+
+<sc-if value="{{ tabUp }}" hint-placeholder-val="{{ false }}">
+<div style="[[card]]; margin-top: 16px">
+<button type="button" class="hm-row" style="[[row]]">[[icon image 20 2 fg2]]<span style="[[grow]]">写真を選ぶ</span>[[chev]]</button>
+[[hr]]
+<button type="button" class="hm-row" style="[[row]]">[[icon camera 20 2 fg2]]<span style="[[grow]]">カメラで撮る</span>[[chev]]</button>
+</div>
+<p style="flex: none; margin-top: 10px; padding: 0 4px; [[note]]">PNG、JPEG、WebP、GIF が使えます。15 MB まで。</p>
+</sc-if>
+
+<sc-if value="{{ showImage }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" onClick="{{ dropImage }}" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon trash-2 18 2 red]]画像を削除して顔に戻す</button>
+</sc-if>
+
+[[gap 28]]
+</main>
+
+[[logic]]
+state = { tab: '顔', face: 0, lock: false, desc: '', gen: 'idle', image: false };
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[swjs]]
+[[segjs]]
+const ids = ['haru', 'tomo', 'sora', 'yui', 'ren', 'tsumugi', 'test'];
+const busy = s.gen === 'busy';
+const now = ids[s.face];
+return {
+cur: { is: { [now]: true } },
+showFace: !s.image, showImage: s.image,
+tabs: seg(['顔', '生成', 'アップロード'], s.tab, (tab) => this.setState({ tab })),
+tabFace: s.tab === '顔', tabGen: s.tab === '生成', tabUp: s.tab === 'アップロード',
+faces: ids.map((id, i) => ({ is: { [id]: true }, on: !s.image && s.face === i, label: '顔 ' + (i + 1), ring: !s.image && s.face === i ? 'inset 0 0 0 2px [[inv]]' : '[[elev]]', pick: () => this.setState({ face: i, image: false }) })),
+reroll: () => this.setState({ face: (s.face + 1 + Math.floor(Math.random() * 6)) % 7, image: false }),
+lock: flip('lock'),
+lockHint: s.lock ? '名前を変えても、この顔のままです。' : '顔は名前に合わせて変わります。',
+desc: s.desc, onDesc: (e) => this.setState({ desc: e.target.value }),
+busy, idle: !busy, genLabel: s.image ? 'もう一度生成' : '生成',
+generate: () => {
+if (busy) return;
+this.setState({ gen: 'busy' });
+this.timer = setTimeout(() => this.setState({ gen: 'idle', image: true }), 1600);
+},
+dropImage: () => this.setState({ image: false }),
+};
+}
+[[end]]

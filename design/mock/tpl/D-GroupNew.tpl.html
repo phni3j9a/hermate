@@ -1,0 +1,65 @@
+[[head]]
+<header style="[[header]]">
+[[close to_bots|作成をやめる]]
+<h1 style="[[htitle]]">新しいグループ</h1>
+<sc-if value="{{ can }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_group]]" class="hm-tap" style="[[hact]]">作成</a>
+</sc-if>
+<sc-if value="{{ cant }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-disabled="true" style="[[hactoff]]">作成</button>
+</sc-if>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div style="flex: none; display: flex; flex-direction: column; gap: 6px">
+<label for="g-name" style="[[lab]]; padding: 0 4px">グループ名</label>
+<div style="[[field]]"><input id="g-name" type="text" value="{{ name }}" onChange="{{ onName }}" placeholder="例: サイト改修" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 16px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px"><label for="g-purpose" style="[[lab]]">目的</label><span style="font-size: 12px; line-height: 20px; color: [[fg2]]">任意</span></div>
+<div style="[[field]]"><input id="g-purpose" type="text" value="{{ purpose }}" onChange="{{ onPurpose }}" placeholder="このグループの目的を一行で" style="flex: 1; height: 52px"></div>
+</div>
+
+<div style="flex: none; margin-top: 20px; padding: 0 4px; display: flex; align-items: baseline; justify-content: space-between"><h2 style="[[lab]]">メンバー</h2><span style="font-size: 12px; line-height: 20px; color: [[fg2]]; font-variant-numeric: tabular-nums">{{ count }} / 6</span></div>
+
+<div style="[[card]]; margin-top: 6px">
+<sc-for list="{{ bots }}" as="b" hint-placeholder-count="6">
+<button type="button" class="hm-row" role="checkbox" aria-checked="{{ b.on }}" onClick="{{ b.toggle }}" style="[[row]]; min-height: 60px; padding: 0 14px 0 12px">
+<span style="flex: none; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center">[[faceof b 50]]</span>
+<span style="[[grow]]; display: flex; align-items: baseline; gap: 8px"><span style="font-weight: 600">{{ b.name }}</span><span style="[[btag]]">{{ b.tag }}</span></span>
+<span aria-hidden="true" style="flex: none; width: 24px; height: 24px; box-sizing: border-box; border-radius: 12px; background: {{ b.bg }}; box-shadow: inset 0 0 0 2px {{ b.ring }}; color: [[invfg]]; display: flex; align-items: center; justify-content: center"><sc-if value="{{ b.on }}" hint-placeholder-val="{{ false }}">[[icon check 15 3.2]]</sc-if></span>
+</button>
+</sc-for>
+</div>
+
+<p style="flex: none; margin-top: 10px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span style="white-space: pre-line">{{ hint }}</span></p>
+
+[[gap 28]]
+</main>
+
+[[logic]]
+state = { name: 'サイト改修', purpose: '', on: { ren: true, yui: true, haru: true } };
+renderVals() {
+const s = this.state;
+const all = [
+{ id: 'haru', name: 'コハル', tag: '秘書' }, { id: 'ren', name: 'レン', tag: '開発' }, { id: 'yui', name: 'ミナト', tag: 'リサーチ' },
+{ id: 'tomo', name: 'カナデ', tag: '議事録' }, { id: 'tsumugi', name: 'ツムギ', tag: '家計' }, { id: 'sora', name: 'ソラ', tag: '旅行' },
+];
+const count = all.filter((b) => s.on[b.id]).length;
+const ok = s.name.trim() !== '' && count >= 2;
+return {
+name: s.name, purpose: s.purpose, count,
+can: ok, cant: !ok,
+hint: count < 2 ? 'Bot を 2 体以上選んでください。\nメンバーは作成時に決まり、あとで変えられません。' : 'メンバーは作成時に決まり、あとで変えられません。',
+bots: all.map((b) => {
+const on = !!s.on[b.id];
+return { name: b.name, tag: b.tag, is: { [b.id]: true }, on, bg: on ? '[[inv]]' : 'transparent', ring: on ? '[[inv]]' : '[[fg2]]', toggle: () => this.setState({ on: Object.assign({}, s.on, { [b.id]: !on }) }) };
+}),
+onName: (e) => this.setState({ name: e.target.value }),
+onPurpose: (e) => this.setState({ purpose: e.target.value }),
+};
+}
+[[end]]

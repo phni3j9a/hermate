@@ -1,0 +1,96 @@
+[[head]]
+<header style="[[header]]">
+[[back to_settings|設定に戻る]]
+<h1 style="[[htitle]]">アーカイブ</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+
+<sc-if value="{{ noted }}" hint-placeholder-val="{{ false }}">
+<p role="status" style="flex: none; margin: 4px 16px 4px; height: 44px; box-sizing: border-box; padding: 0 14px; border-radius: 16px; background: [[fill]]; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; animation: hm-in .2s ease">[[icon check 16 2.6 green]]<span style="[[ell]]">{{ note }}</span></p>
+</sc-if>
+
+<sc-if value="{{ some }}" hint-placeholder-val="{{ true }}">
+<h2 style="[[sect]]">{{ count }}</h2>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="4">
+<div style="[[item]]; padding: 0 12px 0 0">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.open }}" style="flex: 1; min-width: 0; height: 68px; box-sizing: border-box; padding: 0 0 0 16px; display: flex; flex-direction: column; justify-content: center; gap: 2px"><span style="[[t16]]">{{ r.t }}</span><span style="[[t14]]">{{ r.sub }}</span></button>
+<button type="button" class="hm-tap" aria-label="{{ r.backLabel }}" onClick="{{ r.restore }}" style="[[pillhit]]"><span style="[[pill]]">[[icon archive-restore 15 2.2]]戻す</span></button>
+</div>
+</sc-for>
+<div style="flex: none; margin: 12px 16px 0; border-radius: 18px; background: [[fill]]; padding: 12px 14px; display: flex; gap: 10px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon archive 16 2]]</span><span><span style="white-space: nowrap">アーカイブしたチャットは、履歴には出ません。</span><span style="white-space: nowrap">消えてはいないので、いつでも戻せます。</span></span></div>
+[[gap 28]]
+</sc-if>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<div style="[[empty]]; padding-bottom: 80px">
+<span aria-hidden="true" style="[[emptymark]]">[[icon archive 30 1.8]]</span>
+<h2 style="[[emptytitle]]">アーカイブはありません</h2>
+<p style="[[emptybody]]"><span style="white-space: nowrap">履歴でチャットのメニューから</span><span style="white-space: nowrap">「アーカイブ」を選ぶと、ここに移ります。</span></p>
+<a href="[[to_history]]" class="hm-tap" style="margin-top: 14px; height: 48px; padding: 0 22px; border-radius: 24px; background: [[fill]]; color: [[fg]]; font-size: 15px; font-weight: 600; display: flex; align-items: center">履歴を開く</a>
+</div>
+</sc-if>
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ar-title" style="[[sheet]]">
+[[sheethead ar-title|{{ d.t }}|close]]
+<p style="margin-top: 2px; padding: 0 4px; [[dialogbody]]">{{ d.x }}</p>
+<dl style="margin-top: 12px; border-radius: 16px; background: [[fill2]]; padding: 2px 14px; display: flex; flex-direction: column">
+<div style="[[kv]]"><dt style="color: [[fg2]]">最後のやりとり</dt><dd>{{ d.last }}</dd></div>
+<div style="[[kv]]; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">アーカイブした日</dt><dd>{{ d.at }}</dd></div>
+<div style="[[kv]]; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">メッセージ</dt><dd>{{ d.n }}</dd></div>
+</dl>
+<sc-if value="{{ resting }}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 14px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ restoreOpen }}" style="[[secondary]]">[[icon archive-restore 17 2.2]]履歴に戻す</button>
+<button type="button" class="hm-tap" onClick="{{ askDel }}" style="[[danger]]">[[icon trash-2 17 2.2 red]]削除</button>
+</div>
+</sc-if>
+<sc-if value="{{ sure }}" hint-placeholder-val="{{ false }}">
+<p role="alert" style="margin-top: 12px; padding: 0 4px; [[dialogbody]]"><span style="white-space: nowrap">このチャットをサーバーから完全に消します。</span><span style="white-space: nowrap">元に戻せません。</span></p>
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ keep }}" style="[[secondary]]">やめる</button>
+<button type="button" class="hm-tap" onClick="{{ del }}" style="[[danger]]">[[icon trash-2 17 2.2 red]]削除する</button>
+</div>
+</sc-if>
+</section>
+</sc-if>
+
+[[logic state|あり,空|@state0]]
+state = { open: null, mode: 'rest', gone: {}, note: '' };
+base = [
+{ id: 'a', t: '年末の大掃除リスト', x: '場所ごとに 3 日に分けました。1 日目は台所と換気扇、2 日目は水まわりです。', last: '11/21 (土)', at: '11/28 (土)', n: 14 },
+{ id: 'b', t: '英語メールの添削', x: '2 段落目は、結論を先に置くと伝わりやすいです。', last: '11/12 (木)', at: '11/20 (金)', n: 8 },
+{ id: 'c', t: 'ルーターの買い替え相談', x: '部屋の広さと端末の数なら、中位の機種で足ります。', last: '10/30 (金)', at: '11/20 (金)', n: 22 },
+{ id: 'd', t: '夏の旅行の候補', x: '候補は 3 つです。移動が少ないのは 2 つ目です。', last: '8/2 (日)', at: '9/15 (火)', n: 31 },
+];
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && (this.state.open || this.state.note)) {
+this.setState({ open: null, mode: 'rest', gone: {}, note: '' });
+}
+}
+renderVals() {
+const s = this.state;
+const list = this.props.state === '空' ? [] : this.base.filter((c) => !s.gone[c.id]);
+const d = list.find((c) => c.id === s.open);
+const drop = (c, word) => () => this.setState({ open: null, mode: 'rest', gone: Object.assign({}, s.gone, { [c.id]: true }), note: '「' + c.t + '」を' + word });
+return {
+noted: s.note !== '', note: s.note,
+some: list.length > 0, none: list.length === 0,
+count: list.length + ' 件',
+rows: list.map((c) => ({ t: c.t, sub: c.at.split(' ')[0] + ' にアーカイブ · メッセージ ' + c.n + ' 件', label: c.t + (c.t.charCodeAt(c.t.length - 1) < 128 ? ' ' : '') + 'の詳細', backLabel: c.t + (c.t.charCodeAt(c.t.length - 1) < 128 ? ' ' : '') + 'を履歴に戻す',
+open: () => this.setState({ open: c.id, mode: 'rest' }), restore: drop(c, '履歴に戻しました') })),
+sheetOpen: !!d,
+d: d ? { t: d.t, x: d.x, last: d.last, at: d.at, n: d.n + ' 件' } : {},
+resting: s.mode === 'rest', sure: s.mode === 'sure',
+restoreOpen: d ? drop(d, '履歴に戻しました') : null,
+askDel: () => this.setState({ mode: 'sure' }),
+keep: () => this.setState({ mode: 'rest' }),
+del: d ? drop(d, '削除しました') : null,
+close: () => this.setState({ open: null, mode: 'rest' }),
+};
+}
+[[end]]

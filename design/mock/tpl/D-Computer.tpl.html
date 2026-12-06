@@ -1,0 +1,141 @@
+[[head]]
+<header style="[[header]]">
+[[back to_botdetail|コハルの詳細に戻る]]
+<h1 style="[[htitle]]; gap: 6px"><span style="flex: none; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center">[[face haru 34]]</span>コハルの画面</h1>
+<span aria-hidden="true" style="[[hspace]]"></span>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 60]]
+
+<p role="status" style="flex: none; height: 28px; padding: 0 4px; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px">
+<sc-if value="{{ live }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="[[dot]]; background: [[blue]]; animation: hm-pulse 1.4s ease-in-out infinite"></span><span style="font-weight: 600">ライブ</span><span style="color: [[fg2]]">· {{ who }}</span></sc-if>
+<sc-if value="{{ isOff }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="[[dot]]; background: [[fg2]]"></span><span style="font-weight: 600">停止中</span></sc-if>
+<sc-if value="{{ isJoin }}" hint-placeholder-val="{{ false }}">[[spin 14]]<span style="font-weight: 600">画面に接続中…</span></sc-if>
+<sc-if value="{{ isLost }}" hint-placeholder-val="{{ false }}">[[icon wifi-off 16 2.2 red]]<span style="font-weight: 600">画面に接続できません</span></sc-if>
+</p>
+
+<div style="flex: none; position: relative; height: 226px; margin-top: 6px; border-radius: 18px; overflow: hidden; background: [[fill2]]; box-shadow: [[elev]]">
+<div aria-hidden="true" style="position: absolute; inset: 0; opacity: {{ dim }}; transition: opacity .2s ease">
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 14px; padding: 0 8px; background: [[fill]]; display: flex; align-items: center; justify-content: space-between"><span style="width: 24px; height: 4px; border-radius: 2px; background: [[fg2]]; opacity: 0.5"></span><span style="width: 14px; height: 4px; border-radius: 2px; background: [[fg2]]; opacity: 0.5"></span></div>
+<div style="position: absolute; left: 14px; right: 14px; top: 24px; bottom: 12px; border-radius: 9px; background: [[surface]]; box-shadow: [[elev]]; display: flex; flex-direction: column; overflow: hidden">
+<div style="flex: none; height: 22px; padding: 0 8px; background: [[fill]]; display: flex; align-items: center; gap: 4px"><span style="width: 6px; height: 6px; border-radius: 3px; background: [[fg2]]; opacity: 0.55"></span><span style="width: 6px; height: 6px; border-radius: 3px; background: [[fg2]]; opacity: 0.55"></span><span style="width: 6px; height: 6px; border-radius: 3px; background: [[fg2]]; opacity: 0.55"></span><span style="align-self: flex-end; margin-left: 8px; height: 17px; padding: 0 10px; border-radius: 6px 6px 0 0; background: [[surface]]; font-size: 8.5px; line-height: 17px">ご予約</span></div>
+<div style="flex: none; height: 23px; padding: 0 8px; display: flex; align-items: center; gap: 6px">[[icon arrow-left 10 2.4 fg2]][[icon rotate-cw 9 2.4 fg2]]<span style="flex: 1; height: 15px; padding: 0 8px; border-radius: 8px; background: [[fill]]; color: [[fg2]]; display: flex; align-items: center; gap: 4px; font-size: 8.5px; [[mono]]">[[icon lock 7 2.6]]example.com/reserve</span></div>
+<div style="flex: 1; padding: 4px 16px 0; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 11px; font-weight: 700; line-height: 14px">ご予約</span>
+<div style="display: flex; gap: 8px">
+<span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 7.5px; line-height: 10px; color: [[fg2]]">日付</span><span style="height: 20px; padding: 0 6px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px [[blue]]; display: flex; align-items: center; font-size: 9px">12/12（土）</span></span>
+<span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 7.5px; line-height: 10px; color: [[fg2]]">人数</span><span style="height: 20px; padding: 0 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px [[line]]; display: flex; align-items: center; font-size: 9px">2 名</span></span>
+</div>
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 7.5px; line-height: 10px; color: [[fg2]]">時間</span><span style="height: 20px; padding: 0 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px [[line]]; display: flex; align-items: center; font-size: 9px; color: [[fg2]]">選択してください</span></span>
+<span style="align-self: flex-start; height: 20px; margin-top: 2px; padding: 0 12px; border-radius: 10px; background: [[inv]]; color: [[invfg]]; font-size: 9px; font-weight: 600; display: flex; align-items: center">空席を確認</span>
+</div>
+</div>
+<span style="position: absolute; left: {{ px }}; top: {{ py }}; display: flex; align-items: flex-start; transition: left .5s ease, top .5s ease">[[icon mouse-pointer-2 17 2.2]]<span style="margin: 13px 0 0 -2px; height: 17px; padding: 0 7px; border-radius: 9px; background: {{ tagBg }}; color: {{ tagFg }}; font-size: 9.5px; font-weight: 600; display: flex; align-items: center">{{ tagName }}</span></span>
+</div>
+<sc-if value="{{ isOff }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: [[fg2]]; font-size: 14px; line-height: 20px">[[icon monitor-off 30 1.7]]画面はオフです</div>
+</sc-if>
+<sc-if value="{{ isJoin }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center">[[spin 26]]</div>
+</sc-if>
+<sc-if value="{{ isLost }}" hint-placeholder-val="{{ false }}">
+<span style="position: absolute; left: 10px; bottom: 10px; [[chip]]; background: [[surface]]; box-shadow: [[elev]]">最後に表示した画面</span>
+</sc-if>
+<sc-if value="{{ live }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="全画面で表示" style="position: absolute; right: 2px; bottom: 2px; [[hit]]"><span style="width: 32px; height: 32px; border-radius: 16px; background: [[surface]]; box-shadow: [[elev]]; display: flex; align-items: center; justify-content: center">[[icon maximize-2 15 2.2]]</span></button>
+</sc-if>
+</div>
+
+<sc-if value="{{ byBot }}" hint-placeholder-val="{{ true }}">
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">いましていること</h2>
+<div style="[[card]]; padding: 4px 0">
+<div style="[[row]]; min-height: 44px; font-size: 15px">[[icon check 16 2.8 green]]<span style="[[grow]]">ブラウザを開く</span><span style="[[val]]">10:40</span></div>
+<div style="[[row]]; min-height: 44px; font-size: 15px">[[icon check 16 2.8 green]]<span style="[[grow]]">予約ページへ移動</span><span style="[[val]]">10:40</span></div>
+<div style="[[row]]; min-height: 44px; font-size: 15px">[[spin 16]]<span style="[[grow]]; font-weight: 600">日付を入力しています</span><span style="[[val]]">いま</span></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ byYou }}" hint-placeholder-val="{{ false }}">
+<div style="[[card]]; margin-top: 16px; padding: 14px 16px; gap: 4px">
+<h2 style="font-size: 16px; font-weight: 600; line-height: 22px">あなたが操作しています</h2>
+<p style="[[note]]"><span style="white-space: nowrap">画面をタップするとクリックできます。</span><span style="white-space: nowrap">その間、コハルは画面を使えません。</span></p>
+</div>
+</sc-if>
+
+<sc-if value="{{ isOff }}" hint-placeholder-val="{{ false }}">
+<div style="[[card]]; margin-top: 16px; padding: 14px 16px; gap: 4px">
+<h2 style="font-size: 16px; font-weight: 600; line-height: 22px">コハルのデスクトップ</h2>
+<p style="[[note]]"><span style="white-space: nowrap">起動すると、コハルの動きを見守り、必要なときに</span><span style="white-space: nowrap">操作を引き継げます。</span></p>
+</div>
+</sc-if>
+
+<sc-if value="{{ isLost }}" hint-placeholder-val="{{ false }}">
+<div style="[[card]]; margin-top: 16px; padding: 14px 16px; gap: 4px">
+<h2 style="font-size: 16px; font-weight: 600; line-height: 22px">画面の中継が切れました</h2>
+<p style="[[note]]"><span style="white-space: nowrap">コハルの作業は止まっていません。</span><span style="white-space: nowrap">もう一度つなぐと続きを見られます。</span></p>
+</div>
+</sc-if>
+
+<div style="[[card]]; margin-top: 16px">
+<div style="[[row]]; min-height: 56px; padding-right: 12px"><span style="[[grow]]">コハルが画面を使い始めたら開く</span>[[switch auto|コハルが画面を使い始めたら開く]]</div>
+</div>
+
+[[gap 100]]
+</main>
+
+<div style="position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 14px 16px 16px; display: flex; gap: 8px; background: linear-gradient([[bg0]], [[bg]] 16px)">
+<sc-if value="{{ byBot }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_botchat]]" class="hm-tap" style="[[secondary]]; height: 52px; border-radius: 26px">会話を見る</a>
+<button type="button" class="hm-tap" onClick="{{ take }}" style="[[primary]]; flex: 1.6">[[icon hand 18 2.2]]引き継ぐ</button>
+</sc-if>
+<sc-if value="{{ byYou }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" style="[[secondary]]; height: 52px; border-radius: 26px">[[icon keyboard 18 2.2]]キーボード</button>
+<button type="button" class="hm-tap" onClick="{{ give }}" style="[[primary]]; flex: 1.6">コハルに戻す</button>
+</sc-if>
+<sc-if value="{{ isOff }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" onClick="{{ join }}" style="[[primary]]; flex: 1">[[icon power 18 2.2]]画面を起動</button>
+</sc-if>
+<sc-if value="{{ isLost }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" onClick="{{ join }}" style="[[primary]]; flex: 1">[[icon rotate-cw 18 2.2]]再接続</button>
+</sc-if>
+<sc-if value="{{ isJoin }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-disabled="true" style="[[primary]]; flex: 1; background: [[fill]]; color: [[fg2]]; cursor: default">接続しています…</button>
+</sc-if>
+</div>
+
+[[logic state|停止中,Bot が操作中,あなたが操作中,接続できない|@state0]]
+state = { mode: null, auto: true };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && this.state.mode) {
+clearTimeout(this.timer);
+this.setState({ mode: null });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+[[swjs]]
+const named = { '停止中': 'off', 'Bot が操作中': 'bot', 'あなたが操作中': 'you', '接続できない': 'lost' };
+const mode = s.mode || named[this.props.state] || 'bot';
+const you = mode === 'you';
+return {
+live: mode === 'bot' || you, byBot: mode === 'bot', byYou: you,
+isOff: mode === 'off', isJoin: mode === 'join', isLost: mode === 'lost',
+who: you ? 'あなたが操作中' : 'コハルが操作中',
+dim: mode === 'off' || mode === 'join' ? 0 : mode === 'lost' ? 0.4 : 1,
+px: you ? '214px' : '96px', py: you ? '150px' : '116px',
+tagName: you ? 'あなた' : 'コハル', tagBg: you ? '[[inv]]' : '[[blue_t]]', tagFg: you ? '[[invfg]]' : '[[fg]]',
+auto: flip('auto'),
+take: () => this.setState({ mode: 'you' }),
+give: () => this.setState({ mode: 'bot' }),
+join: () => {
+clearTimeout(this.timer);
+this.setState({ mode: 'join' });
+this.timer = setTimeout(() => this.setState({ mode: 'bot' }), 1400);
+},
+};
+}
+[[end]]

@@ -1,0 +1,89 @@
+[[head]]
+<header style="[[header]]">
+<a href="[[backhref]]" class="hm-tap" aria-label="[[backlabel]]" style="[[circle]]">[[icon arrow-left 22 2]]</a>
+<h1 style="[[htitle]]">[[title]]</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div role="radiogroup" aria-label="モデル" style="flex: none; display: flex; flex-direction: column">
+<sc-if value="{{ forBot }}" hint-placeholder-val="{{ false }}">
+<div style="[[card]]; margin-bottom: 8px">
+<button type="button" class="hm-row" role="radio" aria-checked="{{ follow.on }}" onClick="{{ follow.pick }}" style="[[row]]; min-height: 64px">
+<span style="[[twoline]]; padding: 10px 0"><span style="font-weight: 500">アプリの既定に合わせる</span><span style="[[note]]">いまは Sonnet 5.5 · 思考 中</span></span>
+<span aria-hidden="true" style="flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; box-shadow: inset 0 0 0 2px {{ follow.ring }}; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{ follow.dot }}"></span></span>
+</button>
+</div>
+</sc-if>
+
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
+<h2 style="[[sect]]; padding: 4px 4px 0; justify-content: space-between"><span>{{ g.name }}</span><span style="font-weight: 400">{{ g.via }}</span></h2>
+<div style="[[card]]">
+<sc-for list="{{ g.models }}" as="m" hint-placeholder-count="3">
+<sc-if value="{{ m.line }}" hint-placeholder-val="{{ true }}">[[hr0]]</sc-if>
+<button type="button" class="hm-row" role="radio" aria-checked="{{ m.on }}" onClick="{{ m.pick }}" style="[[row]]; min-height: 60px">
+<span style="[[twoline]]; padding: 9px 0"><span style="font-weight: 500">{{ m.name }}</span><span style="[[note]]">{{ m.hint }}</span></span>
+<span aria-hidden="true" style="flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; box-shadow: inset 0 0 0 2px {{ m.ring }}; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{ m.dot }}"></span></span>
+</button>
+</sc-for>
+</div>
+</sc-for>
+</div>
+
+<a href="[[to_providers]]" class="hm-tap" style="flex: none; align-self: flex-start; height: 44px; margin-top: 6px; padding: 0 6px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: [[fg]]">[[icon plus 17 2.4]]AI プロバイダーを追加</a>
+
+<div style="flex: none; margin-top: 10px; display: flex; flex-direction: column; gap: 8px">
+<div style="padding: 0 4px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px"><h2 id="mp-think" style="[[lab]]">思考の深さ</h2><span style="font-size: 12px; line-height: 20px; color: [[fg2]]">{{ effortNote }}</span></div>
+<div role="group" aria-labelledby="mp-think" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ efforts }}" as="e" hint-placeholder-count="8">
+<button type="button" class="hm-tap" aria-pressed="{{ e.on }}" onClick="{{ e.pick }}" style="height: 44px; border-radius: 14px; background: {{ e.bg }}; box-shadow: {{ e.shadow }}; color: {{ e.fg }}; font-size: 14px; font-weight: 600; text-align: center; transition: background-color .12s ease">{{ e.name }}</button>
+</sc-for>
+</div>
+<p style="padding: 0 4px; white-space: pre-line; [[note]]">{{ effortHint }}</p>
+</div>
+
+<p style="flex: none; margin-top: 14px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span style="white-space: pre-line">{{ scopeNote }}</span></p>
+
+[[gap 28]]
+</main>
+
+[[logic]]
+state = { model: 'Sonnet 5.5', effort: '中', follow: false };
+renderVals() {
+const s = this.state;
+const forBot = '[[scope]]' === 'bot';
+const groups = [
+{ name: 'Anthropic', via: 'API キー', models: [
+{ n: 'Sonnet 5.5', h: '速さと賢さのバランス' }, { n: 'Opus 5.5', h: 'むずかしい相談や長い作業に' }, { n: 'Haiku 5.5', h: '速くて軽い。短いやりとりに' },
+] },
+{ name: 'Nous Portal', via: 'サインイン済み', models: [
+{ n: 'Hermes 4 405B', h: 'オープンモデル · 大きい' }, { n: 'Hermes 4 70B', h: 'オープンモデル · 軽い' },
+] },
+];
+const hints = {
+'オフ': '考える時間を取らずに、すぐ答えます。', '最小': 'ごく短く考えてから答えます。', '低': '少しだけ考えます。かんたんな相談向け。',
+'中': 'ふつうの相談向け。速さと深さのバランス。', '高': 'じっくり考えます。返事は遅くなります。', '特高': 'さらに深く考えます。手間のかかる作業向け。',
+'最大': 'モデルが使える上限まで考えます。', 'ウルトラ': 'もっとも深く考えます。時間と利用量がかかります。',
+};
+const ring = (on) => ({ on, ring: on ? '[[inv]]' : '[[fg2]]', dot: on ? '[[inv]]' : 'transparent' });
+const followed = forBot && s.follow;
+return {
+forBot,
+follow: Object.assign(ring(followed), { pick: () => this.setState({ follow: true }) }),
+groups: groups.map((g) => ({
+name: g.name, via: g.via,
+models: g.models.map((m, i) => Object.assign(ring(!followed && s.model === m.n), { name: m.n, hint: m.h, line: i > 0, pick: () => this.setState({ model: m.n, follow: false }) })),
+})),
+efforts: Object.keys(hints).map((name) => {
+const on = !followed && name === s.effort;
+return { name, on, bg: followed ? '[[fill]]' : on ? '[[inv]]' : '[[surface]]', shadow: followed || on ? 'none' : '[[elev]]', fg: followed ? '[[fg2]]' : on ? '[[invfg]]' : '[[fg]]', pick: () => this.setState({ effort: name, follow: false }) };
+}),
+effortNote: followed ? '既定に合わせています' : '',
+effortHint: followed ? 'アプリの既定（思考 中）で動きます。\n深さを選ぶと、コハルだけの設定になります。' : hints[s.effort],
+scopeNote: forBot
+? 'コハルの次の返信から使われます。モデルによっては\n選べない深さがあり、近いものに合わせます。'
+: '新しいチャットから使われます。途中で変えるには、\n画面上のモデル名をタップします。',
+};
+}
+[[end]]

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<div aria-hidden="true" inert="true" style="position: absolute; inset: 0">
+<div style="[[header]]">
+<span style="[[circle]]">[[icon menu-2 22 2]]</span>
+<span style="[[hpill]]; padding: 0 12px 0 18px; gap: 4px; font-size: 15px; font-weight: 600">Sonnet 5.5[[icon chevron-down 16 2.4 fg2]]</span>
+<span style="[[circle]]">[[icon square-pen 20 2]]</span>
+</div>
+<p style="position: absolute; right: 16px; top: 190px; width: 308px; box-sizing: border-box; padding: 10px 16px; background: [[fill]]; border-radius: 22px; font-size: 16px; line-height: 26px">README の手順を 3 行にまとめて。依存関係も入れ直しておいて。</p>
+<div style="position: absolute; left: 16px; right: 16px; bottom: 166px; height: 212px; border-radius: 24px; background: [[surface]]; box-shadow: [[elev]]">
+<span style="position: absolute; right: 16px; bottom: 46px; width: 198px; height: 48px; border-radius: 24px; background: [[inv]]"></span>
+<span style="position: absolute; left: 16px; right: 16px; top: 70px; height: 44px; border-radius: 14px; background: [[codebg]]"></span>
+</div>
+<div style="[[dock]]">
+<div style="[[bar]]; justify-content: flex-end"><span style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">[[icon mic 21 2]]</span><span style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><span style="width: 36px; height: 36px; border-radius: 18px; background: [[inv]]; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: [[invfg]]"></span></span></span></div>
+[[nav]]
+</div>
+</div>
+
+<a href="[[to_chat]]" aria-label="履歴を閉じて会話に戻る" style="position: absolute; inset: 0; z-index: 4; background: [[scrim]]"></a>
+
+<aside aria-label="チャット履歴" style="position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: 328px; box-sizing: border-box; padding-top: 34px; border-radius: 0 28px 28px 0; background: [[bg]]; box-shadow: [[elev2]]; display: flex; flex-direction: column; overflow: hidden">
+
+<div style="flex: none; padding: 0 12px; display: flex; align-items: center; gap: 8px">
+<a href="[[to_chatsearch]]" class="hm-tap" aria-label="チャットを検索" style="flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 14px; border-radius: 22px; background: [[fill]]; display: flex; align-items: center; gap: 8px; font-size: 15px; color: [[fg2]]">[[icon search 18 2.2 fg2]]チャットを検索</a>
+<a href="[[to_home]]" class="hm-tap" aria-label="新しいチャット" style="[[circle]]">[[icon square-pen 20 2]]</a>
+</div>
+
+<nav aria-label="チャット" class="hm-scroll" style="flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 8px; display: flex; flex-direction: column">
+
+<h2 style="flex: none; height: 36px; box-sizing: border-box; padding: 8px 12px 0; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: [[fg2]]">ピン留め</h2>
+<button type="button" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; gap: 8px; font-size: 15px"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">HerMate の設計メモ</span>[[icon pin 15 2.2 fg2]]</button>
+
+<h2 style="flex: none; height: 36px; box-sizing: border-box; padding: 8px 12px 0; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: [[fg2]]">今日</h2>
+<div style="flex: none; height: 48px; border-radius: 16px; background: [[navpill]]; display: flex; align-items: center">
+<a href="[[to_chat]]" aria-current="page" style="flex: 1; min-width: 0; height: 48px; padding: 0 0 0 12px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: [[fg]]"><span style="min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">README の手順まとめ</span><span aria-label="承認待ち" style="flex: none; width: 8px; height: 8px; border-radius: 4px; background: [[yellow]]"></span></a>
+<button type="button" class="hm-tap" aria-label="このチャットの操作" aria-expanded="{{ menuOpen }}" onClick="{{ toggleMenu }}" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">[[icon ellipsis 20 2.2]]</button>
+</div>
+<a href="[[to_chaterror]]" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; color: [[fg]]"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Tailscale serve の設定</span><span aria-label="実行中" style="flex: none; width: 13px; height: 13px; margin-right: 1px; box-sizing: border-box; border-radius: 50%; border: 2px solid [[blue_t]]; border-top-color: [[blue]]; animation: hm-spin .9s linear infinite"></span></a>
+
+<h2 style="flex: none; height: 36px; box-sizing: border-box; padding: 8px 12px 0; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: [[fg2]]">昨日</h2>
+<a href="[[to_chatrich]]" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 15px; color: [[fg]]"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Expo の通知まわりを調査</span></a>
+<button type="button" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 15px"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">確定申告の準備リスト</span></button>
+
+<h2 style="flex: none; height: 36px; box-sizing: border-box; padding: 8px 12px 0; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: [[fg2]]">今週</h2>
+<button type="button" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 15px"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">京都 2 泊 3 日の行程</span></button>
+<button type="button" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 15px"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">引っ越しの見積もりを比べる</span></button>
+
+<h2 style="flex: none; height: 36px; box-sizing: border-box; padding: 8px 12px 0; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: [[fg2]]">先週</h2>
+<button type="button" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 15px"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">バックアップの世代を見直す</span></button>
+<button type="button" class="hm-row" style="flex: none; height: 48px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 15px"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">読書メモ: 設計の本</span></button>
+
+</nav>
+
+<div style="flex: none; padding: 8px 8px 16px; border-top: 1px solid [[line]]">
+<a href="[[to_settings]]" class="hm-row" aria-label="設定を開く。hana、hermes.example.ts.net に接続中" style="height: 56px; padding: 0 12px 0 10px; border-radius: 18px; display: flex; align-items: center; gap: 10px; color: [[fg]]">
+<span style="flex: none; width: 36px; height: 36px; border-radius: 18px; background: [[fill]]; display: flex; align-items: center; justify-content: center">[[icon user-round 19 2]]</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<span style="font-size: 15px; font-weight: 600; line-height: 20px">hana</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: [[fg2]]"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 4px; background: [[green]]"></span><span style="min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">hermes.example.ts.net</span></span>
+</span>
+[[icon settings 20 2 fg2]]
+</a>
+</div>
+
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="メニューを閉じる" onClick="{{ closeMenu }}" style="[[veil]]"></button>
+<div style="[[popover]]; top: 256px; right: 10px; width: 204px; transform-origin: top right">
+<button type="button" class="hm-row" onClick="{{ closeMenu }}" style="[[poprow]]">[[icon pencil 19 2]]名前を変更</button>
+<button type="button" class="hm-row" onClick="{{ closeMenu }}" style="[[poprow]]">[[icon pin 19 2]]ピン留め</button>
+<button type="button" class="hm-row" onClick="{{ closeMenu }}" style="[[poprow]]">[[icon archive 19 2]]アーカイブ</button>
+<button type="button" class="hm-row" onClick="{{ closeMenu }}" style="[[poprow]]">[[icon trash-2 19 2 red]]削除</button>
+</div>
+</sc-if>
+
+</aside>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { menu: false };
+renderVals() {
+const s = this.state;
+return {
+menuOpen: s.menu,
+toggleMenu: () => this.setState({ menu: !s.menu }),
+closeMenu: () => this.setState({ menu: false }),
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>B 夜 · Chat</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left}
+input{font:inherit;color:inherit;background:none;border:0;outline:0;padding:0;margin:0;min-width:0}
+input::placeholder{color:#A3A9B3}
+a{color:#A3A9B3;text-decoration:none}a:hover{color:#EEF0F3}
+h1,h2,p,ol{margin:0}
+code{font-family:ui-monospace,'SF Mono','Roboto Mono',Menlo,monospace}
+</style>
+</helmet>
+<div style="width: 393px; height: 786px; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; background: #0E1013; color: #EEF0F3; font-family: Inter, 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI', Meiryo, sans-serif; padding-top: 28px; padding-bottom: 16px">
+
+<header style="flex: none; height: 56px; display: flex; align-items: center; gap: 4px; padding: 0 8px">
+<button type="button" aria-label="チャット履歴を開く" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h16M4 15h10"></path></svg>
+</button>
+<h1 style="flex: 1; min-width: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">セットアップ手順の要約</h1>
+<button type="button" aria-label="新しいチャット" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"></path><path d="m17.5 3.5 3 3L13 14l-3.5.5.5-3.5z"></path></svg>
+</button>
+</header>
+
+<main style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; padding: 0 16px 12px">
+
+<p style="align-self: flex-end; max-width: 310px; box-sizing: border-box; padding: 12px 16px; background: #20242B; border-radius: 20px 20px 6px 20px; font-size: 15px; line-height: 1.6">README を読んで、セットアップ手順を 3 行にまとめて。型チェックも通しておいて。</p>
+
+<button type="button" style="align-self: flex-start; height: 44px; display: flex; align-items: center">
+<span style="height: 34px; padding: 0 10px 0 10px; display: flex; align-items: center; gap: 8px; border: 1px solid #262B33; box-sizing: border-box; border-radius: 17px; font-size: 13px; color: #A3A9B3">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C8F04B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
+<span>ファイルを読み取り</span><code style="font-size: 12px; color: #EEF0F3">README.md</code>
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+</span>
+</button>
+
+<div style="display: flex; flex-direction: column; gap: 8px; font-size: 15px; line-height: 1.6">
+<p>セットアップは次の 3 手順です。</p>
+<ol style="padding-left: 22px; display: flex; flex-direction: column; gap: 2px">
+<li><code style="font-size: 13px; background: #20242B; color: #C8F04B; padding: 2px 6px; border-radius: 6px">npm ci</code> で依存を入れる</li>
+<li><code style="font-size: 13px; background: #20242B; color: #C8F04B; padding: 2px 6px; border-radius: 6px">ANDROID_HOME</code> を設定する</li>
+<li><code style="font-size: 13px; background: #20242B; color: #C8F04B; padding: 2px 6px; border-radius: 6px">npx expo run:android</code> で実機へ</li>
+</ol>
+</div>
+
+<section aria-label="承認の依頼" style="border: 1px solid #5E4A2E; border-radius: 16px; background: #171A1F; padding: 14px 14px 4px; display: flex; flex-direction: column; gap: 10px">
+<h2 style="display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFB05C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"></rect><path d="m7.5 10 2.5 2-2.5 2M12.5 14.5h4"></path></svg>コマンドの実行を許可しますか？</h2>
+<code style="display: block; font-size: 13px; background: #0E1013; color: #EEF0F3; padding: 10px 12px; border-radius: 8px">npm run typecheck</code>
+<div style="display: flex; gap: 8px">
+<button type="button" style="flex: 1; height: 44px; border-radius: 12px; border: 1px solid #3A3F48; box-sizing: border-box; font-size: 15px; font-weight: 600; text-align: center">拒否</button>
+<button type="button" style="flex: 1.5; height: 44px; border-radius: 12px; background: #C8F04B; color: #0E1013; font-size: 15px; font-weight: 700; text-align: center">今回だけ許可</button>
+</div>
+<button type="button" style="height: 44px; font-size: 13px; color: #A3A9B3; text-align: center; text-decoration: underline; text-underline-offset: 3px">このセッションでは常に許可</button>
+</section>
+
+</main>
+
+<div style="flex: none; margin: 0 12px 8px; border: 1px solid #262B33; border-radius: 24px; background: #171A1F; padding: 10px 8px 4px 16px; display: flex; flex-direction: column; gap: 2px">
+<input type="text" placeholder="メッセージを入力" aria-label="メッセージを入力" style="height: 28px; font-size: 16px">
+<div style="display: flex; align-items: center; gap: 2px; margin-left: -10px">
+<button type="button" aria-label="ファイルや写真を追加" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+</button>
+<button type="button" aria-label="モデルを選択: Sonnet 5.5" style="height: 44px; display: flex; align-items: center"><span style="height: 32px; padding: 0 8px 0 12px; display: flex; align-items: center; gap: 4px; border-radius: 16px; background: #20242B; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 13px; font-weight: 500">Sonnet 5.5<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span></button>
+<span style="flex: 1"></span>
+<button type="button" aria-label="音声入力" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M6 11a6 6 0 0 0 12 0M12 17v4"></path></svg>
+</button>
+<button type="button" aria-label="生成を停止" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #C8F04B; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: #0E1013"></span></span>
+</button>
+</div>
+</div>
+
+<nav aria-label="メイン" style="flex: none; height: 64px; display: flex; background: #171A1F; border-top: 1px solid #262B33">
+<a href="B-Chat.dc.html" aria-current="page" style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #C8F04B; font-size: 11px; font-weight: 700">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"></path></svg>チャット</a>
+<a href="B-Bots.dc.html" style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #A3A9B3; font-size: 11px; font-weight: 600">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"></rect><path d="M12 8V5M9.5 13v1.5M14.5 13v1.5"></path></svg>Bot</a>
+<a href="#" style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #A3A9B3; font-size: 11px; font-weight: 600">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"></path></svg>コネクタ</a>
+</nav>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

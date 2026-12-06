@@ -1,0 +1,47 @@
+[
+ [
+  "Vault",
+  "D-Vault",
+  "",
+  "コネクタ · 保管庫",
+  {}
+ ],
+ [
+  "VaultItem",
+  "D-VaultItem",
+  "",
+  "コネクタ · ログインの詳細",
+  {
+   "mode": "edit",
+   "name0": "レストラン予約",
+   "site0": "https://reserve.example.com",
+   "user0": "hana@example.com"
+  }
+ ],
+ [
+  "VaultNew",
+  "D-VaultItem",
+  "",
+  "コネクタ · 保管庫に追加",
+  {
+   "mode": "new",
+   "name0": "",
+   "site0": "",
+   "user0": ""
+  }
+ ],
+ [
+  "Managers",
+  "D-Managers",
+  "",
+  "コネクタ · パスワード管理",
+  {}
+ ],
+ [
+  "ApiKeys",
+  "D-ApiKeys",
+  "",
+  "コネクタ · API キー",
+  {}
+ ]
+]

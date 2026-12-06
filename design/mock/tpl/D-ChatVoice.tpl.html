@@ -1,0 +1,97 @@
+[[head]]
+<header style="[[header]]">
+[[close to_home|音声会話を終了]]
+<h1 style="[[htitle]]">音声会話</h1>
+<button type="button" class="hm-tap" aria-label="字幕を表示" aria-pressed="{{ capOn }}" onClick="{{ toggleCap }}" style="[[circle]]"><sc-if value="{{ capOn }}" hint-placeholder-val="{{ true }}">[[icon captions 21 2]]</sc-if><sc-if value="{{ capOff }}" hint-placeholder-val="{{ false }}">[[icon captions-off 21 2 fg2]]</sc-if></button>
+</header>
+
+<main style="flex: 1; min-height: 0; box-sizing: border-box; padding: 72px 24px 0; display: flex; flex-direction: column; align-items: center">
+
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center">
+<button type="button" class="hm-tap" aria-label="{{ orbLabel }}" onClick="{{ orbTap }}" style="flex: none; width: 168px; height: 168px; border-radius: 84px; background: {{ orbBg }}; color: {{ orbFg }}; display: flex; align-items: center; justify-content: center; gap: 7px; transition: background-color .2s ease, color .2s ease">
+<sc-if value="{{ waving }}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{ bars }}" as="b" hint-placeholder-count="7">
+<span aria-hidden="true" style="flex: none; width: 8px; height: {{ b.h }}; border-radius: 4px; background: currentColor; animation: hm-wave {{ b.d }} ease-in-out {{ b.delay }} infinite"></span>
+</sc-for>
+</sc-if>
+<sc-if value="{{ isThink }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="flex: none; width: 52px; height: 52px; box-sizing: border-box; border-radius: 50%; border: 4px solid [[blue_t]]; border-top-color: [[blue]]; animation: hm-spin .9s linear infinite"></span>
+</sc-if>
+<sc-if value="{{ isMuted }}" hint-placeholder-val="{{ false }}">[[icon mic-off 48 1.7]]</sc-if>
+<sc-if value="{{ isLost }}" hint-placeholder-val="{{ false }}">[[icon mic 48 1.7]]</sc-if>
+</button>
+<p role="status" style="margin-top: 22px; font-size: 18px; font-weight: 600; line-height: 26px">{{ label }}</p>
+<p style="margin-top: 4px; min-height: 22px; display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; color: [[fg2]]; text-align: center; white-space: pre-line; [[jpc]]"><sc-if value="{{ isThink }}" hint-placeholder-val="{{ false }}">[[icon calendar-days 15 2.1]]</sc-if>{{ hint }}</p>
+</div>
+
+<sc-if value="{{ capOn }}" hint-placeholder-val="{{ true }}">
+<div aria-live="polite" style="flex: none; width: 100%; height: 176px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px">
+<sc-if value="{{ hasSaid }}" hint-placeholder-val="{{ true }}">
+<p style="[[mine]]; font-size: 15px; line-height: 24px; padding: 8px 14px">{{ said }}</p>
+</sc-if>
+<sc-if value="{{ hasReply }}" hint-placeholder-val="{{ false }}">
+<p style="font-size: 17px; line-height: 28px; white-space: pre-line">{{ spoken }}<span style="color: [[fg2]]">{{ unspoken }}</span></p>
+</sc-if>
+</div>
+</sc-if>
+</main>
+
+<div style="flex: none; padding: 20px 0 26px; display: flex; justify-content: center; gap: 44px">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px">
+<button type="button" class="hm-tap" aria-label="マイクをミュート" aria-pressed="{{ muted }}" onClick="{{ toggleMute }}" style="width: 64px; height: 64px; border-radius: 32px; background: {{ muteBg }}; color: {{ muteFg }}; display: flex; align-items: center; justify-content: center; transition: background-color .16s ease"><sc-if value="{{ muted }}" hint-placeholder-val="{{ false }}">[[icon mic-off 26 2]]</sc-if><sc-if value="{{ unmuted }}" hint-placeholder-val="{{ true }}">[[icon mic 26 2]]</sc-if></button>
+<span aria-hidden="true" style="font-size: 12px; line-height: 16px; color: [[fg2]]">ミュート</span>
+</div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px">
+<a href="[[to_home]]" class="hm-tap" aria-label="音声会話を終了" style="width: 64px; height: 64px; border-radius: 32px; background: [[red_t]]; display: flex; align-items: center; justify-content: center">[[icon x 28 2.2 red]]</a>
+<span aria-hidden="true" style="font-size: 12px; line-height: 16px; color: [[fg2]]">終了</span>
+</div>
+</div>
+
+[[logic state|聴いています,考えています,話しています,聞き取れませんでした|@state0]]
+state = { phase: null, muted: false, cap: true };
+componentDidUpdate(prev) {
+if (prev.state !== this.props.state && (this.state.phase || this.state.muted)) {
+clearTimeout(this.timer);
+this.setState({ phase: null, muted: false });
+}
+}
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+const named = { '聴いています': 'listen', '考えています': 'think', '話しています': 'speak', '聞き取れませんでした': 'lost' };
+const phase = s.phase || named[this.props.state] || 'listen';
+const listen = phase === 'listen';
+const think = phase === 'think';
+const speak = phase === 'speak';
+const lost = phase === 'lost';
+const muted = s.muted && (listen || lost);
+const go = (to, after, then) => {
+clearTimeout(this.timer);
+this.setState({ phase: to });
+if (after) this.timer = setTimeout(then, after);
+};
+const answer = () => go('think', 1700, () => go('speak', 3600, () => go('listen')));
+const hs = '30|56|80|46|72|38|60'.split('|');
+return {
+capOn: s.cap, capOff: !s.cap, toggleCap: () => this.setState({ cap: !s.cap }),
+waving: (listen && !muted) || speak, isThink: think, isMuted: muted, isLost: lost && !muted,
+bars: hs.map((h, i) => ({ h: h + 'px', d: ((speak ? 0.62 : 0.9) + (i % 3) * 0.16).toFixed(2) + 's', delay: '-' + (i * 0.23).toFixed(2) + 's' })),
+orbBg: speak ? '[[inv]]' : '[[fill]]', orbFg: speak ? '[[invfg]]' : muted || lost ? '[[fg2]]' : '[[fg]]',
+orbLabel: speak ? '話を止めて、話しかける' : think ? '考えています' : '話し終える',
+orbTap: () => {
+if (think) return;
+if (speak || lost) { go('listen'); return; }
+if (!muted) answer();
+},
+label: muted ? 'ミュート中' : listen ? '聴いています' : think ? '考えています' : speak ? '話しています' : '聞き取れませんでした',
+hint: muted ? 'マイクはオフです' : listen ? '話し終わると、自動で送ります' : think ? 'カレンダーを確認しています' : speak ? '話しかけると止まります' : 'もう一度話してください。\n無音が続くと自動で終了します。',
+hasSaid: !lost, said: listen ? '明日の午後、空いてる時間' : '明日の午後、空いてる時間ある？',
+hasReply: speak, spoken: '明日の午後は、13 時から 14 時と、\n', unspoken: '15 時半から 18 時が空いています。',
+muted: s.muted, unmuted: !s.muted,
+muteBg: s.muted ? '[[inv]]' : '[[fill]]', muteFg: s.muted ? '[[invfg]]' : '[[fg]]',
+toggleMute: () => this.setState({ muted: !s.muted }),
+};
+}
+[[end]]

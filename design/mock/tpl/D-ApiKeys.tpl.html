@@ -1,0 +1,112 @@
+[[head]]
+<header style="[[header]]">
+[[back to_connectors|コネクタに戻る]]
+<h1 style="[[htitle]]">API キー</h1>
+<button type="button" class="hm-tap" aria-label="API キーを追加" onClick="{{ openNew }}" style="[[circleinv]]">[[icon plus 22 2.3]]</button>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.open }}" style="[[item]]">
+<span style="[[tile]]">[[icon key-square 21 1.9]]</span>
+<span style="[[twoline]]"><span style="[[t16]]; [[mono]]; font-size: 14px">{{ r.name }}</span><span style="[[statline]]"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span><span style="[[ell]]">{{ r.sub }}</span></span></span>
+[[chev]]
+</button>
+</sc-for>
+
+<sc-if value="{{ none }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 56px; padding: 0 40px; text-align: center; [[emptybody]]">API キーはまだありません。スキルやツールが外のサービスを使うときに追加します。</p>
+</sc-if>
+
+<div style="flex: none; margin: 12px 16px 0; border-radius: 18px; background: [[fill]]; padding: 12px 14px; display: flex; gap: 10px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon lock 15 2.2]]</span><span><span style="white-space: nowrap">値はサーバーの設定ファイルに保存されます。</span><span style="white-space: nowrap">保存したあとは、</span><span style="white-space: nowrap">このアプリにも表示されません。</span></span></div>
+<a href="[[to_providers]]" class="hm-row" style="flex: none; margin: 8px 16px 0; min-height: 52px; box-sizing: border-box; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: [[fg]]">[[icon cpu 18 2 fg2]]<span style="[[grow]]">AI モデルのキーは「AI プロバイダー」へ</span>[[chev]]</a>
+[[gap 28]]
+</main>
+
+<sc-if value="{{ editOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ak-edit" style="[[sheet]]">
+[[sheethead ak-edit|{{ d.use }}|close]]
+<dl style="margin-top: 2px; padding: 0 4px; display: flex; flex-direction: column">
+<div style="[[kv]]"><dt style="flex: none; color: [[fg2]]">名前</dt><dd style="[[ell]]; [[mono]]; font-size: 13px">{{ d.name }}</dd></div>
+<div style="[[kv]]"><dt style="color: [[fg2]]">状態</dt><dd style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span>設定済み · {{ d.saved }}</dd></div>
+</dl>
+<sc-if value="{{ swapping }}" hint-placeholder-val="{{ false }}">
+<label for="ak-val" style="[[lab]]; margin-top: 8px; padding: 0 4px">新しい値</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center">
+<input id="ak-val" type="password" value="{{ val }}" onChange="{{ onVal }}" placeholder="キーを貼り付け" autocomplete="off" style="flex: 1; height: 52px; font-size: 16px; [[mono]]">
+</div>
+<button type="button" class="hm-tap" aria-disabled="{{ cantSave }}" onClick="{{ saveSwap }}" style="[[primary]]; margin-top: 14px; background: {{ saveBg }}; color: {{ saveFg }}">保存</button>
+</sc-if>
+<sc-if value="{{ resting }}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ swap }}" style="[[secondary]]">[[icon refresh-cw 17 2.2]]値を入れ替える</button>
+<button type="button" class="hm-tap" onClick="{{ askDel }}" style="[[danger]]">[[icon trash-2 17 2.2 red]]削除</button>
+</div>
+</sc-if>
+<sc-if value="{{ sure }}" hint-placeholder-val="{{ false }}">
+<p role="alert" style="margin-top: 8px; padding: 0 4px; [[dialogbody]]"><span style="white-space: nowrap">このキーを使うスキルやツールは動かなくなります。</span><span style="white-space: nowrap">元に戻せません。</span></p>
+<div style="margin-top: 10px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ keep }}" style="[[secondary]]">やめる</button>
+<button type="button" class="hm-tap" onClick="{{ del }}" style="[[danger]]">[[icon trash-2 17 2.2 red]]削除する</button>
+</div>
+</sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{ newOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ak-new" style="[[sheet]]">
+[[sheethead ak-new|API キーを追加|close]]
+<label for="ak-name" style="[[lab]]; margin-top: 6px; padding: 0 4px">名前</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center">
+<input id="ak-name" type="text" value="{{ name }}" onChange="{{ onName }}" placeholder="例: WEATHER_API_KEY" autocomplete="off" autocapitalize="characters" style="flex: 1; height: 52px; font-size: 15px; [[mono]]">
+</div>
+<p style="margin-top: 6px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">スキルやツールの説明に書かれている名前を、</span><span style="white-space: nowrap">そのまま入れます。</span></p>
+<label for="ak-newval" style="[[lab]]; margin-top: 14px; padding: 0 4px">値</label>
+<div style="margin-top: 6px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center">
+<input id="ak-newval" type="password" value="{{ val }}" onChange="{{ onVal }}" placeholder="キーを貼り付け" autocomplete="off" style="flex: 1; height: 52px; font-size: 16px; [[mono]]">
+</div>
+<button type="button" class="hm-tap" aria-disabled="{{ cantAdd }}" onClick="{{ add }}" style="[[primary]]; margin-top: 16px; background: {{ addBg }}; color: {{ addFg }}">追加</button>
+</section>
+</sc-if>
+
+[[logic]]
+state = { open: null, mode: 'rest', name: '', val: '', gone: {}, extra: [] };
+base = [
+{ name: 'ELEVENLABS_API_KEY', use: '読み上げ', saved: '11/20 に保存' },
+{ name: 'FIRECRAWL_API_KEY', use: 'Web ページの取得', saved: '11/20 に保存' },
+{ name: 'GITHUB_TOKEN', use: 'GitHub', saved: '11/14 に保存' },
+{ name: 'OPENWEATHER_API_KEY', use: '天気', saved: '10/30 に保存' },
+{ name: 'TAVILY_API_KEY', use: 'Web 検索', saved: '10/30 に保存' },
+];
+renderVals() {
+const s = this.state;
+const list = this.base.concat(s.extra).filter((k) => !s.gone[k.name]);
+const k = list.find((x) => x.name === s.open);
+const typed = s.val.trim().length >= 4;
+const named = /^[A-Z][A-Z0-9_]{2,}$/.test(s.name.trim());
+const tone = (ok) => ({ bg: ok ? '[[inv]]' : '[[fill2]]', fg: ok ? '[[invfg]]' : '[[fg2]]' });
+return {
+rows: list.map((x) => ({ name: x.name, sub: x.use + ' · 設定済み', label: x.name + '、' + x.use, open: () => this.setState({ open: x.name, mode: 'rest', val: '' }) })),
+none: list.length === 0,
+editOpen: !!k, newOpen: s.open === '+',
+d: k ? { name: k.name, use: k.use, saved: k.saved } : {},
+resting: s.mode === 'rest', swapping: s.mode === 'swap', sure: s.mode === 'sure',
+swap: () => this.setState({ mode: 'swap', val: '' }),
+askDel: () => this.setState({ mode: 'sure' }),
+keep: () => this.setState({ mode: 'rest' }),
+del: () => this.setState({ open: null, mode: 'rest', gone: Object.assign({}, s.gone, { [k.name]: true }) }),
+val: s.val, onVal: (e) => this.setState({ val: e.target.value }),
+name: s.name, onName: (e) => this.setState({ name: e.target.value.toUpperCase() }),
+cantSave: !typed, saveBg: tone(typed).bg, saveFg: tone(typed).fg,
+saveSwap: () => { if (typed) this.setState({ open: null, mode: 'rest', val: '' }); },
+cantAdd: !(typed && named), addBg: tone(typed && named).bg, addFg: tone(typed && named).fg,
+add: () => { if (typed && named) this.setState({ open: null, name: '', val: '', extra: s.extra.concat([{ name: s.name.trim(), use: '自分で追加', saved: '今日保存' }]) }); },
+openNew: () => this.setState({ open: '+', name: '', val: '' }),
+close: () => this.setState({ open: null, mode: 'rest' }),
+};
+}
+[[end]]

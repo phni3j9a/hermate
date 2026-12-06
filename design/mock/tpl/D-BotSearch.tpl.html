@@ -1,0 +1,87 @@
+[[head]]
+<div style="position: absolute; z-index: 3; top: 0; left: 0; right: 0; box-sizing: border-box; padding: 34px 6px 14px 12px; display: flex; align-items: center; gap: 2px; background: linear-gradient([[bg]] 80%, [[bg0]])">
+<label style="[[search]]; padding-right: 0">[[icon search 18 2.2 fg2]]<input type="text" value="{{ q }}" onChange="{{ onQ }}" placeholder="Bot とメッセージを検索" aria-label="Bot とメッセージを検索" style="flex: 1; height: 44px; font-size: 16px"><sc-if value="{{ hasQ }}" hint-placeholder-val="{{ true }}"><button type="button" class="hm-tap" aria-label="入力を消す" onClick="{{ clear }}" style="[[hit]]">[[icon circle-x 18 2 fg2]]</button></sc-if></label>
+<a href="[[to_bots]]" class="hm-tap" style="flex: none; height: 44px; padding: 0 10px; display: flex; align-items: center; font-size: 15px; font-weight: 600; color: [[fg]]">キャンセル</a>
+</div>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 60]]
+
+<sc-if value="{{ isRecent }}" hint-placeholder-val="{{ false }}">
+<h2 style="[[sect]]">最近の検索</h2>
+<sc-for list="{{ recent }}" as="r" hint-placeholder-count="3">
+<button type="button" class="hm-row" onClick="{{ r.pick }}" style="flex: none; width: 100%; height: 52px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 14px; font-size: 16px">[[icon history 19 2 fg2]]<span style="[[grow]]">{{ r.text }}</span>[[icon arrow-up-left 17 2 fg2]]</button>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ hasBots }}" hint-placeholder-val="{{ true }}">
+<h2 style="[[sect]]">Bot とグループ</h2>
+<sc-for list="{{ bots }}" as="b" hint-placeholder-count="1">
+<a href="{{ b.href }}" class="hm-row" style="[[brow]]; height: 64px">
+<span style="[[bface]]"><sc-if value="{{ b.group }}" hint-placeholder-val="{{ false }}"><span style="position: relative; width: 48px; height: 48px; border-radius: 24px; background: [[fill]]"><span style="position: absolute; left: 3px; top: 5px">[[face ren 22]]</span><span style="position: absolute; left: 23px; top: 5px">[[face yui 22]]</span><span style="position: absolute; left: 13px; top: 21px">[[face haru 22]]</span></span></sc-if>[[faceof b 60]]</span>
+<span style="[[grow]]; [[bhead]]"><span style="[[bname]]">{{ b.name }}</span><span style="[[btag]]">{{ b.tag }}</span></span>
+[[chev]]
+</a>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ hasMsgs }}" hint-placeholder-val="{{ true }}">
+<h2 style="[[sect]]">メッセージ</h2>
+<sc-for list="{{ msgs }}" as="m" hint-placeholder-count="3">
+<a href="[[to_botchat]]" class="hm-row" style="[[brow]]">
+<span style="[[bface]]">[[faceof m 60]]</span>
+<span style="[[twoline]]"><span style="[[bhead]]"><span style="[[bname]]">{{ m.who }}</span><span style="[[btag]]">{{ m.when }}</span></span><span style="[[bline]]; color: [[fg2]]"><sc-for list="{{ m.parts }}" as="p" hint-placeholder-count="3"><span style="font-weight: {{ p.w }}; color: {{ p.c }}">{{ p.t }}</span></sc-for></span></span>
+</a>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ isNone }}" hint-placeholder-val="{{ false }}">
+<div style="[[empty]]; padding-bottom: 120px">
+<span aria-hidden="true" style="[[emptymark]]">[[icon search-x 30 1.8]]</span>
+<h2 style="[[emptytitle]]">見つかりませんでした</h2>
+<p style="[[emptybody]]">「{{ q }}」に一致する <span style="white-space: nowrap">Bot、グループ、</span><span style="white-space: nowrap">メッセージはありません。</span></p>
+</div>
+</sc-if>
+
+[[gap 24]]
+</main>
+
+[[logic]]
+state = { q: '旅行' };
+renderVals() {
+const s = this.state;
+const q = s.q.trim().toLowerCase();
+const all = [
+{ id: 'haru', name: 'コハル', tag: '秘書' }, { id: 'ren', name: 'レン', tag: '開発' }, { id: 'yui', name: 'ミナト', tag: 'リサーチ' },
+{ id: 'tomo', name: 'カナデ', tag: '議事録' }, { id: 'tsumugi', name: 'ツムギ', tag: '家計' }, { id: 'sora', name: 'ソラ', tag: '旅行' },
+{ id: 'group', name: 'サイト改修', tag: '3 Bot' },
+];
+const said = [
+{ id: 'haru', who: 'コハル', when: '10:41', text: '明日の予定を 3 件にまとめました' },
+{ id: 'ren', who: 'レン', when: '10:24', text: '調査をもとに 2 案つくりました' },
+{ id: 'yui', who: 'ミナト', when: '9:58', text: '比較表を更新しました' },
+{ id: 'haru', who: 'コハル', when: '昨日', text: '京都旅行の日程を予定に入れました' },
+{ id: 'tomo', who: 'カナデ', when: '昨日', text: '定例のメモを共有しました' },
+{ id: 'sora', who: 'ソラ', when: '月曜', text: '旅行の宿の候補を 3 件に絞りました' },
+{ id: 'tsumugi', who: 'ツムギ', when: '12/1', text: '旅行の予算は 8 万円以内に収まります' },
+{ id: 'tsumugi', who: 'ツムギ', when: '11/28', text: '引っ越しの見積もりを 3 社で比べました' },
+];
+const cut = (text) => {
+const at = text.toLowerCase().indexOf(q);
+const piece = (t, hit) => ({ t, w: hit ? 700 : 400, c: hit ? '[[fg]]' : '[[fg2]]' });
+return [piece(text.slice(0, at), false), piece(text.slice(at, at + q.length), true), piece(text.slice(at + q.length), false)];
+};
+const bots = q === '' ? [] : all.filter((b) => (b.name + ' ' + b.tag).toLowerCase().indexOf(q) >= 0)
+.map((b) => ({ name: b.name, tag: b.tag, group: b.id === 'group', is: { [b.id]: true }, href: b.id === 'group' ? '[[to_group]]' : '[[to_botchat]]' }));
+const msgs = q === '' ? [] : said.filter((m) => m.text.toLowerCase().indexOf(q) >= 0)
+.map((m) => ({ who: m.who, when: m.when, is: { [m.id]: true }, parts: cut(m.text) }));
+return {
+q: s.q, hasQ: s.q !== '',
+isRecent: q === '', hasBots: bots.length > 0, hasMsgs: msgs.length > 0, isNone: q !== '' && bots.length + msgs.length === 0,
+bots, msgs,
+recent: ['旅行', '見積もり', '定例'].map((text) => ({ text, pick: () => this.setState({ q: text }) })),
+onQ: (e) => this.setState({ q: e.target.value }),
+clear: () => this.setState({ q: '' }),
+};
+}
+[[end]]

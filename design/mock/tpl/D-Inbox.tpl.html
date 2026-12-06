@@ -1,0 +1,149 @@
+[[head]]
+<header style="[[header]]">
+[[back to_bots|Bot の一覧に戻る]]
+<h1 style="[[htitle]]">受信トレイ</h1>
+<sc-if value="{{ canReadAll }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-tap" aria-label="すべて既読にする" onClick="{{ readAll }}" style="[[circle]]">[[icon check-check 21 2]]</button>
+</sc-if>
+<sc-if value="{{ noReadAll }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="[[hspace]]"></span>
+</sc-if>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]">
+[[gap 58]]
+
+<sc-if value="{{ any }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; padding: 0 16px; display: flex; flex-direction: column">[[segs tabs|絞り込み]]</div>
+
+<sc-if value="{{ note }}" hint-placeholder-val="{{ false }}">
+<p role="status" style="flex: none; margin: 12px 20px 0; [[sysline]]">[[icon check 15 2.6 green]]{{ note }}</p>
+</sc-if>
+
+<sc-if value="{{ showWaiting }}" hint-placeholder-val="{{ true }}">
+<h2 style="[[sect]]; margin-top: 4px">対応待ち</h2>
+<a href="[[to_group]]" class="hm-row" style="[[brow]]">
+<span style="[[bface]]">[[face ren 54]]</span>
+<span style="[[twoline]]"><span style="[[bhead]]"><span style="[[bname]]">サイト改修</span><span style="[[btag]]">グループ · レン</span></span><span style="display: flex; align-items: center; gap: 5px; [[bline]]">[[icon message-circle-question 15 2.2 yellow]]<span style="[[ell]]"><span style="font-weight: 600">質問</span><span style="color: [[fg2]]"> · どちらの案で進めますか？</span></span></span></span>
+<span style="flex: none; align-self: flex-start; padding-top: 12px; [[btime]]">10:24</span>
+</a>
+<sc-if value="{{ askPending }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="hm-row" aria-label="ツムギ、承認待ち、振込メモの送信" onClick="{{ openAsk }}" style="[[brow]]">
+<span style="[[bface]]">[[face tsumugi 54]]</span>
+<span style="[[twoline]]"><span style="[[bhead]]"><span style="[[bname]]">ツムギ</span><span style="[[btag]]">家計</span></span><span style="display: flex; align-items: center; gap: 5px; [[bline]]">[[icon shield-alert 15 2.2 yellow]]<span style="[[ell]]"><span style="font-weight: 600">承認待ち</span><span style="color: [[fg2]]"> · 振込メモの送信</span></span></span></span>
+<span style="flex: none; align-self: flex-start; padding-top: 12px; [[btime]]">9:12</span>
+</button>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{ showResults }}" hint-placeholder-val="{{ true }}">
+<h2 style="[[sect]]; margin-top: 4px; justify-content: space-between"><span>ルーティンの結果</span><span style="font-weight: 400">{{ unreadText }}</span></h2>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+<button type="button" class="hm-row" aria-label="{{ r.label }}" onClick="{{ r.open }}" style="[[brow]]">
+<span style="[[bface]]">[[faceof r 54]]</span>
+<span style="[[twoline]]"><span style="[[bhead]]"><span style="[[ell]]; font-size: 16px; font-weight: {{ r.weight }}">{{ r.job }}</span><span style="flex: none; [[btag]]">{{ r.bot }}</span></span><span style="display: flex; align-items: center; gap: 6px; [[bline]]; color: [[fg2]]"><sc-if value="{{ r.running }}" hint-placeholder-val="{{ false }}">[[spin 13]]</sc-if><span style="[[ell]]">{{ r.preview }}</span></span></span>
+<span style="flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="[[btime]]">{{ r.when }}</span><span style="height: 20px; display: flex; align-items: center"><sc-if value="{{ r.unread }}" hint-placeholder-val="{{ false }}"><span aria-label="未読" style="width: 8px; height: 8px; border-radius: 4px; background: [[fg]]"></span></sc-if></span></span>
+</button>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ nothing }}" hint-placeholder-val="{{ false }}">
+<p style="flex: none; margin-top: 56px; text-align: center; [[emptybody]]">{{ nothingText }}</p>
+</sc-if>
+
+<p style="flex: none; margin-top: 12px; padding: 0 20px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">既読の状態は、ほかの端末や</span><span style="white-space: nowrap">デスクトップとそろいます。</span></span></p>
+[[gap 28]]
+</sc-if>
+
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="[[empty]]; padding-bottom: 60px">
+<span aria-hidden="true" style="[[emptymark]]">[[icon inbox 32 1.8]]</span>
+<h2 style="[[emptytitle]]">まだ届いていません</h2>
+<p style="[[emptybody]]"><span style="white-space: nowrap">Bot からの承認の依頼や、</span><span style="white-space: nowrap">ルーティンの結果がここに届きます。</span></p>
+<a href="[[to_routinenew]]" class="hm-tap" style="margin-top: 14px; height: 48px; padding: 0 22px; border-radius: 24px; background: [[fill]]; color: [[fg]]; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px">[[icon plus 18 2.4]]ルーティンを作成</a>
+</div>
+</sc-if>
+</main>
+
+<sc-if value="{{ askOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ib-ask" style="[[sheet]]">
+[[sheethead ib-ask|ツムギが承認を待っています|close]]
+<div style="margin-top: 8px; border-radius: 18px; background: [[fill2]]; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; line-height: 22px">[[icon mail 19 2]]メールを送信</div>
+<dl style="display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px">
+<div style="display: flex; gap: 12px"><dt style="flex: none; width: 36px; color: [[fg2]]">宛先</dt><dd style="[[ell]]">kazoku@example.com</dd></div>
+<div style="display: flex; gap: 12px"><dt style="flex: none; width: 36px; color: [[fg2]]">件名</dt><dd style="[[ell]]">12 月の振込メモ</dd></div>
+<div style="display: flex; gap: 12px"><dt style="flex: none; width: 36px; color: [[fg2]]">本文</dt><dd>家賃と光熱費の振込をまとめました。金額は添付の表のとおりです。</dd></div>
+</dl>
+</div>
+<p style="margin-top: 10px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon clock 14 2.2]]</span><span>ルーティン「月初の振込メモ」の途中で止まっています · 9:12 から</span></p>
+<div style="margin-top: 14px; display: flex; gap: 8px">
+<button type="button" class="hm-tap" onClick="{{ deny }}" style="[[secondary]]; height: 52px; border-radius: 26px">拒否</button>
+<button type="button" class="hm-tap" onClick="{{ allow }}" style="[[primary]]; flex: 1.4">今回のみ許可</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ resOpen }}" hint-placeholder-val="{{ false }}">
+[[shadebtn close]]
+<section role="dialog" aria-labelledby="ib-res" style="[[sheet]]">
+[[sheethead ib-res|{{ d.job }}|close]]
+<div style="[[who]]; margin-top: 2px; padding: 0 4px"><span style="[[whoface]]">[[faceof d 30]]</span><span style="[[whoname]]">{{ d.bot }}</span><span style="[[whotime]]">{{ d.at }}</span></div>
+<p style="margin-top: 6px; padding: 0 4px; font-size: 15px; line-height: 24px; white-space: pre-line">{{ d.body }}</p>
+<sc-if value="{{ d.toChat }}" hint-placeholder-val="{{ true }}">
+<a href="[[to_botchat]]" class="hm-tap" style="[[primary]]; margin-top: 16px">[[icon message-circle 18 2.2]]チャットで続ける</a>
+</sc-if>
+<sc-if value="{{ d.noChat }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="hm-tap" onClick="{{ close }}" style="[[primary]]; margin-top: 16px">[[icon message-circle 18 2.2]]チャットで続ける</button>
+</sc-if>
+</section>
+</sc-if>
+
+[[logic]]
+state = { tab: 'すべて', open: null, answered: null, read: {} };
+items = [
+{ id: 'a', job: '定期テスト', bot: 'レン', face: 'ren', when: 'いま', running: true, preview: '実行中 · テストを回しています' },
+{ id: 'b', job: '朝のブリーフィング', bot: 'コハル', face: 'haru', when: '7:00', at: '今日 7:00', unread: true, preview: 'おはようございます。今日の予定は 3 件です。', body: 'おはようございます。今日の予定は 3 件です。\n10:00 定例ミーティング\n13:30 歯科検診\n19:00 夕食の予約（2 名）\n\n未読メールは 12 件、返信が必要なのは 2 件です。' },
+{ id: 'c', job: '競合ニュースの確認', bot: 'ミナト', face: 'yui', when: '6:00', at: '今日 6:00', unread: true, preview: '3 件の動きがありました。料金の改定が 1 件…', body: '3 件の動きがありました。\n・料金の改定が 1 件\n・新機能の発表が 1 件\n・採用ページの更新が 1 件\n\n詳しい比較表はライブラリに置きました。' },
+{ id: 'd', job: '週次レビューの下書き', bot: 'コハル', face: 'haru', when: '金曜', at: '12/4 (金) 17:00', preview: '今週の下書きを作りました。確認をお願いします。', body: '今週の下書きを作りました。確認をお願いします。\n\n終わったこと 6 件、持ち越し 2 件です。\n来週の最優先は「サイト改修の公開」です。' },
+{ id: 'e', job: 'バックアップの確認', bot: 'レン', face: 'ren', when: '木曜', at: '12/3 (木) 3:00', preview: '応答なしで完了しました。', body: '応答なしで完了しました。' },
+];
+renderVals() {
+const s = this.state;
+[[segjs]]
+const empty = '[[start]]' === 'empty';
+const unread = (it) => !!it.unread && !s.read[it.id];
+const list = this.items.filter((it) => s.tab !== '未読' || unread(it));
+const count = this.items.filter(unread).length;
+const waiting = s.tab !== '未読';
+const results = s.tab !== '対応待ち' && list.length > 0;
+const it = this.items.find((x) => x.id === s.open);
+const done = (how) => () => this.setState({ open: null, answered: how });
+return {
+any: !empty, empty,
+canReadAll: !empty && count > 0, noReadAll: empty || count === 0,
+tabs: seg(['すべて', '対応待ち', '未読'], s.tab, (tab) => this.setState({ tab })),
+note: s.answered === 'allow' ? 'ツムギの依頼を許可しました' : s.answered === 'deny' ? 'ツムギの依頼を拒否しました' : '',
+showWaiting: waiting, askPending: !s.answered,
+showResults: results,
+unreadText: count ? '未読 ' + count + ' 件' : 'すべて既読',
+rows: list.map((r) => ({
+job: r.job, bot: r.bot, when: r.when, preview: r.preview, running: !!r.running, unread: unread(r), weight: unread(r) ? 700 : 500,
+is: { [r.face]: true }, label: r.job + '、' + r.bot + (unread(r) ? '、未読' : ''),
+open: () => { if (!r.running) this.setState({ open: r.id, read: Object.assign({}, s.read, { [r.id]: true }) }); },
+})),
+nothing: s.tab === '未読' && list.length === 0, nothingText: '未読はありません。',
+askOpen: s.open === 'ask', resOpen: !!it,
+d: it ? { job: it.job, bot: it.bot, at: it.at, body: it.body, is: { [it.face]: true }, toChat: it.bot === 'コハル', noChat: it.bot !== 'コハル' } : {},
+openAsk: () => this.setState({ open: 'ask' }),
+allow: done('allow'), deny: done('deny'),
+close: () => this.setState({ open: null }),
+readAll: () => {
+const all = {};
+this.items.forEach((x) => { all[x.id] = true; });
+this.setState({ read: all });
+},
+};
+}
+[[end]]

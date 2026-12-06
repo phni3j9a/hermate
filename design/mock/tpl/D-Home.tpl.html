@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<header style="[[header]]">
+<a href="[[to_history]]" class="hm-tap" aria-label="チャット履歴を開く" style="[[circle]]">[[icon menu-2 22 2]]</a>
+<button type="button" class="hm-tap" aria-label="{{ modelLabel }}" aria-expanded="{{ modelOpen }}" onClick="{{ toggleModel }}" style="[[hpill]]; padding: 0 12px 0 18px; gap: 4px; font-size: 15px; font-weight: 600">{{ model }}[[icon chevron-down 16 2.4 fg2]]</button>
+<span aria-hidden="true" style="[[hspace]]"></span>
+</header>
+
+<main style="flex: 1; min-height: 0; box-sizing: border-box; padding: 64px 32px [[dockpad]]; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center">
+<h1 style="font-size: 26px; font-weight: 600; line-height: 36px; letter-spacing: -0.01em; margin-top: -16px">何から始めますか？</h1>
+</main>
+
+<div style="[[dock]]">
+<div style="[[bar]]">
+<button type="button" class="hm-tap" aria-label="ファイルや写真を追加" aria-expanded="{{ attachOpen }}" onClick="{{ toggleAttach }}" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><span style="display: flex; transition: transform .16s ease; transform: {{ plusTurn }}">[[icon plus 23 2]]</span></button>
+<input type="text" value="{{ text }}" placeholder="メッセージを入力" aria-label="メッセージを入力" onChange="{{ onType }}" style="flex: 1; height: 44px; font-size: 16px; padding: 0 2px">
+<a href="[[to_chatdictate]]" class="hm-tap" aria-label="音声入力" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: [[fg]]">[[icon mic 21 2]]</a>
+<sc-if value="{{ typed }}" hint-placeholder-val="{{ false }}">
+<a href="[[to_chat]]" class="hm-tap" aria-label="送信" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: [[invfg]]"><span style="width: 36px; height: 36px; border-radius: 18px; background: [[inv]]; display: flex; align-items: center; justify-content: center">[[icon arrow-up 20 2.4]]</span></a>
+</sc-if>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ true }}">
+<button type="button" aria-label="送信" aria-disabled="true" style="flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; cursor: default"><span style="width: 36px; height: 36px; border-radius: 18px; background: [[fill]]; color: [[fg2]]; display: flex; align-items: center; justify-content: center">[[icon arrow-up 20 2.4]]</span></button>
+</sc-if>
+</div>
+[[nav]]
+</div>
+
+<sc-if value="{{ modelOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="モデルの一覧を閉じる" onClick="{{ closeAll }}" style="[[veil]]"></button>
+<div style="[[popover]]; top: 86px; left: 62px; width: 268px; transform-origin: top center">
+<span style="padding: 8px 12px 4px; font-size: 12px; font-weight: 600; line-height: 16px; color: [[fg2]]">Anthropic</span>
+<sc-for list="{{ models }}" as="m" hint-placeholder-count="3">
+<button type="button" class="hm-row" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}" style="[[poprow]]; justify-content: space-between"><span>{{ m.name }}</span><sc-if value="{{ m.on }}" hint-placeholder-val="{{ false }}">[[icon check 18 2.4]]</sc-if></button>
+</sc-for>
+<span aria-hidden="true" style="flex: none; height: 1px; margin: 6px 12px; background: [[line]]"></span>
+<div style="padding: 4px 6px 6px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px">
+<span id="think-label" style="font-size: 15px; font-weight: 500">思考</span>
+<div role="group" aria-labelledby="think-label" style="display: flex; padding: 3px; border-radius: 18px; background: [[seg]]">
+<sc-for list="{{ efforts }}" as="e" hint-placeholder-count="4">
+<button type="button" class="hm-tap" aria-pressed="{{ e.on }}" onClick="{{ e.pick }}" style="min-width: 44px; height: 44px; margin: -4px 0; display: flex; align-items: center; justify-content: center"><span style="min-width: 44px; height: 30px; box-sizing: border-box; padding: 0 8px; border-radius: 15px; background: {{ e.bg }}; box-shadow: {{ e.shadow }}; color: {{ e.fg }}; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{ e.name }}</span></button>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ attachOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="追加メニューを閉じる" onClick="{{ closeAll }}" style="[[veil]]"></button>
+<div style="[[popover]]; left: 12px; bottom: 136px; width: 216px; transform-origin: bottom left">
+<button type="button" class="hm-row" onClick="{{ closeAll }}" style="[[poprow]]">[[icon image 20 2]]写真を選ぶ</button>
+<button type="button" class="hm-row" onClick="{{ closeAll }}" style="[[poprow]]">[[icon camera 20 2]]カメラで撮る</button>
+<button type="button" class="hm-row" onClick="{{ closeAll }}" style="[[poprow]]">[[icon paperclip 20 2]]ファイルを選ぶ</button>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { model: 'Sonnet 5.5', effort: '中', open: null, text: '' };
+renderVals() {
+const s = this.state;
+const typed = s.text.trim() !== '';
+const toggle = (what) => () => this.setState({ open: s.open === what ? null : what });
+return {
+model: s.model, modelLabel: 'モデルを選択: ' + s.model,
+modelOpen: s.open === 'model', attachOpen: s.open === 'attach',
+plusTurn: s.open === 'attach' ? 'rotate(45deg)' : 'rotate(0deg)',
+models: ['Sonnet 5.5', 'Opus 5.5', 'Haiku 5.5'].map((name) => ({ name, on: name === s.model, pick: () => this.setState({ model: name, open: null }) })),
+efforts: ['オフ', '低', '中', '高'].map((name) => {
+const on = name === s.effort;
+return { name, on, bg: on ? '[[segon]]' : 'transparent', shadow: on ? '[[elev]]' : 'none', fg: on ? '[[fg]]' : '[[fg2]]', pick: () => this.setState({ effort: name }) };
+}),
+text: s.text, typed, empty: !typed,
+toggleModel: toggle('model'), toggleAttach: toggle('attach'),
+closeAll: () => this.setState({ open: null }),
+onType: (e) => this.setState({ text: e.target.value }),
+};
+}
+}
+</script>
+</body>
+</html>

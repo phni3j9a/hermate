@@ -1,0 +1,75 @@
+[[head]]
+<header style="[[header]]">
+[[back to_settings|設定に戻る]]
+<h1 style="[[htitle]]">接続先</h1>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px">
+[[gap 62]]
+
+<div style="[[card]]">
+<div style="[[row]]; min-height: 72px">
+<span style="[[tile2]]">[[icon server 22 1.9]]</span>
+<span style="[[twoline]]"><span style="[[t16]]">hermes.example.ts.net</span><span role="status" style="[[statline]]; font-size: 13px; line-height: 18px"><sc-if value="{{ testing }}" hint-placeholder-val="{{ false }}">[[spin 12]]確認しています…</sc-if><sc-if value="{{ idle }}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="[[dot]]; background: [[green]]"></span>{{ status }}</sc-if></span></span>
+<button type="button" class="hm-tap" aria-disabled="{{ testing }}" onClick="{{ test }}" style="[[pillhit]]"><span style="[[pill2]]">[[icon activity 15 2.2]]確認</span></button>
+</div>
+</div>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">サーバー</h2>
+<dl style="[[card]]; padding: 4px 16px">
+<div style="[[kv]]; height: 44px"><dt style="flex: none; color: [[fg2]]">アドレス</dt><dd style="[[ell]]; [[mono]]; font-size: 12px">https://hermes.example.ts.net:8444</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">バージョン</dt><dd>Hermes Agent 0.23.6</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">通信</dt><dd style="display: flex; align-items: center; gap: 6px">[[icon lock 14 2.2 fg2]]暗号化（HTTPS）</dd></div>
+<div style="[[kv]]; height: 44px; border-top: 1px solid [[line]]"><dt style="color: [[fg2]]">応答</dt><dd style="font-variant-numeric: tabular-nums">{{ ping }}</dd></div>
+</dl>
+
+<h2 style="[[sect]]; margin-top: 8px; padding: 4px 4px 0">サインイン</h2>
+<div style="[[card]]">
+<div style="[[row]]"><span style="[[grow]]">ユーザー名</span><span style="[[val]]">hana</span></div>
+[[hr0]]
+<div style="[[row]]"><span style="[[grow]]">方法</span><span style="[[val]]">パスワード</span></div>
+[[hr0]]
+<div style="[[row]]"><span style="[[grow]]">サインイン情報</span><span style="[[val]]; display: flex; align-items: center; gap: 6px">[[icon lock 14 2.2 fg2]]端末の安全な領域に保存</span></div>
+</div>
+
+<div style="[[card]]; margin-top: 16px">
+<button type="button" class="hm-row" onClick="{{ askSwitch }}" style="[[row]]">[[icon arrow-left-right 20 2 fg2]]<span style="[[grow]]">別のサーバーにつなぐ</span>[[chev]]</button>
+</div>
+<p style="flex: none; margin-top: 8px; padding: 0 4px; [[note]]"><span style="white-space: nowrap">つなげるサーバーは 1 つです。</span><span style="white-space: nowrap">切り替えるとサインアウトします。</span><span style="white-space: nowrap">会話や Bot は元のサーバーに残ります。</span></p>
+
+<button type="button" class="hm-tap" onClick="{{ askOut }}" style="flex: none; align-self: center; height: 48px; margin-top: 8px; padding: 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600">[[icon log-out 18 2 red]]サインアウト</button>
+
+[[gap 24]]
+</main>
+
+<sc-if value="{{ outOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 286|サインアウトしますか？|<span style="white-space: nowrap">この端末のサインイン情報を消します。</span><span style="white-space: nowrap">会話や Bot はサーバーに残ります。</span>|closeAll|log-out|サインアウト|@to_signin]]
+</sc-if>
+<sc-if value="{{ switchOpen }}" hint-placeholder-val="{{ false }}">
+[[confirm 286|別のサーバーにつなぎますか？|<span style="white-space: nowrap">いまのサーバーからサインアウトして、</span><span style="white-space: nowrap">サインインの画面に戻ります。</span>|closeAll|arrow-left-right|切り替える|@to_signin]]
+</sc-if>
+
+[[logic]]
+state = { open: null, testing: false, ping: '42 ms', checked: false };
+componentWillUnmount() {
+clearTimeout(this.timer);
+}
+renderVals() {
+const s = this.state;
+return {
+testing: s.testing, idle: !s.testing,
+status: s.checked ? '正常です · たったいま確認' : '接続中',
+ping: s.ping,
+test: () => {
+if (s.testing) return;
+clearTimeout(this.timer);
+this.setState({ testing: true });
+this.timer = setTimeout(() => this.setState({ testing: false, checked: true, ping: '38 ms' }), 1400);
+},
+outOpen: s.open === 'out', switchOpen: s.open === 'switch',
+askOut: () => this.setState({ open: 'out' }),
+askSwitch: () => this.setState({ open: 'switch' }),
+closeAll: () => this.setState({ open: null }),
+};
+}
+[[end]]

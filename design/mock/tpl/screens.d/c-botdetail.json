@@ -1,0 +1,55 @@
+[
+ [
+  "Avatar",
+  "D-Avatar",
+  "",
+  "Bot · アイコンを選ぶ",
+  {}
+ ],
+ [
+  "Skills",
+  "D-Skills",
+  "",
+  "Bot · スキルとツール",
+  {}
+ ],
+ [
+  "Library",
+  "D-Library",
+  "",
+  "Bot · ライブラリ",
+  {}
+ ],
+ [
+  "Computer",
+  "D-Computer",
+  "",
+  "Bot · コンピューター",
+  {
+   "state0": "Bot が操作中"
+  }
+ ],
+ [
+  "ComputerYou",
+  "D-Computer",
+  "",
+  "Bot · コンピューター · 手動操作",
+  {
+   "state0": "あなたが操作中"
+  }
+ ],
+ [
+  "RoutinesEmpty",
+  "D-RoutinesEmpty",
+  "",
+  "ルーティン一覧 · 空",
+  {}
+ ],
+ [
+  "RoutineRuns",
+  "D-RoutineRuns",
+  "",
+  "ルーティン · 実行履歴",
+  {}
+ ]
+]

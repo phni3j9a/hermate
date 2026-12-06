@@ -1,0 +1,81 @@
+[[head]]
+<div aria-hidden="true" inert="true" style="position: absolute; inset: 0; padding-top: 28px; display: flex; flex-direction: column">
+<div style="[[header]]">
+<span style="[[circle]]">[[icon search 21 2]]</span>
+<span style="[[hpill]]; padding: 0 16px; gap: 14px; font-size: 13px; line-height: 20px; color: [[fg2]]"><span style="display: flex; align-items: center; gap: 6px"><span style="[[dot]]; background: [[blue]]"></span>実行中<span style="font-weight: 600; color: [[fg]]">1</span></span><span style="display: flex; align-items: center; gap: 6px"><span style="[[dot]]; background: [[yellow]]"></span>要対応<span style="font-weight: 600; color: [[fg]]">2</span></span></span>
+<span style="[[circleinv]]">[[icon plus 22 2.3]]</span>
+</div>
+[[gap 60]]
+<p style="flex: none; height: 40px; box-sizing: border-box; padding: 4px 16px 0; display: flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: [[fg2]]">お気に入り[[icon chevron-down 15 2.4]]</p>
+<div style="[[brow]]"><span style="[[bface]]">[[face haru 60]]</span><span style="[[twoline]]"><span style="[[bhead]]"><span style="[[bname]]">コハル</span><span style="[[btag]]">秘書</span></span><span style="[[bline]]">明日の予定を 3 件にまとめました</span></span><span style="flex: none; align-self: flex-start; margin-top: 12px; [[btime]]">10:41</span></div>
+<div style="[[brow]]; background: [[navpill]]"><span style="[[bface]]">[[face ren 60]]</span><span style="[[twoline]]"><span style="[[bhead]]"><span style="[[bname]]">レン</span><span style="[[btag]]">開発</span></span><span style="[[bline]]"><span style="font-weight: 600">実行中</span><span style="color: [[fg2]]"> · テストを回しています</span></span></span><span style="flex: none; align-self: flex-start; margin-top: 12px; [[btime]]">いま</span></div>
+<div style="[[brow]]"><span style="[[bface]]">[[face yui 60]]</span><span style="[[twoline]]"><span style="[[bhead]]"><span style="[[bname]]">ミナト</span><span style="[[btag]]">リサーチ</span></span><span style="[[bline]]">比較表を更新しました</span></span><span style="flex: none; align-self: flex-start; margin-top: 12px; [[btime]]">9:58</span></div>
+</div>
+
+<a href="[[to_bots]]" aria-label="メニューを閉じる" style="[[shade]]"></a>
+
+<sc-if value="{{ isMain }}" hint-placeholder-val="{{ true }}">
+<section role="dialog" aria-labelledby="bm-title" style="[[sheet]]; padding: 10px 12px 12px">
+<span aria-hidden="true" style="[[grab]]"></span>
+<div style="flex: none; margin-top: 8px; padding: 0 4px; display: flex; align-items: center; gap: 10px">
+<span style="flex: none; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">[[face ren 60]]</span>
+<div style="[[grow]]; display: flex; flex-direction: column"><h2 id="bm-title" style="font-size: 18px; font-weight: 600; line-height: 24px">レン</h2><p style="font-size: 13px; line-height: 18px; color: [[fg2]]">開発</p></div>
+<a href="[[to_bots]]" class="hm-tap" aria-label="閉じる" style="[[xhit]]; color: [[fg]]"><span style="[[xdisc]]">[[icon x 17 2.4]]</span></a>
+</div>
+<div style="margin-top: 8px; display: flex; flex-direction: column">
+<button type="button" class="hm-row" onClick="{{ toggleFav }}" style="[[mrow]]">[[icon star 20 2]]{{ favLabel }}</button>
+<a href="[[to_botchat]]" class="hm-row" style="[[mrow]]">[[icon square-pen 20 2]]新しい会話を始める</a>
+<a href="[[to_computer]]" class="hm-row" style="[[mrow]]">[[icon monitor 20 2]]画面を開く</a>
+<a href="[[to_botedit]]" class="hm-row" style="[[mrow]]">[[icon pencil 20 2]]編集</a>
+<button type="button" class="hm-row" style="[[mrow]]">[[icon copy 20 2]]複製</button>
+<button type="button" class="hm-row" onClick="{{ openFolders }}" style="[[mrow]]">[[icon folder 20 2]]<span style="[[grow]]">フォルダへ移動</span><span style="[[val]]">{{ folder }}</span>[[chev]]</button>
+<button type="button" class="hm-row" onClick="{{ toggleHide }}" style="[[mrow]]">[[icon eye-off 20 2]]<span style="[[grow]]">{{ hideLabel }}</span></button>
+<button type="button" class="hm-row" onClick="{{ askDelete }}" style="[[mrow]]">[[icon trash-2 20 2 red]]削除</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ isFolders }}" hint-placeholder-val="{{ false }}">
+<section role="dialog" aria-labelledby="bf-title" style="[[sheet]]; padding: 10px 12px 16px">
+<span aria-hidden="true" style="[[grab]]"></span>
+<div style="flex: none; margin-top: 8px; display: flex; align-items: center; gap: 4px">
+<button type="button" class="hm-tap" aria-label="メニューに戻る" onClick="{{ backToMain }}" style="[[hit]]">[[icon arrow-left 21 2]]</button>
+<h2 id="bf-title" style="[[sheettitle]]; padding-left: 0">フォルダへ移動</h2>
+</div>
+<div role="radiogroup" aria-labelledby="bf-title" style="margin-top: 4px; display: flex; flex-direction: column">
+<sc-for list="{{ folders }}" as="f" hint-placeholder-count="3">
+<button type="button" class="hm-row" role="radio" aria-checked="{{ f.on }}" onClick="{{ f.pick }}" style="[[mrow]]">[[icon folder 20 2]]<span style="[[grow]]">{{ f.name }}</span><span aria-hidden="true" style="flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; box-shadow: inset 0 0 0 2px {{ f.ring }}; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{ f.dot }}"></span></span></button>
+</sc-for>
+</div>
+<span aria-hidden="true" style="flex: none; height: 1px; margin: 6px 8px; background: [[line]]"></span>
+<div style="flex: none; height: 52px; padding: 0 4px 0 8px; display: flex; align-items: center; gap: 14px">[[icon folder-plus 20 2]]<input type="text" value="{{ draft }}" onChange="{{ onDraft }}" placeholder="新しいフォルダ" aria-label="新しいフォルダの名前" style="flex: 1; height: 44px; font-size: 16px"><button type="button" class="hm-tap" aria-disabled="{{ draftBad }}" onClick="{{ addFolder }}" style="[[pillhit]]"><span style="[[pill2]]; background: {{ addBg }}; color: {{ addFg }}">作成</span></button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{ isConfirm }}" hint-placeholder-val="{{ false }}">
+[[confirm 268|<span style="white-space: nowrap">Bot とプロファイルを</span><span style="white-space: nowrap">削除しますか？</span>|レンと、<span style="white-space: nowrap">その Hermes プロファイルを</span><span style="white-space: nowrap">完全に削除します。</span><span style="white-space: nowrap">元に戻せません。</span>|backToMain|trash-2|削除する|@to_bots]]
+</sc-if>
+
+[[logic]]
+state = { view: 'main', fav: true, hidden: false, folder: '仕事', extra: [], draft: '' };
+renderVals() {
+const s = this.state;
+const names = ['なし', '仕事', 'くらし'].concat(s.extra);
+const ok = s.draft.trim() !== '' && names.indexOf(s.draft.trim()) < 0;
+return {
+isMain: s.view === 'main', isFolders: s.view === 'folders', isConfirm: s.view === 'confirm',
+favLabel: s.fav ? 'お気に入りから外す' : 'お気に入りに追加',
+hideLabel: s.hidden ? '一覧に表示する' : '一覧に表示しない',
+folder: s.folder, draft: s.draft,
+folders: names.map((name) => ({ name, on: name === s.folder, ring: name === s.folder ? '[[inv]]' : '[[fg2]]', dot: name === s.folder ? '[[inv]]' : 'transparent', pick: () => this.setState({ folder: name, view: 'main' }) })),
+toggleFav: () => this.setState({ fav: !s.fav }),
+toggleHide: () => this.setState({ hidden: !s.hidden }),
+openFolders: () => this.setState({ view: 'folders' }),
+backToMain: () => this.setState({ view: 'main' }),
+askDelete: () => this.setState({ view: 'confirm' }),
+onDraft: (e) => this.setState({ draft: e.target.value }),
+draftBad: !ok, addBg: ok ? '[[inv]]' : '[[fill2]]', addFg: ok ? '[[invfg]]' : '[[fg2]]',
+addFolder: () => { if (ok) this.setState({ extra: s.extra.concat([s.draft.trim()]), folder: s.draft.trim(), draft: '', view: 'main' }); },
+};
+}
+[[end]]

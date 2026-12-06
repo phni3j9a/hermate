@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>D One Half [[theme]] · [[what]]</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[[css]]
+</style>
+</helmet>
+<div style="[[root]]">
+
+<header style="[[header]]">
+<a href="[[to_botdetail]]" class="hm-tap" aria-label="コハルの詳細に戻る" style="[[circle]]">[[icon arrow-left 22 2]]</a>
+<h1 style="[[htitle]]; gap: 6px"><span style="flex: none; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center">[[face haru 34]]</span>コハルのルーティン</h1>
+<a href="[[to_routinenew]]" class="hm-tap" aria-label="ルーティンを作成" style="[[circleinv]]">[[icon plus 22 2.3]]</a>
+</header>
+
+<main class="hm-scroll" style="[[scroll]]; padding: 0 16px; gap: 12px">
+<div aria-hidden="true" style="flex: none; height: 54px"></div>
+
+<sc-for list="{{ items }}" as="r" hint-placeholder-count="3">
+<div style="[[card]]; flex-direction: row; align-items: flex-start">
+<button type="button" class="hm-tap" aria-label="{{ r.openLabel }}" onClick="{{ r.open }}" style="flex: 1; min-width: 0; padding: 15px 4px 15px 16px; display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 16px; font-weight: 600; line-height: 22px; color: {{ r.ink }}">{{ r.title }}</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: [[fg2]]"><span style="flex: none; height: 26px; padding: 0 10px 0 8px; border-radius: 13px; background: [[fill2]]; color: [[fg]]; font-weight: 500; display: flex; align-items: center; gap: 5px">[[icon calendar-clock 14 2.2 fg2]]{{ r.when }}</span><span style="min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.next }}</span></span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: [[fg2]]">
+<sc-if value="{{ r.ok }}" hint-placeholder-val="{{ true }}">[[icon check 14 2.8 green]]</sc-if>
+<sc-if value="{{ r.none }}" hint-placeholder-val="{{ false }}">[[icon minus 14 2.6]]</sc-if>
+<span>{{ r.last }}</span><span aria-hidden="true">·</span><span style="min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.deliver }}</span></span>
+</button>
+<span style="flex: none; padding: 9px 12px 0 0">[[switch r.sw|有効]]</span>
+</div>
+</sc-for>
+
+<p style="flex: none; margin-top: 4px; padding: 0 4px; display: flex; gap: 8px; [[note]]"><span style="flex: none; height: 20px; display: flex; align-items: center">[[icon info 15 2]]</span><span><span style="white-space: nowrap">ルーティンはサーバー側で動きます。</span><span style="white-space: nowrap">アプリを閉じていても実行されます。</span></span></p>
+
+<div aria-hidden="true" style="flex: none; height: 16px"></div>
+</main>
+
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="閉じる" onClick="{{ close }}" style="position: absolute; inset: 0; z-index: 7; background: [[scrim]]; cursor: default; animation: hm-in .14s ease"></button>
+<section role="dialog" aria-labelledby="sheet-title" style="position: absolute; z-index: 8; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 10px 16px 20px; border-radius: 28px 28px 0 0; background: [[surface]]; box-shadow: [[elev2]]; display: flex; flex-direction: column; animation: hm-in .2s ease">
+<span aria-hidden="true" style="align-self: center; width: 36px; height: 4px; border-radius: 2px; background: [[fill2]]"></span>
+<div style="margin-top: 10px; display: flex; align-items: center; gap: 8px">
+<h2 id="sheet-title" style="flex: 1; min-width: 0; padding-left: 4px; font-size: 18px; font-weight: 600; line-height: 26px">{{ d.title }}</h2>
+<button type="button" class="hm-tap" aria-label="閉じる" onClick="{{ close }}" style="flex: none; width: 44px; height: 44px; margin-right: -6px; display: flex; align-items: center; justify-content: center"><span style="width: 32px; height: 32px; border-radius: 16px; background: [[fill2]]; display: flex; align-items: center; justify-content: center">[[icon x 17 2.4]]</span></button>
+</div>
+<dl style="margin-top: 4px; padding: 0 4px; display: flex; flex-direction: column; font-size: 15px; line-height: 22px">
+<div style="height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><dt style="color: [[fg2]]">状態</dt><dd>{{ d.state }}</dd></div>
+<div style="height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><dt style="color: [[fg2]]">スケジュール</dt><dd style="display: flex; align-items: center; gap: 8px">{{ d.when }}<code style="font-size: 12.5px; padding: 2px 7px; border-radius: 7px; background: [[fill2]]; color: [[fg2]]">{{ d.cron }}</code></dd></div>
+<div style="height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><dt style="color: [[fg2]]">次回</dt><dd>{{ d.nextAt }}</dd></div>
+<div style="height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><dt style="color: [[fg2]]">前回</dt><dd>{{ d.lastAt }}</dd></div>
+<div style="height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><dt style="color: [[fg2]]">結果の送信先</dt><dd>{{ d.to }}</dd></div>
+</dl>
+<h3 style="margin-top: 8px; padding: 0 4px; font-size: 13px; font-weight: 600; line-height: 20px; color: [[fg2]]">指示</h3>
+<p style="margin-top: 6px; padding: 12px 14px; border-radius: 16px; background: [[fill2]]; font-size: 14px; line-height: 22px; white-space: pre-line">{{ d.prompt }}</p>
+<a href="[[to_routineruns]]" class="hm-tap" style="[[secondary]]; flex: none; margin-top: 16px">[[icon history 17 2.2]]実行履歴</a>
+<button type="button" class="hm-tap" onClick="{{ remove }}" style="margin-top: 8px; height: 48px; border-radius: 24px; background: [[red_t]]; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px">[[icon trash-2 17 2.2 red]]このルーティンを削除</button>
+<p style="margin-top: 10px; text-align: center; font-size: 12px; line-height: 18px; color: [[fg2]]">内容を変えるときは、削除して作り直します。</p>
+</section>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":786}}'>
+class Component extends DCLogic {
+state = { on: { brief: true, review: true, bills: false }, gone: {}, open: null };
+jobs = [
+{ id: 'brief', title: '朝のブリーフィング', when: '毎日 7:00', cron: '0 7 * * *', nextAt: '明日 7:00', lastAt: '今日 7:00 · 成功', done: true, to: 'コハルのチャット', prompt: '今日の予定と未読メールを、短くまとめて。\n返信が必要なメールの件数も教えて。' },
+{ id: 'review', title: '週次レビューの下書き', when: '毎週 金曜 17:00', cron: '0 17 * * 5', nextAt: '金曜 17:00', lastAt: '先週 金曜 · 成功', done: true, to: 'コハルのチャット', prompt: '今週の予定とやりとりをふり返って、\n週次レビューの下書きを作って。' },
+{ id: 'bills', title: '請求書の確認', when: '毎月 25 日 9:00', cron: '0 9 25 * *', nextAt: '12/25 9:00', lastAt: 'まだ実行していません', done: false, to: '実行履歴のみ', prompt: '届いている請求書を一覧にして、\n支払期限が近い順に並べて。' },
+];
+renderVals() {
+const s = this.state;
+[[swjs]]
+const live = this.jobs.filter((j) => !s.gone[j.id]);
+const items = live.map((j) => {
+const on = !!s.on[j.id];
+return {
+title: j.title, when: j.when, ink: on ? '[[fg]]' : '[[fg2]]',
+next: on ? '次回 ' + j.nextAt : '一時停止中',
+ok: j.done, none: !j.done,
+last: j.done ? '前回 ' + j.lastAt.split(' · ')[0] : '未実行',
+deliver: j.to === '実行履歴のみ' ? '履歴のみ' : 'チャットに届く',
+openLabel: j.title + 'の詳細',
+open: () => this.setState({ open: j.id }),
+sw: sw(on, () => this.setState({ on: Object.assign({}, s.on, { [j.id]: !on }) })),
+};
+});
+const job = this.jobs.find((j) => j.id === s.open);
+const d = job ? { title: job.title, state: s.on[job.id] ? '有効' : '一時停止中', when: job.when, cron: job.cron, nextAt: s.on[job.id] ? job.nextAt : '—', lastAt: job.lastAt, to: job.to, prompt: job.prompt } : {};
+return {
+items, d, sheetOpen: !!job,
+close: () => this.setState({ open: null }),
+remove: () => this.setState({ gone: Object.assign({}, s.gone, { [s.open]: true }), open: null }),
+};
+}
+}
+</script>
+</body>
+</html>
