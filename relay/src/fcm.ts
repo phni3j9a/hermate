@@ -139,8 +139,9 @@ export class FcmClient implements FcmSender {
     const message = { message: { token, android: { priority: 'HIGH' }, data } };
     for (let attempt = 0; ; attempt++) {
       let res: Response;
+      let accessToken: string;
       try {
-        const accessToken = await this.getAccessToken();
+        accessToken = await this.getAccessToken();
         res = await this.fetchImpl(this.sendUrl, {
           method: 'POST',
           headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
@@ -155,9 +156,9 @@ export class FcmClient implements FcmSender {
         return { ok: true };
       }
       if (res.status === 401 && attempt === 0) {
-        // Access token revoked or expired early: drop it and retry once with a fresh one.
+        // Access token revoked or expired early: drop it (unless a parallel send already did) and retry once.
         await res.body?.cancel();
-        this.cached = undefined;
+        if (this.cached?.token === accessToken) this.cached = undefined;
         continue;
       }
       const body = (await res.json().catch(() => undefined)) as FcmErrorBody | undefined;

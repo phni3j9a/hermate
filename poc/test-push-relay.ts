@@ -1,7 +1,7 @@
 // bun poc/test-push-relay.ts — integration test for relay/ against a local fake OAuth2 + FCM HTTP v1 server.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 
 // ---- fake Google OAuth2 + FCM HTTP v1 -------------------------------------------------
 type FcmMessage = { token: string; android?: { priority?: string }; data: Record<string, string>; notification?: unknown };
-const fake = { tokenCalls: 0, sends: [] as FcmMessage[], errors: [] as string[], reject401: 0 };
+const fake = { tokenCalls: 0, sends: [] as FcmMessage[], errors: [] as string[], reject401: 0, issued: new Set<string>() };
 let fakeUrl = '';
 
 const fcmError = (code: number, status: string, message: string, details: unknown[] = []) => ({
@@ -57,10 +57,12 @@ const fakeServer = createServer(async (req, res) => {
       assert.equal(claims.aud, `${fakeUrl}/token`);
       assert.equal(claims.exp - claims.iat, 3600);
       fake.tokenCalls++;
+      fake.issued.add(`fake-access-${fake.tokenCalls}`);
       return json(200, { access_token: `fake-access-${fake.tokenCalls}`, expires_in: 3600, token_type: 'Bearer' });
     }
     if (req.method === 'POST' && req.url === '/v1/projects/demo-project/messages:send') {
-      assert.equal(req.headers.authorization, `Bearer fake-access-${fake.tokenCalls}`);
+      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+      assert.ok(fake.issued.has(bearer), 'FCM call uses an access token the fake OAuth2 server issued');
       if (fake.reject401 > 0) {
         fake.reject401--;
         return json(401, fcmError(401, 'UNAUTHENTICATED', 'Request had invalid authentication credentials.'));
@@ -343,12 +345,19 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
   assert.deepEqual(Object.keys(readState().installs[ID_A].devices), ['phone-1']);
 }
 
-// 8. 401 from FCM drops the cached access token and retries once
+// 8. 401 from FCM drops the cached access token and retries once; parallel 401s refresh only once
 {
-  const calls = fake.tokenCalls;
+  let calls = fake.tokenCalls;
   fake.reject401 = 1;
   assert.deepEqual((await notify(KEY_A, { kind: 'system' })).json, { status: 'ok', sent: 1, failed: 0 });
   assert.equal(fake.tokenCalls, calls + 1);
+
+  await register(KEY_A, { device_id: 'tablet-5', fcm_token: 'tok-good-5' });
+  calls = fake.tokenCalls;
+  fake.reject401 = 2;
+  assert.deepEqual((await notify(KEY_A, { kind: 'system' })).json, { status: 'ok', sent: 2, failed: 0 });
+  assert.equal(fake.tokenCalls, calls + 1, 'one refresh for two parallel 401s');
+  await call('DELETE', '/devices/tablet-5', { key: KEY_A });
 }
 
 // 9. State survives a restart; a corrupt state file refuses to start without echoing its content
@@ -371,6 +380,36 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
     () => createRelayServer({ statePath: corrupt, fcm: newFcm() }),
     (err: Error) => !err.message.includes('tok-secret-in-file'),
   );
+  for (const shape of ['{"version":1,"installs":[]}', '{"version":1,"installs":{"x":{"devices":[]}}}', '{"version":2,"installs":{}}',
+    '{"version":1,"installs":{"x":{"devices":{"d":{"device_id":"d"}}}}}']) {
+    writeFileSync(corrupt, shape);
+    assert.throws(() => createRelayServer({ statePath: corrupt, fcm: newFcm() }), /Unrecognized relay state file format/, shape);
+  }
+}
+
+// 9b. Device ids such as "__proto__" / "constructor" are plain keys
+const KEY_D = randomBytes(32).toString('base64url');
+{
+  assert.equal((await register(KEY_D, { device_id: '__proto__', fcm_token: 'tok-good-proto' })).status, 200);
+  assert.equal(readState().installs[installIdFor(KEY_D)].devices['__proto__'].fcm_token, 'tok-good-proto');
+  assert.deepEqual((await notify(KEY_D, { kind: 'system' })).json, { status: 'ok', sent: 1, failed: 0 });
+  assert.deepEqual((await call('DELETE', '/devices/constructor', { key: KEY_D })).json, { ok: true, removed: false });
+  assert.deepEqual(await call('POST', '/devices/constructor/test', { key: KEY_D }), { status: 404, json: { error: 'device_not_found' } });
+}
+
+// 9c. A failed state write changes nothing in memory, so a retry still applies
+{
+  chmodSync(join(dir, 'state'), 0o500);
+  try {
+    assert.deepEqual(await call('DELETE', '/devices/__proto__', { key: KEY_D }), { status: 500, json: { error: 'internal' } });
+    assert.equal((await register(KEY_D, { device_id: 'ghost-1', fcm_token: 'tok-good-ghost' })).status, 500);
+  } finally {
+    chmodSync(join(dir, 'state'), 0o700);
+  }
+  assert.deepEqual(await call('POST', '/devices/ghost-1/test', { key: KEY_D }), { status: 404, json: { error: 'device_not_found' } });
+  assert.deepEqual((await call('DELETE', '/devices/__proto__', { key: KEY_D })).json, { ok: true, removed: true });
+  assert.equal(readState().installs[installIdFor(KEY_D)], undefined);
+  assert.deepEqual(readdirSync(join(dir, 'state')), ['relay-state.json'], 'no temp files left behind');
 }
 
 // 10. Access token caching with a 5-minute refresh buffer; concurrent callers share one fetch
@@ -407,11 +446,13 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
 
 // 12. No secrets in logs or responses
 {
-  const secrets = [KEY_A, KEY_B, KEY_C, 'tok-good', 'tok-unregistered', 'tok-badtoken', 'fake-access-', 'PRIVATE KEY', privateKey.split('\n')[1]];
+  const secrets = [KEY_A, KEY_B, KEY_C, KEY_D, 'tok-good', 'tok-unregistered', 'tok-badtoken', 'fake-access-', 'PRIVATE KEY', privateKey.split('\n')[1]];
   const haystack = [...logs, ...responses].join('\n');
   for (const secret of secrets) assert.ok(!haystack.includes(secret), `leaked: ${secret.slice(0, 12)}…`);
   assert.ok(logs.some((l) => l.startsWith('notify kind=')), 'relay logs notify outcomes');
   assert.ok(logs.some((l) => l.startsWith('pruned ')), 'relay logs pruning');
+  await notify(KEY_A, { kind: 'x\nforged log line' });
+  assert.ok(logs.at(-1)?.startsWith('notify kind=other '), 'caller-supplied kind is not echoed into logs');
 }
 
 assert.deepEqual(fake.errors, [], 'fake OAuth2/FCM server assertions');

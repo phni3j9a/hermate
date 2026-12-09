@@ -46,6 +46,7 @@ export function installIdFor(installKey: string): string {
 }
 
 export const DEDUPE_TTL_MS = 10 * 60 * 1000;
+// shortcut: past 10k events per 10 minutes (all installs) the oldest are forgotten early; raise if that ever happens.
 const DEDUPE_MAX_ENTRIES = 10_000;
 
 /** Remembers (install_id, event_id) pairs for a TTL; insertion order equals expiry order. */

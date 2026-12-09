@@ -133,7 +133,8 @@ export function createRelayServer(opts: RelayOptions): Server {
       const results = await fanOut(installId, targets, notifyData(payload, installId));
       const sent = results.filter((r) => r.ok).length;
       const failed = results.length - sent;
-      log(`notify kind=${kind} sent=${sent} failed=${failed} install=${short(installId)}`);
+      // kind is caller text: log it only when it looks like a plain label.
+      log(`notify kind=${/^[a-z_]{1,32}$/.test(kind) ? kind : 'other'} sent=${sent} failed=${failed} install=${short(installId)}`);
       return reply(res, 200, { status: sent > 0 ? 'ok' : 'failed', sent, failed });
     }
 

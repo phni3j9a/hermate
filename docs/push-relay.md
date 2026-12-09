@@ -144,8 +144,8 @@ tailscale serve --bg --https=9125 http://127.0.0.1:9125
 tailscale serve status
 ```
 
-- 端末からは `https://<machine>.<tailnet>.ts.net:9125` で届く。これを `/pair` の `relay_url` に登録する。
-- Gateway からリレーへの通信をホスト内に閉じたい場合は、Gateway の環境変数 `HERMES_MOBILE_PUSH_RELAY_URL=http://127.0.0.1:9125` を設定する（運用者の値はペアリングの URL より優先される。`install_key` はペアリングの値が使われる）。
+- 端末からは `https://<machine>.<tailnet>.ts.net:9125` で届く。これを `/pair` の `relay_url` に登録する。Gateway も同じホストから同じ URL へ送る。
+- Gateway に `HERMES_MOBILE_PUSH_RELAY_URL`（または `platforms.push.relay_url`）を設定しない。運用者の URL はペアリングより優先され、`/pair` の応答の `relay_url` もその値になるため、`http://127.0.0.1:9125` などを設定すると端末側の登録先までずれる。
 
 ## systemd（ユーザーサービス）
 
