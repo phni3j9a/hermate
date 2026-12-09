@@ -1,0 +1,227 @@
+import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
+import type {
+  StoredTranscriptResult,
+  ModelOptionsResult,
+} from '../../../hermes/vendor/gateway-contract.generated';
+import type { ReasoningEffort } from '../../../storage/prefs-store';
+import { normalizeHttpSession, normalizeLiveSession } from './history';
+import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
+export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson'>;
+export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
+const routed = (p: Wire) => ({ ...p, profile: chatProfile() });
+export const uuid = (): string =>
+  globalThis.crypto?.randomUUID?.() ??
+  'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const n = (Math.random() * 16) | 0;
+    return (c === 'x' ? n : (n & 3) | 8).toString(16);
+  });
+export const effortLabels = {
+  none: 'オフ',
+  minimal: '最小',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '特高',
+  max: '最大',
+  ultra: 'ウルトラ',
+} as const;
+export type HermesEffort = keyof typeof effortLabels;
+export const toHermesEffort = (e: ReasoningEffort): HermesEffort => (e === 'off' ? 'none' : e);
+export const fromHermesEffort = (e: HermesEffort): ReasoningEffort =>
+  e === 'none' ? 'off' : e === 'minimal' ? 'low' : e === 'low' || e === 'medium' ? e : 'high';
+export const shortModelName = (m: string) => m.split('/').pop() || m;
+const noHttp = (e: unknown) => String(e).includes('No HTTP session');
+async function live(t: ChatTransport) {
+  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50 }));
+  return v.sessions.map(normalizeLiveSession).filter((r) => r.id);
+}
+export async function listSessions(t: ChatTransport, { archived = false } = {}) {
+  try {
+    const v = await t.requestJson<{ sessions: Wire[] }>(
+      `/api/sessions?limit=50&archived=${archived ? 'only' : 'exclude'}&profile=${chatProfile()}`,
+    );
+    return v.sessions.map(normalizeHttpSession).filter((r) => r.id);
+  } catch (e) {
+    if (!noHttp(e)) throw e;
+    return (await live(t)).filter((r) => r.archived === archived);
+  }
+}
+export async function searchSessions(t: ChatTransport, q: string) {
+  q = q.trim();
+  if (!q) return [];
+  try {
+    const v = await t.requestJson<{ results: Wire[] }>(
+      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=30&profile=${chatProfile()}`,
+    );
+    return v.results.map(normalizeHttpSession).filter((r) => r.id);
+  } catch (e) {
+    if (!noHttp(e)) throw e;
+    return (await live(t)).filter((r) => (r.title + ' ' + r.preview).toLowerCase().includes(q.toLowerCase()));
+  }
+}
+// Hermes reuses a subscription on the same socket; temporary counter reads must not detach a pane.
+const leases = new WeakMap<ChatTransport, Map<string, number>>();
+function lease(t: ChatTransport, v: ChatSnapshot) {
+  if (!v.session_id) throw Error('セッション情報が不正です');
+  if (v.subscription_id) {
+    const map = leases.get(t) ?? new Map<string, number>();
+    map.set(v.subscription_id, (map.get(v.subscription_id) ?? 0) + 1);
+    leases.set(t, map);
+  }
+  return v;
+}
+export function createChat(
+  t: ChatTransport,
+  {
+    model,
+    provider,
+    reasoning,
+  }: { model?: string | null; provider?: string | null; reasoning?: HermesEffort } = {},
+) {
+  return t
+    .writeRpc<ChatSnapshot>(
+      'session.create',
+      routed({
+        source: 'gui',
+        ...(model && { model }),
+        ...(provider && { provider }),
+        ...(reasoning && { reasoning }),
+      }),
+    )
+    .then((v) => lease(t, v));
+}
+export const resumeChat = (t: ChatTransport, id: string) =>
+  t.writeRpc<ChatSnapshot>('session.resume', routed({ session_id: id })).then((v) => lease(t, v));
+export const loadTranscript = (t: ChatTransport, id: string, cursor?: string) =>
+  t.readRpc<StoredTranscriptResult>(
+    'session.transcript',
+    routed({ session_id: id, ...(cursor && { cursor }), limit: 50, order: 'latest' }),
+  );
+export async function detachChat(t: ChatTransport, id: string, sub: string) {
+  const map = leases.get(t),
+    count = map?.get(sub) ?? 1;
+  if (count > 1) {
+    map?.set(sub, count - 1);
+    return;
+  }
+  map?.delete(sub);
+  await t.writeRpc('session.detach', routed({ session_id: id, subscription_id: sub }));
+}
+type Fence = { revision?: number | null; generation?: number | null };
+async function counters(t: ChatTransport, id: string): Promise<Fence> {
+  try {
+    const r = await t.requestJson<Wire>(
+      `/api/sessions/${encodeURIComponent(id)}/mutation-snapshot?profile=${chatProfile()}`,
+    );
+    return {
+      revision: typeof r.runtime_revision === 'number' ? r.runtime_revision : null,
+      generation: typeof r.runtime_generation === 'number' ? r.runtime_generation : null,
+    };
+  } catch (e) {
+    if (!noHttp(e)) throw e;
+    const s = await resumeChat(t, id);
+    try {
+      return { revision: s.revision, generation: s.execution_generation };
+    } finally {
+      if (s.subscription_id) await detachChat(t, id, s.subscription_id);
+    }
+  }
+}
+export async function mutateSession(
+  t: ChatTransport,
+  id: string,
+  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning',
+  payload: Wire,
+  f: Fence = {},
+) {
+  const fenced = ['delete', 'model', 'reasoning'].includes(operation);
+  let original = f.generation;
+  for (let attempt = 0; ; attempt++) {
+    if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id);
+    if (f.revision == null || (fenced && f.generation == null)) throw Error('セッション情報を取得できません');
+    original ??= f.generation;
+    if (fenced && original != null && f.generation !== original) throw Error('セッションが更新されました');
+    try {
+      const result = await t.writeRpc<Wire>(
+        'session.mutate',
+        routed({
+          session_id: id,
+          request_id: uuid(),
+          expected_revision: f.revision,
+          ...(fenced && { expected_generation: f.generation }),
+          operation,
+          payload,
+        }),
+      );
+      if (result.confirm_required || result.status === 'confirmation_required')
+        throw Error(
+          typeof result.confirm_message === 'string' ? result.confirm_message : 'モデルの変更には確認が必要です',
+        );
+      return result;
+    } catch (e) {
+      if (
+        attempt ||
+        !(/revision[ _]conflict/i.test(String(e)) || (e as { data?: Wire })?.data?.reason === 'revision_conflict')
+      )
+        throw e;
+      f = await counters(t, id);
+    }
+  }
+}
+export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence) =>
+  mutateSession(t, id, 'rename', { title }, f);
+export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence) =>
+  mutateSession(t, id, 'sidebar', { pinned }, f);
+export const setArchived = (t: ChatTransport, id: string, archived: boolean, f?: Fence) =>
+  mutateSession(t, id, 'archive', { archived }, f);
+export const deleteSession = (t: ChatTransport, id: string, f?: Fence) => mutateSession(t, id, 'delete', {}, f);
+/**
+ * A lost answer leaves the outcome 'uncertain' and is never resent here. v0.23.6 `prompt.receipt` needs the
+ * admission_id that answer carried, so the user's explicit retry replays the SAME submission_id instead: the
+ * server dedupes it to the existing admission (persistence/authority/admissions.py `admit`, "exact replay").
+ */
+export async function submitPrompt(t: ChatTransport, id: string, text: string, submissionId = uuid()) {
+  let result: Wire;
+  try {
+    result = await t.writeRpc<Wire>('prompt.submit', routed({ session_id: id, submission_id: submissionId, text }));
+  } catch (e) {
+    if (!/timeout|timed out|disconnect|not connected|network|socket|connection|transport|closed/i.test(String(e)))
+      throw e;
+    result = { status: 'unknown' };
+  }
+  return { submissionId, result, outcome: receiptOutcome(result) };
+}
+export const interrupt = (t: ChatTransport, id: string, generation: number) =>
+  t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }));
+export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
+export const respondApproval = (t: ChatTransport, id: string, g: number, p: string, choice: ApprovalChoice) =>
+  t.writeRpc<{ status: string }>(
+    'approval.respond',
+    routed({ session_id: id, execution_generation: g, prompt_id: p, choice }),
+  );
+export const respondClarify = (t: ChatTransport, id: string, g: number, p: string, answer: string) =>
+  t.writeRpc<{ status: string }>(
+    'clarify.respond',
+    routed({ session_id: id, execution_generation: g, prompt_id: p, answer }),
+  );
+export const modelOptions = (t: ChatTransport, id?: string) =>
+  t.readRpc<ModelOptionsResult>('model.options', routed(id ? { session_id: id } : {}));
+export const providerForModel = (o: ModelOptionsResult, m: string) =>
+  o.providers.find((p) => p.is_current && p.models?.includes(m))?.slug ??
+  o.providers.find((p) => p.models?.includes(m))?.slug ??
+  null;
+export async function setBotModel(
+  t: ChatTransport,
+  profile: string,
+  model: string | null,
+  provider: string | null,
+) {
+  if (!model || !provider) throw Error('このサーバーではモデルの指定を解除できません');
+  const r = await t.writeRpc<{ applied?: { model?: boolean }; confirm_message?: string }>('profiles.configure', {
+    name: profile,
+    model,
+    provider,
+  });
+  if (!r.applied?.model) throw Error(r.confirm_message || 'モデルを設定できませんでした');
+  return r;
+}
