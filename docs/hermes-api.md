@@ -157,6 +157,13 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 - `profile.yaml` の `ui_meta["hermes-bots"]` に保存される。
 - `pinned`, `hidden`, `sectionId`, `sectionName` はサーバー側に保存される。
 - **空のセクションとセクションの並び順は Desktop のローカルにのみ保存される**（`user-sections.ts`）。
+- Phase 1C の実装時にソースで確かめたこと（v0.23.6、実機では未確認）:
+  - `profiles.describe` は `{name, description, soul, model: {provider, default}, skills: [{name, enabled}], toolsets: [{name, label, description, tool_count, enabled}], toolsets_pinned, mcp_servers: [{name, enabled, transport}]}`（`tui_gateway/methods_profiles.py`）。スキルの説明は返らない。
+  - `profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers` は配列を渡したときだけ適用され、どれも全体の置き換え。`enabled_toolsets: []` は固定を外して既定のツールに戻す。結果は `applied.skills` / `toolsets` / `mcp_servers`。`ui_meta` は namespace ごとのマージで、値 `null` はその namespace を消す。
+  - Bot の作成は `profiles.create {name, description, soul, clone_channels: false}`、複製は `clone_from`。Profile 名は `[a-z0-9][a-z0-9_-]{0,63}`。日本語の名前は Desktop の `slugifyProfileName`（`コハル` → `u30b3-u30cf-u30eb`）で ID にし、表示名は BotMeta の `title` に入れる。
+  - Profile の削除は HTTP `DELETE /api/profiles/{name}`（`hermes_cli/web_routers/profiles.py`、応答 `{ok, path}`。識別情報の整理が残ると `settlement_pending`）。
+  - `GET /api/sessions/search?q=&profile=&limit=` は 1 つの Profile の DB だけを探す。結果は `{results: [{session_id（系列の先端）, lineage_root, id, snippet, role, source, session_started, last_active, title, preview, profile, ...}]}`。`snippet` の一致部分は `>>>` と `<<<` で囲まれる。
+  - `image.generate {prompt, aspect_ratio}` → `{available, success, image_data（data URL）, image, error}`。
 
 ### 4.2 Session
 
@@ -256,6 +263,10 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
   - カンマ区切りで複数指定できる。
 - 実行場所: Gateway プロセス内の ticker が実行する（`gateway/run.py`）。**クライアントが未接続でも実行される**（ソース確認。未確認: 実機での配信確認）。
 - 変更通知は `cron.changed`。
+- `deliver: bot-chat` の結果の届き方（ソース確認、N-3。`cron/scheduler_delivery.py` `bot_chat_message` / `_deliver_to_bot_chat`、`gateway/session_bot.py`、`gateway/response_filters.py`）:
+  - 結果は対象 Profile の正規 Bot Chat に、内部のターン（`MessageEvent(internal=True)`）として受け付けられる。Bot はそれを読んで返答する。
+  - 保存される行は `role: "user"`、`display_kind: "internal_notification"`、本文は `[Cronjob "<ジョブ名>" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]` の後に空行と出力。ジョブ名は Desktop の規約では `[bot:<profile>] <題名>`。
+  - そのターンの `message.start` には表示用の情報が付かない（`admission_display` は空）。画面は完了後に `session.transcript` を読み直して判定する。
 - Phase 1D の実装時にソースで確かめたこと（v0.23.6、実機では未確認）:
   - `cron.manage` の `pause` / `resume` / `remove` は、ジョブ ID を `name` で受け取る（`tui_gateway/methods_tools.py`: `jid = params.get("name")`）。`profile` を付けると、その Profile の cron ストアを対象にする。
   - スケジュール文字列（`cron/jobs.py` `parse_schedule`）: `30m` と `every 30m` は繰り返しの間隔。1 回だけは `in 30m` か ISO 時刻。cron 式は 5 フィールド。
