@@ -1,0 +1,309 @@
+// D-BotMenu: a Bot's long-press menu (custom head with the face), its folder view, and the delete confirmation.
+// FolderSheet is the folder view on its own (Bot detail). Writes keep the sheet open: a failure is told in a toast
+// over the sheet; picking a folder or deleting closes it.
+import React, { useEffect, useState } from 'react';
+import { Animated, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SecondaryButton, Spinner, Tap, usePresence } from '../../components';
+import { useProfiles } from '../../hermes/client-context';
+import { addFolder, folderChoices } from '../../hermes/bots/local-state';
+import { useTheme } from '../../theme';
+import { BotAvatar } from './BotAvatar';
+import { BotIcon, type BotIconName } from './bot-icons';
+import { guardMessage, useBotActions } from './bot-actions';
+import { updateBotsLocal, useBotsLocal } from './bots-store';
+import { useToast } from './Toast';
+import { useBot } from './use-bot';
+
+function useKeyboardHeight() {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return height;
+}
+
+/** One action at a time; a failure becomes a toast. */
+function useRunner(show: (text: string) => void) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const run = (key: string, task: () => Promise<unknown>, then?: () => void) => {
+    if (busy) return;
+    setBusy(key);
+    task().then(() => then?.(), (e: unknown) => show(guardMessage(e))).finally(() => setBusy(null));
+  };
+  return { busy, run };
+}
+
+function Shade({ progress, onPress }: { progress: Animated.Value; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="閉じる" onPress={onPress}
+        style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim }]} />
+    </Animated.View>
+  );
+}
+
+/** The sheet (shade / sheet / grab) of BottomSheet, with any head; it rides up over the keyboard. */
+function Sheet({ visible, onClose, onBack = onClose, label, pad, children, toast }: {
+  visible: boolean; onClose: () => void; onBack?: () => void; label: string; pad: number; children: React.ReactNode; toast: React.ReactNode;
+}) {
+  const { theme } = useTheme();
+  const bottom = useSafeAreaInsets().bottom;
+  const keyboard = useKeyboardHeight();
+  const { mounted, progress } = usePresence(visible, 200);
+  if (!mounted) return null;
+  return (
+    <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onBack}>
+      <Shade progress={progress} onPress={onClose} />
+      <Animated.View accessibilityViewIsModal accessibilityLabel={label}
+        style={{
+          position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingTop: 10, paddingHorizontal: 12,
+          paddingBottom: pad + (keyboard ? 0 : bottom), borderTopLeftRadius: 28, borderTopRightRadius: 28,
+          backgroundColor: theme.surface, boxShadow: theme.elev2, opacity: progress,
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }],
+        }}>
+        <View style={{ alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: theme.fill2 }} />
+        {children}
+      </Animated.View>
+      {toast}
+    </Modal>
+  );
+}
+
+function CloseButton({ onPress }: { onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityLabel="閉じる" onPress={onPress}
+      style={{ width: 44, height: 44, marginRight: -6, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
+        <BotIcon name="x" size={17} strokeWidth={2.4} />
+      </View>
+    </Tap>
+  );
+}
+
+/** mrow: 52 dp, a 20 dp icon, the label; the pressed fill is its own view (Fabric drops a toggled rounded fill). */
+function MenuRow({ icon, iconColor, label, value, chevron, busy, disabled, onPress, role, checked, trailing }: {
+  icon: BotIconName; iconColor?: string; label: string; value?: string; chevron?: boolean; busy?: boolean; disabled?: boolean;
+  onPress: () => void; role?: 'radio'; checked?: boolean; trailing?: React.ReactNode;
+}) {
+  const { theme } = useTheme();
+  return (
+    <Pressable accessibilityRole={role ?? 'button'} accessibilityLabel={value ? `${label}、${value}` : label}
+      accessibilityState={{ disabled: !!disabled, busy: !!busy, ...(role && { checked: !!checked }) }}
+      disabled={disabled} onPress={onPress}
+      style={{ height: 52, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+      {({ pressed }) => (
+        <>
+          {pressed ? <View style={[StyleSheet.absoluteFill, { borderRadius: 16, backgroundColor: theme.fill }]} /> : null}
+          {busy ? <View style={{ width: 20, alignItems: 'center' }}><Spinner size={16} /></View>
+            : <BotIcon name={icon} size={20} strokeWidth={2} color={iconColor} />}
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
+          {value ? <Text numberOfLines={1} style={{ maxWidth: '40%', fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
+          {chevron ? <BotIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
+          {trailing}
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+const makeId = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/** The radio list of folders (なし + local and server-known ones) and the new-folder row. */
+function FolderPicker({ profile, done, runner }: { profile: string; done: () => void; runner: ReturnType<typeof useRunner> }) {
+  const { theme } = useTheme();
+  const { meta } = useBot(profile);
+  const local = useBotsLocal(), rows = useProfiles();
+  const { saveMeta } = useBotActions();
+  const [draft, setDraft] = useState('');
+  const maxList = useWindowDimensions().height * 0.45;
+  const { busy, run } = runner;
+  const choices = [{ id: '', name: 'なし' }, ...folderChoices(local, rows)];
+  const current = meta.sectionId || '';
+  const name = draft.trim(), ok = !!name && !choices.some((c) => c.name === name);
+  const assign = (id: string, folderName: string) =>
+    saveMeta(profile, id ? { sectionId: id, sectionName: folderName } : { sectionId: null, sectionName: null });
+  const pick = (id: string, folderName: string) => id === current ? done() : run('f:' + id, () => assign(id, folderName), done);
+  const create = () => {
+    if (!ok) return;
+    run('new', async () => {
+      const made: { folder?: { id: string; name: string } | null } = {};
+      await updateBotsLocal((s) => { const r = addFolder(s, name, makeId); made.folder = r.folder; return r.state; });
+      if (!made.folder) throw Error('Folder not added');
+      await assign(made.folder.id, made.folder.name);
+      setDraft('');
+    }, done);
+  };
+  return (
+    <>
+      <ScrollView style={{ marginTop: 4, maxHeight: maxList }} keyboardShouldPersistTaps="handled">
+        <View accessibilityRole="radiogroup" accessibilityLabel="フォルダへ移動">
+          {choices.map((c) => {
+            const on = c.id === current;
+            return (
+              <MenuRow key={c.id || 'none'} role="radio" checked={on} icon="folder" label={c.name}
+                busy={busy === 'f:' + c.id} disabled={!!busy} onPress={() => pick(c.id, c.name)}
+                trailing={
+                  <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? theme.inv : theme.fg2,
+                    alignItems: 'center', justifyContent: 'center' }}>
+                    {on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: theme.inv }} /> : null}
+                  </View>
+                } />
+            );
+          })}
+        </View>
+      </ScrollView>
+      <View style={{ height: 1, marginVertical: 6, marginHorizontal: 8, backgroundColor: theme.line }} />
+      <View style={{ height: 52, paddingLeft: 8, paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        {busy === 'new' ? <View style={{ width: 20, alignItems: 'center' }}><Spinner size={16} /></View> : <BotIcon name="folder-plus" size={20} />}
+        <TextInput value={draft} onChangeText={setDraft} placeholder="新しいフォルダ" accessibilityLabel="新しいフォルダの名前"
+          placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge} returnKeyType="done"
+          onSubmitEditing={create} maxLength={60}
+          style={{ flex: 1, height: 44, padding: 0, fontSize: 16, color: theme.fg }} />
+        <Tap accessibilityLabel="作成" accessibilityState={{ disabled: !ok || !!busy }} disabled={!ok || !!busy} onPress={create}
+          style={{ height: 44, justifyContent: 'center' }}>
+          <View style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center' }}>
+            <View style={[StyleSheet.absoluteFill, { borderRadius: 18, backgroundColor: ok ? theme.inv : theme.fill2 }]} />
+            <Text style={{ fontSize: 14, fontWeight: '600', color: ok ? theme.invfg : theme.fg2 }}>作成</Text>
+          </View>
+        </Tap>
+      </View>
+    </>
+  );
+}
+
+function FolderHead({ onBack, onClose }: { onBack?: () => void; onClose?: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <View style={{ marginTop: onBack ? 8 : 10, flexDirection: 'row', alignItems: 'center', gap: onBack ? 4 : 8 }}>
+      {onBack ? (
+        <Tap accessibilityLabel="メニューに戻る" onPress={onBack} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <BotIcon name="arrow-left" size={21} />
+        </Tap>
+      ) : null}
+      <Text accessibilityRole="header" numberOfLines={1}
+        style={{ flex: 1, paddingLeft: onBack ? 0 : 4, fontSize: 18, fontWeight: '600', lineHeight: 26, color: theme.fg }}>
+        フォルダへ移動
+      </Text>
+      {onClose ? <CloseButton onPress={onClose} /> : null}
+    </View>
+  );
+}
+
+/** The folder view alone (Bot detail): picking a folder closes it. */
+export function FolderSheet({ profile, visible, onClose }: { profile: string; visible: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const runner = useRunner(toast.show);
+  return (
+    <Sheet visible={visible} onClose={onClose} label="フォルダへ移動" pad={16} toast={toast.node}>
+      <FolderHead onClose={onClose} />
+      <FolderPicker profile={profile} runner={runner} done={onClose} />
+    </Sheet>
+  );
+}
+
+export function DeleteBotDialog({ visible, name, onCancel, onConfirm }: { visible: boolean; name: string; onCancel: () => void; onConfirm: () => void }) {
+  const { theme } = useTheme();
+  const { mounted, progress } = usePresence(visible, 160);
+  if (!mounted) return null;
+  return (
+    <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onCancel}>
+      <Shade progress={progress} onPress={onCancel} />
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 28 }]}>
+        <Animated.View accessibilityRole="alert" accessibilityViewIsModal
+          style={{ paddingTop: 22, paddingHorizontal: 20, paddingBottom: 16, borderRadius: 28, backgroundColor: theme.surface,
+            boxShadow: theme.elev2, gap: 8, opacity: progress,
+            transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
+          <Text accessibilityRole="header" style={{ fontSize: 18, fontWeight: '600', lineHeight: 26, color: theme.fg }}>
+            {'Bot とプロファイルを\n削除しますか？'}
+          </Text>
+          <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+            {`${name}と、その Hermes プロファイルを\n完全に削除します。\n元に戻せません。`}
+          </Text>
+          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+            <SecondaryButton label="キャンセル" onPress={onCancel} />
+            {/* DangerButton's icon is an AppIcon, which has no trash-2 */}
+            <Tap accessibilityLabel="削除する" onPress={onConfirm}
+              style={{ flex: 1, height: 48, borderRadius: 24, backgroundColor: theme.red_t, flexDirection: 'row',
+                alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <BotIcon name="trash-2" size={17} strokeWidth={2.2} color={theme.red} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>削除する</Text>
+            </Tap>
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+export interface BotMenuSheetProps {
+  profile: string;
+  visible: boolean;
+  onClose: () => void;
+  /** 新しい会話を始める (the sheet is already closing). */
+  onChat: () => void;
+  /** 編集 (the sheet is already closing). */
+  onEdit: () => void;
+}
+
+export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit }: BotMenuSheetProps) {
+  const { theme } = useTheme();
+  const bot = useBot(profile);
+  const local = useBotsLocal(), rows = useProfiles();
+  const { saveMeta, duplicateBot, deleteBot } = useBotActions();
+  const toast = useToast();
+  const runner = useRunner(toast.show);
+  const { busy, run } = runner;
+  const [step, setStep] = useState<'main' | 'folders' | 'confirm'>('main');
+  const [shown, setShown] = useState(visible);
+  if (shown !== visible) { // every opening starts at the menu
+    setShown(visible);
+    if (visible) setStep('main');
+  }
+  const { meta } = bot;
+  const folder = meta.sectionId ? folderChoices(local, rows).find((f) => f.id === meta.sectionId)?.name ?? meta.sectionName ?? 'なし' : 'なし';
+  const leave = (go: () => void) => () => { onClose(); go(); };
+
+  return (
+    <>
+      <Sheet visible={visible && step !== 'confirm'} onClose={onClose} onBack={step === 'folders' ? () => setStep('main') : onClose} label={step === 'folders' ? 'フォルダへ移動' : bot.name}
+        pad={step === 'folders' ? 16 : 12} toast={toast.node}>
+        {step === 'folders' ? (
+          <>
+            <FolderHead onBack={() => setStep('main')} />
+            <FolderPicker profile={profile} runner={runner} done={() => setStep('main')} />
+          </>
+        ) : (
+          <>
+            <View style={{ marginTop: 8, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <BotAvatar row={bot.row} meta={meta} size={60} box={48} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', lineHeight: 24, color: theme.fg }}>{bot.name}</Text>
+                {bot.tag ? <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{bot.tag}</Text> : null}
+              </View>
+              <CloseButton onPress={onClose} />
+            </View>
+            <View style={{ marginTop: 8 }}>
+              <MenuRow icon="star" label={meta.pinned ? 'お気に入りから外す' : 'お気に入りに追加'} busy={busy === 'fav'} disabled={!!busy}
+                onPress={() => run('fav', () => saveMeta(profile, { pinned: !meta.pinned }))} />
+              <MenuRow icon="square-pen" label="新しい会話を始める" disabled={!!busy} onPress={leave(onChat)} />
+              <MenuRow icon="pencil" label="編集" disabled={!!busy} onPress={leave(onEdit)} />
+              <MenuRow icon="copy" label="複製" busy={busy === 'copy'} disabled={!!busy}
+                onPress={() => run('copy', () => duplicateBot(profile), onClose)} />
+              <MenuRow icon="folder" label="フォルダへ移動" value={folder} chevron disabled={!!busy} onPress={() => setStep('folders')} />
+              <MenuRow icon="eye-off" label={meta.hidden ? '一覧に表示する' : '一覧に表示しない'} busy={busy === 'hide'} disabled={!!busy}
+                onPress={() => run('hide', () => saveMeta(profile, { hidden: !meta.hidden }))} />
+              <MenuRow icon="trash-2" iconColor={theme.red} label="削除" busy={busy === 'delete'} disabled={!!busy} onPress={() => setStep('confirm')} />
+            </View>
+          </>
+        )}
+      </Sheet>
+      <DeleteBotDialog visible={visible && step === 'confirm'} name={bot.name} onCancel={() => setStep('main')}
+        onConfirm={() => { setStep('main'); run('delete', () => deleteBot(profile), onClose); }} />
+    </>
+  );
+}

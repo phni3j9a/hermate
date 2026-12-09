@@ -39,7 +39,7 @@ D-5 の実施状況:
 | OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える | 自前リレーの応答仕様、FCM の運用（相談）、テスト Profile への導入検証 |
 | OPEN-05 | Vault / Computer Use | Vault の秘密値は入力専用。`preview.fill` はクライアント側ブラウザが前提。画面中継は RFB over WS（30 秒チケット、lease 制） | display のリモート到達性と、noVNC が WebView で動くかを確認 |
 | OPEN-06 | ライブラリ・成果物 | 添付は base64 / data URL で送れる。成果物のダウンロード経路は未特定 | `hermes_cli/web_routers/files.py` / `transfer.py` を調査 |
-| OPEN-07 | Desktop 互換 | Bot Chat、BotMeta、Inbox の既読はサーバーで共有される。**空セクションと並び順は Desktop のローカル保存** | Bot Chat の未読判定方法と、空セクションの扱いを決める |
+| OPEN-07 | Desktop 互換 | Bot Chat、BotMeta、Inbox の既読はサーバーで共有される。**空セクションと並び順は Desktop のローカル保存** | **Phase 1C で決定**: フォルダの所属は BotMeta（`sectionId` / `sectionName`）で共有し、空のフォルダと並び順は Desktop と同じく端末に保存する（一覧には中身のあるフォルダだけを出す）。Bot Chat の未読は端末だけで、開いた時点の `canonical_session.message_count` との差で数える（初めて見た Bot は既読から始める） |
 | OPEN-08 | API バージョン | `runtime.describe.capabilities` と `/api/status.auth_flows` で機能を検出できる | 対応する capability の一覧を実装側で定義する |
 | OPEN-09 | RN 構成 | **解決**: Expo 58.1.1 / RN 0.88.1 の開発ビルドで、公式クライアントが無改造のまま Pixel 3 上で動いた（hermes-api.md §5） | — |
 | OPEN-10 | 公式モバイルアプリ | beta が存在し、ソースは非公開。開発継続を決定（D-2） | 解決 |
@@ -61,4 +61,5 @@ Phase 0 で新たに見つかった事項:
   - Phase 1B 着手時に HTTP API（sessions・files・uploads・cron・profiles・models）の詳細 payload を確定する。
 - **N-2**: `cron.manage` には編集と即時実行が無い。Desktop がどう実現しているか（削除して追加し直すのか、`cron.submit` を使うのか）を確認する。
 - **N-3**: `deliver: bot-chat` で配信した cron の結果が、公式 Mobile では「ユーザーが入力したメッセージ」として表示される不具合が報告されている（#147573）。hermate ではメッセージの種別を正しく判定する必要がある。
+  - **Phase 1C で対応**: 結果の行は `role: user`・`display_kind: internal_notification`・本文が `[Cronjob "<ジョブ名>" output — …]` で始まる（hermes-api.md §4.5）。`src/hermes/bots/canonical-chat.ts` がこれをルーティンの配信と判定し、Bot Chat では利用者の発言ではなく、ルーティン名のバッジ付きの Bot の返答として表示する。実機での配信の確認は残っている。
 - **N-4**: `gui` 由来のセッションでは idle reset が効かないという報告がある（#147660）。長期の Bot Chat で圧縮が繰り返されるリスクがある。

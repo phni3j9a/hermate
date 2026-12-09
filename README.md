@@ -2,7 +2,7 @@
 
 Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
 
-**Phase 0（接続・互換性の技術検証）と経路 C 認証検証（Issue #4）は完了**。Phase 1A（Issue #8）でアプリ基盤を作った。いまのアプリでできるのは、サインイン（パスワードログイン経路 C）、接続できないときの画面（`Offline`）、設定・接続先・このアプリについて、3 タブ（チャット / Bot / コネクタ）と履歴ドロワーの骨格まで。会話・Bot・ルーティンなどの中身は Wave 2（1B / 1C / 1D）で作る。
+**Phase 0（接続・互換性の技術検証）と経路 C 認証検証（Issue #4）は完了**。Phase 1A（Issue #8）でアプリ基盤を作った。いまのアプリでできるのは、サインイン（パスワードログイン経路 C）、接続できないときの画面（`Offline`）、設定・接続先・このアプリについて、3 タブ（チャット / Bot / コネクタ）と履歴ドロワーの骨格まで。会話・Bot・ルーティンなどの中身は Wave 2（1B / 1C / 1D）で作る。Phase 1C（Issue #11）で Bot 一覧・正規 Bot Chat・Bot の詳細／作成・編集／アイコン／スキル・ツール・MCP を、Phase 1D（Issue #12）でルーティンと受信トレイを作った。
 
 ## ドキュメント
 
@@ -25,6 +25,7 @@ bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテー�
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（Cookie 保存・再接続ごとの新チケット・401・書き込みガード・サインアウト）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認（偽のクライアントで RPC の形とガードも確認）
+bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
 bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
@@ -44,8 +45,8 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限�
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデル・通知の設定を AsyncStorage に保存） |
-| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`。Wave 2 の画面のルートも定義済み）、`AppNavigator.tsx`（接続状態で画面を切り替える。Wave 2 の画面はいまは `PlaceholderScreen`） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Home と履歴ドロワーの骨格）、`bots/`・`connectors/`（タブの仮の画面） |
+| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`。Wave 2 の画面のルートも定義済み）、`AppNavigator.tsx`（接続状態で画面を切り替える。まだ作っていない Wave 2 の画面は `PlaceholderScreen`） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Home と履歴ドロワーの骨格）、`bots/`（Phase 1C、下記）、`connectors/`（タブの仮の画面） |
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
@@ -62,7 +63,23 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。実行の出力は `session.transcript` の最後の応答。
 - 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
 - テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
-- Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。タブのそばで常に更新するには、Bot タブ（1C）で `useInboxSummary()` を呼ぶ。
+- Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使うので、Bot タブを一度開いた後は常に更新される。
+
+## Bot（Phase 1C）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/hermes/bots/` | React Native に依存しない Bot のロジック。`bot-meta.ts`（`ui_meta["hermes-bots"]` の BotMeta。Desktop の `types.ts` と互換。`profiles.configure` の CAS 保存は競合したら `profiles.list` を読み直して 1 回だけ再試行し、`applied.ui_meta` で成否を判定）、`roster.ts`（お気に入り / フォルダ / 未分類 / 非表示への振り分け、実行中・要対応の絞り込み、時刻の表示）、`local-state.ts`（端末だけに置くフォルダの一覧と順序、Bot ごとの通知、未読の基準、セクションの開閉、最近の検索）、`canonical-chat.ts`（正規 Bot Chat を開く手順と、履歴の行の判定） |
+| `src/features/bots/` | `Bots`（一覧・長押しメニュー・フォルダ）、`BotSearch`、`BotChat`、`BotDetail`、`BotEdit`（作成と編集）、`Avatar`、`Skills` の画面と、Bot 用の部品・フック（`bots-store.ts`、`bot-actions.ts`、`use-bot.ts` など） |
+
+- 一覧は `profiles.list`。実行中は Bot ごとの `session.list`（`include_hidden`）で正規 Bot Chat の `running` を見る。要対応は 1D の `useInbox()` の承認待ちと、Bot Chat で見た承認・質問のイベントを合わせる。ヘッダーの「実行中 / 要対応」は受信トレイを開く。
+- フォルダの所属・お気に入り・非表示は BotMeta（`sectionId` / `sectionName` / `pinned` / `hidden`）としてサーバーに保存し、Desktop と共有する。空のフォルダと並び順は Desktop と同じく端末だけに保存する（OPEN-07）。Bot Chat の未読は端末だけで数える（開いた時点の `canonical_session.message_count` を基準にする）。
+- Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
+- **N-3**: cron の `deliver: bot-chat` の結果は、Bot Chat に `role: user`・`display_kind: internal_notification` の行（本文が `[Cronjob "<ジョブ名>" output — scheduled job, not the user. …]`）として入る。hermate はこれを利用者の発言として出さず、ルーティン名のバッジ（タップでルーティン一覧）を付けた Bot 側の返答としてまとめる。
+- アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。
+- スキル・ツール・MCP は `profiles.describe` を読み、`profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers`（どれも全体を置き換える）で切り替える。ツールを全部オフにすると既定のツールに戻る。
+- テスト中（`TEST_PROFILE_ONLY`）は、`hermate-test` 以外の Bot への変更・送信・作成・複製はガードで止まり、その旨をトーストで出す（Bot Chat は読み取りだけになる）。Bot の削除（HTTP `DELETE /api/profiles/<name>`）は確認ダイアログの後、テスト中は送らずに「テストモード中は Bot を削除できません」と出す。
+- 対象外: Bot ライブラリ（`D-Library`）、コンピューター（`D-Computer`、Phase 2D）、グループ（`D-Group*`）。一覧の送り先つき入力欄、Bot Chat の添付・音声入力、MCP サーバーの追加（`D-McpAdd`）は後の Phase で作る。
 
 ## Phase 0 PoC スクリプト
 

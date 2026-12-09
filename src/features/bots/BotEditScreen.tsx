@@ -1,0 +1,188 @@
+// D-BotEdit: create a Bot (no profile) or edit one — its look, name, description and role, its model and capabilities,
+// and (edit) deleting it. The look is drafted in avatar-draft.ts so the Avatar screen can change it before saving.
+// While the face is not fixed it follows the name (faceOf(profile name), as the list draws it).
+import React, { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon, BotFace, Card, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
+import { useHermesClient } from '../../hermes/client-context';
+import { botProfileIdentity, PROFILE_NAME_RE } from '../../hermes/bots/bot-meta';
+import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
+import type { RootScreenProps } from '../../navigation/types';
+import { useTheme } from '../../theme';
+import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
+import { BotIcon, type BotIconName } from './bot-icons';
+import { AreaField, CardRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
+import { guardMessage, useBotActions } from './bot-actions';
+import { DeleteBotDialog } from './BotMenuSheet';
+import { useToast } from './Toast';
+import { useBot, useBotAvatar } from './use-bot';
+
+function LookPill({ icon, label, onPress }: { icon: BotIconName; label: string; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityLabel={label} onPress={onPress} style={{ height: 44, justifyContent: 'center' }}>
+      <View style={{ height: 34, paddingLeft: 12, paddingRight: 14, borderRadius: 17, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <BotIcon name={icon} size={16} strokeWidth={2} />
+        <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg }}>{label}</Text>
+      </View>
+    </Tap>
+  );
+}
+
+export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>) {
+  const profile = route.params?.profile;
+  const key = profile ?? '';
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const top = useHeaderPad(52);
+  const client = useHermesClient();
+  const bot = useBot(key);
+  const picture = useBotAvatar(profile ? bot.row : undefined, bot.meta);
+  const { configure, saveMeta, createBot, deleteBot, setAvatar } = useBotActions();
+  const toast = useToast();
+
+  const [init] = useState(() => ({
+    name: profile ? bot.name : '',
+    desc: profile ? bot.row?.description || bot.meta.description || '' : '',
+    look: { face: bot.face, custom: !!(profile && bot.meta.custom) } as AvatarDraft,
+  }));
+  const [name, setName] = useState(init.name);
+  const [desc, setDesc] = useState(init.desc);
+  const [soul, setSoul] = useState('');
+  const [soulState, setSoulState] = useState<'loading' | 'ready' | 'failed'>(profile ? 'loading' : 'ready');
+  const loadedSoul = useRef('');
+  const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
+  const [asking, setAsking] = useState(false);
+  const made = useRef<string | null>(null); // a created Bot whose picture still has to be saved
+
+  const n = name.trim(), d = desc.trim();
+  const slug = botProfileIdentity(n).slug;
+  const badName = !profile && !!n && !PROFILE_NAME_RE.test(slug);
+  const auto = faceOf(profile ?? slug);
+  const who = d ? `${n} — ${d}` : n;
+
+  useEffect(() => {
+    setAvatarDraft(key, init.look);
+    return () => clearAvatarDraft(key);
+  }, [key, init]);
+  useEffect(() => setAvatarDraft(key, { auto, who }), [key, auto, who]);
+  const draft: AvatarDraft = useAvatarDraft(key) ?? init.look;
+  const image = draft.image === undefined ? picture : draft.image ?? undefined;
+  const face = shownFace({ ...draft, auto });
+
+  useEffect(() => {
+    if (!profile) return;
+    let live = true;
+    client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }).then((res) => {
+      if (!live) return;
+      loadedSoul.current = res.soul ?? '';
+      setSoul(loadedSoul.current);
+      setSoulState('ready');
+    }, () => { if (live) setSoulState('failed'); });
+    return () => { live = false; };
+  }, [client, profile]);
+
+  const reroll = () => setAvatarDraft(key, {
+    face: randomFace(face), custom: true, ...(image ? { image: picture ? null : undefined } : {}),
+  });
+
+  async function save() {
+    if (!n || badName || busy) return;
+    setBusy('save');
+    try {
+      const look = { shape: face, custom: draft.custom };
+      // an untouched look is not written back (it may be a Desktop shape this app cannot draw)
+      const touched = draft.custom !== init.look.custom || (draft.custom && draft.face !== init.look.face);
+      if (profile) {
+        const params: Record<string, unknown> = {};
+        if (d !== init.desc.trim()) params.description = d;
+        if (soulState === 'ready' && soul !== loadedSoul.current) params.soul = soul;
+        if (Object.keys(params).length) await configure(profile, params);
+        // the picture first, so the metadata never points at one that is not there
+        if (draft.image !== undefined) await setAvatar(profile, draft.image);
+        await saveMeta(profile, { ...(touched && look), title: n, description: d,
+          ...(draft.image !== undefined && { imageKind: draft.image ? 'photo' : 'shape' }) });
+      } else {
+        made.current ??= await createBot({ name: n, description: d, soul: soul.trim(), meta: { ...look, created: Date.now(), description: d } });
+        if (draft.image) {
+          await setAvatar(made.current, draft.image);
+          await saveMeta(made.current, { imageKind: 'photo' });
+        }
+      }
+      navigation.goBack();
+    } catch (e) {
+      toast.show(guardMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const remove = () => {
+    if (!profile) return;
+    setAsking(false);
+    setBusy('delete');
+    deleteBot(profile).then(() => navigation.popToTop(), (e: unknown) => {
+      toast.show(guardMessage(e));
+      setBusy(null);
+    });
+  };
+
+  return (
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+        <View style={{ alignItems: 'center' }}>
+          <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Bot の画像' : 'Bot の顔'}
+            style={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}>
+            <BotFace name={face} size={104} uri={image} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <LookPill icon="dices" label="ランダム" onPress={reroll} />
+            <LookPill icon="image" label="アイコンを選ぶ" onPress={() => navigation.navigate('Avatar', { profile: key })} />
+          </View>
+        </View>
+
+        <View style={{ marginTop: 10 }}>
+          <TextField label="名前" value={name} onChangeText={setName} placeholder="例: コハル" error={badName} maxLength={64} returnKeyType="next">
+            {badName ? <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>名前に使えない文字があります</FieldNote> : null}
+          </TextField>
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <TextField label="説明" value={desc} onChangeText={setDesc} placeholder="この Bot は何を手伝いますか？" />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <AreaField label="役割・指示" aside="任意" height={96} value={soul} onChangeText={setSoul} editable={soulState === 'ready'}
+            placeholder={soulState === 'ready' ? '口調や進め方、いつもやってほしいこと。\n空のままなら、説明をもとに用意します。' : ''}>
+            {soulState === 'loading' ? (
+              <View accessible accessibilityLabel="読み込んでいます" style={{ position: 'absolute', top: 14, left: 16 }}><Spinner size={16} /></View>
+            ) : null}
+          </AreaField>
+          {soulState === 'failed' ? <View style={{ marginTop: 6 }}><FieldNote>{'役割・指示を読み込めませんでした。\nここは変更されません。'}</FieldNote></View> : null}
+        </View>
+
+        <Card style={{ marginTop: 20 }}>
+          <CardRow icon="cpu" label="モデル" value={profile ? bot.row?.model || '既定のモデル' : '既定のモデル'}
+            onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : undefined} />
+          <Separator left={48} />
+          <CardRow icon="sliders-horizontal" label="詳細設定" value="スキル、ツール、MCP" disabled={!profile}
+            onPress={() => profile && navigation.navigate('Skills', { profile })} />
+        </Card>
+
+        {profile ? (
+          <View style={{ marginTop: 12 }}>
+            <QuietAction icon="trash-2" danger label="Bot を削除" busy={busy === 'delete'} disabled={!!busy} onPress={() => setAsking(true)} />
+          </View>
+        ) : null}
+      </ScrollView>
+
+      <ScreenHeader
+        title={profile ? 'Bot を編集' : '新しい Bot'}
+        left={profile ? <HeaderBack label="詳細に戻る" onPress={() => navigation.goBack()} />
+          : <HeaderCircleButton icon="x" label="作成をやめる" onPress={() => navigation.goBack()} />}
+        right={<HeaderAction label={profile ? '保存' : '作成'} disabled={!n || badName} busy={busy === 'save'} onPress={() => void save()} />}
+      />
+      <DeleteBotDialog visible={asking} name={bot.name} onCancel={() => setAsking(false)} onConfirm={remove} />
+      {toast.node}
+    </KeyboardAvoidingView>
+  );
+}

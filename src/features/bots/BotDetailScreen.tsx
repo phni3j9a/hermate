@@ -1,0 +1,129 @@
+// D-BotDetail: a Bot's face and name, what it can do (routines, skills, connectors, notifications) and where it sits
+// in the list (favourite, folder, hidden). The mock's ライブラリ (D-Library, out of scope) and コンピューター (Phase 2D)
+// rows are left out. Notifications are a per-device preference; the rest is the Bot's shared metadata.
+import React, { useCallback, useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Card, EmptyState, HeaderBack, ScreenHeader, Separator, Spinner, Tap, useHeaderPad } from '../../components';
+import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
+import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
+import type { RootScreenProps } from '../../navigation/types';
+import { useTheme } from '../../theme';
+import { BotAvatar } from './BotAvatar';
+import { BotIcon } from './bot-icons';
+import { CardRow } from './bot-parts';
+import { guardMessage, useBotActions } from './bot-actions';
+import { FolderSheet } from './BotMenuSheet';
+import { updateBotsLocal, useBotsLocal } from './bots-store';
+import { useToast } from './Toast';
+import { useBot } from './use-bot';
+
+type Flag = 'pinned' | 'hidden';
+
+export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetail'>) {
+  const { profile } = route.params;
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const top = useHeaderPad(40);
+  const client = useHermesClient();
+  const rows = useProfiles();
+  const bot = useBot(profile);
+  const local = useBotsLocal();
+  const { saveMeta } = useBotActions();
+  const toast = useToast();
+  const [routines, setRoutines] = useState<number | null>(null);
+  const [folderOpen, setFolderOpen] = useState(false);
+  // switches show the new value at once; it is dropped (back to the server's) when the write settles
+  const [pending, setPending] = useState<Partial<Record<Flag, boolean>>>({});
+
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
+    if (routineScope(profile) !== profile) return void setRoutines(null);
+    fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
+    return () => { live = false; };
+  }, [client, profile]));
+
+  const back = <HeaderBack label="会話に戻る" onPress={() => navigation.goBack()} />;
+  if (!bot.row) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        {rows.length ? (
+          <EmptyState icon="circle-alert" title="Bot が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
+        ) : (
+          <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
+        )}
+        <ScreenHeader left={back} />
+      </View>
+    );
+  }
+
+  const { row, meta } = bot;
+  const flag = (key: Flag) => pending[key] ?? !!meta[key];
+  const flip = (key: Flag) => (on: boolean) => {
+    setPending((p) => ({ ...p, [key]: on }));
+    saveMeta(profile, { [key]: on })
+      .catch((e: unknown) => toast.show(guardMessage(e)))
+      .finally(() => setPending((p) => {
+        if (p[key] !== on) return p; // a later flip is still on its way
+        const { [key]: _, ...rest } = p;
+        return rest;
+      }));
+  };
+  const folder = meta.sectionId
+    ? folderChoices(local, rows).find((f) => f.id === meta.sectionId)?.name ?? meta.sectionName ?? 'なし'
+    : 'なし';
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+        <View style={{ alignItems: 'center' }}>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <BotAvatar row={row} meta={meta} size={112} />
+          </View>
+          <Text accessibilityRole="header" style={{ marginTop: 2, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
+            {bot.name}
+          </Text>
+          {bot.tag ? <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2, textAlign: 'center' }}>{bot.tag}</Text> : null}
+        </View>
+
+        <Card style={{ marginTop: 20 }}>
+          <CardRow icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines} 件` : undefined}
+            onPress={() => navigation.navigate('Routines', { profile })} />
+          <Separator left={48} />
+          <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
+            onPress={() => navigation.navigate('Skills', { profile })} />
+          <Separator left={48} />
+          <CardRow icon="plug" label="コネクタ" onPress={() => navigation.navigate('Main', { screen: 'Connectors' })} />
+          <Separator left={48} />
+          <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
+            onChange: (on) => void updateBotsLocal((s) => setNotify(s, profile, on)).catch(() => toast.show('保存できませんでした')) }} />
+        </Card>
+
+        <Card style={{ marginTop: 16 }}>
+          <CardRow icon="star" label="お気に入り" toggle={{ value: flag('pinned'), onChange: flip('pinned') }} />
+          <Separator left={48} />
+          <CardRow icon="folder" label="フォルダ" value={folder} onPress={() => setFolderOpen(true)} />
+          <Separator left={48} />
+          <CardRow icon="eye-off" label="一覧に表示しない" toggle={{ value: flag('hidden'), onChange: flip('hidden') }} />
+        </Card>
+      </ScrollView>
+
+      <ScreenHeader
+        left={back}
+        right={
+          <Tap accessibilityLabel="編集" onPress={() => navigation.navigate('BotEdit', { profile })}
+            style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
+              flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+            <BotIcon name="pencil" size={17} strokeWidth={2.2} />
+            <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>編集</Text>
+          </Tap>
+        }
+      />
+      <FolderSheet profile={profile} visible={folderOpen} onClose={() => setFolderOpen(false)} />
+      {toast.node}
+    </View>
+  );
+}

@@ -1,0 +1,75 @@
+import type { ProfileRow } from '../transport/client';
+import type { ProfilesConfigureResult } from '../vendor/gateway-contract.generated';
+import { faceOf } from '../../components/face-colors';
+import { FACES } from '../../components/faces';
+
+export const BOT_META_KEY = 'hermes-bots';
+export interface BotMeta {
+  title?: string; description?: string; shape?: string; color?: string; custom?: boolean;
+  imageKind?: 'photo' | 'shape'; pinned?: boolean; hidden?: boolean; sectionId?: string | null;
+  sectionName?: string | null; created?: number; [k: string]: unknown;
+}
+export function readBotMeta(row: ProfileRow | undefined): BotMeta {
+  const raw = row?.ui_meta?.[BOT_META_KEY];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const m: BotMeta = { ...raw };
+  for (const key of ['title', 'description', 'shape', 'color', 'sectionId', 'sectionName']) {
+    if (typeof m[key] !== 'string' && !(key.startsWith('section') && m[key] === null)) delete m[key];
+  }
+  for (const key of ['custom', 'pinned', 'hidden']) if (typeof m[key] !== 'boolean') delete m[key];
+  if (m.imageKind !== 'photo' && m.imageKind !== 'shape') delete m.imageKind;
+  if (!Number.isFinite(m.created)) delete m.created;
+  return m;
+}
+export function metaRevision(row: ProfileRow | undefined) {
+  const rev = row?.ui_meta_revisions?.[BOT_META_KEY];
+  return typeof rev === 'number' && Number.isInteger(rev) && rev >= 0 ? rev : null;
+}
+export function displayName(row: ProfileRow, meta = readBotMeta(row)) {
+  return meta.title?.trim() || row.display_name?.trim() || row.name.trim();
+}
+export function botTag(row: ProfileRow, meta = readBotMeta(row)) {
+  return row.description?.trim() || meta.description?.trim() || '';
+}
+export function faceKeyOf(row: ProfileRow, meta = readBotMeta(row)) {
+  return meta.custom && meta.shape && Object.prototype.hasOwnProperty.call(FACES, meta.shape) ? meta.shape : faceOf(row.name);
+}
+export function slugifyProfileName(value: string) {
+  const slug = value.normalize('NFC').replace(/[\p{L}\p{N}]/gu, ch => {
+    const base = ch.normalize('NFKD').replace(/\p{M}+/gu, '');
+    return /^[a-zA-Z0-9]+$/.test(base) ? base : `-u${ch.codePointAt(0)!.toString(16)}-`;
+  }).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+  if (slug.length <= 64) return slug;
+  const cut = slug.slice(0, 64);
+  const boundary = slug[64] === '-' ? 64 : cut.lastIndexOf('-');
+  return (boundary > 0 ? cut.slice(0, boundary) : cut).replace(/[-_]+$/, '');
+}
+export function botProfileIdentity(name: string) {
+  const title = name.trim();
+  return { slug: slugifyProfileName(title), title: /[^\x00-\x7f]/.test(title) ? title : '' };
+}
+export const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export interface BotMetaDeps {
+  listProfiles(): Promise<ProfileRow[]>;
+  configure(params: Record<string, unknown>): Promise<ProfilesConfigureResult>;
+}
+export class BotMetaError extends Error {
+  constructor(public reason: 'missing' | 'conflict' | 'not_applied') { super(reason); }
+}
+export async function saveBotMeta(deps: BotMetaDeps, name: string, patch: Partial<BotMeta>): Promise<BotMeta> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const row = (await deps.listProfiles()).find(r => r.name === name);
+    if (!row) throw new BotMetaError('missing');
+    const next = { ...readBotMeta(row), ...patch };
+    delete next.image;
+    delete next.chat;
+    for (const key of Object.keys(patch)) if (patch[key] === undefined) delete next[key];
+    const rev = metaRevision(row);
+    const result = await deps.configure({ name, ui_meta: { [BOT_META_KEY]: next },
+      ...(rev !== null && { ui_meta_expected_revisions: { [BOT_META_KEY]: rev } }) });
+    if (result.applied?.ui_meta_conflicts) continue;
+    if (result.applied?.ui_meta !== true) throw new BotMetaError('not_applied');
+    return next;
+  }
+  throw new BotMetaError('conflict');
+}

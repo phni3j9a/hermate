@@ -1,0 +1,94 @@
+// Pieces shared by the Bot detail / edit / avatar / skills screens: a card row with a Lucide icon (ListRow only takes
+// AppIcon names), the header's text action (hact / hactoff), a multi-line field, and the quiet action under a card.
+import React from 'react';
+import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { AppSwitch, PressableRow, Spinner, Tap } from '../../components';
+import { FACES } from '../../components/faces';
+import { useTheme } from '../../theme';
+import { BotIcon, type BotIconName } from './bot-icons';
+
+/** A face key other than `except` (ren-thinking is a state of ren, not a face). */
+export function randomFace(except: string, pool: readonly string[] = Object.keys(FACES).filter((k) => k !== 'ren-thinking')) {
+  const rest = pool.filter((k) => k !== except);
+  return rest[Math.floor(Math.random() * rest.length)] ?? except;
+}
+
+/** row / navrow: icon 20 fg2, the label (and a one-line note under it), a value, then a chevron or a switch. */
+export function CardRow({ icon, label, note, value, onPress, disabled, toggle, strong }: {
+  icon?: BotIconName; label: string; note?: string; value?: string; onPress?: () => void; disabled?: boolean;
+  /** The label at 500 (a name in a list). */
+  strong?: boolean;
+  toggle?: { value: boolean; onChange: (on: boolean) => void };
+}) {
+  const { theme } = useTheme();
+  const body = (
+    <>
+      {icon ? <BotIcon name={icon} size={20} strokeWidth={2} color={theme.fg2} /> : null}
+      <View style={{ flex: 1, minWidth: 0, paddingVertical: note ? 10 : 0, gap: 2 }}>
+        <Text numberOfLines={note ? 1 : undefined} style={{ fontSize: 16, lineHeight: 22, fontWeight: strong ? '500' : '400', color: theme.fg }}>{label}</Text>
+        {note ? <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{note}</Text> : null}
+      </View>
+      {value ? <Text numberOfLines={1} style={{ flexShrink: 1, maxWidth: '50%', fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
+      {toggle ? <AppSwitch label={label} value={toggle.value} onValueChange={toggle.onChange} />
+        : onPress || disabled ? <BotIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
+    </>
+  );
+  const style = { minHeight: note ? 64 : 52, paddingLeft: 16, paddingRight: toggle ? 12 : 16,
+    flexDirection: 'row', alignItems: 'center', gap: 12, opacity: disabled ? 0.5 : 1 } as const;
+  if (!onPress || disabled) {
+    return <View accessible={!toggle} accessibilityState={disabled ? { disabled: true } : undefined}
+      accessibilityLabel={toggle ? undefined : [label, note, value].filter(Boolean).join('、')} style={style}>{body}</View>;
+  }
+  return <PressableRow accessibilityLabel={value ? `${label}、${value}` : label} onPress={onPress} style={style}>{body}</PressableRow>;
+}
+
+/** The header's text action: hact (inv) when it can act, hactoff (fill, fg2) when not; a spinner while it works. */
+export function HeaderAction({ label, onPress, disabled, busy }: { label: string; onPress: () => void; disabled?: boolean; busy?: boolean }) {
+  const { theme } = useTheme();
+  const off = disabled || busy;
+  return (
+    <Tap accessibilityLabel={label} accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={onPress}
+      style={{ height: 44, minWidth: 64, paddingHorizontal: 18, borderRadius: 22, boxShadow: disabled ? undefined : theme.elev,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+      {/* the fill is remounted per state rather than recoloured (Fabric's rounded-background rule) */}
+      <View key={disabled ? 'off' : 'on'} style={[StyleSheet.absoluteFill, { borderRadius: 22, backgroundColor: disabled ? theme.fill : theme.inv }]} />
+      {busy ? <Spinner size={14} /> : null}
+      <Text style={{ fontSize: 15, fontWeight: '600', color: disabled ? theme.fg2 : theme.invfg }}>{label}</Text>
+    </Tap>
+  );
+}
+
+/** lab + a multi-line field (field; height auto, 14 / 16 padding), with an optional mark at the label's right. */
+export function AreaField({ label, aside, height, children, ...input }: Omit<TextInputProps, 'style'> & {
+  label: string; aside?: string; height: number; children?: React.ReactNode;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ paddingHorizontal: 4, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+        {aside ? <Text style={{ fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{aside}</Text> : null}
+      </View>
+      <View style={{ paddingVertical: 14, paddingHorizontal: 16, borderRadius: 16, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+        <TextInput multiline accessibilityLabel={label} placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
+          textAlignVertical="top" style={{ height, padding: 0, fontSize: 15, lineHeight: 24, color: theme.fg }} {...input} />
+        {children}
+      </View>
+    </View>
+  );
+}
+
+/** A 48 dp action without a background under a card; a red icon marks a destructive one. */
+export function QuietAction({ icon, label, onPress, busy, disabled, danger }: {
+  icon: BotIconName; label: string; onPress: () => void; busy?: boolean; disabled?: boolean; danger?: boolean;
+}) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityLabel={label} accessibilityState={{ disabled: !!(disabled || busy), busy: !!busy }} disabled={disabled || busy} onPress={onPress}
+      style={{ alignSelf: 'center', height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      {busy ? <View style={{ width: 18, alignItems: 'center' }}><Spinner size={16} /></View>
+        : <BotIcon name={icon} size={18} strokeWidth={2} color={danger ? theme.red : theme.fg} />}
+      <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{label}</Text>
+    </Tap>
+  );
+}
