@@ -17,11 +17,13 @@ export interface PushCredentials {
   deviceId: string;
   registeredAt: string;
   profile: string;
+  /** The Gateway origin it was paired through: an install key is never offered to another Gateway. */
+  origin: string;
 }
 
 /** D-Push's states (the mock's five, plus `signin`: dev-attach has no HTTP session to pair with). */
 export type PushPhase = 'ok' | 'perm' | 'plugin' | 'off' | 'busy' | 'signin';
-export type PushError = PushErrorCode | 'fcm_unavailable';
+export type PushError = PushErrorCode | 'fcm_unavailable' | 'relay_mismatch';
 
 export interface PushStatus {
   phase: PushPhase;
@@ -36,6 +38,8 @@ export interface PushDeps {
   client: Pick<HermesClient, 'requestHttp'>;
   /** The Hermes profile to pair (TEST_PROFILE while TEST_PROFILE_ONLY). */
   profile: string;
+  /** The signed-in Gateway origin; null under dev-attach (no HTTP session, so nothing can be paired). */
+  origin(): string | null;
   store: {
     load(): Promise<PushCredentials | null>;
     save(creds: PushCredentials): Promise<void>;
@@ -59,10 +63,15 @@ export interface PushDeps {
 
 const codeOf = (e: unknown): PushError => (e instanceof PushApiError ? e.code : 'gateway');
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+/** Stored credentials that belong to this Gateway and profile (dev-attach cannot tell, so it trusts them). */
+function ownOf(deps: PushDeps, creds: PushCredentials | null): PushCredentials | null {
+  const origin = deps.origin();
+  return creds && creds.profile === deps.profile && (origin === null || creds.origin === origin) ? creds : null;
+}
 
 /** The state D-Push opens in. Local credentials win when the Gateway cannot be asked (offline, dev-attach). */
 export async function checkPush(deps: PushDeps): Promise<PushStatus> {
-  const creds = await deps.store.load();
+  const creds = ownOf(deps, await deps.store.load());
   const permission = await deps.device.permission();
   if (creds && permission !== 'granted') return { phase: 'perm', creds };
   try {
@@ -81,23 +90,31 @@ export async function checkPush(deps: PushDeps): Promise<PushStatus> {
 export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise<PushStatus> {
   const relayUrl = normalizeRelayUrl(relayUrlInput);
   const stored = await deps.store.load();
+  const own = ownOf(deps, stored);
   let permission = await deps.device.permission();
   if (permission !== 'granted') permission = await deps.device.requestPermission();
-  if (permission !== 'granted') return { phase: 'perm', creds: stored };
+  if (permission !== 'granted') return { phase: 'perm', creds: own };
   let token: string;
   try {
     token = await deps.device.fcmToken();
   } catch {
-    return { phase: 'off', creds: stored, error: 'fcm_unavailable' };
+    return { phase: 'off', creds: own, error: 'fcm_unavailable' };
   }
+  const origin = deps.origin();
+  if (!origin) return { phase: 'signin', creds: own, error: 'no_http_session' };
   try {
     let pair;
     try {
-      pair = await pairGateway(deps.client, deps.profile, relayUrl, stored?.installKey);
+      pair = await pairGateway(deps.client, deps.profile, relayUrl, own?.installKey);
     } catch (e) {
       // Our stored key lost to another pairing on the Gateway: adopt the Gateway's key (never rotate it).
-      if (!(e instanceof PushApiError && e.code === 'conflict' && stored)) throw e;
+      if (!(e instanceof PushApiError && e.code === 'conflict' && own)) throw e;
       pair = await pairGateway(deps.client, deps.profile, relayUrl);
+    }
+    // An operator-configured relay (config.yaml / env) wins on the Gateway: registering this device with another
+    // relay would look fine here and never deliver, so stop before the token goes anywhere.
+    if (!pair.notificationsReady || normalizeRelayUrl(pair.relayUrl) !== relayUrl) {
+      return { phase: 'off', creds: own, error: 'relay_mismatch' };
     }
     const deviceId = stored?.deviceId ?? `hm-${hex(deps.device.randomBytes(16))}`;
     const { registeredAt } = await registerRelayDevice(relayUrl, pair.installKey, {
@@ -109,15 +126,15 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
     }
     const creds: PushCredentials = {
       installKey: pair.installKey, installId: pair.installId, previewKey: pair.previewKey,
-      relayUrl, deviceId, registeredAt, profile: deps.profile,
+      relayUrl, deviceId, registeredAt, profile: deps.profile, origin,
     };
     await deps.store.save(creds);
     await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled);
     return { phase: 'ok', creds };
   } catch (e) {
     const error = codeOf(e);
-    if (e instanceof PushApiError && e.code === 'gateway' && e.status === 404) return { phase: 'plugin', creds: stored };
-    return { phase: error === 'no_http_session' ? 'signin' : 'off', creds: stored, error };
+    if (e instanceof PushApiError && e.code === 'gateway' && e.status === 404) return { phase: 'plugin', creds: own };
+    return { phase: error === 'no_http_session' ? 'signin' : 'off', creds: own, error };
   }
 }
 
@@ -151,12 +168,17 @@ export async function sendTestPush(deps: PushDeps, creds: PushCredentials): Prom
   await sendRelayTestPush(creds.relayUrl, creds.installKey, creds.deviceId, sealed, { fetchImpl: deps.fetchImpl });
 }
 
-/** Re-registers (upsert) with the current FCM token and notification prefs. No-op when not paired. */
-export async function syncRelayDevice(deps: PushDeps): Promise<void> {
+/**
+ * Re-registers (upsert) with the FCM token (`token`, else fetched) and the current notification prefs.
+ * Returns the token sent, or null when not paired.
+ */
+export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<string | null> {
   const creds = await deps.store.load();
-  if (!creds) return;
+  if (!creds) return null;
+  const fcmToken = token ?? await deps.device.fcmToken();
   await registerRelayDevice(creds.relayUrl, creds.installKey, {
-    device_id: creds.deviceId, fcm_token: await deps.device.fcmToken(), platform: 'android', label: deps.device.label(),
+    device_id: creds.deviceId, fcm_token: fcmToken, platform: 'android', label: deps.device.label(),
     prefs: relayPrefsOf(deps.prefs().notifications),
   }, { fetchImpl: deps.fetchImpl });
+  return fcmToken;
 }

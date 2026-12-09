@@ -2,7 +2,7 @@
 
 Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
 
-**Phase 0（接続・互換性の技術検証）・経路 C 認証検証（Issue #4）・Phase 1（基本クライアント: 1A 基盤 #8 / 1B 通常 Chat #10 / 1C Bot #11 / 1D ルーティン＆受信トレイ #12）まで実装完了**（現在は `TEST_PROFILE_ONLY` ガードにより `hermate-test` 限定）。サインイン（パスワードログイン経路 C）、通常 Chat（履歴・検索・アーカイブ・ストリーミング・Markdown・ツール詳細・承認/質問・モデル選択）、Bot 一覧・正規 Bot Chat・詳細/編集・アバター・スキル/ツール/MCP、ルーティン（一覧・作成・実行履歴）、受信トレイ（既読共有・承認待ち）、設定・オフライン画面が揃っている。次は Phase 1 の実機試用・本番 Profile 解禁判断、および Phase 2（Push・添付/音声入力・Connectors/MCP/Vault・Computer Use・グループ）。
+**Phase 0（接続・互換性の技術検証）・経路 C 認証検証（Issue #4）・Phase 1（基本クライアント: 1A 基盤 #8 / 1B 通常 Chat #10 / 1C Bot #11 / 1D ルーティン＆受信トレイ #12）まで実装完了**（現在は `TEST_PROFILE_ONLY` ガードにより `hermate-test` 限定）。サインイン（パスワードログイン経路 C）、通常 Chat（履歴・検索・アーカイブ・ストリーミング・Markdown・ツール詳細・承認/質問・モデル選択）、Bot 一覧・正規 Bot Chat・詳細/編集・アバター・スキル/ツール/MCP、ルーティン（一覧・作成・実行履歴）、受信トレイ（既読共有・承認待ち）、設定・オフライン画面が揃っている。**Phase 2A-2（Android Push のアプリ側、#18）** として、パッケージ名を `app.hermate` に確定し、Push のペアリング・E2E 暗号化プレビューの復号（アプリ終了中も）・D-Push 画面・通知タップの遷移を実装した（実機での受信確認は未了）。次は Push の実機確認、Phase 1 の実機試用・本番 Profile 解禁判断、および Phase 2 の残り（添付/音声入力・Connectors/MCP/Vault・Computer Use・グループ）。
 
 ## ドキュメント
 
@@ -18,7 +18,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 ```sh
 npm ci
 export ANDROID_HOME=~/Android/Sdk
-npx expo run:android            # Pixel 3 などの実機に開発ビルドを入れる
+npx expo run:android            # Pixel 3 などの実機に開発ビルドを入れる（app.hermate。Firebase の設定は下の「Push」）
 npm run typecheck
 bun poc/test-chat-guard.ts      # 偽の Gateway で、テスト Profile 以外への書き込みが拒否されることを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
@@ -27,15 +27,16 @@ bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認（偽のクライアントで RPC の形とガードも確認）
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
+bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
-bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限定のチケットで接続（チケットはログに出さない）
+bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレー用の 9125）+ `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
 
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
 - 書き込み（送信・停止など）は、接続先が `hermate-test` のときだけ許可している。スイッチは `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` の 1 か所（PoC の `chat.ts` も同じ方針）。有効な間は次のとおり。
   - WS のチケットは `hermate-test` 専用（`/api/webapp/socket-ticket?socket=gateway&profile=hermate-test`）。
   - `writeRpc` は宛先（`profile`、`profiles.*` では `name`）が `hermate-test` のときだけ送る。`readRpc` は読み取りのメソッド（`*.list` / `*.describe` / `*.info` など）しか送らない。
-  - HTTP の書き込み（GET / HEAD 以外）は送らない。Wave 2 で必要になったら、ルートごとに宛先を確かめる処理を足す。
+  - HTTP の書き込み（GET / HEAD 以外）は送らない。例外は Push のペアリング `/api/plugins/hermes-mobile-app-connector/pair?profile=hermate-test` への `POST` / `DELETE` だけ（パスとクエリを文字どおり比較する `isTestHttpWrite`）。
 
 ## アプリの構成（Phase 1A）
 
@@ -92,6 +93,19 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - スキル・ツール・MCP は `profiles.describe` を読み、`profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers`（どれも全体を置き換える）で切り替える。ツールを全部オフにすると既定のツールに戻る。
 - テスト中（`TEST_PROFILE_ONLY`）は、`hermate-test` 以外の Bot への変更・送信・作成・複製はガードで止まり、その旨をトーストで出す（Bot Chat は読み取りだけになる）。Bot の削除（HTTP `DELETE /api/profiles/<name>`）は確認ダイアログの後、テスト中は送らずに「テストモード中は Bot を削除できません」と出す。
 - 対象外: Bot ライブラリ（`D-Library`）、コンピューター（`D-Computer`、Phase 2D）、グループ（`D-Group*`）。一覧の送り先つき入力欄、Bot Chat の添付・音声入力、MCP サーバーの追加（`D-McpAdd`）は後の Phase で作る。
+
+## Push（Phase 2A-2）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/hermes/push/` | React Native に依存しない Push のロジック。`crypto.ts`（公式プラグインの `push/privacy.py` と互換な AES-256-GCM。`@noble/ciphers`）、`api.ts`（Gateway `/pair` と自前リレーの `/devices/*`、リレー URL の既定値と検証）、`service.ts`（D-Push の確認・開始・停止・テスト通知・再登録の流れ）、`deep-link.ts`（`hermate://push-open?…` の検証と遷移先）。`store.ts` だけは RN 用（`expo-secure-store` とネイティブの `HermatePushNative`） |
+| `src/features/notifications/` | `PushSettingsScreen`（D-Push）、`use-push.ts`（画面用フック、設定画面の「有効 / 未設定」、通知タップの遷移、起動時とトークン更新時のリレー再登録） |
+| `plugins/withHermatePush.js` | Config Plugin。prebuild で Kotlin（`plugins/hermate-push/kotlin/`）を `android/` に入れる。`HermateFirebaseMessagingService` がアプリ終了中でも data-only FCM を受け、Android Keystore で守った `preview_key` で復号して通知を出す |
+
+- **Firebase**: `google-services.json` はリポジトリに入れない。`HERMATE_GOOGLE_SERVICES_FILE`、無ければ `~/.config/hermate/google-services.json` があるときだけ `app.config.js` が設定に入れる（無い環境でもビルドはできるが、Push は使えない）。
+- **リレー URL**: D-Push の「リレー」で変えられる。既定は、USB 開発（`adb reverse`）なら `http://127.0.0.1:9125`、tailnet の `https://<host>:8444` なら `https://<host>:8445`。
+- **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。「この端末への通知を止める」は、リレーの端末登録と Gateway のペアリングを消し、端末の鍵も消す。
+- **ビルドの注意**: この Mac mini の `java-21-openjdk` には `javac` が無く、Gradle の toolchain 自動検出がそれを選ぶと失敗した。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
 
 ## Phase 0 PoC スクリプト
 

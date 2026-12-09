@@ -29,6 +29,7 @@ const PHASE: Record<PushPhase, { icon?: IconName; title: string; sub: string }> 
 const ERROR_TEXT: Partial<Record<PushError, string>> = {
   relay_unreachable: 'リレーにつながりません。\nリレー URL と接続を確かめてください。',
   relay_rejected: 'リレーに断られました。',
+  relay_mismatch: 'サーバー側で別のリレーが設定されています。\nリレー URL をサーバーの設定に合わせてください。',
   fcm_unavailable: 'この端末では通知を受け取れません\n（Firebase が未設定のビルド）。',
   auth: 'サインインし直してください。',
   test_mode: 'テストモード中は hermate-test 以外を登録できません。',

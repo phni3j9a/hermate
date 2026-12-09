@@ -43,6 +43,18 @@ export interface PairResult {
 }
 
 const pairPath = (profile: string) => `${PUSH_PAIR_PATH}?profile=${encodeURIComponent(profile)}`;
+// POST / DELETE /pair wait up to 15 s for the running gateway to reconcile before answering (pair_api.py), past
+// HermesClient's 10 s default: give them their own deadline.
+export const PAIR_WRITE_TIMEOUT_MS = 30_000;
+async function pairWrite(client: HttpClient, profile: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PAIR_WRITE_TIMEOUT_MS);
+  try {
+    return await client.requestHttp(pairPath(profile), { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const isHex64 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 
 function gatewayError(e: unknown): PushApiError {
@@ -80,7 +92,7 @@ export async function getPairStatus(client: HttpClient, profile: string): Promis
 export async function pairGateway(client: HttpClient, profile: string, relayUrl: string, installKey?: string): Promise<PairResult> {
   let body: Record<string, unknown>;
   try {
-    const response = await client.requestHttp(pairPath(profile), {
+    const response = await pairWrite(client, profile, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ relay_url: relayUrl, ...(installKey ? { install_key: installKey } : {}) }),
@@ -104,7 +116,7 @@ export async function pairGateway(client: HttpClient, profile: string, relayUrl:
 /** `DELETE …/pair?profile=`: removes the plugin's stored pairing (the preview key is never rotated). */
 export async function unpairGateway(client: HttpClient, profile: string): Promise<void> {
   try {
-    await client.requestHttp(pairPath(profile), { method: 'DELETE' });
+    await pairWrite(client, profile, { method: 'DELETE' });
   } catch (e) {
     throw gatewayError(e);
   }

@@ -13,7 +13,9 @@ import {
   checkPush, disablePush, enablePush, sendTestPush, syncRelayDevice, type Permission, type PushDeps, type PushStatus,
 } from '../../hermes/push/service';
 import { pushNative, pushStore } from '../../hermes/push/store';
-import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient, type ProfileRow } from '../../hermes/transport/client';
+import {
+  TEST_PROFILE, TEST_PROFILE_ONLY, type ConnectionState, type HermesClient, type ProfileRow,
+} from '../../hermes/transport/client';
 import type { RootStackParamList } from '../../navigation/types';
 import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
 
@@ -27,6 +29,7 @@ export function pushDeps(client: HermesClient): PushDeps {
   return {
     client,
     profile: PUSH_PROFILE,
+    origin: () => client.getSnapshot().origin,
     store: pushStore,
     native: pushNative,
     device: {
@@ -62,9 +65,15 @@ export function usePushPaired(): boolean | null {
   return useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => paired);
 }
 
-/** After a notification toggle in Settings: send the new prefs to the relay (no-op when not paired). */
-export function syncPushPrefs(client: HermesClient): void {
-  void syncRelayDevice(pushDeps(client)).catch(() => {}); // the next sync (app start, D-Push) retries
+let lastToken: string | null = null;
+/**
+ * Sends the current prefs and FCM token to the relay (no-op when not paired): after a notification toggle in
+ * Settings, at launch, and when FCM reports a token. `token` comes from that report and is used as is: fetching it
+ * again would make expo-notifications report it again (a register loop).
+ */
+export function syncPushPrefs(client: HermesClient, token?: string): void {
+  if (token && token === lastToken) return;
+  void syncRelayDevice(pushDeps(client), token).then((t) => { lastToken = t; }, () => {}); // the next sync retries
 }
 
 // ---- D-Push ----
@@ -83,9 +92,8 @@ export function usePush() {
     void task()
       .catch((): PushStatus => ({ phase: 'off', creds: null, error: 'gateway' }))
       .then((next) => {
-        if (!mounted.current) return;
-        setStatus(next);
-        setPaired(!!next.creds);
+        setPaired(!!next.creds); // also after leaving the screen mid-request, so Settings shows the outcome
+        if (mounted.current) setStatus(next);
       });
   }, []);
 
@@ -122,9 +130,10 @@ export function usePush() {
     stop: () => run(() => disablePush(deps)),
     /** Rejects on failure (the row shows it). */
     sendTest: () => (status.creds ? sendTestPush(deps, status.creds) : Promise.reject(Error('Not paired'))),
+    /** The native (killed-state) flag first: the switch only shows "hidden" once notifications really are. */
     setPreview: async (on: boolean) => {
-      await updatePrefs({ pushPreviewEnabled: on });
       await pushNative.setPreviewEnabled(on);
+      await updatePrefs({ pushPreviewEnabled: on });
     },
     /** null = back to the derived default. Re-pairs when already receiving so the Gateway and relay follow. */
     setRelayUrl: async (url: string | null) => {
@@ -138,6 +147,10 @@ export function usePush() {
 // ---- app-wide: hermate://push-open routing and relay re-sync ----
 
 type Nav = NavigationContainerRefWithCurrent<RootStackParamList>;
+
+// A Bot's session id only tells its Bot Chat from a plain chat once profiles.list is in (unless offline: go anyway).
+const canGo = (p: PushOpenParams, rows: ProfileRow[], state: ConnectionState) =>
+  !(p.profile && p.profile !== 'default' && p.session_id && !rows.length && state !== 'offline');
 
 function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
   const target = resolvePushTarget(params, profiles);
@@ -156,14 +169,15 @@ function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
  */
 export function usePushLinks(nav: Nav, ready: boolean) {
   const client = useHermesClient();
-  const { profiles } = useAuthState();
+  const { profiles, state } = useAuthState();
   const pending = useRef<PushOpenParams | null>(null);
-  const live = useRef({ ready, profiles });
-  live.current = { ready, profiles };
+  const live = useRef({ ready, profiles, state });
+  live.current = { ready, profiles, state };
 
   const open = useCallback((params: PushOpenParams | null) => {
     if (!params) return;
-    if (live.current.ready && nav.isReady()) go(nav, params, live.current.profiles);
+    const { ready: up, profiles: rows, state: s } = live.current;
+    if (up && nav.isReady() && canGo(params, rows, s)) go(nav, params, rows);
     else pending.current = params;
   }, [nav]);
 
@@ -182,16 +196,18 @@ export function usePushLinks(nav: Nav, ready: boolean) {
   }, [open]);
 
   useEffect(() => {
-    if (!ready || !pending.current || !nav.isReady()) return;
+    if (!ready || !pending.current || !nav.isReady() || !canGo(pending.current, profiles, state)) return;
     const params = pending.current;
     pending.current = null;
     go(nav, params, profiles);
-  }, [ready, nav, profiles]);
+  }, [ready, nav, profiles, state]);
 
   // Once per launch, and when FCM rotates the token: re-register so the relay has the current token and prefs.
   useEffect(() => {
     syncPushPrefs(client);
-    const sub = Notifications.addPushTokenListener(() => syncPushPrefs(client));
+    const sub = Notifications.addPushTokenListener((t) => {
+      if (typeof t.data === 'string' && t.data) syncPushPrefs(client, t.data);
+    });
     return () => sub.remove();
   }, [client]);
 }

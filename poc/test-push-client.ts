@@ -118,6 +118,8 @@ const sent: string[] = [];
 let pluginInstalled = true;
 let gatewayKey: string | null = null;
 let pairStatus = 200;
+let operatorRelay: string | null = null; // a relay URL set in the Gateway's config.yaml / env wins over the app's
+let lastPairBody: Record<string, unknown> | null = null;
 const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const path = url.pathname + url.search;
@@ -129,19 +131,22 @@ const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const status = () => ({ paired: !!gatewayKey, install_id: gatewayKey && createHash('sha256').update(gatewayKey).digest('hex'),
     relay_url: gatewayKey ? 'http://127.0.0.1:9125' : null, source: gatewayKey ? 'plugin' : null, notifications_ready: !!gatewayKey });
   if (method === 'GET') return Response.json(status());
+  assert(init?.signal, 'pair writes carry their own deadline (the plugin may take 15 s to answer)');
   if (method === 'DELETE') { gatewayKey = null; return Response.json(status()); }
   assert.equal(new Headers(init?.headers).get('content-type'), 'application/json');
   const body = JSON.parse(String(init?.body));
+  lastPairBody = body;
   if (body.install_key && gatewayKey && body.install_key !== gatewayKey) return Response.json({ detail: 'conflict' }, { status: 409 });
   gatewayKey = body.install_key ?? gatewayKey ?? 'minted-install-key-0123456789abcdefABCDEF';
   return Response.json({ install_key: gatewayKey, install_id: createHash('sha256').update(gatewayKey!).digest('hex'),
-    preview_key: KEY, relay_url: body.relay_url, source: 'plugin', notifications_ready: true });
+    preview_key: KEY, relay_url: operatorRelay ?? body.relay_url, source: operatorRelay ? 'config' : 'plugin', notifications_ready: true });
 }) as typeof fetch;
 const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch });
 Object.assign(client as object, { session: new GatewaySession(origin, { fetchImpl: gatewayFetch }) });
 
-await client.requestHttp(`${PAIR}?profile=${TEST_PROFILE}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"relay_url":"http://127.0.0.1:9125"}' });
-await client.requestHttp(`${PAIR}?profile=${TEST_PROFILE}`, { method: 'DELETE' });
+const signal = AbortSignal.timeout(5000);
+await client.requestHttp(`${PAIR}?profile=${TEST_PROFILE}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"relay_url":"http://127.0.0.1:9125"}', signal });
+await client.requestHttp(`${PAIR}?profile=${TEST_PROFILE}`, { method: 'DELETE', signal });
 const before = sent.length;
 await assert.rejects(client.requestHttp(`${PAIR}?profile=default`, { method: 'POST' }), /Test authority/);
 await assert.rejects(client.requestHttp(`${PAIR}?profile=default`, { method: 'DELETE' }), /Test authority/);
@@ -228,15 +233,16 @@ let nativeConfig: [string, string, boolean] | null = null;
 let permission: 'granted' | 'denied' | 'undetermined' = 'undetermined';
 let grant = true;
 let fcmFails = false;
+let fcmFetches = 0;
 const prefs = { notifications: { reply: true, ask: true, routine: false }, pushPreviewEnabled: true };
-const deps = (c: PushDeps['client'] = client): PushDeps => ({
-  client: c, profile: TEST_PROFILE, fetchImpl: relayFetch,
+const deps = (c: PushDeps['client'] = client, gw: string | null = c === noSession ? null : origin): PushDeps => ({
+  client: c, profile: TEST_PROFILE, fetchImpl: relayFetch, origin: () => gw,
   store: { load: async () => saved, save: async (v) => { saved = v; }, clear: async () => { saved = null; } },
   native: { setConfig: async (k, id, on) => { nativeConfig = [k, id, on]; }, clearConfig: async () => { nativeConfig = null; } },
   device: {
     permission: async () => permission,
     requestPermission: async () => (permission = grant ? 'granted' : 'denied'),
-    fcmToken: async () => { if (fcmFails) throw Error('Firebase not configured'); return 'fcm-token-1'; },
+    fcmToken: async () => { fcmFetches++; if (fcmFails) throw Error('Firebase not configured'); return 'fcm-token-1'; },
     label: () => 'Pixel 3',
     randomBytes: (n) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3) & 255),
   },
@@ -261,12 +267,18 @@ assert.equal((await enablePush(deps(noSession), relay)).phase, 'signin');
 relayDown = true;
 assert.deepEqual(await enablePush(deps(), relay), { phase: 'off', creds: null, error: 'relay_unreachable' });
 relayDown = false;
+operatorRelay = 'https://relay.other.test';
+assert.deepEqual(await enablePush(deps(), relay), { phase: 'off', creds: null, error: 'relay_mismatch' });
+assert.equal(calls.filter((c) => c.url === '/devices/register' && (c.body as { fcm_token?: string }).fcm_token === 'fcm-token-1').length, 0);
+operatorRelay = null;
 const on = await enablePush(deps(), relay);
 assert.equal(on.phase, 'ok');
 assert.equal(on.creds?.installKey, gatewayKey);
 assert.equal(on.creds?.installId, createHash('sha256').update(gatewayKey!).digest('hex'));
 assert.equal(on.creds?.deviceId, 'hm-030a11181f262d343b424950575e656c');
 assert.equal(on.creds?.registeredAt, '2026-12-10T01:02:03.000Z');
+assert.equal(on.creds?.origin, origin);
+assert.equal(on.creds?.relayUrl, 'http://127.0.0.1:9125');
 assert.deepEqual(saved, on.creds);
 assert.deepEqual(nativeConfig, [KEY, on.creds!.installId, true]);
 assert.deepEqual(devices.get(`${on.creds!.installId}:${on.creds!.deviceId}`), { token: 'fcm-token-1', prefs: { reply: true, approval: true, routine: false } });
@@ -285,9 +297,13 @@ prefs.pushPreviewEnabled = false;
 await sendTestPush(deps(), on.creds!);
 assert.deepEqual(calls.at(-1)?.body, {});
 
-// Prefs re-sync is an upsert of the same device.
+// Prefs re-sync is an upsert of the same device; a token FCM reported is used as is (no re-fetch → no loop).
 prefs.notifications.reply = false;
-await syncRelayDevice(deps());
+const fetched = fcmFetches;
+assert.equal(await syncRelayDevice(deps(), 'fcm-token-2'), 'fcm-token-2');
+assert.equal(fcmFetches, fetched);
+assert.equal((calls.at(-1)?.body as { fcm_token: string }).fcm_token, 'fcm-token-2');
+assert.equal(await syncRelayDevice(deps()), 'fcm-token-1');
 assert.deepEqual(calls.at(-1)?.body, { device_id: on.creds!.deviceId, fcm_token: 'fcm-token-1', platform: 'android', label: 'Pixel 3',
   prefs: { reply: false, approval: true, routine: false } });
 
@@ -299,6 +315,17 @@ assert.equal(adopted.phase, 'ok');
 assert.equal(adopted.creds?.installKey, gatewayKey);
 assert.equal(adopted.creds?.deviceId, on.creds!.deviceId);
 assert(!devices.has(`${on.creds!.installId}:${on.creds!.deviceId}`)); // the old install's registration was removed
+
+// Credentials from another Gateway are never offered to this one (a fresh key is minted instead).
+const elsewhere = 'https://other-gw.example.test:8444';
+assert.deepEqual(await checkPush(deps(client, elsewhere)), { phase: 'off', creds: null });
+gatewayKey = null;
+const moved = await enablePush(deps(client, elsewhere), relay);
+assert.equal(moved.phase, 'ok');
+assert.equal(lastPairBody?.install_key, undefined);
+assert.equal(moved.creds?.origin, elsewhere);
+assert.notEqual(moved.creds?.installKey, adopted.creds?.installKey);
+assert(!devices.has(`${adopted.creds!.installId}:${adopted.creds!.deviceId}`));
 
 // Stop: relay unregister + Gateway unpair + local wipe, even when the relay is down (reported).
 relayDown = true;

@@ -6,7 +6,7 @@ import { NativeModules } from 'react-native';
 import type { PushCredentials, PushDeps } from './service';
 
 const KEY = 'hermate.push.v1';
-const FIELDS = ['installKey', 'installId', 'previewKey', 'relayUrl', 'deviceId', 'registeredAt', 'profile'] as const;
+const FIELDS = ['installKey', 'installId', 'previewKey', 'relayUrl', 'deviceId', 'registeredAt', 'profile', 'origin'] as const;
 
 function parse(raw: string | null): PushCredentials | null {
   if (!raw) return null;
