@@ -24,6 +24,7 @@ bun poc/test-chat-guard.ts      # 偽の Gateway で、テスト Profile 以外�
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（Cookie 保存・再接続ごとの新チケット・401・書き込みガード・サインアウト）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
+bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認（偽のクライアントで RPC の形とガードも確認）
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
 bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
@@ -47,6 +48,21 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限�
 | `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Home と履歴ドロワーの骨格）、`bots/`・`connectors/`（タブの仮の画面） |
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
+
+## ルーティンと受信トレイ（Phase 1D）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/hermes/routines/` | `routine-format.ts`（`[bot:<profile>] <題名>` の命名、スケジュール文字列と日本語の要約、回数の上限、送信先、実行履歴の正規化と週ごとの分類）、`routines-api.ts`（一覧・作成・一時停止/再開・削除・実行履歴・実行の出力）。React Native に依存しない |
+| `src/features/routines/` | `Routines`（一覧・有効/一時停止・詳細シート・削除）、`RoutineNew`（作成）、`RoutineRuns`（実行履歴）の画面と `useRoutines()` |
+| `src/features/notifications/` | `Inbox` の画面、`useInbox()`（`inbox.list` / `inbox.read`、承認待ち、Bot タブの注意ドット）、`useInboxSummary()` |
+
+- 一覧は HTTP `GET /api/cron/jobs?profile=`（dev-attach で HTTP が無いときは `cron.manage list`）。作成・一時停止・再開・削除は `cron.manage`。一時停止・再開・削除はジョブ ID を `name` に入れる（v0.23.6 の実装）。
+- 「1 回」は `in 30m` の形で作る。v0.23.6 は `30m` だけだと繰り返しの間隔として扱う。
+- 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。実行の出力は `session.transcript` の最後の応答。
+- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
+- テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
+- Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。タブのそばで常に更新するには、Bot タブ（1C）で `useInboxSummary()` を呼ぶ。
 
 ## Phase 0 PoC スクリプト
 

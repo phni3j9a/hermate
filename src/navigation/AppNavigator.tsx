@@ -14,6 +14,10 @@ import { useSignInPending } from '../features/auth/sign-in-pending';
 import { BotsScreen } from '../features/bots/BotsScreen';
 import { HomeScreen } from '../features/chat/HomeScreen';
 import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
+import { InboxScreen } from '../features/notifications/InboxScreen';
+import { RoutineNewScreen } from '../features/routines/RoutineNewScreen';
+import { RoutineRunsScreen } from '../features/routines/RoutineRunsScreen';
+import { RoutinesScreen } from '../features/routines/RoutinesScreen';
 import { AboutScreen } from '../features/settings/AboutScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
@@ -114,10 +118,10 @@ export function AppNavigator() {
             <Stack.Screen name="BotSearch" component={PlaceholderScreen} />
             <Stack.Screen name="Avatar" component={PlaceholderScreen} />
             <Stack.Screen name="Skills" component={PlaceholderScreen} />
-            <Stack.Screen name="Routines" component={PlaceholderScreen} />
-            <Stack.Screen name="RoutineNew" component={PlaceholderScreen} />
-            <Stack.Screen name="RoutineRuns" component={PlaceholderScreen} />
-            <Stack.Screen name="Inbox" component={PlaceholderScreen} />
+            <Stack.Screen name="Routines" component={RoutinesScreen} />
+            <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
+            <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
+            <Stack.Screen name="Inbox" component={InboxScreen} />
           </Stack.Group>
         )}
       </Stack.Navigator>
