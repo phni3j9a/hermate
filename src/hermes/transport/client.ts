@@ -3,7 +3,8 @@
 // Storage, fetch and the WebSocket constructor come in through HermesClientOptions.
 import type { GatewayEvent, GatewayEventName } from '../vendor/json-rpc-gateway';
 import type { CanonicalProfileRow, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
-import type { SocketTicket } from './session';
+import { GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket } from './session';
+import { GatewayEventHub, JsonRpcGatewayClient } from '../vendor/json-rpc-gateway';
 
 /**
  * Test-profile safety guard — the single switch. While true, the WS ticket is minted for TEST_PROFILE only
@@ -65,75 +66,283 @@ export interface HermesClientOptions {
 
 /** Adds https:// when the scheme is missing and returns a validated origin (see validateGatewayOrigin). */
 export function normalizeOrigin(input: string): string {
-  throw Error('not implemented');
+  const value = input.trim();
+  return validateGatewayOrigin(/^\w+:\/\//.test(value) ? value : `https://${value}`).origin;
 }
 
+const initial = (): HermesSnapshot => ({
+  state: 'signed_out', origin: null, username: null, server: null, runtime: null,
+  profiles: [], writable: false, devAttach: false, error: null,
+});
+const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
+const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
+  if (typeof __DEV__ !== 'undefined' && __DEV__ && nativeAttach) {
+    const NativeSocket = WebSocket as new (url: string, protocols: string[], options: { headers: { origin: string } }) => WebSocket;
+    return new NativeSocket(url, protocols, { headers: { origin: '' } });
+  }
+  return new WebSocket(url, protocols);
+};
+
 export class HermesClient {
-  constructor(options: HermesClientOptions) {}
+  private snap = initial();
+  private listeners = new Set<() => void>();
+  private hub = new GatewayEventHub();
+  private rpc?: JsonRpcGatewayClient;
+  private session?: GatewaySession;
+  private endpoint?: SocketTicket;
+  private generation = 0;
+  private identity = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private storageTail = Promise.resolve();
+  constructor(private options: HermesClientOptions) {}
 
-  getSnapshot(): HermesSnapshot {
-    throw Error('not implemented');
-  }
-  /** For useSyncExternalStore; the snapshot object changes identity on every update. */
+  getSnapshot(): HermesSnapshot { return this.snap; }
   subscribe(listener: () => void): () => void {
-    throw Error('not implemented');
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
-
-  probeServer(origin: string): Promise<ServerStatus> {
-    throw Error('not implemented');
+  private update(patch: Partial<HermesSnapshot>) {
+    this.snap = { ...this.snap, ...patch };
+    for (const listener of this.listeners) listener();
   }
-  /** Rejects with Error('auth') for a wrong user name / password, Error('unreachable') when the server is down. */
-  signIn(origin: string, username: string, password: string): Promise<void> {
-    throw Error('not implemented');
+  // Serialize rotations, expiry and deletion even when secure storage is slow.
+  private store(action: () => Promise<void>) {
+    const result = this.storageTail.then(action);
+    this.storageTail = result.catch(() => {});
+    return result;
   }
-  /** Resolves false when nothing is stored (state stays 'signed_out'). */
-  restoreSession(): Promise<boolean> {
-    throw Error('not implemented');
+  // A redial invalidates attempts but retains the identity, cookie callback and replay cursors.
+  private stop() {
+    this.generation++;
+    clearTimeout(this.timer);
+    this.endpoint = undefined;
+    this.rpc?.close();
   }
-  connectDevAttach(ticket: SocketTicket): Promise<void> {
-    throw Error('not implemented');
+  private reset() {
+    this.identity++;
+    const rpc = this.rpc;
+    this.rpc = undefined;
+    this.session = undefined;
+    this.stop();
+    rpc?.close();
+    return this.generation;
   }
-  /** Drops the socket and dials again with a fresh ticket (Offline "再接続"). */
-  reconnect(): Promise<void> {
-    throw Error('not implemented');
+  private check(g: number) {
+    if (g !== this.generation) throw Error('Cancelled');
   }
-  /** Stops a pending reconnect (Offline "やめる"); the state becomes 'offline'. */
+  private sessionOptions(origin: string, username: string) {
+    const identity = this.identity;
+    return { fetchImpl: this.options.fetchImpl, onCookiesChanged: (cookies: Record<string, string>) => {
+      if (identity === this.identity && this.session) {
+        void this.store(() => this.options.storage.save({ origin, username, cookies })).catch(() => {
+          if (identity === this.identity) this.update({ error: 'Cookie storage failed' });
+        });
+      }
+    } };
+  }
+  async probeServer(origin: string): Promise<ServerStatus> {
+    origin = normalizeOrigin(origin);
+    const identity = this.identity;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const start = Date.now();
+    try {
+      const response = await (this.options.fetchImpl ?? fetch)(origin + '/api/status', {
+        credentials: 'omit', redirect: 'error', signal: controller.signal,
+      });
+      if (!response.ok) throw Error(`Gateway HTTP ${response.status}`);
+      const data = await response.json();
+      const server = { version: data.version, authRequired: !!data.auth_required,
+        authProviders: data.auth_providers ?? [], authFlows: data.auth_flows ?? [], latencyMs: Date.now() - start };
+      if (identity === this.identity && origin === this.snap.origin) this.update({ server });
+      return server;
+    } finally { clearTimeout(timer); }
+  }
+  private createRpc() {
+    const rpc = new JsonRpcGatewayClient({ socketFactory: (url) => {
+      const endpoint = this.endpoint;
+      this.endpoint = undefined;
+      if (!endpoint?.ticket) throw Error('Fresh ticket required');
+      return (this.options.createSocket ?? openSocket)(url, ['hermes-gateway-v1', 'hermes-gateway-ticket.' + endpoint.ticket], !!endpoint.nativeAttach);
+    } });
+    this.rpc = rpc;
+    rpc.onAny(e => { if (this.rpc === rpc) this.hub.dispatch(e); });
+    rpc.onState(state => {
+      if (this.rpc === rpc && this.snap.state === 'connected' && (state === 'error' || state === 'closed')) {
+        this.retryLater(this.generation, 0);
+      }
+    });
+  }
+  private async establish(g: number, ticket?: SocketTicket) {
+    this.check(g);
+    const rpc = this.rpc!;
+    const endpoint = ticket ?? await this.session!.mintWsTicket(TEST_PROFILE_ONLY ? { profile: TEST_PROFILE } : undefined);
+    this.check(g);
+    this.endpoint = endpoint;
+    await rpc.connect(endpoint.url);
+    this.check(g);
+    const runtime = await rpc.request<RuntimeDescribeResult>('runtime.describe');
+    this.check(g);
+    const { profiles } = await rpc.request<{ profiles: ProfileRow[] }>('profiles.list', {});
+    this.check(g);
+    if (rpc.connectionState !== 'open') throw Error('Disconnected');
+    this.update({ state: 'connected', runtime, profiles, error: null,
+      writable: !TEST_PROFILE_ONLY || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
+  }
+  async signIn(origin: string, username: string, password: string): Promise<void> {
+    origin = normalizeOrigin(origin);
+    const g = this.reset();
+    this.update({ ...initial(), state: 'connecting', origin, username });
+    let session: GatewaySession | undefined;
+    try {
+      session = await loginSession(origin, username, password, this.sessionOptions(origin, username));
+      this.check(g);
+      this.session = session;
+      const cookies = session.jar.snapshot();
+      await this.store(() => this.options.storage.save({ origin, username, cookies }));
+      this.check(g);
+      await this.probeServer(origin).catch(() => {});
+      this.check(g);
+      this.createRpc();
+      await this.establish(g);
+    } catch (e) {
+      this.check(g);
+      const error = !session && (statusOf(e) === 401 || statusOf(e) === 403 || (e as Error)?.message === 'No session cookie') ? 'auth' : 'unreachable';
+      const cleanup = this.reset();
+      try {
+        await this.store(async () => {
+          await session?.logout().catch(() => {});
+          await this.options.storage.clear();
+        });
+      } finally {
+        if (cleanup === this.generation) this.update({ ...initial(), origin, username, error });
+      }
+      throw Error(error);
+    }
+  }
+  async restoreSession(): Promise<boolean> {
+    const g = this.reset();
+    this.update(initial());
+    await this.storageTail;
+    const auth = await this.options.storage.load();
+    this.check(g);
+    if (!auth) return false;
+    const { origin, username, cookies } = auth;
+    if (!Object.keys(cookies).length) {
+      this.update({ origin, username, state: 'auth_expired' });
+      return true;
+    }
+    this.update({ origin, username, state: 'connecting' });
+    this.session = new GatewaySession(origin, { ...this.sessionOptions(origin, username), cookies });
+    this.createRpc();
+    void this.probeServer(origin).catch(() => {});
+    await this.attempt(g, 0);
+    return true;
+  }
+  private async expire() {
+    const { origin, username } = this.snap;
+    this.reset();
+    const saved = this.store(() => this.options.storage.save({ origin: origin!, username: username!, cookies: {} }));
+    this.update({ ...initial(), origin, username, state: 'auth_expired', error: 'Session expired' });
+    await saved;
+  }
+  private async attempt(g: number, i: number) {
+    try { await this.establish(g); }
+    catch (e) {
+      if (g !== this.generation) return;
+      if (statusOf(e) === 401) await this.expire();
+      else this.retryLater(g, i);
+    }
+  }
+  private retryLater(g: number, i: number) {
+    const delay = (this.options.reconnectDelaysMs ?? [1000, 2000, 5000, 10000])[i];
+    const retry = !!this.session && delay !== undefined;
+    this.update({ state: retry ? 'reconnecting' : 'offline', writable: false,
+      error: this.snap.devAttach ? 'Re-run dev-attach' : 'Connection lost' });
+    if (g !== this.generation) return;
+    this.rpc?.close();
+    if (retry) this.timer = setTimeout(() => { void this.attempt(g, i + 1).catch(() => {}); }, delay);
+  }
+  async connectDevAttach(ticket: SocketTicket): Promise<void> {
+    if (typeof __DEV__ === 'undefined' || !__DEV__) throw Error('Dev attach unavailable');
+    const g = this.reset();
+    this.update({ ...initial(), state: 'connecting', devAttach: true });
+    this.createRpc();
+    try { await this.establish(g, { ...ticket, nativeAttach: true }); }
+    catch {
+      this.check(g);
+      this.retryLater(g, 0);
+      throw Error('Re-run dev-attach');
+    }
+  }
+  async reconnect(): Promise<void> {
+    if (!this.session && !this.snap.devAttach) return;
+    this.update({ state: 'connecting', writable: false, error: null });
+    this.stop();
+    if (this.snap.devAttach) this.retryLater(this.generation, 0);
+    else await this.attempt(this.generation, 0);
+  }
   cancelReconnect(): void {
-    throw Error('not implemented');
+    this.update({ state: 'offline', writable: false });
+    this.stop();
   }
-  /** POST /auth/logout, then clears cookies and storage whatever the network says. */
-  signOut(): Promise<void> {
-    throw Error('not implemented');
+  async signOut(): Promise<void> {
+    const session = this.session;
+    const g = this.reset();
+    this.update({ writable: false });
+    try {
+      await this.store(async () => {
+        await session?.logout().catch(() => {});
+        await this.options.storage.clear();
+      });
+    } finally { if (g === this.generation) this.update(initial()); }
   }
-  /** GET /api/status against the current origin; refreshes snapshot.server. */
-  ping(): Promise<ServerStatus> {
-    throw Error('not implemented');
+  async ping(): Promise<ServerStatus> {
+    if (!this.snap.origin) throw Error('No gateway');
+    return this.probeServer(this.snap.origin);
   }
-
-  requestHttp(path: string, init?: RequestInit): Promise<Response> {
-    throw Error('not implemented');
+  async requestHttp(path: string, init?: RequestInit): Promise<Response> {
+    const session = this.session;
+    if (!session) throw Error('No HTTP session');
+    if (TEST_PROFILE_ONLY && !['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase())) {
+      const profiles = new URL(path, session.origin).searchParams.getAll('profile');
+      if (profiles.length !== 1 || profiles[0] !== TEST_PROFILE) throw Error('Test authority required');
+    }
+    try {
+      const response = await session.request(path, init);
+      if (session !== this.session) throw Error('Cancelled');
+      return response;
+    } catch (e) {
+      if (statusOf(e) === 401 && session === this.session) await this.expire();
+      throw e;
+    }
   }
-  requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-    throw Error('not implemented');
+  async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+    return (await this.requestHttp(path, init)).json();
   }
-  readRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    throw Error('not implemented');
+  // Mutating RPCs must go through writeRpc so they cannot escape the test authority.
+  async readRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+    if (!this.rpc) throw Error('Not connected');
+    return this.rpc.request<T>(method, params);
   }
-  writeRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    throw Error('not implemented');
+  async writeRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+    if (TEST_PROFILE_ONLY && (!this.snap.writable || (params && 'profile' in params && params.profile !== TEST_PROFILE)))
+      throw Error('Test authority required');
+    return this.readRpc<T>(method, params);
   }
-  /** Reloads profiles.list into the snapshot. */
-  refreshProfiles(): Promise<ProfileRow[]> {
-    throw Error('not implemented');
+  async refreshProfiles(): Promise<ProfileRow[]> {
+    const g = this.generation;
+    const { profiles } = await this.readRpc<{ profiles: ProfileRow[] }>('profiles.list', {});
+    this.check(g);
+    this.update({ profiles });
+    return profiles;
   }
-  onEvent(handler: (event: GatewayEvent) => void): () => void {
-    throw Error('not implemented');
-  }
+  onEvent(handler: (event: GatewayEvent) => void): () => void { return this.hub.onAny(handler); }
   on<K extends GatewayEventName>(type: K, handler: (event: GatewayEvent<K>) => void): () => void {
-    throw Error('not implemented');
+    return this.hub.on(type, handler);
   }
-  /** Closes the socket and timers without touching storage (app teardown, tests). */
   dispose(): void {
-    throw Error('not implemented');
+    this.reset();
+    this.update(initial());
   }
 }
