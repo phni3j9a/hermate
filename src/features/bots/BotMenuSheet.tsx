@@ -1,10 +1,10 @@
 // D-BotMenu: a Bot's long-press menu (custom head with the face), its folder view, and the delete confirmation.
 // FolderSheet is the folder view on its own (Bot detail). Writes keep the sheet open: a failure is told in a toast
 // over the sheet; picking a folder or deleting closes it.
-import React, { useEffect, useState } from 'react';
-import { Animated, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import React, { useState } from 'react';
+import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SecondaryButton, Spinner, Tap, usePresence } from '../../components';
+import { SecondaryButton, Spinner, Tap, useKeyboardHeight, usePresence } from '../../components';
 import { useProfiles } from '../../hermes/client-context';
 import { addFolder, folderChoices } from '../../hermes/bots/local-state';
 import { useTheme } from '../../theme';
@@ -14,16 +14,6 @@ import { guardMessage, useBotActions } from './bot-actions';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
 import { useToast } from './Toast';
 import { useBot } from './use-bot';
-
-function useKeyboardHeight() {
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
-  return height;
-}
 
 /** One action at a time; a failure becomes a toast. */
 function useRunner(show: (text: string) => void) {

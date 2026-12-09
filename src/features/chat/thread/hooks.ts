@@ -1,6 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard } from 'react-native';
+import { AccessibilityInfo } from 'react-native';
+
+export { useKeyboardHeight } from '../../../components';
 
 /** Copy text; `copied` stays on for a moment so the button can show its tick (acts.c1 in build.py). */
 export function useCopy(ms = 1500) {
@@ -22,20 +24,6 @@ export function useCopy(ms = 1500) {
     [ms],
   );
   return { copied, copy };
-}
-
-/** The same keyboard handling as HomeScreen: the dock rides on the keyboard's top edge. */
-export function useKeyboardHeight(): number {
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return height;
 }
 
 /** `on`, but only after it has stayed on for `ms` (a quick send never flashes "送信しています…"). */

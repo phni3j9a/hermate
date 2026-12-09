@@ -4,9 +4,9 @@
 // turns (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
 // The mock's + (attach) and mic buttons are out of scope.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Keyboard, Text, TextInput, View } from 'react-native';
+import { FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, EmptyState, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useDockFoot, useDockPad } from '../../components';
+import { AppIcon, EmptyState, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useDockFoot, useDockPad, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, type ChatItem, type ToolItem } from '../../hermes/bots/canonical-chat';
 import { markSeen } from '../../hermes/bots/local-state';
@@ -47,16 +47,6 @@ function upsertTool(tools: ToolItem[], p: Loose, done: boolean): ToolItem[] {
   const i = tools.findIndex((t) => t.key === key);
   if (i < 0) return [...tools, { key, name, label, done }];
   return tools.map((t, j) => (j === i ? { ...t, done: t.done || done, label: t.label === t.name ? label : t.label } : t));
-}
-
-function useKeyboardHeight(): number {
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
-  return height;
 }
 
 export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>) {
