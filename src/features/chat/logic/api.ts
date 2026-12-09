@@ -204,8 +204,12 @@ export const respondClarify = (t: ChatTransport, id: string, g: number, p: strin
     'clarify.respond',
     routed({ session_id: id, execution_generation: g, prompt_id: p, answer }),
   );
-export const modelOptions = (t: ChatTransport, id?: string) =>
-  t.readRpc<ModelOptionsResult>('model.options', routed(id ? { session_id: id } : {}));
+/** `profile` reads another Bot's options (read-only, so any profile is allowed). */
+export const modelOptions = (t: ChatTransport, id?: string, profile?: string) =>
+  t.readRpc<ModelOptionsResult>('model.options', {
+    ...routed(id ? { session_id: id } : {}),
+    ...(profile && { profile }),
+  });
 export const providerForModel = (o: ModelOptionsResult, m: string) =>
   o.providers.find((p) => p.is_current && p.models?.includes(m))?.slug ??
   o.providers.find((p) => p.models?.includes(m))?.slug ??

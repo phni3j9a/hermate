@@ -56,8 +56,14 @@ export function useChatThread({
       else {
         const prefs = await loadPrefs();
         if (!s.active) throw Error('チャットを閉じました');
+        const model = s.draft?.model ?? prefs.defaultModel;
+        // prefs keep only the model id; name its provider so the server does not guess
+        const provider =
+          s.draft?.provider ??
+          (model ? await api.modelOptions(client).then((o) => api.providerForModel(o, model), () => null) : null);
         v = await api.createChat(client, {
-          model: prefs.defaultModel,
+          model,
+          provider,
           reasoning: api.toHermesEffort(prefs.defaultReasoningEffort),
           ...s.draft,
         });

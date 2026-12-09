@@ -62,10 +62,10 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const snap = useAuthState();
   const prefs = usePrefs();
   const profiles = useProfiles();
-  const o = useModelOptions();
-  const settled = useSettled(o.loading);
   const params = route.params;
   const bot = params.scope === 'bot' ? params.profile : null;
+  const o = useModelOptions(undefined, bot ?? undefined);
+  const settled = useSettled(o.loading);
   const profile = bot ? profiles.find((p) => p.name === bot) : undefined;
   const botName = profile?.display_name || profile?.name || bot || '';
 

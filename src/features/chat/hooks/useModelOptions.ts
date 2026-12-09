@@ -3,10 +3,10 @@ import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
 import { modelOptions } from '../logic/api';
 const cache = new WeakMap<object, Map<string, ModelOptionsResult>>();
-export function useModelOptions(sessionId?: string) {
+export function useModelOptions(sessionId?: string, profile?: string) {
   const client = useHermesClient(),
     auth = useAuthState(),
-    key = JSON.stringify([auth.origin, auth.username, sessionId]);
+    key = JSON.stringify([auth.origin, auth.username, sessionId, profile]);
   const [options, set] = useState<ModelOptionsResult>({ providers: [] }),
     [loading, setLoading] = useState(false),
     [error, setError] = useState<string | null>(null);
@@ -16,7 +16,7 @@ export function useModelOptions(sessionId?: string) {
     setLoading(true);
     setError(null);
     try {
-      const v = await modelOptions(client, sessionId);
+      const v = await modelOptions(client, sessionId, profile);
       if (n !== seq.current) return;
       const map = cache.get(client) ?? new Map<string, ModelOptionsResult>();
       if (map.size >= 32) map.delete(map.keys().next().value!);
@@ -28,7 +28,7 @@ export function useModelOptions(sessionId?: string) {
     } finally {
       if (n === seq.current) setLoading(false);
     }
-  }, [client, key, sessionId]);
+  }, [client, key, sessionId, profile]);
   useEffect(() => {
     set(cache.get(client)?.get(key) ?? { providers: [] });
     setLoading(false);
