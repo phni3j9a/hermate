@@ -32,17 +32,24 @@ function set(next: Prefs) {
 
 /** Reads the stored prefs once; later calls return the same promise. */
 export function loadPrefs(): Promise<Prefs> {
-  loaded ??= AsyncStorage.getItem(KEY)
-    .then((raw) => {
-      const saved = raw ? (JSON.parse(raw) as Partial<Prefs>) : {};
+  loaded ??= AsyncStorage.getItem(KEY).then(
+    (raw) => {
+      let saved: Partial<Prefs> = {};
+      try {
+        saved = raw ? JSON.parse(raw) : {};
+      } catch {} // a corrupt copy is replaced by the next update
       set({
         ...DEFAULT_PREFS,
         ...saved,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
       });
       return current;
-    })
-    .catch(() => current);
+    },
+    (e) => {
+      loaded = null; // a failed read is retried; updatePrefs never writes over a copy it could not read
+      throw e;
+    },
+  );
   return loaded;
 }
 

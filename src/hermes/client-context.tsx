@@ -19,13 +19,13 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     const attach = (url: string | null | undefined) => {
       if (!mounted || !__DEV__ || url !== 'hermate://dev-attach') return false;
       void devTicket()
-        .then((t) => client.connectDevAttach(t))
+        .then((t) => (mounted ? client.connectDevAttach(t) : undefined))
         .catch(() => {});
       return true;
     };
     const sub = Linking.addEventListener('url', (e) => attach(e.url));
     void Linking.getInitialURL()
-      .then((url) => attach(url) || client.restoreSession())
+      .then((url) => mounted && (attach(url) || client.restoreSession()))
       .catch(() => false)
       .finally(() => mounted && setBooting(false));
     return () => {

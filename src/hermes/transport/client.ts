@@ -75,6 +75,16 @@ const initial = (): HermesSnapshot => ({
   profiles: [], writable: false, devAttach: false, error: null,
 });
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
+const HTTP_TIMEOUT_MS = 10_000;
+// Android's RN fetch has no read deadline: a silent gateway would hang sign-in, reconnects and sign-out.
+const withTimeout = (f: typeof fetch): typeof fetch => (input, init) => {
+  if (init?.signal) return f(input, init);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+  return f(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+};
+// Under TEST_PROFILE_ONLY, readRpc sends only methods that cannot change anything; the rest must use writeRpc.
+const READ_ONLY = /\.(list|describe|info|get|status|search|transcript|since|stats|catalog|receipt)$/;
 const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
   if (typeof __DEV__ !== 'undefined' && __DEV__ && nativeAttach) {
     const NativeSocket = WebSocket as new (url: string, protocols: string[], options: { headers: { origin: string } }) => WebSocket;
@@ -94,7 +104,10 @@ export class HermesClient {
   private identity = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private storageTail = Promise.resolve();
-  constructor(private options: HermesClientOptions) {}
+  private readonly fetchImpl: typeof fetch;
+  constructor(private options: HermesClientOptions) {
+    this.fetchImpl = withTimeout(options.fetchImpl ?? ((input, init) => fetch(input, init)));
+  }
 
   getSnapshot(): HermesSnapshot { return this.snap; }
   subscribe(listener: () => void): () => void {
@@ -132,7 +145,7 @@ export class HermesClient {
   }
   private sessionOptions(origin: string, username: string) {
     const identity = this.identity;
-    return { fetchImpl: this.options.fetchImpl, onCookiesChanged: (cookies: Record<string, string>) => {
+    return { fetchImpl: this.fetchImpl, onCookiesChanged: (cookies: Record<string, string>) => {
       if (identity === this.identity && this.session) {
         void this.store(() => this.options.storage.save({ origin, username, cookies })).catch(() => {
           if (identity === this.identity) this.update({ error: 'Cookie storage failed' });
@@ -147,7 +160,7 @@ export class HermesClient {
     const timer = setTimeout(() => controller.abort(), 8000);
     const start = Date.now();
     try {
-      const response = await (this.options.fetchImpl ?? fetch)(origin + '/api/status', {
+      const response = await this.fetchImpl(origin + '/api/status', {
         credentials: 'omit', redirect: 'error', signal: controller.signal,
       });
       if (!response.ok) throw Error(`Gateway HTTP ${response.status}`);
@@ -179,7 +192,13 @@ export class HermesClient {
     const endpoint = ticket ?? await this.session!.mintWsTicket(TEST_PROFILE_ONLY ? { profile: TEST_PROFILE } : undefined);
     this.check(g);
     this.endpoint = endpoint;
-    await rpc.connect(endpoint.url);
+    try {
+      await rpc.connect(endpoint.url);
+    } catch (e) {
+      // A socket factory that threw leaves the vendor client 'connecting' with no socket; it would never dial again.
+      if (rpc.connectionState === 'connecting' && this.rpc === rpc) this.createRpc();
+      throw e;
+    }
     this.check(g);
     const runtime = await rpc.request<RuntimeDescribeResult>('runtime.describe');
     this.check(g);
@@ -206,8 +225,14 @@ export class HermesClient {
       this.createRpc();
       await this.establish(g);
     } catch (e) {
-      this.check(g);
-      const error = !session && (statusOf(e) === 401 || statusOf(e) === 403 || (e as Error)?.message === 'No session cookie') ? 'auth' : 'unreachable';
+      if (g !== this.generation) {
+        // A newer sign-in / sign-out took over: revoke what this call obtained, leave storage to the newer one.
+        void session?.logout().catch(() => {});
+        throw e;
+      }
+      const status = statusOf(e);
+      const error =
+        status === 401 || (!session && (status === 403 || (e as Error)?.message === 'No session cookie')) ? 'auth' : 'unreachable';
       const cleanup = this.reset();
       try {
         await this.store(async () => {
@@ -304,10 +329,10 @@ export class HermesClient {
   async requestHttp(path: string, init?: RequestInit): Promise<Response> {
     const session = this.session;
     if (!session) throw Error('No HTTP session');
-    if (TEST_PROFILE_ONLY && !['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase())) {
-      const profiles = new URL(path, session.origin).searchParams.getAll('profile');
-      if (profiles.length !== 1 || profiles[0] !== TEST_PROFILE) throw Error('Test authority required');
-    }
+    // HTTP writes are not covered by the WS ticket's profile lock and a query string cannot prove their target
+    // (e.g. /api/profiles/<name>), so none are sent yet. shortcut: add per-route target checks when Wave 2 needs one.
+    if (TEST_PROFILE_ONLY && !['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase()))
+      throw Error('Test authority required');
     try {
       const response = await session.request(path, init);
       if (session !== this.session) throw Error('Cancelled');
@@ -320,15 +345,23 @@ export class HermesClient {
   async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     return (await this.requestHttp(path, init)).json();
   }
-  // Mutating RPCs must go through writeRpc so they cannot escape the test authority.
   async readRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    if (!this.rpc) throw Error('Not connected');
-    return this.rpc.request<T>(method, params);
+    if (TEST_PROFILE_ONLY && !READ_ONLY.test(method)) throw Error('Use writeRpc for ' + method);
+    return this.send<T>(method, params);
   }
-  async writeRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    if (TEST_PROFILE_ONLY && (!this.snap.writable || (params && 'profile' in params && params.profile !== TEST_PROFILE)))
-      throw Error('Test authority required');
-    return this.readRpc<T>(method, params);
+  async writeRpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (TEST_PROFILE_ONLY) {
+      // profiles.* name their target in `name`; routed methods in `profile`. Either must be the test profile.
+      const named = method.startsWith('profiles.');
+      const target = 'profile' in params ? params.profile : named ? params.name : TEST_PROFILE;
+      if (!this.snap.writable || target !== TEST_PROFILE || (named && params.name !== TEST_PROFILE))
+        throw Error('Test authority required');
+    }
+    return this.send<T>(method, params);
+  }
+  private send<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+    if (!this.rpc) return Promise.reject(Error('Not connected'));
+    return this.rpc.request<T>(method, params);
   }
   async refreshProfiles(): Promise<ProfileRow[]> {
     const g = this.generation;

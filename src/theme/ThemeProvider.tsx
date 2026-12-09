@@ -15,7 +15,7 @@ const Ctx = createContext<ThemeValue | null>(null);
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const system = useColorScheme();
   const mode = usePrefs().themeMode;
-  useEffect(() => void loadPrefs(), []);
+  useEffect(() => void loadPrefs().catch(() => {}), []);
   const value = useMemo<ThemeValue>(
     () => ({
       theme: THEMES[mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode],

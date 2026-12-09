@@ -111,7 +111,13 @@ try {
   assert.deepEqual(saves.at(-1), { ...auth, cookies: { sid: 'b' } });
   const count = http.length;
   await assert.rejects(client.requestHttp('/api/write', { method: 'POST' }), /Test authority/);
+  await assert.rejects(client.requestHttp('/api/profiles/default?profile=hermate-test', { method: 'PATCH' }), /Test authority/);
   assert.equal(http.length, count);
+  // profiles.* name their target in `name`; readRpc refuses anything that is not a read.
+  await assert.rejects(client.writeRpc('profiles.configure', { name: 'default' }), /Test authority/);
+  await assert.rejects(client.writeRpc('profiles.configure', { profile: 'hermate-test', name: 'default' }), /Test authority/);
+  await assert.rejects(client.readRpc('session.create', { profile: 'hermate-test' }), /writeRpc/);
+  assert(!rpc.includes('profiles.configure') && !rpc.includes('session.create'));
   authority = '/x/profiles/default';
   closePeer();
   await until(() => snap().state === 'reconnecting');
