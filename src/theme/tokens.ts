@@ -82,19 +82,18 @@ function rgb(value: string): [number, number, number] {
   return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)) as [number, number, number];
 }
 
-/** `top` at `alpha` over `base`, as a hex colour (build.py mix()). */
+/** `top` at `alpha` over `base`, as a hex colour (build.py mix(), with Python's round-half-to-even). */
 export function mix(top: string, base: string, alpha: number): string {
   const t = rgb(top);
   const b = rgb(base);
   return (
     '#' +
     b
-      .map((c, i) =>
-        Math.round(c + (t[i] - c) * alpha)
-          .toString(16)
-          .toUpperCase()
-          .padStart(2, '0'),
-      )
+      .map((c, i) => {
+        const x = c + (t[i] - c) * alpha;
+        const r = Math.round(x);
+        return (x % 1 === 0.5 && r % 2 ? r - 1 : r).toString(16).toUpperCase().padStart(2, '0');
+      })
       .join('')
   );
 }

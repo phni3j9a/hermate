@@ -1,0 +1,141 @@
+// Lucide icons (ISC) by name, plus the marks drawn for HerMate (CUSTOM_ICONS in design/mock/build.py).
+import React from 'react';
+import Svg, { Path } from 'react-native-svg';
+import type { LucideIcon } from 'lucide-react-native';
+import Activity from 'lucide-react-native/icons/activity';
+import ArrowLeft from 'lucide-react-native/icons/arrow-left';
+import ArrowLeftRight from 'lucide-react-native/icons/arrow-left-right';
+import ArrowUp from 'lucide-react-native/icons/arrow-up';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import CircleAlert from 'lucide-react-native/icons/circle-alert';
+import ClipboardList from 'lucide-react-native/icons/clipboard-list';
+import CloudOff from 'lucide-react-native/icons/cloud-off';
+import Eye from 'lucide-react-native/icons/eye';
+import EyeOff from 'lucide-react-native/icons/eye-off';
+import FlaskConical from 'lucide-react-native/icons/flask-conical';
+import Hourglass from 'lucide-react-native/icons/hourglass';
+import KeyRound from 'lucide-react-native/icons/key-round';
+import Lock from 'lucide-react-native/icons/lock';
+import LogOut from 'lucide-react-native/icons/log-out';
+import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Plug from 'lucide-react-native/icons/plug';
+import Plus from 'lucide-react-native/icons/plus';
+import Power from 'lucide-react-native/icons/power';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import Scale from 'lucide-react-native/icons/scale';
+import Search from 'lucide-react-native/icons/search';
+import Server from 'lucide-react-native/icons/server';
+import Settings from 'lucide-react-native/icons/settings';
+import ShieldCheck from 'lucide-react-native/icons/shield-check';
+import SquarePen from 'lucide-react-native/icons/square-pen';
+import UserRound from 'lucide-react-native/icons/user-round';
+import Wifi from 'lucide-react-native/icons/wifi';
+import X from 'lucide-react-native/icons/x';
+import { useTheme } from '../theme';
+
+const LUCIDE = {
+  activity: Activity,
+  'arrow-left': ArrowLeft,
+  'arrow-left-right': ArrowLeftRight,
+  'arrow-up': ArrowUp,
+  check: Check,
+  'chevron-down': ChevronDown,
+  'chevron-right': ChevronRight,
+  'circle-alert': CircleAlert,
+  'clipboard-list': ClipboardList,
+  'cloud-off': CloudOff,
+  eye: Eye,
+  'eye-off': EyeOff,
+  'flask-conical': FlaskConical,
+  hourglass: Hourglass,
+  'key-round': KeyRound,
+  lock: Lock,
+  'log-out': LogOut,
+  'message-circle': MessageCircle,
+  plug: Plug,
+  plus: Plus,
+  power: Power,
+  'refresh-cw': RefreshCw,
+  scale: Scale,
+  search: Search,
+  server: Server,
+  settings: Settings,
+  'shield-check': ShieldCheck,
+  'square-pen': SquarePen,
+  'user-round': UserRound,
+  wifi: Wifi,
+  x: X,
+} satisfies Record<string, LucideIcon>;
+
+/** A path of a custom mark; `filled` parts take the icon colour as their fill (`fill="currentColor"`). */
+type Part = { d: string; filled?: boolean; unstroked?: boolean; evenOdd?: boolean };
+
+const CUSTOM = {
+  'menu-2': [{ d: 'M4 8.5h16' }, { d: 'M4 15.5h10' }],
+  face: [
+    {
+      d:
+        'M8.6 3.5C10.3 3 13.7 4 15.6 5.2C17.6 6.3 20.2 8.2 20.4 10.5C20.6 12.8 18.7 17.4 16.9 18.9' +
+        'C15 20.5 11.4 20.5 9.2 19.7C7 18.9 4.3 16.2 3.7 14.2C3 12.3 4.4 9.9 5.2 8.1C6 6.3 6.8 4 8.6 3.5z',
+    },
+    { d: 'M9.8 9.4L9.4 12.2' },
+    { d: 'M15.1 9L14.7 11.8' },
+  ],
+  'face-fill': [
+    {
+      filled: true,
+      unstroked: true,
+      evenOdd: true,
+      d:
+        'M8.2 2.5C10.1 2 13.8 3.1 16 4.4C18.2 5.7 21.1 7.8 21.4 10.4C21.6 12.9 19.5 18 17.4 19.7' +
+        'C15.3 21.4 11.3 21.4 8.9 20.6C6.4 19.7 3.5 16.6 2.7 14.5C2 12.3 3.6 9.6 4.5 7.7C5.4 5.7 6.3 3.1 8.2 2.5z' +
+        'M8.7 9.2A1.1 1.1 0 0 1 10.9 9.5L10.5 12.4A1.1 1.1 0 0 1 8.3 12.1z' +
+        'M14 8.8A1.1 1.1 0 0 1 16.2 9.1L15.8 12A1.1 1.1 0 0 1 13.6 11.7z',
+    },
+  ],
+  'message-circle-fill': [
+    {
+      filled: true,
+      d:
+        'M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 ' +
+        '10 10 0 1 0-4.777-4.719',
+    },
+  ],
+  'plug-fill': [
+    { d: 'M12 22v-5' },
+    { d: 'M15 8V2' },
+    { d: 'M9 8V2' },
+    { filled: true, d: 'M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z' },
+  ],
+} satisfies Record<string, Part[]>;
+
+export type IconName = keyof typeof LUCIDE | keyof typeof CUSTOM;
+
+export interface AppIconProps {
+  name: IconName;
+  size?: number;
+  strokeWidth?: number;
+  /** A theme token value; defaults to theme.fg. */
+  color?: string;
+}
+
+export function AppIcon({ name, size = 24, strokeWidth = 2, color }: AppIconProps) {
+  const { theme } = useTheme();
+  const c = color ?? theme.fg;
+  if (name in CUSTOM) {
+    const parts: Part[] = CUSTOM[name as keyof typeof CUSTOM];
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth={strokeWidth}
+        strokeLinecap="round" strokeLinejoin="round">
+        {parts.map((p) => (
+          <Path key={p.d} d={p.d} fill={p.filled ? c : 'none'} stroke={p.unstroked ? 'none' : c}
+            fillRule={p.evenOdd ? 'evenodd' : 'nonzero'} />
+        ))}
+      </Svg>
+    );
+  }
+  const Icon = LUCIDE[name as keyof typeof LUCIDE];
+  return <Icon size={size} strokeWidth={strokeWidth} color={c} />;
+}
