@@ -2,7 +2,7 @@
 
 Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
 
-**Phase 0（接続・互換性の技術検証）と経路 C 認証検証（Issue #4）は完了**。Phase 1A（Issue #8）でアプリ基盤を作った。いまのアプリでできるのは、サインイン（パスワードログイン経路 C）、接続できないときの画面（`Offline`）、設定・接続先・このアプリについて、3 タブ（チャット / Bot / コネクタ）と履歴ドロワーの骨格まで。会話・Bot・ルーティンなどの中身は Wave 2（1B / 1C / 1D）で作る。Phase 1C（Issue #11）で Bot 一覧・正規 Bot Chat・Bot の詳細／作成・編集／アイコン／スキル・ツール・MCP を、Phase 1D（Issue #12）でルーティンと受信トレイを作った。
+**Phase 0（接続・互換性の技術検証）・経路 C 認証検証（Issue #4）・Phase 1（基本クライアント: 1A 基盤 #8 / 1B 通常 Chat #10 / 1C Bot #11 / 1D ルーティン＆受信トレイ #12）まで実装完了**（現在は `TEST_PROFILE_ONLY` ガードにより `hermate-test` 限定）。サインイン（パスワードログイン経路 C）、通常 Chat（履歴・検索・アーカイブ・ストリーミング・Markdown・ツール詳細・承認/質問・モデル選択）、Bot 一覧・正規 Bot Chat・詳細/編集・アバター・スキル/ツール/MCP、ルーティン（一覧・作成・実行履歴）、受信トレイ（既読共有・承認待ち）、設定・オフライン画面が揃っている。次は Phase 1 の実機試用・本番 Profile 解禁判断、および Phase 2（Push・添付/音声入力・Connectors/MCP/Vault・Computer Use・グループ）。
 
 ## ドキュメント
 
@@ -26,6 +26,7 @@ bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認（偽のクライアントで RPC の形とガードも確認）
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
+bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
 bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
@@ -45,10 +46,21 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限�
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデル・通知の設定を AsyncStorage に保存） |
-| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`。Wave 2 の画面のルートも定義済み）、`AppNavigator.tsx`（接続状態で画面を切り替える。まだ作っていない Wave 2 の画面は `PlaceholderScreen`） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Home と履歴ドロワーの骨格）、`bots/`（Phase 1C、下記）、`connectors/`（タブの仮の画面） |
+| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1 全ルートを実装画面へ接続） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Phase 1B、下記）、`bots/`（Phase 1C、下記）、`routines/`・`notifications/`（Phase 1D、下記）、`connectors/`（タブの仮の画面） |
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
+
+## 通常 Chat（Phase 1B）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理） |
+| `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別モデル両対応） |
+
+- 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`（dev-attach 時は `session.list` へフォールバック）。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
+- `prompt.submit` の成否が不明なときは自動再送せず `'uncertain'` として表示し、ユーザー操作で同一 `submission_id` による冪等リプレイを行う。
+- テスト中（`TEST_PROFILE_ONLY`）は `hermate-test` のみを対象にする。
 
 ## ルーティンと受信トレイ（Phase 1D）
 

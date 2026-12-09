@@ -118,27 +118,15 @@ export function AppNavigator() {
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
             <Stack.Screen name="ChatThread" component={ChatThreadScreen} />
-<<<<<<< HEAD
-            <Stack.Screen name="ChatSearch" component={PlaceholderScreen} />
-            <Stack.Screen name="Archive" component={PlaceholderScreen} />
-            <Stack.Screen name="ModelPicker" component={PlaceholderScreen} />
+            <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
+            <Stack.Screen name="Archive" component={ArchiveScreen} />
+            <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
             <Stack.Screen name="BotChat" component={BotChatScreen} />
             <Stack.Screen name="BotDetail" component={BotDetailScreen} />
             <Stack.Screen name="BotEdit" component={BotEditScreen} />
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
-=======
-            <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
-            <Stack.Screen name="Archive" component={ArchiveScreen} />
-            <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
-            <Stack.Screen name="BotChat" component={PlaceholderScreen} />
-            <Stack.Screen name="BotDetail" component={PlaceholderScreen} />
-            <Stack.Screen name="BotEdit" component={PlaceholderScreen} />
-            <Stack.Screen name="BotSearch" component={PlaceholderScreen} />
-            <Stack.Screen name="Avatar" component={PlaceholderScreen} />
-            <Stack.Screen name="Skills" component={PlaceholderScreen} />
->>>>>>> 176bc99 (Phase 1B: home, history drawer, chat search, archive and model picker)
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
