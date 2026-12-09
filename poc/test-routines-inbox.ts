@@ -6,7 +6,7 @@ import {
   runWhen, scheduleLabel, shortWhen, type ScheduleDraft,
 } from '../src/hermes/routines/routine-format';
 import {
-  createRoutine, fetchRoutines, fetchRunOutput, fetchRuns, removeRoutine, routineScope, RunsUnavailable,
+  createRoutine, CronRefused, fetchRoutines, fetchRunOutput, fetchRuns, removeRoutine, routineScope, RunsUnavailable,
   setRoutineEnabled, toRoutine, type RoutineClient,
 } from '../src/hermes/routines/routines-api';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
@@ -270,7 +270,8 @@ assert.equal(toRoutine({ id: 'q', enabled: false })?.enabled, false);
   // the guard: a job of another profile is never written
   await assert.rejects(removeRoutine(client, { ...routine, profile: 'haru' }), /Test authority required/);
   await assert.rejects(createRoutine(fake({ rpc: () => ({ success: false, error: 'bad schedule' }) }).client,
-    { profile: TEST_PROFILE, title: 'x', prompt: 'y', schedule: '?', repeat: null, deliver: 'inbox', continuity: false }), /bad schedule/);
+    { profile: TEST_PROFILE, title: 'x', prompt: 'y', schedule: '?', repeat: null, deliver: 'inbox', continuity: false }),
+    (e) => e instanceof CronRefused && e.message === 'bad schedule', 'the cron tool\'s own refusal is told apart');
 }
 {
   const { client, calls } = fake({ http: () => runsRaw, rpc: () => ({ rows: [

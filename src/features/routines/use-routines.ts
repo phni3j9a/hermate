@@ -1,6 +1,7 @@
-// The routine list of one scope for the routine screens: loads on connect and on `cron.changed`, keeps the last
-// good list per scope (so RoutineRuns and a revisit start filled), and shows a switch's new value until the
-// gateway confirms it.
+// The routine list of one scope for the routine screens: loads on focus (back from RoutineNew too), on connect and on
+// `cron.changed`, keeps the last good list per scope (so RoutineRuns and a revisit start filled), and shows a
+// switch's new value until the gateway confirms it.
+import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { fetchRoutines, removeRoutine, setRoutineEnabled, type Routine } from '../../hermes/routines/routines-api';
@@ -30,11 +31,12 @@ export function useRoutines(scope?: string) {
     }
   }, [client, scope, key]);
 
-  useEffect(() => {
-    if (!connected) return;
-    void load();
-    return client.on('cron.changed', () => void load());
-  }, [client, connected, load]);
+  useFocusEffect(
+    useCallback(() => {
+      if (connected) void load();
+    }, [connected, load]),
+  );
+  useEffect(() => (connected ? client.on('cron.changed', () => void load()) : undefined), [client, connected, load]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);

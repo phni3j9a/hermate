@@ -119,9 +119,12 @@ export interface NewRoutine {
   continuity: boolean;
 }
 
+/** The cron tool refused (its `error`, e.g. an invalid schedule): words a person can act on, unlike transport errors. */
+export class CronRefused extends Error {}
+
 async function manage(client: RoutineClient, params: Record<string, unknown>): Promise<CronManageResult> {
   const res = await client.writeRpc<CronManageResult>('cron.manage', params);
-  if (res.error || res.success === false) throw Error(res.error || 'cron.manage failed');
+  if (res.error || res.success === false) throw new CronRefused(res.error || '');
   return res;
 }
 

@@ -1,0 +1,199 @@
+// D-Routines / D-RoutinesEmpty: a Bot's routines as cards with an on / off switch; a card opens its detail sheet,
+// which leads to the run history or deletes the routine.
+import React, { useState } from 'react';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  AppSwitch, BotFace, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PrimaryButton,
+  ScreenHeader, Tap, useHeaderPad,
+} from '../../components';
+import {
+  deliverLabel, deliverShort, lastResult, nextWhen, repeatLabel, runWhen, scheduleLabel, STATUS_WORD,
+} from '../../hermes/routines/routine-format';
+import { routineScope, type Routine } from '../../hermes/routines/routines-api';
+import type { RootScreenProps } from '../../navigation/types';
+import { useTheme } from '../../theme';
+import { Icon } from './icons';
+import { AlertLine, Code, Line, Loading, nextText, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
+import { useRoutines } from './use-routines';
+
+export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'>) {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const top = useHeaderPad(66);
+  const scope = routineScope(route.params?.profile);
+  const nameOf = useBotName();
+  const bot = nameOf(scope);
+  const title = scope ? `${bot}のルーティン` : 'ルーティン';
+  const { jobs, error, refreshing, refresh, reload, toggle, remove } = useRoutines(scope);
+  // the sheet keeps the last job while it fades out (and after the job is gone)
+  const [sel, setSel] = useState<Routine | null>(null);
+  const [shown, setShown] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const job = sel && (jobs?.find((j) => j.id === sel.id) ?? sel);
+  const create = () => navigation.navigate('RoutineNew', { profile: scope });
+  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 };
+  const alert = failed ?? error;
+  // the page's 16 dp padding + 24 = the mock's 40 dp around an empty state
+  const empty = { paddingHorizontal: 24, paddingBottom: 40 };
+
+  const card = (j: Routine) => {
+    const next = nextText(j);
+    return (
+      <Card key={j.id}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+          <Tap accessibilityLabel={`${j.title}の詳細`} onPress={() => { setSel(j); setShown(true); }}
+            style={{ flex: 1, paddingVertical: 15, paddingLeft: 16, paddingRight: 4, gap: 8 }}>
+            <Text style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: j.enabled ? theme.fg : theme.fg2 }}>{j.title}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ScheduleChip label={scheduleLabel(j.schedule, j.runAt)} />
+              {next ? <Text numberOfLines={1} style={[note, { flexShrink: 1 }]}>{next}</Text> : null}
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <ResultMark kind={lastResult(j.lastStatus, j.lastRunAt)} size={14} />
+              <Text style={note}>{j.lastRunAt ? `前回 ${runWhen(j.lastRunAt)}` : '未実行'}</Text>
+              <Text style={note}>·</Text>
+              <Text numberOfLines={1} style={[note, { flexShrink: 1 }]}>{deliverShort(j.deliver)}</Text>
+            </View>
+          </Tap>
+          <View style={{ paddingTop: 9, paddingRight: 12 }}>
+            <AppSwitch label={`${j.title}、有効`} value={j.enabled} onValueChange={(on) => void toggle(j, on)} />
+          </View>
+        </View>
+      </Card>
+    );
+  };
+
+  let body: React.ReactNode;
+  if (!jobs) {
+    body = error ? (
+      <EmptyState icon="cloud-off" title="読み込めませんでした" style={empty}>
+        <PrimaryButton label="もう一度試す" icon="refresh-cw" onPress={() => void reload()}
+          style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+      </EmptyState>
+    ) : <Loading />;
+  } else if (!jobs.length) {
+    body = (
+      <EmptyState
+        style={empty}
+        mark={
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="calendar-clock" size={30} strokeWidth={1.8} color={theme.fg2} />
+          </View>
+        }
+        title="ルーティンはまだありません"
+        body={`決まった時刻に、${bot}が自動で動きます。\n結果はチャットに届きます。`}
+      >
+        <PrimaryButton label="ルーティンを作成" icon="plus" onPress={create} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+      </EmptyState>
+    );
+  } else {
+    body = (
+      <>
+        {alert ? <AlertLine>{alert}</AlertLine> : null}
+        {jobs.map(card)}
+        <View style={{ marginTop: 4, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
+          <View style={{ height: 20, justifyContent: 'center' }}>
+            <Icon name="info" size={15} strokeWidth={2} color={theme.fg2} />
+          </View>
+          <Text style={[note, { flex: 1 }]}>{'ルーティンはサーバー側で動きます。\nアプリを閉じていても実行されます。'}</Text>
+        </View>
+      </>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, gap: 12, paddingTop: top, paddingBottom: 16 + insets.bottom }}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => { setFailed(null); void refresh(); }} progressViewOffset={top}
+            colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
+        }
+      >
+        {body}
+      </ScrollView>
+
+      <ScreenHeader
+        left={<HeaderBack onPress={() => navigation.goBack()} />}
+        center={
+          <View pointerEvents="none" accessible accessibilityRole="header" accessibilityLabel={title}
+            style={{ flex: 1, height: 44, marginHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            {scope ? (
+              <View style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center', overflow: 'visible' }}>
+                <BotFace name={scope} size={34} />
+              </View>
+            ) : null}
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, fontWeight: '600', lineHeight: 24, color: theme.fg }}>{title}</Text>
+          </View>
+        }
+        right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="ルーティンを作成" onPress={create} />}
+      />
+
+      <BottomSheet visible={shown && !!job} onClose={() => setShown(false)} title={job?.title ?? ''}>
+        {job ? (
+          <RoutineDetail
+            job={job}
+            bot={nameOf(job.bot ?? job.profile ?? scope)}
+            onRuns={() => {
+              setShown(false);
+              navigation.navigate('RoutineRuns', { jobId: job.id });
+            }}
+            onRemove={() => setAsk(true)}
+          />
+        ) : null}
+      </BottomSheet>
+
+      <ConfirmDialog
+        visible={ask}
+        title="ルーティンを削除しますか？"
+        body={`「${job?.title ?? ''}」を削除します。\nこの操作は取り消せません。`}
+        confirmLabel="削除"
+        confirmIcon="x"
+        onCancel={() => setAsk(false)}
+        onConfirm={() => {
+          setAsk(false);
+          setShown(false);
+          if (job) remove(job).then(() => setFailed(null), () => setFailed('削除できませんでした。接続を確かめてください'));
+        }}
+      />
+    </View>
+  );
+}
+
+function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: string; onRuns: () => void; onRemove: () => void }) {
+  const { theme } = useTheme();
+  const last = lastResult(job.lastStatus, job.lastRunAt);
+  return (
+    <>
+      <View style={{ marginTop: 4, paddingHorizontal: 4 }}>
+        <Line label="状態">{job.state === 'completed' ? '完了' : job.enabled ? '有効' : '一時停止中'}</Line>
+        <Line label="スケジュール">
+          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 22, color: theme.fg }}>{scheduleLabel(job.schedule, job.runAt)}</Text>
+            {job.schedule ? <Code onCard>{job.schedule}</Code> : null}
+          </View>
+        </Line>
+        <Line label="次回">{job.enabled && job.nextRunAt ? nextWhen(job.nextRunAt) : '—'}</Line>
+        <Line label="前回">{job.lastRunAt && last !== 'none' ? `${runWhen(job.lastRunAt)} · ${STATUS_WORD[last]}` : 'まだ実行していません'}</Line>
+        <Line label="結果の送信先">{deliverLabel(job.deliver, bot)}</Line>
+        {job.repeat?.times ? <Line label="回数の上限">{repeatLabel(job.repeat)}</Line> : null}
+      </View>
+      {job.issue ? (
+        <View accessible style={{ marginTop: 6, paddingHorizontal: 4, flexDirection: 'row', gap: 6 }}>
+          <View style={{ height: 20, justifyContent: 'center' }}>
+            <Icon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />
+          </View>
+          <Text numberOfLines={3} style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.fg }}>{job.issue}</Text>
+        </View>
+      ) : null}
+      <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>指示</Text>
+      <TextBox>{job.prompt || '—'}</TextBox>
+      <WideButton label="実行履歴" icon="history" onPress={onRuns} style={{ marginTop: 16 }} />
+      <WideButton label="このルーティンを削除" icon="trash-2" danger onPress={onRemove} style={{ marginTop: 8 }} />
+      <Text style={{ marginTop: 10, textAlign: 'center', fontSize: 12, lineHeight: 18, color: theme.fg2 }}>内容を変えるときは、削除して作り直します。</Text>
+    </>
+  );
+}
