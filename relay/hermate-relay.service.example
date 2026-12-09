@@ -1,0 +1,29 @@
+# Hermate Push Relay — systemd --user unit (example).
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp relay/hermate-relay.service.example ~/.config/systemd/user/hermate-relay.service
+#   # adjust WorkingDirectory / ExecStart below to your checkout and bun path
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now hermate-relay.service
+#   loginctl enable-linger "$USER"   # keep running while logged out
+# Logs: journalctl --user -u hermate-relay -f
+[Unit]
+Description=Hermate Push Relay (FCM HTTP v1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/hermate
+ExecStart=%h/.local/bin/bun run relay/src/server.ts
+Environment=HERMATE_RELAY_HOST=127.0.0.1
+Environment=HERMATE_RELAY_PORT=9125
+Environment=HERMATE_FIREBASE_SA_PATH=%h/.config/hermate/firebase-service-account.json
+Environment=HERMATE_RELAY_STATE_PATH=%h/.config/hermate/relay-state.json
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
