@@ -16,6 +16,8 @@ import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { BotMenuSheet } from './BotMenuSheet';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
+import { needsAttention } from '../notifications/inbox-model';
+import { useInbox } from '../notifications/use-inbox';
 
 /** A chevron that turns (.16 s) between its two angles. */
 function Turn({ name, turned, angle }: { name: 'chevron-down' | 'chevron-right'; turned: boolean; angle: number }) {
@@ -141,7 +143,18 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   const client = useHermesClient();
   const rows = useProfiles();
   const local = useBotsLocal();
-  const status = useRosterStatus(rows);
+  const chats = useRosterStatus(rows);
+  // 1D's Inbox store: approvals a Bot waits on (any waiting session of its profile) and routine runs in progress.
+  // Mounting it here also keeps its Bot-tab dot live (use-inbox.ts useInboxSummary note).
+  const inbox = useInbox();
+  const status = useMemo(() => {
+    const out = { ...chats };
+    for (const a of inbox.approvals) {
+      const name = a.bot || a.profile;
+      if (!out[name]?.attention) out[name] = { ...out[name], attention: true, attentionText: a.description || a.command };
+    }
+    return out;
+  }, [chats, inbox.approvals]);
   const top = useHeaderPad();
   const bottom = useDockPad('dockt');
   const [filter, setFilter] = useState<RosterFilter>('all');
@@ -150,10 +163,13 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   const [refreshing, setRefreshing] = useState(false);
   const roster = useMemo(() => buildRoster(rows, { folders: local.folders, status, seen: local.seen, filter }),
     [rows, local.folders, local.seen, status, filter]);
-  const { running, attention } = roster.counts;
+  const { attention } = roster.counts;
+  const running = roster.counts.running + inbox.items.filter((i) => i.running).length;
   const now = new Date();
 
-  useEffect(() => { setTabAttention('bots', attention > 0); }, [attention]);
+  // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
+  const inboxAttention = needsAttention(inbox.items, inbox.approvals);
+  useEffect(() => { setTabAttention('bots', inboxAttention || attention > 0); }, [inboxAttention, attention]);
   // a Bot seen for the first time starts read
   useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
 
@@ -187,7 +203,7 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   }
 
   const lone = roster.sections.length === 1 && roster.sections[0].key === 'none';
-  const filters = running + attention > 0 || filter !== 'all';
+  const filters = roster.counts.running + attention > 0 || filter !== 'all';
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}
@@ -196,7 +212,7 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
         {filters ? (
           <View accessibilityRole="radiogroup" accessibilityLabel="表示する Bot" style={{ marginTop: -6, paddingHorizontal: 16, flexDirection: 'row', gap: 8 }}>
             <Chip label="すべて" on={filter === 'all'} onPress={() => setFilter('all')} />
-            <Chip label={`実行中 ${running}`} on={filter === 'running'} onPress={() => setFilter('running')} />
+            <Chip label={`実行中 ${roster.counts.running}`} on={filter === 'running'} onPress={() => setFilter('running')} />
             <Chip label={`要対応 ${attention}`} on={filter === 'attention'} onPress={() => setFilter('attention')} />
           </View>
         ) : null}

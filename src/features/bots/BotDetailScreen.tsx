@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, EmptyState, HeaderBack, ScreenHeader, Separator, Spinner, Tap, useHeaderPad } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
+import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
@@ -39,10 +40,9 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
 
   useFocusEffect(useCallback(() => {
     let live = true;
-    client.requestJson<unknown>(`/api/cron/jobs?profile=${encodeURIComponent(profile)}`).then((res) => {
-      const jobs = Array.isArray(res) ? res : res && typeof res === 'object' && Array.isArray((res as { jobs?: unknown }).jobs) ? (res as { jobs: unknown[] }).jobs : null;
-      if (live) setRoutines(jobs ? jobs.length : null);
-    }, () => { if (live) setRoutines(null); });
+    // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
+    if (routineScope(profile) !== profile) return void setRoutines(null);
+    fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
     return () => { live = false; };
   }, [client, profile]));
 
