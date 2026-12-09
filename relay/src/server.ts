@@ -9,6 +9,7 @@ import { DeviceStore, type DeviceRecord } from './store.ts';
 import {
   DEVICE_ID_RE,
   EventDeduper,
+  KNOWN_KINDS,
   buildFcmData,
   effectiveKind,
   extractInstallKey,
@@ -133,8 +134,8 @@ export function createRelayServer(opts: RelayOptions): Server {
       const results = await fanOut(installId, targets, notifyData(payload, installId));
       const sent = results.filter((r) => r.ok).length;
       const failed = results.length - sent;
-      // kind is caller text: log it only when it looks like a plain label.
-      log(`notify kind=${/^[a-z_]{1,32}$/.test(kind) ? kind : 'other'} sent=${sent} failed=${failed} install=${short(installId)}`);
+      // kind is caller text: only known kinds are named in logs.
+      log(`notify kind=${KNOWN_KINDS.has(kind) ? kind : 'other'} sent=${sent} failed=${failed} install=${short(installId)}`);
       return reply(res, 200, { status: sent > 0 ? 'ok' : 'failed', sent, failed });
     }
 

@@ -75,6 +75,8 @@ export class EventDeduper {
 }
 
 const APPROVAL_KINDS = new Set(['approval', 'clarify', 'input', 'sudo', 'secret']);
+/** Kinds the plugin (push/privacy.py) and the relay itself emit; safe to name in logs. */
+export const KNOWN_KINDS = new Set([...APPROVAL_KINDS, 'reply', 'turn_error', 'credits', 'delivery', 'system', 'test']);
 
 /** Whether a device's prefs let a notification of `kind` through. Unknown kinds always pass. */
 export function prefsAllow(kind: string, prefs: DevicePrefs): boolean {

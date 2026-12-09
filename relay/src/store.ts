@@ -31,9 +31,11 @@ function toState(parsed: unknown, path: string): StateFile {
     if (!isObject(install) || !isObject(install.devices)) throw bad();
     const devices = dict<DeviceRecord>();
     for (const [deviceId, d] of Object.entries(install.devices)) {
-      if (!isObject(d) || d.device_id !== deviceId || typeof d.fcm_token !== 'string' || !isObject(d.prefs) ||
-          typeof d.registered_at !== 'string') throw bad();
-      devices[deviceId] = { ...d, prefs: { ...DEFAULT_PREFS, ...d.prefs } } as DeviceRecord;
+      if (!isObject(d) || d.device_id !== deviceId || typeof d.fcm_token !== 'string' || typeof d.registered_at !== 'string' ||
+          !isObject(d.prefs) || !Object.keys(DEFAULT_PREFS).every((k) => typeof (d.prefs as Record<string, unknown>)[k] === 'boolean')) {
+        throw bad();
+      }
+      devices[deviceId] = d as unknown as DeviceRecord;
     }
     installs[installId] = { devices };
   }
@@ -119,8 +121,8 @@ export class DeviceStore {
   private write(state: StateFile): void {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const tmp = `${this.path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    const fd = openSync(tmp, 'wx', 0o600); // outside the cleanup: a name we failed to create is not ours
     try {
-      const fd = openSync(tmp, 'wx', 0o600);
       try {
         writeFileSync(fd, JSON.stringify(state, null, 2) + '\n'); // loops until every byte is written
         fsyncSync(fd);

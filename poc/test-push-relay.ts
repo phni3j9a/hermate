@@ -1,7 +1,7 @@
 // bun poc/test-push-relay.ts — integration test for relay/ against a local fake OAuth2 + FCM HTTP v1 server.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,16 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 
 // ---- fake Google OAuth2 + FCM HTTP v1 -------------------------------------------------
 type FcmMessage = { token: string; android?: { priority?: string }; data: Record<string, string>; notification?: unknown };
-const fake = { tokenCalls: 0, sends: [] as FcmMessage[], errors: [] as string[], reject401: 0, issued: new Set<string>() };
+const fake = {
+  tokenCalls: 0,
+  sends: [] as FcmMessage[],
+  errors: [] as string[],
+  reject401: 0,
+  holdLast401: false,
+  lastOkBearer: '',
+  issued: new Set<string>(),
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let fakeUrl = '';
 
 const fcmError = (code: number, status: string, message: string, details: unknown[] = []) => ({
@@ -65,6 +74,10 @@ const fakeServer = createServer(async (req, res) => {
       assert.ok(fake.issued.has(bearer), 'FCM call uses an access token the fake OAuth2 server issued');
       if (fake.reject401 > 0) {
         fake.reject401--;
+        // Hold the last stale-token 401 until another send has succeeded with a refreshed token.
+        if (fake.reject401 === 0 && fake.holdLast401) {
+          for (let i = 0; i < 300 && fake.lastOkBearer === bearer; i++) await sleep(10);
+        }
         return json(401, fcmError(401, 'UNAUTHENTICATED', 'Request had invalid authentication credentials.'));
       }
       const message = (JSON.parse(body) as { message: FcmMessage }).message;
@@ -88,6 +101,7 @@ const fakeServer = createServer(async (req, res) => {
       }
       if (token.startsWith('tok-notfound')) return json(404, fcmError(404, 'NOT_FOUND', 'Requested entity was not found.'));
       if (token.startsWith('tok-500')) return json(500, fcmError(500, 'INTERNAL', 'Internal error'));
+      fake.lastOkBearer = bearer;
       return json(200, { name: `projects/demo-project/messages/${fake.sends.length}` });
     }
     json(404, { error: 'unexpected fake route' });
@@ -355,8 +369,10 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
   await register(KEY_A, { device_id: 'tablet-5', fcm_token: 'tok-good-5' });
   calls = fake.tokenCalls;
   fake.reject401 = 2;
+  fake.holdLast401 = true;
   assert.deepEqual((await notify(KEY_A, { kind: 'system' })).json, { status: 'ok', sent: 2, failed: 0 });
-  assert.equal(fake.tokenCalls, calls + 1, 'one refresh for two parallel 401s');
+  fake.holdLast401 = false;
+  assert.equal(fake.tokenCalls, calls + 1, 'a late 401 keeps the freshly refreshed token');
   await call('DELETE', '/devices/tablet-5', { key: KEY_A });
 }
 
@@ -381,7 +397,8 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
     (err: Error) => !err.message.includes('tok-secret-in-file'),
   );
   for (const shape of ['{"version":1,"installs":[]}', '{"version":1,"installs":{"x":{"devices":[]}}}', '{"version":2,"installs":{}}',
-    '{"version":1,"installs":{"x":{"devices":{"d":{"device_id":"d"}}}}}']) {
+    '{"version":1,"installs":{"x":{"devices":{"d":{"device_id":"d"}}}}}',
+    '{"version":1,"installs":{"x":{"devices":{"dddd":{"device_id":"dddd","fcm_token":"t","registered_at":"x","prefs":{"reply":"false","approval":true,"routine":true}}}}}}']) {
     writeFileSync(corrupt, shape);
     assert.throws(() => createRelayServer({ statePath: corrupt, fcm: newFcm() }), /Unrecognized relay state file format/, shape);
   }
@@ -397,14 +414,18 @@ const KEY_D = randomBytes(32).toString('base64url');
   assert.deepEqual(await call('POST', '/devices/constructor/test', { key: KEY_D }), { status: 404, json: { error: 'device_not_found' } });
 }
 
-// 9c. A failed state write changes nothing in memory, so a retry still applies
+// 9c. A failed state write changes nothing in memory, so a retry still applies (rename onto a directory fails)
 {
-  chmodSync(join(dir, 'state'), 0o500);
+  const backup = join(dir, 'state-backup.json');
+  renameSync(statePath, backup);
+  mkdirSync(join(statePath, 'blocker'), { recursive: true });
   try {
     assert.deepEqual(await call('DELETE', '/devices/__proto__', { key: KEY_D }), { status: 500, json: { error: 'internal' } });
     assert.equal((await register(KEY_D, { device_id: 'ghost-1', fcm_token: 'tok-good-ghost' })).status, 500);
+    assert.deepEqual(readdirSync(join(dir, 'state')), ['relay-state.json'], 'failed temp files are cleaned up');
   } finally {
-    chmodSync(join(dir, 'state'), 0o700);
+    rmSync(statePath, { recursive: true });
+    renameSync(backup, statePath);
   }
   assert.deepEqual(await call('POST', '/devices/ghost-1/test', { key: KEY_D }), { status: 404, json: { error: 'device_not_found' } });
   assert.deepEqual((await call('DELETE', '/devices/__proto__', { key: KEY_D })).json, { ok: true, removed: true });
