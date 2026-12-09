@@ -9,3 +9,7 @@ dist/
 design/mock/project/D-*.dc.html
 __pycache__/
 *.pyc
+
+# Firebase credentials stay outside the repo (~/.config/hermate/), never committed
+google-services.json
+firebase-service-account.json

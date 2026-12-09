@@ -88,6 +88,17 @@ const withTimeout = (f: typeof fetch): typeof fetch => (input, init) => {
 // Under TEST_PROFILE_ONLY, readRpc sends only methods that cannot change anything; the rest must use writeRpc.
 const READ_ONLY =
   /\.(list|describe|info|get|get_asset|status|search|transcript|since|stats|catalog|receipt|options|capabilities|pending|show)$/;
+/** The push pairing route (hermes-mobile-app-connector). Its target profile is only in `?profile=`. */
+export const PUSH_PAIR_PATH = '/api/plugins/hermes-mobile-app-connector/pair';
+/**
+ * The HTTP writes TEST_PROFILE_ONLY lets through: POST / DELETE of exactly `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`.
+ * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
+ */
+export function isTestHttpWrite(path: string, method: string): boolean {
+  if (!['POST', 'DELETE'].includes(method.toUpperCase())) return false;
+  const [route, query, ...rest] = path.split('?');
+  return route === PUSH_PAIR_PATH && !rest.length && !path.includes('#') && query === 'profile=' + TEST_PROFILE;
+}
 const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
   if (typeof __DEV__ !== 'undefined' && __DEV__ && nativeAttach) {
     const NativeSocket = WebSocket as new (url: string, protocols: string[], options: { headers: { origin: string } }) => WebSocket;
@@ -333,8 +344,9 @@ export class HermesClient {
     const session = this.session;
     if (!session) throw Error('No HTTP session');
     // HTTP writes are not covered by the WS ticket's profile lock and a query string cannot prove their target
-    // (e.g. /api/profiles/<name>), so none are sent yet. shortcut: add per-route target checks when Wave 2 needs one.
-    if (TEST_PROFILE_ONLY && !['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase()))
+    // (e.g. /api/profiles/<name>), so only routes whose whole target is checked here are sent (isTestHttpWrite).
+    const method = init?.method ?? 'GET';
+    if (TEST_PROFILE_ONLY && !['GET', 'HEAD'].includes(method.toUpperCase()) && !isTestHttpWrite(path, method))
       throw Error('Test authority required');
     try {
       const response = await session.request(path, init);

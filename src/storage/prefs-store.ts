@@ -11,6 +11,10 @@ export interface Prefs {
   defaultModel: string | null;
   defaultReasoningEffort: ReasoningEffort;
   notifications: { reply: boolean; ask: boolean; routine: boolean };
+  /** Push: decrypt and show the preview text (else a generic line). The keys themselves live in secure storage. */
+  pushPreviewEnabled: boolean;
+  /** Push: the relay URL this device registers with; null = derived from the Gateway (push/api.ts defaultRelayUrl). */
+  pushRelayUrl: string | null;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -18,6 +22,8 @@ export const DEFAULT_PREFS: Prefs = {
   defaultModel: null,
   defaultReasoningEffort: 'medium',
   notifications: { reply: true, ask: true, routine: true },
+  pushPreviewEnabled: true,
+  pushRelayUrl: null,
 };
 
 const KEY = 'hermate.prefs.v1';

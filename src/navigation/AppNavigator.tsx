@@ -25,6 +25,8 @@ import { HomeScreen } from '../features/chat/HomeScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
 import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
+import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
+import { usePushLinks } from '../features/notifications/use-push';
 import { RoutineNewScreen } from '../features/routines/RoutineNewScreen';
 import { RoutineRunsScreen } from '../features/routines/RoutineRunsScreen';
 import { RoutinesScreen } from '../features/routines/RoutinesScreen';
@@ -91,6 +93,9 @@ export function AppNavigator() {
     if (nav.getCurrentRoute()?.name !== 'Offline') nav.navigate('Offline', { reason: 'down' });
   }, [gate, snap.state, ready, nav]);
 
+  // Notification taps (hermate://push-open?…) open their screen once the app gate is up.
+  usePushLinks(nav, ready && gate === 'app');
+
   // Still looking for a stored session: a plain page in the theme, not a flash of the sign-in screen.
   if (snap.booting && snap.state === 'signed_out') return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
 
@@ -115,6 +120,7 @@ export function AppNavigator() {
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
+            <Stack.Screen name="Push" component={PushSettingsScreen} />
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
             <Stack.Screen name="ChatThread" component={ChatThreadScreen} />

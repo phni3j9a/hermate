@@ -37,6 +37,8 @@ export type RootStackParamList = {
   Settings: undefined;
   Server: undefined;
   About: undefined;
+  // 2A Push (D-Push)
+  Push: undefined;
 };
 
 export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, K>;

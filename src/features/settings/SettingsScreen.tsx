@@ -1,5 +1,5 @@
-// D-Settings, Phase 1A: the server and account, chat defaults, notifications, theme, about and sign-out.
-// (The mock's "AI プロバイダー" and "プッシュ通知" rows come with later phases.)
+// D-Settings: the server and account, chat defaults, notifications (with the D-Push entry), theme, about and sign-out.
+// (The mock's "AI プロバイダー" row comes with a later phase.)
 import React, { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs, type ReasoningEffort } from '../../storage/prefs-store';
 import { useTheme, type ThemeMode } from '../../theme';
 import { connectionStatus, displayHost, displayUser } from '../connection';
+import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
 import { ServerRow } from './ServerRow';
 
@@ -41,6 +42,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const client = useHermesClient();
   const snap = useAuthState();
   const prefs = usePrefs();
+  const pushPaired = usePushPaired();
   const [askOut, setAskOut] = useState(false);
   const status = connectionStatus(snap);
   const host = displayHost(snap);
@@ -68,13 +70,15 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>通知</SectionLabel>
         <Card>
-          {NOTIFY.map(([key, label], i) => (
+          <ListRow label="プッシュ通知" value={pushPaired === null ? undefined : pushPaired ? '有効' : '未設定'}
+            onPress={() => navigation.navigate('Push')} />
+          {NOTIFY.map(([key, label]) => (
             <React.Fragment key={key}>
-              {i ? <Separator /> : null}
+              <Separator />
               <ListRow label={label} style={{ paddingRight: 12 }}
                 accessory={
                   <AppSwitch label={label} value={prefs.notifications[key]}
-                    onValueChange={(on) => void updatePrefs({ notifications: { [key]: on } }).catch(() => {})} />
+                    onValueChange={(on) => void updatePrefs({ notifications: { [key]: on } }).then(() => syncPushPrefs(client), () => {})} />
                 } />
             </React.Fragment>
           ))}
