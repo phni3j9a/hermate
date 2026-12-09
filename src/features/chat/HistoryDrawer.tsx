@@ -1,12 +1,23 @@
-// D-History, Phase 1A shell: the drawer slides in from the left over a scrim. Search and a new chat lead to the
-// Wave 2 screens; the history list itself arrives with 1B. The foot opens Settings.
-import React from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+// D-History: the drawer slides in from the left over a scrim. Search and a new chat at the top, the chats grouped
+// by day (ピン留め / 今日 / 昨日 / 今週 / 先週 / それ以前), the current one raised; long press (or the current row's
+// … button) opens the row's menu: rename, pin, archive, delete. The foot opens Settings.
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AccessibilityInfo, Animated, Modal, Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, HeaderCircleButton, PressableRow, StatusDot, Tap, usePresence } from '../../components';
+import {
+  AppIcon, EmptyState, HeaderCircleButton, PillButton, PressableRow, Spinner, StatusDot, Tap, usePresence,
+} from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { useTheme } from '../../theme';
 import { connectionStatus, displayHost, displayUser } from '../connection';
+import { useSessions } from './hooks/useSessions';
+import { groupSessions, sessionTitle, type SessionSummary } from './logic/history';
+import { ChatDialog, ChatIcon, DialogAction, DialogBody, PopRow, RoundRow, useSettled } from './parts';
+import { InlineNotice } from './thread/ChatBanner';
+import { friendlyError } from './thread/format';
 
 export interface HistoryDrawerProps {
   visible: boolean;
@@ -14,24 +25,151 @@ export interface HistoryDrawerProps {
   onSearch: () => void;
   onNewChat: () => void;
   onSettings: () => void;
+  /** Open a chat from the list (its stored session id). */
+  onOpenSession: (storedSessionId: string) => void;
+  /** The chat on screen: raised in the list; deleting it starts a new chat. */
+  currentId?: string;
 }
 
-export function HistoryDrawer({ visible, onClose, onSearch, onNewChat, onSettings }: HistoryDrawerProps) {
+const MENU_W = 204;
+const MENU_H = 4 * 48 + 12;
+
+// The last list per account, so the drawer opens on it while the fresh one loads.
+let lastList: { key: string; rows: SessionSummary[] } | null = null;
+
+export function HistoryDrawer(props: HistoryDrawerProps) {
+  const { mounted, progress } = usePresence(props.visible, 220);
+  // the list (and its server subscription) lives only while the drawer is open
+  return mounted ? <Drawer {...props} progress={progress} /> : null;
+}
+
+type Menu = { row: SessionSummary; top: number };
+
+function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, currentId, progress }: HistoryDrawerProps & { progress: Animated.Value }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const width = Math.min(328, useWindowDimensions().width - 64);
-  const { mounted, progress } = usePresence(visible, 220);
+  const win = useWindowDimensions();
+  const width = Math.min(328, win.width - 64);
   const snap = useAuthState();
-  if (!mounted) return null;
+  const s = useSessions();
+  const key = `${snap.origin}|${snap.username}`;
+
+  // --- the list: the remembered one until this drawer's first load settles ---
+  const settled = useSettled(s.loading);
+  useEffect(() => {
+    if (settled) lastList = { key, rows: s.rows };
+  }, [settled, key, s.rows]);
+  const cached = !settled && lastList?.key === key ? lastList.rows : null;
+  const rows = cached ?? s.rows;
+  const sections = cached ? groupSessions(cached) : s.sections;
+
+  const [pulling, setPulling] = useState(false);
+  const pull = () => {
+    setPulling(true);
+    void s.refresh().finally(() => setPulling(false));
+  };
+
+  // --- the row menu and its dialogs ---
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pop = usePresence(menuOpen, 140);
+  const [renaming, setRenaming] = useState<SessionSummary | null>(null);
+  const [draft, setDraft] = useState('');
+  const [deleting, setDeleting] = useState<SessionSummary | null>(null);
+
+  const openMenu = (row: SessionSummary, y: number, h: number) => {
+    if (cached) return; // the hook can only change rows it has loaded itself
+    const below = y + h + 4;
+    const room = win.height - Math.max(16, insets.bottom) - 8;
+    setMenu({ row, top: below + MENU_H > room ? Math.max(insets.top + 8, y - 4 - MENU_H) : below });
+    setMenuOpen(true);
+  };
+  const closeMenu = () => setMenuOpen(false);
+  const askRename = (row: SessionSummary) => {
+    setMenuOpen(false);
+    setDraft(sessionTitle(row));
+    setRenaming(row);
+  };
+  const togglePin = (row: SessionSummary) => {
+    setMenuOpen(false);
+    void s.setPinned(row.id, !row.pinned);
+    AccessibilityInfo.announceForAccessibility(row.pinned ? 'ピン留めを外しました' : 'ピン留めしました');
+  };
+  const archive = (row: SessionSummary) => {
+    setMenuOpen(false);
+    void s.setArchived(row.id, true);
+    AccessibilityInfo.announceForAccessibility('アーカイブしました');
+  };
+  const askDelete = (row: SessionSummary) => {
+    setMenuOpen(false);
+    setDeleting(row);
+  };
+  const saveName = () => {
+    const title = draft.trim();
+    if (!renaming || !title) return;
+    if (title !== sessionTitle(renaming)) void s.rename(renaming.id, title);
+    setRenaming(null);
+  };
+
+  // Deleting the chat on screen leaves for a new one, once the server has taken it (a failure puts the row back).
+  const [leaving, setLeaving] = useState<{ id: string; done: boolean } | null>(null);
+  const confirmDelete = () => {
+    const row = deleting;
+    setDeleting(null);
+    if (!row) return;
+    const done = s.remove(row.id);
+    if (row.id === currentId) {
+      setLeaving({ id: row.id, done: false });
+      void done.then(() => setLeaving((l) => (l?.id === row.id ? { ...l, done: true } : l)));
+    }
+  };
+  useEffect(() => {
+    if (!leaving?.done) return;
+    setLeaving(null);
+    if (!s.rows.some((r) => r.id === leaving.id)) {
+      onClose();
+      onNewChat();
+    }
+  }, [leaving, s.rows, onClose, onNewChat]);
+
+  // --- a write that failed: a short line above the foot ---
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!s.error || !rows.length) return;
+    setNotice(friendlyError(s.error));
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+    // a new error string re-arms the line; rows.length only picks this display over the empty state's
+  }, [s.error]);
 
   const host = displayHost(snap);
   const status = connectionStatus(snap);
   const user = displayUser(snap);
+  const connected = snap.state === 'connected';
   // close first, then go: the drawer slides out over the screen that is being pushed
   const go = (to: () => void) => () => {
     onClose();
     to();
   };
+
+  const empty = (() => {
+    if (rows.length) return undefined;
+    if (s.error)
+      return (
+        <EmptyState icon="circle-alert" title="履歴を読み込めませんでした" body={friendlyError(s.error)} style={{ paddingHorizontal: 24 }}>
+          <PillButton label="再読み込み" icon="refresh-cw" onPress={() => void s.refresh()} style={{ marginTop: 8 }} />
+        </EmptyState>
+      );
+    if (!connected)
+      return <EmptyState icon="cloud-off" title="履歴を表示できません" body={'サーバーにつながると、\nここに並びます。'} style={{ paddingHorizontal: 24 }} />;
+    if (!settled)
+      return (
+        <View accessible accessibilityLabel="履歴を読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <Spinner size={20} />
+        </View>
+      );
+    return <EmptyState icon="message-circle" title="チャットはまだありません" body={'新しいチャットを始めると、\nここに並びます。'} style={{ paddingHorizontal: 24 }} />;
+  })();
 
   return (
     <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
@@ -70,14 +208,39 @@ export function HistoryDrawer({ visible, onClose, onSearch, onNewChat, onSetting
           <HeaderCircleButton icon="square-pen" iconSize={20} label="新しいチャット" onPress={go(onNewChat)} />
         </View>
 
-        <View style={{ flex: 1, paddingTop: 6, paddingHorizontal: 8, paddingBottom: 8 }}>
-          <View style={{ height: 36, paddingTop: 8, paddingHorizontal: 12, justifyContent: 'center' }}>
-            <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>最近</Text>
+        <SectionList
+          accessibilityLabel="チャット"
+          sections={sections}
+          keyExtractor={(r) => r.id}
+          stickySectionHeadersEnabled={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ flexGrow: 1, paddingTop: 6, paddingHorizontal: 8, paddingBottom: 8 }}
+          refreshControl={
+            <RefreshControl refreshing={pulling} onRefresh={pull} enabled={connected}
+              colors={[theme.blue]} tintColor={theme.blue} progressBackgroundColor={theme.surface} />
+          }
+          renderSectionHeader={({ section }) => (
+            <View style={{ height: 36, paddingTop: 8, paddingHorizontal: 12, justifyContent: 'center' }}>
+              <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{section.title}</Text>
+            </View>
+          )}
+          renderItem={({ item }) => (
+            <HistoryRow
+              row={item}
+              current={item.id === currentId}
+              onOpen={go(() => onOpenSession(item.id))}
+              onMenu={openMenu}
+              actions={cached ? null : { rename: askRename, pin: togglePin, archive, delete: askDelete }}
+            />
+          )}
+          ListEmptyComponent={empty}
+        />
+
+        {notice ? (
+          <View style={{ paddingBottom: 8 }}>
+            <InlineNotice message={notice} onDismiss={() => setNotice(null)} />
           </View>
-          <Text style={{ paddingHorizontal: 12, paddingTop: 6, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
-            {'チャットの履歴は、次の更新で\nここに並びます。'}
-          </Text>
-        </View>
+        ) : null}
 
         <View style={{ paddingTop: 8, paddingHorizontal: 8, paddingBottom: 16 + insets.bottom, borderTopWidth: 1, borderTopColor: theme.line }}>
           <PressableRow
@@ -102,7 +265,125 @@ export function HistoryDrawer({ visible, onClose, onSearch, onNewChat, onSetting
             <AppIcon name="settings" size={20} color={theme.fg2} />
           </PressableRow>
         </View>
+
+        {pop.mounted && menu ? (
+          <>
+            {/* the veil closes the menu; the scrim beside the drawer still closes the drawer */}
+            <Pressable accessibilityRole="button" accessibilityLabel="メニューを閉じる" onPress={closeMenu} style={StyleSheet.absoluteFill} />
+            <Animated.View
+              accessibilityViewIsModal
+              style={{
+                position: 'absolute',
+                top: menu.top,
+                left: width - 10 - MENU_W,
+                width: MENU_W,
+                padding: 6,
+                borderRadius: 22,
+                backgroundColor: theme.surface,
+                boxShadow: theme.elev2,
+                opacity: pop.progress,
+                transform: [{ scale: pop.progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
+              }}
+            >
+              <PopRow icon="pencil" label="名前を変更" onPress={() => askRename(menu.row)} />
+              <PopRow icon={menu.row.pinned ? 'pin-off' : 'pin'} label={menu.row.pinned ? 'ピン留めを外す' : 'ピン留め'} onPress={() => togglePin(menu.row)} />
+              <PopRow icon="archive" label="アーカイブ" onPress={() => archive(menu.row)} />
+              <PopRow icon="trash-2" iconColor={theme.red} label="削除" onPress={() => askDelete(menu.row)} />
+            </Animated.View>
+          </>
+        ) : null}
       </Animated.View>
+
+      <ChatDialog visible={!!renaming} onClose={() => setRenaming(null)} title="チャットの名前を変更">
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          autoFocus
+          selectTextOnFocus
+          maxLength={120}
+          returnKeyType="done"
+          onSubmitEditing={saveName}
+          accessibilityLabel="チャットの名前"
+          placeholder="チャットの名前"
+          placeholderTextColor={theme.fg2}
+          cursorColor={theme.fg}
+          selectionColor={theme.badge}
+          style={{ marginTop: 6, height: 52, paddingHorizontal: 16, paddingVertical: 0, borderRadius: 16, backgroundColor: theme.fill2, fontSize: 16, color: theme.fg }}
+        />
+        <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+          <DialogAction label="キャンセル" onPress={() => setRenaming(null)} />
+          <DialogAction label="保存" tone="primary" disabled={!draft.trim()} onPress={saveName} />
+        </View>
+      </ChatDialog>
+
+      <ChatDialog visible={!!deleting} onClose={() => setDeleting(null)} title="チャットを削除しますか？" alert>
+        <DialogBody>{'このチャットをサーバーから完全に消します。\n元に戻せません。'}</DialogBody>
+        <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+          <DialogAction label="キャンセル" onPress={() => setDeleting(null)} />
+          <DialogAction label="削除" icon="trash-2" tone="danger" onPress={confirmDelete} />
+        </View>
+      </ChatDialog>
     </Modal>
+  );
+}
+
+type RowAction = 'rename' | 'pin' | 'archive' | 'delete';
+
+function HistoryRow({ row, current, onOpen, onMenu, actions }: {
+  row: SessionSummary;
+  current: boolean;
+  onOpen: () => void;
+  onMenu: (row: SessionSummary, y: number, h: number) => void;
+  /** The menu's actions for TalkBack; null while the list is still the remembered one. */
+  actions: Record<RowAction, (row: SessionSummary) => void> | null;
+}) {
+  const { theme } = useTheme();
+  const ref = useRef<React.ComponentRef<typeof View>>(null);
+  const title = sessionTitle(row);
+  const menu = () => ref.current?.measureInWindow((_x, y, _w, h) => onMenu(row, y, h));
+  const label = title + (row.pinned ? '、ピン留め' : '') + (row.running ? '、実行中' : '');
+  const marks = (
+    <>
+      {row.running ? (
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginRight: 1 }}>
+          <Spinner size={13} />
+        </View>
+      ) : null}
+      {row.pinned && !current ? <ChatIcon name="pin" size={15} strokeWidth={2.2} color={theme.fg2} /> : null}
+    </>
+  );
+  return (
+    <View ref={ref} collapsable={false} style={{ height: 48, borderRadius: 16, flexDirection: 'row', alignItems: 'center' }}>
+      <RoundRow
+        radius={16}
+        base={current ? theme.navpill : undefined}
+        accessibilityLabel={label}
+        accessibilityHint="長押しで操作メニューを開きます"
+        accessibilityState={{ selected: current }}
+        accessibilityActions={actions ? [
+          { name: 'rename', label: '名前を変更' },
+          { name: 'pin', label: row.pinned ? 'ピン留めを外す' : 'ピン留め' },
+          { name: 'archive', label: 'アーカイブ' },
+          { name: 'delete', label: '削除' },
+        ] : undefined}
+        onAccessibilityAction={(e) => actions?.[e.nativeEvent.actionName as RowAction]?.(row)}
+        onPress={onOpen}
+        onLongPress={menu}
+        style={{ flex: 1, height: 48, paddingLeft: 12, paddingRight: current ? 44 : 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+      >
+        <Text numberOfLines={1}
+          style={[{ fontSize: 15, fontWeight: current ? '600' : '400', color: theme.fg }, current ? { flexShrink: 1 } : { flex: 1 }]}>
+          {title}
+        </Text>
+        {marks}
+      </RoundRow>
+      {current ? (
+        // over the row's right end, so the raised colour runs under it as one pill
+        <Tap accessibilityLabel="このチャットの操作" onPress={menu}
+          style={{ position: 'absolute', right: 0, top: 2, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <ChatIcon name="ellipsis" size={20} strokeWidth={2.2} />
+        </Tap>
+      ) : null}
+    </View>
   );
 }

@@ -315,6 +315,10 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
         onSearch={() => navigation.navigate('ChatSearch')}
         onNewChat={newChat}
         onSettings={() => navigation.navigate('Settings')}
+        currentId={state.storedSessionId ?? undefined}
+        onOpenSession={(id) => {
+          if (id !== state.storedSessionId) navigation.replace('ChatThread', { storedSessionId: id });
+        }}
       />
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />

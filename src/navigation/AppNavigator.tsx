@@ -18,8 +18,11 @@ import { BotEditScreen } from '../features/bots/BotEditScreen';
 import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
+import { ArchiveScreen } from '../features/chat/ArchiveScreen';
+import { ChatSearchScreen } from '../features/chat/ChatSearchScreen';
 import { ChatThreadScreen } from '../features/chat/ChatThreadScreen';
 import { HomeScreen } from '../features/chat/HomeScreen';
+import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
 import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
 import { RoutineNewScreen } from '../features/routines/RoutineNewScreen';
@@ -31,7 +34,6 @@ import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { useAuthState } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { useTheme } from '../theme';
-import { PlaceholderScreen } from './PlaceholderScreen';
 import type { MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -116,6 +118,7 @@ export function AppNavigator() {
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
             <Stack.Screen name="ChatThread" component={ChatThreadScreen} />
+<<<<<<< HEAD
             <Stack.Screen name="ChatSearch" component={PlaceholderScreen} />
             <Stack.Screen name="Archive" component={PlaceholderScreen} />
             <Stack.Screen name="ModelPicker" component={PlaceholderScreen} />
@@ -125,6 +128,17 @@ export function AppNavigator() {
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
+=======
+            <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
+            <Stack.Screen name="Archive" component={ArchiveScreen} />
+            <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
+            <Stack.Screen name="BotChat" component={PlaceholderScreen} />
+            <Stack.Screen name="BotDetail" component={PlaceholderScreen} />
+            <Stack.Screen name="BotEdit" component={PlaceholderScreen} />
+            <Stack.Screen name="BotSearch" component={PlaceholderScreen} />
+            <Stack.Screen name="Avatar" component={PlaceholderScreen} />
+            <Stack.Screen name="Skills" component={PlaceholderScreen} />
+>>>>>>> 176bc99 (Phase 1B: home, history drawer, chat search, archive and model picker)
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />

@@ -1,10 +1,14 @@
+// The model popover of D-Home / D-Chat ([[modelpop]]): up to three models of the provider in use, a way to the full
+// picker, and the 思考 segments, under the header pill. A clear veil behind it closes it.
 import React from 'react';
-import { Animated, BackHandler, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { AppIcon, Tap, SegmentedControl, useHeaderPad, usePresence } from '../../components';
+import { Animated, BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Spinner, SegmentedControl, useHeaderPad, usePresence } from '../../components';
 import { useTheme } from '../../theme';
 import type { ReasoningEffort } from '../../storage/prefs-store';
 import { effortLabels, shortModelName, toHermesEffort } from './logic/api';
 import { useModelOptions } from './hooks/useModelOptions';
+import { ChatIcon, PopRow } from './parts';
+
 export interface ModelMenuProps {
   visible: boolean;
   onClose(): void;
@@ -14,14 +18,21 @@ export interface ModelMenuProps {
   sessionId?: string;
   onMore?(): void;
 }
+
 const efforts = (['off', 'low', 'medium', 'high'] as const).map((value) => ({
   value,
   label: effortLabels[toHermesEffort(value)],
 }));
+
+/** The mock's popover: 268 wide, 8 under the 44 dp pill (top 86 under a 28 px status bar). */
+const WIDTH = 268;
+const GAP = 58;
+
 export function ModelMenu(props: ModelMenuProps) {
-  const { mounted, progress } = usePresence(props.visible, 150);
+  const { mounted, progress } = usePresence(props.visible, 140);
   return mounted ? <Menu {...props} progress={progress} /> : null;
 }
+
 function Menu({
   visible,
   onClose,
@@ -32,10 +43,10 @@ function Menu({
   onMore,
   progress,
 }: ModelMenuProps & { progress: Animated.Value }) {
-  const { theme } = useTheme(),
-    top = useHeaderPad(),
-    { width } = useWindowDimensions(),
-    o = useModelOptions(sessionId);
+  const { theme } = useTheme();
+  const top = useHeaderPad(GAP);
+  const { width } = useWindowDimensions();
+  const o = useModelOptions(sessionId);
   React.useEffect(() => {
     if (!visible) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -52,92 +63,60 @@ function Menu({
   const choices = [
     ...new Set([...(model && group?.models?.includes(model) ? [model] : []), ...(group?.models ?? [])]),
   ].slice(0, 3);
+  const w = Math.min(WIDTH, width - 16);
   return (
-    <Animated.View
-      pointerEvents={visible ? 'auto' : 'none'}
-      accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, { zIndex: 50, opacity: progress }]}
-    >
-      <Tap
-        accessibilityLabel="モデルの一覧を閉じる"
-        onPress={onClose}
-        style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim }]}
-      />
-      <View
+    <Animated.View pointerEvents={visible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="モデルの一覧を閉じる" onPress={onClose} style={StyleSheet.absoluteFill} />
+      <Animated.View
+        accessibilityViewIsModal
         style={{
           position: 'absolute',
           top,
-          left: Math.min(62, Math.max(8, width - 278)),
-          width: Math.min(268, width - 16),
-          padding: 8,
-          borderRadius: 20,
+          left: (width - w) / 2,
+          width: w,
+          padding: 6,
+          borderRadius: 22,
           backgroundColor: theme.surface,
           boxShadow: theme.elev2,
+          opacity: progress,
+          transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
         }}
       >
-        <Text
-          style={{ paddingHorizontal: 12, paddingVertical: 6, color: theme.fg2, fontSize: 12, fontWeight: '600' }}
-        >
-          {group?.name ?? (o.loading ? '読み込み中…' : 'モデル')}
-        </Text>
+        <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, fontWeight: '600', lineHeight: 16, color: theme.fg2 }}>
+            {group?.name ?? (o.loading ? 'モデルを読み込んでいます' : 'モデル')}
+          </Text>
+          {o.loading && !group ? <Spinner size={12} /> : null}
+        </View>
         {choices.map((m) => (
-          <Tap
+          <PopRow
             key={m}
-            accessibilityState={{ selected: model === m }}
+            label={shortModelName(m)}
+            accessibilityLabel={shortModelName(m) + (m === model ? '、選択中' : '')}
             onPress={() => {
               onPickModel(m, group!.slug);
               onClose();
             }}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 12,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <Text numberOfLines={1} style={{ flex: 1, color: theme.fg }}>
-              {shortModelName(m)}
-            </Text>
-            {m === model && <AppIcon name="check" size={18} color={theme.fg} />}
-          </Tap>
+            trailing={m === model ? <ChatIcon name="check" size={18} strokeWidth={2.4} /> : null}
+          />
         ))}
-        {o.error && (
-          <Tap onPress={o.refresh} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <Text style={{ color: theme.fg2 }}>モデルを再読み込み</Text>
-          </Tap>
-        )}
-        {onMore && (
-          <Tap
+        {o.error ? <PopRow icon="refresh-cw" label="モデルを再読み込み" onPress={() => void o.refresh()} /> : null}
+        {onMore ? (
+          <PopRow
+            label="ほかのモデル"
             onPress={() => {
               onClose();
               onMore();
             }}
-            style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' }}
-          >
-            <Text style={{ color: theme.fg }}>すべてのモデル</Text>
-          </Tap>
-        )}
-        <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.line, margin: 6 }} />
-        <View
-          style={{
-            minHeight: 44,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingHorizontal: 4,
-          }}
-        >
-          <Text style={{ color: theme.fg }}>思考</Text>
-          <SegmentedControl
-            label="思考"
-            track="seg"
-            value={value.reasoning}
-            options={efforts}
-            onChange={onPickReasoning}
+            trailing={<ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />}
           />
+        ) : null}
+        <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
+        <View style={{ paddingTop: 4, paddingRight: 6, paddingBottom: 6, paddingLeft: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Text style={{ fontSize: 15, fontWeight: '500', color: theme.fg }}>思考</Text>
+          <SegmentedControl label="思考" track="seg" value={value.reasoning} options={efforts} onChange={onPickReasoning} />
         </View>
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }
