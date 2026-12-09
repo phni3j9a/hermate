@@ -95,8 +95,11 @@ function BotRow({ bot, now, onPress, onMenu }: { bot: RosterBot; now: Date; onPr
       <BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} running={bot.running} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{bot.name}</Text>
-          {bot.tag ? <Text numberOfLines={1} style={{ flexShrink: 2, fontSize: 12, color: theme.fg2 }}>{bot.tag}</Text> : null}
+          <Text numberOfLines={1} style={[
+            { fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg },
+            bot.tag ? { flexShrink: 0, maxWidth: '65%' } : { flexShrink: 1 },
+          ]}>{bot.name}</Text>
+          {bot.tag ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12, color: theme.fg2 }}>{bot.tag}</Text> : null}
         </View>
         {bot.attention ? lead(<BotIcon name="shield-alert" size={15} strokeWidth={2.2} color={theme.yellow} />, '承認待ち', bot.attentionText)
           : bot.running ? lead(<View style={{ marginHorizontal: 1 }}><Spinner size={13} /></View>, '実行中', bot.preview)

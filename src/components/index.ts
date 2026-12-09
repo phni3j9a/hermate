@@ -23,3 +23,4 @@ export { Spinner } from './Spinner';
 export { StatusDot, type StatusTone } from './StatusDot';
 export { PressableRow, Tap } from './Tap';
 export { FieldNote, TextField, type TextFieldProps } from './TextField';
+export { useKeyboardHeight } from './useKeyboardHeight';
