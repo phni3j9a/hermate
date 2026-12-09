@@ -256,6 +256,13 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
   - カンマ区切りで複数指定できる。
 - 実行場所: Gateway プロセス内の ticker が実行する（`gateway/run.py`）。**クライアントが未接続でも実行される**（ソース確認。未確認: 実機での配信確認）。
 - 変更通知は `cron.changed`。
+- Phase 1D の実装時にソースで確かめたこと（v0.23.6、実機では未確認）:
+  - `cron.manage` の `pause` / `resume` / `remove` は、ジョブ ID を `name` で受け取る（`tui_gateway/methods_tools.py`: `jid = params.get("name")`）。`profile` を付けると、その Profile の cron ストアを対象にする。
+  - スケジュール文字列（`cron/jobs.py` `parse_schedule`）: `30m` と `every 30m` は繰り返しの間隔。1 回だけは `in 30m` か ISO 時刻。cron 式は 5 フィールド。
+  - HTTP `GET /api/cron/jobs?profile=` はジョブの生レコード（`id`、`schedule: {kind, expr, minutes, run_at, display}`、`repeat: {times, completed}`、`profile` など）を返す。`cron.manage list` は `_format_job` の形（`job_id`、`schedule` は表示文字列、`repeat` は `forever` / `3/10` などの文字列）。
+  - `GET /api/cron/jobs/{id}/runs?profile=&limit=` は `/api/sessions` と同じ形の行。実行中は `scheduler_owned`、失敗・取消は `title` が `FAILED · …` / `CANCELLED · …` などで始まる。配信の結果は行に無く、ジョブの `last_status`（`delivery_failed` など）だけにある。
+  - Inbox への登録は実行が終わって配信されたとき（`cron/inbox.py`）。cron の実行中の承認は人に聞かず `approvals.cron_mode` で決まる。
+  - `approval.respond`（Session Authority）はそのセッションの購読者だけが送れ、`execution_generation` と `prompt_id` が要る（`gateway/session_authority.py`）。購読していない画面からは `session.resume` → 回答 → `session.detach` の順にする。承認待ちのセッションは `session.active_list` の `status: waiting` で分かる。
 
 ### 4.6 Groups・Bot 間通信
 
