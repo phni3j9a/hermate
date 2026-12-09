@@ -86,7 +86,8 @@ const withTimeout = (f: typeof fetch): typeof fetch => (input, init) => {
   return f(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
 };
 // Under TEST_PROFILE_ONLY, readRpc sends only methods that cannot change anything; the rest must use writeRpc.
-const READ_ONLY = /\.(list|describe|info|get|status|search|transcript|since|stats|catalog|receipt)$/;
+const READ_ONLY =
+  /\.(list|describe|info|get|get_asset|status|search|transcript|since|stats|catalog|receipt|options|capabilities|pending|show)$/;
 const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
   if (typeof __DEV__ !== 'undefined' && __DEV__ && nativeAttach) {
     const NativeSocket = WebSocket as new (url: string, protocols: string[], options: { headers: { origin: string } }) => WebSocket;

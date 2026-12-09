@@ -7,3 +7,5 @@ dist/
 
 # design/mock: generated boards (python3 design/mock/build.py)
 design/mock/project/D-*.dc.html
+__pycache__/
+*.pyc

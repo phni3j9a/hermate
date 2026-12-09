@@ -4,6 +4,7 @@
     "slug": "hermate",
     "scheme": "hermate",
     "version": "0.1.0",
+    "userInterfaceStyle": "automatic",
     "android": {
       "package": "app.hermate.poc"
     },
