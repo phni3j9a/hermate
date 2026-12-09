@@ -118,8 +118,8 @@ Phase 0 で採用して実機で確認した項目と、Phase 1 での案をま�
 |---|---|
 | 実行環境 | **採用: Expo SDK 58.1.1 / React Native 0.88.1 / React 19.3 の development build + CNG（prebuild）**。`android/` と `ios/` は生成物としてコミットしない。Expo Go だけでは完結しない（Push・ネイティブモジュール）。native PKCE に切り替える場合は、loopback 受信のためにネイティブモジュールが要る |
 | 言語 | TypeScript（strict） |
-| ナビゲーション | React Navigation（Chat / Bot / Connectors の 3 タブ + Chat 履歴のドロワー） |
-| 保存 | `expo-secure-store`（認証情報）、軽量な KV（設定） |
+| ナビゲーション | React Navigation（native-stack + bottom-tabs。Chat / Bot / Connectors の 3 タブ。Chat 履歴のドロワーは RN の `Animated` で自作し、reanimated / gesture-handler は入れていない） |
+| 保存 | `expo-secure-store`（接続先・ユーザー名・Cookie。パスワードは保存しない）、AsyncStorage（テーマ・既定のモデル・通知などの設定） |
 | 外部ブラウザ | `expo-web-browser`（OAuth・Connectors） |
 | 画面中継 | WebView + noVNC |
 | 公式コードの取り込み | **採用**: `scripts/sync-hermes-shared.sh` が v0.23.6 から 4 ファイル（`json-rpc-gateway`, `json-rpc-channel`, `gateway-events`, `gateway-contract.generated`）を、LICENSE と VERSION と一緒に `src/hermes/vendor/` へ**無改造で**コピーする。import の `./x.js` は `metro.config.js` のリゾルバーで、vendor 内に限って `.ts` に読み替える。グローバルの polyfill は不要だった |

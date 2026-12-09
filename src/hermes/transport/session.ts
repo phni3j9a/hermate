@@ -59,7 +59,7 @@ export class GatewaySession {
     if (this.jar.apply(response.headers)) {
       this.onCookiesChanged?.(this.jar.snapshot());
     }
-    if (!response.ok) throw Error(`Gateway HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(Error(`Gateway HTTP ${response.status}`), { status: response.status });
     return response;
   }
 

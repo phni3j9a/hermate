@@ -34,7 +34,7 @@ D-5 の実施状況:
 | ID | 論点 | Phase 0 の結果 | 次の確認 |
 |---|---|---|---|
 | OPEN-01 | 初期セットアップ | 既存 Gateway の Webapp と tailscale serve がすでに使える状態 | 不要（SSH による自動セットアップは範囲外のまま） |
-| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定（architecture.md §3） | Phase 1A で `CookieJar` を `expo-secure-store` へ永続化。Pixel 3 へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
+| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定（architecture.md §3） | Phase 1A で `CookieJar` の `expo-secure-store` への永続化を実装（`src/storage/auth-store.ts`、`HermesClient`）。Pixel 3 へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
 | OPEN-03 | Nous コネクタ | RPC は存在する。OAuth の戻り先、契約、無料枠は未確認 | テスト Profile で `connectors.catalog/list` を読み取り確認 |
 | OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える | 自前リレーの応答仕様、FCM の運用（相談）、テスト Profile への導入検証 |
 | OPEN-05 | Vault / Computer Use | Vault の秘密値は入力専用。`preview.fill` はクライアント側ブラウザが前提。画面中継は RFB over WS（30 秒チケット、lease 制） | display のリモート到達性と、noVNC が WebView で動くかを確認 |

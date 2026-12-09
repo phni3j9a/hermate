@@ -1,0 +1,152 @@
+// bun poc/test-client-lifecycle.ts — network access confined to the ephemeral fake below.
+import assert from 'node:assert/strict';
+import { HermesClient, normalizeOrigin, type StoredAuth } from '../src/hermes/transport/client';
+
+Object.assign(globalThis, { __DEV__: true });
+const origin = 'https://gw.example.test:8444';
+const auth = { origin, username: 'tester' };
+const password = 'fake-password-do-not-persist';
+const scoped = '/api/webapp/socket-ticket?socket=gateway&profile=hermate-test';
+const http: string[] = [], rpc: string[] = [], minted: string[] = [], redeemed: string[] = [];
+const fresh = new Set<string>();
+let authority = '/x/profiles/hermate-test', ticketStatus = 200, logoutCookie: string | null = null;
+let closePeer = () => {}, sendEvent = () => {};
+const gateway = Bun.serve({
+  hostname: '127.0.0.1', port: 0,
+  async fetch(req, server) {
+    const url = new URL(req.url), path = url.pathname + url.search;
+    http.push(req.method + ' ' + path);
+    if (path === '/api/status') return Response.json({ version: '1.2', auth_required: true, auth_providers: ['basic'], auth_flows: ['password'] });
+    if (path === '/api/auth/providers') return Response.json({ providers: [{ name: 'basic', supports_password: true }] });
+    if (path === '/auth/password-login') {
+      const body = await req.json();
+      assert.deepEqual(body, { provider: 'basic', username: auth.username, password });
+      return Response.json({}, { headers: { 'set-cookie': 'sid=a; HttpOnly' } });
+    }
+    if (path === scoped) {
+      assert.equal(req.method, 'POST');
+      assert.match(req.headers.get('Cookie') ?? '', /^sid=[ab]$/);
+      if (ticketStatus !== 200) return new Response(null, { status: ticketStatus });
+      const ticket = 'fake-' + minted.length;
+      fresh.add(ticket); minted.push(ticket);
+      return Response.json({ ticket });
+    }
+    if (path === '/api/ws') {
+      const protocols = req.headers.get('sec-websocket-protocol')?.split(/,\s*/);
+      const prefix = 'hermes-gateway-ticket.';
+      const ticket = protocols?.[1]?.slice(prefix.length);
+      if (protocols?.[0] === 'hermes-gateway-v1' && protocols[1]?.startsWith(prefix) && ticket && fresh.delete(ticket)) {
+        redeemed.push(ticket);
+        if (server.upgrade(req, { headers: { 'Sec-WebSocket-Protocol': 'hermes-gateway-v1' } })) return;
+      }
+      return new Response(null, { status: 403 });
+    }
+    if (path === '/auth/logout') {
+      logoutCookie = req.headers.get('Cookie');
+      return new Response(null, { status: 303, headers: { location: '/login' } });
+    }
+    if (path === '/api/sessions?profile=hermate-test') return Response.json([], { headers: { 'set-cookie': 'sid=b' } });
+    return new Response(null, { status: 404 });
+  },
+  websocket: {
+    open(ws) {
+      closePeer = () => ws.close();
+      sendEvent = () => ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'message.delta', payload: { text: 'ok' } } }));
+    },
+    message(ws, frame) {
+      const { id, method, params } = JSON.parse(String(frame));
+      rpc.push(method);
+      if (method === 'profiles.list') assert.deepEqual(params, {});
+      const result = method === 'runtime.describe' ? { profile_id: authority } : { profiles: [{ name: 'hermate-test' }] };
+      ws.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    },
+  },
+});
+let stored: StoredAuth | null = null, clears = 0;
+const saves: StoredAuth[] = [];
+const local = 'http://127.0.0.1:' + gateway.port;
+const options = {
+  storage: {
+    load: async () => stored,
+    save: async (value: StoredAuth) => { stored = value; saves.push(value); },
+    clear: async () => { stored = null; clears++; },
+  },
+  fetchImpl: (async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, origin);
+    assert.equal(init?.credentials, 'omit');
+    assert.equal(init?.redirect, url.pathname === '/auth/logout' ? 'manual' : 'error');
+    return fetch(local + url.pathname + url.search, { ...init, keepalive: false });
+  }) as typeof fetch,
+  createSocket: (url: string, protocols: string[]) => {
+    assert.equal(url, origin.replace('https:', 'wss:') + '/api/ws');
+    return new WebSocket(local.replace('http:', 'ws:') + '/api/ws', protocols);
+  },
+  reconnectDelaysMs: [20, 20],
+};
+const client = new HermesClient(options), restored = new HermesClient(options);
+const snap = () => client.getSnapshot();
+async function until(test: () => boolean) {
+  const end = Date.now() + 1500;
+  while (!test()) {
+    assert(Date.now() < end, 'timed out waiting for client');
+    await new Promise(resolve => setTimeout(resolve, 4));
+  }
+}
+try {
+  assert.equal(normalizeOrigin(' gw.example.test:8444 '), origin);
+  const { latencyMs, ...status } = await client.probeServer(origin);
+  assert(latencyMs >= 0);
+  assert.deepEqual(status, { version: '1.2', authRequired: true, authProviders: ['basic'], authFlows: ['password'] });
+  let events = 0;
+  client.on('message.delta', () => events++);
+  await client.signIn(origin, auth.username, password);
+  assert.deepEqual(http.slice(1), ['GET /api/auth/providers', 'POST /auth/password-login', 'GET /api/status', 'POST ' + scoped, 'GET /api/ws']);
+  assert.deepEqual(rpc, ['runtime.describe', 'profiles.list']);
+  assert.equal(snap().state, 'connected'); assert.equal(snap().writable, true);
+  assert.deepEqual(snap().profiles, [{ name: 'hermate-test' }]);
+  assert.deepEqual(saves.at(-1), { ...auth, cookies: { sid: 'a' } });
+  await assert.rejects(client.writeRpc('session.create', { profile: 'default' }), /Test authority/);
+  await client.requestJson('/api/sessions?profile=hermate-test');
+  assert.deepEqual(saves.at(-1), { ...auth, cookies: { sid: 'b' } });
+  const count = http.length;
+  await assert.rejects(client.requestHttp('/api/write', { method: 'POST' }), /Test authority/);
+  await assert.rejects(client.requestHttp('/api/profiles/default?profile=hermate-test', { method: 'PATCH' }), /Test authority/);
+  assert.equal(http.length, count);
+  // profiles.* name their target in `name`; readRpc refuses anything that is not a read.
+  await assert.rejects(client.writeRpc('profiles.configure', { name: 'default' }), /Test authority/);
+  await assert.rejects(client.writeRpc('profiles.configure', { profile: 'hermate-test', name: 'default' }), /Test authority/);
+  await assert.rejects(client.readRpc('session.create', { profile: 'hermate-test' }), /writeRpc/);
+  assert(!rpc.includes('profiles.configure') && !rpc.includes('session.create'));
+  authority = '/x/profiles/default';
+  closePeer();
+  await until(() => snap().state === 'reconnecting');
+  await until(() => snap().state === 'connected');
+  assert.deepEqual(redeemed, minted); assert.equal(new Set(redeemed).size, 2);
+  sendEvent(); await until(() => events === 1);
+  assert.equal(snap().writable, false);
+  await assert.rejects(client.writeRpc('session.create'), /Test authority/);
+  assert(!rpc.includes('session.create'));
+  ticketStatus = 503; closePeer();
+  await until(() => snap().state === 'offline');
+  assert.equal(http.filter(x => x === 'POST ' + scoped).length, 4);
+  ticketStatus = 200; await client.reconnect();
+  assert.equal(snap().state, 'connected');
+  await client.signOut();
+  assert(http.includes('POST /auth/logout')); assert.equal(logoutCookie, 'sid=b');
+  assert.equal(clears, 1); assert.equal(stored, null); assert.equal(snap().state, 'signed_out');
+  await client.signIn(origin, auth.username, password);
+  client.dispose();
+  assert(await client.restoreSession()); assert.equal(snap().state, 'connected');
+  ticketStatus = 401; closePeer();
+  await until(() => snap().state === 'auth_expired');
+  assert.equal(snap().origin, origin); assert.equal(snap().username, auth.username);
+  assert.deepEqual(saves.at(-1), { ...auth, cookies: {} });
+  const before = http.length;
+  assert(await restored.restoreSession()); assert.equal(restored.getSnapshot().state, 'auth_expired');
+  assert.equal(http.length, before);
+  assert(!JSON.stringify(saves).includes(password));
+  console.log('test-client-lifecycle: all assertions passed');
+} finally {
+  client.dispose(); restored.dispose(); gateway.stop(true);
+}

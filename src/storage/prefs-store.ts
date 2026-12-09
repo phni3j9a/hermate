@@ -1,0 +1,75 @@
+// Light, non-secret preferences in AsyncStorage. Never put credentials here (see auth-store.ts).
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSyncExternalStore } from 'react';
+import type { ThemeMode } from '../theme/tokens';
+
+export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
+
+export interface Prefs {
+  themeMode: ThemeMode;
+  /** Hermes model id; null = the server's default. */
+  defaultModel: string | null;
+  defaultReasoningEffort: ReasoningEffort;
+  notifications: { reply: boolean; ask: boolean; routine: boolean };
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  themeMode: 'system',
+  defaultModel: null,
+  defaultReasoningEffort: 'medium',
+  notifications: { reply: true, ask: true, routine: true },
+};
+
+const KEY = 'hermate.prefs.v1';
+let current: Prefs = DEFAULT_PREFS;
+let loaded: Promise<Prefs> | null = null;
+const listeners = new Set<() => void>();
+
+function set(next: Prefs) {
+  current = next;
+  for (const l of listeners) l();
+}
+
+/** Reads the stored prefs once; later calls return the same promise. */
+export function loadPrefs(): Promise<Prefs> {
+  loaded ??= AsyncStorage.getItem(KEY)
+    .then((raw) => {
+      let saved: Partial<Prefs> = {};
+      try {
+        const v = raw ? JSON.parse(raw) : null;
+        if (v && typeof v === 'object') saved = v;
+      } catch {} // a corrupt copy is replaced by the next update
+      set({
+        ...DEFAULT_PREFS,
+        ...saved,
+        notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
+      });
+      return current;
+    })
+    .catch((e) => {
+      loaded = null; // a failed read is retried; updatePrefs never writes over a copy it could not read
+      throw e;
+    });
+  return loaded;
+}
+
+export async function updatePrefs(
+  patch: Partial<Omit<Prefs, 'notifications'>> & { notifications?: Partial<Prefs['notifications']> },
+): Promise<void> {
+  await loadPrefs(); // never overwrite the stored copy with defaults
+  set({ ...current, ...patch, notifications: { ...current.notifications, ...patch.notifications } });
+  await AsyncStorage.setItem(KEY, JSON.stringify(current));
+}
+
+export function getPrefs(): Prefs {
+  return current;
+}
+
+export function subscribePrefs(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function usePrefs(): Prefs {
+  return useSyncExternalStore(subscribePrefs, getPrefs);
+}

@@ -1,0 +1,98 @@
+// The floating header (STYLES header / circle / htitle / hspace): 44 dp controls on a backing that fades out,
+// over the content that scrolls beneath it.
+import React from 'react';
+import { Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '../theme';
+import { AppIcon, type IconName } from './AppIcon';
+import { Tap } from './Tap';
+
+/** Room a screen leaves above its content for the header (the mock's 62 px gap under the status bar). */
+export const HEADER_GAP = 62;
+
+export function useHeaderPad(gap = HEADER_GAP): number {
+  return useSafeAreaInsets().top + gap;
+}
+
+export interface HeaderCircleButtonProps {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  /** `inv`: the dark disc of a create action (circleinv). */
+  variant?: 'surface' | 'inv';
+  iconSize?: number;
+  strokeWidth?: number;
+}
+
+export function HeaderCircleButton({ icon, label, onPress, variant = 'surface', iconSize = 22, strokeWidth = 2 }: HeaderCircleButtonProps) {
+  const { theme } = useTheme();
+  const inv = variant === 'inv';
+  return (
+    <Tap
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={{
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: inv ? theme.inv : theme.surface,
+        boxShadow: theme.elev,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <AppIcon name={icon} size={iconSize} strokeWidth={strokeWidth} color={inv ? theme.invfg : theme.fg} />
+    </Tap>
+  );
+}
+
+/** The header's back button (arrow-left in a circle). */
+export function HeaderBack({ onPress, label = '戻る' }: { onPress: () => void; label?: string }) {
+  return <HeaderCircleButton icon="arrow-left" label={label} onPress={onPress} />;
+}
+
+export interface ScreenHeaderProps {
+  title?: string;
+  left?: React.ReactNode;
+  /** A control in the middle of the row (the model pill); the title is drawn over the row instead. */
+  center?: React.ReactNode;
+  right?: React.ReactNode;
+}
+
+export function ScreenHeader({ title, left, center, right }: ScreenHeaderProps) {
+  const { theme } = useTheme();
+  const top = useSafeAreaInsets().top;
+  const space = <View style={{ width: 44, height: 44 }} />;
+  // the title comes first so a screen reader reads it before the controls (it sits between them, 68 dp in)
+  return (
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: 'absolute',
+        zIndex: 3,
+        top: 0,
+        left: 0,
+        right: 0,
+        height: top + 64,
+        paddingTop: top + 6,
+        paddingHorizontal: 12,
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        backgroundImage: `linear-gradient(${theme.bg} 82%, ${theme.bg0})`,
+      }}
+    >
+      {title ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 68, right: 68, top: top + 6, height: 44, justifyContent: 'center' }}>
+          <Text accessibilityRole="header" numberOfLines={1}
+            style={{ textAlign: 'center', fontSize: 17, fontWeight: '600', lineHeight: 24, color: theme.fg }}>
+            {title}
+          </Text>
+        </View>
+      ) : null}
+      {left ?? space}
+      {center}
+      {right ?? space}
+    </View>
+  );
+}

@@ -1,0 +1,126 @@
+// The app's navigation, gated on the connection state:
+//   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
+//   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
+// Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
+import { DarkTheme, DefaultTheme, NavigationContainer, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View } from 'react-native';
+import { FloatingTabBar } from '../components';
+import { OfflineScreen } from '../features/auth/OfflineScreen';
+import { SignInScreen } from '../features/auth/SignInScreen';
+import { useSignInPending } from '../features/auth/sign-in-pending';
+import { BotsScreen } from '../features/bots/BotsScreen';
+import { HomeScreen } from '../features/chat/HomeScreen';
+import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
+import { AboutScreen } from '../features/settings/AboutScreen';
+import { ServerScreen } from '../features/settings/ServerScreen';
+import { SettingsScreen } from '../features/settings/SettingsScreen';
+import { useAuthState } from '../hermes/client-context';
+import type { ConnectionState } from '../hermes/transport/client';
+import { useTheme } from '../theme';
+import { PlaceholderScreen } from './PlaceholderScreen';
+import type { MainTabParamList, RootStackParamList } from './types';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+const Tab = createBottomTabNavigator<MainTabParamList>();
+
+/** Tabs whose screen draws the dock above the tab bar (Home's input bar). */
+const DOCKED = ['Chat'] as const;
+
+function MainTabs() {
+  const { theme } = useTheme();
+  return (
+    <Tab.Navigator
+      screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
+      tabBar={(props) => <FloatingTabBar {...props} dockedRoutes={DOCKED} />}
+    >
+      <Tab.Screen name="Chat" component={HomeScreen} />
+      <Tab.Screen name="Bots" component={BotsScreen} />
+      <Tab.Screen name="Connectors" component={ConnectorsScreen} />
+    </Tab.Navigator>
+  );
+}
+
+function gateOf(state: ConnectionState, signingIn: boolean): 'auth' | 'app' {
+  // signIn() reports 'connecting' at once; stay on SignIn until it settles so a wrong password is shown there
+  return signingIn || state === 'signed_out' || state === 'auth_expired' ? 'auth' : 'app';
+}
+
+export function AppNavigator() {
+  const { theme } = useTheme();
+  const snap = useAuthState();
+  const signingIn = useSignInPending();
+  const nav = useNavigationContainerRef<RootStackParamList>();
+  const [ready, setReady] = useState(false);
+  const gate = gateOf(snap.state, signingIn);
+  const expired = snap.state === 'auth_expired';
+
+  const navTheme = useMemo<NavTheme>(() => {
+    const base = theme.dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      dark: theme.dark,
+      colors: { primary: theme.fg, background: theme.bg, card: theme.bg, text: theme.fg, border: theme.line, notification: theme.yellow },
+    };
+  }, [theme]);
+
+  // The connection gave up (offline) while in the app: show Offline once per outage; 'connected' ends the outage.
+  const outage = useRef(false);
+  useEffect(() => {
+    if (gate !== 'app' || snap.state === 'connected') {
+      outage.current = false;
+      return;
+    }
+    if (snap.state !== 'offline' || outage.current || !ready) return;
+    outage.current = true;
+    if (nav.getCurrentRoute()?.name !== 'Offline') nav.navigate('Offline', { reason: 'down' });
+  }, [gate, snap.state, ready, nav]);
+
+  // Still looking for a stored session: a plain page in the theme, not a flash of the sign-in screen.
+  if (snap.booting && snap.state === 'signed_out') return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
+
+  return (
+    <NavigationContainer ref={nav} theme={navTheme} onReady={() => setReady(true)}>
+      <Stack.Navigator
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: theme.bg },
+          statusBarStyle: theme.dark ? 'light' : 'dark',
+        }}
+      >
+        {gate === 'auth' ? (
+          <Stack.Group navigationKey="auth">
+            {expired ? <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
+            <Stack.Screen name="SignIn" component={SignInScreen} />
+            {expired ? <Stack.Screen name="Server" component={ServerScreen} /> : null}
+          </Stack.Group>
+        ) : (
+          <Stack.Group navigationKey="app">
+            <Stack.Screen name="Main" component={MainTabs} />
+            <Stack.Screen name="Settings" component={SettingsScreen} />
+            <Stack.Screen name="Server" component={ServerScreen} />
+            <Stack.Screen name="About" component={AboutScreen} />
+            <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
+            {/* Wave 2: each PR swaps its own line for the real screen */}
+            <Stack.Screen name="ChatThread" component={PlaceholderScreen} />
+            <Stack.Screen name="ChatSearch" component={PlaceholderScreen} />
+            <Stack.Screen name="Archive" component={PlaceholderScreen} />
+            <Stack.Screen name="ModelPicker" component={PlaceholderScreen} />
+            <Stack.Screen name="BotChat" component={PlaceholderScreen} />
+            <Stack.Screen name="BotDetail" component={PlaceholderScreen} />
+            <Stack.Screen name="BotEdit" component={PlaceholderScreen} />
+            <Stack.Screen name="BotSearch" component={PlaceholderScreen} />
+            <Stack.Screen name="Avatar" component={PlaceholderScreen} />
+            <Stack.Screen name="Skills" component={PlaceholderScreen} />
+            <Stack.Screen name="Routines" component={PlaceholderScreen} />
+            <Stack.Screen name="RoutineNew" component={PlaceholderScreen} />
+            <Stack.Screen name="RoutineRuns" component={PlaceholderScreen} />
+            <Stack.Screen name="Inbox" component={PlaceholderScreen} />
+          </Stack.Group>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
