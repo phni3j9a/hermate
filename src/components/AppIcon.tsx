@@ -6,16 +6,20 @@ import Activity from 'lucide-react-native/icons/activity';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ArrowLeftRight from 'lucide-react-native/icons/arrow-left-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
+import BellOff from 'lucide-react-native/icons/bell-off';
+import BellRing from 'lucide-react-native/icons/bell-ring';
 import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleAlert from 'lucide-react-native/icons/circle-alert';
 import ClipboardList from 'lucide-react-native/icons/clipboard-list';
 import CloudOff from 'lucide-react-native/icons/cloud-off';
+import Copy from 'lucide-react-native/icons/copy';
 import Eye from 'lucide-react-native/icons/eye';
 import EyeOff from 'lucide-react-native/icons/eye-off';
 import FlaskConical from 'lucide-react-native/icons/flask-conical';
 import Hourglass from 'lucide-react-native/icons/hourglass';
+import Info from 'lucide-react-native/icons/info';
 import KeyRound from 'lucide-react-native/icons/key-round';
 import Lock from 'lucide-react-native/icons/lock';
 import LogOut from 'lucide-react-native/icons/log-out';
@@ -23,13 +27,16 @@ import MessageCircle from 'lucide-react-native/icons/message-circle';
 import Plug from 'lucide-react-native/icons/plug';
 import Plus from 'lucide-react-native/icons/plus';
 import Power from 'lucide-react-native/icons/power';
+import Puzzle from 'lucide-react-native/icons/puzzle';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Scale from 'lucide-react-native/icons/scale';
 import Search from 'lucide-react-native/icons/search';
+import Send from 'lucide-react-native/icons/send';
 import Server from 'lucide-react-native/icons/server';
 import Settings from 'lucide-react-native/icons/settings';
 import ShieldCheck from 'lucide-react-native/icons/shield-check';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import UserRound from 'lucide-react-native/icons/user-round';
 import Wifi from 'lucide-react-native/icons/wifi';
 import X from 'lucide-react-native/icons/x';
@@ -40,16 +47,20 @@ const LUCIDE = {
   'arrow-left': ArrowLeft,
   'arrow-left-right': ArrowLeftRight,
   'arrow-up': ArrowUp,
+  'bell-off': BellOff,
+  'bell-ring': BellRing,
   check: Check,
   'chevron-down': ChevronDown,
   'chevron-right': ChevronRight,
   'circle-alert': CircleAlert,
   'clipboard-list': ClipboardList,
   'cloud-off': CloudOff,
+  copy: Copy,
   eye: Eye,
   'eye-off': EyeOff,
   'flask-conical': FlaskConical,
   hourglass: Hourglass,
+  info: Info,
   'key-round': KeyRound,
   lock: Lock,
   'log-out': LogOut,
@@ -57,13 +68,16 @@ const LUCIDE = {
   plug: Plug,
   plus: Plus,
   power: Power,
+  puzzle: Puzzle,
   'refresh-cw': RefreshCw,
   scale: Scale,
   search: Search,
+  send: Send,
   server: Server,
   settings: Settings,
   'shield-check': ShieldCheck,
   'square-pen': SquarePen,
+  'triangle-alert': TriangleAlert,
   'user-round': UserRound,
   wifi: Wifi,
   x: X,
