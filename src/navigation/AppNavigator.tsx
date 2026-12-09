@@ -83,7 +83,13 @@ export function AppNavigator() {
 
   return (
     <NavigationContainer ref={nav} theme={navTheme} onReady={() => setReady(true)}>
-      <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
+      <Stack.Navigator
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: theme.bg },
+          statusBarStyle: theme.dark ? 'light' : 'dark',
+        }}
+      >
         {gate === 'auth' ? (
           <Stack.Group navigationKey="auth">
             {expired ? <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}

@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, HeaderCircleButton, PressableRow, StatusDot, Tap, usePresence } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { useTheme } from '../../theme';
-import { connectionStatus, hostOf } from '../connection';
+import { connectionStatus, displayHost, displayUser } from '../connection';
 
 export interface HistoryDrawerProps {
   visible: boolean;
@@ -24,9 +24,9 @@ export function HistoryDrawer({ visible, onClose, onSearch, onNewChat, onSetting
   const snap = useAuthState();
   if (!mounted) return null;
 
-  const host = hostOf(snap.origin);
+  const host = displayHost(snap);
   const status = connectionStatus(snap);
-  const user = snap.username ?? '';
+  const user = displayUser(snap);
   // close first, then go: the drawer slides out over the screen that is being pushed
   const go = (to: () => void) => () => {
     onClose();

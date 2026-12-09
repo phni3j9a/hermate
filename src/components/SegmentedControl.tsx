@@ -38,12 +38,25 @@ export function SegmentedControl<T extends string>({
                 height: 30,
                 paddingHorizontal: 10,
                 borderRadius: 15,
-                backgroundColor: on ? theme.segon : 'transparent',
-                boxShadow: on ? theme.elev : undefined,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
+              {on ? (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                    left: 0,
+                    borderRadius: 15,
+                    backgroundColor: theme.segon,
+                    boxShadow: theme.elev,
+                  }}
+                />
+              ) : null}
               <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
             </View>
           </Tap>

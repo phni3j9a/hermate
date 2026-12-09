@@ -7,6 +7,14 @@ export function hostOf(origin: string | null | undefined): string {
   return origin?.match(/^[a-z]+:\/\/(?:[^@/]+@)?([^:/?#]+)/i)?.[1] ?? origin ?? '';
 }
 
+export function displayHost(snap: Pick<HermesSnapshot, 'origin' | 'devAttach'>): string {
+  return hostOf(snap.origin) || (snap.devAttach ? 'ローカル接続 (dev-attach)' : '');
+}
+
+export function displayUser(snap: Pick<HermesSnapshot, 'username' | 'devAttach'>): string {
+  return snap.username || (snap.devAttach ? '開発チケット' : '');
+}
+
 export function serverName(snap: Pick<HermesSnapshot, 'server'>): string | null {
   return snap.server?.version ? `Hermes Agent ${snap.server.version}` : null;
 }

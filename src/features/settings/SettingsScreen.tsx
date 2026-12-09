@@ -11,7 +11,7 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs, type ReasoningEffort } from '../../storage/prefs-store';
 import { useTheme, type ThemeMode } from '../../theme';
-import { connectionStatus, hostOf } from '../connection';
+import { connectionStatus, displayHost, displayUser } from '../connection';
 import { APP_VERSION } from './app-info';
 import { ServerRow } from './ServerRow';
 
@@ -43,7 +43,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const prefs = usePrefs();
   const [askOut, setAskOut] = useState(false);
   const status = connectionStatus(snap);
-  const host = hostOf(snap.origin);
+  const host = displayHost(snap);
+  const user = displayUser(snap);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -51,7 +52,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
         <Card>
           <ServerRow host={host} tone={status.tone} status={status.label} onPress={() => navigation.navigate('Server')} />
           <Separator />
-          <ListRow label="アカウント" value={snap.username ?? ''} />
+          <ListRow label="アカウント" value={user} />
         </Card>
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>チャット</SectionLabel>

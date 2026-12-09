@@ -107,11 +107,24 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
                   width: 64,
                   height: 40,
                   borderRadius: 20,
-                  backgroundColor: on ? theme.navpill : 'transparent',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
+                {on ? (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      left: 0,
+                      borderRadius: 20,
+                      backgroundColor: theme.navpill,
+                    }}
+                  />
+                ) : null}
                 <View>
                   <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? 2 : 1.9} color={on ? theme.fg : theme.fg2} />
                   {waiting ? (
