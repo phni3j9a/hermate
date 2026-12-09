@@ -11,7 +11,13 @@ import { FloatingTabBar } from '../components';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
 import { useSignInPending } from '../features/auth/sign-in-pending';
+import { AvatarScreen } from '../features/bots/AvatarScreen';
+import { BotChatScreen } from '../features/bots/BotChatScreen';
+import { BotDetailScreen } from '../features/bots/BotDetailScreen';
+import { BotEditScreen } from '../features/bots/BotEditScreen';
+import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen } from '../features/bots/BotsScreen';
+import { SkillsScreen } from '../features/bots/SkillsScreen';
 import { HomeScreen } from '../features/chat/HomeScreen';
 import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
@@ -112,12 +118,12 @@ export function AppNavigator() {
             <Stack.Screen name="ChatSearch" component={PlaceholderScreen} />
             <Stack.Screen name="Archive" component={PlaceholderScreen} />
             <Stack.Screen name="ModelPicker" component={PlaceholderScreen} />
-            <Stack.Screen name="BotChat" component={PlaceholderScreen} />
-            <Stack.Screen name="BotDetail" component={PlaceholderScreen} />
-            <Stack.Screen name="BotEdit" component={PlaceholderScreen} />
-            <Stack.Screen name="BotSearch" component={PlaceholderScreen} />
-            <Stack.Screen name="Avatar" component={PlaceholderScreen} />
-            <Stack.Screen name="Skills" component={PlaceholderScreen} />
+            <Stack.Screen name="BotChat" component={BotChatScreen} />
+            <Stack.Screen name="BotDetail" component={BotDetailScreen} />
+            <Stack.Screen name="BotEdit" component={BotEditScreen} />
+            <Stack.Screen name="BotSearch" component={BotSearchScreen} />
+            <Stack.Screen name="Avatar" component={AvatarScreen} />
+            <Stack.Screen name="Skills" component={SkillsScreen} />
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
