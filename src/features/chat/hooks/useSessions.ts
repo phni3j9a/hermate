@@ -1,0 +1,85 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuthState, useHermesClient } from '../../../hermes/client-context';
+import * as api from '../logic/api';
+import { groupSessions, type SessionSummary } from '../logic/history';
+export function useSessions({ archived = false } = {}) {
+  const client = useHermesClient(),
+    auth = useAuthState();
+  const [rows, setRows] = useState<SessionSummary[]>([]),
+    [loading, setLoading] = useState(false),
+    [error, setError] = useState<string | null>(null);
+  const seq = useRef(0),
+    epoch = useRef(0);
+  const refresh = useCallback(async () => {
+    const n = ++seq.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await api.listSessions(client, { archived });
+      if (n === seq.current) setRows(list);
+    } catch (e) {
+      if (n === seq.current) setError(String(e));
+    } finally {
+      if (n === seq.current) setLoading(false);
+    }
+  }, [client, archived]);
+  useEffect(() => {
+    setRows([]);
+    setLoading(false);
+    if (auth.state === 'connected') void refresh();
+    const off = client.onEvent((e) => {
+      if (
+        (!e.profile || e.profile === api.chatProfile()) &&
+        (e.type === 'sessions.changed' || e.type === 'session.title')
+      )
+        void refresh();
+    });
+    return () => {
+      seq.current++;
+      epoch.current++;
+      off();
+    };
+  }, [client, auth.state, auth.origin, auth.username, refresh]);
+  async function edit(
+    id: string,
+    patch: Partial<SessionSummary> | null,
+    write: (row: SessionSummary) => Promise<unknown>,
+  ) {
+    const before = rows.find((r) => r.id === id);
+    if (!before) return;
+    const current = epoch.current;
+    ++seq.current;
+    setLoading(false);
+    setError(null);
+    setRows((list) =>
+      list.flatMap((r) =>
+        r.id !== id
+          ? [r]
+          : !patch || (patch.archived !== undefined && patch.archived !== archived)
+            ? []
+            : [{ ...r, ...patch }],
+      ),
+    );
+    try {
+      await write(before);
+      if (current === epoch.current) await refresh();
+    } catch (e) {
+      if (current !== epoch.current) return;
+      setRows((list) => [...list.filter((r) => r.id !== id), before]);
+      setError(String(e));
+    }
+  }
+  const sections = useMemo(() => (archived ? [] : groupSessions(rows)), [archived, rows]);
+  return {
+    rows,
+    sections,
+    loading,
+    error,
+    refresh,
+    rename: (id: string, title: string) => edit(id, { title }, (r) => api.renameSession(client, id, title, r)),
+    setPinned: (id: string, pinned: boolean) => edit(id, { pinned }, (r) => api.setPinned(client, id, pinned, r)),
+    setArchived: (id: string, value: boolean) =>
+      edit(id, { archived: value }, (r) => api.setArchived(client, id, value, r)),
+    remove: (id: string) => edit(id, null, (r) => api.deleteSession(client, id, r)),
+  };
+}

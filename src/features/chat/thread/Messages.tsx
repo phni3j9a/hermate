@@ -1,0 +1,201 @@
+// The rows of a conversation: the person's bubble ([[mine]], with D-ChatError's unsent line), a reply turn
+// ([[turn]]: text, thinking, tools, notes, then copy / regenerate), and a quiet system line.
+import React, { memo, useRef, useState } from 'react';
+import { Animated, Easing, Text, View } from 'react-native';
+import { PillButton, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../../components';
+import { useTheme } from '../../../theme';
+import { MONO, errorDetail, turnErrorBody } from './format';
+import { useCopy, useDelayed } from './hooks';
+import { Icon } from './Icon';
+import { Markdown } from './Markdown';
+import type { Row, UserItem } from './rows';
+import { NoteLine, Pulse, ThinkingBlock, ToolRow } from './TurnParts';
+
+type TurnRow = Extract<Row, { kind: 'turn' }>;
+
+export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry }: {
+  item: UserItem;
+  canRetry: boolean;
+  onRetry: (id: string) => void;
+}) {
+  const { theme } = useTheme();
+  const sending = item.status === 'sending';
+  const slow = useDelayed(sending, 700);
+  const uncertain = item.status === 'uncertain';
+  const problem = item.status === 'failed' || uncertain;
+  return (
+    <View style={{ alignSelf: 'flex-end', maxWidth: '85%', alignItems: 'flex-end' }}>
+      <View style={{ paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill, opacity: sending ? 0.7 : 1 }}>
+        <Text selectable style={{ fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
+      </View>
+      {slow ? (
+        <View accessible accessibilityLiveRegion="polite" accessibilityLabel="送信しています"
+          style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Spinner size={13} />
+          <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>送信しています…</Text>
+        </View>
+      ) : null}
+      {problem ? (
+        <View accessibilityRole="alert" style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center' }}>
+          <Icon name="circle-alert" size={15} strokeWidth={2.2} color={uncertain ? theme.yellow : theme.red} />
+          <Text style={{ marginLeft: 6, marginRight: 4, fontSize: 13, lineHeight: 20, color: theme.fg }}>
+            {uncertain ? '送信できたか確認できません' : '送信できませんでした'}
+          </Text>
+          <Tap
+            accessibilityLabel="再送信"
+            accessibilityHint={uncertain ? '同じ送信としてやり直すため、二重には届きません' : undefined}
+            accessibilityState={{ disabled: !canRetry }}
+            disabled={!canRetry}
+            onPress={() => onRetry(item.id)}
+            style={{ height: 44, minWidth: 44, paddingHorizontal: 9, marginRight: -9, justifyContent: 'center', opacity: canRetry ? 1 : 0.5 }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg, textDecorationLine: 'underline' }}>再送信</Text>
+          </Tap>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+function TurnActions({ text, canRegen, onRegenerate }: { text: string; canRegen: boolean; onRegenerate: () => void }) {
+  const { theme } = useTheme();
+  const { copied, copy } = useCopy();
+  const reduced = useReducedMotion();
+  const turn = useRef(new Animated.Value(0)).current;
+  const regen = () => {
+    if (!reduced) {
+      turn.setValue(0);
+      Animated.timing(turn, { toValue: 1, duration: 800, easing: Easing.out(Easing.ease), useNativeDriver: true }).start();
+    }
+    onRegenerate();
+  };
+  const hit = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
+  return (
+    <View style={{ flexDirection: 'row', marginTop: -6, marginBottom: -8, marginLeft: -13 }}>
+      <Tap accessibilityLabel={copied ? 'コピーしました' : 'コピー'} onPress={() => void copy(text)} style={hit}>
+        {copied ? <Icon name="check" size={18} strokeWidth={2.6} color={theme.green} /> : <Icon name="copy" size={18} strokeWidth={2} color={theme.fg2} />}
+      </Tap>
+      {canRegen ? (
+        <Tap accessibilityLabel="もう一度生成" onPress={regen} style={hit}>
+          <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
+            <Icon name="rotate-cw" size={18} strokeWidth={2} color={theme.fg2} />
+          </Animated.View>
+        </Tap>
+      ) : null}
+    </View>
+  );
+}
+
+function TurnError({ errorText, actionable, onRetry, onChangeModel }: {
+  errorText?: string;
+  actionable: boolean;
+  onRetry: () => void;
+  onChangeModel: () => void;
+}) {
+  const { theme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const detail = errorDetail(errorText);
+  return (
+    <View accessibilityRole="alert" style={{ borderRadius: 24, backgroundColor: theme.surface, boxShadow: theme.elev, padding: 16, gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+        <View style={{ width: 36, height: 36, marginTop: 3, borderRadius: 18, backgroundColor: theme.red_t, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="circle-alert" size={18} strokeWidth={2.3} color={theme.red} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>応答を作れませんでした</Text>
+          <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{turnErrorBody(errorText)}</Text>
+        </View>
+      </View>
+      {open && detail ? (
+        <View style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.codebg }}>
+          <Text selectable style={{ fontFamily: MONO, fontSize: 12.5, lineHeight: 20, color: theme.fg2 }}>{detail}</Text>
+        </View>
+      ) : null}
+      {actionable ? (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <SecondaryButton label="モデルを変更" onPress={onChangeModel} />
+          <Tap onPress={onRetry} accessibilityLabel="もう一度試す"
+            style={{ flex: 1.3, height: 48, borderRadius: 24, backgroundColor: theme.inv, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <Icon name="rotate-cw" size={16} strokeWidth={2.4} color={theme.invfg} />
+            <Text style={{ fontSize: 15, fontWeight: '600', color: theme.invfg }}>もう一度試す</Text>
+          </Tap>
+        </View>
+      ) : null}
+      {detail ? (
+        <Tap accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
+          style={{ alignSelf: 'center', height: 44, marginTop: -10, marginBottom: -12, paddingHorizontal: 10, justifyContent: 'center' }}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{open ? '詳細を閉じる' : 'エラーの詳細'}</Text>
+        </Tap>
+      ) : null}
+    </View>
+  );
+}
+
+function Stopped({ canRegen, onRegenerate }: { canRegen: boolean; onRegenerate: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Icon name="square" size={12} strokeWidth={2.6} color={theme.fg2} />
+        <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>生成を停止しました</Text>
+      </View>
+      {canRegen ? (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <PillButton label="やり直す" onPress={onRegenerate} leading={<Icon name="rotate-cw" size={14} strokeWidth={2.4} />} />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+export interface TurnProps {
+  row: TurnRow;
+  /** The breathing dot: this reply is still coming and nothing else shows progress. */
+  pulse: boolean;
+  /** Connected and idle: regenerate / retry may run (they only ever act on the last turn). */
+  canAct: boolean;
+  onOpenTool: (key: string) => void;
+  onRegenerate: () => void;
+  onChangeModel: () => void;
+}
+
+function sameTurn(a: TurnProps, b: TurnProps): boolean {
+  const x = a.row, y = b.row;
+  return a.pulse === b.pulse && a.canAct === b.canAct && a.onOpenTool === b.onOpenTool && a.onRegenerate === b.onRegenerate
+    && a.onChangeModel === b.onChangeModel && x.key === y.key && x.status === y.status && x.errorText === y.errorText
+    && x.last === y.last && x.copyText === y.copyText && x.parts.length === y.parts.length
+    && x.parts.every((p, i) => p.key === y.parts[i].key && p.part === y.parts[i].part);
+}
+
+export const Turn = memo(function Turn({ row, pulse, canAct, onOpenTool, onRegenerate, onChangeModel }: TurnProps) {
+  const live = row.status === 'streaming';
+  const lastAct = canAct && row.last;
+  return (
+    <View style={{ gap: 8 }}>
+      {row.parts.map(({ key, part }) => {
+        switch (part.type) {
+          case 'text':
+            return part.text.trim() ? <Markdown key={key} text={part.text} /> : null;
+          case 'thinking':
+            return <ThinkingBlock key={key} text={part.text} done={part.done || !live} />;
+          case 'tool':
+            return <ToolRow key={key} tool={part} onOpen={() => onOpenTool(key)} />;
+          case 'note':
+            return <NoteLine key={key} note={part} />;
+        }
+      })}
+      {pulse ? <Pulse /> : null}
+      {row.status === 'interrupted' ? <Stopped canRegen={lastAct} onRegenerate={onRegenerate} /> : null}
+      {row.status === 'error' ? (
+        <TurnError errorText={row.errorText} actionable={lastAct} onRetry={onRegenerate} onChangeModel={onChangeModel} />
+      ) : null}
+      {row.status === 'complete' && row.copyText ? (
+        <TurnActions text={row.copyText} canRegen={lastAct} onRegenerate={onRegenerate} />
+      ) : null}
+    </View>
+  );
+}, sameTurn);
+
+export function SystemLine({ row }: { row: Extract<Row, { kind: 'system' }> }) {
+  return <NoteLine note={row.note} />;
+}

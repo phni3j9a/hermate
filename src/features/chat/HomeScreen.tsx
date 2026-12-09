@@ -1,7 +1,8 @@
-// D-Home, Phase 1A shell: the history drawer, the model pill, a greeting and the input bar over the tab bar.
-// Sending opens the conversation screen (1B fills it in); nothing goes over the network here.
-import React, { useEffect, useState } from 'react';
-import { Keyboard, Text, TextInput, View } from 'react-native';
+// D-Home: the history drawer, the model pill (its popover sets the app's default model and 思考), a greeting and the
+// input bar over the tab bar. Sending opens the conversation screen with the words; nothing goes over the network
+// here except the model list for the pill.
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, HeaderCircleButton, ScreenHeader, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useDockPad,
@@ -9,22 +10,19 @@ import {
 import { useAuthState } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { MainTabScreenProps } from '../../navigation/types';
-import { usePrefs } from '../../storage/prefs-store';
+import { updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
+import { ModelMenu } from './ModelMenu';
+import { useModelOptions } from './hooks/useModelOptions';
+import { shortModelName } from './logic/api';
+import { Fill } from './thread/Fill';
+import { useKeyboardHeight } from './thread/hooks';
+import { Icon } from './thread/Icon';
 
-function useKeyboardHeight(): number {
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return height;
-}
+// The same words as the conversation's input bar (thread/Composer): attachments come in Phase 2.
+const ATTACH_NOTE = 'ファイルの添付は今後の更新で使えるようになります';
+const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 
 export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
   const { theme } = useTheme();
@@ -34,11 +32,31 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
   const keyboard = useKeyboardHeight();
   const snap = useAuthState();
   const prefs = usePrefs();
+  const options = useModelOptions();
   const [drawer, setDrawer] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [text, setText] = useState('');
-  const model = prefs.defaultModel ?? '既定のモデル';
+  const [hint, setHint] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const closeMenu = useCallback(() => setMenu(false), []);
+
+  const current = prefs.defaultModel ?? options.model ?? null;
+  const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
   const busy = snap.state === 'connecting' || snap.state === 'reconnecting';
+
+  const attach = () => {
+    setHint(true);
+    AccessibilityInfo.announceForAccessibility(ATTACH_NOTE);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setHint(false), 3000);
+  };
+  const send = () => {
+    if (!typed) return;
+    navigation.navigate('ChatThread', { initialPrompt: text.trim() });
+    setText('');
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -84,26 +102,35 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
           backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)`,
         }}
       >
-        <View style={{ height: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 4, borderRadius: 26,
-          backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center' }}>
+        {hint ? (
+          <View pointerEvents="none"
+            style={{ position: 'absolute', left: 12, right: 12, bottom: '100%', marginBottom: -4, alignItems: 'flex-start' }}>
+            <View style={{ maxWidth: 300, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.surface,
+              boxShadow: theme.elev2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name="paperclip" size={16} strokeWidth={2.2} color={theme.fg2} />
+              <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg }}>{ATTACH_NOTE}</Text>
+            </View>
+          </View>
+        ) : null}
+        <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, padding: 4, borderRadius: 26,
+          backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'flex-end' }}>
+          <Tap accessibilityLabel="ファイルや写真を追加" accessibilityHint={ATTACH_NOTE} onPress={attach} style={HIT}>
+            <Icon name="plus" size={23} strokeWidth={2} color={theme.fg2} />
+          </Tap>
           <TextInput
             value={text}
             onChangeText={setText}
+            multiline
             placeholder="メッセージを入力"
             placeholderTextColor={theme.fg2}
             accessibilityLabel="メッセージを入力"
             cursorColor={theme.fg}
             selectionColor={theme.badge}
-            style={{ flex: 1, height: 44, marginLeft: 12, padding: 0, fontSize: 16, color: theme.fg }}
+            style={{ flex: 1, minHeight: 44, maxHeight: 154, paddingVertical: 11, paddingHorizontal: 2, fontSize: 16, color: theme.fg, textAlignVertical: 'top' }}
           />
-          <Tap
-            accessibilityLabel="送信"
-            accessibilityState={{ disabled: !typed }}
-            disabled={!typed}
-            onPress={() => navigation.navigate('ChatThread')}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: typed ? theme.inv : theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+          <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !typed }} disabled={!typed} onPress={send} style={HIT}>
+            <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+              {typed ? <Fill radius={18} color={theme.inv} /> : null}
               <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={typed ? theme.invfg : theme.fg2} />
             </View>
           </Tap>
@@ -115,7 +142,8 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
         center={
           <Tap
             accessibilityLabel={`モデルを選択: ${model}`}
-            onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })}
+            accessibilityState={{ expanded: menu }}
+            onPress={() => setMenu(true)}
             style={{ height: 44, paddingLeft: 18, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
               flexDirection: 'row', alignItems: 'center', gap: 4 }}
           >
@@ -125,12 +153,22 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
         }
       />
 
+      <ModelMenu
+        visible={menu}
+        onClose={closeMenu}
+        value={{ model: prefs.defaultModel, reasoning: prefs.defaultReasoningEffort }}
+        onPickModel={(m) => void updatePrefs({ defaultModel: m }).catch(() => {})}
+        onPickReasoning={(e) => void updatePrefs({ defaultReasoningEffort: e }).catch(() => {})}
+        onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}
+      />
+
       <HistoryDrawer
         visible={drawer}
         onClose={() => setDrawer(false)}
         onSearch={() => navigation.navigate('ChatSearch')}
         onNewChat={() => navigation.navigate('ChatThread')}
         onSettings={() => navigation.navigate('Settings')}
+        onOpenSession={(id) => navigation.navigate('ChatThread', { storedSessionId: id })}
       />
     </View>
   );

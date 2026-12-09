@@ -1,0 +1,93 @@
+export interface SessionSummary {
+  id: string;
+  title: string;
+  preview: string;
+  startedAt: number;
+  lastActive: number;
+  messageCount: number;
+  pinned: boolean;
+  archived: boolean;
+  running: boolean;
+  model: string;
+  source: string;
+  revision?: number;
+}
+function millis(v: unknown): number {
+  if (v == null || v === '') return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n * (Math.abs(n) < 1e11 ? 1000 : 1) : Date.parse(String(v)) || 0;
+}
+export function normalizeHttpSession(r: Record<string, unknown>): SessionSummary {
+  const startedAt = millis(r.started_at ?? r.session_started);
+  const rev = r.runtime_revision ?? r.revision;
+  return {
+    id: String(r.stored_session_id || r.id || r.session_id || ''),
+    title: String(r.title || ''),
+    preview: String(r.snippet || r.preview || ''),
+    startedAt,
+    lastActive: millis(r.last_active ?? r.updated_at) || startedAt,
+    messageCount: Number(r.message_count) || 0,
+    pinned: !!r.pinned,
+    archived: !!r.archived,
+    running: !!(r.running ?? r.is_active ?? r.execution_state === 'running'),
+    model: String(r.model || ''),
+    source: String(r.source || ''),
+    revision: typeof rev === 'number' ? rev : undefined,
+  };
+}
+export const normalizeLiveSession = normalizeHttpSession;
+export const sessionTitle = (r: Pick<SessionSummary, 'title' | 'preview'>) =>
+  r.title.trim() || r.preview.trim() || '新しいチャット';
+export function groupSessions(rows: SessionSummary[], now = new Date()) {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  const ago = (n: number) => {
+    const d = new Date(day);
+    return d.setDate(d.getDate() - n);
+  };
+  const monday = (day.getDay() + 6) % 7;
+  const sections = ['ピン留め', '今日', '昨日', '今週', '先週', 'それ以前'].map((title) => ({
+    title,
+    data: [] as SessionSummary[],
+  }));
+  for (const row of [...rows].sort((a, b) => b.lastActive - a.lastActive)) {
+    const t = row.lastActive;
+    sections[
+      row.pinned ? 0 : t >= +day ? 1 : t >= ago(1) ? 2 : t >= ago(monday) ? 3 : t >= ago(monday + 7) ? 4 : 5
+    ].data.push(row);
+  }
+  return sections.filter((s) => s.data.length);
+}
+export function relativeTime(ms: number, now = new Date()) {
+  if (!ms) return '';
+  const mins = Math.max(0, Math.floor((+now - ms) / 60000));
+  return mins === 0
+    ? 'たった今'
+    : mins < 60
+      ? `${mins}分前`
+      : mins < 1440
+        ? `${Math.floor(mins / 60)}時間前`
+        : new Date(ms).toLocaleDateString('ja-JP');
+}
+export function highlight(text: string, query: string) {
+  const parts: { text: string; hit: boolean }[] = [];
+  let i = 0;
+  if (query.trim())
+    for (const m of text.matchAll(new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'))) {
+      if (m.index > i) parts.push({ text: text.slice(i, m.index), hit: false });
+      parts.push({ text: m[0], hit: true });
+      i = m.index + m[0].length;
+    }
+  if (i < text.length) parts.push({ text: text.slice(i), hit: false });
+  return parts;
+}
+export function snippetAround(text: string, query: string, radius = 36) {
+  const i = Math.max(0, text.toLowerCase().indexOf(query.trim().toLowerCase())),
+    start = Math.max(0, i - radius),
+    end = i + query.trim().length + radius;
+  return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+}
+export function pushRecent(list: string[], q: string, max = 8) {
+  q = q.trim();
+  return q ? [q, ...list.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, max) : list;
+}

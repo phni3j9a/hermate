@@ -1,0 +1,327 @@
+// D-Chat / D-ChatRich / D-ChatError: one conversation. The history drawer, the model pill and a new chat in the
+// floating header; the turns in an inverted list that stays on the newest line unless scrolled up; approval and
+// question cards at its foot; the input bar over the keyboard. All behaviour comes from useChatThread.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Text, View, type ListRenderItem } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon, HeaderCircleButton, ScreenHeader, Spinner, Tap } from '../../components';
+import { useAuthState } from '../../hermes/client-context';
+import type { RootScreenProps } from '../../navigation/types';
+import { usePrefs, type ReasoningEffort } from '../../storage/prefs-store';
+import { useTheme } from '../../theme';
+import { HistoryDrawer } from './HistoryDrawer';
+import { ModelMenu } from './ModelMenu';
+import { useChatThread } from './hooks/useChatThread';
+import { useModelOptions } from './hooks/useModelOptions';
+import { shortModelName, type ApprovalChoice } from './logic/api';
+import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
+import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
+import { Composer } from './thread/Composer';
+import { friendlyError } from './thread/format';
+import { useKeyboardHeight } from './thread/hooks';
+import { Icon } from './thread/Icon';
+import { SystemLine, Turn, UserBubble } from './thread/Messages';
+import { ApprovalCard, ClarifyCard } from './thread/PromptCards';
+import { buildRows, makeAnchor, type NoteAnchor, type Row } from './thread/rows';
+import { ToolDetailSheet } from './thread/ToolDetailSheet';
+import { WaitingRow } from './thread/TurnParts';
+
+/** The mock's room between the status bar and the first message (padding-top 72 under a 28 px status bar). */
+const TOP_ROOM = 72;
+
+export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThread'>) {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const storedSessionId = route.params?.storedSessionId;
+  const initialPrompt = route.params?.initialPrompt;
+  const chat = useChatThread({ storedSessionId, initialPrompt });
+  const { state } = chat;
+  // the hook's functions are new on every render; rows get stable wrappers that call the latest ones
+  const live = useRef(chat);
+  live.current = chat;
+  const snap = useAuthState();
+  const connected = snap.state === 'connected';
+  const prefs = usePrefs();
+  const options = useModelOptions(state.sessionId ?? undefined);
+  const keyboard = useKeyboardHeight();
+
+  const [drawer, setDrawer] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [effort, setEffort] = useState<ReasoningEffort>(prefs.defaultReasoningEffort);
+  const [text, setText] = useState('');
+  const [dock, setDock] = useState(84);
+  const [older, setOlder] = useState(false);
+  const [toolKey, setToolKey] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [back, setBack] = useState(false);
+  const anchors = useRef(new Map<string, NoteAnchor>()).current;
+  const list = useRef<FlatList<Row>>(null);
+
+  // anchors are written before an answer goes out, so they are in place when its note item arrives
+  const rows = useMemo(() => buildRows(state.items, anchors), [state.items, anchors]);
+  const data = useMemo(() => [...rows].reverse(), [rows]);
+
+  const tool = useMemo<ToolPart | null>(() => {
+    if (!toolKey) return null;
+    for (const r of rows) {
+      if (r.kind !== 'turn') continue;
+      const hit = r.parts.find((p) => p.key === toolKey);
+      if (hit?.part.type === 'tool') return hit.part;
+    }
+    return null;
+  }, [rows, toolKey]);
+
+  // --- what is going on ---
+  const sending = state.items.some((i) => i.type === 'user' && i.status === 'sending');
+  const lastRow = rows.at(-1);
+  const streamingRow = lastRow?.kind === 'turn' && lastRow.status === 'streaming' ? lastRow : null;
+  const shown = !!streamingRow?.parts.some(({ part }) => part.type !== 'note' && (part.type !== 'text' || part.text.trim() !== ''));
+  const tail = streamingRow?.parts.at(-1)?.part;
+  const quiet = !state.prompts.length;
+  const waiting = state.running && !state.banner && quiet && !shown;
+  // a running tool has its own spinner and live thinking its own label; the dot covers the rest
+  const toolRunning = !!streamingRow?.parts.some(({ part }) => part.type === 'tool' && part.status === 'running');
+  const pulse = shown && quiet && !toolRunning && !(tail?.type === 'thinking' && !tail.done);
+  const away = state.running && !!state.banner;
+  const canAct = connected && !state.banner && !state.running && !sending;
+  const canRetry = connected && !state.banner && !sending;
+  const typed = text.trim();
+  const canSend = canAct && typed !== '';
+
+  // "再接続しました" for a moment after an outage ends
+  const lost = useRef(false);
+  useEffect(() => {
+    if (state.banner) {
+      if (state.banner.kind === 'offline') lost.current = true;
+      setBack(false);
+      return;
+    }
+    if (!lost.current) return;
+    lost.current = false;
+    setBack(true);
+    const t = setTimeout(() => setBack(false), 2200);
+    return () => clearTimeout(t);
+  }, [state.banner]);
+  const bannerKind: BannerKind | null = state.banner?.kind ?? (back ? 'back' : null);
+
+  useEffect(() => {
+    if (!chat.error) setDismissed(null);
+  }, [chat.error]);
+  const notice = chat.error && chat.error !== dismissed ? friendlyError(chat.error) : null;
+
+  const model = picked ?? (state.sessionId ? options.model : undefined) ?? prefs.defaultModel ?? null;
+  const modelName = model ? shortModelName(model) : '既定のモデル';
+  const loading = !!storedSessionId && state.sessionId === null && !chat.error;
+  const empty = !rows.length && !initialPrompt && !storedSessionId;
+  const topRoom = insets.top + TOP_ROOM + (bannerKind ? BANNER_ROOM : 0);
+
+  // --- actions ---
+  const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
+  const onSend = () => {
+    if (!canSend) return;
+    setText('');
+    void chat.send(typed);
+    toBottom();
+  };
+  const onRetry = useCallback((id: string) => void live.current.retry(id), []);
+  const onRegenerate = useCallback(() => {
+    void live.current.regenerate();
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+  const onOpenTool = useCallback((key: string) => setToolKey(key), []);
+  const onChangeModel = useCallback(() => setMenu(true), []);
+  const onApproval = useCallback(
+    async (p: PendingPrompt, choice: ApprovalChoice) => {
+      const a = makeAnchor(live.current.state.items, p, choice);
+      if (a) anchors.set(p.prompt_id, a);
+      await live.current.answerApproval(p, choice);
+    },
+    [anchors],
+  );
+  const onClarify = useCallback(
+    async (p: PendingPrompt, answer: string) => {
+      const a = makeAnchor(live.current.state.items, p, answer);
+      if (a) anchors.set(p.prompt_id, a);
+      await live.current.answerClarify(p, answer);
+    },
+    [anchors],
+  );
+  const onOlder = () => {
+    if (!state.hasOlder || older) return;
+    setOlder(true);
+    void live.current.loadOlder().finally(() => setOlder(false));
+  };
+  const newChat = () => {
+    if (!storedSessionId && !initialPrompt && !state.items.length) return; // already a fresh chat
+    navigation.replace('ChatThread');
+  };
+  const closeMenu = useCallback(() => setMenu(false), []);
+
+  const renderItem: ListRenderItem<Row> = ({ item }) => (
+    <View style={item.kind === 'system' ? { paddingTop: 12, marginBottom: -8 } : { paddingTop: 20 }}>
+      {item.kind === 'user' ? (
+        <UserBubble item={item.item} canRetry={canRetry} onRetry={onRetry} />
+      ) : item.kind === 'turn' ? (
+        <Turn
+          row={item}
+          pulse={pulse && item.key === streamingRow?.key}
+          canAct={canAct}
+          onOpenTool={onOpenTool}
+          onRegenerate={onRegenerate}
+          onChangeModel={onChangeModel}
+        />
+      ) : (
+        <SystemLine row={item} />
+      )}
+    </View>
+  );
+
+  // the inverted list's header is its visual foot: the waiting line, the cards, then room for the input bar
+  const foot = (
+    <View>
+      {waiting ? (
+        <View style={{ paddingTop: 12 }}>
+          <WaitingRow />
+        </View>
+      ) : null}
+      {away ? (
+        <View style={{ paddingTop: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name="cloud-off" size={14} strokeWidth={2.2} color={theme.fg2} />
+          <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>応答の続きは、サーバーで進んでいます</Text>
+        </View>
+      ) : null}
+      {state.prompts.map((p) => (
+        <View key={p.prompt_id} style={{ paddingTop: 20 }}>
+          {p.kind === 'approval' ? (
+            <ApprovalCard prompt={p} disabled={!connected} onAnswer={onApproval} />
+          ) : (
+            <ClarifyCard prompt={p} disabled={!connected} onAnswer={onClarify} />
+          )}
+        </View>
+      ))}
+      <View style={{ height: keyboard + dock + 8 }} />
+    </View>
+  );
+  const head = (
+    <View style={{ paddingTop: topRoom, alignItems: 'center' }}>
+      {older ? (
+        <View accessible accessibilityLabel="前のメッセージを読み込んでいます" style={{ height: 44, justifyContent: 'center' }}>
+          <Spinner size={18} />
+        </View>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <FlatList
+        ref={list}
+        inverted
+        data={data}
+        keyExtractor={(r) => r.key}
+        renderItem={renderItem}
+        ListHeaderComponent={foot}
+        ListFooterComponent={head}
+        // a short conversation starts under the header, as the mock's column does
+        contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16 }}
+        // keep the newest line in view while it grows; leave the reader alone once scrolled up
+        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 80 }}
+        onEndReached={onOlder}
+        onEndReachedThreshold={0.4}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={12}
+        windowSize={11}
+      />
+
+      {empty ? (
+        <View pointerEvents="none"
+          style={{ position: 'absolute', top: insets.top + 64, left: 32, right: 32, bottom: dock + keyboard, alignItems: 'center', justifyContent: 'center' }}>
+          <Text accessibilityRole="header"
+            style={{ marginTop: -16, fontSize: 26, fontWeight: '600', lineHeight: 36, letterSpacing: -0.26, color: theme.fg, textAlign: 'center' }}>
+            何から始めますか？
+          </Text>
+        </View>
+      ) : null}
+      {loading && !rows.length ? (
+        <View accessible accessibilityLabel="会話を読み込んでいます" pointerEvents="none"
+          style={{ position: 'absolute', top: insets.top + 64, left: 0, right: 0, bottom: dock + keyboard, alignItems: 'center', justifyContent: 'center' }}>
+          <Spinner size={20} />
+        </View>
+      ) : null}
+
+      <Composer
+        value={text}
+        onChangeText={setText}
+        onSend={onSend}
+        onStop={() => void chat.stop()}
+        canSend={canSend}
+        running={state.running}
+        canStop={canStop(state)}
+        offline={!connected || !!state.banner}
+        keyboard={keyboard}
+        onHeight={setDock}
+        notice={notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
+      />
+
+      {bannerKind ? (
+        <ChatBanner
+          kind={bannerKind}
+          message={state.banner?.message}
+          top={insets.top + 60}
+          onReconnect={() => void chat.reconnect()}
+          onDetails={() => navigation.navigate('Offline', { reason: 'down' })}
+        />
+      ) : null}
+
+      <ScreenHeader
+        left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}
+        center={
+          <Tap
+            accessibilityLabel={`モデルを選択: ${modelName}`}
+            accessibilityState={{ expanded: menu }}
+            onPress={() => setMenu(true)}
+            style={{ height: 44, paddingLeft: 18, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
+              flexDirection: 'row', alignItems: 'center', gap: 4 }}
+          >
+            <Text numberOfLines={1} style={{ maxWidth: 200, fontSize: 15, fontWeight: '600', color: theme.fg }}>{modelName}</Text>
+            <AppIcon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
+          </Tap>
+        }
+        right={<HeaderCircleButton icon="square-pen" label="新しいチャット" iconSize={20} onPress={newChat} />}
+      />
+
+      <ModelMenu
+        visible={menu}
+        onClose={closeMenu}
+        value={{ model, reasoning: effort }}
+        onPickModel={(m, provider) => {
+          setPicked(m);
+          void live.current.setModel(m, provider);
+        }}
+        onPickReasoning={(e) => {
+          setEffort(e);
+          void live.current.setReasoning(e);
+        }}
+        sessionId={state.sessionId ?? undefined}
+        onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}
+      />
+
+      <HistoryDrawer
+        visible={drawer}
+        onClose={() => setDrawer(false)}
+        onSearch={() => navigation.navigate('ChatSearch')}
+        onNewChat={newChat}
+        onSettings={() => navigation.navigate('Settings')}
+        currentId={state.storedSessionId ?? undefined}
+        onOpenSession={(id) => {
+          if (id !== state.storedSessionId) navigation.replace('ChatThread', { storedSessionId: id });
+        }}
+      />
+
+      <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
+    </View>
+  );
+}

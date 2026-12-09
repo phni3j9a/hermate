@@ -1,0 +1,416 @@
+import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
+import type { ConnectionState } from '../../../hermes/transport/client';
+import type { StoredTranscriptResult, TranscriptMessage } from '../../../hermes/vendor/gateway-contract.generated';
+export type Wire = Record<string, unknown>;
+const obj = (v: unknown): Wire => (v && typeof v === 'object' ? (v as Wire) : {});
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+export interface ChatSnapshot {
+  session_id: string;
+  stored_session_id?: string;
+  subscription_id?: string;
+  revision?: number;
+  execution_generation?: number | null;
+  running?: boolean;
+  messages?: TranscriptMessage[];
+  display_messages?: TranscriptMessage[];
+  prompts?: Wire[];
+  pending?: Wire[];
+  last_sequence?: number;
+  replay_epoch?: string;
+  info?: Wire;
+}
+export type UserStatus = 'sending' | 'sent' | 'failed' | 'uncertain';
+export type ToolPart = {
+  type: 'tool';
+  toolId: string;
+  name: string;
+  args?: unknown;
+  preview: string;
+  progress: string;
+  output: string;
+  status: 'running' | 'done' | 'error';
+  startedAt: number | null;
+  endedAt: number | null;
+};
+export type TurnPart =
+  { type: 'text'; text: string } | { type: 'thinking'; text: string; done: boolean } | ToolPart;
+export type Assistant = {
+  type: 'assistant';
+  id: string;
+  parts: TurnPart[];
+  status: 'streaming' | 'complete' | 'interrupted' | 'error';
+  generation: number | null;
+  admissionId: string | null;
+  errorText?: string;
+};
+export type ThreadItem =
+  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus }
+  | Assistant
+  | { type: 'system'; id: string; text: string };
+export type PendingPrompt = {
+  kind: 'approval' | 'clarify';
+  prompt_id: string;
+  execution_generation: number;
+  choices: string[];
+  command: string;
+  description: string;
+  question: string;
+  multiSelect: boolean;
+};
+export interface ThreadState {
+  sessionId: string | null;
+  storedSessionId: string | null;
+  subscriptionId: string | null;
+  revision: number | null;
+  generation: number | null;
+  running: boolean;
+  items: ThreadItem[];
+  prompts: PendingPrompt[];
+  lastSeq: number;
+  replayEpoch: string | null;
+  olderCursor: string | null;
+  hasOlder: boolean;
+  title: string;
+  banner: null | { kind: 'reconnecting' | 'offline' | 'error'; message: string };
+  ownAdmission: string | null;
+}
+export const initialThread: ThreadState = {
+  sessionId: null,
+  storedSessionId: null,
+  subscriptionId: null,
+  revision: null,
+  generation: null,
+  running: false,
+  items: [],
+  prompts: [],
+  lastSeq: 0,
+  replayEpoch: null,
+  olderCursor: null,
+  hasOlder: false,
+  banner: null,
+  ownAdmission: null,
+  title: '',
+};
+export const canStop = (s: ThreadState) => s.running && s.generation !== null && !s.banner;
+export const isBusy = (s: ThreadState) =>
+  s.running || s.items.some((i) => i.type === 'user' && i.status === 'sending');
+export const lastAssistantText = (s: ThreadState) =>
+  s.items
+    .filter((i): i is Assistant => i.type === 'assistant')
+    .at(-1)
+    ?.parts.flatMap((p) => (p.type === 'text' ? [p.text] : []))
+    .join('') ?? '';
+export const planCatchUp = (v: Wire) => (v.truncated || v.snapshot_required ? 'resume' : 'apply');
+export function receiptOutcome(r: Wire): 'failed' | 'sent' | 'uncertain' {
+  if (r.status === 'terminal')
+    return ['failed', 'rejected', 'cancelled'].includes(str(r.outcome)) ? 'failed' : 'sent';
+  return ['started', 'queued'].includes(str(r.status)) ? 'sent' : 'uncertain';
+}
+function prompt(p: Wire, kind = p.kind, g?: number): PendingPrompt[] {
+  const gen = num(p.execution_generation) ?? g;
+  if ((kind !== 'approval' && kind !== 'clarify') || !str(p.prompt_id) || gen == null) return [];
+  return [
+    {
+      kind,
+      prompt_id: str(p.prompt_id),
+      execution_generation: gen,
+      choices: Array.isArray(p.choices) ? p.choices.filter((x): x is string => typeof x === 'string') : [],
+      command: str(p.command),
+      description: str(p.description),
+      question: str(p.question),
+      multiSelect: p.multi_select === true,
+    },
+  ];
+}
+const assistant = (id: string): Assistant => ({
+  type: 'assistant',
+  id,
+  parts: [],
+  status: 'complete',
+  generation: null,
+  admissionId: null,
+});
+const output = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
+function tool(id: string, name: string): ToolPart {
+  return {
+    type: 'tool',
+    toolId: id,
+    name,
+    preview: '',
+    output: '',
+    progress: '',
+    status: 'running',
+    startedAt: null,
+    endedAt: null,
+  };
+}
+function pendingUsers(items: ThreadItem[], pending: unknown) {
+  if (!Array.isArray(pending)) return items;
+  const next = [...items];
+  for (const row of pending) {
+    const p = obj(row),
+      id = str(p.input_id),
+      text = str(p.text);
+    if (!id || !text) continue;
+    const index = next.findIndex((i) => i.type === 'user' && i.submissionId === id);
+    if (index >= 0) {
+      const item = next[index];
+      if (item.type === 'user') next[index] = { ...item, status: 'sent' };
+      continue;
+    }
+    const turn = next.findIndex((i) => i.type === 'assistant' && i.admissionId === p.admission_id);
+    next.splice(turn < 0 ? next.length : turn, 0, { type: 'user', id, submissionId: id, text, status: 'sent' });
+  }
+  return next;
+}
+function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
+  const items: ThreadItem[] = [];
+  for (const [i, r] of rows.entries()) {
+    const id = r.row_id != null ? 'row:' + r.row_id : `${key}:${i}`,
+      text =
+        str(r.text) ||
+        str(r.content) ||
+        (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
+    if (r.role === 'user') items.push({ id, type: 'user', text, status: 'sent' });
+    else if (r.role === 'tool' || r.role === 'assistant') {
+      const a = assistant(id);
+      const reasoning = r.reasoning || str(r.reasoning_content);
+      if (reasoning) a.parts.push({ type: 'thinking', text: reasoning, done: true });
+      if (r.role === 'tool') {
+        const t = tool(r.tool_call_id || id, r.name || str(r.tool_name));
+        t.output = text;
+        t.args = r.args;
+        t.preview = r.labels?.map((l) => l.text).join(' · ') || r.context || '';
+        t.startedAt = r.timestamp ? r.timestamp * 1000 : null;
+        t.status = r.is_error ? 'error' : 'done';
+        a.parts.push(t);
+      } else {
+        if (text) a.parts.push({ type: 'text', text });
+        if (Array.isArray(r.tool_calls))
+          for (const c of r.tool_calls) {
+            const f = obj(obj(c).function),
+              t = tool(str(obj(c).id), str(f.name));
+            t.args = f.arguments;
+            t.status = 'done';
+            a.parts.push(t);
+          }
+      }
+      if (a.parts.length) items.push(a);
+    } else if (text) items.push({ type: 'system', id, text });
+  }
+  return items;
+}
+export type ThreadAction =
+  | { type: 'snapshot'; snapshot: ChatSnapshot }
+  | { type: 'transcriptPage'; page: StoredTranscriptResult; cursor?: string; replace?: boolean }
+  | { type: 'event'; event: GatewayEvent; at?: number }
+  | { type: 'submitLocal'; id: string; text: string; submissionId?: string }
+  | { type: 'submitResult' | 'receipt'; id: string; result: Wire }
+  | { type: 'submitUnknown'; id: string }
+  | { type: 'promptAnswered' | 'promptClosed'; id: string; note?: string }
+  | { type: 'connection'; state: ConnectionState }
+  | { type: 'reset' };
+export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
+  switch (a.type) {
+    case 'reset':
+      return initialThread;
+    case 'connection':
+      return {
+        ...s,
+        banner:
+          a.state === 'connected'
+            ? null
+            : ['connecting', 'reconnecting'].includes(a.state)
+              ? { kind: 'reconnecting', message: '再接続しています…' }
+              : { kind: 'offline', message: '接続していません' },
+      };
+    case 'snapshot': {
+      const v = a.snapshot;
+      return {
+        ...initialThread,
+        sessionId: v.session_id,
+        storedSessionId: v.stored_session_id || v.session_id,
+        subscriptionId: v.subscription_id ?? null,
+        revision: v.revision ?? null,
+        generation: v.execution_generation ?? null,
+        running: !!v.running,
+        lastSeq: v.last_sequence ?? 0,
+        replayEpoch: v.replay_epoch ?? null,
+        title: str(v.info?.title),
+        items: pendingUsers(
+          [
+            ...transcript(v.display_messages ?? v.messages ?? [], 'snapshot'),
+            ...(s.sessionId === null || s.sessionId === v.session_id
+              ? s.items.filter((i) => i.type === 'user' && i.status !== 'sent')
+              : []),
+          ],
+          v.pending,
+        ),
+        prompts: [...(v.prompts ?? []), ...(v.pending ?? [])].flatMap((p) => prompt(p)),
+        ownAdmission: s.sessionId === v.session_id ? s.ownAdmission : null,
+      };
+    }
+    case 'transcriptPage': {
+      const old = a.replace || a.page.reset ? s.items.filter((i) => i.type === 'user' && i.submissionId) : s.items;
+      const seen = new Set(old.map((x) => x.id));
+      return {
+        ...s,
+        items: [...transcript(a.page.rows, a.cursor || 'page').filter((x) => !seen.has(x.id)), ...old],
+        running: a.replace && typeof a.page.running === 'boolean' ? a.page.running : s.running,
+        generation: a.replace && a.page.running && !s.running ? null : s.generation,
+        olderCursor: a.page.next_cursor,
+        hasOlder: !!a.page.next_cursor,
+      };
+    }
+    case 'submitLocal': {
+      // a retry reuses its row: same id, the submission id it is sent under now
+      const submissionId = a.submissionId ?? a.id;
+      return s.items.some((i) => i.id === a.id)
+        ? {
+            ...s,
+            items: s.items.map((i) => (i.id === a.id && i.type === 'user' ? { ...i, submissionId, status: 'sending' } : i)),
+          }
+        : { ...s, items: [...s.items, { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending' }] };
+    }
+    case 'receipt':
+    case 'submitResult':
+    case 'submitUnknown': {
+      const r = a.type === 'submitUnknown' ? {} : a.result;
+      const status = receiptOutcome(r),
+        admission = str(r.admission_id);
+      const turn = admission ? s.items.find((i) => i.type === 'assistant' && i.admissionId === admission) : null;
+      const waiting = status === 'sent' && !turn && r.status !== 'terminal';
+      return {
+        ...s,
+        ownAdmission: admission || s.ownAdmission,
+        running: s.running || waiting,
+        generation: waiting && !s.running ? num(r.execution_generation) : s.generation,
+        items: s.items.map((i) =>
+          i.type === 'user' && i.submissionId === a.id
+            ? { ...i, status: status === 'uncertain' && i.status === 'sent' ? 'sent' : status }
+            : i,
+        ),
+      };
+    }
+    case 'promptAnswered':
+    case 'promptClosed':
+      return {
+        ...s,
+        prompts: s.prompts.filter((p) => p.prompt_id !== a.id),
+        items:
+          a.note && !s.items.some((i) => i.id === 'note:' + a.id)
+            ? [...s.items, { type: 'system', id: 'note:' + a.id, text: a.note }]
+            : s.items,
+      };
+    case 'event':
+      break;
+  }
+  const e = a.event;
+  if (e.session_id !== s.sessionId || (e.seq !== undefined && e.seq <= s.lastSeq)) return s;
+  const p = obj(e.payload),
+    type: string = e.type;
+  const next = { ...s, lastSeq: e.seq ?? s.lastSeq };
+  if (type === 'session.info' || type === 'session.updated')
+    return {
+      ...next,
+      revision: num(p.revision) ?? s.revision,
+      generation: num(p.execution_generation) ?? s.generation,
+      running: typeof p.running === 'boolean' ? p.running : s.running,
+      items: pendingUsers(s.items, p.pending),
+    };
+  if (type === 'session.title') return { ...next, title: str(p.title) };
+  if (type === 'approval.request' || type === 'clarify.request') {
+    const [v] = prompt(p, type.split('.')[0], e.execution_generation);
+    return v ? { ...next, prompts: [...s.prompts.filter((x) => x.prompt_id !== v.prompt_id), v] } : next;
+  }
+  if (['approval.cancelled', 'request.cancel', 'approval.settled', 'clarify.settled'].includes(type)) {
+    const ids = Array.isArray(p.request_ids) ? p.request_ids : [p.prompt_id ?? p.request_id ?? p.id];
+    return { ...next, prompts: s.prompts.filter((v) => !ids.includes(v.prompt_id)) };
+  }
+  if (
+    ![
+      'message.start',
+      'message.delta',
+      'message.complete',
+      'thinking.delta',
+      'reasoning.delta',
+      'tool.start',
+      'tool.complete',
+      'tool.progress',
+    ].includes(type)
+  )
+    return next;
+  const g = e.execution_generation,
+    ad = e.admission_id;
+  const ix = s.items.findLastIndex(
+    (i) =>
+      i.type === 'assistant' &&
+      (!ad || !i.admissionId || ad === i.admissionId) &&
+      (g == null || i.generation == null || g === i.generation) &&
+      i.status === 'streaming',
+  );
+  const prev = ix < 0 ? assistant(`turn:${ad || g || e.seq || s.items.length}`) : (s.items[ix] as Assistant);
+  const t: Assistant = {
+    ...prev,
+    status: 'streaming',
+    generation: g ?? prev.generation,
+    admissionId: ad ?? prev.admissionId,
+    parts: [...prev.parts],
+  };
+  const parts = t.parts,
+    last = parts.at(-1);
+  if (last?.type === 'thinking' && !['reasoning.delta', 'thinking.delta'].includes(type))
+    parts[parts.length - 1] = { ...last, done: true };
+  if (type.endsWith('.delta')) {
+    const thinking = type !== 'message.delta';
+    if ((thinking && last?.type === 'thinking') || (!thinking && last?.type === 'text'))
+      parts[parts.length - 1] = { ...last, text: last.text + str(p.text) };
+    else
+      parts.push(
+        thinking ? { type: 'thinking', text: str(p.text), done: false } : { type: 'text', text: str(p.text) },
+      );
+  }
+  if (type.startsWith('tool.')) {
+    const id = str(p.tool_id),
+      j = parts.findIndex((x) => x.type === 'tool' && x.toolId === id);
+    const v = { ...(j >= 0 ? (parts[j] as ToolPart) : tool(id, str(p.name))) };
+    v.args = p.args ?? v.args;
+    v.preview = str(p.preview) || str(p.args_text) || v.preview;
+    if (type === 'tool.start') v.startedAt = a.at ?? null;
+    if (type === 'tool.progress') v.progress = str(p.message) || String(p.percent ?? p.progress ?? '');
+    if (type === 'tool.complete') {
+      v.endedAt = a.at ?? null;
+      v.output = str(p.result_text) || str(p.summary) || output(p.result) || str(p.error);
+      v.status =
+        p.error ||
+        obj(p.result).error ||
+        ['error', 'failed', 'failure', 'timeout'].includes(str(obj(p.result).status))
+          ? 'error'
+          : 'done';
+    }
+    if (j >= 0) parts[j] = v;
+    else parts.push(v);
+  }
+  if (type === 'message.complete') {
+    t.status = p.status === 'error' || p.status === 'interrupted' ? p.status : 'complete';
+    t.errorText = str(p.error) || str(p.failure_reason) || undefined;
+    if (typeof p.text === 'string' && p.text) {
+      const j = parts.findLastIndex((x) => x.type === 'text');
+      const prefix = parts
+        .slice(0, j)
+        .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+        .join('');
+      if (j < 0) parts.push({ type: 'text', text: p.text });
+      else
+        parts[j] = {
+          type: 'text',
+          text: prefix && p.text.startsWith(prefix) ? p.text.slice(prefix.length) : p.text,
+        };
+    }
+  }
+  const items = [...s.items];
+  if (ix < 0) items.push(t);
+  else items[ix] = t;
+  return { ...next, items, generation: t.generation, running: t.status === 'streaming' };
+}
