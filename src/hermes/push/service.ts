@@ -64,8 +64,7 @@ export interface PushDeps {
 const codeOf = (e: unknown): PushError => (e instanceof PushApiError ? e.code : 'gateway');
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 /** Stored credentials that belong to this Gateway and profile (dev-attach cannot tell, so it trusts them). */
-function ownOf(deps: PushDeps, creds: PushCredentials | null): PushCredentials | null {
-  const origin = deps.origin();
+function ownOf(deps: PushDeps, creds: PushCredentials | null, origin = deps.origin()): PushCredentials | null {
   return creds && creds.profile === deps.profile && (origin === null || creds.origin === origin) ? creds : null;
 }
 
@@ -78,7 +77,12 @@ export async function checkPush(deps: PushDeps): Promise<PushStatus> {
     const pair = await getPairStatus(deps.client, deps.profile);
     if (!pair.pluginInstalled) return { phase: 'plugin', creds };
     if (!creds) return { phase: permission === 'denied' ? 'perm' : 'off', creds };
-    return { phase: pair.paired && pair.installId === creds.installId ? 'ok' : 'off', creds };
+    if (!pair.paired || pair.installId !== creds.installId) return { phase: 'off', creds };
+    // Paired with our key, but the Gateway now sends elsewhere (operator config): this device would get nothing.
+    if (!pair.notificationsReady || normalizeRelayUrl(pair.relayUrl ?? '') !== creds.relayUrl) {
+      return { phase: 'off', creds, error: 'relay_mismatch' };
+    }
+    return { phase: 'ok', creds };
   } catch (e) {
     if (creds) return { phase: 'ok', creds };
     const error = codeOf(e);
@@ -89,8 +93,9 @@ export async function checkPush(deps: PushDeps): Promise<PushStatus> {
 /** 受け取りを始める: permission → FCM token → Gateway /pair → relay registration → secure + native storage. */
 export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise<PushStatus> {
   const relayUrl = normalizeRelayUrl(relayUrlInput);
+  const origin = deps.origin(); // fixed for this attempt: the key below is only ever offered to this Gateway
   const stored = await deps.store.load();
-  const own = ownOf(deps, stored);
+  const own = ownOf(deps, stored, origin);
   let permission = await deps.device.permission();
   if (permission !== 'granted') permission = await deps.device.requestPermission();
   if (permission !== 'granted') return { phase: 'perm', creds: own };
@@ -100,8 +105,9 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
   } catch {
     return { phase: 'off', creds: own, error: 'fcm_unavailable' };
   }
-  const origin = deps.origin();
   if (!origin) return { phase: 'signin', creds: own, error: 'no_http_session' };
+  // Signed in elsewhere while asking for permission / the token: send nothing.
+  if (deps.origin() !== origin) return { phase: 'off', creds: null, error: 'gateway' };
   try {
     let pair;
     try {

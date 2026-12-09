@@ -120,6 +120,7 @@ let gatewayKey: string | null = null;
 let pairStatus = 200;
 let operatorRelay: string | null = null; // a relay URL set in the Gateway's config.yaml / env wins over the app's
 let lastPairBody: Record<string, unknown> | null = null;
+let pairedRelay = 'http://127.0.0.1:9125';
 const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const path = url.pathname + url.search;
@@ -129,13 +130,15 @@ const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.pathname !== PAIR || !pluginInstalled) return Response.json({ detail: 'Not Found' }, { status: 404 });
   if (pairStatus !== 200) return Response.json({ detail: 'nope' }, { status: pairStatus });
   const status = () => ({ paired: !!gatewayKey, install_id: gatewayKey && createHash('sha256').update(gatewayKey).digest('hex'),
-    relay_url: gatewayKey ? 'http://127.0.0.1:9125' : null, source: gatewayKey ? 'plugin' : null, notifications_ready: !!gatewayKey });
+    relay_url: gatewayKey ? operatorRelay ?? pairedRelay : null, source: gatewayKey ? operatorRelay ? 'config' : 'plugin' : null,
+    notifications_ready: !!gatewayKey });
   if (method === 'GET') return Response.json(status());
   assert(init?.signal, 'pair writes carry their own deadline (the plugin may take 15 s to answer)');
   if (method === 'DELETE') { gatewayKey = null; return Response.json(status()); }
   assert.equal(new Headers(init?.headers).get('content-type'), 'application/json');
   const body = JSON.parse(String(init?.body));
   lastPairBody = body;
+  pairedRelay = body.relay_url;
   if (body.install_key && gatewayKey && body.install_key !== gatewayKey) return Response.json({ detail: 'conflict' }, { status: 409 });
   gatewayKey = body.install_key ?? gatewayKey ?? 'minted-install-key-0123456789abcdefABCDEF';
   return Response.json({ install_key: gatewayKey, install_id: createHash('sha256').update(gatewayKey!).digest('hex'),
@@ -287,6 +290,15 @@ assert.deepEqual(await checkPush(deps(noSession)), { phase: 'ok', creds: on.cred
 permission = 'denied';
 assert.equal((await checkPush(deps())).phase, 'perm');
 permission = 'granted';
+operatorRelay = 'https://relay.other.test'; // the Gateway's config now sends elsewhere: this device gets nothing
+assert.deepEqual(await checkPush(deps()), { phase: 'off', creds: on.creds, error: 'relay_mismatch' });
+operatorRelay = null;
+// Signed in to another Gateway while the token was being fetched: nothing is sent.
+const posts = sent.filter((x) => x.startsWith('POST')).length;
+let gw = origin;
+const racing = { ...deps(), origin: () => gw, device: { ...deps().device, fcmToken: async () => { gw = 'https://other-gw.example.test:8444'; return 'fcm-token-1'; } } };
+assert.deepEqual(await enablePush(racing, relay), { phase: 'off', creds: null, error: 'gateway' });
+assert.equal(sent.filter((x) => x.startsWith('POST')).length, posts);
 
 // Test notification: sealed with the preview key when previews are on, plain otherwise.
 await sendTestPush(deps(), on.creds!);

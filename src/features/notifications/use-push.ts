@@ -92,7 +92,8 @@ export function usePush() {
     void task()
       .catch((): PushStatus => ({ phase: 'off', creds: null, error: 'gateway' }))
       .then((next) => {
-        setPaired(!!next.creds); // also after leaving the screen mid-request, so Settings shows the outcome
+        // Settings' summary from the store itself: also after leaving mid-request, and never from a stale answer.
+        refreshPushSummary();
         if (mounted.current) setStatus(next);
       });
   }, []);
@@ -130,10 +131,12 @@ export function usePush() {
     stop: () => run(() => disablePush(deps)),
     /** Rejects on failure (the row shows it). */
     sendTest: () => (status.creds ? sendTestPush(deps, status.creds) : Promise.reject(Error('Not paired'))),
-    /** The native (killed-state) flag first: the switch only shows "hidden" once notifications really are. */
+    /** Hiding writes the native (killed-state) flag first, showing writes it last: a failure in between leaves
+     *  notifications more hidden than the switch says, never less. */
     setPreview: async (on: boolean) => {
+      if (on) await updatePrefs({ pushPreviewEnabled: true });
       await pushNative.setPreviewEnabled(on);
-      await updatePrefs({ pushPreviewEnabled: on });
+      if (!on) await updatePrefs({ pushPreviewEnabled: false });
     },
     /** null = back to the derived default. Re-pairs when already receiving so the Gateway and relay follow. */
     setRelayUrl: async (url: string | null) => {
@@ -148,9 +151,10 @@ export function usePush() {
 
 type Nav = NavigationContainerRefWithCurrent<RootStackParamList>;
 
-// A Bot's session id only tells its Bot Chat from a plain chat once profiles.list is in (unless offline: go anyway).
+// A Bot's session id only tells its Bot Chat from a plain chat once profiles.list is in: it is with any rows or once
+// connected (even if empty); offline, go anyway.
 const canGo = (p: PushOpenParams, rows: ProfileRow[], state: ConnectionState) =>
-  !(p.profile && p.profile !== 'default' && p.session_id && !rows.length && state !== 'offline');
+  !(p.profile && p.profile !== 'default' && p.session_id) || rows.length > 0 || state === 'connected' || state === 'offline';
 
 function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
   const target = resolvePushTarget(params, profiles);
@@ -177,8 +181,10 @@ export function usePushLinks(nav: Nav, ready: boolean) {
   const open = useCallback((params: PushOpenParams | null) => {
     if (!params) return;
     const { ready: up, profiles: rows, state: s } = live.current;
-    if (up && nav.isReady() && canGo(params, rows, s)) go(nav, params, rows);
-    else pending.current = params;
+    pending.current = params; // the latest tap wins over an older one still waiting
+    if (!up || !nav.isReady() || !canGo(params, rows, s)) return;
+    pending.current = null;
+    go(nav, params, rows);
   }, [nav]);
 
   useEffect(() => {
