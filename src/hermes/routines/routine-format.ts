@@ -241,19 +241,24 @@ export type DeliverChoice = 'bot-chat' | 'inbox' | 'both';
 
 export const deliverValue = (c: DeliverChoice): string => (c === 'both' ? 'bot-chat,inbox' : c);
 
-export function parseDeliver(raw: string | null | undefined): { chat: boolean; inbox: boolean; other: boolean } {
+/** `chatTo`: the profile a `bot-chat:<profile>` target names (bare `bot-chat` is the job's own Bot). */
+export function parseDeliver(raw: string | null | undefined): { chat: boolean; chatTo: string | null; inbox: boolean; other: boolean } {
   const parts = (raw ?? '').split(',').map((p) => p.trim().toLowerCase()).filter(Boolean);
-  const chat = parts.some((p) => p === 'bot-chat' || p.startsWith('bot-chat:'));
+  const chats = parts.filter((p) => p === 'bot-chat' || p.startsWith('bot-chat:'));
   const inbox = parts.includes('inbox');
   // `local` keeps the output on the server only (the run history), so it is no target of its own
-  const other = parts.some((p) => p !== 'local' && p !== 'inbox' && p !== 'bot-chat' && !p.startsWith('bot-chat:'));
-  return { chat, inbox, other };
+  const other = parts.some((p) => p !== 'local' && p !== 'inbox' && !chats.includes(p));
+  const named = chats.find((p) => p.startsWith('bot-chat:'))?.slice('bot-chat:'.length).trim();
+  return { chat: chats.length > 0, chatTo: named || null, inbox, other };
 }
 
-/** For the detail sheets: コハルのチャット / 受信トレイ / コハルのチャットと受信トレイ / 実行履歴のみ. */
-export function deliverLabel(raw: string | null | undefined, bot: string): string {
+/**
+ * For the detail sheets: コハルのチャット / 受信トレイ / コハルのチャットと受信トレイ / 実行履歴のみ. `bot` is the job's own Bot;
+ * `nameOf` names the Bot a `bot-chat:<profile>` target points at.
+ */
+export function deliverLabel(raw: string | null | undefined, bot: string, nameOf: (profile: string) => string = (p) => p): string {
   const d = parseDeliver(raw);
-  const parts = [d.chat && `${bot}のチャット`, d.inbox && '受信トレイ', d.other && 'ほかのサービス'].filter(Boolean);
+  const parts = [d.chat && `${d.chatTo ? nameOf(d.chatTo) : bot}のチャット`, d.inbox && '受信トレイ', d.other && 'ほかのサービス'].filter(Boolean);
   return parts.length ? parts.join('と') : '実行履歴のみ';
 }
 
@@ -312,8 +317,13 @@ export function normalizeRuns(raw: unknown, job?: { lastStatus?: string | null }
       const started = num(r.started_at) ?? num(r.last_active) ?? 0;
       const ended = num(r.ended_at);
       const failed = FAILED_TITLE.exec(str(r.title).trim());
-      const running = ended === null && (r.is_active === true || r.scheduler_owned === true);
-      const status: RunStatus = failed ? 'error' : running ? 'running' : /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok';
+      // `is_active` is only activity within 300 s; the scheduler still holding the run is the real answer
+      const owned = typeof r.scheduler_owned === 'boolean' ? r.scheduler_owned : r.is_active === true;
+      const status: RunStatus = failed
+        ? 'error'
+        : ended === null
+          ? owned ? 'running' : 'error' // never closed and nobody runs it: the run died
+          : /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok';
       const script = str(r.source) === 'cron_output' || id.startsWith('cron_output:');
       return {
         id,

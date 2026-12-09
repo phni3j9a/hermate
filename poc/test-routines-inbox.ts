@@ -106,12 +106,14 @@ assert.equal(repeatLabel(parseRepeat({ times: 10, completed: 3 })), '3 / 10 回'
 assert.equal(deliverValue('bot-chat'), 'bot-chat');
 assert.equal(deliverValue('inbox'), 'inbox');
 assert.equal(deliverValue('both'), 'bot-chat,inbox');
-assert.deepEqual(parseDeliver('bot-chat:haru, INBOX'), { chat: true, inbox: true, other: false });
-assert.deepEqual(parseDeliver('local'), { chat: false, inbox: false, other: false });
-assert.deepEqual(parseDeliver('telegram:123'), { chat: false, inbox: false, other: true });
+assert.deepEqual(parseDeliver('bot-chat:haru, INBOX'), { chat: true, chatTo: 'haru', inbox: true, other: false });
+assert.deepEqual(parseDeliver('bot-chat'), { chat: true, chatTo: null, inbox: false, other: false });
+assert.deepEqual(parseDeliver('local'), { chat: false, chatTo: null, inbox: false, other: false });
+assert.deepEqual(parseDeliver('telegram:123'), { chat: false, chatTo: null, inbox: false, other: true });
 assert.equal(deliverLabel('bot-chat', 'コハル'), 'コハルのチャット');
 assert.equal(deliverLabel('inbox', 'コハル'), '受信トレイ');
 assert.equal(deliverLabel('bot-chat,inbox', 'コハル'), 'コハルのチャットと受信トレイ');
+assert.equal(deliverLabel('bot-chat:ren', 'コハル', (p) => (p === 'ren' ? 'レン' : p)), 'レンのチャット', 'a named target is that Bot\'s chat');
 assert.equal(deliverLabel('local', 'コハル'), '実行履歴のみ');
 assert.equal(deliverLabel(null, 'コハル'), '実行履歴のみ');
 assert.equal(deliverShort('bot-chat'), 'チャットに届く');
@@ -131,7 +133,9 @@ const runsRaw = {
   runs: [
     { id: 'local-7', source: 'cron', started_at: sec(at(3, 7)), ended_at: sec(at(3, 7) + 36_000), title: 'Routine', preview: '…' },
     { id: 'local-1', source: 'cron', started_at: sec(at(9, 7)), ended_at: sec(at(9, 7) + 42_000), title: 'Routine', preview: ' おはよう ' },
-    { id: 'local-0', source: 'cron', started_at: sec(at(9, 11, 59)), ended_at: null, is_active: true, title: 'Routine' },
+    { id: 'local-0', source: 'cron', started_at: sec(at(9, 11, 59)), ended_at: null, is_active: true, scheduler_owned: true, title: 'Routine' },
+    // recent activity but no scheduler holds it: the run died, it is no success and not running either
+    { id: 'local-dead', source: 'cron', started_at: sec(at(8, 23)), ended_at: null, is_active: true, scheduler_owned: false },
     { id: 'cron_output:j:exec:2', source: 'cron_output', started_at: sec(at(5, 7)), ended_at: sec(at(5, 7)), title: 'FAILED · provider busy', preview: 'provider busy' },
     { id: 'local-3', source: 'cron', started_at: sec(at(7, 7)), ended_at: sec(at(7, 7) + 3_725_000), title: 'CANCELLED · Routine', end_reason: 'user' },
     { id: 'local-old', source: 'cron', started_at: sec(at(20, 7, 0, 10)), ended_at: sec(at(20, 7, 0, 10) + 90_000), end_reason: 'error' },
@@ -142,6 +146,7 @@ const runs = normalizeRuns(runsRaw, { lastStatus: 'delivery_failed' });
 assert.deepEqual(runs.map((r) => [r.id, r.status]), [
   ['local-0', 'running'],
   ['local-1', 'half'], // the newest finished run carries the job's delivery_failed
+  ['local-dead', 'error'],
   ['local-3', 'error'],
   ['cron_output:j:exec:2', 'error'],
   ['local-7', 'ok'],
@@ -149,22 +154,22 @@ assert.deepEqual(runs.map((r) => [r.id, r.status]), [
 ]);
 assert.equal(runs[1].preview, 'おはよう');
 assert.equal(runs[1].sessionId, 'local-1');
-assert.equal(runs[3].sessionId, null, 'a script-only output has no transcript');
-assert.equal(runs[3].reason, 'provider busy');
+assert.equal(runs[4].sessionId, null, 'a script-only output has no transcript');
+assert.equal(runs[4].reason, 'provider busy');
 assert.equal(normalizeRuns(runsRaw, { lastStatus: 'ok' })[1].status, 'ok');
 assert.equal(normalizeRuns(runsRaw.runs)[1].status, 'ok', 'a bare array works too');
 assert.deepEqual(normalizeRuns(null), []);
 assert.equal(durationLabel(runs[1]), '42 秒');
 assert.equal(durationLabel(runs[0]), '—');
-assert.equal(durationLabel(runs[2]), '1 時間 2 分');
+assert.equal(durationLabel(runs[3]), '1 時間 2 分');
 assert.equal(durationLabel({ startedAt: 0, endedAt: 192_000 }), '3 分 12 秒');
 assert.equal(durationLabel({ startedAt: 0, endedAt: 120_000 }), '2 分');
-assert.equal(durationLabel(runs[3]), '—');
+assert.equal(durationLabel(runs[4]), '—');
 
 // weeks start on Monday: Mon 12/7 is this week, Sun 12/6 is last week (D-RoutineRuns)
 const groups = groupRuns(runs, now);
 assert.deepEqual(groups.map((g) => [g.name, g.runs.map((r) => r.id)]), [
-  ['今週', ['local-0', 'local-1', 'local-3']],
+  ['今週', ['local-0', 'local-1', 'local-dead', 'local-3']],
   ['先週', ['cron_output:j:exec:2', 'local-7']],
   ['それ以前', ['local-old']],
 ]);
@@ -336,6 +341,13 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
 {
   const { client, calls } = fake({ rpc: (m, p) => {
     if (m === 'inbox.list') return { items: [items[2], items[0]].map(({ profile: _, bot: __, title: ___, ...raw }) => raw), unread_count: 2 };
+    if (m === 'session.active_list') return { sessions: [
+      { id: 's2', source: 'cron', status: 'waiting', title: '', started_at: sec(at(9, 9, 12)) },
+      { id: 's9', source: 'cron', status: 'waiting', title: '[bot:hermate-test] 月初の振込メモ', started_at: sec(at(9, 9, 0)) },
+      { id: 's5', source: 'cron', status: 'working', title: '' },
+      { id: 's6', source: 'gui', status: 'waiting', title: '' },
+    ] };
+    if (m === 'approval.pending' && p.session_id === 's9') return { approvals: [{ request_id: 'r9', command: 'send', description: 'mail' }] };
     if (m === 'approval.pending') return { approvals: [{ request_id: 'r1', command: 'rm -rf build', description: 'delete', choices: ['once', 'deny', 'session'] }, { command: 'no id' }] };
     if (m === 'inbox.read') return { session_id: p.session_id, unread: !p.read };
     if (m === 'session.resume') return { session_id: 's2', subscription_id: 'sub', prompts: [{ kind: 'approval', prompt_id: 'r1', execution_generation: 4, choices: ['once', 'deny'] }] };
@@ -346,15 +358,22 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
   assert.deepEqual(list.map((i) => i.session_id), ['s1', 's3'], 'newest first');
   assert.equal(list[0].profile, TEST_PROFILE);
   await setInboxRead(client, list[0], true);
-  const cards = await fetchApprovals(client, items);
-  assert.equal(cards.length, 1, 'only running results are asked, and only cards with an id kept');
-  assert.equal(cards[0].sessionId, 's2');
+  const cards = await fetchApprovals(client, inboxProfiles(undefined, []), items);
+  // a run is filed into the Inbox only when it ends, so waiting runs come from the live cron sessions
+  assert.deepEqual(cards.map((c) => [c.sessionId, c.requestId, c.title, c.bot]), [
+    ['s2', 'r1', '定期テスト', 'hermate-test'], // named after its Inbox entry when it has one
+    ['s9', 'r9', '月初の振込メモ', 'hermate-test'], // else after its session title
+  ], 'only waiting cron sessions are asked, and only cards with an id kept');
   assert.deepEqual(cards[0].choices, ['once', 'deny', 'session']);
+  assert.deepEqual(cards[1].choices, ['once', 'deny']);
+  assert.equal(cards[0].since, at(9, 9, 12));
   assert.equal(await answerApproval(client, cards[0], 'once'), 'resolved');
   assert.deepEqual(calls.map((c) => [c[0], c[1], c[2]]), [
     ['read', 'inbox.list', { limit: 200, profile: 'hermate-test' }],
     ['write', 'inbox.read', { session_id: 's1', read: true, profile: 'hermate-test' }],
+    ['write', 'session.active_list', { profile: 'hermate-test' }],
     ['read', 'approval.pending', { session_id: 's2', profile: 'hermate-test' }],
+    ['read', 'approval.pending', { session_id: 's9', profile: 'hermate-test' }],
     ['write', 'session.resume', { session_id: 's2', omit_messages: true, profile: 'hermate-test' }],
     ['write', 'approval.respond', { session_id: 's2', execution_generation: 4, prompt_id: 'r1', choice: 'once', profile: 'hermate-test' }],
     ['write', 'session.detach', { session_id: 's2', subscription_id: 'sub', profile: 'hermate-test' }],
@@ -369,9 +388,10 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
   const flaky = fake({ rpc: (m, p) => { if (p.profile === 'bad') throw Error('down'); return { items: [], unread_count: 0 }; } });
   assert.deepEqual(await fetchInbox(flaky.client, ['ok', 'bad']), []);
   await assert.rejects(fetchInbox(flaky.client, ['bad']), /down/);
-  // a run that left the gateway's memory has no card
-  const lost = fake({ rpc: () => { throw Error('not_found'); } });
-  assert.deepEqual(await fetchApprovals(lost.client, items), []);
+  // a run that left the gateway's memory has no card; nor does a failing live list
+  const lost = fake({ rpc: (m) => { if (m === 'session.active_list') return { sessions: [{ id: 's2', source: 'cron', status: 'waiting', title: '', started_at: 0 }] }; throw Error('not_found'); } });
+  assert.deepEqual(await fetchApprovals(lost.client, [TEST_PROFILE], items), []);
+  assert.deepEqual(await fetchApprovals(fake({ rpc: () => { throw Error('down'); } }).client, [TEST_PROFILE]), []);
 }
 
 console.log('routines & inbox: ok');

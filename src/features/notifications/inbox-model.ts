@@ -10,7 +10,7 @@ export interface InboxEntry extends InboxItem {
   title: string;
 }
 
-/** One approval a routine run is parked on (`approval.pending` of a running Inbox session). */
+/** One approval a routine run is parked on (`approval.pending` of a waiting cron session). */
 export interface ApprovalCard {
   sessionId: string;
   profile: string;
@@ -21,7 +21,7 @@ export interface ApprovalCard {
   choices: string[];
   bot: string | null;
   title: string;
-  /** When the run was filed (ms). */
+  /** When the run started (ms). */
   since: number;
 }
 

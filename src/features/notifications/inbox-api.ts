@@ -2,8 +2,9 @@
 // a running routine waits on. Pure TS over the HermesClient methods, so the bun test drives it with a fake.
 import type { HermesClient } from '../../hermes/transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type {
-  ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult,
+  ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult, SessionActiveListResult,
 } from '../../hermes/vendor/gateway-contract.generated';
 import { mergeEntries, toEntries, type ApprovalCard, type InboxEntry } from './inbox-model';
 
@@ -34,26 +35,42 @@ export function setInboxRead(client: InboxClient, entry: Pick<InboxEntry, 'sessi
   return client.writeRpc<InboxReadResult>('inbox.read', { session_id: entry.session_id, read, profile: entry.profile });
 }
 
-/** Approvals the running results wait on. A run that left the gateway's memory answers not_found: no card. */
-export async function fetchApprovals(client: InboxClient, entries: readonly InboxEntry[]): Promise<ApprovalCard[]> {
-  const running = entries.filter((e) => e.running);
+/**
+ * Approvals routine runs are parked on. A run is filed into the Inbox only once it finishes (cron/inbox.py), so the
+ * waiting runs come from the live sessions: `session.active_list` rows with source `cron` and status `waiting`.
+ * A run that ends meanwhile answers not_found: no card.
+ */
+export async function fetchApprovals(
+  client: InboxClient,
+  profiles: readonly string[],
+  entries: readonly InboxEntry[] = [],
+): Promise<ApprovalCard[]> {
   const lists = await Promise.all(
-    running.map((e) =>
-      client
-        .readRpc<ApprovalPendingResult>('approval.pending', { session_id: e.session_id, profile: e.profile })
-        .then((r) =>
-          (r.approvals ?? []).flatMap((a): ApprovalCard[] =>
-            a.request_id
-              ? [{
-                  sessionId: e.session_id, profile: e.profile, requestId: a.request_id,
-                  command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'],
-                  bot: e.bot, title: e.title, since: e.delivered_at * 1000,
-                }]
-              : [],
-          ),
-        )
-        .catch(() => []),
-    ),
+    profiles.map(async (profile) => {
+      // not a `.list` name, so readRpc's read-only gate refuses it; writeRpc still checks the profile
+      const live = await client.writeRpc<SessionActiveListResult>('session.active_list', { profile }).catch(() => null);
+      const waiting = (live?.sessions ?? []).filter((s) => s.source === 'cron' && s.status === 'waiting');
+      const cards = await Promise.all(
+        waiting.map((s) =>
+          client
+            .readRpc<ApprovalPendingResult>('approval.pending', { session_id: s.id, profile })
+            .then((r) => {
+              const named = entries.find((e) => e.session_id === s.id) ?? parseRoutineName(s.title);
+              return (r.approvals ?? []).flatMap((a): ApprovalCard[] =>
+                a.request_id
+                  ? [{
+                      sessionId: s.id, profile, requestId: a.request_id,
+                      command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'],
+                      bot: named.bot ?? profile, title: named.title, since: s.started_at * 1000,
+                    }]
+                  : [],
+              );
+            })
+            .catch(() => []),
+        ),
+      );
+      return cards.flat();
+    }),
   );
   return lists.flat();
 }

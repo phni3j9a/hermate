@@ -1,9 +1,10 @@
-// One Inbox store per client and scope, shared by every screen that shows it. It follows the gateway's change
-// events (`sessions.changed`, `cron.changed`, `approval.cancelled`) while anything listens, keeps this client's
-// unconfirmed read writes on top of each list, and drives the Bot tab's attention dot.
+// One Inbox store per client, account and scope, shared by every screen that shows it. While anything listens it
+// follows the gateway's change events (`sessions.changed`, `cron.changed`, `approval.cancelled`) plus a slow poll
+// (a run reaching an approval changes nothing those events report), keeps the read writes still in flight on top of
+// each list, and drives the Bot tab's attention dot.
 import { useMemo, useSyncExternalStore } from 'react';
 import { setTabAttention } from '../../components';
-import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { HermesClient } from '../../hermes/transport/client';
 import { answerApproval, fetchApprovals, fetchInbox, inboxProfiles, setInboxRead } from './inbox-api';
 import {
@@ -22,13 +23,18 @@ export interface InboxSnapshot {
 // a finished run moves state.db several times in a row; one list after the burst is enough
 const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
+const POLL_MS = 30_000;
 
 class InboxStore {
   private snap: InboxSnapshot = { items: [], approvals: [], loaded: false, error: false };
   private listeners = new Set<() => void>();
+  /** Read states being written (session id → read); dropped once the write settles. */
   private pending = new Map<string, boolean>();
+  /** Settled writes so far: a list fetched across one may predate it. */
+  private writes = 0;
   private offs: (() => void)[] = [];
   private timer?: ReturnType<typeof setTimeout>;
+  private poll?: ReturnType<typeof setInterval>;
   private running = false;
   private again = false;
   private connected = false;
@@ -57,12 +63,14 @@ class InboxStore {
     };
     this.offs.push(this.client.subscribe(onState));
     onState();
+    this.poll = setInterval(() => this.connected && void this.refresh(), POLL_MS);
   }
 
   private stop() {
     for (const off of this.offs) off();
     this.offs = [];
     clearTimeout(this.timer);
+    clearInterval(this.poll);
   }
 
   private set(patch: Partial<InboxSnapshot>) {
@@ -84,10 +92,12 @@ class InboxStore {
       return;
     }
     this.running = true;
+    const writes = this.writes;
     try {
-      const items = overlayWrites(await fetchInbox(this.client, this.profiles), this.pending);
-      const approvals = await fetchApprovals(this.client, items);
-      this.set({ items, approvals, loaded: true, error: false });
+      const list = await fetchInbox(this.client, this.profiles);
+      const approvals = await fetchApprovals(this.client, this.profiles, list);
+      if (writes !== this.writes) this.again = true; // a read write settled meanwhile: this list may predate it
+      else this.set({ items: overlayWrites(list, this.pending), approvals, loaded: true, error: false });
     } catch {
       this.set({ loaded: true, error: true });
     } finally {
@@ -107,9 +117,11 @@ class InboxStore {
     try {
       await setInboxRead(this.client, entry, read);
     } catch (e) {
-      this.pending.delete(entry.session_id);
       this.set({ items: setReadLocal(this.snap.items, [entry.session_id], !read) });
       throw e;
+    } finally {
+      this.pending.delete(entry.session_id);
+      this.writes++;
     }
   };
 
@@ -130,8 +142,9 @@ class InboxStore {
 
 const stores = new WeakMap<HermesClient, Map<string, InboxStore>>();
 
-function storeFor(client: HermesClient, profiles: string[]): InboxStore {
-  const key = profiles.join('\n');
+function storeFor(client: HermesClient, identity: string, profiles: string[]): InboxStore {
+  // per server and account too: the scope is `hermate-test` on every gateway
+  const key = `${identity}\n${profiles.join('\n')}`;
   const byKey = stores.get(client) ?? new Map<string, InboxStore>();
   stores.set(client, byKey);
   let store = byKey.get(key);
@@ -142,8 +155,13 @@ function storeFor(client: HermesClient, profiles: string[]): InboxStore {
 /** The Inbox of `profile`, or of every Bot (under TEST_PROFILE_ONLY always the test profile's). */
 export function useInbox(profile?: string) {
   const client = useHermesClient();
+  const { origin, username } = useAuthState();
+  const identity = `${origin ?? ''}\n${username ?? ''}`;
   const names = useProfiles().map((p) => p.name).join('\n');
-  const store = useMemo(() => storeFor(client, inboxProfiles(profile, names ? names.split('\n') : [])), [client, profile, names]);
+  const store = useMemo(
+    () => storeFor(client, identity, inboxProfiles(profile, names ? names.split('\n') : [])),
+    [client, identity, profile, names],
+  );
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return { ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead, answer: store.answer };
 }

@@ -8,7 +8,7 @@ import {
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import {
-  deliverLabel, durationLabel, groupRuns, normalizeRuns, runWhen, scheduleLabel, STATUS_WORD, type RunRow,
+  deliverLabel, durationLabel, groupRuns, normalizeRuns, parseDeliver, runWhen, scheduleLabel, STATUS_WORD, type RunRow,
 } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, fetchRuns, routineScope, RunsUnavailable } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
@@ -26,8 +26,10 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const { jobs } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
-  const chatProfile = job?.profile ?? job?.bot ?? scope;
-  const bot = useBotName()(job?.bot ?? profile);
+  // a `bot-chat:<profile>` target delivers to that Bot's chat, not the job's own
+  const chatProfile = parseDeliver(job?.deliver).chatTo ?? job?.profile ?? job?.bot ?? scope;
+  const nameOf = useBotName();
+  const bot = nameOf(job?.bot ?? profile);
   const [raw, setRaw] = useState<{ data: unknown } | null>(null);
   const [failure, setFailure] = useState<'unavailable' | 'error' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -152,7 +154,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
                 </View>
               </Line>
               <Line label="所要時間">{durationLabel(sel)}</Line>
-              <Line label="結果の送信先">{deliverLabel(job?.deliver, bot)}</Line>
+              <Line label="結果の送信先">{deliverLabel(job?.deliver, bot, nameOf)}</Line>
             </View>
             <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>
               {sel.status === 'error' ? 'エラー' : '出力'}
@@ -166,7 +168,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
             </TextBox>
             {hint ? <Text style={[note, { marginTop: 10, paddingHorizontal: 4 }]}>{hint}</Text> : null}
             {chatProfile ? (
-              <WideButton label={`${bot}のチャットを開く`} icon="message-circle" style={{ marginTop: 14 }}
+              <WideButton label={`${nameOf(chatProfile)}のチャットを開く`} icon="message-circle" style={{ marginTop: 14 }}
                 onPress={() => {
                   setShown(false);
                   navigation.navigate('BotChat', { profile: chatProfile });

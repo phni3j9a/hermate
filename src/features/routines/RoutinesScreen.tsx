@@ -165,6 +165,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
 
 function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: string; onRuns: () => void; onRemove: () => void }) {
   const { theme } = useTheme();
+  const nameOf = useBotName();
   const last = lastResult(job.lastStatus, job.lastRunAt);
   return (
     <>
@@ -178,7 +179,7 @@ function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: stri
         </Line>
         <Line label="次回">{job.enabled && job.nextRunAt ? nextWhen(job.nextRunAt) : '—'}</Line>
         <Line label="前回">{job.lastRunAt && last !== 'none' ? `${runWhen(job.lastRunAt)} · ${STATUS_WORD[last]}` : 'まだ実行していません'}</Line>
-        <Line label="結果の送信先">{deliverLabel(job.deliver, bot)}</Line>
+        <Line label="結果の送信先">{deliverLabel(job.deliver, bot, nameOf)}</Line>
         {job.repeat?.times ? <Line label="回数の上限">{repeatLabel(job.repeat)}</Line> : null}
       </View>
       {job.issue ? (

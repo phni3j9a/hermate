@@ -10,12 +10,19 @@ const cache = new Map<string, Routine[]>();
 
 export function useRoutines(scope?: string) {
   const client = useHermesClient();
-  const connected = useAuthState().state === 'connected';
-  const key = scope ?? '';
+  const { state, origin, username } = useAuthState();
+  const connected = state === 'connected';
+  // per server and account too: the scope is `hermate-test` on every gateway
+  const key = [origin ?? '', username ?? '', scope ?? ''].join('\n');
   const [jobs, setJobs] = useState<Routine[] | null>(() => cache.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [switching, setSwitching] = useState<Record<string, boolean>>({});
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key) {
+    setShownKey(key);
+    setJobs(cache.get(key) ?? null);
+  }
   const seq = useRef(0);
 
   const load = useCallback(async () => {
