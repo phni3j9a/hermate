@@ -26,7 +26,8 @@ const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
 const POLL_MS = 30_000;
 
-let dotOwner: InboxStore | null = null;
+/** The store whose account set the Bot tab's dot, and its watch for that account leaving. */
+let dot: { owner: InboxStore; off: () => void } | null = null;
 
 class InboxStore {
   private snap: InboxSnapshot = { items: [], approvals: [], loaded: false, error: false };
@@ -44,15 +45,7 @@ class InboxStore {
   /** request id → when this client first saw it */
   private seen = new Map<string, number>();
 
-  constructor(private client: HermesClient, private account: string, private profiles: string[]) {
-    // signed out or another account: the dot this store set goes; the account's own store sets it again
-    client.subscribe(() => {
-      if (dotOwner === this && !this.current()) {
-        dotOwner = null;
-        setTabAttention('bots', false);
-      }
-    });
-  }
+  constructor(private client: HermesClient, private account: string, private profiles: string[]) {}
 
   private current() {
     return this.client.getSnapshot().state !== 'signed_out' && accountKey(this.client.getSnapshot()) === this.account;
@@ -94,10 +87,23 @@ class InboxStore {
     this.snap = { ...this.snap, ...patch };
     // shortcut: the last store of the account to change owns the dot; fine while TEST_PROFILE_ONLY gives one scope,
     // revisit for several scopes at once
-    if (this.current()) {
-      dotOwner = this;
-      setTabAttention('bots', needsAttention(this.snap.items, this.snap.approvals));
+    if (!this.current()) return void this.notify();
+    if (dot?.owner !== this) {
+      dot?.off();
+      // signed out or another account: this account's dot goes; the next account's store sets its own
+      const off = this.client.subscribe(() => {
+        if (this.current()) return;
+        off();
+        dot = null;
+        setTabAttention('bots', false);
+      });
+      dot = { owner: this, off };
     }
+    setTabAttention('bots', needsAttention(this.snap.items, this.snap.approvals));
+    this.notify();
+  }
+
+  private notify() {
     for (const l of this.listeners) l();
   }
 
@@ -115,10 +121,10 @@ class InboxStore {
     const writes = this.writes;
     try {
       const list = await fetchInbox(this.client, this.profiles);
-      const fetched = await fetchApprovals(this.client, this.profiles, list);
-      const seen = new Map(fetched.map((a) => [a.requestId, this.seen.get(a.requestId) ?? a.since]));
-      this.seen = seen;
-      const approvals = fetched.map((a) => ({ ...a, since: seen.get(a.requestId)! }));
+      // a failed live list keeps the cards shown; `seen` keeps every first sighting (a few ids per session)
+      const fetched = await fetchApprovals(this.client, this.profiles, list).catch(() => null);
+      for (const a of fetched ?? []) if (!this.seen.has(a.requestId)) this.seen.set(a.requestId, a.since);
+      const approvals = fetched?.map((a) => ({ ...a, since: this.seen.get(a.requestId)! })) ?? this.snap.approvals;
       if (writes !== this.writes) this.again = true; // a read write settled meanwhile: this list may predate it
       else this.set({ items: overlayWrites(list, this.pending), approvals, loaded: true, error: false });
     } catch {

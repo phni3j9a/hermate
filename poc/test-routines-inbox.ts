@@ -408,7 +408,7 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
   // a run that left the gateway's memory has no card; nor does a failing live list
   const lost = fake({ rpc: (m) => { if (m === 'session.active_list') return { sessions: [{ id: 's2', source: 'cron', status: 'waiting', title: '', started_at: 0 }] }; throw Error('not_found'); } });
   assert.deepEqual(await fetchApprovals(lost.client, [TEST_PROFILE], items), []);
-  assert.deepEqual(await fetchApprovals(fake({ rpc: () => { throw Error('down'); } }).client, [TEST_PROFILE]), []);
+  await assert.rejects(fetchApprovals(fake({ rpc: () => { throw Error('down'); } }).client, [TEST_PROFILE]), /down/, 'the store keeps its cards');
 }
 
 console.log('routines & inbox: ok');

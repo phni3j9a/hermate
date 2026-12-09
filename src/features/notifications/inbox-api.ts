@@ -39,7 +39,7 @@ export function setInboxRead(client: InboxClient, entry: Pick<InboxEntry, 'sessi
  * Approvals a Bot is waiting on: the profile's live sessions in status `waiting` (`session.active_list`), asked for
  * their `approval.pending`. Mostly Bot chats: v0.23.6 resolves a cron run's approvals from `approvals.cron_mode`
  * without asking, and files a run into the Inbox only once it ends. A session that ends meanwhile answers not_found:
- * no card. `since` is `now`; the store keeps the first time it saw each request.
+ * no card. Rejects when a live list fails. `since` is `now`; the store keeps the first time it saw each request.
  */
 export async function fetchApprovals(
   client: InboxClient,
@@ -50,8 +50,8 @@ export async function fetchApprovals(
   const lists = await Promise.all(
     profiles.map(async (profile) => {
       // not a `.list` name, so readRpc's read-only gate refuses it; writeRpc still checks the profile
-      const live = await client.writeRpc<SessionActiveListResult>('session.active_list', { profile }).catch(() => null);
-      const waiting = (live?.sessions ?? []).filter((s) => s.status === 'waiting');
+      const live = await client.writeRpc<SessionActiveListResult>('session.active_list', { profile });
+      const waiting = (live.sessions ?? []).filter((s) => s.status === 'waiting');
       const cards = await Promise.all(
         waiting.map((s) =>
           client
