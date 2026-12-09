@@ -4,6 +4,12 @@
     "slug": "hermate",
     "scheme": "hermate",
     "version": "0.1.0",
-    "android": { "package": "app.hermate.poc" }
+    "android": {
+      "package": "app.hermate.poc"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-status-bar"
+    ]
   }
 }
