@@ -44,7 +44,7 @@ module.exports = function withHermatePush(config) {
     return mod;
   });
   return withDangerousMod(config, ['android', async mod => {
-    const src = path.join(__dirname, 'hermate-push/android');
+    const src = path.join(__dirname, 'hermate-push/kotlin');
     const dest = path.join(mod.modRequest.platformProjectRoot, 'app/src/main/java', ...pkg.split('.'), 'push');
     await fs.mkdir(dest, { recursive: true });
     for (const file of (await fs.readdir(src)).filter(f => f.endsWith('.kt'))) {
