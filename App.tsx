@@ -12,10 +12,11 @@ import {
   useColorScheme,
 } from 'react-native';
 import { Chat, PROFILE } from './src/hermes/transport/chat';
-import { devTicket, login, type SocketTicket } from './src/hermes/transport/ticket';
+import { devTicket, login, type GatewaySession, type SocketTicket } from './src/hermes/transport/ticket';
 
 export default function App() {
   const active = useRef<Chat | null>(null);
+  const sessionRef = useRef<GatewaySession | null>(null);
   const attempt = useRef(0);
   const [connection, state] = useState('Disconnected');
   const [summary, list] = useState('');
@@ -33,10 +34,14 @@ export default function App() {
   const dark = useColorScheme() === 'dark';
   const color = dark ? '#f2f2f2' : '#171717';
   const input = { color, borderBottomWidth: 1, borderColor: '#888', padding: 8 };
-  async function connect(ticket: () => Promise<SocketTicket>) {
+
+  async function connect(acquire: () => Promise<{ ticket: SocketTicket; session?: GatewaySession }>) {
     const id = ++attempt.current;
     active.current?.close();
     active.current = null;
+    const prevSession = sessionRef.current;
+    sessionRef.current = null;
+    if (prevSession) void prevSession.logout().catch(() => {});
     state('Connecting');
     allow(false);
     list('');
@@ -47,8 +52,12 @@ export default function App() {
     lock(false);
     let step = 'ticket';
     try {
-      const endpoint = await ticket();
-      if (id !== attempt.current) return;
+      const { ticket: endpoint, session } = await acquire();
+      if (id !== attempt.current) {
+        if (session) void session.logout().catch(() => {});
+        return;
+      }
+      sessionRef.current = session ?? null;
       step = 'socket';
       const c = new Chat(endpoint);
       active.current = c;
@@ -72,21 +81,52 @@ export default function App() {
         () => canStop(true),
       );
       if (id !== attempt.current) return;
+      let httpLine = '';
+      if (session) {
+        step = 'sessions';
+        const data = (await (
+          await session.request(`/api/sessions?profile=${encodeURIComponent(PROFILE)}&limit=10`)
+        ).json()) as { total?: number; sessions?: unknown[] };
+        if (id !== attempt.current) return;
+        const count = typeof data.total === 'number' ? data.total : (data.sessions?.length ?? 0);
+        httpLine = `\nHTTP history (${PROFILE}): ${count}`;
+      }
       state('Connected');
-      list(`Profiles: ${result.names.join(', ')}\nLive sessions: ${result.count}`);
+      list(`Profiles: ${result.names.join(', ')}\nLive sessions: ${result.count}${httpLine}`);
       allow(result.writable);
       if (!result.writable) status('Read only — attach to the test profile to chat.');
     } catch {
       if (id === attempt.current) {
         active.current?.close();
+        const s = sessionRef.current;
+        sessionRef.current = null;
+        if (s) void s.logout().catch(() => {});
         state(`Connection failed (${step}) — sign in again or attach with a fresh ticket.`);
       }
     }
   }
+
+  async function signOut() {
+    ++attempt.current;
+    active.current?.close();
+    active.current = null;
+    const s = sessionRef.current;
+    sessionRef.current = null;
+    if (s) await s.logout().catch(() => {});
+    state('Disconnected');
+    allow(false);
+    list('');
+    setMode('');
+    render('');
+    run(false);
+    status('Signed out');
+  }
+
   useEffect(() => {
     let mounted = true;
     const handle = (url: string | null | undefined) => {
-      if (mounted && __DEV__ && url === 'hermate://dev-attach') void connect(devTicket);
+      if (mounted && __DEV__ && url === 'hermate://dev-attach')
+        void connect(async () => ({ ticket: await devTicket() }));
     };
     const sub = Linking.addEventListener('url', (e) => handle(e.url));
     void Linking.getInitialURL().then(handle);
@@ -95,8 +135,12 @@ export default function App() {
       ++attempt.current;
       sub.remove();
       active.current?.close();
+      const s = sessionRef.current;
+      sessionRef.current = null;
+      if (s) void s.logout().catch(() => {});
     };
   }, []);
+
   async function act(work: (c: Chat) => Promise<void>) {
     const c = active.current;
     if (!c || busy) return;
@@ -113,6 +157,7 @@ export default function App() {
       if (active.current === c) lock(false);
     }
   }
+
   function open(bot: boolean) {
     void act(async (c) => {
       setMode('');
@@ -123,6 +168,7 @@ export default function App() {
       status('Ready');
     });
   }
+
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -139,6 +185,9 @@ export default function App() {
       </Text>
       <Text style={{ color }}>{connection}</Text>
       {summary ? <Text style={{ color }}>{summary}</Text> : null}
+      {connection === 'Connected' && (
+        <Button title="Sign out" disabled={busy} onPress={() => void signOut()} />
+      )}
       {connection !== 'Connected' && (
         <>
           <TextInput
@@ -170,8 +219,9 @@ export default function App() {
             title="Sign in"
             disabled={!base || !user || !password || connection === 'Connecting'}
             onPress={() => {
+              const secret = password;
               setPassword('');
-              void connect(() => login(base, user, password));
+              void connect(() => login(base.trim(), user.trim(), secret, { profile: PROFILE }));
             }}
           />
         </>
