@@ -6,11 +6,13 @@
     "version": "0.1.0",
     "userInterfaceStyle": "automatic",
     "android": {
-      "package": "app.hermate.poc"
+      "package": "app.hermate"
     },
     "plugins": [
       "expo-secure-store",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-notifications",
+      "./plugins/withHermatePush"
     ]
   }
 }
