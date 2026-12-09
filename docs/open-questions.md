@@ -26,14 +26,15 @@ D-5 の実施状況:
 
 - テスト Profile `hermate-test` を作成した。複製元なし、`auth.json` は default と共有、BotMeta は非表示。`.env` は Hermes の既定動作でミラーされる（hermes-api.md §5）。
 - 通常 Chat、停止、再接続、正規 Bot Chat の検証は完了した（hermes-api.md §5）。
-- **パスワードログイン経路は未検証**。`config.yaml` にはパスワードの scrypt ハッシュしか無く、平文のパスワードが手元に無いため。
+- **パスワードログイン経路（経路 C）を検証完了（Issue #4、2026-12-09）**。tailnet HTTPS と Pixel 3 実機（`adb reverse` 経由）でログイン・HTTP API・WS・Chat・`/auth/logout`・Android Cookie 非残留を確認した。Pixel 3 への Tailscale 導入後の直接 HTTPS 接続のみ残確認。
+- **スコープ調整（2026-12-09、ユーザー合意）**: モックのうち **Bot ライブラリ画面（`D-Library`）** と **音声会話（`D-ChatVoice`）** は Phase 1〜2 の対象外とする（`Bot 詳細` のライブラリ行と音声入力の「声で会話する」導線は省き、マイクボタンは音声入力・文字起こし専用とする）。
 
 ## 技術的な未解決事項
 
 | ID | 論点 | Phase 0 の結果 | 次の確認 |
 |---|---|---|---|
 | OPEN-01 | 初期セットアップ | 既存 Gateway の Webapp と tailscale serve がすでに使える状態 | 不要（SSH による自動セットアップは範囲外のまま） |
-| OPEN-02 | リモート認証 | 経路 A〜E を特定した（hermes-api.md §3.2） | 実機で経路 C を確認。下の補足を参照 |
+| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定（architecture.md §3） | Phase 1A で `CookieJar` を `expo-secure-store` へ永続化。Pixel 3 へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
 | OPEN-03 | Nous コネクタ | RPC は存在する。OAuth の戻り先、契約、無料枠は未確認 | テスト Profile で `connectors.catalog/list` を読み取り確認 |
 | OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える | 自前リレーの応答仕様、FCM の運用（相談）、テスト Profile への導入検証 |
 | OPEN-05 | Vault / Computer Use | Vault の秘密値は入力専用。`preview.fill` はクライアント側ブラウザが前提。画面中継は RFB over WS（30 秒チケット、lease 制） | display のリモート到達性と、noVNC が WebView で動くかを確認 |
@@ -45,14 +46,10 @@ D-5 の実施状況:
 | OPEN-11 | 公開形態 | 個人利用を優先する（D-2） | ストア公開は必要になってから検討 |
 | OPEN-12 | 複数サーバー | 識別子の設計だけ用意した（接続先 ID + profile + stored ID） | Phase 3 |
 
-OPEN-02 の補足:
+OPEN-02 の検証結果（Issue #4）:
 
-- tailscale serve を経由すると、Gateway からは接続元が loopback に見える。この扱いを確認する必要がある。
-- Cookie の寿命と自動更新も確認する。
-- RN の Android 版は WebSocket に `Origin` ヘッダーを自動で付ける。
-  - ローカル検証の接続（native attach）では、この `Origin` を空にしている。
-  - 経路 C ではヘッダーが付いたまま Webapp 側のチェックを通る想定（未確認）。
-- 独立レビューで、ログイン成功後に不要になった Cookie を端末に残さないよう指摘された。Phase 1 で Cookie の保存・再利用・破棄の方針と合わせて決める。
+- tailscale serve 経由の loopback peer 扱い、`Origin` ヘッダー（HTTP 書き込みは非ブラウザとして省略、WS は RN Android 既定の同オリジン `Origin` で通過）、Cookie 寿命（12h AT + 30d RT 透過リフレッシュ）、`POST /auth/logout` での即失効を実機確認した。
+- 独立レビューの指摘（不要 Cookie 残留）に対し、全 HTTP リクエストで `credentials: 'omit'` を使い、Android の非暗号化 `CookieManager` を一切使わず `CookieJar` + OS 暗号化領域（`expo-secure-store`）のみで管理する方針に確定した（architecture.md §3）。平文パスワードは端末に保存しない。
 
 Phase 0 で新たに見つかった事項:
 
@@ -60,8 +57,8 @@ Phase 0 で新たに見つかった事項:
   - 実機で確認できたこと: `session.title` は使えない（-32601）。
   - 残る確認: Chat 履歴の一覧・検索・ピン留め・リネーム・削除を、HTTP（`hermes_cli/web_routers/sessions.py`）と `session.mutate` のどちらで行うかを、Desktop の実装に合わせて確定する。`session.mutate` の各 operation の payload 形式も確認する。
 - **N-5**: Chat 履歴の一覧は WS の `session.list` ではなく、HTTP の `GET /api/sessions` を使う（Desktop と同じ）。
-  - 経路 C（Cookie）で HTTP API も使えるかを検証する。
-  - HTTP API（sessions・files・uploads・cron・profiles・models）の全体像を整理する。
+  - 経路 C の同じ Cookie で `GET /api/sessions` / `GET /api/sessions/search` / `GET /api/profiles` / `GET /api/cron/jobs` が使えることを実機確認済み（Issue #4）。
+  - Phase 1B 着手時に HTTP API（sessions・files・uploads・cron・profiles・models）の詳細 payload を確定する。
 - **N-2**: `cron.manage` には編集と即時実行が無い。Desktop がどう実現しているか（削除して追加し直すのか、`cron.submit` を使うのか）を確認する。
 - **N-3**: `deliver: bot-chat` で配信した cron の結果が、公式 Mobile では「ユーザーが入力したメッセージ」として表示される不具合が報告されている（#147573）。hermate ではメッセージの種別を正しく判定する必要がある。
 - **N-4**: `gui` 由来のセッションでは idle reset が効かないという報告がある（#147660）。長期の Bot Chat で圧縮が繰り返されるリスクがある。

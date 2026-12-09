@@ -2,7 +2,7 @@
 
 Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
 
-**Phase 0（接続・互換性の技術検証）は完了**。現在のアプリは、検証用の 1 画面（接続、テスト Chat、Bot Chat）だけ。次は Phase 1（基本クライアント）。
+**Phase 0（接続・互換性の技術検証）と経路 C 認証検証（Issue #4）は完了**。現在のアプリは、検証用の 1 画面（パスワードログイン経路 C / `dev-attach` 接続、HTTP 履歴件数確認、テスト Chat、Bot Chat、サインアウト）だけ。次は Phase 1（基本クライアント）。
 
 ## ドキュメント
 
@@ -21,6 +21,7 @@ export ANDROID_HOME=~/Android/Sdk
 npx expo run:android            # Pixel 3 などの実機に開発ビルドを入れる
 npm run typecheck
 bun poc/test-chat-guard.ts      # 偽の Gateway で、テスト Profile 以外への書き込みが拒否されることを確認
+bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bash scripts/dev-attach.sh      # 開発用: `adb reverse` + `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
 

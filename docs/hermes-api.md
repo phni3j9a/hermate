@@ -79,7 +79,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 |---|---|---|---|
 | A. ローカル同一ユーザー | `hermes gateway attach --json` → `url` と `protocols`（30 秒・1 回限りのチケット）→ WS | CLI / Ink / 本 PoC | **実機確認** |
 | B. SSH 経由 | `hermes gateway tickets --serve`（stdin/stdout）でチケットを取得し、loopback ポートを転送 | 公式 Desktop の SSH 接続。この環境の Desktop もこれを使用（`~/.hermes/desktop-ssh/*/backend.lock.json`） | ソース確認・環境確認 |
-| C. パスワードログイン | `POST /auth/password-login {provider, username, password}` → セッション Cookie → `POST /api/auth/ws-ticket`（30 秒・1 回限り）→ WS | **公式 Hermes Mobile（Android beta）**。issue #147361 の再現手順による | ソース確認。未確認: hermate からの実行 |
+| C. パスワードログイン | `POST /auth/password-login {provider, username, password}` → セッション Cookie（12h AT + 30d RT）→ `POST /api/auth/ws-ticket`（または Profile 固定の `POST /api/webapp/socket-ticket?socket=gateway&profile=<name>`、30 秒・1 回限り）→ WS | **公式 Hermes Mobile（Android beta）**・**hermate** | **実機確認**（tailnet HTTPS および Pixel 3 RN 実機。§5 補足 6） |
 | D. RFC 8252 native PKCE | `GET /auth/native/authorize`（redirect_uri は **`http://127.0.0.1` / `[::1]` の loopback のみ**）→ ログイン → `POST /auth/native/token` → bearer access/refresh → `POST /auth/native/refresh` | 公式 Desktop のリモート OAuth モード（`apps/desktop/electron/native-oauth.ts`） | ソース確認 |
 | E. デプロイ用トークン | `HERMES_DASHBOARD_SESSION_TOKEN` を bearer または `?token=` で送る | 運用者向け | ソース確認。この環境では未設定とみられる |
 
@@ -87,11 +87,17 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 
 - **Gateway 側の上書き処理**: `gateway/run_api.py` 内のラッパーは、Gateway 独自の Webapp ゲートより前に WS の upgrade を処理する。
 - **#147361**: Origin なしで loopback 以外から来た upgrade を 4403 で拒否していた不具合。v0.23.6 のコードでは修正済み（`gateway/run_api.py:534`）。
-- **Tailscale serve 経由で来る接続**: Gateway からは peer が `127.0.0.1` に見える。そのため「native peer」の分岐を通る可能性がある。実機で挙動を確認する必要がある（未確認）。
-- **ログイン成功時に付く Cookie**: Webapp のサインインゲートが有効な場合、`hermes_webapp_signin_<gateway>` Cookie も付く。
-  - この Cookie は Webapp が保持するセッショントークンに紐付く。
-  - そのため `hermes webapp --sign-out` を実行すると全ブラウザのログインが失効する（`hermes_cli/webapp_sign_in.py`）。
-  - 同じ Cookie 方式を使うモバイルクライアントにも、同じことが起きるとみている（未確認）。
+- **Tailscale serve 経由で来る接続（実機確認済み）**: Gateway からは peer が `127.0.0.1`（`native_peer=True`）に見える。
+  - WS に `Origin` がある場合（RN Android OkHttp の既定）は `gateway/run_api.py:537` で即 Webapp ゲートへ渡り、`ws_host_origin_reason` が `trusted_public_hosts` で受理する。
+  - WS に `Origin` がない場合は `session_ticket_store.redeem()` が `PermissionError` になった後、同じく Webapp ゲートへフォールバックして受理される。異オリジンの `Origin` は拒否される。
+- **HTTP の Cookie 付き書き込み（`cookie_origin_is_allowed()`、実機確認済み）**: Gateway Webapp は `own_origin_cookie_writes=True`。`Origin` なし（ネイティブクライアント）および同一 `Origin` は 200、異 `Origin` は 403。
+- **ログイン成功時に付く Cookie（実機確認済み）**: HTTPS では `__Host-` プレフィックス付きの 4 種が発行される（`hermes_session_at_<gw>` 12h、`hermes_session_rt_<gw>` 30d、`hermes_session_provider_<gw>` 30d、`hermes_webapp_signin_<gw>` 30d、いずれも `HttpOnly; Path=/; SameSite=lax; Secure`）。
+  - `basic` プロバイダー（`plugins/dashboard_auth/basic/__init__.py`）でも 30 日 RT が発行され、AT 期限切れ時にミドルウェアが透過リフレッシュし新しい `Set-Cookie` を返す。
+  - `POST /auth/logout` はセッション ID (`sid`) をサーバー側で即失効させて `303` リダイレクトを返す（ログアウト直後の `GET /api/auth/me` は 401）。
+  - `hermes_webapp_signin_<gw>` も付くため、`hermes webapp --sign-out` を実行すると全ブラウザ・モバイルの Cookie セッションが一括失効する。
+- **マルチ Profile WS ルーティング（実機確認済み）**:
+  - `POST /api/auth/ws-ticket` で開いた `/api/ws` は `profile_scope: 'host'` を持ち、`_PROFILE_IMPLICIT` に含まれる各メソッド（`session.create/list/info/resume/detach/interrupt/events.since/mutate/stats/account_usage`, `prompt.submit/receipt/cancel/resolve_unknown/steer_queued/replace_queued`, `approval.respond`, `clarify.respond`）と `session.transcript` は `params.profile` 指定で対象 Profile の Authority へルーティングされる（`runtime.describe` は `profile` キーを受け付けない）。
+  - `POST /api/webapp/socket-ticket?socket=gateway&profile=<name>` を使うと、接続先 Authority 自体を指定 Profile に固定したチケットを発行できる。
 
 ### 3.3 WS のフレーム
 
@@ -304,7 +310,7 @@ Computer Use の補足:
 | 正規 Bot Chat | ○ 下の補足 3 を参照 |
 | Desktop から同じデータが見えるか（`bun ./poc/verify-desktop-listing.ts`） | ○ 下の補足 4 を参照 |
 | RN 実機（Pixel 3、Expo 開発ビルド、`scripts/dev-attach.sh`） | ○ 下の補足 5 を参照 |
-| パスワードログイン経路（経路 C） | **未実施**。`config.yaml` にはパスワードのハッシュしか無く、平文のパスワードが手元に無い |
+| パスワードログイン経路（経路 C） | ○ 下の補足 6 を参照（tailnet HTTPS 経路と Pixel 3 RN 実機で検証。Pixel 3 は Tailscale 未導入のため直接 HTTPS 到達のみ未実施） |
 
 補足 1（通常 Chat）:
 
@@ -344,6 +350,19 @@ Computer Use の補足:
 - Stop・ストリーミング表示・完了の判定は、自分の `prompt.submit` が返した `admission_id` が付いたイベントに限定した。同じ Bot Chat を Desktop が使っていても、そのターンを止めないため。
   - 実行中のフレームに `admission_id` と `execution_generation` が付くこと、`prompt.submit` の応答（約 24ms）がターンの最初のイベントより先に届くことを確認した。
 - 画面の記録: `/tmp/hermate-rn-poc/01〜07.png`（コミット対象外）。
+
+補足 6（パスワードログイン経路 C — Issue #4、2026-12-09 検証）:
+
+- **tailnet HTTPS 検証（同一 tailnet ホストから `https://<tailnet>:8444` へ接続）**:
+  - `node poc/hermes-probe.mjs remote` で `gateway.ready`・`runtime.describe`・`profiles.list`・`session.list` を確認。
+  - 同じセッション Cookie で `GET /api/auth/me`・`GET /api/sessions?profile=hermate-test`・`GET /api/sessions/search`・`GET /api/profiles`・`GET /api/cron/jobs?profile=hermate-test` がすべて 200 で取得できた。
+  - `POST /api/auth/ws-ticket` は `Origin` なし / 同一 `Origin` で 200、異 `Origin` で 403。WS も `Origin` なし / 同一 `Origin` で接続でき、異 `Origin` は拒否された。
+  - `POST /api/auth/ws-ticket` 接続から `params.profile: "hermate-test"` で `session.list` / `session.resume` / `session.transcript` / `session.detach` のルーティングを確認。
+  - `POST /api/webapp/socket-ticket?socket=gateway&profile=hermate-test` で `runtime.describe.profile_id` が `hermate-test` に固定されることを確認し、`src/hermes/transport/session.ts` + `Chat` で通常 Chat の送受信・履歴件数増加・`POST /auth/logout` 後の 401 失効を確認。
+- **Pixel 3 実機検証（RN 0.88.1 / Android OkHttp、`adb reverse tcp:9120` 経由の経路 C）**:
+  - `credentials: 'omit'` + `CookieJar`（`splitSetCookieHeader` で Android のカンマ連結 `Set-Cookie` を分割）でログイン → `GET /api/sessions?profile=hermate-test` で履歴件数取得 → `POST /api/webapp/socket-ticket?socket=gateway&profile=hermate-test` → RN 標準 `WebSocket`（`Origin` ヘッダー付き）で接続 → `hermate-test` の Bot Chat 送受信（`message.complete · complete`）→ `Sign out`（`POST /auth/logout`）まで動作を確認。
+  - 検証前後で Android WebView の非暗号化 `app_webview/Default/Cookies` のタイムスタンプが変化しないこと（Cookie が残留しないこと）を確認。
+  - 残事項: Pixel 3 端末に Tailscale が未導入のため、端末から直接 `https://<tailnet>:8444` へ到達する経路は端末への Tailscale 導入後に再確認する。
 
 `hermes-probe.mjs attach` で確認できたこと:
 
