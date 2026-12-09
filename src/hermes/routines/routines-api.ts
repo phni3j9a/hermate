@@ -1,7 +1,7 @@
 // Routines on the gateway: list (HTTP `GET /api/cron/jobs`, or `cron.manage list` when dev-attach has no HTTP
 // session), add / pause / resume / remove (`cron.manage`), run history (`GET /api/cron/jobs/{id}/runs`) and a run's
 // output (`session.transcript`). Pure TS over the HermesClient methods, so the bun test drives it with a fake.
-import type { HermesClient } from '../transport/client';
+import type { HermesClient, HermesSnapshot } from '../transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../transport/client';
 import type { CronJobRow, CronManageResult, StoredTranscriptResult } from '../vendor/gateway-contract.generated';
 import { parseRepeat, parseRoutineName, routineName, type RepeatInfo } from './routine-format';
@@ -32,6 +32,14 @@ export interface Routine {
   deliver: string | null;
   repeat: RepeatInfo | null;
   continuity: boolean;
+}
+
+/**
+ * Which gateway and account the client is on, to key caches by: the scope is `hermate-test` everywhere. dev-attach has
+ * no origin or user, so it goes by the gateway instance.
+ */
+export function accountKey(s: Pick<HermesSnapshot, 'origin' | 'username' | 'devAttach' | 'runtime'>): string {
+  return s.devAttach ? `dev-attach\n${s.runtime?.instance_id ?? ''}` : `${s.origin ?? ''}\n${s.username ?? ''}`;
 }
 
 /** The profile the routine screens read and write. Under TEST_PROFILE_ONLY it is always the test profile. */

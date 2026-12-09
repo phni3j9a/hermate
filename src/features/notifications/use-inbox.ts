@@ -5,6 +5,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { setTabAttention } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
+import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { answerApproval, fetchApprovals, fetchInbox, inboxProfiles, setInboxRead } from './inbox-api';
 import {
@@ -25,6 +26,8 @@ const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
 const POLL_MS = 30_000;
 
+let dotOwner: InboxStore | null = null;
+
 class InboxStore {
   private snap: InboxSnapshot = { items: [], approvals: [], loaded: false, error: false };
   private listeners = new Set<() => void>();
@@ -38,8 +41,22 @@ class InboxStore {
   private running = false;
   private again = false;
   private connected = false;
+  /** request id → when this client first saw it */
+  private seen = new Map<string, number>();
 
-  constructor(private client: HermesClient, private profiles: string[]) {}
+  constructor(private client: HermesClient, private account: string, private profiles: string[]) {
+    // signed out or another account: the dot this store set goes; the account's own store sets it again
+    client.subscribe(() => {
+      if (dotOwner === this && !this.current()) {
+        dotOwner = null;
+        setTabAttention('bots', false);
+      }
+    });
+  }
+
+  private current() {
+    return this.client.getSnapshot().state !== 'signed_out' && accountKey(this.client.getSnapshot()) === this.account;
+  }
 
   getSnapshot = () => this.snap;
 
@@ -75,9 +92,12 @@ class InboxStore {
 
   private set(patch: Partial<InboxSnapshot>) {
     this.snap = { ...this.snap, ...patch };
-    // shortcut: the last store to change owns the dot; fine while TEST_PROFILE_ONLY gives one scope, revisit for
-    // several scopes at once
-    setTabAttention('bots', needsAttention(this.snap.items, this.snap.approvals));
+    // shortcut: the last store of the account to change owns the dot; fine while TEST_PROFILE_ONLY gives one scope,
+    // revisit for several scopes at once
+    if (this.current()) {
+      dotOwner = this;
+      setTabAttention('bots', needsAttention(this.snap.items, this.snap.approvals));
+    }
     for (const l of this.listeners) l();
   }
 
@@ -95,7 +115,10 @@ class InboxStore {
     const writes = this.writes;
     try {
       const list = await fetchInbox(this.client, this.profiles);
-      const approvals = await fetchApprovals(this.client, this.profiles, list);
+      const fetched = await fetchApprovals(this.client, this.profiles, list);
+      const seen = new Map(fetched.map((a) => [a.requestId, this.seen.get(a.requestId) ?? a.since]));
+      this.seen = seen;
+      const approvals = fetched.map((a) => ({ ...a, since: seen.get(a.requestId)! }));
       if (writes !== this.writes) this.again = true; // a read write settled meanwhile: this list may predate it
       else this.set({ items: overlayWrites(list, this.pending), approvals, loaded: true, error: false });
     } catch {
@@ -142,25 +165,23 @@ class InboxStore {
 
 const stores = new WeakMap<HermesClient, Map<string, InboxStore>>();
 
-function storeFor(client: HermesClient, identity: string, profiles: string[]): InboxStore {
-  // per server and account too: the scope is `hermate-test` on every gateway
-  const key = `${identity}\n${profiles.join('\n')}`;
+function storeFor(client: HermesClient, account: string, profiles: string[]): InboxStore {
+  const key = `${account}\n${profiles.join('\n')}`;
   const byKey = stores.get(client) ?? new Map<string, InboxStore>();
   stores.set(client, byKey);
   let store = byKey.get(key);
-  if (!store) byKey.set(key, (store = new InboxStore(client, profiles)));
+  if (!store) byKey.set(key, (store = new InboxStore(client, account, profiles)));
   return store;
 }
 
 /** The Inbox of `profile`, or of every Bot (under TEST_PROFILE_ONLY always the test profile's). */
 export function useInbox(profile?: string) {
   const client = useHermesClient();
-  const { origin, username } = useAuthState();
-  const identity = `${origin ?? ''}\n${username ?? ''}`;
+  const account = accountKey(useAuthState());
   const names = useProfiles().map((p) => p.name).join('\n');
   const store = useMemo(
-    () => storeFor(client, identity, inboxProfiles(profile, names ? names.split('\n') : [])),
-    [client, identity, profile, names],
+    () => storeFor(client, account, inboxProfiles(profile, names ? names.split('\n') : [])),
+    [client, account, profile, names],
   );
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return { ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead, answer: store.answer };

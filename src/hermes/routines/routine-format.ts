@@ -241,15 +241,14 @@ export type DeliverChoice = 'bot-chat' | 'inbox' | 'both';
 
 export const deliverValue = (c: DeliverChoice): string => (c === 'both' ? 'bot-chat,inbox' : c);
 
-/** `chatTo`: the profile a `bot-chat:<profile>` target names (bare `bot-chat` is the job's own Bot). */
-export function parseDeliver(raw: string | null | undefined): { chat: boolean; chatTo: string | null; inbox: boolean; other: boolean } {
+const isChat = (p: string) => p === 'bot-chat' || p.startsWith('bot-chat:');
+
+/** `chats`: whose Bot chats get the result, a profile per `bot-chat:<profile>` and null for a bare `bot-chat` (the job's own). */
+export function parseDeliver(raw: string | null | undefined): { chats: (string | null)[]; inbox: boolean; other: boolean } {
   const parts = (raw ?? '').split(',').map((p) => p.trim().toLowerCase()).filter(Boolean);
-  const chats = parts.filter((p) => p === 'bot-chat' || p.startsWith('bot-chat:'));
-  const inbox = parts.includes('inbox');
+  const chats = [...new Set(parts.filter(isChat).map((p) => p.slice('bot-chat:'.length).trim() || null))];
   // `local` keeps the output on the server only (the run history), so it is no target of its own
-  const other = parts.some((p) => p !== 'local' && p !== 'inbox' && !chats.includes(p));
-  const named = chats.find((p) => p.startsWith('bot-chat:'))?.slice('bot-chat:'.length).trim();
-  return { chat: chats.length > 0, chatTo: named || null, inbox, other };
+  return { chats, inbox: parts.includes('inbox'), other: parts.some((p) => p !== 'local' && p !== 'inbox' && !isChat(p)) };
 }
 
 /**
@@ -258,14 +257,15 @@ export function parseDeliver(raw: string | null | undefined): { chat: boolean; c
  */
 export function deliverLabel(raw: string | null | undefined, bot: string, nameOf: (profile: string) => string = (p) => p): string {
   const d = parseDeliver(raw);
-  const parts = [d.chat && `${d.chatTo ? nameOf(d.chatTo) : bot}のチャット`, d.inbox && '受信トレイ', d.other && 'ほかのサービス'].filter(Boolean);
+  const names = [...new Set(d.chats.map((c) => (c ? nameOf(c) : bot)))];
+  const parts = [names.length && `${names.join('・')}のチャット`, d.inbox && '受信トレイ', d.other && 'ほかのサービス'].filter(Boolean);
   return parts.length ? parts.join('と') : '実行履歴のみ';
 }
 
 /** For a card's last line: チャットに届く / 受信トレイに届く / 履歴のみ. */
 export function deliverShort(raw: string | null | undefined): string {
   const d = parseDeliver(raw);
-  const parts = [d.chat && 'チャット', d.inbox && '受信トレイ', d.other && 'ほかのサービス'].filter(Boolean);
+  const parts = [d.chats.length && 'チャット', d.inbox && '受信トレイ', d.other && 'ほかのサービス'].filter(Boolean);
   return parts.length ? `${parts.join('と')}に届く` : '履歴のみ';
 }
 

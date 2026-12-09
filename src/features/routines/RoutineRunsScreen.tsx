@@ -26,8 +26,9 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const { jobs } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
-  // a `bot-chat:<profile>` target delivers to that Bot's chat, not the job's own
-  const chatProfile = parseDeliver(job?.deliver).chatTo ?? job?.profile ?? job?.bot ?? scope;
+  // one `bot-chat:<profile>` target delivers to that Bot's chat, not the job's own
+  const chats = parseDeliver(job?.deliver).chats;
+  const chatProfile = (chats.length === 1 && chats[0]) || job?.profile || job?.bot || scope;
   const nameOf = useBotName();
   const bot = nameOf(job?.bot ?? profile);
   const [raw, setRaw] = useState<{ data: unknown } | null>(null);

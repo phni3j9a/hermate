@@ -6,13 +6,13 @@ import {
   runWhen, scheduleLabel, shortWhen, type ScheduleDraft,
 } from '../src/hermes/routines/routine-format';
 import {
-  createRoutine, CronRefused, fetchRoutines, fetchRunOutput, fetchRuns, removeRoutine, routineScope, RunsUnavailable,
+  accountKey, createRoutine, CronRefused, fetchRoutines, fetchRunOutput, fetchRuns, removeRoutine, routineScope, RunsUnavailable,
   setRoutineEnabled, toRoutine, type RoutineClient,
 } from '../src/hermes/routines/routines-api';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { answerApproval, fetchApprovals, fetchInbox, inboxProfiles, setInboxRead } from '../src/features/notifications/inbox-api';
 import {
-  inboxView, needsAttention, overlayWrites, setReadLocal, toEntries, unreadCount, unreadIds, unreadText,
+  approvalWhere, inboxView, needsAttention, overlayWrites, setReadLocal, toEntries, unreadCount, unreadIds, unreadText,
 } from '../src/features/notifications/inbox-model';
 
 // The mocks' "today": Wednesday 2026-12-09, noon local time.
@@ -106,14 +106,17 @@ assert.equal(repeatLabel(parseRepeat({ times: 10, completed: 3 })), '3 / 10 回'
 assert.equal(deliverValue('bot-chat'), 'bot-chat');
 assert.equal(deliverValue('inbox'), 'inbox');
 assert.equal(deliverValue('both'), 'bot-chat,inbox');
-assert.deepEqual(parseDeliver('bot-chat:haru, INBOX'), { chat: true, chatTo: 'haru', inbox: true, other: false });
-assert.deepEqual(parseDeliver('bot-chat'), { chat: true, chatTo: null, inbox: false, other: false });
-assert.deepEqual(parseDeliver('local'), { chat: false, chatTo: null, inbox: false, other: false });
-assert.deepEqual(parseDeliver('telegram:123'), { chat: false, chatTo: null, inbox: false, other: true });
+assert.deepEqual(parseDeliver('bot-chat:haru, INBOX'), { chats: ['haru'], inbox: true, other: false });
+assert.deepEqual(parseDeliver('bot-chat'), { chats: [null], inbox: false, other: false });
+assert.deepEqual(parseDeliver('bot-chat:ren,bot-chat:mina,bot-chat,bot-chat:ren'), { chats: ['ren', 'mina', null], inbox: false, other: false });
+assert.deepEqual(parseDeliver('local'), { chats: [], inbox: false, other: false });
+assert.deepEqual(parseDeliver('telegram:123'), { chats: [], inbox: false, other: true });
 assert.equal(deliverLabel('bot-chat', 'コハル'), 'コハルのチャット');
 assert.equal(deliverLabel('inbox', 'コハル'), '受信トレイ');
 assert.equal(deliverLabel('bot-chat,inbox', 'コハル'), 'コハルのチャットと受信トレイ');
 assert.equal(deliverLabel('bot-chat:ren', 'コハル', (p) => (p === 'ren' ? 'レン' : p)), 'レンのチャット', 'a named target is that Bot\'s chat');
+assert.equal(deliverLabel('bot-chat:ren,bot-chat:mina,inbox', 'コハル', (p) => (p === 'ren' ? 'レン' : p)), 'レン・minaのチャットと受信トレイ', 'every chat target is named');
+assert.equal(deliverLabel('bot-chat,bot-chat:haru', 'コハル', () => 'コハル'), 'コハルのチャット', 'the same Bot once');
 assert.equal(deliverLabel('local', 'コハル'), '実行履歴のみ');
 assert.equal(deliverLabel(null, 'コハル'), '実行履歴のみ');
 assert.equal(deliverShort('bot-chat'), 'チャットに届く');
@@ -204,6 +207,11 @@ function fake(opts: { devAttach?: boolean; http?: (path: string) => unknown; rpc
 assert.equal(TEST_PROFILE_ONLY, true, 'these checks assume the test-profile guard is on');
 assert.equal(routineScope('haru'), TEST_PROFILE);
 assert.equal(routineScope(undefined), TEST_PROFILE);
+// caches are per gateway and account (dev-attach: per gateway instance), since the scope is the same everywhere
+const acct = (o: Partial<Parameters<typeof accountKey>[0]>) => accountKey({ origin: null, username: null, devAttach: false, runtime: null, ...o });
+assert.notEqual(acct({ origin: 'https://a.test', username: 'u' }), acct({ origin: 'https://b.test', username: 'u' }));
+assert.notEqual(acct({ origin: 'https://a.test', username: 'u' }), acct({ origin: 'https://a.test', username: 'v' }));
+assert.notEqual(acct({ devAttach: true, runtime: { instance_id: 'x' } as never }), acct({ devAttach: true, runtime: { instance_id: 'y' } as never }));
 
 const httpJob = {
   id: 'abc123', name: '[bot:hermate-test] 朝のブリーフィング', prompt: '今日の予定を。', profile: 'hermate-test',
@@ -305,7 +313,10 @@ assert.equal(items[0].bot, 'hermate-test');
 assert.equal(items[3].title, 'j4', 'falls back to the job id');
 assert.equal(unreadCount(items), 2);
 assert.equal(unreadText(items), '未読 2 件');
-const card = { sessionId: 's2', profile: TEST_PROFILE, requestId: 'r1', command: 'rm -rf build', description: 'delete', choices: ['once', 'deny'], bot: 'hermate-test', title: '定期テスト', since: 0 };
+const card = { sessionId: 's2', profile: TEST_PROFILE, requestId: 'r1', command: 'rm -rf build', description: 'delete', choices: ['once', 'deny'], routine: true, bot: 'hermate-test', title: '定期テスト', since: 0 };
+assert.equal(approvalWhere(card, 'テスト'), 'ルーティン「定期テスト」の途中で止まっています');
+assert.equal(approvalWhere({ routine: false, title: 'チャット' }, 'コハル'), 'コハルのチャットで止まっています');
+assert.equal(approvalWhere({ routine: false, title: '旅行の計画' }, 'コハル'), 'チャット「旅行の計画」で止まっています');
 assert.deepEqual(inboxView('all', items, [card]), { waiting: [card], results: items, nothing: null });
 assert.deepEqual(inboxView('unread', items, [card]), { waiting: [], results: [items[0], items[2]], nothing: null });
 assert.deepEqual(inboxView('waiting', items, [card]), { waiting: [card], results: [], nothing: null });
@@ -345,7 +356,9 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
       { id: 's2', source: 'cron', status: 'waiting', title: '', started_at: sec(at(9, 9, 12)) },
       { id: 's9', source: 'cron', status: 'waiting', title: '[bot:hermate-test] 月初の振込メモ', started_at: sec(at(9, 9, 0)) },
       { id: 's5', source: 'cron', status: 'working', title: '' },
-      { id: 's6', source: 'gui', status: 'waiting', title: '' },
+      { id: 's6', source: 'gui', status: 'waiting', title: 'Bot Chat' },
+      { id: 's7', source: 'gui', status: 'waiting', title: '旅行の計画' },
+      { id: 's8', source: 'gui', status: 'idle', title: '' },
     ] };
     if (m === 'approval.pending' && p.session_id === 's9') return { approvals: [{ request_id: 'r9', command: 'send', description: 'mail' }] };
     if (m === 'approval.pending') return { approvals: [{ request_id: 'r1', command: 'rm -rf build', description: 'delete', choices: ['once', 'deny', 'session'] }, { command: 'no id' }] };
@@ -358,15 +371,17 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
   assert.deepEqual(list.map((i) => i.session_id), ['s1', 's3'], 'newest first');
   assert.equal(list[0].profile, TEST_PROFILE);
   await setInboxRead(client, list[0], true);
-  const cards = await fetchApprovals(client, inboxProfiles(undefined, []), items);
-  // a run is filed into the Inbox only when it ends, so waiting runs come from the live cron sessions
-  assert.deepEqual(cards.map((c) => [c.sessionId, c.requestId, c.title, c.bot]), [
-    ['s2', 'r1', '定期テスト', 'hermate-test'], // named after its Inbox entry when it has one
-    ['s9', 'r9', '月初の振込メモ', 'hermate-test'], // else after its session title
-  ], 'only waiting cron sessions are asked, and only cards with an id kept');
+  const cards = await fetchApprovals(client, inboxProfiles(undefined, []), items, 1234);
+  // waiting sessions of the profile, chats and routine runs alike (an Inbox entry exists only once a run ended)
+  assert.deepEqual(cards.map((c) => [c.sessionId, c.requestId, c.routine, c.title, c.bot]), [
+    ['s2', 'r1', true, '定期テスト', 'hermate-test'], // named after its Inbox entry when it has one
+    ['s9', 'r9', true, '月初の振込メモ', 'hermate-test'], // else after its session title
+    ['s6', 'r1', false, 'チャット', 'hermate-test'], // the Bot's own chat
+    ['s7', 'r1', false, '旅行の計画', 'hermate-test'],
+  ], 'only waiting sessions are asked, and only cards with an id kept');
   assert.deepEqual(cards[0].choices, ['once', 'deny', 'session']);
   assert.deepEqual(cards[1].choices, ['once', 'deny']);
-  assert.equal(cards[0].since, at(9, 9, 12));
+  assert.equal(cards[0].since, 1234);
   assert.equal(await answerApproval(client, cards[0], 'once'), 'resolved');
   assert.deepEqual(calls.map((c) => [c[0], c[1], c[2]]), [
     ['read', 'inbox.list', { limit: 200, profile: 'hermate-test' }],
@@ -374,6 +389,8 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
     ['write', 'session.active_list', { profile: 'hermate-test' }],
     ['read', 'approval.pending', { session_id: 's2', profile: 'hermate-test' }],
     ['read', 'approval.pending', { session_id: 's9', profile: 'hermate-test' }],
+    ['read', 'approval.pending', { session_id: 's6', profile: 'hermate-test' }],
+    ['read', 'approval.pending', { session_id: 's7', profile: 'hermate-test' }],
     ['write', 'session.resume', { session_id: 's2', omit_messages: true, profile: 'hermate-test' }],
     ['write', 'approval.respond', { session_id: 's2', execution_generation: 4, prompt_id: 'r1', choice: 'once', profile: 'hermate-test' }],
     ['write', 'session.detach', { session_id: 's2', subscription_id: 'sub', profile: 'hermate-test' }],

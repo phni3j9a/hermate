@@ -36,32 +36,39 @@ export function setInboxRead(client: InboxClient, entry: Pick<InboxEntry, 'sessi
 }
 
 /**
- * Approvals routine runs are parked on. A run is filed into the Inbox only once it finishes (cron/inbox.py), so the
- * waiting runs come from the live sessions: `session.active_list` rows with source `cron` and status `waiting`.
- * A run that ends meanwhile answers not_found: no card.
+ * Approvals a Bot is waiting on: the profile's live sessions in status `waiting` (`session.active_list`), asked for
+ * their `approval.pending`. Mostly Bot chats: v0.23.6 resolves a cron run's approvals from `approvals.cron_mode`
+ * without asking, and files a run into the Inbox only once it ends. A session that ends meanwhile answers not_found:
+ * no card. `since` is `now`; the store keeps the first time it saw each request.
  */
 export async function fetchApprovals(
   client: InboxClient,
   profiles: readonly string[],
   entries: readonly InboxEntry[] = [],
+  now = Date.now(),
 ): Promise<ApprovalCard[]> {
   const lists = await Promise.all(
     profiles.map(async (profile) => {
       // not a `.list` name, so readRpc's read-only gate refuses it; writeRpc still checks the profile
       const live = await client.writeRpc<SessionActiveListResult>('session.active_list', { profile }).catch(() => null);
-      const waiting = (live?.sessions ?? []).filter((s) => s.source === 'cron' && s.status === 'waiting');
+      const waiting = (live?.sessions ?? []).filter((s) => s.status === 'waiting');
       const cards = await Promise.all(
         waiting.map((s) =>
           client
             .readRpc<ApprovalPendingResult>('approval.pending', { session_id: s.id, profile })
             .then((r) => {
+              const routine = s.source === 'cron';
               const named = entries.find((e) => e.session_id === s.id) ?? parseRoutineName(s.title);
+              const chat = s.title.trim();
               return (r.approvals ?? []).flatMap((a): ApprovalCard[] =>
                 a.request_id
                   ? [{
                       sessionId: s.id, profile, requestId: a.request_id,
                       command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'],
-                      bot: named.bot ?? profile, title: named.title, since: s.started_at * 1000,
+                      routine, bot: (routine && named.bot) || profile,
+                      // a Bot's own chat is titled "Bot Chat" (docs/hermes-api.md): just チャット
+                      title: routine ? named.title : chat && chat !== 'Bot Chat' ? chat : 'チャット',
+                      since: now,
                     }]
                   : [],
               );

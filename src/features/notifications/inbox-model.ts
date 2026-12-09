@@ -10,7 +10,7 @@ export interface InboxEntry extends InboxItem {
   title: string;
 }
 
-/** One approval a routine run is parked on (`approval.pending` of a waiting cron session). */
+/** One approval a Bot is waiting on (`approval.pending` of a waiting session). */
 export interface ApprovalCard {
   sessionId: string;
   profile: string;
@@ -19,10 +19,19 @@ export interface ApprovalCard {
   command: string;
   description: string;
   choices: string[];
+  /** From a routine run (a cron session), else from a chat. */
+  routine: boolean;
   bot: string | null;
+  /** The routine's title, the chat's title, or チャット for a Bot's own chat. */
   title: string;
-  /** When the run started (ms). */
+  /** When this client first saw the request (ms). */
   since: number;
+}
+
+/** Where the request holds things up, for the approval sheet. */
+export function approvalWhere(card: Pick<ApprovalCard, 'routine' | 'title'>, bot: string): string {
+  if (card.routine) return `ルーティン「${card.title}」の途中で止まっています`;
+  return card.title === 'チャット' ? `${bot}のチャットで止まっています` : `チャット「${card.title}」で止まっています`;
 }
 
 export type InboxFilter = 'all' | 'waiting' | 'unread';

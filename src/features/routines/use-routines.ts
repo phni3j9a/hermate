@@ -4,16 +4,15 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { fetchRoutines, removeRoutine, setRoutineEnabled, type Routine } from '../../hermes/routines/routines-api';
+import { accountKey, fetchRoutines, removeRoutine, setRoutineEnabled, type Routine } from '../../hermes/routines/routines-api';
 
 const cache = new Map<string, Routine[]>();
 
 export function useRoutines(scope?: string) {
   const client = useHermesClient();
-  const { state, origin, username } = useAuthState();
-  const connected = state === 'connected';
-  // per server and account too: the scope is `hermate-test` on every gateway
-  const key = [origin ?? '', username ?? '', scope ?? ''].join('\n');
+  const snap = useAuthState();
+  const connected = snap.state === 'connected';
+  const key = `${accountKey(snap)}\n${scope ?? ''}`;
   const [jobs, setJobs] = useState<Routine[] | null>(() => cache.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);

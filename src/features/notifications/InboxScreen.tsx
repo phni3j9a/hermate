@@ -12,7 +12,9 @@ import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { useTheme } from '../../theme';
 import { Icon } from '../routines/icons';
-import { INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter } from './inbox-model';
+import {
+  approvalWhere, INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter,
+} from './inbox-model';
 import { useInbox } from './use-inbox';
 
 type Note = { text: string; ok: boolean };
@@ -273,7 +275,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
               <Icon name="clock" size={14} strokeWidth={2.2} color={theme.fg2} />
             </View>
             <Text style={[{ flex: 1, fontSize: 13, lineHeight: 20 }, fg2]}>
-              {`ルーティン「${card.title}」の途中で止まっています · ${dayDiff(card.since, new Date()) === 0 ? clock(card.since) : runWhen(card.since)} から`}
+              {`${approvalWhere(card, botOf(card))} · ${dayDiff(card.since, new Date()) === 0 ? clock(card.since) : runWhen(card.since)} から`}
             </Text>
           </View>
           <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
