@@ -1,0 +1,142 @@
+// One Half Light / Dark, ported verbatim from design/mock/build.py (THEMES, theme(), mix(), contrast(), TEXT_PAIRS).
+// Pure TS (no React Native imports) so `bun poc/test-theme-contrast.ts` can check it.
+// Palette: One Half by Son A. Pham (MIT). Values marked "derived" in build.py are not in the scheme.
+
+const BASE = {
+  light: {
+    bg: '#FAFAFA',
+    surface: '#FFFFFF',
+    fill: '#F0F0F0',
+    fill2: '#F0F0F0',
+    seg: '#F0F0F0',
+    seg0: '#F0F0F0',
+    segon: '#FFFFFF',
+    codebg: '#F4F4F5',
+    codebg0: '#F4F4F5',
+    navpill: '#EBEBEC',
+    line: 'rgba(56, 58, 66, 0.09)',
+    fg: '#383A42',
+    fg2: '#666974',
+    inv: '#383A42',
+    invfg: '#FAFAFA',
+    invfg2: '#C5C8D0',
+    blue: '#0184BC',
+    yellow: '#C18401',
+    green: '#50A14F',
+    red: '#E45649',
+    magenta: '#A626A4',
+    cyan: '#0997B3',
+    badge: '#BFCEFF',
+    warnbg: '#F3EAD7',
+    warnfg: '#383A42',
+    elev: '0 0 0 1px rgba(56, 58, 66, 0.07), 0 1px 2px rgba(56, 58, 66, 0.05), 0 6px 20px rgba(56, 58, 66, 0.09)',
+    elev2: '0 0 0 1px rgba(56, 58, 66, 0.07), 0 2px 6px rgba(56, 58, 66, 0.06), 0 18px 44px rgba(56, 58, 66, 0.18)',
+    scrim: 'rgba(40, 44, 52, 0.34)',
+  },
+  dark: {
+    bg: '#282C34',
+    surface: '#313640',
+    fill: '#353B45',
+    fill2: '#3E4451',
+    seg: '#282C34',
+    seg0: '#21252B',
+    segon: '#3E4451',
+    codebg: '#282C34',
+    codebg0: '#21252B',
+    navpill: '#3A404B',
+    line: '#3E4451',
+    fg: '#DCDFE4',
+    fg2: '#ABB2BF',
+    inv: '#DCDFE4',
+    invfg: '#282C34',
+    invfg2: '#4B5263',
+    blue: '#61AFEF',
+    yellow: '#E5C07B',
+    green: '#98C379',
+    red: '#E06C75',
+    magenta: '#C678DD',
+    cyan: '#56B6C2',
+    badge: '#3A5670',
+    warnbg: '#4E4A42',
+    warnfg: '#E5C07B',
+    elev: '0 0 0 1px #3E4451, 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.28)',
+    elev2: '0 0 0 1px #474E5D, 0 2px 6px rgba(0, 0, 0, 0.30), 0 18px 44px rgba(0, 0, 0, 0.48)',
+    scrim: 'rgba(0, 0, 0, 0.50)',
+  },
+} as const;
+
+const TINT = { light: 0.14, dark: 0.22 } as const;
+export const ACCENTS = ['red', 'yellow', 'green', 'cyan', 'blue', 'magenta'] as const;
+export type Accent = (typeof ACCENTS)[number];
+export type ColorScheme = keyof typeof BASE;
+export type ThemeMode = 'system' | ColorScheme;
+
+export type Theme = { [K in keyof (typeof BASE)['light']]: string } & { [K in `${Accent}_t`]: string } & {
+  bg0: string;
+  scheme: ColorScheme;
+  dark: boolean;
+};
+
+function rgb(value: string): [number, number, number] {
+  const v = value.replace('#', '');
+  return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/** `top` at `alpha` over `base`, as a hex colour (build.py mix()). */
+export function mix(top: string, base: string, alpha: number): string {
+  const t = rgb(top);
+  const b = rgb(base);
+  return (
+    '#' +
+    b
+      .map((c, i) =>
+        Math.round(c + (t[i] - c) * alpha)
+          .toString(16)
+          .toUpperCase()
+          .padStart(2, '0'),
+      )
+      .join('')
+  );
+}
+
+export function luminance(value: string): number {
+  const [r, g, b] = rgb(value).map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Hue in degrees (HLS hue, as colorsys.rgb_to_hls in build.py). */
+export function hue(value: string): number {
+  const [r, g, b] = rgb(value).map((c) => c / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return 0;
+  const d = max - min;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return ((h * 60) + 360) % 360;
+}
+
+function build(scheme: ColorScheme): Theme {
+  const t = { ...BASE[scheme] } as Record<string, string>;
+  for (const a of ACCENTS) t[a + '_t'] = mix(t[a], t.bg, TINT[scheme]);
+  const [r, g, b] = rgb(t.bg);
+  t.bg0 = `rgba(${r}, ${g}, ${b}, 0)`;
+  return { ...(t as Omit<Theme, 'scheme' | 'dark'>), scheme, dark: scheme === 'dark' };
+}
+
+export const THEMES: Record<ColorScheme, Theme> = { light: build('light'), dark: build('dark') };
+
+/** Text pairs that must reach 4.5:1 (foreground token, background token). */
+export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
+  ['fg', 'bg'], ['fg', 'surface'], ['fg', 'fill'], ['fg', 'fill2'], ['fg', 'codebg'], ['fg', 'navpill'],
+  ['fg', 'segon'], ['fg2', 'seg'], ['fg2', 'seg0'],
+  ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
+  ['invfg', 'inv'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
+];
