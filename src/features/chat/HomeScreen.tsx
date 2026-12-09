@@ -100,7 +100,10 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
             accessibilityLabel="送信"
             accessibilityState={{ disabled: !typed }}
             disabled={!typed}
-            onPress={() => navigation.navigate('ChatThread')}
+            onPress={() => {
+              navigation.navigate('ChatThread', { initialPrompt: text.trim() });
+              setText('');
+            }}
             style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
           >
             <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: typed ? theme.inv : theme.fill, alignItems: 'center', justifyContent: 'center' }}>

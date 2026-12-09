@@ -16,8 +16,8 @@ export type RootStackParamList = {
   SignIn: undefined;
   Offline: { reason: 'down' | 'auth' };
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
-  // 1B Chat. storedSessionId is the persistent id (history, deep links); omitted = a new chat.
-  ChatThread: { storedSessionId?: string } | undefined;
+  // 1B Chat. storedSessionId is the persistent id (history, deep links); omitted = a new chat, sent initialPrompt first.
+  ChatThread: { storedSessionId?: string; initialPrompt?: string } | undefined;
   ChatSearch: undefined;
   Archive: undefined;
   ModelPicker: { scope: 'app' } | { scope: 'bot'; profile: string };
