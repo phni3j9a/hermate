@@ -77,6 +77,8 @@ const initial = (): HermesSnapshot => ({
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
 const HTTP_TIMEOUT_MS = 10_000;
 // Android's RN fetch has no read deadline: a silent gateway would hang sign-in, reconnects and sign-out.
+// shortcut: the deadline covers the response headers, not a body that stalls after them; extend it to body reads
+// if that is ever seen. A caller's own signal replaces the deadline (long downloads).
 const withTimeout = (f: typeof fetch): typeof fetch => (input, init) => {
   if (init?.signal) return f(input, init);
   const controller = new AbortController();
@@ -226,8 +228,8 @@ export class HermesClient {
       await this.establish(g);
     } catch (e) {
       if (g !== this.generation) {
-        // A newer sign-in / sign-out took over: revoke what this call obtained, leave storage to the newer one.
-        void session?.logout().catch(() => {});
+        // A newer sign-in / sign-out took over: revoke what this call obtained unless a redial adopted it.
+        if (session !== this.session) void session?.logout().catch(() => {});
         throw e;
       }
       const status = statusOf(e);
@@ -352,6 +354,7 @@ export class HermesClient {
   async writeRpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     if (TEST_PROFILE_ONLY) {
       // profiles.* name their target in `name`; routed methods in `profile`. Either must be the test profile.
+      // Without either, the method runs on the connected authority, which the ticket locked to the test profile.
       const named = method.startsWith('profiles.');
       const target = 'profile' in params ? params.profile : named ? params.name : TEST_PROFILE;
       if (!this.snap.writable || target !== TEST_PROFILE || (named && params.name !== TEST_PROFILE))
