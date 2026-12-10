@@ -63,7 +63,6 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   useFocusEffect(useCallback(() => {
     let live = true;
     setFailed(false);
-    setListsState(null);
     // Include a newly added MCP server before the next whole-list write.
     queue.current.then(() => live ? load(() => live) : undefined).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };

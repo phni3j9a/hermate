@@ -4,13 +4,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BotFace, BottomSheet, hapticSelection, Card, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
+import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_RE } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
+import { SheetRow } from '../groups/group-parts';
 import { setBotModel, shortModelName } from '../chat/logic/api';
 import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
 import { BotIcon, type BotIconName } from './bot-icons';
@@ -39,10 +40,11 @@ function DraftModelList({ choice, pick }: { choice: ModelChoice | null; pick: (c
   const models = options.providers.flatMap((p) => (p.models ?? []).map((model) => ({ model, provider: p.slug, name: p.name })));
   return (
     <FlatList showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.55 }} data={models} keyExtractor={(m) => `${m.provider}:${m.model}`}
-      ListHeaderComponent={<CardRow label="既定のモデル" icon={!choice ? 'check' : undefined} onPress={() => pick(null)} />}
-      ListEmptyComponent={options.loading ? <Spinner size={18} /> : <CardRow label="モデルを再読み込み" onPress={() => void options.refresh()} />}
-      renderItem={({ item }) => <CardRow label={shortModelName(item.model)} note={item.name}
-        icon={choice?.model === item.model && choice.provider === item.provider ? 'check' : undefined} onPress={() => pick(item)} />} />
+      ListHeaderComponent={<SheetRow lead={<BotIcon name="cpu" size={20} />} title="既定のモデル" checked={!choice} onPress={() => pick(null)} />}
+      ListEmptyComponent={options.loading ? <View style={{ height: 52, justifyContent: 'center' }}><Spinner size={18} /></View>
+        : <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="モデルを再読み込み" onPress={() => void options.refresh()} />}
+      renderItem={({ item }) => <SheetRow lead={<BrandMark slug={item.provider} name={item.name} size={22} />} title={shortModelName(item.model)} sub={item.name}
+        checked={choice?.model === item.model && choice.provider === item.provider} onPress={() => pick(item)} />} />
   );
 }
 

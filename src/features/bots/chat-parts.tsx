@@ -264,7 +264,7 @@ export function ClarifyCard({ card, who, onAnswer }: { card: Prompt; who: Who; o
         <SecondaryButton label="スキップ" disabled={busy} onPress={() => run('')} />
         <Tap accessibilityLabel="回答する" accessibilityState={{ disabled: !answer || busy }} disabled={!answer || busy} onPress={() => answer && run(answer)}
           style={{ flex: 1.6, height: 48, borderRadius: 24, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
-          {answer && <Fill radius={24} color={theme.inv} />}
+          {answer ? <Fill radius={24} color={theme.inv} /> : null}
           <Text style={{ fontSize: 15, ...fontStyle('600'), color: answer ? theme.invfg : theme.fg2 }}>回答する</Text>
         </Tap>
       </View>

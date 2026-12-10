@@ -121,7 +121,6 @@ const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, proto
 
 export class HermesClient {
   private snap = initial();
-  private lastDevUrl?: string;
   private listeners = new Set<() => void>();
   private hub = new GatewayEventHub();
   private rpc?: JsonRpcGatewayClient;
@@ -232,7 +231,6 @@ export class HermesClient {
     const { profiles } = await rpc.request<{ profiles: ProfileRow[] }>('profiles.list', {});
     this.check(g);
     if (rpc.connectionState !== 'open') throw Error('Disconnected');
-    this.lastDevUrl = ticket?.url;
     this.update({ state: 'connected', lastConnectedAt: Date.now(), runtime, profiles, error: null,
       writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
   }
@@ -322,8 +320,7 @@ export class HermesClient {
   async connectDevAttach(ticket: SocketTicket): Promise<void> {
     if (typeof __DEV__ === 'undefined' || !__DEV__) throw Error('Dev attach unavailable');
     const g = this.reset();
-    const lastConnectedAt = this.snap.devAttach && this.lastDevUrl === ticket.url ? this.snap.lastConnectedAt : null;
-    this.update({ ...initial(), state: 'connecting', devAttach: true, lastConnectedAt });
+    this.update({ ...initial(), state: 'connecting', devAttach: true });
     this.createRpc();
     try { await this.establish(g, { ...ticket, nativeAttach: true }); }
     catch {
