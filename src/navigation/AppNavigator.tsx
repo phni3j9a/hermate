@@ -56,8 +56,8 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const ChatStack = createNativeStackNavigator<ChatStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-/** The Chat stack draws the input half of the dock. */
-const DOCKED = ['Chat'] as const;
+/** The Chat stack and Bots screen draw the input half of the dock above the tab bar. */
+const DOCKED = ['Chat', 'Bots'] as const;
 
 function ChatScreens() {
   const { theme } = useTheme();
