@@ -132,6 +132,31 @@ function build(scheme: ColorScheme): Theme {
 
 export const THEMES: Record<ColorScheme, Theme> = { light: build('light'), dark: build('dark') };
 
+// ---- Type: Geist / Geist Mono (SIL OFL 1.1, assets/fonts), the mock's faces (build.py font-family) ----
+/** Family names = the keys App.tsx loads the files under. One file per weight, so never pair them with fontWeight
+ * (Android would fake a bolder face or drop to the system font). */
+export const FONT = {
+  regular: 'Geist-Regular',
+  medium: 'Geist-Medium',
+  semibold: 'Geist-SemiBold',
+  bold: 'Geist-Bold',
+  mono: 'GeistMono-Regular',
+  monoMedium: 'GeistMono-Medium',
+} as const;
+export const MONO = FONT.mono;
+
+export type FontWeight = '400' | '500' | '600' | '700';
+const BY_WEIGHT: Record<FontWeight, string> = { 400: FONT.regular, 500: FONT.medium, 600: FONT.semibold, 700: FONT.bold };
+
+/** Spread into a Text style in place of fontWeight: the Geist file of that weight, without Android's extra font padding. */
+export function fontStyle(weight: FontWeight = '400', mono = false): { fontFamily: string; includeFontPadding: false } {
+  const fontFamily = mono ? (weight === '400' ? FONT.mono : FONT.monoMedium) : BY_WEIGHT[weight];
+  return { fontFamily, includeFontPadding: false };
+}
+
+/** Figures of equal width (counts, times, versions that update in place). */
+export const TABULAR_NUMS = { fontVariant: ['tabular-nums'] as ['tabular-nums'] };
+
 /** Text pairs that must reach 4.5:1 (foreground token, background token). */
 export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
   ['fg', 'bg'], ['fg', 'surface'], ['fg', 'fill'], ['fg', 'fill2'], ['fg', 'codebg'], ['fg', 'navpill'],
