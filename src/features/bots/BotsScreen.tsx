@@ -243,7 +243,7 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   const closeCreate = () => setCreate((c) => ({ ...c, open: false }));
   const createAnd = (go: () => void) => () => { closeCreate(); go(); };
   const createMenu = (
-    <FloatingPopover visible={create.open} onClose={closeCreate} anchor={create.anchor} align="right" width={232} accessibilityLabel="作成">
+    <FloatingPopover visible={create.open} onClose={closeCreate} anchor={create.anchor} align="right" width={260} accessibilityLabel="作成">
       <View style={{ padding: 6 }}>
         <PopRow icon="face" label="新しい Bot" onPress={createAnd(() => navigation.navigate('BotEdit'))} />
         <PopRow icon="users" label="新しいグループチャット" onPress={createAnd(() => navigation.navigate('GroupNew'))} />
