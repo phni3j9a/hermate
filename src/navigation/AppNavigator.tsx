@@ -36,6 +36,7 @@ import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { useAuthState } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { useTheme } from '../theme';
+import { PlaceholderScreen } from './PlaceholderScreen';
 import type { MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -137,6 +138,20 @@ export function AppNavigator() {
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
+            {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
+            <Stack.Screen name="Catalog" component={PlaceholderScreen} />
+            <Stack.Screen name="AppDetail" component={PlaceholderScreen} />
+            <Stack.Screen name="McpAdd" component={PlaceholderScreen} />
+            <Stack.Screen name="McpDetail" component={PlaceholderScreen} />
+            <Stack.Screen name="Vault" component={PlaceholderScreen} />
+            <Stack.Screen name="VaultItem" component={PlaceholderScreen} />
+            <Stack.Screen name="Managers" component={PlaceholderScreen} />
+            <Stack.Screen name="Providers" component={PlaceholderScreen} />
+            <Stack.Screen name="ApiKeys" component={PlaceholderScreen} />
+            <Stack.Screen name="Group" component={PlaceholderScreen} />
+            <Stack.Screen name="GroupNew" component={PlaceholderScreen} />
+            <Stack.Screen name="GroupDetail" component={PlaceholderScreen} />
+            <Stack.Screen name="Computer" component={PlaceholderScreen} />
           </Stack.Group>
         )}
       </Stack.Navigator>

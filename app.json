@@ -12,6 +12,13 @@
       "expo-secure-store",
       "expo-status-bar",
       "expo-notifications",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "音声入力でメッセージを入力するためにマイクを使います。"
+        }
+      ],
+      "expo-web-browser",
       "./plugins/withHermatePush"
     ]
   }
