@@ -73,13 +73,14 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
   const { activeOutsideFavorites: active, items, headerLabel } = buildPopoverModels(o, current, prefs);
   // the same id can sit under two providers: say whose each row is once they mix
   const mixed = new Set([...items, ...(active ? [active] : [])].map((i) => i.provider)).size > 1;
-  const row = (i: PopoverItem) => {
+  // the model in use is shown, not offered: its provider may not be known yet (a stored default before the list loads)
+  const row = (i: PopoverItem, pickable = true) => {
     const on = i.model === model && (!provider || i.provider === provider);
     const name = shortModelName(i.model);
     return (
       <RoundRow key={`${i.provider}\0${i.model}`} radius={16} accessibilityLabel={`${name}${mixed ? `、${i.providerName}` : ''}${on ? '、選択中' : ''}`}
         onPress={() => {
-          onPickModel(i.model, i.provider);
+          if (pickable) onPickModel(i.model, i.provider);
           onClose();
         }}
         style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -99,7 +100,7 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
     <View style={{ padding: 6 }}>
       {active ? <>
         <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4 }}>{label('使用中')}</View>
-        {row(active)}
+        {row(active, false)}
         <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
       </> : null}
       <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -107,7 +108,7 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
         {o.loading && !items.length ? <Spinner size={12} /> : null}
       </View>
       <ScrollView style={{ maxHeight: listHeight }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {items.map(row)}
+        {items.map((i) => row(i))}
       </ScrollView>
       {o.error ? <PopRow icon="refresh-cw" label="モデルを再読み込み" onPress={() => void o.refresh()} /> : null}
       {onMore ? (

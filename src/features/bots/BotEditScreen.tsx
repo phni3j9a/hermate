@@ -47,9 +47,10 @@ function DraftModelList({ choice, pick }: { choice: ModelChoice | null; pick: (c
     .map((p) => ({ p, ...partitionProviderModels(p, prefs) }))
     .sort((a, b) => +a.providerHidden - +b.providerHidden);
   const models = groups.flatMap(({ p, visible, hidden }) => [...visible, ...(all ? hidden : [])].map((model) => ({ model, provider: p.slug, name: p.name })));
-  const rest = all ? 0 : groups.reduce((n, g) => n + g.hidden.length, 0);
   if (choice && !models.some((m) => m.model === choice.model && m.provider === choice.provider))
     models.unshift({ ...choice, name: options.providers.find((p) => p.slug === choice.provider)?.name ?? choice.provider });
+  const listed = new Set(models.map((m) => `${m.provider}\0${m.model}`));
+  const rest = groups.reduce((n, g) => n + g.hidden.filter((m) => !listed.has(`${g.p.slug}\0${m}`)).length, 0);
   return (
     <FlatList showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.55 }} data={models} keyExtractor={(m) => `${m.provider}:${m.model}`}
       ListHeaderComponent={<SheetRow lead={<BotIcon name="cpu" size={20} />} title="既定のモデル" checked={!choice} onPress={() => pick(null)} />}

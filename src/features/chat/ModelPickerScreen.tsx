@@ -82,7 +82,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     setPending(c);
     try {
       if (switchModel) {
-        if (await switchModel(c.model, c.provider)) return navigation.goBack();
+        // back to the chat only from here: a screen opened meanwhile (AI プロバイダーを追加) stays
+        if (await switchModel(c.model, c.provider)) return void (navigation.isFocused() && navigation.goBack());
         return setFailure('このチャットのモデルを変更できませんでした');
       }
       const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })

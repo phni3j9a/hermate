@@ -17,7 +17,8 @@ const bare = (m: string) => (m.split('/').pop() || m).toLowerCase();
 /** The version in an id: `claude-opus-4-5-20251101` → [4, 5], `gpt-6.2-sol` → [6, 2], `kimi-k2.6` → [2, 6].
  *  Sizes (`70b`, `900k`) and date stamps are not versions. */
 export function modelVersion(model: string): number[] {
-  const tokens = bare(model).split(/[-_.:]/);
+  // a size, decimal ones too (qwen2.5-1.5b), is no part of the version
+  const tokens = bare(model).replace(/(?:^|[-_.:])\d+(?:\.\d+)?[bkm](?=$|[-_.:])/g, '').split(/[-_.:]/);
   const start = tokens.findIndex((t) => /^[a-z]*\d{1,3}[a-z]*$/.test(t) && !/^\d+[bkm]$/.test(t));
   if (start < 0) return [];
   const head = /^[a-z]*(\d{1,3})([a-z]*)$/.exec(tokens[start])!;
@@ -90,7 +91,8 @@ export function partitionProviderModels(provider: ModelOptionProvider, prefs: Pi
     visible = featured.length ? featured : visible.slice(0, SHORT_LIST);
   }
   const shown = new Set(visible);
-  return { providerHidden: false, visible, hidden: sorted.filter((m) => !shown.has(m)) };
+  // every model hidden one by one hides the provider too
+  return { providerHidden: !visible.length, visible, hidden: sorted.filter((m) => !shown.has(m)) };
 }
 
 export type PopoverItem = { model: string; provider: string; providerName: string };
@@ -113,7 +115,7 @@ export function buildPopoverModels(o: Pick<ModelOptionsResult, 'providers' | 'mo
   const item = (model: string, provider: string): PopoverItem => ({ model, provider, providerName: byslug.get(provider)?.name ?? provider });
   const favorites = prefs.favoriteModels.filter((r) => {
     const p = byslug.get(r.provider);
-    return !!p && usableModels(p).includes(r.model);
+    return !!p && p.authenticated !== false && usableModels(p).includes(r.model);
   });
   let items: PopoverItem[];
   let headerLabel: string;

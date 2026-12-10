@@ -10,6 +10,7 @@ for (const [id, v] of [
   ['claude-opus-4-5-20251101', [4, 5]], ['claude-opus-5-5', [5, 5]], ['claude-fable-5.2', [5, 2]], ['gpt-6.2-sol', [6, 2]],
   ['gpt-5.6-luna-900k', [5, 6]], ['claude-opus-4-8', [4, 8]], ['claude-sonnet-4-20250514', [4]], ['llama-3.1-70b', [3, 1]],
   ['kimi-k2.6', [2, 6]], ['gpt-4o-2024-08-06', [4]], ['gpt-oss-120b', []], ['anthropic/claude-opus-4.6', [4, 6]],
+  ['qwen2.5-1.5b', [2, 5]], ['qwen2.5-7b-instruct', [2, 5]], ['qwen3-235b-a22b', [3]],
 ] as const) assert.deepEqual(modelVersion(id), v, id);
 
 // Anthropic's live /v1/models cache comes oldest first
@@ -101,6 +102,10 @@ for (const i of starred.items) assert.deepEqual(buildPopoverModels(o, i, favs).i
 const notStarred = buildPopoverModels(o, { model: 'claude-opus-5-5', provider: 'anthropic' }, favs);
 assert.deepEqual(notStarred.items, starred.items);
 assert.equal(notStarred.activeOutsideFavorites?.model, 'claude-opus-5-5');
+// a ★ on a provider that is not signed in is left out, and the usual newest four come back
+const signedOut = { providers: providers.map((p) => p.slug === 'openai-codex' ? { ...p, authenticated: false } : p) };
+const onlyCodex = { ...none, favoriteModels: [{ provider: 'openai-codex', model: 'gpt-6.2-sol' }] };
+assert.equal(buildPopoverModels(signedOut, { model: 'claude-opus-5-5', provider: 'anthropic' }, onlyCodex).isFavorites, false);
 // the same id under another provider is another model
 const sameId = { providers: [...providers, P('bedrock', ['claude-sonnet-5-5'])] };
 assert.equal(buildPopoverModels(sameId, { model: 'claude-sonnet-5-5', provider: 'bedrock' }, favs).activeOutsideFavorites?.provider, 'bedrock');
@@ -126,6 +131,9 @@ const big = P('agg', Array.from({ length: 20 }, (_, i) => `m-${i + 1}`));
 assert.deepEqual(partitionProviderModels(big, none).visible, ['m-20', 'm-19', 'm-18', 'm-17', 'm-16', 'm-15', 'm-14', 'm-13']);
 assert.equal(partitionProviderModels(big, none).hidden.length, 12);
 assert.deepEqual(partitionProviderModels({ ...big, featured_models: ['m-2', 'm-5'] }, none).visible, ['m-5', 'm-2']);
+// every model hidden one by one: the provider goes with them
+const allOff = partitionProviderModels(P('two', ['a-1', 'a-2']), { ...none, hiddenModels: [{ provider: 'two', model: 'a-1' }, { provider: 'two', model: 'a-2' }] });
+assert.deepEqual(allOff, { providerHidden: true, visible: [], hidden: ['a-2', 'a-1'] });
 const bigCurated = partitionProviderModels(big, { ...none, hiddenModels: [{ provider: 'agg', model: 'm-1' }] });
 assert.equal(bigCurated.visible.length, 19);
 assert.deepEqual(bigCurated.hidden, ['m-1']);
