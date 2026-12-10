@@ -318,7 +318,21 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
         ) : null}
       </ScrollView>
 
-      {docked ? <QuickSendDock bots={shown} onSent={open} /> : null}
+      {docked ? (
+        <QuickSendDock bots={shown} onSent={open} />
+      ) : (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: TAB_ROW + foot + 14,
+            backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)`,
+          }}
+        />
+      )}
 
       <ScreenHeader
         left={<HeaderCircleButton icon="search" iconSize={21} label="Bot とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />}

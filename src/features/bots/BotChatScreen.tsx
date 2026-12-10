@@ -469,8 +469,8 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
       ) : null}
 
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
-        style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 10 : foot - 6,
-          backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)` }}>
+        style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 8 : Math.max(0, foot - 8),
+          backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
         {canWrite ? (
           <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
             placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
@@ -526,7 +526,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
-      <AttachMenu visible={draft.menu} bottom={keyboard + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={keyboard + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View>
   );

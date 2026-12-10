@@ -3,7 +3,7 @@
 // leaves the words for that Bot's chat (quick-send.ts), which sends them once it has opened. The mock's attach and mic
 // buttons are not here.
 import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   AppIcon, FloatingPopover, PressableRow, TAB_ROW, Tap, hapticLight, hapticSelection, useDockFoot, useKeyboardHeight,
   type FloatingPopoverProps,
@@ -11,6 +11,7 @@ import {
 import type { RosterBot } from '../../hermes/bots/roster';
 import { fontStyle, useTheme } from '../../theme';
 import { Fill } from '../chat/thread/Fill';
+import { SpringAction, composerShadow } from '../chat/thread/InputBar';
 import { BotAvatar } from './BotAvatar';
 import { queueQuickSend } from './quick-send';
 
@@ -23,12 +24,14 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
   const keyboard = useKeyboardHeight();
   const maxList = Math.round(useWindowDimensions().height * 0.5);
   const [text, setText] = useState('');
+  const [focused, setFocused] = useState(false);
   const [to, setTo] = useState('');
   const [picker, setPicker] = useState<{ open: boolean; anchor?: Box }>({ open: false });
   const bar = useRef<React.ComponentRef<typeof View>>(null);
   const afterKeyboard = useRef(false);
   const bot = bots.find((b) => b.row.name === to) ?? bots[0];
   const typed = text.trim() !== '';
+  const placeholder = `${bot?.name ?? ''}にメッセージ`;
 
   // The list hangs 6 dp over the bar's left end (mock: left 12, bottom 136); the anchor is narrowed to the face so
   // the panel pops from it.
@@ -58,48 +61,78 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
   };
 
   if (!bot) return null;
+  const showCenteredPlaceholder = !text && !focused;
+  const dockBottom = keyboard || TAB_ROW + foot;
   return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: keyboard || TAB_ROW + foot,
-        backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)`,
-      }}
-    >
+    <>
+      {!keyboard ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: dockBottom + 2, backgroundColor: theme.bg }} />
+      ) : null}
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: dockBottom,
+          backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)`,
+        }}
+      >
       <View
         ref={bar}
         collapsable={false}
-        style={{ height: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 4, borderRadius: 26,
-          backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center' }}
+        style={{
+          minHeight: 50,
+          marginTop: 6,
+          marginHorizontal: 14,
+          marginBottom: 8,
+          paddingHorizontal: 6,
+          paddingVertical: 3,
+          borderRadius: 26,
+          backgroundColor: theme.surface,
+          boxShadow: composerShadow(theme.dark),
+          flexDirection: 'row',
+          alignItems: 'center',
+        }}
       >
         {/* paddingLeft 8: the face takes the mock's + slot, clear of the bar's round end */}
         <Tap accessibilityLabel={`送り先: ${bot.name}。タップで変更`} accessibilityState={{ expanded: picker.open }} onPress={pickRecipient}
-          style={{ height: 44, marginRight: 6, paddingLeft: 8, paddingRight: 1, flexDirection: 'row', alignItems: 'center' }}>
+          style={{ height: 44, marginRight: 4, paddingLeft: 8, paddingRight: 1, flexDirection: 'row', alignItems: 'center' }}>
           <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
           <AppIcon name="chevron-down" size={12} strokeWidth={2.8} color={theme.fg2} />
         </Tap>
         <TextInput
           value={text}
           onChangeText={setText}
-          placeholder={`${bot.name}にメッセージ`}
-          accessibilityLabel={`${bot.name}にメッセージ`}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          placeholder={focused ? placeholder : ''}
+          accessibilityLabel={placeholder}
           placeholderTextColor={theme.fg2}
           cursorColor={theme.fg}
           selectionColor={theme.badge}
           returnKeyType="send"
           onSubmitEditing={send}
-          style={{ flex: 1, height: 44, paddingVertical: 0, paddingHorizontal: 2, ...fontStyle(), fontSize: 16, color: theme.fg }}
+          style={{ flex: 1, height: 44, paddingVertical: 0, paddingHorizontal: 4, ...fontStyle(), fontSize: 16, color: theme.fg }}
         />
-        <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !typed }} disabled={!typed} onPress={send}
-          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-            {typed ? <Fill radius={18} color={theme.inv} /> : null}
-            <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={typed ? theme.invfg : theme.fg2} />
+        {showCenteredPlaceholder ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 64 }]}>
+            <Text numberOfLines={1} style={{ textAlign: 'center', ...fontStyle(), fontSize: 15.5, lineHeight: 22, color: theme.fg2, opacity: 0.8 }}>
+              {placeholder}
+            </Text>
           </View>
-        </Tap>
+        ) : null}
+        {typed ? (
+          <SpringAction>
+            <Tap accessibilityLabel="送信" onPress={send}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+                <Fill radius={18} color={theme.inv} />
+                <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={theme.invfg} />
+              </View>
+            </Tap>
+          </SpringAction>
+        ) : null}
       </View>
 
       <FloatingPopover visible={picker.open} onClose={closePicker} anchor={picker.anchor} align="left" width={244} accessibilityLabel="送り先">
@@ -131,5 +164,6 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
         </View>
       </FloatingPopover>
     </View>
+    </>
   );
 }

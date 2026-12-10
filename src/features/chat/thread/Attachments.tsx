@@ -30,7 +30,7 @@ export function PlusButton({ open, disabled, onPress }: { open: boolean; disable
       <Tap accessibilityLabel="ファイルや写真を追加" accessibilityState={{ expanded: open, disabled }} disabled={disabled}
         onPress={() => box.current?.measureInWindow((x, y, width, height) => onPress({ x, y, width, height }))} style={[HIT, { opacity: disabled ? 0.5 : 1 }]}>
         <Animated.View style={rotation}>
-          <Icon name="plus" size={23} strokeWidth={2} color={theme.fg} />
+          <Icon name="plus" size={23} strokeWidth={1.9} color={theme.fg} />
         </Animated.View>
       </Tap>
     </View>
@@ -38,12 +38,12 @@ export function PlusButton({ open, disabled, onPress }: { open: boolean; disable
 }
 
 /** The mic of an input bar: dictation (speech to text) into the box, never a voice conversation. */
-export function MicButton({ disabled, onPress }: { disabled?: boolean; onPress: () => void }) {
+export function MicButton({ disabled, muted, onPress }: { disabled?: boolean; muted?: boolean; onPress: () => void }) {
   const { theme } = useTheme();
   return (
     <Tap accessibilityLabel="音声入力" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
       style={[HIT, { opacity: disabled ? 0.5 : 1 }]}>
-      <Icon name="mic" size={21} strokeWidth={2} color={theme.fg} />
+      <Icon name="mic" size={21} strokeWidth={1.9} color={muted ? theme.fg2 : theme.fg} />
     </Tap>
   );
 }

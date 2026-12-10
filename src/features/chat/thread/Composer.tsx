@@ -19,20 +19,25 @@ export interface ComposerProps extends Omit<InputBarProps, 'placeholder'> {
 export function Composer({ offline, bottom, notice, flash, onHeight, ...bar }: ComposerProps) {
   const { theme } = useTheme();
   return (
-    <View
-      pointerEvents="box-none"
-      onLayout={(e) => onHeight(e.nativeEvent.layout.height)}
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom,
-        backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)`,
-      }}
-    >
-      <FlashNote note={flash ?? null} />
-      {notice}
-      <InputBar {...bar} placeholder={offline ? 'つながるまで送信できません' : 'メッセージを入力'} />
-    </View>
+    <>
+      {bottom > 0 ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: bottom + 2, backgroundColor: theme.bg }} />
+      ) : null}
+      <View
+        pointerEvents="box-none"
+        onLayout={(e) => onHeight(e.nativeEvent.layout.height)}
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom,
+          backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)`,
+        }}
+      >
+        <FlashNote note={flash ?? null} />
+        {notice}
+        <InputBar {...bar} placeholder={offline ? 'つながるまで送信できません' : 'メッセージを入力'} />
+      </View>
+    </>
   );
 }
