@@ -19,6 +19,7 @@ import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
 import { ArchiveScreen } from '../features/chat/ArchiveScreen';
+import { ComputerScreen } from '../features/computer/ComputerScreen';
 import { ChatSearchScreen } from '../features/chat/ChatSearchScreen';
 import { ChatThreadScreen } from '../features/chat/ChatThreadScreen';
 import { HomeScreen } from '../features/chat/HomeScreen';
@@ -28,6 +29,9 @@ import { CatalogScreen } from '../features/connectors/CatalogScreen';
 import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
 import { McpAddScreen } from '../features/connectors/McpAddScreen';
 import { McpDetailScreen } from '../features/connectors/McpDetailScreen';
+import { GroupDetailScreen } from '../features/groups/GroupDetailScreen';
+import { GroupNewScreen } from '../features/groups/GroupNewScreen';
+import { GroupScreen } from '../features/groups/GroupScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
@@ -45,7 +49,6 @@ import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { useTheme } from '../theme';
-import { PlaceholderScreen } from './PlaceholderScreen';
 import type { MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -157,10 +160,10 @@ export function AppNavigator() {
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
-            <Stack.Screen name="Group" component={PlaceholderScreen} />
-            <Stack.Screen name="GroupNew" component={PlaceholderScreen} />
-            <Stack.Screen name="GroupDetail" component={PlaceholderScreen} />
-            <Stack.Screen name="Computer" component={PlaceholderScreen} />
+            <Stack.Screen name="Group" component={GroupScreen} />
+            <Stack.Screen name="GroupNew" component={GroupNewScreen} />
+            <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />
+            <Stack.Screen name="Computer" component={ComputerScreen} />
           </Stack.Group>
         )}
       </Stack.Navigator>

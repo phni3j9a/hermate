@@ -1,0 +1,178 @@
+// bun poc/test-groups-computer.ts — Groups (Phase 2D) and Computer Use display logic against a fake gateway
+// (real HermesClient guards, no network) and the WebView RFB client against a fragmented byte stream.
+import assert from 'node:assert/strict';
+import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
+import { groupsApi, GroupRosterError } from '../src/hermes/groups/groups-api';
+import { pendingAction, pausedActions, timeline, isLead } from '../src/hermes/groups/group-format';
+import type { Room, RoomEvent } from '../src/hermes/vendor/gateway-contract.generated';
+import { runInNewContext } from 'node:vm';
+import { createHash } from 'node:crypto';
+import * as dapi from '../src/hermes/computer/display-api';
+import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
+
+{
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const profile = TEST_PROFILE,
+    members = [{ member_id: 'a', profile, display_name: 'レン' }];
+  const room: Room = {
+    room_id: 'r',
+    members,
+    name: '仕事',
+    revision: 1,
+    authority_gateway_id: 'gw',
+    authority_epoch: 1,
+    created_at: 1,
+    updated_at: 1,
+  };
+  const base = { room_id: 'r', profile };
+  const event = (seq: number, kind: string, payload: Record<string, unknown>): RoomEvent => ({
+    seq,
+    room_id: 'r',
+    event_id: `e${seq}`,
+    kind,
+    payload,
+    actor: { kind: 'user', id: 'desktop' },
+    created_at: 1,
+  });
+  const events = [
+    event(1, 'message.user', { text: '質問', thread_id: 't' }),
+    event(2, 'message.member', { text: '回答', member_id: 'a' }),
+    event(3, 'room.assignment', { lead_member_id: 'a', member_ids: ['a'] }),
+    event(4, 'room.activity', { status: 'bounded', discussion_event_id: 'e1', thread_id: 't' }),
+  ];
+  const ctx = { purpose: '目的', notes: 'メモ', routing: 'lead' as const, lead_member_id: 'a' };
+  const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
+  Object.assign(client, {
+    snap: { ...client.getSnapshot(), state: 'connected', writable: true },
+    rpc: {
+      request: async (method: string, params: Record<string, unknown>) => {
+        calls.push({ method, params });
+        switch (method) {
+          case 'groups.list':
+            return params.offset ? { rooms: [room] } : { rooms: [{ ...room, disbanded_at: 5 }], next_offset: 1 };
+          case 'groups.capabilities':
+            return { max_log_limit: 2 };
+          case 'groups.send':
+            return { client_event_id: params.event_id === 'unconfirmed' ? 'other' : params.event_id };
+          case 'groups.state':
+            return { room, context: ctx };
+          case 'groups.log':
+            return params.since_seq
+              ? { events: events.slice(2), cursor: 4 }
+              : { events: events.slice(0, 2), cursor: 2, has_more: true };
+          default:
+            return {};
+        }
+      },
+    },
+  });
+  const api = groupsApi(client),
+    uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  const last = () => calls[calls.length - 1];
+  const check = (method: string, params: Record<string, unknown>) => assert.deepEqual(last(), { method: `groups.${method}`, params });
+  assert.deepEqual(await api.list(), [room]);
+  check('list', { profile, offset: 1, include_disbanded: false });
+  const cap = await api.capabilities();
+  check('capabilities', { profile });
+  const state = await api.state('r');
+  check('state', base);
+  assert(isLead(members[0], state.context));
+  const page = await api.log('r', 0, cap.max_log_limit);
+  check('log', { ...base, since_seq: 0, limit: 2 });
+  const tail = await api.log('r', page.cursor, cap.max_log_limit);
+  check('log', { ...base, since_seq: 2, limit: 2 });
+  assert.deepEqual(
+    timeline([...page.events, ...tail.events], members).map((i) => i.body),
+    ['質問', '回答', 'レン が レン に依頼', '発言数の上限に達しました'],
+  );
+  assert.deepEqual(pausedActions(events, 1), [{ kind: 'continue', discussion: 'e1' }]);
+  assert.deepEqual(pausedActions([...events, event(5, 'room.stop_requested', {})], 1), []);
+  await api.create(' 仕事 ', members);
+  const rid = last().params.room_id;
+  assert.match(String(rid), uuid);
+  check('create', { profile, room_id: rid, name: '仕事', members });
+  await api.send(room, '@all 質問');
+  const eid = last().params.event_id;
+  assert.match(String(eid), uuid);
+  check('send', { ...base, event_id: eid, payload: { text: '@all 質問', thread_id: eid, attachments: [] } });
+  await assert.rejects(() => api.send(room, '質問', 'unconfirmed'), /送信を確認/);
+  await api.stop('r');
+  check('stop', { ...base, cancel_id: last().params.cancel_id });
+  assert.match(String(last().params.cancel_id), uuid);
+  const attempt = { member_id: 'a', task_id: 't', execution_generation: 2 };
+  for (const choice of ['once', 'deny'] as const) {
+    await api.approve(room, attempt, 'q', choice);
+    check('approve', { ...base, ...attempt, request_id: 'q', choice });
+  }
+  await api.retry(room, attempt);
+  check('retry', { ...base, ...attempt });
+  await api.discard('r', attempt);
+  check('discard', { ...base, ...attempt });
+  await api.continue(room, 'e1');
+  check('continue', { ...base, discussion_event_id: 'e1' });
+  await api.context('r', ctx);
+  check('context', { ...base, ...ctx, event_id: last().params.event_id });
+  assert.match(String(last().params.event_id), uuid);
+  await api.rename('r', ' 名前 ');
+  check('rename', { ...base, name: '名前', event_id: last().params.event_id });
+  await api.promote('r', '復旧');
+  check('promote', { ...base, reason: '復旧', confirm: true });
+  await api.demote('r', 'gw', 2);
+  check('demote', { ...base, observed_gateway_id: 'gw', observed_epoch: 2 });
+  await api.disband('r');
+  check('disband', { ...base, cancel_id: last().params.cancel_id });
+  const approval = { kind: 'approval', ...attempt, request_id: 'q', approval: { choices: ['once', 'deny'], command: 'pwd' } };
+  assert.deepEqual(pendingAction(approval), { kind: 'approval', attempt, request: 'q', preview: 'pwd', allow: true, deny: true });
+  assert.equal(pendingAction({ ...approval, execution_generation: 0 }), null);
+  assert.deepEqual(pendingAction({ kind: 'retry', ...attempt }), { kind: 'retry', attempt });
+  const count = calls.length,
+    foreign = { ...room, members: [{ profile: 'other' }] };
+  for (const run of [
+    () => api.create('名前', foreign.members),
+    () => api.send(foreign, 'hi'),
+    () => api.retry(foreign, attempt),
+    () => api.approve(foreign, attempt, 'q', 'once'),
+    () => api.continue(foreign, 'e1'),
+  ])
+    await assert.rejects(run, GroupRosterError);
+  // Even though readRpc's regex accepts the name, context must take writeRpc's profile guard.
+  await assert.rejects(async () => groupsApi(client, 'other').context('r', ctx), /Test authority required/);
+  assert.equal(calls.length, count);
+}
+// ---------------------------------------------------------------- display (Computer Use)
+{
+const dcalls: unknown[] = [];
+const dclient = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
+Object.assign(dclient, { rpc: { request: async (m: string, p: unknown) => { dcalls.push([m, p]); return {}; } }, snap: { ...dclient.getSnapshot(), state: 'connected', writable: true } });
+await dapi.displayStatus(dclient, 'other'); await dapi.displayThumbnail(dclient, 'other'); await dapi.displayStart(dclient);
+await dapi.displayObserve(dclient); await dapi.displayObserve(dclient, TEST_PROFILE, 'id'); await dapi.displayAcquire(dclient,TEST_PROFILE,'id'); await dapi.displayRelease(dclient,TEST_PROFILE,'id'); await dapi.displayStop(dclient);
+const dp = { profile: TEST_PROFILE }, dv = { ...dp, viewer_id: 'id' };
+assert.deepEqual(dcalls, [['display.status',{profile:'other'}],['display.thumbnail',{profile:'other'}],['display.start',dp],['display.observe',dp],['display.observe',dv],['display.lease.acquire',dv],['display.lease.release',dv],['display.stop',dp]]);
+for (const f of [dapi.displayStart,dapi.displayStop,dapi.displayObserve,dapi.displayAcquire,dapi.displayRelease]) await assert.rejects(f(dclient,'other','id'), /Test authority required/);
+assert.equal(dcalls.length,8);
+for (const [scheme,ws] of [['http','ws'],['https','wss']]) {
+ const u = new URL(dapi.displayWsUrl(scheme+'://gateway:9120','/custom/ws','one+/=?&')); assert.equal(u.protocol,ws+':'); assert.equal(u.pathname,'/custom/ws'); assert.equal(u.searchParams.get('display_ticket'),'one+/=?&');
+}
+assert.throws(()=>dapi.displayWsUrl('https://a','//elsewhere/path','secret'));
+assert.deepEqual([4401,4001,4000,4403,1000,1001,1003,1006].map(dapi.classifyClose),['reobserve','stopped','control-taken','forbidden','closed','closed','error','error']);
+const dhash=createHash('sha256').update('id').digest('hex'), dl={holder:'human' as const,viewer_hash:dhash.slice(0,12),since:1,epoch:1}, ds={supported:true,installed:true,running:true};
+assert.ok(dapi.holdsLease(dl,dhash)); assert.ok(!dapi.holdsLease(dl));
+assert.deepEqual([dapi.screenMode(ds,dl,dhash),dapi.screenMode(ds,dl,'foreign'),dapi.screenMode(ds,{...dl,holder:'agent'}),dapi.screenMode({...ds,running:false},dl),dapi.screenMode({...ds,running:false,installed:false},dl)],['you','other-human','bot','off','unavailable']);
+const dpage=dhtml('wss://gateway/custom'); assert.match(dpage,/<canvas/); assert.match(dpage,/RFB 003\.008/); assert.doesNotMatch(dpage,/https?:\/\/|<script\s+src/i);
+{
+ const sent:number[][]=[],events:string[]=[],pixels:number[][]=[];
+ class Socket { static last:Socket; readyState=1; onmessage!: (e:{data:Uint8Array})=>void; constructor(){Socket.last=this} send(arr:Uint8Array){sent.push([...arr])} }
+ const input={value:'',blur() {}, oninput:null as null | ((event:object)=>void)};
+ const canvas={setPointerCapture() {},getBoundingClientRect:()=>({left:0,top:0,width:1,height:1}),onpointerdown:null as null | ((event:object)=>void),getContext:()=>({putImageData:(i:{data:Uint8Array})=>pixels.push([...i.data])})};
+ const env={WebSocket:Socket,ImageData:class{constructor(public data:Uint8Array){}},document:{querySelector:(s:string)=>s==='canvas'?canvas:input},window:{screenControl:null as null | ((only:boolean,keyboard:boolean)=>void),ReactNativeWebView:{postMessage:(s:string)=>events.push(JSON.parse(s).type)}}};
+ runInNewContext(dpage.split('<script>')[1].split('</script>')[0],env);
+ for(const b of [...new TextEncoder().encode('RFB 003.008\n'),1,1,0,0,0,0,0,1,0,1,...Array(20).fill(0),0,0,0,1,0,0,0,0,0,1,0,1,0,0,0,0,12,34,56,0]) Socket.last.onmessage({data:Uint8Array.of(b)});
+ assert.deepEqual(events,['size','connected']);assert.deepEqual(pixels,[[12,34,56,255]]);assert.deepEqual(sent.map(s=>s.length),[12,1,1,20,16,10,10]);
+ const touch={isPrimary:true,pointerId:1,clientX:0,clientY:0};
+ canvas.onpointerdown!(touch);input.value='A';input.oninput!({});assert.equal(sent.length,7,'watchers send no input');
+ env.window.screenControl!(false,false);canvas.onpointerdown!(touch);input.value='あ';input.oninput!({});
+ assert.deepEqual(sent.slice(7),[[5,1,0,0,0,0],[4,1,0,0,1,0,48,66],[4,0,0,0,1,0,48,66]]);
+ env.window.screenControl!(true,false);input.value='A';input.oninput!({});assert.equal(sent.length,10);
+}
+}
+console.log('groups-computer: ok');

@@ -1,6 +1,5 @@
 // D-BotDetail: a Bot's face and name, what it can do (routines, skills, connectors, notifications) and where it sits
-// in the list (favourite, folder, hidden). The mock's ライブラリ (D-Library, out of scope) and コンピューター (Phase 2D)
-// rows are left out. Notifications are a per-device preference; the rest is the Bot's shared metadata.
+// in the list (favourite, folder, hidden). The mock’s library remains out of scope.
 import React, { useCallback, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -97,6 +96,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
             onPress={() => navigation.navigate('Skills', { profile })} />
           <Separator left={48} />
           <CardRow icon="plug" label="コネクタ" onPress={() => navigation.navigate('Main', { screen: 'Connectors' })} />
+          <Separator left={48} />
+          <CardRow icon="cpu" label="コンピューター" onPress={() => navigation.navigate('Computer', { profile })} />
           <Separator left={48} />
           <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
             onChange: (on) => void updateBotsLocal((s) => setNotify(s, profile, on)).catch(() => toast.show('保存できませんでした')) }} />
