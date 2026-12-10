@@ -172,7 +172,8 @@ export function describeError(e: unknown, fallback = 'うまくいきません�
   if (e instanceof FlowTimeout) return '時間内に終わりませんでした。もう一度お試しください';
   if (message === 'Test authority required') return 'テスト中は hermate-test 以外を変更できません';
   if (message === 'Not connected' || message === 'Cancelled') return 'サーバーにつながっていません';
-  return fallback;
+  // the flows' own refusals are already Japanese (gateway texts are English and may carry details)
+  return /[\u3040-\u30ff\u4e00-\u9fff]/.test(message) ? message : fallback;
 }
 
 // ---------------------------------------------------------------- polling

@@ -120,6 +120,14 @@ const ACCOUNT_STATUS: Record<ConnectorAccountStatus, string> = {
   expired: '期限切れ', revoked: '取り消されました', inactive: '使われていません',
 };
 export const accountStatusLabel = (s: ConnectorAccountStatus) => ACCOUNT_STATUS[s] ?? s;
+/** The gateway's account alias format (`ConnectorAlias`): lower-case ASCII, digits and `-`, up to 32. */
+const ALIAS = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const ALIAS_HINT = '半角の英小文字・数字・ハイフンで、32 文字まで（例: work）';
+/** Why `alias` cannot name an account among `accounts` (`self` = the one being renamed), or null. */
+export function aliasProblem(alias: string, accounts: readonly Pick<ConnectorAccountRow, 'alias' | 'connection_id'>[], self?: string): string | null {
+  if (!ALIAS.test(alias)) return ALIAS_HINT;
+  return accounts.some((a) => a.alias === alias && a.connection_id !== self) ? 'その呼び名はほかのアカウントで使われています' : null;
+}
 /** The name shown for an account: its alias, else the provider's label. */
 export const accountName = (a: Pick<ConnectorAccountRow, 'alias' | 'label'>) => a.alias?.trim() || a.label;
 

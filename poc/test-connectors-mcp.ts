@@ -9,7 +9,7 @@ import {
   testMcpServer, wakeOperation,
 } from '../src/hermes/connectors/connectors-api';
 import {
-  accountName, appAction, appBadge, appPhase, catalogCategories, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
+  accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
   joinApps, linkedApps, matchesQuery, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, toolCountLabel,
   validServerName, validServerUrl,
 } from '../src/hermes/connectors/connectors-format';
@@ -385,6 +385,16 @@ assert.ok(validServerUrl('https://mcp.example.com/mcp'));
 assert.ok(validServerUrl('http://10.0.0.2:8080'));
 assert.ok(!validServerUrl('ftp://x'));
 assert.ok(!validServerUrl('https://'));
+
+// account aliases: the gateway's ConnectorAlias format, unique per connector
+const accts = [acct('a1', 'gmail', 'work'), acct('a2', 'gmail')];
+assert.equal(aliasProblem('home', accts), null);
+assert.equal(aliasProblem('work', accts, 'a1'), null, 'renaming to its own alias');
+assert.match(aliasProblem('work', accts)!, /ほかのアカウント/);
+for (const bad of ['仕事', 'Work', '-x', '', 'a'.repeat(33), 'a b']) assert.equal(aliasProblem(bad, accts), ALIAS_HINT, bad);
+// the flows' own Japanese refusals pass through describeError; gateway English does not
+assert.equal(describeError(Error('アドレスに認可コードが見つかりません')), 'アドレスに認可コードが見つかりません');
+assert.equal(describeError(Error('server said no'), 'x'), 'x');
 
 console.log('test-connectors-mcp: ok');
 process.exit(0);

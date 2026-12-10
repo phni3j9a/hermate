@@ -23,7 +23,11 @@ import { ChatSearchScreen } from '../features/chat/ChatSearchScreen';
 import { ChatThreadScreen } from '../features/chat/ChatThreadScreen';
 import { HomeScreen } from '../features/chat/HomeScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
+import { AppDetailScreen } from '../features/connectors/AppDetailScreen';
+import { CatalogScreen } from '../features/connectors/CatalogScreen';
 import { ConnectorsScreen } from '../features/connectors/ConnectorsScreen';
+import { McpAddScreen } from '../features/connectors/McpAddScreen';
+import { McpDetailScreen } from '../features/connectors/McpDetailScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
@@ -139,10 +143,10 @@ export function AppNavigator() {
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
-            <Stack.Screen name="Catalog" component={PlaceholderScreen} />
-            <Stack.Screen name="AppDetail" component={PlaceholderScreen} />
-            <Stack.Screen name="McpAdd" component={PlaceholderScreen} />
-            <Stack.Screen name="McpDetail" component={PlaceholderScreen} />
+            <Stack.Screen name="Catalog" component={CatalogScreen} />
+            <Stack.Screen name="AppDetail" component={AppDetailScreen} />
+            <Stack.Screen name="McpAdd" component={McpAddScreen} />
+            <Stack.Screen name="McpDetail" component={McpDetailScreen} />
             <Stack.Screen name="Vault" component={PlaceholderScreen} />
             <Stack.Screen name="VaultItem" component={PlaceholderScreen} />
             <Stack.Screen name="Managers" component={PlaceholderScreen} />
