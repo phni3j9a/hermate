@@ -3,6 +3,7 @@ import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import { loadPrefs, type ReasoningEffort } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
+import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
 import {
   canStop,
   initialThread,
@@ -11,6 +12,7 @@ import {
   type PendingPrompt,
   type ThreadAction,
 } from '../logic/thread';
+import { deviceIO } from '../thread/pickers';
 
 type Scope = {
   active: boolean;
@@ -22,10 +24,14 @@ type Scope = {
   older: boolean;
   dirty: boolean;
 };
+// shortcut: an image or file known only from a stored row (no local copy) cannot be sent again, so the screens
+// offer no regenerate for that turn; fetch it back (GET /api/fs/read-data-url) if that ever matters.
+const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
 export function useChatThread({
   storedSessionId,
   initialPrompt,
-}: { storedSessionId?: string; initialPrompt?: string } = {}) {
+  initialAttachments,
+}: { storedSessionId?: string; initialPrompt?: string; initialAttachments?: Attachment[] } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
   const [state, dispatch] = useReducer(threadReducer, initialThread),
@@ -36,6 +42,9 @@ export function useChatThread({
   const initialSent = useRef(false);
   const prompt = useRef(initialPrompt);
   prompt.current = initialPrompt;
+  const firstAttachments = useRef(initialAttachments ?? []);
+  // what each submission id was sent with: an uncertain replay must be byte-identical (file.attach names a new copy)
+  const submitted = useRef(new Map<string, { text: string; attachments: { path: string; mime: string }[] }>());
   function apply(s: Scope, a: ThreadAction) {
     if (s.active) dispatch(a);
   }
@@ -101,18 +110,26 @@ export function useChatThread({
     });
     return s.opening;
   }
-  /** `row` resends an existing user row: under its own submission id (an idempotent replay) or a new one. */
-  async function send(text: string, row?: { id: string; submissionId: string }) {
+  /** `row` resends an existing user row: under its own submission id (an idempotent replay) or a new one.
+   *  Attachments are staged on the session first (image.attach_bytes / file.attach), each time it is sent. */
+  async function send(text: string, row?: { id: string; submissionId: string }, attachments: Attachment[] = []) {
     const s = scope.current;
-    if (!s?.active || s.sendLock || !text.trim()) return;
+    if (!s?.active || s.sendLock || !(text.trim() || attachments.length)) return;
     s.sendLock = true;
     setError(null);
     const id = row?.submissionId ?? api.uuid();
-    apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id });
+    apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id, attachments });
     try {
       const v = await open(s);
       if (!s.active) return;
-      const r = await api.submitPrompt(client, v.session_id, text, id);
+      let payload = row ? submitted.current.get(id) : undefined;
+      if (!payload) {
+        const staged = await stageAttachments(client, api.chatProfile(), v.session_id, attachments, deviceIO);
+        if (!s.active) return;
+        payload = { text: promptText(text, staged), attachments: staged.attachments };
+        if (attachments.length) submitted.current.set(id, payload);
+      }
+      const r = await api.submitPrompt(client, v.session_id, payload.text, id, payload.attachments);
       apply(s, { type: 'submitResult', id, result: r.result });
     } catch (e) {
       fail(s, e);
@@ -146,9 +163,9 @@ export function useChatThread({
       }
       if (!started) {
         started = true;
-        if (prompt.current && !initialSent.current) {
+        if ((prompt.current || firstAttachments.current.length) && !initialSent.current) {
           initialSent.current = true;
-          void send(prompt.current);
+          void send(prompt.current ?? '', undefined, firstAttachments.current);
         } else if (storedSessionId) void open(s).catch((e) => fail(s, e));
       } else if (s.dirty && !s.opening && (s.snap || storedSessionId)) {
         s.dirty = false;
@@ -198,11 +215,15 @@ export function useChatThread({
   const retry = (id: string) => {
     const i = state.items.find((x) => x.id === id);
     if (i?.type !== 'user' || !['uncertain', 'failed'].includes(i.status)) return Promise.resolve();
-    return send(i.text, { id: i.id, submissionId: i.status === 'uncertain' && i.submissionId ? i.submissionId : api.uuid() });
+    return send(
+      i.text,
+      { id: i.id, submissionId: i.status === 'uncertain' && i.submissionId ? i.submissionId : api.uuid() },
+      resendable(i.attachments),
+    );
   };
   const regenerate = () => {
     const i = state.items.filter((x) => x.type === 'user').at(-1);
-    return i ? send(i.text) : Promise.resolve();
+    return i?.type === 'user' ? send(i.text, undefined, resendable(i.attachments)) : Promise.resolve();
   };
   function answer(p: PendingPrompt, value: string, approval: boolean) {
     return act(async (s, id) => {

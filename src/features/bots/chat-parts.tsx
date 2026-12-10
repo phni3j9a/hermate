@@ -1,4 +1,4 @@
-// D-BotChat message parts (turn / who / toolrow / mine / daymark / sysline) and the prompt cards of D-Chat
+// D-BotChat message parts (turn / who / toolrow / mine with its D-ChatRich attachments / daymark / sysline) and the prompt cards of D-Chat
 // (承認の依頼) and D-Group (qcard + choice). Plain text only: Markdown is not rendered (shortcut: add a renderer
 // when Phase 2 brings rich replies).
 import React, { memo, useEffect, useRef, useState } from 'react';
@@ -6,6 +6,8 @@ import { Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Terminal from 'lucide-react-native/icons/terminal';
 import { SecondaryButton, Spinner, Tap } from '../../components';
+import type { Attachment } from '../chat/logic/attachments';
+import { MessageAttachments } from '../chat/thread/Attachments';
 import type { BotMeta } from '../../hermes/bots/bot-meta';
 import type { ChatItem, ToolItem } from '../../hermes/bots/canonical-chat';
 import { timeLabel } from '../../hermes/bots/roster';
@@ -24,11 +26,18 @@ export function DayMark({ label }: { label: string }) {
   return <Text style={{ alignSelf: 'center', fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{label}</Text>;
 }
 
-export const UserBubble = memo(function UserBubble({ text }: { text: string }) {
+export const UserBubble = memo(function UserBubble({ text, attachments }: { text: string; attachments?: Attachment[] }) {
   const { theme } = useTheme();
-  return (
+  const bubble = text.trim() ? (
     <View style={{ alignSelf: 'flex-end', maxWidth: 308, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill }}>
       <Text selectable style={{ fontSize: 16, lineHeight: 26, color: theme.fg }}>{text}</Text>
+    </View>
+  ) : null;
+  if (!attachments?.length) return bubble;
+  return (
+    <View style={{ alignSelf: 'flex-end', maxWidth: 308, alignItems: 'flex-end', gap: 6 }}>
+      <MessageAttachments items={attachments} />
+      {bubble}
     </View>
   );
 });

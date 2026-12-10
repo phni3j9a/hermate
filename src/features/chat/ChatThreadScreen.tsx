@@ -13,13 +13,16 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu } from './ModelMenu';
 import { useChatThread } from './hooks/useChatThread';
 import { useModelOptions } from './hooks/useModelOptions';
-import { shortModelName, type ApprovalChoice } from './logic/api';
+import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
+import { takeHandoff } from './logic/attachments';
 import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
+import { AttachMenu } from './thread/Attachments';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
 import { useKeyboardHeight } from './thread/hooks';
 import { Icon } from './thread/Icon';
+import { useComposerDraft, useFlash } from './thread/InputBar';
 import { SystemLine, Turn, UserBubble } from './thread/Messages';
 import { ApprovalCard, ClarifyCard } from './thread/PromptCards';
 import { buildRows, makeAnchor, type NoteAnchor, type Row } from './thread/rows';
@@ -34,7 +37,9 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const insets = useSafeAreaInsets();
   const storedSessionId = route.params?.storedSessionId;
   const initialPrompt = route.params?.initialPrompt;
-  const chat = useChatThread({ storedSessionId, initialPrompt });
+  // what Home picked to go with its first prompt (attachments.ts handoff; route params stay plain)
+  const [initialAttachments] = useState(() => takeHandoff(initialPrompt));
+  const chat = useChatThread({ storedSessionId, initialPrompt, initialAttachments });
   const { state } = chat;
   // the hook's functions are new on every render; rows get stable wrappers that call the latest ones
   const live = useRef(chat);
@@ -55,6 +60,8 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const [toolKey, setToolKey] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [back, setBack] = useState(false);
+  const { note: flash, flash: showFlash } = useFlash();
+  const draft = useComposerDraft(showFlash);
   const anchors = useRef(new Map<string, NoteAnchor>()).current;
   const list = useRef<FlatList<Row>>(null);
 
@@ -86,8 +93,11 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const away = state.running && !!state.banner;
   const canAct = connected && !state.banner && !state.running && !sending;
   const canRetry = connected && !state.banner && !sending;
+  // regenerate re-sends the last prompt: not one whose attachments are only on the server (no local copy to stage)
+  const lastUser = state.items.findLast((i) => i.type === 'user');
+  const regenOk = !(lastUser?.type === 'user' && lastUser.attachments?.some((a) => !/^file:/.test(a.uri)));
   const typed = text.trim();
-  const canSend = canAct && typed !== '';
+  const canSend = canAct && (typed !== '' || draft.items.length > 0) && !draft.preparing;
 
   // "再接続しました" for a moment after an outage ends
   const lost = useRef(false);
@@ -113,7 +123,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const model = picked ?? (state.sessionId ? options.model : undefined) ?? prefs.defaultModel ?? null;
   const modelName = model ? shortModelName(model) : '既定のモデル';
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;
-  const empty = !rows.length && !initialPrompt && !storedSessionId;
+  const empty = !rows.length && !initialPrompt && !initialAttachments.length && !storedSessionId;
   const topRoom = insets.top + TOP_ROOM + (bannerKind ? BANNER_ROOM : 0);
 
   // --- actions ---
@@ -121,7 +131,8 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const onSend = () => {
     if (!canSend) return;
     setText('');
-    void chat.send(typed);
+    draft.clear();
+    void chat.send(typed, undefined, draft.items);
     toBottom();
   };
   const onRetry = useCallback((id: string) => void live.current.retry(id), []);
@@ -167,6 +178,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
           row={item}
           pulse={pulse && item.key === streamingRow?.key}
           canAct={canAct}
+          canRegen={regenOk}
           onOpenTool={onOpenTool}
           onRegenerate={onRegenerate}
           onChangeModel={onChangeModel}
@@ -253,6 +265,9 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
       ) : null}
 
       <Composer
+        draft={draft}
+        profile={chatProfile()}
+        flash={flash}
         value={text}
         onChangeText={setText}
         onSend={onSend}
@@ -320,6 +335,8 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
           if (id !== state.storedSessionId) navigation.replace('ChatThread', { storedSessionId: id });
         }}
       />
+
+      <AttachMenu visible={draft.menu} bottom={keyboard + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
     </View>

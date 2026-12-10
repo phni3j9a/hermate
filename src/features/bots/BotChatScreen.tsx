@@ -2,9 +2,9 @@
 // (newest page first, older pages when the list reaches its top); turns stream in keyed by admission_id and are
 // swapped for the stored rows once message.complete says they are persisted, which is also how other surfaces'
 // turns (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
-// The mock's + (attach) and mic buttons are out of scope.
+// The + attaches photos and files (D-ChatRich) and the mic dictates into the box (D-ChatDictate, no voice chat).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Text, TextInput, View } from 'react-native';
+import { FlatList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, EmptyState, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useDockFoot, useDockPad, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -15,6 +15,10 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { useTheme } from '../../theme';
+import { promptText, splitAttachments, stageAttachments, type Attachment } from '../chat/logic/attachments';
+import { AttachMenu } from '../chat/thread/Attachments';
+import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
+import { deviceIO } from '../chat/thread/pickers';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
@@ -27,7 +31,7 @@ const PAGE = 50;
 /** A turn streaming in (ours or another surface's), keyed by its admission_id. */
 interface Live { id: string; text: string; tools: ToolItem[]; started: boolean; done: boolean; ts: number }
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. */
-type Tail = ({ t: 'live' } & Live) | { t: 'mine'; key: string; text: string; done: boolean; after: number };
+type Tail = ({ t: 'live' } & Live) | { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[] };
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
 interface Own { submission: string; text: string; admission?: string; gen?: number; stopping?: boolean }
 type Row = ChatItem | { kind: 'card'; key: string; card: Prompt };
@@ -39,8 +43,9 @@ interface Loose {
 
 const tailKey = (x: Tail) => (x.t === 'mine' ? 'm:' + x.key : 'l:' + x.id);
 const Gap = () => <View style={{ height: 20 }} />;
-const HIT = { width: 44, height: 44, marginVertical: 4, alignItems: 'center', justifyContent: 'center' } as const;
-const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e) : '送信できませんでした');
+const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
+  : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
+const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
 
 function upsertTool(tools: ToolItem[], p: Loose, done: boolean): ToolItem[] {
   const key = p.tool_id!, name = p.name || 'tool', label = p.labels?.[0]?.text || p.context || name;
@@ -74,6 +79,9 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   const [own, setOwnState] = useState<Own | null>(null);
   const [text, setText] = useState('');
   const [dockH, setDockH] = useState(0);
+  const draft = useComposerDraft(toast);
+  const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
+  textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
@@ -108,7 +116,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     if (meets) setRows((old) => [...old.filter((r) => r.row_id != null && r.row_id < first), ...page]);
     else { setRows(page); setCursor(res.next_cursor); }
     // A bubble of ours also goes once its row is stored (another turn's reload can bring it before ours ends).
-    const stored = (x: Tail) => x.t === 'mine' && page.some((r) => r.role === 'user' && r.text === x.text && (r.row_id ?? -1) > x.after);
+    const stored = (x: Tail) => x.t === 'mine' && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
     setTail((t) => t.filter((x) => (fresh ? !x.done : !settled.has(tailKey(x))) && !stored(x)));
     markRead();
   }, [client, profile, markRead]);
@@ -250,18 +258,21 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     }
   }), [client, live, finish, load, setOwn, toast]);
 
-  const send = useCallback(async (value: string, fromInput: boolean) => {
+  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = []) => {
     const id = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
-    if (!value || !id || current()) return;
+    if (!(value || attachments.length) || !id || current()) return;
     const submission = `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     setOwn(o);
     const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
-    setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after }]);
-    if (fromInput) setText('');
+    setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, ...(attachments.length && { attachments }) }]);
+    if (fromInput) { setText(''); draft.clear(); }
     try {
+      // D-ChatRich: staged on the canonical session first (image.attach_bytes / file-upload + file.attach)
+      const staged = await stageAttachments(client, profile, id, attachments, deviceIO);
       const r = await client.writeRpc<{ admission_id?: string; execution_generation?: number | null }>('prompt.submit',
-        { session_id: id, profile, text: value, submission_id: submission });
+        { session_id: id, profile, text: promptText(value, staged), submission_id: submission,
+          ...(staged.attachments.length && { attachments: staged.attachments }) });
       if (current()?.submission !== submission) return; // a re-open settled it meanwhile
       const admission = r.admission_id;
       const next: Own = { ...o, admission, gen: typeof r.execution_generation === 'number' ? r.execution_generation : admission ? gens.current.get(admission) : undefined };
@@ -269,10 +280,11 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     } catch (e) {
       if (current()?.submission === submission) setOwn(null);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
-      if (fromInput) setText((cur) => cur || value);
+      // the failed words and attachments go back together, and only into an untouched box
+      if (fromInput && !textRef.current.trim() && !draftItems.current.length && !draftPicking.current) { setText(value); draft.restore(attachments); }
       toast(sendError(e));
     }
-  }, [client, profile, finish, setOwn, toast]);
+  }, [client, profile, finish, setOwn, toast, draft.clear, draft.restore]);
 
   const stop = useCallback(async () => {
     const o = ownRef.current, id = sid.current;
@@ -300,7 +312,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   const data = useMemo(() => {
     const list: Row[] = [...base];
     for (const x of tail) {
-      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text }
+      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, attachments: x.attachments }
         : { kind: 'bot', key: 'live:' + x.id, ts: x.ts, text: x.started ? x.text : '', tools: x.tools, live: !x.done });
     }
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
@@ -308,21 +320,26 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   }, [base, tail, cards]);
   // The copy / regenerate row goes under the newest Bot turn once it has finished. A routine's result has no
   // prompt of the person's to send again.
-  const { lastBot, regenText } = useMemo(() => {
+  const { lastBot, regenFrom } = useMemo(() => {
     const i = data.findIndex((x) => x.kind === 'bot');
     const botItem = data[i], before = data.slice(i + 1).find((x) => x.kind === 'user' || x.kind === 'bot');
     return { lastBot: botItem?.kind === 'bot' && !botItem.live ? botItem.key : undefined,
-      regenText: botItem?.kind === 'bot' && !botItem.routine && before?.kind === 'user' ? before.text : undefined };
+      regenFrom: botItem?.kind === 'bot' && !botItem.routine && before?.kind === 'user' ? before : undefined };
   }, [data]);
-  // shortcut: "regenerate" re-submits the previous user text as a new turn; the transcript keeps the earlier reply.
-  const regen = useCallback(() => { if (regenText) void send(regenText, false); }, [regenText, send]);
-  const canRegen = canWrite && online && !own && !!regenText;
+  // shortcut: "regenerate" re-submits the previous user text (and its local attachments) as a new turn; the
+  // transcript keeps the earlier reply. A prompt whose attachments are only on the server is not offered again.
+  const regenAttachments = useMemo(() => resendable(regenFrom?.attachments), [regenFrom]);
+  const regen = useCallback(() => {
+    if (regenFrom) void send(regenFrom.text, false, regenAttachments);
+  }, [regenFrom, regenAttachments, send]);
+  const canRegen = canWrite && online && !own && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
+    && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);
 
   const renderItem = useCallback(({ item }: { item: Row }) => {
     switch (item.kind) {
       case 'day': return <DayMark label={item.label} />;
-      case 'user': return <UserBubble text={item.text} />;
+      case 'user': return <UserBubble text={item.text} attachments={item.attachments} />;
       case 'notice': return <Notice text={item.text} />;
       case 'card': return item.card.kind === 'approval'
         ? <ApprovalCard card={item.card} onAnswer={(v) => respond(item.card, v)} />
@@ -336,7 +353,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
 
   const room = (dockH || dockPad - 8) + 8 + keyboard; // the dock's height plus the mock's 8 px (dockbpad 84 over a 76 px dock)
   const typed = text.trim() !== '';
-  const canSend = typed && online && phase === 'ready' && !!sid.current && canWrite;
+  const canSend = (typed || draft.items.length > 0) && !draft.preparing && online && phase === 'ready' && !!sid.current && canWrite;
   const stoppable = online && own?.gen != null && !own.stopping;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
   const retry = () => {
@@ -378,36 +395,10 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
         style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 10 : foot - 6,
           backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)` }}>
         {canWrite ? (
-          <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 4, borderRadius: 26,
-            backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'flex-end' }}>
-            <TextInput
-              multiline
-              value={text}
-              onChangeText={setText}
-              placeholder={`${bot.name}にメッセージ`}
-              placeholderTextColor={theme.fg2}
-              accessibilityLabel={`${bot.name}にメッセージ`}
-              cursorColor={theme.fg}
-              selectionColor={theme.badge}
-              style={{ flex: 1, minHeight: 44, maxHeight: 136, marginVertical: 4, marginLeft: 12, paddingVertical: 11, paddingHorizontal: 0,
-                fontSize: 16, lineHeight: 22, color: theme.fg, textAlignVertical: 'center' }}
-            />
-            {own ? (
-              <Tap accessibilityLabel="生成を停止" accessibilityState={{ disabled: !stoppable }} disabled={!stoppable} onPress={() => void stop()} style={HIT}>
-                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.inv, opacity: stoppable ? 1 : 0.5, alignItems: 'center', justifyContent: 'center' }}>
-                  <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: theme.invfg }} />
-                </View>
-              </Tap>
-            ) : (
-              <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !canSend }} disabled={!canSend} onPress={() => void send(text.trim(), true)} style={HIT}>
-                <View style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
-                  {/* the disc is remounted per state rather than recoloured (Fabric's rounded-background rule) */}
-                  <View key={canSend ? 'on' : 'off'} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 18, backgroundColor: canSend ? theme.inv : theme.fill }} />
-                  <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={canSend ? theme.invfg : theme.fg2} />
-                </View>
-              </Tap>
-            )}
-          </View>
+          <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
+            placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
+            onSend={() => void send(text.trim(), true, draft.items)} canSend={canSend}
+            running={!!own} canStop={stoppable} onStop={() => void stop()} />
         ) : (
           <View accessible style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -441,6 +432,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
         }
         right={<HeaderCircleButton icon="search" label="Bot とメッセージを検索" iconSize={21} onPress={() => navigation.navigate('BotSearch')} />}
       />
+      <AttachMenu visible={draft.menu} bottom={keyboard + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View>
   );

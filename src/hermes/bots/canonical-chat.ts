@@ -1,5 +1,6 @@
 import type { ProfileRow } from '../transport/client';
 import type { CanonicalSnapshot, TranscriptMessage } from '../vendor/gateway-contract.generated';
+import { splitAttachments, type Attachment } from '../../features/chat/logic/attachments';
 import { canonicalIds } from './roster';
 
 export interface ChatDeps {
@@ -41,7 +42,7 @@ export function parseRoutineDelivery(text: string): RoutineDelivery | null {
 export interface ToolItem { key: string; name: string; label: string; done: boolean; failed?: boolean }
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
-  | { kind: 'user'; key: string; text: string; ts?: number }
+  | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[] }
   | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools: ToolItem[]; live?: boolean }
   | { kind: 'notice'; key: string; text: string; ts?: number };
 function rowText(r: TranscriptMessage): string {
@@ -82,6 +83,10 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
       }
       if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
       else if (text) bot.text += (bot.text ? '\n\n' : '') + text;
+    } else if (kind === 'user') {
+      bot = undefined; tools = [];
+      const v = splitAttachments(text); // D-ChatRich: the images / files the row names
+      items.push({ kind, key, ts, text: v.text, ...(v.attachments.length && { attachments: v.attachments }) });
     } else {
       bot = undefined; tools = []; items.push({ kind, key, ts, text });
     }
