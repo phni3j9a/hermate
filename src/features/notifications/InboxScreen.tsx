@@ -1,17 +1,21 @@
-// D-Inbox / D-InboxEmpty: routine results with the shared read state, and the approvals a running routine waits on.
-import React, { useEffect, useState } from 'react';
+// D-Inbox / D-InboxEmpty: routine results with the shared read state, approvals and Bot questions.
+import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BotFace, BottomSheet, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, SecondaryButton,
+  BottomSheet, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, SecondaryButton,
   SectionLabel, SegmentedControl, Spinner, Tap, useHeaderPad,
 } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { clock, dayDiff, runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { BotAvatar } from '../bots/BotAvatar';
+import { useRosterStatus } from '../bots/bots-store';
+import { Markdown } from '../chat/thread/Markdown';
 import { Icon } from '../routines/icons';
+import { inboxProfiles } from './inbox-api';
 import {
   approvalWhere, INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter,
 } from './inbox-model';
@@ -22,11 +26,19 @@ type Note = { text: string; ok: boolean };
 export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad();
+  const top = useHeaderPad(58);
   const { height } = useWindowDimensions();
   const client = useHermesClient();
   const profiles = useProfiles();
-  const inbox = useInbox(route.params?.profile);
+  const scope = route.params?.profile;
+  const inbox = useInbox(scope);
+  const rows = useMemo(() => {
+    const names = new Set(inboxProfiles(scope, profiles.map(p => p.name)));
+    return profiles.filter(p => names.has(p.name));
+  }, [profiles, scope]);
+  const status = useRosterStatus(rows);
+  // approvals come from approval.pending (all waiting sessions); the roster adds the questions (clarify) a Bot asks
+  const questions = rows.filter(p => status[p.name]?.question);
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
@@ -54,10 +66,10 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     };
   }, [client, entry]);
 
+  const rowOf = (name: string) => profiles.find(p => p.name === name) ?? { name, path: '' };
   const botOf = (x: { bot: string | null; profile: string }) => {
     const id = x.bot ?? x.profile;
-    const p = profiles.find((row) => row.name === id);
-    return p?.display_name || id;
+    return rowOf(id).display_name || id;
   };
   const say = (text: string, ok = true) => setNote({ text, ok });
 
@@ -92,11 +104,13 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   };
 
   const fg2 = { color: theme.fg2 };
-  const btime = { fontSize: 12, lineHeight: 22, color: theme.fg2 };
-  const btag = { fontSize: 12, color: theme.fg2 };
-  const nothingYet = !inbox.items.length && !inbox.approvals.length;
+  const btime = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 12, lineHeight: 22, color: theme.fg2 };
+  const btag = { ...fontStyle(), fontSize: 12, color: theme.fg2 };
+  const nothingYet = !inbox.items.length && !inbox.approvals.length && !questions.length;
   const view = inboxView(filter, inbox.items, inbox.approvals);
 
+  const visibleQuestions = filter === 'unread' ? [] : questions;
+  const waitingCount = view.waiting.length + visibleQuestions.length;
   let body: React.ReactNode;
   if (!inbox.loaded) {
     body = (
@@ -122,12 +136,12 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           </View>
         }
         title="まだ届いていません"
-        body={'Bot からの承認の依頼や、\nルーティンの結果がここに届きます。'}
+        body={'Bot からの質問や承認の依頼、\nルーティンの結果がここに届きます。'}
       >
         <Tap accessibilityLabel="ルーティンを作成" onPress={() => navigation.navigate('RoutineNew', { profile: route.params?.profile })}
           style={{ marginTop: 14, height: 48, paddingHorizontal: 22, borderRadius: 24, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Icon name="plus" size={18} strokeWidth={2.4} />
-          <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>ルーティンを作成</Text>
+          <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>ルーティンを作成</Text>
         </Tap>
       </EmptyState>
     );
@@ -146,12 +160,29 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           {note ? (
             <View style={{ marginTop: 12, marginHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Icon name={note.ok ? 'check' : 'circle-alert'} size={15} strokeWidth={note.ok ? 2.6 : 2.2} color={note.ok ? theme.green : theme.red} />
-              <Text style={[{ flexShrink: 1, fontSize: 13, lineHeight: 20 }, fg2]}>{note.text}</Text>
+              <Text style={[{ flexShrink: 1, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>{note.text}</Text>
             </View>
           ) : null}
         </View>
 
-        {view.waiting.length ? <SectionLabel style={{ marginTop: 4 }}>対応待ち</SectionLabel> : null}
+        {waitingCount ? <SectionLabel style={{ marginTop: 4 }}>対応待ち</SectionLabel> : null}
+        {visibleQuestions.map(p => {
+          const label = `${p.display_name || p.name}からの質問`;
+          const question = status[p.name].attentionText || 'チャットで質問を確認してください。';
+          return (
+            <PressableRow key={p.name} accessibilityLabel={`${label}、${question}`} onPress={() => navigation.navigate('BotChat', { profile: p.name })}
+              style={{ minHeight: 68, paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <BotAvatar row={p} size={54} box={48} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Icon name="message-circle-question" size={15} strokeWidth={2.2} color={theme.yellow} />
+                  <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{question}</Text>
+                </View>
+              </View>
+            </PressableRow>
+          );
+        })}
         {view.waiting.map((c) => {
           const bot = botOf(c);
           const what = c.description || c.command;
@@ -162,18 +193,16 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
                 setOpen('ask');
               }}
               style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-                <BotFace name={c.bot ?? c.profile} size={54} />
-              </View>
+              <BotAvatar row={rowOf(c.bot ?? c.profile)} size={54} box={48} />
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: '70%', fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{bot}</Text>
+                  <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: '70%', fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{bot}</Text>
                   <Text numberOfLines={1} style={[{ flexShrink: 1 }, btag]}>{c.title}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                   <Icon name="shield-alert" size={15} strokeWidth={2.2} color={theme.yellow} />
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: theme.fg }}>
-                    <Text style={{ fontWeight: '600' }}>承認待ち</Text>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                    <Text style={fontStyle('600')}>承認待ち</Text>
                     <Text style={fg2}>{` · ${what}`}</Text>
                   </Text>
                 </View>
@@ -185,8 +214,8 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
 
         {view.results.length ? (
           <View style={{ height: 40, marginTop: 4, paddingTop: 4, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text accessibilityRole="header" style={[{ fontSize: 13, fontWeight: '600' }, fg2]}>ルーティンの結果</Text>
-            <Text style={[{ fontSize: 13 }, fg2]}>{unreadText(inbox.items)}</Text>
+            <Text accessibilityRole="header" style={[{ fontSize: 13, ...fontStyle('600') }, fg2]}>ルーティンの結果</Text>
+            <Text style={[{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 13 }, fg2]}>{unreadText(inbox.items)}</Text>
           </View>
         ) : null}
         {view.results.map((e) => {
@@ -195,17 +224,15 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
             <PressableRow key={e.session_id} accessibilityLabel={`${e.title}、${bot}${e.unread ? '、未読' : ''}`}
               accessibilityState={{ disabled: e.running }} disabled={e.running} onPress={() => openResult(e)}
               style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-                <BotFace name={e.bot ?? e.profile} size={54} />
-              </View>
+              <BotAvatar row={rowOf(e.bot ?? e.profile)} size={54} box={48} running={e.running} />
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, fontWeight: e.unread ? '700' : '500', lineHeight: 22, color: theme.fg }}>{e.title}</Text>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, ...fontStyle(e.unread ? '700' : '500'), lineHeight: 22, color: theme.fg }}>{e.title}</Text>
                   <Text numberOfLines={1} style={[{ flexShrink: 0, maxWidth: '45%' }, btag]}>{bot}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   {e.running ? <Spinner size={13} /> : null}
-                  <Text numberOfLines={1} style={[{ flexShrink: 1, fontSize: 14, lineHeight: 20 }, fg2]}>{e.preview}</Text>
+                  <Text numberOfLines={1} style={[{ flexShrink: 1, ...fontStyle(), fontSize: 14, lineHeight: 20 }, fg2]}>{e.preview}</Text>
                 </View>
               </View>
               <View style={{ alignItems: 'flex-end', gap: 2 }}>
@@ -218,15 +245,15 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           );
         })}
 
-        {view.nothing ? (
-          <Text style={[{ marginTop: 56, textAlign: 'center', fontSize: 14, lineHeight: 22 }, fg2]}>{view.nothing}</Text>
+        {view.nothing && !visibleQuestions.length ? (
+          <Text style={[{ marginTop: 56, textAlign: 'center', ...fontStyle(), fontSize: 14, lineHeight: 22 }, fg2]}>{view.nothing}</Text>
         ) : null}
 
         <View style={{ marginTop: 12, paddingHorizontal: 20, flexDirection: 'row', gap: 8 }}>
           <View style={{ height: 20, justifyContent: 'center' }}>
             <Icon name="info" size={15} strokeWidth={2} color={theme.fg2} />
           </View>
-          <Text style={[{ flex: 1, fontSize: 13, lineHeight: 20 }, fg2]}>{'既読の状態は、ほかの端末や\nデスクトップとそろいます。'}</Text>
+          <Text style={[{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>{'既読の状態は、ほかの端末や\nデスクトップとそろいます。'}</Text>
         </View>
       </>
     );
@@ -234,8 +261,8 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom }}
+      <ScrollView showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 28 + insets.bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={pull} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -262,11 +289,11 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           <View style={{ marginTop: 8, borderRadius: 18, backgroundColor: theme.fill2, paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Icon name="terminal" size={19} strokeWidth={2} />
-              <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{card.description || '操作の確認'}</Text>
+              <Text style={{ flex: 1, fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{card.description || '操作の確認'}</Text>
             </View>
             {card.command ? (
-              <ScrollView style={{ maxHeight: 160 }} nestedScrollEnabled>
-                <Text selectable style={{ fontFamily: 'monospace', fontSize: 13, lineHeight: 20, color: theme.fg }}>{card.command}</Text>
+              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 160 }} nestedScrollEnabled>
+                <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{card.command}</Text>
               </ScrollView>
             ) : null}
           </View>
@@ -274,7 +301,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
             <View style={{ height: 20, justifyContent: 'center' }}>
               <Icon name="clock" size={14} strokeWidth={2.2} color={theme.fg2} />
             </View>
-            <Text style={[{ flex: 1, fontSize: 13, lineHeight: 20 }, fg2]}>
+            <Text style={[{ flex: 1, ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>
               {`${approvalWhere(card, botOf(card))} · ${dayDiff(card.since, new Date()) === 0 ? clock(card.since) : runWhen(card.since)} から`}
             </Text>
           </View>
@@ -292,14 +319,14 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
         <BottomSheet visible={open === 'result'} onClose={() => setOpen(null)} title={entry.title}>
           <View style={{ marginTop: 2, paddingHorizontal: 4, height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 24, height: 24, marginLeft: -2, alignItems: 'center', justifyContent: 'center' }}>
-              <BotFace name={entry.bot ?? entry.profile} size={30} />
+              <BotAvatar row={rowOf(entry.bot ?? entry.profile)} size={30} box={24} />
             </View>
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg }}>{botOf(entry)}</Text>
-            <Text style={[{ fontSize: 12, lineHeight: 20 }, fg2]}>{runWhen(entry.delivered_at * 1000)}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{botOf(entry)}</Text>
+            <Text style={[{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 12, lineHeight: 20 }, fg2]}>{runWhen(entry.delivered_at * 1000)}</Text>
           </View>
           {output?.id === entry.session_id ? (
-            <ScrollView style={{ marginTop: 6, maxHeight: height * 0.5 }}>
-              <Text selectable style={{ paddingHorizontal: 4, fontSize: 15, lineHeight: 24, color: theme.fg }}>{output.text}</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 4 }} style={{ marginTop: 6, maxHeight: height * 0.5 }}>
+              <Markdown text={output.text} base={{ fontSize: 15, lineHeight: 24 }} onSurface />
             </ScrollView>
           ) : (
             <View accessible accessibilityLabel="読み込んでいます" style={{ height: 72, alignItems: 'center', justifyContent: 'center' }}>

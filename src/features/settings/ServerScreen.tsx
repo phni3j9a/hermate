@@ -8,7 +8,7 @@ import {
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { connectionStatus, hostOf, serverName } from '../connection';
 import { ServerRow } from './ServerRow';
 import { SIGN_OUT_COPY } from './SettingsScreen';
@@ -43,11 +43,11 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
         ? { tone: 'error', label: '応答がありません · たったいま確認' }
         : live;
   const https = snap.origin?.startsWith('https://');
-  const value = { fontSize: 15, lineHeight: 22, color: theme.fg };
+  const value = { ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         <Card>
           <ServerRow
             host={hostOf(snap.origin)}
@@ -57,7 +57,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
               check.kind === 'testing' ? (
                 <>
                   <Spinner size={12} />
-                  <Text style={{ fontSize: 13, lineHeight: 18, color: theme.fg2 }}>確認しています…</Text>
+                  <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>確認しています…</Text>
                 </>
               ) : undefined
             }
@@ -71,7 +71,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
         <SectionLabel inset={4} style={{ marginTop: 8 }}>サーバー</SectionLabel>
         <Card style={{ paddingHorizontal: 16, paddingVertical: 4 }}>
           <KeyValue label="アドレス" first>
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, color: theme.fg, fontFamily: 'monospace' }}>{snap.origin ?? '—'}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, color: theme.fg, ...fontStyle('400', true) }}>{snap.origin ?? '—'}</Text>
           </KeyValue>
           <KeyValue label="バージョン"><Text style={value}>{serverName(snap) ?? '—'}</Text></KeyValue>
           <KeyValue label="通信">
@@ -80,7 +80,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
               <Text style={value}>{https ? '暗号化（HTTPS）' : '暗号化なし（開発用）'}</Text>
             </View>
           </KeyValue>
-          <KeyValue label="応答"><Text style={[value, { fontVariant: ['tabular-nums'] }]}>{check.kind === 'ok' ? `${check.ms} ms` : '—'}</Text></KeyValue>
+          <KeyValue label="応答"><Text style={[value, TABULAR_NUMS]}>{check.kind === 'ok' ? `${check.ms} ms` : '—'}</Text></KeyValue>
         </Card>
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>サインイン</SectionLabel>
@@ -95,7 +95,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
             accessory={
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <AppIcon name="lock" size={14} strokeWidth={2.2} color={theme.fg2} />
-                <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>端末の安全な領域に保存</Text>
+                <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>端末の安全な領域に保存</Text>
               </View>
             }
           />
@@ -104,7 +104,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
         <Card style={{ marginTop: 16 }}>
           <ListRow icon="arrow-left-right" label="別のサーバーにつなぐ" onPress={() => setAsk('switch')} />
         </Card>
-        <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+        <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
           {'つなげるサーバーは 1 つです。\n切り替えるとサインアウトします。\n会話や Bot は元のサーバーに残ります。'}
         </Text>
 

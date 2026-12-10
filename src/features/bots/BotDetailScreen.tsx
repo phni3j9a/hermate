@@ -6,10 +6,13 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, EmptyState, HeaderBack, ScreenHeader, Separator, Spinner, Tap, useHeaderPad } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { displayStatus } from '../../hermes/computer/display-api';
+import { listConnectors, listMcpServers } from '../../hermes/connectors/connectors-api';
+import { appPhase } from '../../hermes/connectors/connectors-format';
 import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
 import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { CardRow } from './bot-parts';
@@ -33,15 +36,25 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const { saveMeta } = useBotActions();
   const toast = useToast();
   const [routines, setRoutines] = useState<number | null>(null);
+  const [connectors, setConnectors] = useState<number>();
+  const [running, setRunning] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   // switches show the new value at once; it is dropped (back to the server's) when the write settles
   const [pending, setPending] = useState<Partial<Record<Flag, boolean>>>({});
 
   useFocusEffect(useCallback(() => {
     let live = true;
+    setConnectors(undefined);
+    setRunning(false);
+    Promise.all([listConnectors(client, profile), listMcpServers(client, profile)])
+      .then(([apps, mcp]) => {
+        const active = apps.available ? apps.connectors.filter((r) => appPhase(r) === 'connected').length : 0;
+        if (live) setConnectors(active + mcp.servers.filter((s) => s.enabled).length);
+      }).catch(() => {});
+    displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
     // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
-    if (routineScope(profile) !== profile) return void setRoutines(null);
-    fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
+    if (routineScope(profile) !== profile) setRoutines(null);
+    else fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
     return () => { live = false; };
   }, [client, profile]));
 
@@ -77,15 +90,15 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
         <View style={{ alignItems: 'center' }}>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <BotAvatar row={row} meta={meta} size={112} />
           </View>
-          <Text accessibilityRole="header" style={{ marginTop: 2, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
+          <Text accessibilityRole="header" style={{ marginTop: 2, fontSize: 24, ...fontStyle('700'), lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
             {bot.name}
           </Text>
-          {bot.tag ? <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2, textAlign: 'center' }}>{bot.tag}</Text> : null}
+          {bot.tag ? <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2, textAlign: 'center' }}>{bot.tag}</Text> : null}
         </View>
 
         <Card style={{ marginTop: 20 }}>
@@ -95,9 +108,9 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
           <Separator left={48} />
-          <CardRow icon="plug" label="コネクタ" onPress={() => navigation.navigate('Main', { screen: 'Connectors' })} />
+          <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.navigate('Main', { screen: 'Connectors' })} />
           <Separator left={48} />
-          <CardRow icon="cpu" label="コンピューター" onPress={() => navigation.navigate('Computer', { profile })} />
+          <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
           <Separator left={48} />
           <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
             onChange: (on) => void updateBotsLocal((s) => setNotify(s, profile, on)).catch(() => toast.show('保存できませんでした')) }} />
@@ -119,7 +132,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
             style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
               flexDirection: 'row', alignItems: 'center', gap: 7 }}>
             <BotIcon name="pencil" size={17} strokeWidth={2.2} />
-            <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>編集</Text>
+            <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>編集</Text>
           </Tap>
         }
       />

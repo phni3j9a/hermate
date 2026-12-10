@@ -2,14 +2,17 @@
 // and (edit) deleting it. The look is drafted in avatar-draft.ts so the Avatar screen can change it before saving.
 // While the face is not fixed it follows the name (faceOf(profile name), as the list draws it).
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BotFace, Card, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
+import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_RE } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
+import { useModelOptions } from '../chat/hooks/useModelOptions';
+import { SheetRow } from '../groups/group-parts';
+import { setBotModel, shortModelName } from '../chat/logic/api';
 import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { AreaField, CardRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
@@ -24,9 +27,24 @@ function LookPill({ icon, label, onPress }: { icon: BotIconName; label: string; 
     <Tap accessibilityLabel={label} onPress={onPress} style={{ height: 44, justifyContent: 'center' }}>
       <View style={{ height: 34, paddingLeft: 12, paddingRight: 14, borderRadius: 17, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <BotIcon name={icon} size={16} strokeWidth={2} />
-        <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg }}>{label}</Text>
+        <Text style={{ fontSize: 13, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
       </View>
     </Tap>
+  );
+}
+
+type ModelChoice = { model: string; provider: string };
+function DraftModelList({ choice, pick }: { choice: ModelChoice | null; pick: (c: ModelChoice | null) => void }) {
+  const options = useModelOptions();
+  const { height } = useWindowDimensions();
+  const models = options.providers.flatMap((p) => (p.models ?? []).map((model) => ({ model, provider: p.slug, name: p.name })));
+  return (
+    <FlatList showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.55 }} data={models} keyExtractor={(m) => `${m.provider}:${m.model}`}
+      ListHeaderComponent={<SheetRow lead={<BotIcon name="cpu" size={20} />} title="既定のモデル" checked={!choice} onPress={() => pick(null)} />}
+      ListEmptyComponent={options.loading ? <View style={{ height: 52, justifyContent: 'center' }}><Spinner size={18} /></View>
+        : <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="モデルを再読み込み" onPress={() => void options.refresh()} />}
+      renderItem={({ item }) => <SheetRow lead={<BrandMark slug={item.provider} name={item.name} size={22} />} title={shortModelName(item.model)} sub={item.name}
+        checked={choice?.model === item.model && choice.provider === item.provider} onPress={() => pick(item)} />} />
   );
 }
 
@@ -54,7 +72,10 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const loadedSoul = useRef('');
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [asking, setAsking] = useState(false);
-  const made = useRef<string | null>(null); // a created Bot whose picture still has to be saved
+  const [modelOpen, setModelOpen] = useState(false);
+  const [choice, setChoice] = useState<ModelChoice | null>(null);
+  const model = profile ? bot.row?.model : choice?.model;
+  const made = useRef<string | null>(null); // a created Bot whose model or picture may still need saving
 
   const n = name.trim(), d = desc.trim();
   const slug = botProfileIdentity(n).slug;
@@ -109,6 +130,10 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           await setAvatar(made.current, draft.image);
           await saveMeta(made.current, { imageKind: 'photo' });
         }
+        if (choice) {
+          await setBotModel(client, made.current, choice.model, choice.provider);
+          await client.refreshProfiles().catch(() => {}); // saved already: a failed list read must not hold the form
+        }
       }
       navigation.goBack();
     } catch (e) {
@@ -130,7 +155,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
         <View style={{ alignItems: 'center' }}>
           <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Bot の画像' : 'Bot の顔'}
             style={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}>
@@ -161,8 +186,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         </View>
 
         <Card style={{ marginTop: 20 }}>
-          <CardRow icon="cpu" label="モデル" value={profile ? bot.row?.model || '既定のモデル' : '既定のモデル'}
-            onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : undefined} />
+          <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : '既定のモデル'}
+            onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : () => setModelOpen(true)} />
           <Separator left={48} />
           <CardRow icon="sliders-horizontal" label="詳細設定" value="スキル、ツール、MCP" disabled={!profile}
             onPress={() => profile && navigation.navigate('Skills', { profile })} />
@@ -181,6 +206,9 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           : <HeaderCircleButton icon="x" label="作成をやめる" onPress={() => navigation.goBack()} />}
         right={<HeaderAction label={profile ? '保存' : '作成'} disabled={!n || badName} busy={busy === 'save'} onPress={() => void save()} />}
       />
+      <BottomSheet title="モデル" visible={modelOpen} onClose={() => setModelOpen(false)}>
+        <DraftModelList choice={choice} pick={(c) => { hapticSelection(); setChoice(c); setModelOpen(false); }} />
+      </BottomSheet>
       <DeleteBotDialog visible={asking} name={bot.name} onCancel={() => setAsking(false)} onConfirm={remove} />
       {toast.node}
     </KeyboardAvoidingView>

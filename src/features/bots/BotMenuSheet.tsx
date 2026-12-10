@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SecondaryButton, Spinner, Tap, useKeyboardHeight, usePresence } from '../../components';
 import { useProfiles } from '../../hermes/client-context';
 import { addFolder, folderChoices } from '../../hermes/bots/local-state';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { guardMessage, useBotActions } from './bot-actions';
@@ -91,8 +91,8 @@ function MenuRow({ icon, iconColor, label, value, chevron, busy, disabled, onPre
           {pressed ? <View style={[StyleSheet.absoluteFill, { borderRadius: 16, backgroundColor: theme.fill }]} /> : null}
           {busy ? <View style={{ width: 20, alignItems: 'center' }}><Spinner size={16} /></View>
             : <BotIcon name={icon} size={20} strokeWidth={2} color={iconColor} />}
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
-          {value ? <Text numberOfLines={1} style={{ maxWidth: '40%', fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
+          <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
+          {value ? <Text numberOfLines={1} style={{ maxWidth: '40%', ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
           {chevron ? <BotIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
           {trailing}
         </>
@@ -130,7 +130,7 @@ function FolderPicker({ profile, done, runner }: { profile: string; done: () => 
   };
   return (
     <>
-      <ScrollView style={{ marginTop: 4, maxHeight: maxList }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ marginTop: 4, maxHeight: maxList }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View accessibilityRole="radiogroup" accessibilityLabel="フォルダへ移動">
           {choices.map((c) => {
             const on = c.id === current;
@@ -153,12 +153,12 @@ function FolderPicker({ profile, done, runner }: { profile: string; done: () => 
         <TextInput value={draft} onChangeText={setDraft} placeholder="新しいフォルダ" accessibilityLabel="新しいフォルダの名前"
           placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge} returnKeyType="done"
           onSubmitEditing={create} maxLength={60}
-          style={{ flex: 1, height: 44, padding: 0, fontSize: 16, color: theme.fg }} />
+          style={{ flex: 1, height: 44, padding: 0, ...fontStyle(), fontSize: 16, color: theme.fg }} />
         <Tap accessibilityLabel="作成" accessibilityState={{ disabled: !ok || !!busy }} disabled={!ok || !!busy} onPress={create}
           style={{ height: 44, justifyContent: 'center' }}>
           <View style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center' }}>
             <View style={[StyleSheet.absoluteFill, { borderRadius: 18, backgroundColor: ok ? theme.inv : theme.fill2 }]} />
-            <Text style={{ fontSize: 14, fontWeight: '600', color: ok ? theme.invfg : theme.fg2 }}>作成</Text>
+            <Text style={{ ...fontStyle('600'), fontSize: 14, color: ok ? theme.invfg : theme.fg2 }}>作成</Text>
           </View>
         </Tap>
       </View>
@@ -176,7 +176,7 @@ function FolderHead({ onBack, onClose }: { onBack?: () => void; onClose?: () => 
         </Tap>
       ) : null}
       <Text accessibilityRole="header" numberOfLines={1}
-        style={{ flex: 1, paddingLeft: onBack ? 0 : 4, fontSize: 18, fontWeight: '600', lineHeight: 26, color: theme.fg }}>
+        style={{ flex: 1, paddingLeft: onBack ? 0 : 4, ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
         フォルダへ移動
       </Text>
       {onClose ? <CloseButton onPress={onClose} /> : null}
@@ -208,10 +208,10 @@ export function DeleteBotDialog({ visible, name, onCancel, onConfirm }: { visibl
           style={{ paddingTop: 22, paddingHorizontal: 20, paddingBottom: 16, borderRadius: 28, backgroundColor: theme.surface,
             boxShadow: theme.elev2, gap: 8, opacity: progress,
             transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
-          <Text accessibilityRole="header" style={{ fontSize: 18, fontWeight: '600', lineHeight: 26, color: theme.fg }}>
+          <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
             {'Bot とプロファイルを\n削除しますか？'}
           </Text>
-          <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
             {`${name}と、その Hermes プロファイルを\n完全に削除します。\n元に戻せません。`}
           </Text>
           <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
@@ -221,7 +221,7 @@ export function DeleteBotDialog({ visible, name, onCancel, onConfirm }: { visibl
               style={{ flex: 1, height: 48, borderRadius: 24, backgroundColor: theme.red_t, flexDirection: 'row',
                 alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               <BotIcon name="trash-2" size={17} strokeWidth={2.2} color={theme.red} />
-              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>削除する</Text>
+              <Text style={{ ...fontStyle('600'), fontSize: 15, color: theme.fg }}>削除する</Text>
             </Tap>
           </View>
         </Animated.View>
@@ -238,9 +238,11 @@ export interface BotMenuSheetProps {
   onChat: () => void;
   /** 編集 (the sheet is already closing). */
   onEdit: () => void;
+  /** 画面を開く (the sheet is already closing); the row is shown only with it. */
+  onComputer?: () => void;
 }
 
-export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit }: BotMenuSheetProps) {
+export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit, onComputer }: BotMenuSheetProps) {
   const { theme } = useTheme();
   const bot = useBot(profile);
   const local = useBotsLocal(), rows = useProfiles();
@@ -272,8 +274,8 @@ export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit }: BotM
             <View style={{ marginTop: 8, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <BotAvatar row={bot.row} meta={meta} size={60} box={48} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', lineHeight: 24, color: theme.fg }}>{bot.name}</Text>
-                {bot.tag ? <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{bot.tag}</Text> : null}
+                <Text accessibilityRole="header" numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 24, color: theme.fg }}>{bot.name}</Text>
+                {bot.tag ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{bot.tag}</Text> : null}
               </View>
               <CloseButton onPress={onClose} />
             </View>
@@ -281,6 +283,7 @@ export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit }: BotM
               <MenuRow icon="star" label={meta.pinned ? 'お気に入りから外す' : 'お気に入りに追加'} busy={busy === 'fav'} disabled={!!busy}
                 onPress={() => run('fav', () => saveMeta(profile, { pinned: !meta.pinned }))} />
               <MenuRow icon="square-pen" label="新しい会話を始める" disabled={!!busy} onPress={leave(onChat)} />
+              {onComputer ? <MenuRow icon="monitor" label="画面を開く" disabled={!!busy} onPress={leave(onComputer)} /> : null}
               <MenuRow icon="pencil" label="編集" disabled={!!busy} onPress={leave(onEdit)} />
               <MenuRow icon="copy" label="複製" busy={busy === 'copy'} disabled={!!busy}
                 onPress={() => run('copy', () => duplicateBot(profile), onClose)} />

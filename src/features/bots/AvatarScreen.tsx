@@ -9,7 +9,7 @@ import { BotFace, Card, HeaderBack, ScreenHeader, SegmentedControl, Separator, S
 import { useHermesClient } from '../../hermes/client-context';
 import type { ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { getAvatarDraft, setAvatarDraft, shownFace, type AvatarDraft } from './avatar-draft';
 import { BotIcon } from './bot-icons';
 import { AreaField, CardRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
@@ -106,7 +106,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
         <View accessible accessibilityRole="image" accessibilityLabel={image ? '選んだ画像' : '選んだ顔'}
           style={{ height: 136, alignItems: 'center', justifyContent: 'center' }}>
           {image ? (
@@ -141,7 +141,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
               <Tap accessibilityLabel="ランダム" onPress={() => pickFace(randomFace(face, TILES))}
                 style={{ width: tile, height: 82, borderRadius: 22, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                 <BotIcon name="dices" size={24} strokeWidth={1.9} />
-                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.fg }}>ランダム</Text>
+                <Text style={{ fontSize: 12, ...fontStyle('600'), color: theme.fg }}>ランダム</Text>
               </Tap>
             </View>
             <Card style={{ marginTop: 16 }}>
@@ -156,17 +156,17 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
             <View style={{ marginTop: 16, gap: 6 }}>
               <AreaField label="どんなアイコンにしますか？" height={72} value={prompt} onChangeText={setPrompt}
                 placeholder="例: 丸いめがねをかけた、やさしい水色のキャラクター" />
-              <Text style={{ paddingHorizontal: 4, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>空のままなら、名前と説明から自動で作ります。</Text>
+              <Text style={{ paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>空のままなら、名前と説明から自動で作ります。</Text>
             </View>
             <Tap accessibilityLabel={busy ? '生成中' : image ? 'もう一度生成' : '生成'} accessibilityState={{ disabled: busy, busy }}
               disabled={busy} onPress={() => void generate()}
               style={{ marginTop: 16, height: 52, borderRadius: 26, backgroundColor: theme.inv, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               {busy ? <Spinner size={16} /> : <BotIcon name="sparkles" size={18} strokeWidth={2} color={theme.invfg} />}
-              <Text style={{ fontSize: 16, fontWeight: '600', color: theme.invfg }}>{busy ? '生成中…' : image ? 'もう一度生成' : '生成'}</Text>
+              <Text style={{ fontSize: 16, ...fontStyle('600'), color: theme.invfg }}>{busy ? '生成中…' : image ? 'もう一度生成' : '生成'}</Text>
             </Tap>
             <View accessible style={{ marginTop: 10, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
               <View style={{ height: 20, justifyContent: 'center' }}><BotIcon name="info" size={15} strokeWidth={2} color={theme.fg2} /></View>
-              <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{'サーバーに画像モデルが\n設定されているときに使えます。'}</Text>
+              <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{'サーバーに画像モデルが\n設定されているときに使えます。'}</Text>
             </View>
           </>
         ) : null}
@@ -178,7 +178,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
               <Separator left={48} />
               <CardRow icon="camera" label="カメラで撮る" onPress={() => void pick(true)} />
             </Card>
-            <Text style={{ marginTop: 10, paddingHorizontal: 4, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>PNG、JPEG、WebP、GIF が使えます。15 MB まで。</Text>
+            <Text style={{ marginTop: 10, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>PNG、JPEG、WebP、GIF が使えます。15 MB まで。</Text>
           </>
         ) : null}
 

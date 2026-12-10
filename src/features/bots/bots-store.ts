@@ -14,17 +14,20 @@ export function useBotsLocal() {
   return useSyncExternalStore(local.subscribe, local.get);
 }
 let attention: Record<string, string> = {};
+let asking: Record<string, boolean> = {}; // the prompt is a question (clarify), not an approval; changes with `attention`
 let attentionOwner: string | undefined;
 const noPrompts: Record<string, string> = {};
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-export function reportAttention(profile: string, on: boolean, text = '') {
-  if ((on ? text : undefined) === attention[profile]) return;
+export function reportAttention(profile: string, on: boolean, text = '', question = false) {
+  if ((on ? text : undefined) === attention[profile] && (on && question) === !!asking[profile]) return;
   attention = { ...attention, [profile]: text };
+  asking = { ...asking, [profile]: on && question };
   if (!on) delete attention[profile];
   for (const l of listeners) l();
 }
-export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus> {
+/** BotStatus per Bot, plus `question`: what it waits on is a question (clarify) rather than an approval. */
+export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & { question?: boolean }> {
   const client = useHermesClient();
   const { origin, username } = useAuthState();
   const owner = JSON.stringify([origin, username]);
@@ -32,7 +35,7 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus> {
   useEffect(() => {
     if (attentionOwner === owner) return;
     // Prompt text from another sign-in must not surface under a same-named bot.
-    if (attentionOwner !== undefined) attention = {};
+    if (attentionOwner !== undefined) { attention = {}; asking = {}; }
     attentionOwner = owner;
     for (const l of listeners) l();
   }, [owner]);
@@ -44,7 +47,7 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus> {
     if (!name) return;
     const p = e.payload;
     const text = p && ('question' in p ? p.question : 'description' in p ? p.description : undefined);
-    reportAttention(name, e.type.endsWith('.request'), typeof text === 'string' ? text : undefined);
+    reportAttention(name, e.type.endsWith('.request'), typeof text === 'string' ? text : undefined, e.type === 'clarify.request');
   }), [client, targets]);
   useFocusEffect(useCallback(() => {
     let generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
@@ -67,6 +70,6 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus> {
   }, [client, targets]));
   return useMemo(() => Object.fromEntries(rows.map(({ name }) => {
     const text = prompts[name];
-    return [name, { ...status[name], attention: typeof text === 'string', attentionText: text || undefined }];
+    return [name, { ...status[name], attention: typeof text === 'string', attentionText: text || undefined, question: typeof text === 'string' && !!asking[name] }];
   })), [rows, prompts, status]);
 }

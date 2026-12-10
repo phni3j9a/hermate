@@ -5,8 +5,10 @@ import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, Card, PrimaryButton, Spinner, TextButton, type IconName, type StatusTone } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { clock, dayDiff } from '../../hermes/routines/routine-format';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
+import { Fill } from '../chat/thread/Fill';
 import { hostOf, serverName } from '../connection';
 import { ServerRow } from '../settings/ServerRow';
 
@@ -17,6 +19,13 @@ const TIPS: [IconName, string][] = [
   ['shield-check', 'VPN（Tailscale など）がオンになっているか'],
   ['power', 'サーバーで Hermes が動いているか'],
 ];
+
+function lastConnection(timestamp: number) {
+  const date = new Date(timestamp);
+  const diff = dayDiff(timestamp, new Date());
+  const day = diff === 0 ? '今日' : diff === -1 ? '昨日' : `${date.getMonth() + 1}/${date.getDate()}`;
+  return `最後の接続 ${day} ${clock(timestamp)}`;
+}
 
 export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>) {
   const { theme } = useTheme();
@@ -46,7 +55,7 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
     },
   }[phase];
   const status: { tone: StatusTone; label: string } = {
-    down: { tone: 'idle' as const, label: 'つながっていません' },
+    down: { tone: 'idle' as const, label: snap.lastConnectedAt === null ? 'つながっていません' : lastConnection(snap.lastConnectedAt) },
     trying: { tone: 'busy' as const, label: '接続中…' },
     back: { tone: 'ok' as const, label: serverName(snap) ? `接続中 · ${serverName(snap)}` : '接続中' },
     auth: { tone: 'attention' as const, label: 'サインインが必要' },
@@ -79,24 +88,25 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
             height: 72,
             marginBottom: 10,
             borderRadius: 24,
-            backgroundColor: phase === 'back' ? theme.green_t : theme.fill,
+            backgroundColor: theme.fill,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
+          {phase === 'back' && <Fill radius={24} color={theme.green_t} />}
           {mark}
         </View>
         <Text
           accessibilityRole="header"
           accessibilityLiveRegion={phase === 'trying' || phase === 'back' ? 'polite' : 'none'}
-          style={{ fontSize: 22, fontWeight: '700', lineHeight: 30, color: theme.fg, textAlign: 'center' }}
+          style={{ fontSize: 22, ...fontStyle('700'), lineHeight: 30, color: theme.fg, textAlign: 'center' }}
         >
           {copy.title}
         </Text>
-        <Text style={{ maxWidth: 300, fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{copy.body}</Text>
+        <Text style={{ maxWidth: 300, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{copy.body}</Text>
 
         <Card style={{ marginTop: 14, alignSelf: 'stretch' }}>
-          <ServerRow host={host || '—'} tone={status.tone} status={status.label} minHeight={64} />
+          <ServerRow host={host || '—'} tone={status.tone} status={status.label} minHeight={64} iconSize={21} />
         </Card>
 
         {phase === 'down' ? (
@@ -104,7 +114,7 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
             {TIPS.map(([icon, text]) => (
               <View key={icon} style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 4 }}>
                 <AppIcon name={icon} size={18} color={theme.fg2} />
-                <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{text}</Text>
+                <Text style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{text}</Text>
               </View>
             ))}
           </View>
@@ -125,7 +135,7 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
           <PrimaryButton label="サインイン" onPress={() => navigation.navigate('SignIn')} />
         )}
         <TextButton label="接続先を確認" onPress={() => navigation.navigate('Server')} />
-        <Text style={{ minHeight: 20, textAlign: 'center', fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{foot}</Text>
+        <Text style={{ minHeight: 20, textAlign: 'center', ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{foot}</Text>
       </View>
     </View>
   );

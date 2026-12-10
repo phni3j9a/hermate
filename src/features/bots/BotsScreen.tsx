@@ -1,23 +1,25 @@
-// D-Bots / D-BotsEmpty: the Bot roster in collapsible folders, with the running / needs-you pill (→ Inbox), a filter
-// row while anything is running or waiting, the hidden Bots at the foot, and the long-press menu (D-BotMenu).
-// The quick-send dock is not implemented.
+// D-Bots / D-BotsEmpty: the Bot roster in collapsible folders, with the running / needs-you pill (→ Inbox), the groups
+// (two-line rows with their newest message), the hidden Bots at the foot, the create popover on +, the long-press
+// menu (D-BotMenu, its Bot's row lit while it is open) and the quick-send dock over the tab bar while a Bot is shown.
 import { useFocusEffect } from '@react-navigation/native';
-import { GroupIcon, RoomRow, SheetRow, useGroups } from '../groups/group-parts';
+import { GroupIcon, RoomRow, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  AppIcon, BottomSheet, SectionLabel, BotFace, EmptyState, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention,
-  useDockPad, useHeaderPad, useReducedMotion,
+  AppIcon, SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
+  TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight, useReducedMotion, type FloatingPopoverProps,
 } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
-import { buildRoster, timeLabel, type RosterBot, type RosterFilter } from '../../hermes/bots/roster';
+import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
+import { timeline } from '../../hermes/groups/group-format';
 import type { MainTabScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { BotMenuSheet } from './BotMenuSheet';
+import { QuickSendDock } from './QuickSendDock';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
 import { needsAttention } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
@@ -64,15 +66,16 @@ function SectionToggle({ title, open, dot, onPress, chevron = 'chevron-down', co
     <Tap accessibilityLabel={`${title}${count != null ? ` ${count} 件` : ''}${dot ? '、要対応あり' : ''}`}
       accessibilityState={{ expanded: open }} onPress={onPress}
       style={{ alignSelf: 'flex-start', height: 44, marginTop: down ? -2 : 4, marginBottom: down ? -2 : 0, paddingTop: down ? 4 : 0, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-      <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{title}</Text>
+      <Text style={{ ...fontStyle('600'), fontSize: 13, color: theme.fg2 }}>{title}</Text>
       <Turn name={chevron} turned={down ? !open : open} angle={down ? -90 : 90} />
-      {count != null ? <Text style={{ marginLeft: 3, fontSize: 13, fontWeight: '500', color: theme.fg2 }}>{count}</Text> : null}
+      {count != null ? <Text style={{ marginLeft: 3, ...fontStyle('500'), fontSize: 13, color: theme.fg2, ...TABULAR_NUMS }}>{count}</Text> : null}
       {dot ? <View style={{ marginLeft: 5, width: 7, height: 7, borderRadius: 3.5, backgroundColor: theme.yellow }} /> : null}
     </Tap>
   );
 }
 
-function BotRow({ bot, now, onPress, onMenu }: { bot: RosterBot; now: Date; onPress: () => void; onMenu: () => void }) {
+/** `highlighted`: its long-press menu is open (D-BotMenu lights the row navpill). */
+function BotRow({ bot, now, onPress, onMenu, highlighted }: { bot: RosterBot; now: Date; onPress: () => void; onMenu: () => void; highlighted?: boolean }) {
   const { theme } = useTheme();
   const time = bot.running ? 'いま' : timeLabel(bot.lastActive, now);
   const preview = bot.preview || 'まだ会話はありません';
@@ -82,8 +85,8 @@ function BotRow({ bot, now, onPress, onMenu }: { bot: RosterBot; now: Date; onPr
   const lead = (icon: React.ReactNode, word: string, rest?: string) => (
     <View style={{ minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
       {icon}
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, lineHeight: 20, color: theme.fg }}>
-        <Text style={{ fontWeight: '600' }}>{word}</Text>
+      <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+        <Text style={fontStyle('600')}>{word}</Text>
         {rest ? <Text style={{ color: theme.fg2 }}>{` · ${rest}`}</Text> : null}
       </Text>
     </View>
@@ -95,25 +98,26 @@ function BotRow({ bot, now, onPress, onMenu }: { bot: RosterBot; now: Date; onPr
       accessibilityActions={[{ name: 'longpress', label: 'メニューを開く' }]}
       onAccessibilityAction={(e) => e.nativeEvent.actionName === 'longpress' && onMenu()}
       style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      {highlighted ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.navpill }]} /> : null}
       <BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} running={bot.running} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <Text numberOfLines={1} style={[
-            { fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg },
+            { ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: theme.fg },
             bot.tag ? { flexShrink: 0, maxWidth: '65%' } : { flexShrink: 1 },
           ]}>{bot.name}</Text>
-          {bot.tag ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12, color: theme.fg2 }}>{bot.tag}</Text> : null}
+          {bot.tag ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, ...fontStyle(), fontSize: 12, color: theme.fg2 }}>{bot.tag}</Text> : null}
         </View>
         {bot.attention ? lead(<BotIcon name="shield-alert" size={15} strokeWidth={2.2} color={theme.yellow} />, '承認待ち', bot.attentionText)
           : bot.running ? lead(<View style={{ marginHorizontal: 1 }}><Spinner size={13} /></View>, '実行中', bot.preview)
-          : <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, color: bot.unread > 0 && bot.preview ? theme.fg : theme.fg2 }}>{preview}</Text>}
+          : <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: bot.unread > 0 && bot.preview ? theme.fg : theme.fg2 }}>{preview}</Text>}
       </View>
       {mark ? (
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
-          <Text style={{ fontSize: 12, lineHeight: 22, color: theme.fg2 }}>{time}</Text>
+          <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 22, color: theme.fg2, ...TABULAR_NUMS }}>{time}</Text>
           {mark === 'unread' ? (
             <View style={{ minWidth: 20, height: 20, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.badge, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.fg }}>{bot.unread > 99 ? '99+' : bot.unread}</Text>
+              <Text style={{ ...fontStyle('700'), fontSize: 12, color: theme.fg, ...TABULAR_NUMS }}>{bot.unread > 99 ? '99+' : bot.unread}</Text>
             </View>
           ) : (
             <View style={{ height: 20, justifyContent: 'center' }}>
@@ -122,27 +126,45 @@ function BotRow({ bot, now, onPress, onMenu }: { bot: RosterBot; now: Date; onPr
           )}
         </View>
       ) : time ? (
-        <Text style={{ alignSelf: 'flex-start', marginTop: 12, fontSize: 12, lineHeight: 22, color: theme.fg2 }}>{time}</Text>
+        <Text style={{ alignSelf: 'flex-start', marginTop: 12, ...fontStyle(), fontSize: 12, lineHeight: 22, color: theme.fg2, ...TABULAR_NUMS }}>{time}</Text>
       ) : null}
     </PressableRow>
   );
 }
 
-/** A filter chip (STYLES chip) in a 44 dp target; the chosen one is inv. */
-function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+/** STYLES poprow: 48 dp, a 20 dp icon and a 15/500 label; the pressed fill is PressableRow's layer. */
+function PopRow({ icon, label, onPress }: { icon: GroupIconName; label: string; onPress: () => void }) {
   const { theme } = useTheme();
   return (
-    <Tap accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={onPress}
-      style={{ height: 44, justifyContent: 'center' }}>
-      <View style={{ height: 26, paddingHorizontal: 10, borderRadius: 13, justifyContent: 'center' }}>
-        <View style={[StyleSheet.absoluteFill, { borderRadius: 13, backgroundColor: on ? theme.inv : theme.fill }]} />
-        <Text style={{ fontSize: 13, fontWeight: '500', lineHeight: 20, color: on ? theme.invfg : theme.fg }}>{label}</Text>
-      </View>
-    </Tap>
+    <PressableRow accessibilityLabel={label} onPress={onPress}
+      style={{ height: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <GroupIcon name={icon} size={20} strokeWidth={2} />
+      <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, color: theme.fg }}>{label}</Text>
+    </PressableRow>
   );
 }
 
-const NO_MATCH: Record<RosterFilter, string> = { all: '', running: '実行中の Bot はありません', attention: '要対応の Bot はありません' };
+type Box = NonNullable<FloatingPopoverProps['anchor']>;
+
+/** A room's newest message (from its last 20 events) and whether it waits on the user; a failed read leaves that part out. */
+async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promise<RoomPreview> {
+  const tail = (latest: number) => api.log(room.room_id, Math.max(0, latest - 20), 20);
+  const [state, events] = await Promise.all([
+    api.state(room.room_id).catch(() => null),
+    // latest_seq may be missing from the list (older gateways): the first page then names the real end
+    tail(room.latest_seq ?? 0)
+      .then((page) => (page.has_more && page.latest_seq > (room.latest_seq ?? 0) ? tail(page.latest_seq) : page))
+      .then((page) => page.events, () => []),
+  ]);
+  const last = timeline(events, room.members).reverse().find((i) => i.kind === 'bot' || i.kind === 'user');
+  const driver = state?.driver_status;
+  return {
+    text: last && stripPreviewMarkdown(last.body),
+    who: last && (last.kind === 'user' ? 'あなた' : last.label),
+    at: (last ? events.find((e) => e.event_id === last.key) : events[events.length - 1])?.created_at,
+    attention: !!driver && (driver.blocked || !!driver.pending_actions?.length),
+  };
+}
 
 export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   const { theme } = useTheme();
@@ -162,90 +184,111 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
     return out;
   }, [chats, inbox.approvals]);
   const top = useHeaderPad();
-  const bottom = useDockPad('dockt');
-  const [filter, setFilter] = useState<RosterFilter>('all');
   const [showHidden, setShowHidden] = useState(false);
   const [menu, setMenu] = useState({ profile: '', open: false });
   const [refreshing, setRefreshing] = useState(false);
-  const roster = useMemo(() => buildRoster(rows, { folders: local.folders, status, seen: local.seen, filter }),
-    [rows, local.folders, local.seen, status, filter]);
-  const { attention } = roster.counts;
-  const running = roster.counts.running + inbox.items.filter((i) => i.running).length;
+  const roster = useMemo(() => buildRoster(rows, { folders: local.folders, status, seen: local.seen, filter: 'all' }),
+    [rows, local.folders, local.seen, status]);
+  // the quick-send recipients: every shown Bot in roster order (folded sections included)
+  const shown = useMemo(() => roster.sections.flatMap((s) => s.bots), [roster]);
+  const docked = shown.length > 0;
+  const keyboard = useKeyboardHeight(), foot = useDockFoot();
+  // with the keyboard up the dock rides on it: the last rows stay reachable above it
+  const bottom = useDockPad(docked ? 'dock' : 'dockt') + (docked ? Math.max(0, keyboard - TAB_ROW - foot) : 0);
   const now = new Date();
-
-  // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
-  const inboxAttention = needsAttention(inbox.items, inbox.approvals);
-  useEffect(() => { setTabAttention('bots', inboxAttention || attention > 0); }, [inboxAttention, attention]);
-  // a Bot seen for the first time starts read
-  useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
 
   const api = useGroups();
   const { state } = useAuthState();
-  const [rooms, setRooms] = useState<Room[]>([]), [chooseCreate, setChooseCreate] = useState(false);
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [previews, setPreviews] = useState<Record<string, RoomPreview>>({});
+  const attention = roster.counts.attention + rooms.filter((r) => previews[r.room_id]?.attention).length;
+  const running = roster.counts.running + inbox.items.filter((i) => i.running).length;
+
+  // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
+  const inboxAttention = needsAttention(inbox.items, inbox.approvals);
+  // (again after each Inbox refresh: its store sets the dot from its own part alone)
+  useEffect(() => { setTabAttention('bots', inboxAttention || attention > 0); }, [inbox.items, inbox.approvals, inboxAttention, attention]);
+  // a Bot seen for the first time starts read
+  useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
+
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   useFocusEffect(useCallback(() => {
-    let active = true, generation = 0;
-    // A failed read keeps the last list (a transient error must not hide the groups).
+    let active = true, generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    // A failed read keeps the last list (a transient error must not hide the groups); the previews follow quietly.
     const load = loadRooms.current = async () => {
       const n = ++generation;
-      const rooms = await api.list().catch(() => null);
-      if (active && rooms && n === generation) setRooms(rooms);
+      const list = await api.list().catch(() => null);
+      if (!active || !list || n !== generation) return;
+      setRooms(list);
+      const read = await Promise.all(list.map((r) => readPreview(api, r).catch((): RoomPreview => ({}))));
+      if (active && n === generation) setPreviews(Object.fromEntries(list.map((r, i) => [r.room_id, read[i]])));
     };
     void load();
-    const off = client.onEvent(e => { if (e.type === 'groups.changed') void load(); });
-    return () => { active = false; loadRooms.current = async () => {}; off(); };
+    const off = client.onEvent((e) => {
+      if (e.type !== 'groups.changed') return;
+      clearTimeout(timer); // a burst of changes reads once
+      timer = setTimeout(() => void load(), 500);
+    });
+    return () => { active = false; clearTimeout(timer); loadRooms.current = async () => {}; off(); };
   }, [api, client, state]));
   const refresh = () => {
     setRefreshing(true);
     Promise.all([Promise.resolve().then(() => client.refreshProfiles()).catch(() => {}), loadRooms.current()])
       .finally(() => setRefreshing(false));
   };
-  const createSheet = <BottomSheet title="作成" visible={chooseCreate} onClose={() => setChooseCreate(false)}>
-    <View style={{ marginTop: 6 }}>
-      <SheetRow lead={<AppIcon name="face" size={20} />} title="新しい Bot" onPress={() => { setChooseCreate(false); navigation.navigate('BotEdit'); }} />
-      <SheetRow lead={<GroupIcon name="users" size={20} />} title="新しいグループチャット" onPress={() => { setChooseCreate(false); navigation.navigate('GroupNew'); }} />
+
+  // the create menu hangs from + (mock: right 12, under the header)
+  const plusRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [create, setCreate] = useState<{ open: boolean; anchor?: Box }>({ open: false });
+  const closeCreate = () => setCreate((c) => ({ ...c, open: false }));
+  const createAnd = (go: () => void) => () => { closeCreate(); go(); };
+  const createMenu = (
+    <FloatingPopover visible={create.open} onClose={closeCreate} anchor={create.anchor} align="right" width={232} accessibilityLabel="作成">
+      <View style={{ padding: 6 }}>
+        <PopRow icon="face" label="新しい Bot" onPress={createAnd(() => navigation.navigate('BotEdit'))} />
+        <PopRow icon="users" label="新しいグループチャット" onPress={createAnd(() => navigation.navigate('GroupNew'))} />
+      </View>
+    </FloatingPopover>
+  );
+  const plus = (
+    <View ref={plusRef} collapsable={false}>
+      <Tap accessibilityLabel="Bot またはグループを作成" accessibilityState={{ expanded: create.open }}
+        onPress={() => plusRef.current?.measureInWindow((x, y, width, height) => setCreate({ open: true, anchor: { x, y, width, height } }))}
+        style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.inv, boxShadow: theme.elev, alignItems: 'center', justifyContent: 'center' }}>
+        <AppIcon name="plus" size={22} strokeWidth={2.3} color={theme.invfg} />
+      </Tap>
     </View>
-  </BottomSheet>;
-  const create = () => navigation.navigate('BotEdit');
+  );
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
   const row = (bot: RosterBot) => (
-    <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })} />
+    <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })}
+      highlighted={menu.open && menu.profile === bot.row.name} />
   );
-  const plus = <HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="作成" onPress={() => setChooseCreate(true)} />;
 
   if (!rows.length && !rooms.length) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }}
+        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }} showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
           <EmptyState
             mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotFace name="haru" size={96} /></View>}
             title="Bot はまだありません"
             body={'名前と役割を決めるだけで作れます。\n記憶とスキルは Bot ごとに分かれます。'}>
-            <PrimaryButton label="Bot を作成" icon="plus" onPress={create} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+            <PrimaryButton label="Bot を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
           </EmptyState>
         </ScrollView>
-        <ScreenHeader right={plus} />{createSheet}
+        <ScreenHeader right={plus} />{createMenu}
       </View>
     );
   }
 
   const lone = roster.sections.length === 1 && roster.sections[0].key === 'none';
-  const filters = roster.counts.running + attention > 0 || filter !== 'all';
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}
+      <ScrollView contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }} showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} progressViewOffset={top}
           colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
-        {filters ? (
-          <View accessibilityRole="radiogroup" accessibilityLabel="表示する Bot" style={{ marginTop: -6, paddingHorizontal: 16, flexDirection: 'row', gap: 8 }}>
-            <Chip label="すべて" on={filter === 'all'} onPress={() => setFilter('all')} />
-            <Chip label={`実行中 ${roster.counts.running}`} on={filter === 'running'} onPress={() => setFilter('running')} />
-            <Chip label={`要対応 ${attention}`} on={filter === 'attention'} onPress={() => setFilter('attention')} />
-          </View>
-        ) : null}
-
         {roster.sections.map((s) => {
           const open = lone || !local.collapsed[s.key];
           return (
@@ -261,13 +304,10 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
           );
         })}
 
-        {filter !== 'all' && !roster.sections.length && !roster.hidden.length ? (
-          <Text style={{ paddingHorizontal: 16, paddingTop: 12, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{NO_MATCH[filter]}</Text>
-        ) : null}
-
-        {filter === 'all' && rooms.length > 0 && <>
+        {rooms.length > 0 && <>
           <SectionLabel>グループ</SectionLabel>
-          {rooms.map(room => <RoomRow key={room.room_id} room={room} onPress={() => navigation.navigate('Group', { groupId: room.room_id })} />)}
+          {rooms.map(room => <RoomRow key={room.room_id} room={room} preview={previews[room.room_id]} now={now}
+            onPress={() => navigation.navigate('Group', { groupId: room.room_id })} />)}
         </>}
         {roster.hidden.length ? (
           <>
@@ -278,6 +318,8 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
         ) : null}
       </ScrollView>
 
+      {docked ? <QuickSendDock bots={shown} onSent={open} /> : null}
+
       <ScreenHeader
         left={<HeaderCircleButton icon="search" iconSize={21} label="Bot とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />}
         center={
@@ -287,8 +329,8 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
             {([['実行中', running, theme.blue], ['要対応', attention, theme.yellow]] as const).map(([label, n, color]) => (
               <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Dot color={color} pulse={label === '実行中' && n > 0} />
-                <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
-                <Text style={{ fontSize: 13, lineHeight: 20, fontWeight: '600', color: theme.fg }}>{n}</Text>
+                <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+                <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{n}</Text>
               </View>
             ))}
           </Tap>
@@ -296,9 +338,10 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
         right={plus}
       />
 
-      {createSheet}
+      {createMenu}
       <BotMenuSheet profile={menu.profile} visible={menu.open} onClose={() => setMenu((m) => ({ ...m, open: false }))}
-        onChat={() => open(menu.profile)} onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })} />
+        onChat={() => open(menu.profile)} onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })}
+        onComputer={() => navigation.navigate('Computer', { profile: menu.profile })} />
     </View>
   );
 }

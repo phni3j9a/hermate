@@ -4,9 +4,9 @@
 // turns (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
 // The + attaches photos and files (D-ChatRich) and the mic dictates into the box (D-ChatDictate, no voice chat).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Text, View } from 'react-native';
+import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, EmptyState, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useDockFoot, useDockPad, useKeyboardHeight } from '../../components';
+import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useDockFoot, useDockPad, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, type ChatItem, type ToolItem } from '../../hermes/bots/canonical-chat';
 import { markSeen } from '../../hermes/bots/local-state';
@@ -14,11 +14,14 @@ import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { promptText, splitAttachments, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { AttachMenu } from '../chat/thread/Attachments';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
+import type { ToolPart } from '../chat/logic/thread';
+import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
+import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
@@ -27,9 +30,11 @@ import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type P
 import { useToast } from './Toast';
 import { useBot } from './use-bot';
 
+const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
 /** A turn streaming in (ours or another surface's), keyed by its admission_id. */
-interface Live { id: string; text: string; tools: ToolItem[]; started: boolean; done: boolean; ts: number }
+type DetailTool = ToolItem & Partial<Pick<ToolPart, 'args' | 'output' | 'progress' | 'startedAt' | 'endedAt'>>;
+interface Live { id: string; text: string; tools: DetailTool[]; started: boolean; done: boolean; ts: number }
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. */
 type Tail = ({ t: 'live' } & Live) | { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[] };
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
@@ -38,6 +43,8 @@ type Row = ChatItem | { kind: 'card'; key: string; card: Prompt };
 /** The event payload fields this screen reads (the union of the turn / tool / prompt payloads). */
 interface Loose {
   text?: unknown; tool_id?: string; name?: string; context?: string | null; labels?: { text?: string }[] | null; status?: string | null;
+  args?: unknown; input?: unknown; preview?: string; args_text?: string; result_text?: string; summary?: string; result?: unknown; output?: unknown;
+  message?: string; percent?: number; progress?: number; error?: string;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
 }
 
@@ -47,11 +54,21 @@ const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test aut
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
 
-function upsertTool(tools: ToolItem[], p: Loose, done: boolean): ToolItem[] {
-  const key = p.tool_id!, name = p.name || 'tool', label = p.labels?.[0]?.text || p.context || name;
-  const i = tools.findIndex((t) => t.key === key);
-  if (i < 0) return [...tools, { key, name, label, done }];
-  return tools.map((t, j) => (j === i ? { ...t, done: t.done || done, label: t.label === t.name ? label : t.label } : t));
+function upsertTool(tools: DetailTool[], p: Loose, type: string, at: number): DetailTool[] {
+  const key = p.tool_id!, i = tools.findIndex((t) => t.key === key), prev = tools[i];
+  const name = p.name || prev?.name || 'tool';
+  const next: DetailTool = { ...prev, key, name, label: p.labels?.[0]?.text || p.context || p.preview || p.args_text || prev?.label || name,
+    args: p.args ?? p.input ?? p.args_text ?? prev?.args, done: !!prev?.done };
+  if (type === 'tool.start') next.startedAt = at;
+  if (type === 'tool.progress') next.progress = p.message || String(p.percent ?? p.progress ?? '');
+  if (type === 'tool.complete') {
+    const result = p.result as { error?: unknown; status?: string } | null;
+    const output = p.output ?? p.result;
+    next.done = true; next.endedAt = at;
+    next.failed = !!(p.error || result?.error) || ['error', 'failed', 'failure', 'timeout'].includes(result?.status ?? p.status ?? '');
+    next.output = p.result_text || p.summary || (typeof output === 'string' ? output : output != null ? JSON.stringify(output, null, 2) : '') || p.error || '';
+  }
+  return i < 0 ? [...tools, next] : tools.map((t, j) => j === i ? next : t);
 }
 
 export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>) {
@@ -199,7 +216,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   useEffect(() => {
     if (snapped.current) {
       const c = cards[0];
-      reportAttention(profile, cards.length > 0, c ? c.question || c.description || c.command || '' : '');
+      reportAttention(profile, cards.length > 0, c ? c.question || c.description || c.command || '' : '', c?.kind === 'clarify');
     }
   }, [cards, profile]);
 
@@ -226,11 +243,14 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
       case 'message.start': // a turn may stream in segments: keep a paragraph break between them
         if (id) live(id, (l) => ({ ...l, started: true, text: l.text && !l.text.endsWith('\n\n') ? l.text + '\n\n' : l.text }));
         break;
-      case 'message.delta': // a turn joined midway (no start seen) shows only its spinner and tools: no half sentence
+      case 'message.delta': // a turn joined midway (no start seen) shows only its pulse and tools: no half sentence
         if (id && typeof p.text === 'string') { const d = p.text; live(id, (l) => (l.started ? { ...l, text: l.text + d } : l)); }
         break;
       case 'tool.start': case 'tool.progress': case 'tool.complete':
-        if (id && p.tool_id) live(id, (l) => ({ ...l, tools: upsertTool(l.tools, p, e.type === 'tool.complete') }));
+        if (id && p.tool_id) {
+          const at = Date.now();
+          live(id, (l) => ({ ...l, tools: upsertTool(l.tools, p, e.type, at) }));
+        }
         break;
       case 'message.complete':
         if (id) { ended.current.add(id); live(id, (l) => ({ ...l, done: true }), false); }
@@ -286,6 +306,16 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     }
   }, [client, profile, finish, setOwn, toast, draft.clear, draft.restore]);
 
+  const held = useRef<string | undefined>(undefined);
+  useEffect(() => { held.current ??= takeQuickSend(profile); }, [profile]);
+  useEffect(() => {
+    const value = held.current;
+    if (!value || (canWrite && phase === 'loading')) return;
+    held.current = undefined;
+    if (phase === 'ready' && sid.current && canWrite && !ownRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
+    else setText((v) => v ? `${value}\n${v}` : value);
+  }, [phase, canWrite, send]);
+
   const stop = useCallback(async () => {
     const o = ownRef.current, id = sid.current;
     if (!o || o.gen == null || o.stopping || !id) return;
@@ -318,6 +348,40 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
     return list.reverse(); // newest first for the inverted list
   }, [base, tail, cards]);
+  const [toolKey, setToolKey] = useState<string | null>(null);
+  const detail = useMemo((): ToolPart | null => {
+    if (toolKey) for (const row of data) {
+      const t: DetailTool | undefined = row.kind === 'bot' ? row.tools.find((v) => v.key === toolKey) : undefined;
+      if (t) return { type: 'tool', toolId: t.key, name: t.name, args: t.args, preview: t.label, progress: t.progress ?? '',
+        output: t.output ?? '', startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null, status: !t.done ? 'running' : t.failed ? 'error' : 'done' };
+    }
+    return null;
+  }, [data, toolKey]);
+  // Persisting a turn replaces live tool IDs with transcript row IDs; keep its open detail until dismissed.
+  const lastDetail = useRef<ToolPart | null>(null);
+  useEffect(() => { if (detail || !toolKey) lastDetail.current = detail; }, [detail, toolKey]);
+  const list = useRef<FlatList<Row>>(null);
+  const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  const hits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
+  }, [query, data]);
+  const pos = Math.min(hit, hits.length - 1), index = hits[pos], highlight = data[index]?.key;
+  const retryScroll = useRef<ReturnType<typeof setTimeout>>(undefined), retries = useRef(0);
+  useEffect(() => {
+    retries.current = 0;
+    if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    return () => clearTimeout(retryScroll.current);
+  }, [index, highlight]);
+  const closeSearch = useCallback(() => { setSearch(false); setQuery(''); setHit(0); }, []);
+  useEffect(() => {
+    if (!search) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused()) return false;
+      closeSearch(); return true;
+    });
+    return () => sub.remove();
+  }, [search, closeSearch, navigation]);
   // The copy / regenerate row goes under the newest Bot turn once it has finished. A routine's result has no
   // prompt of the person's to send again.
   const { lastBot, regenFrom } = useMemo(() => {
@@ -339,17 +403,17 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   const renderItem = useCallback(({ item }: { item: Row }) => {
     switch (item.kind) {
       case 'day': return <DayMark label={item.label} />;
-      case 'user': return <UserBubble text={item.text} attachments={item.attachments} />;
+      case 'user': return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} />;
       case 'notice': return <Notice text={item.text} />;
       case 'card': return item.card.kind === 'approval'
         ? <ApprovalCard card={item.card} onAnswer={(v) => respond(item.card, v)} />
         : <ClarifyCard card={item.card} who={who} onAnswer={(v) => respond(item.card, v)} />;
       default: {
         const actions = item.key === lastBot;
-        return <BotTurn item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        return <BotTurn highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, lastBot, canRegen, regen, openRoutines, respond]);
+  }, [who, lastBot, canRegen, regen, openRoutines, respond, highlight]);
 
   const room = (dockH || dockPad - 8) + 8 + keyboard; // the dock's height plus the mock's 8 px (dockbpad 84 over a 76 px dock)
   const typed = text.trim() !== '';
@@ -366,7 +430,13 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       {phase === 'ready' && data.length ? (
         <FlatList
-          inverted
+          ref={list} inverted showsVerticalScrollIndicator={false}
+          onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
+            if (missed !== index || retries.current++ >= 4) return;
+            list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
+            clearTimeout(retryScroll.current);
+            retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
+          }}
           data={data}
           keyExtractor={(x) => x.key}
           renderItem={renderItem}
@@ -376,7 +446,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + 72 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + (search ? 116 : 72) }}
           ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
         />
       ) : phase === 'ready' ? (
@@ -397,41 +467,58 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
         {canWrite ? (
           <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
             placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
-            onSend={() => void send(text.trim(), true, draft.items)} canSend={canSend}
+            onSend={() => { hapticLight(); void send(text.trim(), true, draft.items); }} canSend={canSend}
             running={!!own} canStop={stoppable} onStop={() => void stop()} />
         ) : (
-          <View accessible style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
+          <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <AppIcon name="flask-conical" size={16} strokeWidth={2.2} color={theme.warnfg} />
-            <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: theme.warnfg }}>{`テストモード:\n送信できるのは ${TEST_PROFILE} だけです`}</Text>
+            <View style={{ flex: 1 }}>
+              {text ? <TextInput accessibilityLabel="未送信のメッセージ" value={text} onChangeText={setText}
+                style={{ ...fontStyle(), fontSize: 16, color: theme.warnfg }} /> : null}
+              <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.warnfg }}>{`テストモード:\n送信できるのは ${TEST_PROFILE} だけです`}</Text>
+            </View>
           </View>
         )}
       </View>
 
-      {phase !== 'error' && !online ? (
+      {phase !== 'error' && !online && !search ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 4, top: top + 60, left: 0, right: 0, alignItems: 'center' }}>
           <Tap accessibilityRole={reconnecting ? 'text' : 'button'} accessibilityLiveRegion="polite" disabled={reconnecting}
             onPress={() => navigation.navigate('Offline', { reason: auth.state === 'auth_expired' ? 'auth' : 'down' })}
             style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             {reconnecting ? <Spinner size={14} /> : <AppIcon name="cloud-off" size={16} strokeWidth={2.2} color={theme.yellow} />}
-            <Text style={{ fontSize: 14, fontWeight: '500', lineHeight: 20, color: theme.fg }}>{reconnecting ? '再接続しています…' : '接続が切れました'}</Text>
+            <Text style={{ fontSize: 14, ...fontStyle('500'), lineHeight: 20, color: theme.fg }}>{reconnecting ? '再接続しています…' : '接続が切れました'}</Text>
           </Tap>
         </View>
       ) : null}
 
       <ScreenHeader
-        left={<HeaderCircleButton icon="arrow-left" label="Bot の一覧に戻る" onPress={() => navigation.goBack()} />}
+        left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Bot の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
           <Tap accessibilityLabel={`${bot.name}の詳細を開く`} onPress={() => navigation.navigate('BotDetail', { profile })}
             style={{ flexShrink: 1, marginHorizontal: 8, height: 44, paddingLeft: 7, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
               boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, fontWeight: '600', color: theme.fg }}>{bot.name}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
             <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
           </Tap>
         }
-        right={<HeaderCircleButton icon="search" label="Bot とメッセージを検索" iconSize={21} onPress={() => navigation.navigate('BotSearch')} />}
+        right={<HeaderCircleButton icon="search" label="この会話を検索" iconSize={21} onPress={() => search ? closeSearch() : setSearch(true)} />}
       />
+      {search && <View style={{ position: 'absolute', top: top + 60, left: 12, right: 12, zIndex: 5, height: 44, borderRadius: 22,
+        backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
+        <AppIcon name="search" size={17} color={theme.fg2} />
+        <TextInput autoFocus accessibilityLabel="この会話を検索" placeholder="この会話を検索" placeholderTextColor={theme.fg2} value={query}
+          onChangeText={(v) => { setQuery(v); setHit(0); }} style={{ ...fontStyle(), flex: 1, minWidth: 0, paddingHorizontal: 7, fontSize: 15, color: theme.fg }} />
+        <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>{pos + 1} / {hits.length}</Text>
+        {[-1, 1].map((step) => <Tap key={step} disabled={hits.length < 2} accessibilityLabel={step < 0 ? '前の一致' : '次の一致'}
+          onPress={() => setHit((pos + step + hits.length) % hits.length)} style={SEARCH_HIT}>
+          <View style={{ transform: [{ rotate: step < 0 ? '0deg' : '180deg' }] }}><AppIcon name="chevron-down" size={16} color={theme.fg2} /></View>
+        </Tap>)}
+        <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
+      </View>}
+      <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
       <AttachMenu visible={draft.menu} bottom={keyboard + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View>

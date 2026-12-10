@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppSwitch, BotFace, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PrimaryButton,
+  AppSwitch, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PrimaryButton,
   ScreenHeader, Tap, useHeaderPad,
 } from '../../components';
 import {
@@ -12,7 +12,9 @@ import {
 } from '../../hermes/routines/routine-format';
 import { routineScope, type Routine } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useProfiles } from '../../hermes/client-context';
+import { BotAvatar } from '../bots/BotAvatar';
 import { Icon } from './icons';
 import { AlertLine, Code, Line, Loading, nextText, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
 import { useRoutines } from './use-routines';
@@ -23,6 +25,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
   const top = useHeaderPad(66);
   const scope = routineScope(route.params?.profile);
   const nameOf = useBotName();
+  const profiles = useProfiles();
   const bot = nameOf(scope);
   const title = scope ? `${bot}のルーティン` : 'ルーティン';
   const { jobs, error, refreshing, refresh, reload, toggle, remove } = useRoutines(scope);
@@ -33,7 +36,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
   const [failed, setFailed] = useState<string | null>(null);
   const job = sel && (jobs?.find((j) => j.id === sel.id) ?? sel);
   const create = () => navigation.navigate('RoutineNew', { profile: scope });
-  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 };
+  const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const alert = failed ?? error;
   // the page's 16 dp padding + 24 = the mock's 40 dp around an empty state
   const empty = { paddingHorizontal: 24, paddingBottom: 40 };
@@ -45,7 +48,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
         <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
           <Tap accessibilityLabel={`${j.title}の詳細`} onPress={() => { setSel(j); setShown(true); }}
             style={{ flex: 1, paddingVertical: 15, paddingLeft: 16, paddingRight: 4, gap: 8 }}>
-            <Text style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: j.enabled ? theme.fg : theme.fg2 }}>{j.title}</Text>
+            <Text style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: j.enabled ? theme.fg : theme.fg2 }}>{j.title}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <ScheduleChip label={scheduleLabel(j.schedule, j.runAt)} />
               {next ? <Text numberOfLines={1} style={[note, { flexShrink: 1 }]}>{next}</Text> : null}
@@ -106,7 +109,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView
+      <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, gap: 12, paddingTop: top, paddingBottom: 16 + insets.bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => { setFailed(null); void refresh(); }} progressViewOffset={top}
@@ -122,11 +125,9 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
           <View pointerEvents="none" accessible accessibilityRole="header" accessibilityLabel={title}
             style={{ flex: 1, height: 44, marginHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
             {scope ? (
-              <View style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center', overflow: 'visible' }}>
-                <BotFace name={scope} size={34} />
-              </View>
+              <BotAvatar row={profiles.find(p => p.name === scope) ?? { name: scope, path: '' }} size={34} box={26} />
             ) : null}
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, fontWeight: '600', lineHeight: 24, color: theme.fg }}>{title}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>{title}</Text>
           </View>
         }
         right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="ルーティンを作成" onPress={create} />}
@@ -151,7 +152,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
         title="ルーティンを削除しますか？"
         body={`「${job?.title ?? ''}」を削除します。\nこの操作は取り消せません。`}
         confirmLabel="削除"
-        confirmIcon="x"
+        confirmIcon="trash-2"
         onCancel={() => setAsk(false)}
         onConfirm={() => {
           setAsk(false);
@@ -173,7 +174,7 @@ function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: stri
         <Line label="状態">{job.state === 'completed' ? '完了' : job.enabled ? '有効' : '一時停止中'}</Line>
         <Line label="スケジュール">
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 22, color: theme.fg }}>{scheduleLabel(job.schedule, job.runAt)}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{scheduleLabel(job.schedule, job.runAt)}</Text>
             {job.schedule ? <Code onCard>{job.schedule}</Code> : null}
           </View>
         </Line>
@@ -187,14 +188,14 @@ function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: stri
           <View style={{ height: 20, justifyContent: 'center' }}>
             <Icon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />
           </View>
-          <Text numberOfLines={3} style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.fg }}>{job.issue}</Text>
+          <Text numberOfLines={3} style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>{job.issue}</Text>
         </View>
       ) : null}
-      <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>指示</Text>
+      <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>指示</Text>
       <TextBox>{job.prompt || '—'}</TextBox>
       <WideButton label="実行履歴" icon="history" onPress={onRuns} style={{ marginTop: 16 }} />
       <WideButton label="このルーティンを削除" icon="trash-2" danger onPress={onRemove} style={{ marginTop: 8 }} />
-      <Text style={{ marginTop: 10, textAlign: 'center', fontSize: 12, lineHeight: 18, color: theme.fg2 }}>内容を変えるときは、削除して作り直します。</Text>
+      <Text style={{ marginTop: 10, textAlign: 'center', ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>内容を変えるときは、削除して作り直します。</Text>
     </>
   );
 }
