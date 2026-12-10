@@ -1,13 +1,16 @@
 // D-Bots / D-BotsEmpty: the Bot roster in collapsible folders, with the running / needs-you pill (→ Inbox), a filter
 // row while anything is running or waiting, the hidden Bots at the foot, and the long-press menu (D-BotMenu).
-// The mock's quick-send dock and group chats are out of scope.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+// The quick-send dock is not implemented.
+import { useFocusEffect } from '@react-navigation/native';
+import { GroupIcon, RoomRow, SheetRow, useGroups } from '../groups/group-parts';
+import type { Room } from '../../hermes/vendor/gateway-contract.generated';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  BotFace, EmptyState, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention,
+  AppIcon, BottomSheet, SectionLabel, BotFace, EmptyState, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention,
   useDockPad, useHeaderPad, useReducedMotion,
 } from '../../components';
-import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, timeLabel, type RosterBot, type RosterFilter } from '../../hermes/bots/roster';
 import type { MainTabScreenProps } from '../../navigation/types';
@@ -176,18 +179,41 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   // a Bot seen for the first time starts read
   useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
 
+  const api = useGroups();
+  const { state } = useAuthState();
+  const [rooms, setRooms] = useState<Room[]>([]), [chooseCreate, setChooseCreate] = useState(false);
+  const loadRooms = useRef<() => Promise<void>>(async () => {});
+  useFocusEffect(useCallback(() => {
+    let active = true, generation = 0;
+    // A failed read keeps the last list (a transient error must not hide the groups).
+    const load = loadRooms.current = async () => {
+      const n = ++generation;
+      const rooms = await api.list().catch(() => null);
+      if (active && rooms && n === generation) setRooms(rooms);
+    };
+    void load();
+    const off = client.onEvent(e => { if (e.type === 'groups.changed') void load(); });
+    return () => { active = false; loadRooms.current = async () => {}; off(); };
+  }, [api, client, state]));
   const refresh = () => {
     setRefreshing(true);
-    Promise.resolve().then(() => client.refreshProfiles()).catch(() => {}).finally(() => setRefreshing(false));
+    Promise.all([Promise.resolve().then(() => client.refreshProfiles()).catch(() => {}), loadRooms.current()])
+      .finally(() => setRefreshing(false));
   };
+  const createSheet = <BottomSheet title="作成" visible={chooseCreate} onClose={() => setChooseCreate(false)}>
+    <View style={{ marginTop: 6 }}>
+      <SheetRow lead={<AppIcon name="face" size={20} />} title="新しい Bot" onPress={() => { setChooseCreate(false); navigation.navigate('BotEdit'); }} />
+      <SheetRow lead={<GroupIcon name="users" size={20} />} title="新しいグループチャット" onPress={() => { setChooseCreate(false); navigation.navigate('GroupNew'); }} />
+    </View>
+  </BottomSheet>;
   const create = () => navigation.navigate('BotEdit');
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
   const row = (bot: RosterBot) => (
     <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })} />
   );
-  const plus = <HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="Bot を作成" onPress={create} />;
+  const plus = <HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="作成" onPress={() => setChooseCreate(true)} />;
 
-  if (!rows.length) {
+  if (!rows.length && !rooms.length) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }}
@@ -200,7 +226,7 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
             <PrimaryButton label="Bot を作成" icon="plus" onPress={create} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
           </EmptyState>
         </ScrollView>
-        <ScreenHeader right={plus} />
+        <ScreenHeader right={plus} />{createSheet}
       </View>
     );
   }
@@ -239,6 +265,10 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
           <Text style={{ paddingHorizontal: 16, paddingTop: 12, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{NO_MATCH[filter]}</Text>
         ) : null}
 
+        {filter === 'all' && rooms.length > 0 && <>
+          <SectionLabel>グループ</SectionLabel>
+          {rooms.map(room => <RoomRow key={room.room_id} room={room} onPress={() => navigation.navigate('Group', { groupId: room.room_id })} />)}
+        </>}
         {roster.hidden.length ? (
           <>
             <SectionToggle title="非表示の Bot" chevron="chevron-right" count={roster.hidden.length} open={showHidden}
@@ -266,6 +296,7 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
         right={plus}
       />
 
+      {createSheet}
       <BotMenuSheet profile={menu.profile} visible={menu.open} onClose={() => setMenu((m) => ({ ...m, open: false }))}
         onChat={() => open(menu.profile)} onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })} />
     </View>

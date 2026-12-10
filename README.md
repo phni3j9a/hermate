@@ -29,6 +29,7 @@ bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクシ
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
 bun poc/test-connectors-mcp.ts  # Connectors / MCP: RPC の形と書き込みガード、ブラウザ認可のポーリング（完了・取り消し・時間切れ）、API キーの伏せ字、絞り込み・表示
+bun poc/test-groups-computer.ts  # グループ / Computer Use: groups.* と display.* の RPC の形・書き込みガード（メンバー構成のガードを含む）、タイムライン・対応待ちの解釈、中継 URL と切断コードの分類、RFB クライアント（分割したバイト列・閲覧専用時は入力を送らない）
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
 bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレー用の 9125）+ `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
@@ -49,7 +50,7 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデル・通知の設定を AsyncStorage に保存） |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1 全ルートを実装画面へ接続） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Phase 1B、下記）、`bots/`（Phase 1C、下記）、`routines/`・`notifications/`（Phase 1D、下記）、`connectors/`（Phase 2C-1、下記） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Phase 1B、下記）、`bots/`（Phase 1C、下記）、`routines/`・`notifications/`（Phase 1D、下記）、`connectors/`（Phase 2C-1、下記）、`groups/`・`computer/`（Phase 2D、下記） |
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
@@ -93,7 +94,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。
 - スキル・ツール・MCP は `profiles.describe` を読み、`profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers`（どれも全体を置き換える）で切り替える。ツールを全部オフにすると既定のツールに戻る。
 - テスト中（`TEST_PROFILE_ONLY`）は、`hermate-test` 以外の Bot への変更・送信・作成・複製はガードで止まり、その旨をトーストで出す（Bot Chat は読み取りだけになる）。Bot の削除（HTTP `DELETE /api/profiles/<name>`）は確認ダイアログの後、テスト中は送らずに「テストモード中は Bot を削除できません」と出す。
-- 対象外: Bot ライブラリ（`D-Library`）、コンピューター（`D-Computer`、Phase 2D）、グループ（`D-Group*`）。一覧の送り先つき入力欄、Bot Chat の添付・音声入力、MCP サーバーの追加（`D-McpAdd`）は後の Phase で作る。
+- 対象外: Bot ライブラリ（`D-Library`）。コンピューター（`D-Computer`）とグループ（`D-Group*`）は Phase 2D（下記）。一覧の送り先つき入力欄、Bot Chat の添付・音声入力、MCP サーバーの追加（`D-McpAdd`）は後の Phase で作る。
 
 ## Push（Phase 2A-2）
 
@@ -121,6 +122,22 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - `connectors.list` と `connectors.tools` はサーバー側で書き込みを伴うため、名前は読み取りでも `writeRpc`（`hermate-test` 限定）で送る。
 - MCP の OAuth は `mcp.servers.oauth.start` → ブラウザ → `mcp.servers.oauth.poll`。Gateway のリダイレクト先は Gateway 側の `127.0.0.1` で端末からは届かないため、ブラウザに出たアドレスを貼り付けて `mcp.servers.oauth.callback` で中継する。
 - MCP サーバーの有効 / 無効やツールごとの切り替えは RPC が無いので出していない。パスワードと鍵（`D-Vault` など）は Phase 2C-2。
+
+## グループと Computer Use（Phase 2D）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/hermes/groups/` | React Native に依存しないロジック。`groups-api.ts`（`groups.*` の呼び出しと、テスト中のメンバー構成ガード）、`group-format.ts`（`groups.log` のイベントから会話の行を作る、対応待ち（承認・続行・やり直し・破棄）の解釈、リーダー・宛先の表示） |
+| `src/features/groups/` | `GroupScreen`（D-Group）、`GroupNewScreen`（D-GroupNew）、`GroupDetailScreen`（D-GroupDetail）、`use-room.ts`（`groups.state` / `groups.log` の差分読み込み、`groups.changed` とポーリングでの更新）、`group-parts.tsx` |
+| `src/hermes/computer/` | `display-api.ts`（`display.*` の呼び出し、中継 URL、切断コードの分類、操作権の判定）、`rfb-html.ts`（WebView に入れる自己完結の RFB 3.8 クライアント。外部への読み込みなし） |
+| `src/features/computer/` | `ComputerScreen`（D-Computer）。Bot 詳細の「コンピューター」から開く |
+
+- **グループ**: 読み取りは `groups.list` / `groups.state` / `groups.log` / `groups.capabilities`（`readRpc`）、それ以外は `writeRpc`。`groups.context` は名前が読み取り風でも設定の書き込みなので `writeRpc` で送る。送信は `{ text, attachments: [], thread_id: event_id }`、宛先は本文の `@handle` / `@all`（Desktop と同じ）。`room_id` / `event_id` は UUID で、送信の再試行は同じ `event_id` を使う。
+- 「リーダー」は `groups.context` の `routing: 'lead'` と `lead_member_id`。目的・共有メモだけを保存するときは `routing` / `lead_member_id` を送らない（ほかの端末の変更を上書きしない）。`groups.promote` / `groups.demote` はメンバーの役割ではなく、ルームを管理するゲートウェイの移動（連携用）なので、Desktop と同じく画面には出さず API だけ用意した。
+- **テスト中（`TEST_PROFILE_ONLY`）**: メンバーのターンは各メンバーの Profile で動くため、`hermate-test` 以外のメンバーを含むグループへの作成・送信・停止・承認・続行・やり直し・破棄・解散は `groups-api.ts` で止め、その旨を表示する。サーバーは同じ Profile を 2 回メンバーにできないので、テスト中はグループを作れない（新規作成画面に理由を出す）。既存のグループは読み取りで表示できる。
+- **Computer Use**: `display.status` / `display.thumbnail` は `readRpc`、`display.start` / `stop` / `observe` / `lease.acquire` / `lease.release` は `writeRpc`。`display.observe` の `path` に `?display_ticket=<30 秒・1 回限りのチケット>` を付けて `/api/display/ws` に WebView からつなぐ（WebView の `baseUrl` はゲートウェイと同じ Origin。dev-attach 時は `http://127.0.0.1:9120`）。切断コード 4401 はチケットを取り直して再接続、4001 は画面停止、4000 は操作権がほかの人に移ったので閲覧に戻して再接続。
+- RFB は SecurityType None、Raw / CopyRect / DesktopSize だけ（Tight などの圧縮は使わないので、LAN 向け）。入力（ポインタ・キー）は操作権を持っているときだけ送る。自分の操作権は `viewer_hash`（`SHA-256(viewer_id)` の先頭 12 桁）で判定し、画面を離れるときに返す。
+- 省いたもの: モックの通知・お気に入り・フォルダ（D-GroupDetail）、添付・検索（D-Group）、「いましていること」と自動で開くスイッチ（D-Computer）は対応する API が無い。
 
 ## Phase 0 PoC スクリプト
 
