@@ -10,13 +10,13 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { ChatStackScreenProps } from '../../navigation/types';
-import { reasoningLevelOf, setDefaultReasoning, type ReasoningLevel, updatePrefs, usePrefs } from '../../storage/prefs-store';
+import { reasoningLevelOf, type ReasoningLevel, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
-import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
-import { chatProfile, setDefaultModel, setProfileReasoning, shortModelName } from './logic/api';
-import { clampEffortToModel, modelEfforts } from './logic/effort';
+import { saveDefaultModel, saveDefaultReasoning } from './default-model';
+import { useModelOptions } from './hooks/useModelOptions';
+import { chatProfile, shortModelName } from './logic/api';
 import { setHandoff } from './logic/attachments';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
@@ -48,22 +48,15 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const client = useHermesClient();
   const [pending, setPending] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ model: string; provider: string; message: string } | null>(null);
-  const pickReasoning = async (level: ReasoningLevel) => {
-    await setDefaultReasoning(level);
-    if (snap.state === 'connected') await setProfileReasoning(client, chatProfile(), level).catch(() => flash('サーバーに思考の設定を保存できませんでした'));
-  };
+  const pickReasoning = (level: ReasoningLevel) =>
+    void saveDefaultReasoning(client, level, snap.state === 'connected').catch(() => flash('思考の設定を保存できませんでした'));
   const pickModel = async (model: string, provider: string, confirmExpensive = false) => {
     if (pending && !confirmExpensive) return;
-    setPending(model);
+    setPending(model); // the pill shows the pick until the server's own default arrives
     setConfirm(null);
     try {
-      const result = await setDefaultModel(client, model, provider, { confirmExpensive });
-      if (!result.ok) { setConfirm({ model, provider, message: result.confirmMessage }); return; }
-      await updatePrefs({ defaultModel: model });
-      await invalidateModelOptions(); // the pill keeps the pick until the server's own default arrives
-      const effort = reasoningLevelOf(prefs);
-      const next = clampEffortToModel(effort, modelEfforts(options, model, provider));
-      if (next !== effort) await pickReasoning(next);
+      const result = await saveDefaultModel(client, options, model, provider, confirmExpensive);
+      if (!result.ok) return setConfirm({ model, provider, message: result.confirmMessage });
     } catch { flash('モデルの設定を保存できませんでした'); }
     setPending(null);
   };
@@ -148,7 +141,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
         onClose={menu.closeMenu}
         value={{ model: current, reasoning: reasoningLevelOf(prefs) }}
         onPickModel={pickModel}
-        onPickReasoning={(e) => void pickReasoning(e).catch(() => flash('思考の設定を保存できませんでした'))}
+        onPickReasoning={pickReasoning}
         onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}
       />
 

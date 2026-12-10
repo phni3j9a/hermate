@@ -126,7 +126,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : undefined}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
           <Separator left={48} />
-          <EffortRow allowed={allowed} value={effort} onChange={pickEffort} />
+          <EffortRow model={model} allowed={allowed} value={effort} onChange={pickEffort} />
         </Card>
 
         <Card style={{ marginTop: 16 }}>

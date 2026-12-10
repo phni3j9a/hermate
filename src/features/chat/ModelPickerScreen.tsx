@@ -10,10 +10,10 @@ import {
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { updatePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
-import { setBotModel, setDefaultModel, shortModelName } from './logic/api';
+import { saveDefaultModel } from './default-model';
+import { setBotModel, shortModelName } from './logic/api';
 import { ChatIcon, joinName, useSettled } from './parts';
 import { InlineNotice } from './thread/ChatBanner';
 import { friendlyError } from './thread/format';
@@ -66,9 +66,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const groups = o.providers.filter((p) => p.models?.length);
   const located = (model: string | null | undefined, provider?: string | null): Choice | null => {
     if (!model) return null;
-    const own = provider && groups.some((p) => p.slug === provider && p.models!.includes(model)) ? provider : null;
-    const slug = own ?? groups.find(p => p.models!.includes(model))?.slug ?? provider ?? '';
-    return { model, provider: slug };
+    // a known provider stays even when its list lacks the model (the row above shows it), never another's same id
+    return { model, provider: provider || (groups.find((p) => p.models!.includes(model))?.slug ?? '') };
   };
   const chosen = pending ?? (bot ? located(profile?.model, profile?.provider) : located(o.model, o.provider));
   const listed = !!chosen && groups.some((p) => p.slug === chosen.provider && p.models!.includes(chosen.model));
@@ -78,12 +77,11 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     setConfirm(null);
     setPending(c);
     try {
-      const opts = { confirmExpensive };
-      const result = bot ? await setBotModel(client, bot, c.model, c.provider, opts) : await setDefaultModel(client, c.model, c.provider, opts);
+      const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })
+        : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
       if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
-      if (!bot) await updatePrefs({ defaultModel: c.model });
       // saved already: a failed list read must not report the pick as failed
-      await Promise.all([invalidateModelOptions(), client.refreshProfiles().catch(() => {})]);
+      await Promise.all([bot ? invalidateModelOptions() : null, client.refreshProfiles().catch(() => {})]);
     } catch (e) { setFailure(friendlyError(String(e))); }
     finally { setPending(null); }
   };
@@ -131,7 +129,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                 </>
               ) : null}
             </Card>
-          ) : chosen && !listed && groups.length ? (
+          ) : chosen && !listed ? (
             <Card style={{ marginBottom: 8 }}>
               <RadioRow title={shortModelName(chosen.model)} hint="一覧にないモデル" checked />
             </Card>

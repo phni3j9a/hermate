@@ -46,8 +46,8 @@ export function CardRow({ icon, label, note, value, onPress, disabled, toggle, s
 }
 
 /** 思考: the levels the Bot's model takes, one tap each (blank until the current one is known); 非対応 when it takes none. */
-export function EffortRow({ allowed, value, onChange }: {
-  allowed: readonly ReasoningLevel[]; value: ReasoningLevel | null; onChange: (level: ReasoningLevel) => void;
+export function EffortRow({ model, allowed, value, onChange }: {
+  model: string | null | undefined; allowed: readonly ReasoningLevel[]; value: ReasoningLevel | null; onChange: (level: ReasoningLevel) => void;
 }) {
   const { theme } = useTheme();
   if (!allowed.length) return <CardRow icon="brain" label="思考" value="非対応" />;
@@ -58,7 +58,7 @@ export function EffortRow({ allowed, value, onChange }: {
         <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle(), color: theme.fg }}>思考</Text>
       </View>
       <SegmentedControl<ReasoningLevel | ''> label="思考" track="seg" stretch compact minWidth={0}
-        value={value ? clampEffortToModel(value, allowed) : ''} onChange={(v) => v && onChange(v)}
+        value={value ? clampEffortToModel(value, allowed, model) : ''} onChange={(v) => v && onChange(v)}
         options={allowed.map((v) => ({ value: v, label: effortLabels[toHermesEffort(v)] }))} />
     </View>
   );

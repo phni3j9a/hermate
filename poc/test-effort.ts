@@ -40,4 +40,8 @@ assert.equal(clamp('ultra', ['max', 'low']), 'max');
 assert.equal(clamp('high', ['off']), 'high');
 assert.equal(clamp('max', []), 'max');
 assert.equal(clamp('medium', ['medium', 'high']), 'medium');
+assert.equal(clamp('medium', levels('moonshot/kimi-k3'), 'moonshot/kimi-k3'), 'high');
+assert.equal(clamp('xhigh', levels('kimi-k3'), 'kimi-k3'), 'max');
+assert.equal(clamp('minimal', levels('kimi-k3'), 'kimi-k3'), 'low');
+assert.equal(clamp('medium', levels('kimi-k3')), 'low'); // without the model: the plain nearest-weaker rule
 console.log('Model effort families, capabilities and clamping passed');

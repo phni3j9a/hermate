@@ -7,6 +7,8 @@ const five: ReasoningLevel[] = [...four, 'max'];
 const ladder: ReasoningLevel[] = ['off', 'minimal', ...five, 'ultra'];
 
 type Id = string | null | undefined;
+const bare = (model: Id) => (model ?? '').trim().toLowerCase().split('/').pop()!;
+const isK3 = (m: string) => /(?:^|[^a-z0-9])k3(?:[^a-z0-9]|$)/.test(m);
 function familyLevels(m: string, p: string): ReasoningLevel[] {
   if (m.includes('claude')) {
     if (m.includes('haiku')) {
@@ -27,7 +29,7 @@ function familyLevels(m: string, p: string): ReasoningLevel[] {
   if (/^gemini-4-(hydrogen|neon)/.test(m)) return four;
   if (m.startsWith('gemini-4')) return three;
   if (/^gemini-(2\.5|3)/.test(m)) return ['off', ...three];
-  if (/(?:^|[^a-z0-9])k3(?:[^a-z0-9]|$)/.test(m)) return ['low', 'high', 'max'];
+  if (isK3(m)) return ['low', 'high', 'max'];
   if (m.startsWith('kimi') || p === 'moonshot') return three;
   if (/^glm-5[.-]2/.test(m)) return ['high', 'max'];
   if (/^glm-5[.-]3|^deepseek-(?:v4|r)/.test(m)) return [...three, 'max'];
@@ -38,12 +40,16 @@ function familyLevels(m: string, p: string): ReasoningLevel[] {
 
 export function supportedEffortsForModel(model?: Id, provider?: Id, capabilities?: ModelCapabilities | null): ReasoningLevel[] {
   if (capabilities?.reasoning === false) return [];
-  const levels = familyLevels((model ?? '').trim().toLowerCase().split('/').pop()!, (provider ?? '').trim().toLowerCase());
+  const levels = familyLevels(bare(model), (provider ?? '').trim().toLowerCase());
   return levels.filter(v => v !== 'off' || capabilities?.can_disable_reasoning !== false);
 }
 
-export function clampEffortToModel(current: ReasoningLevel, allowed: readonly ReasoningLevel[]): ReasoningLevel {
+/** The level Hermes sends `model` for `current` (clamp_effort): `model` adds Kimi K3's KIMI_K3_OVERRIDES. */
+export function clampEffortToModel(current: ReasoningLevel, allowed: readonly ReasoningLevel[], model?: Id): ReasoningLevel {
   if (allowed.includes(current)) return current;
+  // K3's middle is high, so medium rounds up to it rather than down to low; xhigh goes to max
+  const up = isK3(bare(model)) ? ({ medium: 'high', xhigh: 'max' } as Partial<Record<ReasoningLevel, ReasoningLevel>>)[current] : undefined;
+  if (up && allowed.includes(up)) return up;
   const enabled = ladder.filter(v => v !== 'off' && allowed.includes(v));
   return enabled.filter(v => ladder.indexOf(v) < ladder.indexOf(current)).pop() ?? enabled[0] ?? current;
 }

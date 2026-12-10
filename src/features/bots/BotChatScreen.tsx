@@ -3,6 +3,7 @@
 // swapped for the stored rows once message.complete says they are persisted, which is also how other surfaces'
 // turns (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
 // The + attaches photos and files (D-ChatRich) and the mic dictates into the box (D-ChatDictate, no voice chat).
+import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -136,8 +137,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     // A bubble of ours also goes once its row is stored (another turn's reload can bring it before ours ends).
     const stored = (x: Tail) => x.t === 'mine' && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
     setTail((t) => t.filter((x) => (fresh ? !x.done : !settled.has(tailKey(x))) && !stored(x)));
-    markRead();
-  }, [client, profile, markRead]);
+    // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
+    if (navigation.isFocused()) markRead();
+  }, [client, profile, markRead, navigation]);
+  useFocusEffect(markRead);
 
   const loadOlder = useCallback(async () => {
     const id = sid.current;

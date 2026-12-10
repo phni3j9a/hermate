@@ -106,7 +106,7 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
         <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
         <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 6 }}>
           <Text style={{ paddingLeft: 8, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>思考</Text>
-          <SegmentedControl label="思考" track="seg" stretch compact minWidth={0} value={clampEffortToModel(value.reasoning, allowed)}
+          <SegmentedControl label="思考" track="seg" stretch compact minWidth={0} value={clampEffortToModel(value.reasoning, allowed, model)}
             options={allowed.map(value => ({ value, label: effortLabels[toHermesEffort(value)] }))} onChange={onPickReasoning} />
         </View>
       </> : null}

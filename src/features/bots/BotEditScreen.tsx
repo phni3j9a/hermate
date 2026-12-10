@@ -84,7 +84,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const [effort, setEffort] = useState<ReasoningLevel | null>(loadedEffort.current);
   const options = useModelOptions(undefined, profile);
   const own = profile ? (bot.row?.model ? { model: bot.row.model, provider: bot.row.provider } : null) : choice;
-  const allowed = modelEfforts(options, own?.model ?? options.model, own ? own.provider : options.provider);
+  const botModel = own?.model ?? options.model;
+  const allowed = modelEfforts(options, botModel, own ? own.provider : options.provider);
 
   const n = name.trim(), d = desc.trim();
   const slug = botProfileIdentity(n).slug;
@@ -134,7 +135,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     setBusy('save');
     try {
       // a level the (newly picked) model does not take is saved as the one shown for it
-      const level = effort && allowed.length ? clampEffortToModel(effort, allowed) : effort;
+      const level = effort && allowed.length ? clampEffortToModel(effort, allowed, botModel) : effort;
       const newEffort = level && level !== loadedEffort.current ? level : null;
       const look = { shape: face, custom: draft.custom };
       // an untouched look is not written back (it may be a Desktop shape this app cannot draw)
@@ -216,7 +217,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : '既定のモデル'}
             onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : () => setModelOpen(true)} />
           <Separator left={48} />
-          <EffortRow allowed={allowed} value={effort} onChange={setEffort} />
+          <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
           <Separator left={48} />
           <CardRow icon="sliders-horizontal" label="詳細設定" value="スキル、ツール、MCP" disabled={!profile}
             onPress={() => profile && navigation.navigate('Skills', { profile })} />
@@ -239,7 +240,9 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         <DraftModelList choice={choice} pick={(c) => { hapticSelection(); setChoice(c); setModelOpen(false); }} />
       </BottomSheet>
       <ConfirmDialog visible={askModel != null} title="モデルを変更しますか？" body={askModel ?? ''} confirmLabel="変更" confirmIcon="check"
-        onCancel={() => setAskModel(null)} onConfirm={() => void save(true)} />
+        // the Bot exists already: declining the model leaves its edit form, not a create form that would not save again
+        onCancel={() => { setAskModel(null); if (made.current) navigation.replace('BotEdit', { profile: made.current }); }}
+        onConfirm={() => void save(true)} />
       <DeleteBotDialog visible={asking} name={bot.name} onCancel={() => setAsking(false)} onConfirm={remove} />
       {toast.node}
     </KeyboardAvoidingView>

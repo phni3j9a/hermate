@@ -319,7 +319,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         onPickModel={async (m, provider) => {
           if (!await live.current.setModel(m, provider)) return;
           setPicked(m);
-          const next = clampEffortToModel(effort, modelEfforts(options, m, provider));
+          const next = clampEffortToModel(effort, modelEfforts(options, m, provider), m);
           if (next !== effort) { setEffort(next); await live.current.setReasoning(next); }
         }}
         onPickReasoning={(e) => {
