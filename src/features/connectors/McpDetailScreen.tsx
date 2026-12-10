@@ -349,7 +349,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
 
       <ScreenHeader title={server.name} left={back} />
 
-      <KeyboardSheet visible={keyOpen} title="API キー" onClose={closeKey}>
+      <KeyboardSheet visible={keyOpen} title="API キー" onClose={keyState.busy ? () => {} : closeKey}>
         <View style={{ gap: 10, marginTop: 8 }}>
           {server.command ? (
             <Field flat mono label="環境変数名" value={envVar} onChangeText={setEnvVar} error={badEnv}
@@ -361,7 +361,8 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
             placeholder="キーを貼り付け" secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off"
             importantForAutofill="no" textContentType="none" returnKeyType="done" onSubmitEditing={saveKey} />
           {keyState.error ? <Notice tone="error" text={keyState.error} /> : null}
-          <Note icon="lock">キーはサーバーに保存され、保存したあとは表示されません。</Note>
+          <Note icon="lock">{server.command && server.env.length ? `環境変数: ${server.env.join(', ')}`
+            : 'キーはサーバーに保存され、保存したあとは表示されません。'}</Note>
           <MainButton label="保存" busy={keyState.busy} disabled={!key.trim() || badEnv || !mcp.connected} onPress={saveKey} />
         </View>
       </KeyboardSheet>

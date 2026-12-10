@@ -100,7 +100,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   }
 
   // ---------------------------------------------------------------- nothing linked (D-ConnectorsEmpty)
-  if (loaded && !appRows.length && !mcpRows.length && !source && !loginCount && !keyCount) {
+  if (loaded && !appRows.length && !mcpRows.length && !source && !vault.data?.length && !keyCount) {
     const choices: [ConnectorIconName, string, string, () => void][] = [
       ['layout-grid', 'アプリをつなぐ', 'Gmail、カレンダー、Notion など', toCatalog],
       ['server', 'MCP サーバーを追加', '開発ツールや自前のしくみにつなぐ', toMcpAdd],
@@ -141,6 +141,12 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
             </Card>
           </View>
           <Note center style={{ marginTop: 12, paddingHorizontal: 8 }}>つないだあとで、Bot に許可する操作を選べます。</Note>
+          {/* the mock has no vault here, but it is the only way in to save a first login */}
+          <Tap accessibilityLabel="Hermes の保管庫を開く" onPress={toVault}
+            style={{ alignSelf: 'center', height: 44, marginTop: 4, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Icon name="vault" size={16} strokeWidth={2} color={theme.fg2} />
+            <Text style={{ ...fontStyle('500'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>Hermes の保管庫を開く</Text>
+          </Tap>
         </ScrollView>
       </View>
     );
@@ -239,7 +245,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
               ) : source ? SOURCE_STATE_LABEL[source.state] : sources.data ? '未設定' : 'パスワード管理の設定'}</TwoLine>
               {source?.state !== 'locked' ? <Icon name="chevron-right" size={16} color={theme.fg2} /> : null}
             </PressableRow>
-            {source?.state === 'locked' ? <View style={{ marginRight: 12 }}><RowPill label="解除" accessibilityLabel={`${managerTitle} のロックを解除`} onPress={() => setUnlock(source)} /></View> : null}
+            {source?.state === 'locked' ? <View style={{ marginRight: 12 }}><RowPill label="解除" accessibilityLabel={`${managerTitle} のロックを解除`} disabled={!sources.connected} onPress={() => setUnlock(source)} /></View> : null}
           </View>
         ) : null}
         {showKeys ? (
@@ -295,7 +301,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
       )}
 
       <UnlockSheet source={unlock} profile={vaultProfile()} onClose={() => setUnlock(null)}
-        onDone={() => { setUnlock(null); void sources.reload(); }} />
+        onDone={() => { setUnlock(null); void sources.reload(); void vault.reload(); }} />
       <AddMenu visible={menu} onClose={() => setMenu(false)}
         items={[
           ['layout-grid', 'アプリをつなぐ', toCatalog],
