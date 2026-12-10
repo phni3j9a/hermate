@@ -26,10 +26,14 @@ export type ManifestEntry = Pick<RoomAttachment, 'attachment_id' | 'kind' | 'nam
 export function attachmentKind(mime: string) {
   return mime.startsWith('image/') ? 'image' : mime === 'application/pdf' ? 'pdf' : 'file';
 }
+// Hermes allows 15 MB per file, but each upload is one base64 JSON-RPC frame and Android's OkHttp WebSocket closes
+// the shared socket past 16 MiB queued: 12 MB raw is 16 MB encoded plus the envelope.
+// shortcut: one-frame upload caps files at 12 MB; upgrade to the HTTP upload route if Hermes adds one for rooms.
+export const GROUP_FILE_MAX_BYTES = 12_000_000;
 export function checkGroupAttachments(list: { name: string; size: number | null }[]): string | null {
   if (list.length > 8) return '添付は 8 件までです';
-  const large = list.find((a) => (a.size ?? 0) > 15_000_000);
-  if (large) return `${large.name} は 15 MB を超えています`;
+  const large = list.find((a) => (a.size ?? 0) > GROUP_FILE_MAX_BYTES);
+  if (large) return `${large.name} は 12 MB を超えています`;
   return list.reduce((n, a) => n + (a.size ?? 0), 0) > 25_000_000 ? '添付の合計は 25 MB までです' : null;
 }
 

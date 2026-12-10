@@ -123,11 +123,11 @@ assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by defa
   assert.deepEqual(timeline([event(9, 'tool.output_risk', owner)], members), []);
   assert.deepEqual(['image/png', 'application/pdf', 'text/plain'].map(attachmentKind), ['image', 'pdf', 'file']);
   const limits = (...sizes: (number | null)[]) => checkGroupAttachments(sizes.map((size) => ({ name: 'file', size })));
-  assert.equal(limits(15_000_000, 10_000_000, null), null);
+  assert.equal(limits(12_000_000, 12_000_000, null), null);
   assert.equal(limits(...Array(8).fill(0)), null);
   assert(limits(...Array(9).fill(0)));
-  assert(limits(15_000_001));
-  assert(limits(15_000_000, 10_000_001));
+  assert(limits(12_000_001), 'one upload frame must stay under OkHttp 16 MiB once base64-encoded');
+  assert(limits(12_000_000, 12_000_000, 1_000_001));
   await api.stop(room);
   check('stop', { ...base, cancel_id: last().params.cancel_id });
   assert.match(String(last().params.cancel_id), uuid);

@@ -211,7 +211,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
         }
       />
       <ChatDialog visible={dialog === 'name'} title="グループ名を変更" onClose={() => setDialog('')}>
-        <TextInput accessibilityLabel="グループ名" autoFocus selectTextOnFocus maxLength={100} value={name} onChangeText={setName}
+        <TextInput accessibilityLabel="グループ名" autoFocus selectTextOnFocus maxLength={200} value={name} onChangeText={setName}
           placeholder="グループ名" placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
           style={{ marginTop: 6, height: 52, paddingHorizontal: 16, paddingVertical: 0, borderRadius: 16, backgroundColor: theme.fill2, ...fontStyle(), fontSize: 16, color: theme.fg }} />
         <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>

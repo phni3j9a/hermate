@@ -48,7 +48,7 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
     [busy, setBusy] = useState(false),
     [failure, setFailure] = useState('');
   const [discard, setDiscard] = useState<Extract<Action, { attempt: unknown }> | null>(null);
-  const held = useRef({ key: '', id: '' });
+  const held = useRef({ key: '', id: '', uploads: [] as string[] });
   const recipient = useRef<React.ComponentRef<typeof View>>(null);
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
   const [dockH, setDockH] = useState(72);
@@ -149,11 +149,13 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
     return run(async () => {
       const words = (to ? `@${to} ` : '') + text.trim();
       const key = JSON.stringify([words, draft.items.map((a) => a.id)]);
-      if (held.current.key !== key) held.current = { key, id: uuid() };
+      // An unchanged retry reuses the event and upload ids (idempotent); an edited one gets new ids, since an upload
+      // the server already bound to the first event cannot be bound to another.
+      if (held.current.key !== key) held.current = { key, id: uuid(), uploads: draft.items.map(() => uuid()) };
       const manifest: ManifestEntry[] = [];
-      for (const a of draft.items) {
+      for (const [i, a] of draft.items.entries()) {
         const { attachment_id, name, mime, kind, size } = await api.upload(room, {
-          upload_id: a.id, name: a.name, mime: a.mime, kind: attachmentKind(a.mime), data_base64: await deviceIO.base64(a.uri),
+          upload_id: held.current.uploads[i], name: a.name, mime: a.mime, kind: attachmentKind(a.mime), data_base64: await deviceIO.base64(a.uri),
         });
         manifest.push({ attachment_id, kind, name, mime, size });
       }

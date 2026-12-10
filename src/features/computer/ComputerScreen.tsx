@@ -103,7 +103,9 @@ function Viewer({ route, navigation, origin }: Props & { origin: string | null }
       if (e.type === 'display.status') apply(p as DisplayStatus); else lease(p.lease);
     });
     return () => { alive.current = false; off(); session.current = '';
-      if (api.holdsLease(current.current?.lease, viewer.current.digest)) void api.displayRelease(client, profile, viewer.current.id).catch(() => {});
+      // A late close of this viewer must not release a lease taken after refocus: the next focus observes as a new viewer.
+      const { id, digest } = viewer.current; viewer.current = { id: '', digest: '' };
+      if (api.holdsLease(current.current?.lease, digest)) void api.displayRelease(client, profile, id).catch(() => {});
     };
   }, [client, profile, focused]);
   const running = status?.running, human = status?.lease.holder === 'human';
