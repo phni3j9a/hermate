@@ -46,11 +46,13 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
     unlockSource(client, source.name, password, profile).then(
       () => {
         if (n !== run.current) return;
+        setPassword(''); // anything typed while it ran must not carry over to the next manager
         setBusy(false);
         onDone();
       },
       (e: unknown) => {
         if (n !== run.current) return;
+        setPassword('');
         setBusy(false);
         setError(describeError(e, '解除できませんでした。マスターパスワードを確かめてください'));
       },

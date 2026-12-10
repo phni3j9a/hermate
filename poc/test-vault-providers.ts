@@ -239,6 +239,9 @@ reset(echo('wrong password: q'));
 await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) =>
   e.message === 'Request failed' && e.code === 5095 && e.reason === undefined);
 await assert.rejects(unlockSource(client, 'onepassword', 'q', 'default'), /Test authority required/);
+// a fixed client text stays readable, but a reason that may quote the short secret is still dropped
+reset(() => { throw new JsonRpcGatewayError('Not connected', { code: 1, data: { reason: 'echo: q' } }); });
+await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { reason?: string }) => e.message === 'Not connected' && e.reason === undefined);
 // describeError never shows a gateway's English text (it may carry details)
 assert.equal(describeError(Error('unlock failed: something'), '解除できませんでした'), '解除できませんでした');
 assert.equal(describeError(Error('No HTTP session')), NO_HTTP_TEXT);
@@ -370,7 +373,7 @@ assert.match(providerActions(by.bedrock, true).note ?? '', /hermes model/);
 assert.match(providerActions(by['claude-code'], true).note ?? '', /サーバーで設定されています/);
 // model.disconnect also drops OAuth grants: an unknown auth kind gets nothing destructive
 assert.equal(providerActions(by.mystery, true).disconnect, false);
-assert.match(providerActions(by.mystery, true).note ?? '', /確かめられません/);
+assert.match(providerActions(by.mystery, true).note ?? '', /確かめられない/);
 
 // loadProviders: three reads; HTTP unavailable (dev-attach) still lists from model.options
 reset((method) => (method === 'model.options' ? options : {}), (path) => (path.startsWith('/api/env') ? envWire : { providers: oauthWire }));

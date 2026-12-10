@@ -300,7 +300,7 @@ export function providerActions(e: ProviderEntry, httpWritable: boolean): Provid
     return httpWritable ? { ...none, [want]: true } : { ...none, note: guarded };
   }
   // model.disconnect also drops OAuth grants: with the auth kind unknown (no HTTP reads), offer nothing destructive
-  if (e.kind === 'unknown') return { ...none, note: 'この接続ではつなぎ方を確かめられません。サインインして接続すると操作できます' };
+  if (e.kind === 'unknown') return { ...none, note: 'つなぎ方を確かめられないため、ここでは変更できません。変えるときはサーバーで行います' };
   const cli = e.oauth?.cliCommand ?? 'hermes model';
   return { ...none, note: e.connected ? 'サーバーで設定されています。変えるときはサーバーで行います' : `サーバーで \`${cli}\` を実行して設定します` };
 }

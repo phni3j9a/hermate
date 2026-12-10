@@ -25,8 +25,8 @@ export async function guardSecrets<T>(pending: Promise<T>, secrets: readonly (st
   } catch (e) {
     // a one-character secret cannot be scrubbed safely: withhold the text altogether
     const message = (e as Error | null)?.message ?? String(e);
-    const short = !CLIENT_TEXTS.has(message) && secrets.some((s) => !!s && (s.length < 2 || s.trim().length < 2));
-    const err = Error(short ? 'Request failed' : scrubSecrets(message, secrets));
+    const short = secrets.some((s) => !!s && (s.length < 2 || s.trim().length < 2));
+    const err = Error(short && !CLIENT_TEXTS.has(message) ? 'Request failed' : scrubSecrets(message, secrets));
     const { code, status } = (e ?? {}) as { code?: unknown; status?: unknown };
     const reason = jsonRpcErrorReason(e);
     throw Object.assign(err,

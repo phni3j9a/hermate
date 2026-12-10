@@ -31,7 +31,8 @@ const EMPTY = {
 type Form = typeof EMPTY;
 /** The secret payload (every card and address field is secret on the server): it must not outlive a save attempt. */
 const NO_SECRETS = {
-  password: '', cardNumber: '', expiry: '', cvc: '', holder: '', postalCode: '', region: '', city: '', line1: '', line2: '',
+  identifier: '', password: '', cardNumber: '', expiry: '', cvc: '', holder: '', postalCode: '', region: '', city: '', line1: '',
+  line2: '', country: EMPTY.country,
 } satisfies Partial<Form>;
 
 function toDraft(kind: VaultKind, f: Form): VaultDraft {
@@ -91,7 +92,7 @@ function ItemNew({ navigation, profile }: { navigation: Nav; profile: string }) 
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom, gap: 16 }}>
         {/* a secret typed for another kind is not kept around */}
-        <SegmentedControl label="種類" options={TABS} value={kind} onChange={(k) => { setKind(k); setForm((f) => ({ ...f, ...NO_SECRETS })); }} stretch />
+        <SegmentedControl label="種類" options={TABS} value={kind} onChange={(k) => { if (k === kind) return; setKind(k); setForm((f) => ({ ...f, ...NO_SECRETS })); }} stretch />
         {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
 
         <Field label="名前" value={form.label} onChangeText={set('label')} maxLength={80}
