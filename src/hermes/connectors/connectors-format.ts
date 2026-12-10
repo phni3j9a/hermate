@@ -4,6 +4,7 @@ import type {
   ConnectorAccountRow, ConnectorAccountStatus, ConnectorCatalogRow, ConnectorPolicyEffectiveAllow, ConnectorPolicyGetResult,
   ConnectorRow, ConnectorToolFacet, ConnectorToolRow, McpCatalogEntry, McpServerRuntimeRow, McpServerSummary,
 } from '../vendor/gateway-contract.generated';
+import type { VaultSourceRow } from '../vault/vault-api';
 
 /** StatusDot's tones (src/components/StatusDot.tsx). */
 export type Tone = 'ok' | 'busy' | 'idle' | 'attention' | 'error';
@@ -21,6 +22,13 @@ const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 export function matchesQuery(q: string, ...texts: (string | null | undefined)[]): boolean {
   const needle = fold(q.trim());
   return !needle || texts.some((t) => !!t && fold(t).includes(needle));
+}
+
+/** The single manager row surfaces a locked source before one that needs no action. */
+export function managerSummary(sources: readonly VaultSourceRow[]) {
+  const configured = sources.filter(s => s.external && s.state !== 'missing' && s.state !== 'off');
+  const locked = configured.filter(s => s.state === 'locked');
+  return { source: locked.at(0) ?? configured.at(0), lockedCount: locked.length };
 }
 
 // ---------------------------------------------------------------- catalog categories

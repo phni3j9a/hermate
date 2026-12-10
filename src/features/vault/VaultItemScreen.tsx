@@ -16,8 +16,8 @@ import {
 } from '../../hermes/vault/vault-api';
 import type { VaultKind } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
-import { DangerLink, Field, HeaderAction, Loading, MONO, Note, Notice, RowPill } from '../connectors/parts';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { DangerLink, Field, HeaderAction, Loading, Note, Notice, RowPill } from '../connectors/parts';
 import { SecretField, VaultIcon } from './parts';
 import { useVault, useVaultSources } from './use-vault';
 import { ShieldNote, scopeOf, useVaultScopes } from './vault-screen-parts';
@@ -91,7 +91,7 @@ function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profil
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom, gap: 16 }}>
         {/* a secret typed for another kind is not kept around */}
         <SegmentedControl label="種類" options={TABS} value={kind} onChange={(k) => { if (k === kind) return; setKind(k); setForm((f) => ({ ...f, ...NO_SECRETS })); }} stretch />
@@ -99,7 +99,7 @@ function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profil
 
         <Field label="名前" value={form.label} onChangeText={set('label')} maxLength={80}
           placeholder={kind === 'login' ? '例: レストラン予約' : kind === 'payment' ? '例: メインのカード' : '例: 自宅'} />
-        <Field label="使うサイト" mono value={form.site} onChangeText={set('site')}
+        <Field label="使うサイト" mono left={<VaultIcon name="globe" size={18} color={theme.fg2} />} value={form.site} onChangeText={set('site')}
           placeholder="https://example.com" keyboardType="url" autoCapitalize="none" autoCorrect={false} autoComplete="off" error={siteBad}>
           {siteBad ? <FieldNote alert>サイトのアドレスを確かめてください</FieldNote>
             : <Note>このサイトでだけ使われます。ほかには入力されません。</Note>}
@@ -115,7 +115,7 @@ function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profil
           </>
         ) : kind === 'payment' ? (
           <>
-            <SecretField label="カード番号" mono numeric placeholder="0000 0000 0000 0000" value={form.cardNumber} onChangeText={set('cardNumber')} />
+            <SecretField label="カード番号" mono numeric left={<VaultIcon name="credit-card" size={18} color={theme.fg2} />} placeholder="0000 0000 0000 0000" value={form.cardNumber} onChangeText={set('cardNumber')} />
             <View style={{ flexDirection: 'row', gap: 12 }}>
               <View style={{ flex: 1 }}>
                 <Field label="有効期限" value={form.expiry} onChangeText={(v) => set('expiry')(formatExpiry(v))} placeholder="月 / 年"
@@ -186,7 +186,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
   if (!entry) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingHorizontal: 16, paddingBottom: 24 + insets.bottom }}>
+        <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingHorizontal: 16, paddingBottom: 24 + insets.bottom }}>
           {vault.data ? (
             <EmptyState icon="circle-alert" title="この項目は見つかりません" body={'削除されたか、\nほかの保管庫の項目です。'}>
               <View style={{ marginTop: 16 }}><RowPill label="保管庫に戻る" icon="arrow-left" onPress={() => navigation.goBack()} /></View>
@@ -225,7 +225,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+      <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         {!vault.connected || failure ? (
           <View style={{ marginBottom: 12, gap: 8 }}>
             {!vault.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
@@ -237,19 +237,19 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
           {fields.filter(([, value]) => value).map(([label, value, mono]) => (
             <React.Fragment key={label}>
               <View accessible accessibilityLabel={`${label}、${value}`} style={{ minHeight: 64, paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'center', gap: 2 }}>
-                <Text style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+                <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
                 <Text selectable numberOfLines={2}
-                  style={{ fontSize: mono ? 14 : 16, lineHeight: 22, fontFamily: mono ? MONO : undefined, color: theme.fg }}>{value}</Text>
+                  style={{ ...fontStyle('400', mono), fontSize: mono ? 14 : 16, lineHeight: 22, color: theme.fg }}>{value}</Text>
               </View>
               <Separator />
             </React.Fragment>
           ))}
           <View accessible accessibilityLabel={`${kind ? SECRET_NOUN[kind] : '中身'}、保存済み`}
             style={{ minHeight: 64, paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'center', gap: 2 }}>
-            <Text style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>{kind ? SECRET_NOUN[kind] : '中身'}</Text>
+            <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{kind ? SECRET_NOUN[kind] : '中身'}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <VaultIcon name="lock" size={16} strokeWidth={2} color={theme.fg2} />
-              <Text style={{ fontSize: 16, lineHeight: 22, color: theme.fg2 }}>保存済み</Text>
+              <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg2 }}>保存済み</Text>
             </View>
           </View>
         </Card>
@@ -261,16 +261,16 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
         <Card style={{ marginTop: 20 }}>
           <View style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
             <KeyValue label="保管先" first>
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 22, color: theme.fg }}>{manager ?? `${scope.who}の保管庫`}</Text>
+              <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{manager ?? `${scope.who}の保管庫`}</Text>
             </KeyValue>
             {added ? (
               <KeyValue label="追加">
-                <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg }}>{added}</Text>
+                <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{added}</Text>
               </KeyValue>
             ) : null}
             {entry.hasOtp ? (
               <KeyValue label="2 段階認証コード">
-                <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg }}>あり</Text>
+                <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>あり</Text>
               </KeyValue>
             ) : null}
           </View>
@@ -288,7 +288,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
         title={`${kindLabel}を削除しますか？`}
         body={`保管庫から消します。\n${kind ? GONE[kind] : 'Bot は使えなくなります。'}\n元に戻せません。`}
         confirmLabel="削除する"
-        confirmIcon="x"
+        confirmIcon="trash-2"
         onCancel={() => setAsk(false)}
         onConfirm={remove}
       />

@@ -1,4 +1,4 @@
-// The unlock sheet of a password manager (D-Managers' sheet, also opened from D-Vault's lock banner). The master
+// The unlock sheet of a password manager (D-Managers' sheet, also opened from D-Connectors' manager row). The master
 // password lives only in this component's state: it is cleared when the call settles (either way), on close and on
 // unmount, and goes to the server once through unlockSource (which scrubs it from any error).
 import React, { useEffect, useRef, useState } from 'react';
@@ -7,7 +7,7 @@ import { Spinner, Tap } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { describeError } from '../../hermes/vault/secrets';
 import { unlockSource, type VaultSourceRow } from '../../hermes/vault/vault-api';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { Layer, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet, SecretField, VaultIcon } from './parts';
 
@@ -75,7 +75,7 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
         style={{ marginTop: 14, height: 52, borderRadius: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
         <Layer key={password ? 'inv' : 'fill'} radius={26} color={password ? theme.inv : theme.fill2} />
         {busy ? <Spinner size={16} /> : <VaultIcon name="lock-open" size={18} strokeWidth={2.2} color={password ? theme.invfg : theme.fg2} />}
-        <Text style={{ fontSize: 16, fontWeight: '600', color: password ? theme.invfg : theme.fg2 }}>{label}</Text>
+        <Text style={{ ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: password ? theme.invfg : theme.fg2 }}>{label}</Text>
       </Tap>
     </KeyboardSheet>
   );

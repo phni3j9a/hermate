@@ -10,7 +10,7 @@ import {
   type VaultDraft,
 } from '../src/hermes/vault/vault-api';
 import {
-  apiKeyGroups, checkKey, deleteEnvKey, disconnectProvider, envNameProblem, HTTP_WRITES_GUARDED, joinProviders, keyUse,
+  apiKeyGroups, checkKey, connectsHere, deleteEnvKey, disconnectProvider, envNameProblem, HTTP_WRITES_GUARDED, joinProviders, keyUse,
   loadEnvKeys, loadProviders, providerActions, providerBadge, providerSub, runProviderOauth, saveEnvKey, saveProviderKey,
   secretValueProblem, settingsProfile, signOutProvider, startProviderOauth, submitProviderOauthCode, toEnvKeys,
   type ProvidersClient,
@@ -367,6 +367,15 @@ assert.equal(providerActions(by['xai-oauth'], false).signIn, false);
 assert.match(providerActions(by['openai-codex'], true).note ?? '', /default/, 'an inherited login is signed out on default');
 assert.equal(providerActions(by['openai-codex'], true).signOut, false);
 assert.match(providerActions(by.bedrock, true).note ?? '', /hermes model/);
+assert.ok(!(providerActions(by.bedrock, true).note ?? '').includes('`'), 'notes are plain words, no markdown backticks');
+// つなぐ is drawn only for what the sheet can connect: a key, or a browser sign-in while HTTP writes are open
+assert.equal(connectsHere(by.openrouter, false), true, 'a key needs no HTTP write');
+assert.equal(connectsHere(by.anthropic, true), false, 'already connected');
+assert.equal(connectsHere(by.bedrock, true), false, 'set up on the server');
+assert.equal(connectsHere(by.llamacpp, true), false, 'a local model');
+assert.equal(connectsHere(by['xai-oauth'], true), true);
+assert.equal(connectsHere(by['xai-oauth'], false), false, 'no in-app sign-in without HTTP writes');
+assert.equal(connectsHere(by.mystery, true), false);
 assert.match(providerActions(by['claude-code'], true).note ?? '', /サーバーで設定されています/);
 // model.disconnect also drops OAuth grants: an unknown auth kind gets nothing destructive
 assert.equal(providerActions(by.mystery, true).disconnect, false);

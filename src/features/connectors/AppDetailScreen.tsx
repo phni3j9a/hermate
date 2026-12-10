@@ -17,7 +17,7 @@ import {
 import { useHermesClient } from '../../hermes/client-context';
 import type { ConnectorAccountRow } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon } from './icons';
 import {
   DangerLink, LayerPress, Loading, Logo, MainButton, Note, Notice, RowPill, Section, Field, spaced, StatusLine, Waiting,
@@ -189,7 +189,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   const refreshing = accounts.refreshing || tools.refreshing || policy.refreshing || apps.refreshing;
   const refreshAll = () => { void accounts.refresh(); void tools.refresh(); void policy.refresh(); void apps.refresh(); };
   const loadError = apps.connected ? accounts.error ?? apps.error : null;
-  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
+  const note = { ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
   const mode = connect.mode;
   const connectTitle = mode.kind === 'add' ? 'アカウントを追加' : mode.kind === 'connect' ? `${spaced(name)}をつなぐ` : 'アカウントを再接続';
   const connectBody = mode.kind === 'add'
@@ -202,7 +202,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled"
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={refreshAll} progressViewOffset={top}
@@ -219,9 +219,9 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         <Card>
           <View accessible accessibilityLabel={`${name}、${badge.label}`}
             style={{ minHeight: 72, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Logo url={item?.logoUrl} name={name} onCard />
+            <Logo slug={slug} url={item?.logoUrl} name={name} onCard />
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{name}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{name}</Text>
               {loaded ? <StatusLine badge={badge} small />
                 : apps.connected ? <Waiting label="読み込んでいます" small />
                   : <StatusLine badge={{ tone: 'idle', label: 'サーバーにつながっていません', attention: false }} small />}
@@ -246,7 +246,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                         <Icon name="user-round" size={19} strokeWidth={2} />
                       </View>
                       <View style={{ flex: 1, minWidth: 0, paddingVertical: 10, gap: 2 }}>
-                        <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg }}>{label}</Text>
+                        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>{label}</Text>
                         {ok ? (
                           label !== a.label ? <Text numberOfLines={1} style={note}>{a.label}</Text> : null
                         ) : (
@@ -267,7 +267,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                 <View style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="plus" size={20} strokeWidth={2.2} />
                 </View>
-                <Text style={{ flex: 1, fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg }}>アカウントを追加</Text>
+                <Text style={{ flex: 1, fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>アカウントを追加</Text>
               </PressableRow>
             </Card>
             <Note style={{ marginTop: 8 }}>{'呼び名を付けると、Bot に頼むときに\nアカウントを名前で指定できます。'}</Note>
@@ -293,7 +293,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
           ) : apps.connected ? <Loading /> : null
         ) : !toolRows.length ? (
           <View style={{ borderRadius: 22, backgroundColor: theme.fill, padding: 16 }}>
-            <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>このアプリの操作は見つかりませんでした。</Text>
+            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>このアプリの操作は見つかりませんでした。</Text>
           </View>
         ) : (
           <Card>
@@ -305,7 +305,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                   {i ? <Separator /> : null}
                   <View style={{ minHeight: 60, paddingLeft: 16, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                     <View style={{ flex: 1, minWidth: 0, paddingVertical: 9, gap: 2 }}>
-                      <Text numberOfLines={2} style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg }}>{t.name || t.slug}</Text>
+                      <Text numberOfLines={2} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>{t.name || t.slug}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         {riskyFacet(t.facet) ? <Icon name="triangle-alert" size={13} strokeWidth={2.2} color={theme.yellow} /> : null}
                         <Text numberOfLines={1} style={[note, { flexShrink: 1 }]}>{facetLabel(t.facet)}</Text>
@@ -322,7 +322,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                 <Separator />
                 <PressableRow onPress={() => setAllTools((v) => !v)} accessibilityState={{ expanded: allTools }}
                   style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                  <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{allTools ? '少なく表示' : `すべて表示（${toolRows.length}）`}</Text>
+                  <Text style={{ ...TABULAR_NUMS, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{allTools ? '少なく表示' : `すべて表示（${toolRows.length}）`}</Text>
                   <View style={{ transform: [{ rotate: allTools ? '180deg' : '0deg' }] }}>
                     <Icon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
                   </View>
@@ -363,13 +363,13 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                 <LayerPress radius={16} onPress={() => { closeAccount(); openConnect({ kind: 'reconnect', account: row }); }}
                   style={{ height: 52, paddingHorizontal: 8, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                   <Icon name="refresh-cw" size={20} strokeWidth={2} color={theme.fg2} />
-                  <Text style={{ fontSize: 16, lineHeight: 22, color: theme.fg }}>再接続する</Text>
+                  <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>再接続する</Text>
                 </LayerPress>
               ) : null}
               <LayerPress radius={16} onPress={() => setAsk('account')}
                 style={{ height: 52, paddingHorizontal: 8, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 <Icon name="user-round-minus" size={20} strokeWidth={2} color={theme.red} />
-                <Text style={{ fontSize: 16, lineHeight: 22, color: theme.fg }}>このアカウントを外す</Text>
+                <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>このアカウントを外す</Text>
               </LayerPress>
             </View>
           </>
@@ -378,7 +378,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
 
       {/* ---------------------------------------------------------------- add / connect / reconnect */}
       <BottomSheet visible={connect.open} onClose={closeConnect} title={connectTitle}>
-        <Text style={{ marginTop: 4, paddingHorizontal: 4, fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{connectBody}</Text>
+        <Text style={{ marginTop: 4, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{connectBody}</Text>
         {mode.kind === 'add' ? (
           <View style={{ marginTop: 12 }}>
             <Field flat label="呼び名" value={newAlias} onChangeText={setNewAlias} placeholder="例: work" autoCorrect={false}
@@ -398,7 +398,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         title="このアカウントを外しますか？"
         body={`「${row ? accountName(row) : ''}」を ${spaced(name)}から外します。\nBot はこのアカウントを使えなくなります。`}
         confirmLabel="外す"
-        confirmIcon="x"
+        confirmIcon="unplug"
         onCancel={() => setAsk(null)}
         onConfirm={removeOne}
       />
@@ -407,7 +407,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         title={`${spaced(name)}の接続を解除しますか？`}
         body={`すべてのアカウントを外します。\nBot やルーティンは、\n${spaced(name)}を扱えなくなります。`}
         confirmLabel="解除する"
-        confirmIcon="x"
+        confirmIcon="unplug"
         onCancel={() => setAsk(null)}
         onConfirm={() => void removeAll()}
       />

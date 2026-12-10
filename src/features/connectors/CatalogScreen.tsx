@@ -3,16 +3,16 @@
 // sheet shows the app's own description where the mock lists what the Bot may do.
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, SectionList, Text, View } from 'react-native';
+import { RefreshControl, SectionList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet, Card, HeaderBack, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
 import {
-  ALL_CATEGORIES, appAction, appBadge, catalogCategories, categoryLabel, filterCatalog, linkedApps, type AppItem,
+  appAction, appBadge, categoryLabel, filterCatalog, linkedApps, type AppItem,
 } from '../../hermes/connectors/connectors-format';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { Icon } from './icons';
-import { Chip, Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, RowPill, SearchField, Section, spaced, StatusLine, TwoLine } from './parts';
+import { Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, RowPill, SearchField, Section, spaced, StatusLine, TwoLine } from './parts';
 import { useApps, useConnectFlow } from './use-connectors';
 
 export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>) {
@@ -23,21 +23,19 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
   const apps = useApps(profile);
   const flow = useConnectFlow(profile, () => void apps.reload());
   const [q, setQ] = useState('');
-  const [cat, setCat] = useState(ALL_CATEGORIES);
   const [sheet, setSheet] = useState<{ item: AppItem | null; open: boolean }>({ item: null, open: false });
   const [nous, setNous] = useState(false);
 
   const items = useMemo(() => apps.data?.items ?? [], [apps.data]);
-  const cats = useMemo(() => catalogCategories(items), [items]);
   const sections = useMemo(() => {
-    const keep = new Set(filterCatalog(items, q, cat).map((r) => r.slug));
+    const keep = new Set(filterCatalog(items, q).map((r) => r.slug));
     const linked = new Set(linkedApps(items).map((i) => i.slug));
     const shown = items.filter((i) => keep.has(i.slug));
     return [
       { title: '接続済み', data: shown.filter((i) => linked.has(i.slug)) },
       { title: 'つなげるアプリ', data: shown.filter((i) => !linked.has(i.slug)) },
     ].filter((s) => s.data.length);
-  }, [items, q, cat]);
+  }, [items, q]);
 
   // the portal needs a Nous sign-in: the warning card replaces the sheet
   useEffect(() => {
@@ -72,15 +70,15 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
     return (
       <PressableRow onPress={() => toDetail(item.slug)} accessibilityLabel={`${item.name}、${stale || item.phase !== 'available' ? badge.label : sub}`}
         style={{ height: 68, paddingLeft: 16, paddingRight: action ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Logo url={item.logoUrl} name={item.name} />
-        <TwoLine title={item.name}>{stale || item.phase === 'pending' || item.phase === 'off' ? <StatusLine badge={badge} /> : sub}</TwoLine>
+        <Logo muted={needNous} slug={item.slug} url={item.logoUrl} name={item.name} />
+        <TwoLine title={item.name} titleStyle={needNous ? { color: theme.fg2 } : undefined}>{stale || item.phase === 'pending' || item.phase === 'off' ? (needNous ? badge.label : <StatusLine badge={badge} />) : sub}</TwoLine>
         {action ? (
           <RowPill label={action.label} disabled={blocked} accessibilityLabel={`${spaced(item.name)}${stale ? 'を再接続' : 'をつなぐ'}`}
             onPress={() => openSheet(item)} />
         ) : item.phase === 'connected' ? (
           <View style={{ paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Icon name="check" size={16} strokeWidth={2.6} color={theme.green} />
-            <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>接続済み</Text>
+            <Icon name="check" size={16} strokeWidth={2.6} color={needNous ? theme.fg2 : theme.green} />
+            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>接続済み</Text>
           </View>
         ) : (
           <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
@@ -96,9 +94,9 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
           <View style={{ padding: 16, gap: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Icon name="triangle-alert" size={19} strokeWidth={2.2} color={theme.yellow} />
-              <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>Nous アカウントが必要です</Text>
+              <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>Nous アカウントが必要です</Text>
             </View>
-            <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
               {'アプリとの接続は Nous Portal が仲立ちします。\nサインインすると、ここから接続できるようになります。'}
             </Text>
             <MainButton label="サインインの設定を開く" height={48} onPress={() => navigation.navigate('Providers')} />
@@ -113,12 +111,6 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
         </View>
       ) : null}
       <SearchField value={q} onChangeText={setQ} placeholder="アプリを検索" style={{ marginHorizontal: 16 }} />
-      {cats.length > 2 ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup"
-          accessibilityLabel="カテゴリ" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, gap: 8 }}>
-          {cats.map((c) => <Chip key={c.value} label={c.label} on={cat === c.value} onPress={() => setCat(c.value)} />)}
-        </ScrollView>
-      ) : null}
     </View>
   );
 
@@ -132,7 +124,7 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <SectionList
+      <SectionList showsVerticalScrollIndicator={false}
         sections={sections}
         keyExtractor={(i) => i.slug}
         renderItem={row}
@@ -142,13 +134,13 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
         ListEmptyComponent={
           !apps.data ? (apps.error || !apps.connected ? undefined : <Loading style={{ marginTop: 40 }} />) : none ? (
             <View style={{ marginTop: 48, paddingHorizontal: 40, alignItems: 'center', gap: 12 }}>
-              <Text style={{ textAlign: 'center', fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-                {`「${q.trim() || categoryLabel(cat)}」に一致するアプリはありません。\nMCP サーバーなら追加できることがあります。`}
+              <Text style={{ textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+                {`「${q.trim()}」に一致するアプリはありません。\nMCP サーバーなら追加できることがあります。`}
               </Text>
               <Tap accessibilityLabel="MCP サーバーを追加" onPress={toMcpAdd}
                 style={{ height: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Icon name="server" size={16} strokeWidth={2.2} />
-                <Text style={{ fontSize: 14, fontWeight: '600', color: theme.fg }}>MCP サーバーを追加</Text>
+                <Text style={{ fontSize: 14, ...fontStyle('600'), color: theme.fg }}>MCP サーバーを追加</Text>
               </Tap>
             </View>
           ) : undefined
@@ -173,8 +165,8 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
             <View accessibilityRole="progressbar" accessibilityLabel="ブラウザでの許可を待っています"
               style={{ marginTop: 14, paddingTop: 18, paddingBottom: 8, alignItems: 'center', gap: 12 }}>
               <Spinner size={28} />
-              <Text style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg, textAlign: 'center' }}>ブラウザでの許可を待っています</Text>
-              <Text style={{ maxWidth: 280, fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>終わると自動でこの画面に戻ります。</Text>
+              <Text style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg, textAlign: 'center' }}>ブラウザでの許可を待っています</Text>
+              <Text style={{ maxWidth: 280, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>終わると自動でこの画面に戻ります。</Text>
             </View>
             <MainButton label="やめる" tone="secondary" onPress={flow.cancel} style={{ marginTop: 12 }} />
           </>
@@ -184,10 +176,10 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
               <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: theme.green_t, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="check" size={26} strokeWidth={2.4} color={theme.green} />
               </View>
-              <Text style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg, textAlign: 'center' }}>
+              <Text style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg, textAlign: 'center' }}>
                 {`${spaced(current.name)}${again ? 'を再接続しました' : 'をつなぎました'}`}
               </Text>
-              {linkedAccount ? <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{linkedAccount}</Text> : null}
+              {linkedAccount ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{linkedAccount}</Text> : null}
             </View>
             <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
               <MainButton label="閉じる" tone="secondary" onPress={closeSheet} style={{ flex: 1 }} />
@@ -196,12 +188,12 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
           </>
         ) : (
           <>
-            <Text style={{ marginTop: 4, paddingHorizontal: 4, fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+            <Text style={{ marginTop: 4, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
               {`ブラウザで ${spaced(current.name)}にサインインして、\nBot が使えるようにします。`}
             </Text>
             {current.description ? (
               <View style={{ marginTop: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.fill2 }}>
-                <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg }}>{current.description}</Text>
+                <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{current.description}</Text>
               </View>
             ) : null}
             <Note style={{ marginTop: 10 }}>{'許可する操作は、つないだあとで\n1 つずつ切り替えられます。'}</Note>

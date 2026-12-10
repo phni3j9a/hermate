@@ -14,9 +14,9 @@ import { filterMcpCatalog, validServerName, validServerUrl } from '../../hermes/
 import { useHermesClient } from '../../hermes/client-context';
 import type { McpCatalogEntry } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { Icon } from './icons';
-import { Field, HeaderAction, Layer, LetterTile, Loading, Note, Notice, Radio, RowPill, SearchField } from './parts';
+import { Field, HeaderAction, McpTile, Loading, Note, Notice, Radio, RowPill, SearchField } from './parts';
 import { useRemote } from './use-connectors';
 
 const TABS = [{ value: 'preset', label: 'おすすめ' }, { value: 'custom', label: '自分で設定' }] as const;
@@ -96,12 +96,12 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
     );
   };
 
-  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
+  const note = { ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
   const preset = tab === 'preset';
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      <ScrollView showsVerticalScrollIndicator={false} ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingTop: top, paddingBottom: 28 + insets.bottom }}
         refreshControl={preset ? (
           <RefreshControl refreshing={catalog.refreshing} onRefresh={() => void catalog.refresh()} progressViewOffset={top}
@@ -128,26 +128,20 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
             ) : rows.length ? (
               rows.map((entry) => {
                 const busy = adding === entry.name;
-                const highlight = entry.name === templateId;
                 const needsKey = entry.requires.length > 0;
                 return (
                   <View key={entry.name}
                     style={{ height: 68, paddingLeft: 16, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                    {/* the template the person came for: a selection tint behind its row */}
-                    {highlight ? <View pointerEvents="none" style={{ position: 'absolute', top: 2, bottom: 2, left: 8, right: 8 }}><Layer radius={18} color={theme.badge} /></View> : null}
-                    <LetterTile name={entry.name} />
+                    <McpTile name={entry.name} />
                     <View accessible accessibilityLabel={`${entry.name}、${entry.description}${needsKey ? '、API キーが必要' : ''}${entry.installed ? '、追加済み' : ''}`}
                       style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{entry.name}</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        {needsKey ? <Icon name="key-round" size={13} strokeWidth={2.2} color={theme.fg2} /> : null}
-                        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{entry.description}</Text>
-                      </View>
+                      <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{entry.name}</Text>
+                      <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{entry.description}</Text>
                     </View>
                     {entry.installed ? (
                       <View style={{ paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                         <Icon name="check" size={16} strokeWidth={2.6} color={theme.green} />
-                        <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>追加済み</Text>
+                        <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>追加済み</Text>
                       </View>
                     ) : (
                       <RowPill label="追加" busy={busy} disabled={(!!adding && !busy) || !catalog.connected}
@@ -157,7 +151,7 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
                 );
               })
             ) : (
-              <Text style={{ marginTop: 40, paddingHorizontal: 40, textAlign: 'center', fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+              <Text style={{ marginTop: 40, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
                 {`「${q.trim()}」は一覧にありません。\n「自分で設定」から URL で追加できます。`}
               </Text>
             )}
@@ -172,7 +166,7 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
               {nameBad ? <FieldNote alert>英数字と - _ が使えます（先頭は英数字）</FieldNote> : null}
             </Field>
 
-            <Text accessibilityRole="header" style={{ marginTop: 18, paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>つなぎ方</Text>
+            <Text accessibilityRole="header" style={{ marginTop: 18, paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>つなぎ方</Text>
             <View style={{ marginTop: 6 }}>
               <SegmentedControl label="つなぎ方" options={HOWS} value={how} onChange={setHow} stretch />
             </View>
@@ -186,7 +180,7 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
                   </Field>
                 </View>
 
-                <Text accessibilityRole="header" style={{ marginTop: 18, paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>認証</Text>
+                <Text accessibilityRole="header" style={{ marginTop: 18, paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>認証</Text>
                 <Card style={{ marginTop: 6 }}>
                   <View accessibilityRole="radiogroup" accessibilityLabel="認証">
                     {AUTHS.map((a, i) => (
@@ -196,7 +190,7 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
                           onPress={() => setAuth(a.value)}
                           style={{ minHeight: 56, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                           <View style={{ flex: 1, minWidth: 0, paddingVertical: 8 }}>
-                            <Text style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg }}>{a.name}</Text>
+                            <Text style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>{a.name}</Text>
                             <Text style={note}>{a.hint}</Text>
                           </View>
                           <Radio on={auth === a.value} />
@@ -226,7 +220,7 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
                   <View style={{ height: 20, justifyContent: 'center' }}>
                     <Icon name="terminal" size={16} strokeWidth={2.2} color={theme.warnfg} />
                   </View>
-                  <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.warnfg }}>
+                  <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.warnfg }}>
                     {'コマンドは Hermes のサーバー上で実行されます。\n信頼できるものだけを追加してください。'}
                   </Text>
                 </View>
