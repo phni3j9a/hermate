@@ -58,7 +58,11 @@ export function groupsApi(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, pr
       }
       return receipt;
     },
-    stop: (room_id: string) => write('groups.stop', { room_id, cancel_id: uuid() }),
+    // stop / discard / disband cancel the members' runs in their own profiles, so they take the roster guard too.
+    async stop(room: Room) {
+      checkRoster(room.members);
+      return write('groups.stop', { room_id: room.room_id, cancel_id: uuid() });
+    },
     async approve(room: Room, attempt: Attempt, request_id: string, choice: 'once' | 'deny') {
       checkRoster(room.members);
       return write('groups.approve', { ...attempt, room_id: room.room_id, request_id, choice });
@@ -71,12 +75,20 @@ export function groupsApi(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, pr
       checkRoster(room.members);
       return write('groups.retry', { ...attempt, room_id: room.room_id });
     },
-    discard: (room_id: string, attempt: Attempt) => write('groups.discard', { ...attempt, room_id }),
+    async discard(room: Room, attempt: Attempt) {
+      checkRoster(room.members);
+      return write('groups.discard', { ...attempt, room_id: room.room_id });
+    },
     rename: (room_id: string, name: string) => write('groups.rename', { room_id, event_id: uuid(), name: name.trim() }),
-    context: (room_id: string, ctx: RoomContext) => write('groups.context', { ...ctx, room_id, event_id: uuid() }),
+    // Omit routing / lead_member_id to keep the server's current values (a concurrent routing change is not overwritten).
+    context: (room_id: string, ctx: Pick<RoomContext, 'purpose' | 'notes'> & Partial<RoomContext>) =>
+      write('groups.context', { ...ctx, room_id, event_id: uuid() }),
     promote: (room_id: string, reason: string) => write('groups.promote', { room_id, confirm: true, reason }),
     demote: (room_id: string, observed_gateway_id: string, observed_epoch: number) =>
       write('groups.demote', { room_id, observed_gateway_id, observed_epoch }),
-    disband: (room_id: string) => write('groups.disband', { room_id, cancel_id: uuid() }),
+    async disband(room: Room) {
+      checkRoster(room.members);
+      return write('groups.disband', { room_id: room.room_id, cancel_id: uuid() });
+    },
   };
 }

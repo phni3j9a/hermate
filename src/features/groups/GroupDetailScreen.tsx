@@ -6,22 +6,27 @@ import {
   ConfirmDialog,
   FieldNote,
   HeaderBack,
-  PillButton,
+  PressableRow,
   PrimaryButton,
   ScreenHeader,
   SectionLabel,
+  Separator,
   Spinner,
   useKeyboardHeight,
   Tap,
   TextButton,
   TextField,
 } from '../../components';
-import type { GroupsStateResult, RoomContext } from '../../hermes/vendor/gateway-contract.generated';
+import type { GroupsStateResult, RoomContext, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
 import { isLead, memberName, routingLabel } from '../../hermes/groups/group-format';
+import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { useTheme } from '../../theme';
 import { AreaField } from '../bots/bot-parts';
-import { Faces, GroupForm, MemberRow, useGroups } from './group-parts';
+import { FaceCluster, GroupForm, GroupIcon, HeaderPill, MemberRow, Radio, ROUTE_HINT, useGroups } from './group-parts';
+
+/** Only a member seated from this gateway's own profile has a local BotDetail (a peer's profile name may collide). */
+const localProfile = (m: RoomMember) => (m.target == null || m.target.kind === 'local' ? m.profile || null : null);
 
 export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupDetail'>) {
   const { groupId: id, profile } = route.params,
@@ -66,6 +71,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
   }
   const keyboard = useKeyboardHeight();
   const room = state?.room,
+    blocked = !!room && rosterBlocked(room.members),
     members = room?.members ?? [];
   const options: RoomContext[] = [
     { ...draft, routing: 'everyone', lead_member_id: '' },
@@ -80,59 +86,76 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
         {error ? <FieldNote alert>{error}</FieldNote> : null}
         {!room ? (
           error ? (
-            <TextButton label="再読み込み" onPress={() => setLoad(load + 1)} />
+            <TextButton label="再読み込み" icon="refresh-cw" onPress={() => setLoad(load + 1)} />
           ) : (
-            <Spinner />
+            <View style={{ alignItems: 'center', paddingVertical: 24 }}>
+              <Spinner size={20} />
+            </View>
           )
         ) : (
           <>
-            <View style={{ alignItems: 'center', gap: 6 }}>
-              <Faces members={members} size={54} />
-              <Text style={{ color: theme.fg, fontSize: 24, fontWeight: '700' }}>{room.name}</Text>
-              <FieldNote>{`グループチャット · ${members.length} Bot`}</FieldNote>
+            <View style={{ alignItems: 'center' }}>
+              <FaceCluster members={members} size={104} />
+              <Text accessibilityRole="header" style={{ marginTop: 10, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
+                {room.name}
+              </Text>
+              <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`グループチャット · ${members.length} Bot`}</Text>
             </View>
-            <SectionLabel>メンバー</SectionLabel>
-            <Card>
-              {members.map((m, i) => (
-                <MemberRow
-                  key={i}
-                  members={[m]}
-                  name={memberName(m)}
-                  value={isLead(m, state?.context) ? 'リーダー ›' : '›'}
-                  disabled={!m.profile}
-                  onPress={() => m.profile && navigation.navigate('BotDetail', { profile: m.profile })}
-                />
-              ))}
-            </Card>
-            <FieldNote>メンバーはグループ作成時に決まります。</FieldNote>
-            <SectionLabel>誰も指名されていないメッセージに答えるのは</SectionLabel>
-            <Card>
-              <View accessibilityRole="radiogroup">
-                {options.map((o) => {
-                  const checked =
-                    (draft.routing || 'everyone') === o.routing && (o.routing !== 'lead' || draft.lead_member_id === o.lead_member_id);
-                  const label = routingLabel(
-                    o.routing,
-                    members.find((m) => m.member_id === o.lead_member_id),
-                  );
-                  return (
-                    <Tap
-                      key={JSON.stringify([o.routing, o.lead_member_id])}
-                      disabled={busy}
-                      accessibilityRole="radio"
-                      accessibilityLabel={label}
-                      accessibilityState={{ checked }}
-                      onPress={() => setDraft(o)}
-                      style={{ minHeight: 52, padding: 16, justifyContent: 'center' }}
-                    >
-                      <Text style={{ color: theme.fg }}>
-                        {checked ? '●' : '○'}　{label}
-                      </Text>
-                    </Tap>
-                  );
-                })}
+            <View style={{ gap: 8 }}>
+              <View>
+                <SectionLabel inset={4}>メンバー</SectionLabel>
+                <Card>
+                  {members.map((m, i) => (
+                    <React.Fragment key={i}>
+                      {i ? <Separator left={64} /> : null}
+                      <MemberRow
+                        member={m}
+                        name={memberName(m)}
+                        lead={isLead(m, state?.context)}
+                        disabled={!localProfile(m)}
+                        onPress={() => localProfile(m) && navigation.navigate('BotDetail', { profile: localProfile(m)! })}
+                      />
+                    </React.Fragment>
+                  ))}
+                </Card>
               </View>
-            </Card>
+              <FieldNote>メンバーはグループ作成時に決まります。</FieldNote>
+            </View>
+            <View>
+              <SectionLabel inset={4} style={{ height: 'auto', minHeight: 40, paddingVertical: 8 }}>
+                誰も指名されていないメッセージに答えるのは
+              </SectionLabel>
+              <Card>
+                <View accessibilityRole="radiogroup">
+                  {options.map((o) => {
+                    const checked =
+                      (draft.routing || 'everyone') === o.routing && (o.routing !== 'lead' || draft.lead_member_id === o.lead_member_id);
+                    const label = routingLabel(
+                      o.routing,
+                      members.find((m) => m.member_id === o.lead_member_id),
+                    );
+                    const hint = ROUTE_HINT[o.routing || 'everyone'];
+                    return (
+                      <PressableRow
+                        key={JSON.stringify([o.routing, o.lead_member_id])}
+                        disabled={busy}
+                        accessibilityRole="radio"
+                        accessibilityLabel={`${label}、${hint}`}
+                        accessibilityState={{ checked, disabled: busy }}
+                        onPress={() => setDraft(o)}
+                        style={{ minHeight: 64, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                      >
+                        <View style={{ flex: 1, minWidth: 0, paddingVertical: 9 }}>
+                          <Text style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg }}>{label}</Text>
+                          <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text>
+                        </View>
+                        <Radio on={checked} />
+                      </PressableRow>
+                    );
+                  })}
+                </View>
+              </Card>
+            </View>
             <TextField
               editable={!busy}
               label="目的"
@@ -152,22 +175,38 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
               disabled={busy}
               onPress={() =>
                 run(async () => {
-                  const { context } = await api.context(id, draft);
+                  const saved = state?.context;
+                  const routed = (saved?.routing || 'everyone') !== (draft.routing || 'everyone') || (saved?.lead_member_id || '') !== (draft.lead_member_id || '');
+                  const { context } = await api.context(id, {
+                    purpose: draft.purpose,
+                    notes: draft.notes,
+                    ...(routed ? { routing: draft.routing, lead_member_id: draft.lead_member_id } : {}),
+                  });
                   setDraft(context);
                   setState({ ...state!, context });
                 })
               }
             />
-            <TextButton label="グループを解散" icon="x" danger disabled={busy} onPress={() => setDialog('end')} />
+            <Tap
+              accessibilityLabel="グループを解散"
+              accessibilityState={{ disabled: busy || blocked }}
+              disabled={busy || blocked}
+              onPress={() => setDialog('end')}
+              style={{ alignSelf: 'center', height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+            >
+              <GroupIcon name="trash-2" size={18} color={theme.red} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>グループを解散</Text>
+            </Tap>
+            {blocked ? <FieldNote>{rosterWarning}</FieldNote> : null}
           </>
         )}
       </GroupForm>
       <ScreenHeader
         left={<HeaderBack onPress={navigation.goBack} />}
         right={
-          <PillButton
+          <HeaderPill
             label="名前を変更"
-            icon="square-pen"
+            lead={<GroupIcon name="pencil" size={17} strokeWidth={2.2} />}
             disabled={!room || busy}
             onPress={() => {
               setName(room!.name);
@@ -200,8 +239,9 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
         onCancel={() => setDialog('')}
         onConfirm={() =>
           run(async () => {
-            await api.disband(id);
-            navigation.navigate('Main', { screen: 'Bots' });
+            await api.disband(room!);
+            // popTo drops Group and GroupDetail of the disbanded room from the stack (navigate would push a new Main).
+            navigation.popTo('Main', { screen: 'Bots' });
           })
         }
       />

@@ -2,12 +2,12 @@
 // row while anything is running or waiting, the hidden Bots at the foot, and the long-press menu (D-BotMenu).
 // The quick-send dock is not implemented.
 import { useFocusEffect } from '@react-navigation/native';
-import { MemberRow, useGroups } from '../groups/group-parts';
+import { GroupIcon, RoomRow, SheetRow, useGroups } from '../groups/group-parts';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  BottomSheet, ListRow, SectionLabel, BotFace, EmptyState, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention,
+  AppIcon, BottomSheet, SectionLabel, BotFace, EmptyState, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention,
   useDockPad, useHeaderPad, useReducedMotion,
 } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
@@ -179,27 +179,32 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
   // a Bot seen for the first time starts read
   useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
 
-  const refresh = () => {
-    setRefreshing(true);
-    Promise.resolve().then(() => client.refreshProfiles()).catch(() => {}).finally(() => setRefreshing(false));
-  };
   const api = useGroups();
   const { state } = useAuthState();
   const [rooms, setRooms] = useState<Room[]>([]), [chooseCreate, setChooseCreate] = useState(false);
+  const loadRooms = useRef<() => Promise<void>>(async () => {});
   useFocusEffect(useCallback(() => {
     let active = true, generation = 0;
-    const load = async () => {
+    // A failed read keeps the last list (a transient error must not hide the groups).
+    const load = loadRooms.current = async () => {
       const n = ++generation;
-      const rooms = await api.list().catch(() => []);
-      if (active && n === generation) setRooms(rooms);
+      const rooms = await api.list().catch(() => null);
+      if (active && rooms && n === generation) setRooms(rooms);
     };
-    load();
-    const off = client.onEvent(e => { if (e.type === 'groups.changed') load(); });
-    return () => { active = false; off(); };
+    void load();
+    const off = client.onEvent(e => { if (e.type === 'groups.changed') void load(); });
+    return () => { active = false; loadRooms.current = async () => {}; off(); };
   }, [api, client, state]));
+  const refresh = () => {
+    setRefreshing(true);
+    Promise.all([Promise.resolve().then(() => client.refreshProfiles()).catch(() => {}), loadRooms.current()])
+      .finally(() => setRefreshing(false));
+  };
   const createSheet = <BottomSheet title="作成" visible={chooseCreate} onClose={() => setChooseCreate(false)}>
-    <ListRow label="Bot を作成" onPress={() => { setChooseCreate(false); navigation.navigate('BotEdit'); }} />
-    <ListRow label="グループを作成" onPress={() => { setChooseCreate(false); navigation.navigate('GroupNew'); }} />
+    <View style={{ marginTop: 6 }}>
+      <SheetRow lead={<AppIcon name="face" size={20} />} title="新しい Bot" onPress={() => { setChooseCreate(false); navigation.navigate('BotEdit'); }} />
+      <SheetRow lead={<GroupIcon name="users" size={20} />} title="新しいグループチャット" onPress={() => { setChooseCreate(false); navigation.navigate('GroupNew'); }} />
+    </View>
   </BottomSheet>;
   const create = () => navigation.navigate('BotEdit');
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
@@ -262,8 +267,7 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
 
         {filter === 'all' && rooms.length > 0 && <>
           <SectionLabel>グループ</SectionLabel>
-          {rooms.map(room => <MemberRow key={room.room_id} members={room.members} name={room.name} value={`${room.members.length} Bot　›`}
-            onPress={() => navigation.navigate('Group', { groupId: room.room_id })} />)}
+          {rooms.map(room => <RoomRow key={room.room_id} room={room} onPress={() => navigation.navigate('Group', { groupId: room.room_id })} />)}
         </>}
         {roster.hidden.length ? (
           <>

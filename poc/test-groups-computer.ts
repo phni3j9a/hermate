@@ -96,7 +96,7 @@ import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
   assert.match(String(eid), uuid);
   check('send', { ...base, event_id: eid, payload: { text: '@all 質問', thread_id: eid, attachments: [] } });
   await assert.rejects(() => api.send(room, '質問', 'unconfirmed'), /送信を確認/);
-  await api.stop('r');
+  await api.stop(room);
   check('stop', { ...base, cancel_id: last().params.cancel_id });
   assert.match(String(last().params.cancel_id), uuid);
   const attempt = { member_id: 'a', task_id: 't', execution_generation: 2 };
@@ -106,7 +106,7 @@ import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
   }
   await api.retry(room, attempt);
   check('retry', { ...base, ...attempt });
-  await api.discard('r', attempt);
+  await api.discard(room, attempt);
   check('discard', { ...base, ...attempt });
   await api.continue(room, 'e1');
   check('continue', { ...base, discussion_event_id: 'e1' });
@@ -119,7 +119,7 @@ import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
   check('promote', { ...base, reason: '復旧', confirm: true });
   await api.demote('r', 'gw', 2);
   check('demote', { ...base, observed_gateway_id: 'gw', observed_epoch: 2 });
-  await api.disband('r');
+  await api.disband(room);
   check('disband', { ...base, cancel_id: last().params.cancel_id });
   const approval = { kind: 'approval', ...attempt, request_id: 'q', approval: { choices: ['once', 'deny'], command: 'pwd' } };
   assert.deepEqual(pendingAction(approval), { kind: 'approval', attempt, request: 'q', preview: 'pwd', allow: true, deny: true });
@@ -133,6 +133,9 @@ import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
     () => api.retry(foreign, attempt),
     () => api.approve(foreign, attempt, 'q', 'once'),
     () => api.continue(foreign, 'e1'),
+    () => api.stop(foreign),
+    () => api.discard(foreign, attempt),
+    () => api.disband(foreign),
   ])
     await assert.rejects(run, GroupRosterError);
   // Even though readRpc's regex accepts the name, context must take writeRpc's profile guard.
