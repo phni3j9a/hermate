@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePresence } from '../../components/motion';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 
 export function useToast() {
   const { theme } = useTheme(), { bottom } = useSafeAreaInsets();
@@ -17,7 +17,7 @@ export function useToast() {
   const node = mounted ? <Animated.View pointerEvents="none" style={{ position: 'absolute', bottom: bottom + 72,
     alignSelf: 'center', maxWidth: '90%', opacity: progress, borderRadius: 24, zIndex: 10,
     paddingHorizontal: 18, paddingVertical: 10, backgroundColor: theme.surface, boxShadow: theme.elev2 }}>
-    <Text accessibilityLiveRegion="polite" style={{ color: theme.fg, textAlign: 'center' }}>{text}</Text>
+    <Text accessibilityLiveRegion="polite" style={{ ...fontStyle(), color: theme.fg, textAlign: 'center' }}>{text}</Text>
   </Animated.View> : null;
   return { show, node };
 }

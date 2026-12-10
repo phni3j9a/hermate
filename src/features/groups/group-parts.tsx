@@ -2,14 +2,16 @@
 // clustered in a disc), the member row, the leader chip, the check circle and radio of the mock, the header pill
 // (hpill) and a 52 dp sheet row (the mock's popover rows, drawn in a BottomSheet).
 import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AtSign from 'lucide-react-native/icons/at-sign';
 import CornerDownRight from 'lucide-react-native/icons/corner-down-right';
 import Users from 'lucide-react-native/icons/users';
 import { AppIcon, PressableRow, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
-import { useTheme } from '../../theme';
+import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { groupsApi } from '../../hermes/groups/groups-api';
+import { memberName } from '../../hermes/groups/group-format';
+import { timeLabel } from '../../hermes/bots/roster';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { botTag } from '../../hermes/bots/bot-meta';
 import type { Room, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
@@ -256,24 +258,58 @@ export function MemberRow({
   );
 }
 
-/** A group in the Bot list (D-Bots): the face disc in the 48 dp face box, name and 「N Bot」, a chevron. */
-export function RoomRow({ room, onPress }: { room: Room; onPress: () => void }) {
+/** What the Bot list knows of a group beyond the room: its newest message (`at` in epoch seconds) and whether it waits
+ * on the user. Every part may be missing. */
+export interface RoomPreview {
+  text?: string;
+  who?: string;
+  at?: number;
+  attention?: boolean;
+}
+
+/** A group in the Bot list (D-Bots 64-71): the face disc, name and 「N Bot」 over the newest message (its members while
+ * that is unknown), the time on the right; a yellow question mark and dot while the room waits on the user. */
+export function RoomRow({ room, onPress, preview, now = new Date() }: { room: Room; onPress: () => void; preview?: RoomPreview; now?: Date }) {
   const { theme } = useTheme();
   const count = `${room.members.length} Bot`;
+  const attention = !!preview?.attention;
+  const snippet = preview?.text ? (preview.who ? `${preview.who}: ${preview.text}` : preview.text) : '';
+  const line = snippet || room.members.map(memberName).join('、') || 'まだ会話はありません';
+  const time = preview?.at ? timeLabel(preview.at, now) : '';
+  const timeText = (style?: StyleProp<TextStyle>) => (
+    <Text style={[{ ...fontStyle(), fontSize: 12, lineHeight: 22, color: theme.fg2, ...TABULAR_NUMS }, style]}>{time}</Text>
+  );
   return (
     <PressableRow
-      accessibilityLabel={`${room.name}、グループチャット、${count}`}
+      accessibilityLabel={[`${room.name}、グループチャット、${count}`, line, attention && '要対応', time].filter(Boolean).join('。')}
       onPress={onPress}
       style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
       <FaceCluster members={room.members} size={48} />
-      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>
-          {room.name}
-        </Text>
-        <Text style={{ fontSize: 12, color: theme.fg2 }}>{count}</Text>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+          <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: theme.fg }}>
+            {room.name}
+          </Text>
+          <Text style={{ ...fontStyle(), fontSize: 12, color: theme.fg2, ...TABULAR_NUMS }}>{count}</Text>
+        </View>
+        <View style={{ minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          {attention ? <BotIcon name="message-circle-question" size={15} strokeWidth={2.2} color={theme.yellow} /> : null}
+          <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: attention && snippet ? theme.fg : theme.fg2 }}>
+            {line}
+          </Text>
+        </View>
       </View>
-      <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+      {attention ? (
+        <View style={{ alignItems: 'flex-end', gap: 2 }}>
+          {timeText()}
+          <View style={{ height: 20, justifyContent: 'center' }}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.yellow }} />
+          </View>
+        </View>
+      ) : time ? (
+        timeText({ alignSelf: 'flex-start', marginTop: 12 })
+      ) : null}
     </PressableRow>
   );
 }

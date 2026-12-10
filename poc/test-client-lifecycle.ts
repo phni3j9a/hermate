@@ -101,6 +101,7 @@ async function until(test: () => boolean) {
   }
 }
 try {
+  assert.equal(snap().lastConnectedAt, null);
   assert.equal(normalizeOrigin(' gw.example.test:8444 '), origin);
   const { latencyMs, ...status } = await client.probeServer(origin);
   assert(latencyMs >= 0);
@@ -111,6 +112,8 @@ try {
   assert.deepEqual(http.slice(1), ['GET /api/auth/providers', 'POST /auth/password-login', 'GET /api/status', 'POST ' + scoped, 'GET /api/ws']);
   assert.deepEqual(rpc, ['runtime.describe', 'profiles.list']);
   assert.equal(snap().state, 'connected'); assert.equal(snap().writable, true);
+  const firstConnection = snap().lastConnectedAt;
+  assert(firstConnection !== null && firstConnection > 0 && firstConnection <= Date.now());
   assert.deepEqual(snap().profiles, [{ name: 'hermate-test' }]);
   assert.deepEqual(saves.at(-1), { ...auth, cookies: { sid: 'a' } });
   await assert.rejects(client.writeRpc('session.create', { profile: 'default' }), /Test authority/);
@@ -134,7 +137,10 @@ try {
   authority = '/x/profiles/default';
   closePeer();
   await until(() => snap().state === 'reconnecting');
+  assert.equal(snap().lastConnectedAt, firstConnection);
   await until(() => snap().state === 'connected');
+  const secondConnection = snap().lastConnectedAt;
+  assert(secondConnection !== null && secondConnection > firstConnection);
   assert.deepEqual(redeemed, minted); assert.equal(new Set(redeemed).size, 2);
   sendEvent(); await until(() => events === 1);
   assert.equal(snap().writable, false);
@@ -143,16 +149,24 @@ try {
   ticketStatus = 503; closePeer();
   await until(() => snap().state === 'offline');
   assert.equal(http.filter(x => x === 'POST ' + scoped).length, 4);
-  ticketStatus = 200; await client.reconnect();
+  assert.equal(snap().lastConnectedAt, secondConnection);
+  ticketStatus = 200;
+  const reconnect = client.reconnect();
+  assert.equal(snap().state, 'connecting');
+  assert.equal(snap().lastConnectedAt, secondConnection);
+  await reconnect;
   assert.equal(snap().state, 'connected');
   await client.signOut();
   assert(http.includes('POST /auth/logout')); assert.equal(logoutCookie, 'sid=b');
   assert.equal(clears, 1); assert.equal(stored, null); assert.equal(snap().state, 'signed_out');
+  assert.equal(snap().lastConnectedAt, null);
   await client.signIn(origin, auth.username, password);
   client.dispose();
   assert(await client.restoreSession()); assert.equal(snap().state, 'connected');
+  const restoredConnection = snap().lastConnectedAt;
   ticketStatus = 401; closePeer();
   await until(() => snap().state === 'auth_expired');
+  assert.equal(snap().lastConnectedAt, restoredConnection);
   assert.equal(snap().origin, origin); assert.equal(snap().username, auth.username);
   assert.deepEqual(saves.at(-1), { ...auth, cookies: {} });
   const before = http.length;

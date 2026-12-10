@@ -6,7 +6,7 @@ import { FieldNote, Spinner, Tap } from '../../components';
 import { useProfiles } from '../../hermes/client-context';
 import { nextWhen, type LastResult } from '../../hermes/routines/routine-format';
 import type { Routine } from '../../hermes/routines/routines-api';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon, type FeatureIconName } from './icons';
 
 /** A profile's display name (falls back to the profile name, then `Bot`). */
@@ -42,7 +42,7 @@ export function ScheduleChip({ label }: { label: string }) {
   return (
     <View style={{ flexShrink: 0, height: 26, paddingLeft: 8, paddingRight: 10, borderRadius: 13, backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
       <Icon name="calendar-clock" size={14} strokeWidth={2.2} color={theme.fg2} />
-      <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '500', lineHeight: 20, color: theme.fg }}>{label}</Text>
+      <Text numberOfLines={1} style={{ ...TABULAR_NUMS, fontSize: 13, ...fontStyle('500'), lineHeight: 20, color: theme.fg }}>{label}</Text>
     </View>
   );
 }
@@ -52,7 +52,7 @@ export function Code({ children, onCard }: { children: string; onCard?: boolean 
   const { theme } = useTheme();
   return (
     <View style={{ flexShrink: 1, paddingHorizontal: 7, paddingVertical: onCard ? 2 : 1, borderRadius: 7, backgroundColor: onCard ? theme.fill2 : theme.fill }}>
-      <Text numberOfLines={1} style={{ fontFamily: 'monospace', fontSize: 12.5, lineHeight: 18, color: onCard ? theme.fg2 : theme.fg }}>{children}</Text>
+      <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 18, color: onCard ? theme.fg2 : theme.fg }}>{children}</Text>
     </View>
   );
 }
@@ -62,9 +62,9 @@ export function Line({ label, children }: { label: string; children: React.React
   const { theme } = useTheme();
   return (
     <View accessible style={{ height: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-      <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
+      <Text style={{ ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
       {typeof children === 'string' ? (
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 22, color: theme.fg }}>{children}</Text>
+        <Text numberOfLines={1} style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{children}</Text>
       ) : children}
     </View>
   );
@@ -74,9 +74,9 @@ export function Line({ label, children }: { label: string; children: React.React
 export function TextBox({ children, maxHeight = 180 }: { children: React.ReactNode; maxHeight?: number }) {
   const { theme } = useTheme();
   return (
-    <ScrollView style={{ flexGrow: 0, marginTop: 6, maxHeight, borderRadius: 16, backgroundColor: theme.fill2 }}
+    <ScrollView showsVerticalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 6, maxHeight, borderRadius: 16, backgroundColor: theme.fill2 }}
       contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 14 }}>
-      {typeof children === 'string' ? <Text selectable style={{ fontSize: 14, lineHeight: 22, color: theme.fg }}>{children}</Text> : children}
+      {typeof children === 'string' ? <Text selectable style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg }}>{children}</Text> : children}
     </ScrollView>
   );
 }
@@ -95,7 +95,7 @@ export function WideButton({ label, icon, danger, onPress, style }: {
     <Tap accessibilityLabel={label} onPress={onPress}
       style={[{ height: 48, borderRadius: 24, backgroundColor: danger ? theme.red_t : theme.fill2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }, style]}>
       <Icon name={icon} size={17} strokeWidth={2.2} color={danger ? theme.red : theme.fg} />
-      <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{label}</Text>
+      <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
     </Tap>
   );
 }

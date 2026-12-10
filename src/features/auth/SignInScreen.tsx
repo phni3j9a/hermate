@@ -1,12 +1,12 @@
 // D-SignIn: the server (checked as it is typed), user name and password. The password lives only in this screen's
 // state until the submit starts; the client gets it once and nothing keeps it.
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, FieldNote, PrimaryButton, Spinner, Tap, TextField } from '../../components';
+import { AppIcon, FieldNote, PrimaryButton, Spinner, Tap, TextField, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { normalizeOrigin } from '../../hermes/transport/client';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { setSignInPending } from './sign-in-pending';
 
 type Probe = { kind: 'idle' } | { kind: 'checking' } | { kind: 'up'; version: string } | { kind: 'down' } | { kind: 'invalid' };
@@ -23,6 +23,7 @@ function originOf(text: string): string | null {
 export function SignInScreen() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight();
   const client = useHermesClient();
   const snap = useAuthState();
   const [server, setServer] = useState(snap.origin ?? '');
@@ -92,10 +93,11 @@ export function SignInScreen() {
 
   const alertIcon = <AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />;
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, paddingBottom: Math.max(keyboard, insets.bottom), backgroundColor: theme.bg }}>
       <ScrollView
+        showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top, paddingBottom: insets.bottom, paddingHorizontal: 24 }}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top, paddingHorizontal: 24 }}
       >
         <View style={{ marginTop: 60, alignItems: 'flex-start' }}>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
@@ -103,10 +105,10 @@ export function SignInScreen() {
             <AppIcon name="face-fill" size={36} color={theme.invfg} />
           </View>
           <Text accessibilityRole="header"
-            style={{ marginTop: 18, fontSize: 28, fontWeight: '700', lineHeight: 36, letterSpacing: -0.28, color: theme.fg }}>
+            style={{ marginTop: 18, fontSize: 28, ...fontStyle('700'), lineHeight: 36, letterSpacing: -0.28, color: theme.fg }}>
             HerMate
           </Text>
-          <Text style={{ marginTop: 2, fontSize: 15, lineHeight: 22, color: theme.fg2 }}>自分の Hermes サーバーにつないで使います</Text>
+          <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>自分の Hermes サーバーにつないで使います</Text>
         </View>
 
         <View style={{ marginTop: 28 }}>
@@ -191,9 +193,11 @@ export function SignInScreen() {
 
         <View style={{ marginTop: 'auto', paddingTop: 24, paddingBottom: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <AppIcon name="lock" size={13} strokeWidth={2.2} color={theme.fg2} />
-          <Text style={{ fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
+          <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 12,
+        backgroundImage: `linear-gradient(${theme.bg}, ${theme.bg0})` }} />
+    </View>
   );
 }

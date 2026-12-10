@@ -1,17 +1,17 @@
 // D-Skills: turn a Bot's skills, toolsets and MCP servers on and off. Each switch shows its new state at once; the writes
-// go out one at a time as whole lists (profiles.configure) and a refused one puts its switch back. The mock's
-// 「MCP サーバーを追加」 (D-McpAdd) comes with a later phase.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+// go out one at a time as whole lists (profiles.configure) and a refused one puts its switch back.
+import React, { useCallback, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, Text, TextInput, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, EmptyState, HeaderBack, PrimaryButton, ScreenHeader, SegmentedControl, Separator, Spinner, useHeaderPad } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
-import { CardRow } from './bot-parts';
+import { CardRow, QuietAction } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { useToast } from './Toast';
 import { useBot } from './use-bot';
@@ -54,16 +54,20 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const flips = useRef<Record<string, number>>({});
   const queue = useRef<Promise<void>>(Promise.resolve());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (active: () => boolean = () => true) => {
     const next = listsOf(await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }));
+    if (!active()) return;
     latest.current = confirmed.current = next;
     setListsState(next);
   }, [client, profile]);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let live = true;
-    load().catch(() => { if (live) setFailed(true); });
+    setFailed(false);
+    setListsState(null);
+    // Include a newly added MCP server before the next whole-list write.
+    queue.current.then(() => live ? load(() => live) : undefined).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [load]);
+  }, [load]));
 
   const flip = (t: Tab, name: string, on: boolean) => {
     const apply = (v: boolean) => {
@@ -99,11 +103,11 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const needle = q.trim().toLowerCase();
   const shown = needle ? all.filter((i) => [i.label, i.name, i.note ?? ''].join(' ').toLowerCase().includes(needle)) : all;
   const onCount = all.filter((i) => i.on).length;
-  const quiet = { fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
+  const quiet = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
         <SegmentedControl label="機能の種類" options={TABS} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
 
@@ -112,7 +116,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
           <BotIcon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
           <TextInput value={q} onChangeText={setQ} placeholder={HINT[tab]} accessibilityLabel={HINT[tab]} returnKeyType="search"
             placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
-            style={{ flex: 1, height: 44, padding: 0, fontSize: 15, color: theme.fg }} />
+            style={{ flex: 1, height: 44, padding: 0, ...fontStyle(), fontSize: 15, color: theme.fg }} />
         </View>
 
         {failed ? (
@@ -124,7 +128,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
         ) : (
           <>
             <View style={{ marginTop: 12, paddingHorizontal: 4, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-              <Text style={[quiet, { fontWeight: '600' }]}>{`${onCount} / ${all.length} 有効`}</Text>
+              <Text style={[quiet, { ...TABULAR_NUMS, ...fontStyle('600') }]}>{`${onCount} / ${all.length} 有効`}</Text>
               <Text style={[quiet, { flexShrink: 1, textAlign: 'right' }]}>変更はすぐに反映されます</Text>
             </View>
             {shown.length ? (
@@ -137,10 +141,11 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
                 ))}
               </Card>
             ) : (
-              <Text style={{ marginTop: 40, fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>
+              <Text style={{ marginTop: 40, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>
                 {needle ? `「${q.trim()}」に一致するものはありません。` : 'まだありません。'}
               </Text>
             )}
+            {tab === 'mcp' ? <View style={{ marginTop: 8 }}><QuietAction icon="plus" label="MCP サーバーを追加" onPress={() => navigation.navigate('McpAdd', { profile })} /></View> : null}
             {tab === 'tools' ? <Text style={[quiet, { marginTop: 10, paddingHorizontal: 4 }]}>すべてオフにすると、既定のツールに戻ります。</Text> : null}
           </>
         )}
@@ -152,7 +157,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
           <View accessible accessibilityRole="header" accessibilityLabel={`${bot.name}の機能`} pointerEvents="none"
             style={{ flex: 1, height: 44, marginHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
             <BotAvatar row={bot.row} meta={bot.meta} size={34} box={26} />
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, fontWeight: '600', lineHeight: 24, color: theme.fg }}>{`${bot.name}の機能`}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>{`${bot.name}の機能`}</Text>
           </View>
         }
       />

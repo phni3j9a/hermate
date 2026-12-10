@@ -12,7 +12,7 @@ import {
 } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, fetchRuns, routineScope, RunsUnavailable } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { AlertLine, Line, Loading, nextText, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
 import { useRoutines } from './use-routines';
 
@@ -67,7 +67,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
     fetchRunOutput(client, r.sessionId, profile).then(done, () => done(null));
   };
 
-  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 };
+  const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const next = job ? nextText(job) : '';
   let body: React.ReactNode;
   if (!rows && failure === 'unavailable') {
@@ -95,8 +95,8 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
                   style={{ height: 60, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                   <View style={{ width: 20, alignItems: 'center' }}><ResultMark kind={r.status} size={18} /></View>
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg, fontVariant: ['tabular-nums'] }}>{when}</Text>
-                    <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`${STATUS_WORD[r.status]} · ${durationLabel(r)}`}</Text>
+                    <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{when}</Text>
+                    <Text numberOfLines={1} style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`${STATUS_WORD[r.status]} · ${durationLabel(r)}`}</Text>
                   </View>
                   <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
                 </PressableRow>
@@ -117,7 +117,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView
+      <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 28 + insets.bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} progressViewOffset={top} colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2}
@@ -130,7 +130,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
         {job ? (
           <Card style={{ marginHorizontal: 16 }}>
             <View style={{ paddingVertical: 14, paddingHorizontal: 16, gap: 8 }}>
-              <Text style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{job.title}</Text>
+              <Text style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{job.title}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <ScheduleChip label={scheduleLabel(job.schedule, job.runAt)} />
                 {next ? <Text numberOfLines={1} style={[note, { flexShrink: 1 }]}>{next}</Text> : null}
@@ -150,13 +150,13 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
               <Line label="結果">
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <ResultMark kind={sel.status} size={16} />
-                  <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg }}>{STATUS_WORD[sel.status]}</Text>
+                  <Text style={{ ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{STATUS_WORD[sel.status]}</Text>
                 </View>
               </Line>
               <Line label="所要時間">{durationLabel(sel)}</Line>
               <Line label="結果の送信先">{deliverLabel(job?.deliver, bot, nameOf)}</Line>
             </View>
-            <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>
+            <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>
               {sel.status === 'error' ? 'エラー' : '出力'}
             </Text>
             <TextBox maxHeight={240}>

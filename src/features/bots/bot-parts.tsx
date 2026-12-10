@@ -4,7 +4,7 @@ import React from 'react';
 import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { AppSwitch, PressableRow, Spinner, Tap } from '../../components';
 import { FACES } from '../../components/faces';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotIcon, type BotIconName } from './bot-icons';
 
 /** A face key other than `except` (ren-thinking is a state of ren, not a face). */
@@ -25,10 +25,10 @@ export function CardRow({ icon, label, note, value, onPress, disabled, toggle, s
     <>
       {icon ? <BotIcon name={icon} size={20} strokeWidth={2} color={theme.fg2} /> : null}
       <View style={{ flex: 1, minWidth: 0, paddingVertical: note ? 10 : 0, gap: 2 }}>
-        <Text numberOfLines={note ? 1 : undefined} style={{ fontSize: 16, lineHeight: 22, fontWeight: strong ? '500' : '400', color: theme.fg }}>{label}</Text>
-        {note ? <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{note}</Text> : null}
+        <Text numberOfLines={note ? 1 : undefined} style={{ fontSize: 16, lineHeight: 22, ...fontStyle(strong ? '500' : '400'), color: theme.fg }}>{label}</Text>
+        {note ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{note}</Text> : null}
       </View>
-      {value ? <Text numberOfLines={1} style={{ flexShrink: 1, maxWidth: '50%', fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
+      {value ? <Text numberOfLines={1} style={{ flexShrink: 1, maxWidth: '50%', ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
       {toggle ? <AppSwitch label={label} value={toggle.value} onValueChange={toggle.onChange} />
         : onPress || disabled ? <BotIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
     </>
@@ -53,7 +53,7 @@ export function HeaderAction({ label, onPress, disabled, busy }: { label: string
       {/* the fill is remounted per state rather than recoloured (Fabric's rounded-background rule) */}
       <View key={disabled ? 'off' : 'on'} style={[StyleSheet.absoluteFill, { borderRadius: 22, backgroundColor: disabled ? theme.fill : theme.inv }]} />
       {busy ? <Spinner size={14} /> : null}
-      <Text style={{ fontSize: 15, fontWeight: '600', color: disabled ? theme.fg2 : theme.invfg }}>{label}</Text>
+      <Text style={{ fontSize: 15, ...fontStyle('600'), color: disabled ? theme.fg2 : theme.invfg }}>{label}</Text>
     </Tap>
   );
 }
@@ -66,12 +66,12 @@ export function AreaField({ label, aside, height, children, ...input }: Omit<Tex
   return (
     <View style={{ gap: 6 }}>
       <View style={{ paddingHorizontal: 4, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>{label}</Text>
-        {aside ? <Text style={{ fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{aside}</Text> : null}
+        <Text style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+        {aside ? <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{aside}</Text> : null}
       </View>
       <View style={{ paddingVertical: 14, paddingHorizontal: 16, borderRadius: 16, backgroundColor: theme.surface, boxShadow: theme.elev }}>
         <TextInput multiline accessibilityLabel={label} placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
-          textAlignVertical="top" style={{ height, padding: 0, fontSize: 15, lineHeight: 24, color: theme.fg }} {...input} />
+          textAlignVertical="top" style={{ height, padding: 0, ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg }} {...input} />
         {children}
       </View>
     </View>
@@ -88,7 +88,7 @@ export function QuietAction({ icon, label, onPress, busy, disabled, danger }: {
       style={{ alignSelf: 'center', height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {busy ? <View style={{ width: 18, alignItems: 'center' }}><Spinner size={16} /></View>
         : <BotIcon name={icon} size={18} strokeWidth={2} color={danger ? theme.red : theme.fg} />}
-      <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{label}</Text>
+      <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
     </Tap>
   );
 }

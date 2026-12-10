@@ -1,7 +1,8 @@
 // D-Settings: the server and account, chat defaults (with the AI providers and API keys), notifications (with the D-Push
 // entry), theme, about and sign-out.
-import React, { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, Card, ConfirmDialog, HeaderBack, ListRow, ScreenHeader, SectionLabel, SegmentedControl, Separator,
@@ -10,7 +11,9 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs, type ReasoningEffort } from '../../storage/prefs-store';
-import { useTheme, type ThemeMode } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
+import { loadProviders } from '../../hermes/vault/providers-api';
+import { listSessions } from '../chat/logic/api';
 import { connectionStatus, displayHost, displayUser } from '../connection';
 import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
@@ -19,7 +22,7 @@ import { ServerRow } from './ServerRow';
 export const EFFORT_LABEL: Record<ReasoningEffort, string> = { off: 'オフ', low: '低', medium: '中', high: '高' };
 
 const THEME_OPTIONS = [
-  { value: 'system', label: 'システム' },
+  { value: 'system', label: '自動' },
   { value: 'light', label: 'ライト' },
   { value: 'dark', label: 'ダーク' },
 ] as const satisfies readonly { value: ThemeMode; label: string }[];
@@ -44,13 +47,29 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const prefs = usePrefs();
   const pushPaired = usePushPaired();
   const [askOut, setAskOut] = useState(false);
+  const [providerCount, setProviderCount] = useState<number>();
+  const [archiveCount, setArchiveCount] = useState<number>();
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    setProviderCount(undefined);
+    setArchiveCount(undefined);
+    if (snap.state === 'connected') {
+      void loadProviders(client).then(({ providers }) => live && setProviderCount(providers.filter(p => p.connected).length), () => {});
+      void listSessions(client, { archived: true }).then(rows => live && setArchiveCount(rows.length), () => {});
+    }
+    return () => { live = false; };
+  }, [client, snap.state, snap.origin, snap.username]));
+  const countRow = (label: string, n?: number) => ({ label,
+    accessibilityLabel: n === undefined ? label : `${label}、${n} 件`,
+    accessory: n === undefined ? null : <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{n} 件</Text>,
+  });
   const status = connectionStatus(snap);
   const host = displayHost(snap);
   const user = displayUser(snap);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         <Card>
           <ServerRow host={host} tone={status.tone} status={status.label} onPress={() => navigation.navigate('Server')} />
           <Separator />
@@ -65,27 +84,27 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <ListRow label="思考の深さ" value={EFFORT_LABEL[prefs.defaultReasoningEffort]}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })} />
           <Separator />
-          <ListRow label="AI プロバイダー" onPress={() => navigation.navigate('Providers')} />
+          <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />
           <Separator />
           <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
           <Separator />
-          <ListRow label="アーカイブ済みのチャット" onPress={() => navigation.navigate('Archive')} />
+          <ListRow {...countRow('アーカイブ済みのチャット', archiveCount)} onPress={() => navigation.navigate('Archive')} />
         </Card>
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>通知</SectionLabel>
         <Card>
-          <ListRow label="プッシュ通知" value={pushPaired === null ? undefined : pushPaired ? '有効' : '未設定'}
-            onPress={() => navigation.navigate('Push')} />
           {NOTIFY.map(([key, label]) => (
             <React.Fragment key={key}>
-              <Separator />
               <ListRow label={label} style={{ paddingRight: 12 }}
                 accessory={
                   <AppSwitch label={label} value={prefs.notifications[key]}
                     onValueChange={(on) => void updatePrefs({ notifications: { [key]: on } }).then(() => syncPushPrefs(client), () => {})} />
                 } />
+              <Separator />
             </React.Fragment>
           ))}
+          <ListRow label="プッシュ通知" value={pushPaired ? 'この端末: オン' : '未設定'}
+            onPress={() => navigation.navigate('Push')} />
         </Card>
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>表示</SectionLabel>

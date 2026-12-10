@@ -5,14 +5,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, AppSwitch, BottomSheet, Card, ConfirmDialog, FieldNote, HeaderBack, KeyValue, ListRow, PrimaryButton,
+  AppIcon, AppSwitch, BottomSheet, Card, ConfirmDialog, FieldNote, HeaderBack, KeyValue, ListRow,
   ScreenHeader, SecondaryButton, SectionLabel, Spinner, StatusDot, Tap, TextButton, TextField, useHeaderPad,
   useKeyboardHeight, type IconName,
 } from '../../components';
 import { LOCAL_RELAY_URL, RELAY_PORT, relayUrlProblem } from '../../hermes/push/api';
 import type { PushError, PushPhase } from '../../hermes/push/service';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { Fill } from '../chat/thread/Fill';
 import { usePush } from './use-push';
 
 const PLUGIN_COMMAND = 'hermes plugins install hermes-mobile-app-connector';
@@ -46,6 +47,21 @@ const parse = (iso?: string) => {
 
 type Test = 'idle' | 'sending' | 'sent' | 'failed';
 
+function PushAction({ label, onPress, busy, disabled, grow }: {
+  label: string; onPress: () => void; busy?: boolean; disabled?: boolean; grow?: boolean;
+}) {
+  const { theme } = useTheme();
+  const color = disabled ? theme.fg2 : theme.invfg;
+  return (
+    <Tap accessibilityLabel={label} accessibilityState={{ disabled: !!disabled, busy: !!busy }} disabled={disabled || busy} onPress={onPress}
+      style={{ flex: grow ? 1 : undefined, height: 48, borderRadius: 24, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+      {!disabled && <Fill radius={24} color={theme.inv} />}
+      {busy && <Spinner size={18} color={color} />}
+      <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color }}>{label}</Text>
+    </Tap>
+  );
+}
+
 export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -73,9 +89,9 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
     ? { title: 'ツムギ · 承認待ち', body: '振込メモを送信してもよいですか？' }
     : { title: '新しい動きがあります', body: 'タップして確認' };
 
-  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 };
-  const para = { fontSize: 14, lineHeight: 22, color: theme.fg2 };
-  const value = { fontSize: 15, lineHeight: 22, color: theme.fg };
+  const note = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
+  const para = { ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 };
+  const value = { ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg };
 
   const copy = () => {
     void Clipboard.setStringAsync(PLUGIN_COMMAND).then(() => {
@@ -93,7 +109,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         <Card>
           <View accessible accessibilityLiveRegion="polite" accessibilityLabel={`${text.title}、${sub}`}
             style={{ minHeight: 72, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -101,10 +117,10 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
               {text.icon ? <AppIcon name={text.icon} size={22} strokeWidth={1.9} /> : <Spinner size={20} />}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{text.title}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{text.title}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 {ok ? <StatusDot tone="ok" /> : warn ? <AppIcon name="triangle-alert" size={14} strokeWidth={2.2} color={theme.yellow} /> : null}
-                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{sub}</Text>
+                <Text numberOfLines={1} style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{sub}</Text>
               </View>
             </View>
           </View>
@@ -112,7 +128,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           {phase === 'perm' ? (
             <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
               <Text style={para}>{'Bot からの報告や、承認の依頼に\nすぐ気づけるように使います。\nあとから端末の設定でいつでも止められます。'}</Text>
-              <PrimaryButton label="通知を許可" onPress={() => void push.allow().catch(() => {})} style={{ height: 48 }} />
+              <PushAction label="通知を許可" onPress={() => void push.allow().catch(() => {})} />
             </View>
           ) : null}
 
@@ -122,7 +138,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
               <View style={{ borderRadius: 14, backgroundColor: theme.codebg, paddingVertical: 4, paddingRight: 4, paddingLeft: 14,
                 flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 {/* the break keeps the package name whole; the copy button gives the one-line command */}
-                <Text style={{ flex: 1, minWidth: 0, paddingVertical: 8, fontFamily: 'monospace', fontSize: 13, lineHeight: 20, color: theme.fg }}>
+                <Text style={{ flex: 1, minWidth: 0, paddingVertical: 8, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>
                   {'hermes plugins install\nhermes-mobile-app-connector'}
                 </Text>
                 <Tap accessibilityLabel={copied ? 'コピーしました' : 'コマンドをコピー'} onPress={copy}
@@ -137,7 +153,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
           {phase === 'off' ? (
             <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
-              <PrimaryButton label="受け取りを始める" style={{ height: 48 }}
+              <PushAction label="受け取りを始める"
                 onPress={() => {
                   setStopped(false);
                   push.start();
@@ -178,15 +194,15 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-              <Text style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg }}>HerMate</Text>
-              <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>いま</Text>
+              <Text style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>HerMate</Text>
+              <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>いま</Text>
             </View>
-            <Text style={{ fontSize: 14, fontWeight: '600', lineHeight: 20, color: theme.fg }}>{sample.title}</Text>
-            <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sample.body}</Text>
+            <Text style={{ fontSize: 14, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{sample.title}</Text>
+            <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sample.body}</Text>
           </View>
         </View>
         <Text importantForAccessibility="no" accessibilityElementsHidden
-          style={{ marginTop: 6, paddingHorizontal: 4, fontSize: 12, lineHeight: 16, color: theme.fg2 }}>通知の見え方の例</Text>
+          style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>通知の見え方の例</Text>
 
         {ok ? (
           <>
@@ -199,7 +215,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
                       {test === 'sending' ? <Spinner size={16} />
                         : test === 'sent' ? <AppIcon name="check" size={16} strokeWidth={2.6} color={theme.green} />
                           : <AppIcon name="circle-alert" size={16} strokeWidth={2.2} color={theme.red} />}
-                      {test === 'sending' ? null : <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{testLabel}</Text>}
+                      {test === 'sending' ? null : <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{testLabel}</Text>}
                     </View>
                   )
                 } />
@@ -209,7 +225,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             <Card style={{ paddingHorizontal: 16, paddingVertical: 4 }}>
               <KeyValue label="端末" first><Text numberOfLines={1} style={[value, { flexShrink: 1 }]}>{push.deviceName}</Text></KeyValue>
               <KeyValue label="登録">
-                <Text style={[value, { fontVariant: ['tabular-nums'] }]}>
+                <Text style={[value, TABULAR_NUMS]}>
                   {registered
                     ? `${dayOf(registered)} (${WEEK[registered.getDay()]}) ${registered.getHours()}:${String(registered.getMinutes()).padStart(2, '0')}`
                     : '—'}
@@ -225,7 +241,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             {/* a capped accessory, not `value`: a long URL would squeeze the flex-basis-0 label to nothing */}
             <ListRow label="リレー" accessibilityLabel={`リレー、${push.relayUrl}`} onPress={() => setSheet(true)}
               accessory={
-                <Text numberOfLines={1} ellipsizeMode="middle" style={{ maxWidth: '60%', fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
+                <Text numberOfLines={1} ellipsizeMode="middle" style={{ maxWidth: '60%', ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
                   {push.relayUrl}
                 </Text>
               } />
@@ -294,7 +310,7 @@ function RelaySheet({ visible, url, onClose, save }: {
         </TextField>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <SecondaryButton label="既定に戻す" disabled={busy} onPress={() => commit(null)} />
-          <PrimaryButton label="保存" busy={busy} disabled={!!problem} onPress={() => commit(draft)} style={{ flex: 1, height: 48 }} />
+          <PushAction label="保存" busy={busy} disabled={!!problem} onPress={() => commit(draft)} grow />
         </View>
       </View>
       {/* the shared sheet sits at the screen's foot; this lifts its content over the keyboard */}

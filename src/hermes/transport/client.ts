@@ -42,6 +42,7 @@ export type ProfileRow = CanonicalProfileRow;
 
 export interface HermesSnapshot {
   state: ConnectionState;
+  lastConnectedAt: number | null;
   /** Kept through 'offline' and 'auth_expired' so Offline / SignIn can show and prefill them. */
   origin: string | null;
   username: string | null;
@@ -74,7 +75,7 @@ export function normalizeOrigin(input: string): string {
 }
 
 const initial = (): HermesSnapshot => ({
-  state: 'signed_out', origin: null, username: null, server: null, runtime: null,
+  state: 'signed_out', lastConnectedAt: null, origin: null, username: null, server: null, runtime: null,
   profiles: [], writable: false, devAttach: false, error: null,
 });
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
@@ -120,6 +121,7 @@ const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, proto
 
 export class HermesClient {
   private snap = initial();
+  private lastDevUrl?: string;
   private listeners = new Set<() => void>();
   private hub = new GatewayEventHub();
   private rpc?: JsonRpcGatewayClient;
@@ -230,13 +232,15 @@ export class HermesClient {
     const { profiles } = await rpc.request<{ profiles: ProfileRow[] }>('profiles.list', {});
     this.check(g);
     if (rpc.connectionState !== 'open') throw Error('Disconnected');
-    this.update({ state: 'connected', runtime, profiles, error: null,
+    this.lastDevUrl = ticket?.url;
+    this.update({ state: 'connected', lastConnectedAt: Date.now(), runtime, profiles, error: null,
       writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
   }
   async signIn(origin: string, username: string, password: string): Promise<void> {
     origin = normalizeOrigin(origin);
     const g = this.reset();
-    this.update({ ...initial(), state: 'connecting', origin, username });
+    const lastConnectedAt = this.snap.origin === origin && this.snap.username === username ? this.snap.lastConnectedAt : null;
+    this.update({ ...initial(), state: 'connecting', origin, username, lastConnectedAt });
     let session: GatewaySession | undefined;
     try {
       session = await loginSession(origin, username, password, this.sessionOptions(origin, username));
@@ -271,6 +275,7 @@ export class HermesClient {
     }
   }
   async restoreSession(): Promise<boolean> {
+    const previous = this.snap;
     const g = this.reset();
     this.update(initial());
     await this.storageTail;
@@ -278,11 +283,12 @@ export class HermesClient {
     this.check(g);
     if (!auth) return false;
     const { origin, username, cookies } = auth;
+    const lastConnectedAt = previous.origin === origin && previous.username === username ? previous.lastConnectedAt : null;
     if (!Object.keys(cookies).length) {
-      this.update({ origin, username, state: 'auth_expired' });
+      this.update({ origin, username, lastConnectedAt, state: 'auth_expired' });
       return true;
     }
-    this.update({ origin, username, state: 'connecting' });
+    this.update({ origin, username, lastConnectedAt, state: 'connecting' });
     this.session = new GatewaySession(origin, { ...this.sessionOptions(origin, username), cookies });
     this.createRpc();
     void this.probeServer(origin).catch(() => {});
@@ -293,7 +299,7 @@ export class HermesClient {
     const { origin, username } = this.snap;
     this.reset();
     const saved = this.store(() => this.options.storage.save({ origin: origin!, username: username!, cookies: {} }));
-    this.update({ ...initial(), origin, username, state: 'auth_expired', error: 'Session expired' });
+    this.update({ ...initial(), origin, username, lastConnectedAt: this.snap.lastConnectedAt, state: 'auth_expired', error: 'Session expired' });
     await saved;
   }
   private async attempt(g: number, i: number) {
@@ -316,7 +322,8 @@ export class HermesClient {
   async connectDevAttach(ticket: SocketTicket): Promise<void> {
     if (typeof __DEV__ === 'undefined' || !__DEV__) throw Error('Dev attach unavailable');
     const g = this.reset();
-    this.update({ ...initial(), state: 'connecting', devAttach: true });
+    const lastConnectedAt = this.snap.devAttach && this.lastDevUrl === ticket.url ? this.snap.lastConnectedAt : null;
+    this.update({ ...initial(), state: 'connecting', devAttach: true, lastConnectedAt });
     this.createRpc();
     try { await this.establish(g, { ...ticket, nativeAttach: true }); }
     catch {
