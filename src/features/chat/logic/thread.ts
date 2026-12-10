@@ -48,7 +48,7 @@ export type Assistant = {
   errorText?: string;
 };
 export type ThreadItem =
-  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[] }
+  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[]; at?: number }
   | Assistant
   | { type: 'system'; id: string; text: string };
 export type PendingPrompt = {
@@ -177,7 +177,7 @@ function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
         (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
     if (r.role === 'user') {
       const v = splitAttachments(text);
-      items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }) });
+      items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }) });
     }
     else if (r.role === 'tool' || r.role === 'assistant') {
       const a = assistant(id);
@@ -213,7 +213,7 @@ export type ThreadAction =
   | { type: 'transcriptPage'; page: StoredTranscriptResult; cursor?: string; replace?: boolean }
   | { type: 'event'; event: GatewayEvent; at?: number }
   | { type: 'discard'; id: string }
-  | { type: 'submitLocal'; id: string; text: string; submissionId?: string; attachments?: Attachment[] }
+  | { type: 'submitLocal'; id: string; text: string; submissionId?: string; attachments?: Attachment[]; at?: number }
   | { type: 'submitResult' | 'receipt'; id: string; result: Wire }
   | { type: 'submitUnknown'; id: string }
   | { type: 'promptAnswered' | 'promptClosed'; id: string; note?: string }
@@ -285,7 +285,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
             ...s,
             items: [
               ...s.items,
-              { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending', ...(a.attachments?.length && { attachments: a.attachments }) },
+              { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending', ...(a.attachments?.length && { attachments: a.attachments }), ...(a.at && { at: a.at }) },
             ],
           };
     }

@@ -118,7 +118,7 @@ export function useChatThread({
     s.sendLock = true;
     setError(null);
     const id = row?.submissionId ?? api.uuid();
-    apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id, attachments });
+    apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id, attachments, at: Date.now() });
     try {
       const v = await open(s);
       if (!s.active) return;
@@ -183,14 +183,17 @@ export function useChatThread({
       if (s.snap) detach(s.snap);
     };
   }, [client, storedSessionId, auth.origin, auth.username]);
-  async function act(fn: (s: Scope, id: string) => Promise<void>) {
+  /** Runs `fn` on the open session; false when it could not run or failed (the error is shown). */
+  async function act(fn: (s: Scope, id: string) => Promise<void>): Promise<boolean> {
     const s = scope.current;
-    if (!s?.active || !s.snap || s.opening) return;
+    if (!s?.active || !s.snap || s.opening) return false;
     setError(null);
     try {
       await fn(s, s.snap.session_id);
+      return true;
     } catch (e) {
       fail(s, e);
+      return false;
     }
   }
   const stop = () =>

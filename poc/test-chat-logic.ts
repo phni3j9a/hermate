@@ -18,6 +18,7 @@ assert.deepEqual(argumentRows('{"file_path":"README.md","limit":0,"options":["a"
 ]);
 assert.equal(argumentRows({ content: 'x'.repeat(256) })[0].value, 'x'.repeat(200) + '…');
 assert.equal(toolOutputText('terminal', JSON.stringify({ output: 'a\nb', exit_code: 1 })), 'a\nb');
+assert.equal(toolOutputText('terminal', JSON.stringify({ output: '', exit_code: -1, error: 'Failed to execute command' })), 'Failed to execute command');
 assert.equal(terminalExitCode('{"exit_code":2}'), 2);
 assert.equal(terminalExitCode({ exit_code: 0 }), 0);
 assert.equal(terminalExitCode('exit_code: 2'), null);

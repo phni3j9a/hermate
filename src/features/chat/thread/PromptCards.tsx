@@ -147,7 +147,8 @@ export function ClarifyCard({ prompts, prompt: single, disabled, onAnswer }: {
   prompts?: PendingPrompt[];
   prompt?: PendingPrompt;
   disabled: boolean;
-  onAnswer: (p: PendingPrompt, answer: string) => Promise<void>;
+  /** false = that answer did not go through: the card stops there and keeps the rest. */
+  onAnswer: (p: PendingPrompt, answer: string) => Promise<boolean | void>;
 }) {
   const { theme } = useTheme();
   const questions = prompts ?? (single ? [single] : []);
@@ -177,7 +178,7 @@ export function ClarifyCard({ prompts, prompt: single, disabled, onAnswer }: {
     try {
       for (const q of questions) {
         const d = drafts.get(q.prompt_id) ?? EMPTY;
-        await onAnswer(q, skip && q === prompt ? '' : clarifyAnswer(q.choices, d.picks, d.other));
+        if ((await onAnswer(q, skip && q === prompt ? '' : clarifyAnswer(q.choices, d.picks, d.other))) === false) break;
       }
     } finally {
       setBusy(false);
@@ -230,7 +231,7 @@ export function ClarifyCard({ prompts, prompt: single, disabled, onAnswer }: {
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <CardButton label={step ? '戻る' : 'スキップ'} flex={1} onPress={() => step ? setCurrent(questions[step - 1].prompt_id) : void next(true)} disabled={off} />
         <CardButton label={questions.length === 1 ? '回答する' : step + 1 === questions.length ? '確定して続行' : '次へ'} primary flex={1.6}
-          onPress={() => void next(false)} disabled={off || !answer} busy={busy} />
+          onPress={() => void next(false)} disabled={off || (!answer && step === 0)} busy={busy} />
       </View>
     </Card>
   );

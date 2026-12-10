@@ -31,7 +31,7 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
     <View style={{ alignSelf: 'flex-end', maxWidth: '85%', alignItems: 'flex-end' }}>
       {item.attachments?.length ? (
         <View style={{ marginBottom: item.text.trim() ? 6 : 0, opacity: sending ? 0.7 : 1 }}>
-          <MessageAttachments items={item.attachments} />
+          <MessageAttachments items={item.attachments} at={item.at} />
         </View>
       ) : null}
       {item.text.trim() ? (

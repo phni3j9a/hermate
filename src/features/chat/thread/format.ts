@@ -174,5 +174,7 @@ export function terminalExitCode(output: unknown): number | null {
 export function toolOutputText(name: string, raw: string): string {
   if (name !== 'terminal' || !raw.trimStart().startsWith('{')) return raw;
   const result = toolArgs(raw);
-  return result && typeof result === 'object' && 'output' in result && typeof result.output === 'string' ? result.output : raw;
+  if (!result || typeof result !== 'object' || !('output' in result) || typeof result.output !== 'string') return raw;
+  const error = 'error' in result && typeof result.error === 'string' ? result.error.trim() : '';
+  return [result.output.replace(/\n+$/, ''), error].filter(Boolean).join('\n');
 }

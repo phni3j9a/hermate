@@ -82,7 +82,8 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
     <EmptyState mark={<EmptyMark icon="archive" />} title="アーカイブはありません"
       body={'履歴でチャットのメニューから\n「アーカイブ」を選ぶと、ここに移ります。'} style={{ paddingBottom: 80 }}>
       <PrimaryButton label="履歴を開く" tone="quiet" style={{ marginTop: 14, height: 48, paddingHorizontal: 22 }}
-        onPress={() => navigation.navigate('Main', { screen: 'Chat', params: { screen: 'ChatHome', params: { openHistory: true } } })} />
+        // popTo reuses the Main beneath (navigate would push a second set of tabs); pop returns the Chat stack to Home
+        onPress={() => navigation.popTo('Main', { screen: 'Chat', params: { screen: 'ChatHome', params: { openHistory: true }, pop: true } })} />
     </EmptyState>
   );
 

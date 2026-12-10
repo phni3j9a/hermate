@@ -65,7 +65,8 @@ export function AttachMenu({ visible, anchor, bottom, onClose, onPick }: {
   };
   return (
     <FloatingPopover visible={visible} onClose={onClose} width={216} accessibilityLabel="追加メニュー"
-      anchor={anchor ?? { x: 12, y: height - bottom + 6, width: 44, height: bottom }}>
+      // reaching the screen's foot leaves no room below, so it opens above (FloatingPopover ignores the keyboard)
+      anchor={anchor ? { ...anchor, height: Math.max(anchor.height, height - anchor.y) } : { x: 12, y: height - bottom + 6, width: 44, height: bottom }}>
       <View style={{ padding: 6 }}>
         <PopRow icon="image" label="写真を選ぶ" onPress={pick('library')} />
         <PopRow icon="camera" label="カメラで撮る" onPress={pick('camera')} />
@@ -156,7 +157,7 @@ function ImagePreview({ image, at, onClose }: { at?: number; image: Attachment |
       if (Platform.OS !== 'android') { await Share.share({ url: image.uri }); return; }
       const dir = await Directory.pickDirectoryAsync();
       const data = image.uri.startsWith('data:') ? image.uri.slice(image.uri.indexOf(',') + 1) : await new File(image.uri).bytes();
-      await dir.createFile(image.name.replace(/[\\/]/g, '_'), image.mime).write(data, { encoding: 'base64' });
+      await dir.createFile(image.name.replace(/[\\/]/g, '_'), /^data:([^;,]+)/.exec(image.uri)?.[1] ?? image.mime).write(data, { encoding: 'base64' });
     } catch (err) {
       if (!/cancel/i.test(String(err))) Alert.alert('画像を保存・共有できませんでした');
     }

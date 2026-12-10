@@ -159,7 +159,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     async (p: PendingPrompt, answer: string) => {
       const a = makeAnchor(live.current.state.items, p, answer);
       if (a) anchors.set(p.prompt_id, a);
-      await live.current.answerClarify(p, answer);
+      return live.current.answerClarify(p, answer);
     },
     [anchors],
   );
