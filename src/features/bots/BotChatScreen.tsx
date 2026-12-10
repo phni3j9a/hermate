@@ -17,6 +17,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { promptText, splitAttachments, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { AttachMenu } from '../chat/thread/Attachments';
+import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
@@ -460,6 +461,12 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
       ) : (
         <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
       )}
+
+      {draft.dictation ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: room + 4, alignItems: 'center' }}>
+          <DictationStatus phase={draft.dictation} />
+        </View>
+      ) : null}
 
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 10 : foot - 6,
