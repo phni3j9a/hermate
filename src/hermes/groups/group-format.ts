@@ -1,5 +1,6 @@
 import type { RoomContext, RoomEvent, RoomMember } from '../vendor/gateway-contract.generated';
-import type { Attempt } from './groups-api';
+import type { ToolPart } from '../../features/chat/logic/thread';
+import type { Attempt, ManifestEntry } from './groups-api';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'Bot';
@@ -28,12 +29,47 @@ const notices: Record<string, string> = {
   'member.unavailable': 'メンバーが利用できません',
   'authority.lost': '管理ゲートウェイが変更されました',
 };
+type Item = { key: string; kind: 'user' | 'bot' | 'system'; body: string; member?: RoomMember; label: string;
+  day: string; time: string; tools: ToolPart[]; attachments: ManifestEntry[] };
+function manifest(raw: unknown): ManifestEntry[] {
+  return Array.isArray(raw) ? raw.flatMap((a) =>
+    a && typeof a.attachment_id === 'string' && typeof a.name === 'string' && typeof a.mime === 'string' &&
+    typeof a.size === 'number' && ['image', 'pdf', 'file'].includes(a.kind)
+      ? [{ attachment_id: a.attachment_id, kind: a.kind, name: a.name, mime: a.mime, size: a.size }] : []) : [];
+}
 export function timeline(events: RoomEvent[], members: RoomMember[]) {
-  return events.flatMap((e) => {
-    const p = e.payload ?? {},
-      m = members.find((m) => m.member_id === (p.member_id ?? e.actor?.id));
+  const items: Item[] = [];
+  const pending = new Map<string, { item: Item; tools: Map<string, ToolPart> }>();
+  for (const e of events) {
+    const p = e.payload ?? {}, owner = str(p.member_id ?? e.actor?.id);
+    const m = members.find((m) => m.member_id === owner);
     const bot = e.kind === 'message.member' || e.actor?.kind === 'member';
     const message = ['message', 'message.member', 'message.user'].includes(e.kind);
+    const item: Item = { key: e.event_id, kind: message ? (bot ? 'bot' : 'user') : 'system',
+      member: m, label: m ? memberName(m) : str(e.actor?.display_name) || owner, body: '',
+      tools: [], attachments: [], ...roomTime(e.created_at) };
+    if (e.kind.startsWith('tool.')) {
+      if (!['tool.start', 'tool.started', 'tool.progress', 'tool.complete', 'tool.completed'].includes(e.kind)) continue;
+      const batch = pending.get(owner) ?? { item: { ...item, kind: 'bot' as const }, tools: new Map<string, ToolPart>() };
+      pending.set(owner, batch);
+      const toolId = str(p.tool_id ?? p.call_id ?? p.id) || e.event_id;
+      const tool: ToolPart = batch.tools.get(toolId) ?? { type: 'tool', toolId, name: 'tool', preview: '',
+        progress: '', output: '', status: 'running', startedAt: null, endedAt: null };
+      tool.name = str(p.name ?? p.tool) || tool.name;
+      tool.args = p.args ?? p.input ?? p.arguments ?? p.args_text ?? tool.args;
+      tool.preview = str(p.preview ?? p.context) || tool.preview;
+      if (e.kind.startsWith('tool.start')) tool.startedAt = e.created_at * 1000;
+      else if (e.kind === 'tool.progress') tool.progress = str(p.message ?? p.text) || String(p.progress ?? p.percent ?? '');
+      else {
+        const result = p.result as Record<string, unknown> | null;
+        tool.status = p.error || result?.error || /^(error|failed|failure|timeout)$/i.test(str(p.status ?? result?.status)) ? 'error' : 'done';
+        tool.endedAt = e.created_at * 1000;
+        const output = p.result_text ?? p.summary ?? p.output ?? p.result ?? p.error ?? '';
+        tool.output = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
+      }
+      batch.tools.set(toolId, tool);
+      continue;
+    }
     const names = Array.isArray(p.member_ids)
       ? p.member_ids
           .map((id) => members.find((m) => m.member_id === id))
@@ -41,28 +77,23 @@ export function timeline(events: RoomEvent[], members: RoomMember[]) {
           .map(memberName)
           .join('、')
       : '';
-    const tool = e.kind.startsWith('tool.');
     let body = Object.hasOwn(notices, e.kind) ? notices[e.kind] : '';
-    if (message) body = str(p.text) || str(p.content) || (Array.isArray(p.attachments) && p.attachments.length ? '添付ファイル' : '');
-    else if (e.kind === 'room.assignment')
+    if (message) {
+      body = str(p.text) || str(p.content);
+      if (item.kind === 'user') item.attachments = manifest(p.attachments);
+      if (e.kind === 'message.member' && pending.has(owner)) {
+        item.tools = [...pending.get(owner)!.tools.values()];
+        pending.delete(owner);
+      }
+    } else if (e.kind === 'room.assignment')
       body = `${memberName(members.find((m) => m.member_id === p.lead_member_id))} が ${names || '全員'} に依頼`;
     else if (e.kind === 'room.routed') body = `${names || '全員'} に依頼`;
     else if (e.kind === 'room.activity' && p.status === 'bounded') body = '発言数の上限に達しました';
     else if (e.kind === 'room.activity' && p.status === 'settled') body = '完了 — 誰も追加の発言はありません';
-    else if (tool) body = `ツール · ${str(p.tool) || str(p.name) || e.kind}`;
-    return body
-      ? [
-          {
-            key: e.event_id,
-            kind: message ? (bot ? 'bot' : 'user') : tool ? 'tool' : 'system',
-            member: m,
-            label: m ? memberName(m) : str(e.actor?.display_name) || str(e.actor?.id),
-            body,
-            ...roomTime(e.created_at),
-          },
-        ]
-      : [];
-  });
+    if (body || item.attachments.length || item.tools.length) items.push({ ...item, body });
+  }
+  for (const { item, tools } of pending.values()) items.push({ ...item, tools: [...tools.values()] });
+  return items;
 }
 export type Action =
   | { kind: 'continue'; discussion: string }

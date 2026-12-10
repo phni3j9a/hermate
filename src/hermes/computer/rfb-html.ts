@@ -1,9 +1,11 @@
+const colorPattern = /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:\d|\d?\.\d+)\s*\))$/i;
+
 /** RFB 3.8, SecurityType None. Raw is deliberately used instead of Tight/zlib: no codec or CDN. */
-export function rfbHtml(url: string): string {
+export function rfbHtml(url: string, bg: string): string {
   const endpoint = JSON.stringify(url).replace(/</g, '\\u003c');
-  return String.raw`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws: wss:">
-<style>*{box-sizing:border-box}body{margin:0;background:#17191c}canvas{width:100%;height:auto;display:block;touch-action:pinch-zoom}input{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}</style>
-<canvas aria-label="デスクトップ"></canvas><input aria-label="デスクトップへの入力" autocapitalize="off" autocomplete="off" spellcheck="false"><script>
+  return String.raw`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws: wss:">
+<style>*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}body{background:${colorPattern.test(bg) ? bg : '#333'}}#stage{position:absolute;transform-origin:0 0}canvas{width:100%;height:100%;display:block;touch-action:none}#tag{position:absolute;transform-origin:0 0;height:17px;padding:0 7px;border-radius:9px;font:600 10px/17px system-ui,sans-serif;white-space:nowrap;pointer-events:none}input{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}</style>
+<div id="stage"><canvas aria-label="デスクトップ"></canvas><span id="tag" hidden></span></div><input aria-label="デスクトップへの入力" autocapitalize="off" autocomplete="off" spellcheck="false"><script>
 const canvas = document.querySelector('canvas'),
   ctx = canvas.getContext('2d'),
   input = document.querySelector('input');
@@ -17,10 +19,46 @@ const send = a => ws.send(Uint8Array.from(a)),
   pair = n => [n >> 8, n & 255];
 const u16 = (a, i) => a[i] * 256 + a[i + 1],
   u32 = (a, i) => u16(a, i) * 65536 + u16(a, i + 2);
+const safeColor = c => typeof c === 'string' && ${colorPattern}.test(c) ? c : '#333';
+window.screenTheme = bg => { document.body.style.backgroundColor = safeColor(bg); };
+const stage = document.querySelector('#stage'), tag = document.querySelector('#tag');
+let scale = 1, tx = 0, ty = 0, local = null, remote = null, named = false;
+function drawTag() {
+  const pos = viewOnly ? remote : local;
+  tag.hidden = !named || !pos;
+  if (!tag.hidden) {
+    tag.style.left = pos.x * 100 / canvas.width + '%';
+    tag.style.top = pos.y * 100 / canvas.height + '%';
+    tag.style.transform = 'scale(' + 1/scale + ') translate(-2px,13px)';
+  }
+}
+window.screenTag = t => {
+  named = !!t;
+  if (t) { tag.textContent = t.name; tag.style.backgroundColor = safeColor(t.bg); tag.style.color = safeColor(t.fg); }
+  drawTag();
+};
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function layout() {
+  const W = window.innerWidth, H = window.innerHeight, fit = Math.min(W/canvas.width, H/canvas.height);
+  const w = fit*canvas.width, h = fit*canvas.height;
+  const place = (v, gap) => gap >= 0 ? gap/2 : clamp(v, gap, 0);
+  tx = place(tx, W-w*scale); ty = place(ty, H-h*scale);
+  stage.style.width = w+'px'; stage.style.height = h+'px';
+  stage.style.transform = 'translate('+tx+'px,'+ty+'px) scale('+scale+')';
+  drawTag();
+}
+function zoom(next, from, to) {
+  const old = scale; scale = clamp(next, 1, 5);
+  tx = to.x - (from.x-tx)*scale/old; ty = to.y - (from.y-ty)*scale/old;
+  // RN only needs zoomed / not zoomed: one message per crossing, not one per pinch frame
+  layout(); if ((scale > 1) !== (old > 1)) post('zoom', {scale});
+}
+window.screenZoomReset = () => zoom(1, {x:0,y:0}, {x:0,y:0});
+window.onresize = layout;
 function size(w, h) {
   if (!w || !h || w * h > 16777216) throw Error('画面サイズに対応していません');
   canvas.width = w;
-  canvas.height = h;
+  canvas.height = h; local = remote = null; layout();
   post('size', {
     width: w,
     height: h
@@ -46,7 +84,7 @@ function* protocol() {
   if (nameLen) yield nameLen;
   // Little-endian RGBX bytes (red shift 0, green 8, blue 16), then Raw, CopyRect and DesktopSize.
   send([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0]);
-  send([2, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 33]);
+  send([2, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 33, 0x57, 0x4d, 0x56, 0x66]);
   request(0);
   while (true) {
     const type = (yield 1)[0];
@@ -72,6 +110,7 @@ function* protocol() {
         resized = true;
         continue;
       }
+      if (enc === 0x574d5666) { remote = {x,y}; drawTag(); continue; }
       if (!w || !h || x + w > canvas.width || y + h > canvas.height) throw Error('画面の範囲が不正です');
       if (enc === 0) {
         const px = yield w * h * 4;
@@ -127,31 +166,87 @@ ws.onclose = e => post('closed', {
   reason: e.reason
 });
 ws.onerror = () => {}; // CloseEvent carries the retry decision.
-let pointer = null;
-function point(e, mask) {
+function point(p, mask) {
   if (viewOnly || !ready || ws.readyState !== 1) return;
-  const r = canvas.getBoundingClientRect(),
-    coord = (p, start, length, max) => Math.min(max - 1, Math.max(0, Math.floor((p - start) * max / length)));
-  send([5, mask, ...pair(coord(e.clientX, r.left, r.width, canvas.width)), ...pair(coord(e.clientY, r.top, r.height, canvas.height))]);
+  const r = canvas.getBoundingClientRect(), x = clamp(Math.floor((p.x-r.left)*canvas.width/r.width),0,canvas.width-1),
+    y = clamp(Math.floor((p.y-r.top)*canvas.height/r.height),0,canvas.height-1);
+  send([5, mask, ...pair(x), ...pair(y)]); local = {x,y}; remote = null; drawTag();
 }
+const click = (p, mask) => { point(p, mask); point(p, 0); };
+const fingers = new Map(), position = e => ({x:e.clientX,y:e.clientY}), dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+let one, two, timer, lastTap;
+function abortOne() {
+  clearTimeout(timer);
+  if (one?.kind === 'drag') point(one.last,0);
+  one = null;
+}
+function geometry() {
+  const [a,b] = fingers.values();
+  return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, d:Math.max(1,dist(a,b))};
+}
+canvas.oncontextmenu = e => e.preventDefault();
 canvas.onpointerdown = e => {
-  if (!viewOnly && e.isPrimary) {
-    pointer = e.pointerId;
-    canvas.setPointerCapture(pointer);
-    point(e, 1);
+  const p = position(e); fingers.set(e.pointerId,p); canvas.setPointerCapture?.(e.pointerId);
+  if (fingers.size === 1) {
+    one = {start:p,last:p,time:Date.now(),kind:'tap'};
+    if (!viewOnly) timer = setTimeout(() => { one.kind = 'held'; click(one.start,4); },450);
+  } else {
+    abortOne(); lastTap = null;
+    two = fingers.size === 2 ? {start:geometry(), last:geometry(), kind:'pending', remainder:0} : null;
   }
 };
 canvas.onpointermove = e => {
-  if (pointer === e.pointerId) point(e, 1);
-};
-canvas.onpointerup = canvas.onpointercancel = e => {
-  if (pointer === e.pointerId) {
-    point(e, 0);
-    pointer = null;
+  if (!fingers.has(e.pointerId)) return;
+  const p = position(e); fingers.set(e.pointerId,p);
+  if (one) {
+    if (one.kind === 'tap' && dist(p,one.start)>10) {
+      clearTimeout(timer); lastTap = null;
+      one.kind = scale>1 || viewOnly ? 'pan' : 'drag';
+      if (one.kind === 'drag') point(one.start,1);
+    }
+    if (one.kind === 'drag') point(p,1);
+    if (one.kind === 'pan') zoom(scale,one.last,p);
+    if (one.kind !== 'tap') one.last = p;
+  } else if (two && fingers.size === 2) {
+    const g = geometry();
+    if (two.kind === 'pending') {
+      if (Math.abs(g.d-two.start.d)>24) two.kind = 'pinch';
+      else if (Math.abs(g.y-two.start.y)>12) two.kind = viewOnly ? 'pan' : 'wheel';
+      else return;
+    }
+    if (two.kind === 'wheel') {
+      two.remainder += g.y-two.last.y;
+      while (Math.abs(two.remainder)>=24) {
+        const down = two.remainder<0; click(g,down ? 16 : 8); two.remainder += down ? 24 : -24;
+      }
+    } else zoom(two.kind === 'pinch' ? scale*g.d/two.last.d : scale,two.last,g);
+    two.last = g;
   }
 };
+function finish(e,cancel) {
+  if (!fingers.delete(e.pointerId)) return;
+  const p = position(e), now = Date.now(); clearTimeout(timer);
+  if (one?.kind === 'drag') point(p,0);
+  if (!cancel && one?.kind === 'tap' && dist(p,one.start)<=10 && now-one.time<450) {
+    if (!viewOnly) click(p,1);
+    else if (lastTap && now-lastTap.time<=300 && dist(lastTap,p)<=24) {
+      zoom(scale>1?1:2,p,p); lastTap = null;
+    } else lastTap = {...p,time:now};
+  }
+  one = two = null;
+}
+canvas.onpointerup = e => finish(e,false);
+canvas.onpointercancel = e => finish(e,true);
+const mods = {ctrl:false,alt:false};
+window.screenModifier = (name,on) => { if (!viewOnly && (name==='ctrl' || name==='alt')) mods[name] = !!on; };
 function key(k) {
-  if (!viewOnly && ready && ws.readyState === 1) for (const down of [1, 0]) send([4, down, 0, 0, k >>> 24, k >>> 16, k >>> 8, k]);
+  if (viewOnly || !ready || ws.readyState !== 1) return;
+  const held = [mods.ctrl && 0xffe3, mods.alt && 0xffe9].filter(Boolean);
+  const event = (k,down) => send([4,down,0,0,k>>>24,k>>>16,k>>>8,k]);
+  for (const m of held) event(m,1);
+  event(k,1); event(k,0);
+  for (const m of held.reverse()) event(m,0);
+  if (held.length) { mods.ctrl = mods.alt = false; post('modifiers',mods); }
 }
 const special = {
   Backspace: 65288,
@@ -163,6 +258,7 @@ const special = {
   ArrowRight: 65363,
   ArrowDown: 65364
 };
+window.screenKey = name => { if (Object.hasOwn(special,name)) key(special[name]); };
 input.onkeydown = e => {
   if (special[e.key] && !e.isComposing) {
     e.preventDefault();
@@ -191,10 +287,13 @@ input.oninput = e => {
 };
 input.oncompositionend = commit;
 window.screenControl = (only, keyboard) => {
-  viewOnly = only;
+  if (only !== viewOnly) {
+    abortOne(); fingers.clear(); two = lastTap = local = null;
+    viewOnly = only; drawTag();
+  }
   if (only) {
     input.blur();
-    pointer = null;
+    mods.ctrl = mods.alt = false;
   } else if (keyboard) {
     document.activeElement === input ? input.blur() : input.focus();
   }

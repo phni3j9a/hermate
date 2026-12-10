@@ -1,6 +1,6 @@
 import { uuid } from '../../features/chat/logic/api';
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../transport/client';
-import type { RpcMethods, RoomMember, Room, RoomContext, CanonicalRoomAttemptParams } from '../vendor/gateway-contract.generated';
+import type { GroupsAttachmentUploadParams, RoomAttachment, RpcMethods, RoomMember, Room, RoomContext, CanonicalRoomAttemptParams } from '../vendor/gateway-contract.generated';
 
 export type Attempt = Omit<CanonicalRoomAttemptParams, 'profile' | 'room_id'>;
 export const rosterWarning = 'テスト中は hermate-test 以外の Bot を含むグループには書き込めません';
@@ -20,6 +20,21 @@ export function rosterBlocked(members: RoomMember[]) {
 }
 function checkRoster(members: RoomMember[]) {
   if (rosterBlocked(members)) throw new GroupRosterError();
+}
+
+export type ManifestEntry = Pick<RoomAttachment, 'attachment_id' | 'kind' | 'name' | 'size' | 'mime'>;
+export function attachmentKind(mime: string) {
+  return mime.startsWith('image/') ? 'image' : mime === 'application/pdf' ? 'pdf' : 'file';
+}
+// Hermes allows 15 MB per file, but each upload is one base64 JSON-RPC frame and Android's OkHttp WebSocket closes
+// the shared socket past 16 MiB queued: 12 MB raw is 16 MB encoded plus the envelope.
+// shortcut: one-frame upload caps files at 12 MB; upgrade to the HTTP upload route if Hermes adds one for rooms.
+export const GROUP_FILE_MAX_BYTES = 12_000_000;
+export function checkGroupAttachments(list: { name: string; size: number | null }[]): string | null {
+  if (list.length > 8) return '添付は 8 件までです';
+  const large = list.find((a) => (a.size ?? 0) > GROUP_FILE_MAX_BYTES);
+  if (large) return `${large.name} は 12 MB を超えています`;
+  return list.reduce((n, a) => n + (a.size ?? 0), 0) > 25_000_000 ? '添付の合計は 25 MB までです' : null;
 }
 
 type Method = Extract<keyof RpcMethods, `groups.${string}`>;
@@ -46,12 +61,16 @@ export function groupsApi(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, pr
       checkRoster(members);
       return write('groups.create', { room_id, name: name.trim(), members });
     },
-    async send(room: Room, text: string, event_id = uuid()) {
+    async upload(room: Room, file: Omit<GroupsAttachmentUploadParams, 'room_id' | 'profile'>) {
+      checkRoster(room.members);
+      return write('groups.attachment.upload', { ...file, room_id: room.room_id });
+    },
+    async send(room: Room, text: string, event_id = uuid(), attachments: ManifestEntry[] = []) {
       checkRoster(room.members);
       const receipt = await write('groups.send', {
         room_id: room.room_id,
         event_id,
-        payload: { text, attachments: [], thread_id: event_id },
+        payload: { text, attachments, thread_id: event_id },
       });
       if (receipt?.client_event_id !== event_id || ('accepted' in receipt && receipt.accepted !== true)) {
         throw new Error('送信を確認できませんでした。同じメッセージで再試行できます。');
