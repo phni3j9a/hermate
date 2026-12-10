@@ -1,10 +1,10 @@
 // D-Managers: the password managers the server can read logins from (1Password, Bitwarden, …) for one vault's profile —
 // whether each is found, on, locked or unlocked; unlock (UnlockSheet), lock, turn on or off for the Bot's logins, and
-// how to set one up on the server when it is missing. No brand logos: a letter tile stands for each.
+// how to set one up on the server when it is missing (its mark muted), and what the browser's saved logins need.
 import React, { useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppSwitch, Card, EmptyState, HeaderBack, ScreenHeader, Separator, useHeaderPad } from '../../components';
+import { AppSwitch, BrandMark, BrandTile, Card, EmptyState, HeaderBack, ScreenHeader, Separator, useHeaderPad } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { describeError } from '../../hermes/vault/secrets';
@@ -12,8 +12,8 @@ import {
   lockSource, setSourceEnabled, SOURCE_STATE_LABEL, vaultProfile, type VaultSourceRow,
 } from '../../hermes/vault/vault-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
-import { LetterTile, Loading, MONO, Note, Notice, RowPill, TwoLine } from '../connectors/parts';
+import { fontStyle, useTheme } from '../../theme';
+import { Loading, Note, Notice, RowPill, TwoLine } from '../connectors/parts';
 import { VaultIcon } from './parts';
 import { UnlockSheet } from './UnlockSheet';
 import { useVaultSources } from './use-vault';
@@ -46,7 +46,7 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
   const toggle = (s: VaultSourceRow, on: boolean) => write(s.name, setSourceEnabled(client, s.name, on, profile), on);
 
   const connected = sources.connected;
-  const back = <HeaderBack onPress={() => navigation.goBack()} />;
+  const back = <HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />;
   const refresh = (
     <RefreshControl refreshing={sources.refreshing} onRefresh={() => void sources.refresh()} progressViewOffset={top}
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -58,7 +58,7 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
   if (!sources.data) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingHorizontal: 16, paddingBottom: 24 + insets.bottom }}>
+        <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingHorizontal: 16, paddingBottom: 24 + insets.bottom }}>
           {!connected ? (
             <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、パスワード管理の\n状態を表示します。'} />
           ) : sources.error ? (
@@ -73,11 +73,12 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
   }
 
   const managers = sources.data.filter((s) => s.external);
-  const small = { fontSize: 13, lineHeight: 18, color: theme.fg2 } as const;
+  const small = { ...fontStyle('400'), fontSize: 13, lineHeight: 18, color: theme.fg2 } as const;
+  const tile = { width: 44, height: 44, borderRadius: 14, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' } as const;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+      <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         {!connected || sources.error || failure ? (
           <View style={{ marginBottom: 12, gap: 8 }}>
             {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
@@ -96,7 +97,12 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
             <View key={s.name} style={{ marginTop: i ? 16 : 0 }}>
               <Card>
                 <View style={{ minHeight: 72, paddingLeft: 16, paddingRight: s.state === 'off' ? 16 : 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <LetterTile name={name} onCard />
+                  {s.state === 'missing' ? (
+                    // not on the server: the mark without its colour
+                    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={tile}>
+                      <BrandMark slug={s.name} name={name} size={23} color={theme.fg2} />
+                    </View>
+                  ) : <BrandTile slug={s.name} name={name} onCard />}
                   <TwoLine title={name}>
                     <View accessibilityRole="text" accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       {s.state === 'locked' ? <VaultIcon name="lock" size={13} strokeWidth={2.2} color={theme.fg2} />
@@ -121,11 +127,11 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
                 {s.state === 'missing' ? (
                   open ? (
                     <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}>
-                      <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+                      <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
                         {`${name} のコマンドをサーバーに入れて\nサインインしておくと、自動で見つけて\n使えるようになります。`}
                       </Text>
                       <View style={{ borderRadius: 14, backgroundColor: theme.codebg, paddingVertical: 10, paddingHorizontal: 14 }}>
-                        <Text selectable style={{ fontFamily: MONO, fontSize: 13, lineHeight: 20, color: theme.fg }}>{SETUP[s.name] ?? s.name}</Text>
+                        <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{SETUP[s.name] ?? s.name}</Text>
                       </View>
                     </View>
                   ) : null
@@ -133,19 +139,34 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
                   <>
                     <Separator />
                     <View style={{ minHeight: 52, paddingLeft: 16, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                      <Text style={{ flex: 1, fontSize: 16, lineHeight: 22, color: theme.fg }}>Bot のログインに使う</Text>
+                      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>Bot のログインに使う</Text>
                       <AppSwitch value={shownOn} label={`${name} を Bot のログインに使う`} disabled={!connected || working}
                         onValueChange={(on) => toggle(s, on)} />
                     </View>
                   </>
                 )}
               </Card>
-              {enabled ? <Note style={{ marginTop: 8 }}>{`解除すると、Bot が ${name} のログインを\nページに入力できます。`}</Note> : null}
+              {enabled ? <Note style={{ marginTop: 8 }}>{`解除すると、Bot が ${name} のログインをページに\n入力できます。30 分使わないと自動でロックします。`}</Note> : null}
             </View>
           );
         }) : (
           <Note icon="info" center style={{ paddingVertical: 24 }}>このサーバーでは、パスワード管理が見つかりませんでした。</Note>
         )}
+
+        {/* informational: the server's 普段使いのブラウザ setting is not exposed over RPC */}
+        <Card style={{ marginTop: 16 }}>
+          <View accessible style={{ minHeight: 72, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={tile}>
+              <VaultIcon name="app-window" size={22} strokeWidth={1.9} color={theme.fg2} />
+            </View>
+            <TwoLine title="ブラウザに保存したログイン">
+              <Text numberOfLines={1} style={small}>オフ</Text>
+            </TwoLine>
+          </View>
+          <Text style={{ paddingHorizontal: 16, paddingBottom: 14, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+            {'サーバーで「普段使いのブラウザを使う」設定を\nオンにすると、そのブラウザが覚えているログインも\n使えます。読み取り専用で、解除は要りません。'}
+          </Text>
+        </Card>
 
         <ShieldNote style={{ marginTop: 16 }}>{'どの方法でも、パスワードは\nページに直接入力されます。Bot にも\nアプリにも見えません。'}</ShieldNote>
         {testNote}

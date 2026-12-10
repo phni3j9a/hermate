@@ -302,7 +302,13 @@ export function providerActions(e: ProviderEntry, httpWritable: boolean): Provid
   // model.disconnect also drops OAuth grants: with the auth kind unknown (no HTTP reads), offer nothing destructive
   if (e.kind === 'unknown') return { ...none, note: 'つなぎ方を確かめられないため、ここでは変更できません。変えるときはサーバーで行います' };
   const cli = e.oauth?.cliCommand ?? 'hermes model';
-  return { ...none, note: e.connected ? 'サーバーで設定されています。変えるときはサーバーで行います' : `サーバーで \`${cli}\` を実行して設定します` };
+  return { ...none, note: e.connected ? 'サーバーで設定されています。変えるときはサーバーで行います' : `サーバーで ${cli} を実行して設定します` };
+}
+
+/** True when the sheet can connect it here (a pasted key, or a browser sign-in while HTTP writes are open): つなぐ. */
+export function connectsHere(e: ProviderEntry, httpWritable: boolean): boolean {
+  const a = providerActions(e, httpWritable);
+  return !e.connected && (a.saveKey || a.signIn);
 }
 
 /** model.save_key: the key goes to the profile's .env on the server; scrubbed from any error. */

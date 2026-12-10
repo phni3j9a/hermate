@@ -1,6 +1,7 @@
 // D-Providers: the AI providers the gateway can use (model.options with the unconfigured ones, ~50), connected first,
-// with a search. A row opens a sheet: what is connected (key preview / account, models) with swap / disconnect /
-// sign-out, a key to paste (checked, then saved by model.save_key), or the browser sign-in. Under TEST_PROFILE_ONLY the
+// with a search; each row shows the brand's mark, and つなぐ only when it can be connected here. A row opens a sheet:
+// what is connected (key preview / account, models) with swap / disconnect / sign-out (confirmed inside the sheet), a
+// key to paste (checked, then saved by model.save_key), or the browser sign-in. Under TEST_PROFILE_ONLY the
 // key writes go to the test profile only and the HTTP writes (sign-in / sign-out) are held back with a note.
 // Typed keys and pasted codes live only in this screen's state and are cleared on submit and close.
 import * as Clipboard from 'expo-clipboard';
@@ -8,24 +9,24 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ConfirmDialog, HeaderBack, KeyValue, PressableRow, ScreenHeader, SecondaryButton, StatusDot, Tap, useHeaderPad,
+  BrandTile, DangerButton, HeaderBack, KeyValue, PressableRow, ScreenHeader, SecondaryButton, StatusDot, Tap, useHeaderPad,
 } from '../../components';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import {
-  checkKey, disconnectProvider, HTTP_WRITES_GUARDED, providerActions, providerSub, saveProviderKey, secretValueProblem,
+  checkKey, connectsHere, disconnectProvider, HTTP_WRITES_GUARDED, providerActions, providerSub, saveProviderKey, secretValueProblem,
   signOutProvider, type ProviderActions, type ProviderEntry,
 } from '../../hermes/vault/providers-api';
 import { describeError } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
-import { Icon, type ConnectorIconName } from '../connectors/icons';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { Icon } from '../connectors/icons';
 import {
-  LetterTile, Loading, MainButton, MONO, Note, Notice, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
+  Loading, MainButton, Note, Notice, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
 } from '../connectors/parts';
 import { openInBrowser } from '../connectors/use-connectors';
-import { KeyboardSheet, SecretField, TestModeBanner } from '../vault/parts';
+import { KeyboardSheet, SecretField, SheetConfirm, TestModeBanner } from '../vault/parts';
 import { useProviderOauth, useProviders } from '../vault/use-vault';
 
 const TEST_BODY =
@@ -43,19 +44,6 @@ export function OutcomeLine({ value, onClose }: { value: Outcome; onClose: () =>
         : value.tone === 'error' ? <Notice tone="error" text={value.text} action="閉じる" onAction={onClose} />
           : <Note icon="check">{value.text}</Note>}
     </View>
-  );
-}
-
-/** The sheet's destructive pill (danger: red_t, red mark, fg words); DangerButton only takes AppIcon names. */
-export function DangerPill({ label, icon, onPress, disabled }: { label: string; icon: ConnectorIconName; onPress: () => void; disabled?: boolean }) {
-  const { theme } = useTheme();
-  return (
-    <Tap accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={{ flex: 1, height: 48, borderRadius: 24, backgroundColor: theme.red_t, opacity: disabled ? 0.6 : 1,
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-      <Icon name={icon} size={17} strokeWidth={2.2} color={theme.red} />
-      <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{label}</Text>
-    </Tap>
   );
 }
 
@@ -78,9 +66,8 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const [sending, setSending] = useState(false);
   const [codeNote, setCodeNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
-  // the dialog keeps its last target while it fades out
-  const [ask, setAsk] = useState<{ entry: ProviderEntry; signOut: boolean } | null>(null);
-  const [asking, setAsking] = useState(false);
+  // the sheet asks before a disconnect / sign-out
+  const [sure, setSure] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
   // bumped on every open / close: a save that settles later leaves a newer sheet alone
   const sheetGen = useRef(0);
@@ -121,6 +108,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     sheetGen.current++;
     forget();
     setSwap(false);
+    setSure(false);
     setOutcome(null);
     setSel(e.slug);
     setOpen(true);
@@ -160,17 +148,10 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     }
   };
 
-  // ---------------------------------------------------------------- disconnect / sign out (after the dialog)
-  const askOff = (signOut: boolean) => {
-    if (!entry) return;
+  // ---------------------------------------------------------------- disconnect / sign out (confirmed in the sheet)
+  const turnOff = async (e: ProviderEntry, signOut: boolean) => {
+    if (!open) return; // a second press while the sheet fades out
     closeSheet();
-    setAsk({ entry, signOut });
-    setAsking(true);
-  };
-  const turnOff = async () => {
-    if (!ask || !asking) return;
-    const { entry: e, signOut } = ask;
-    setAsking(false);
     setOutcome({ tone: 'busy', text: signOut ? 'サインアウトしています…' : '接続を解除しています…' });
     try {
       await (signOut ? signOutProvider(client, e.slug) : disconnectProvider(client, e.slug));
@@ -204,18 +185,20 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   // ---------------------------------------------------------------- rows
   const row = (e: ProviderEntry) => {
     const sub = providerSub(e) + (e.current ? ' · 使用中' : '');
+    // the others (set up on the server, sign-in held back) open their note behind a chevron
+    const pill = connectsHere(e, writable);
     return (
       <PressableRow key={e.slug} onPress={() => openSheet(e)} accessibilityLabel={`${e.name}、${e.connected ? '接続済み' : '未接続'}、${sub}`}
-        style={{ height: 68, paddingLeft: 16, paddingRight: e.connected ? 16 : 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <LetterTile name={e.name} />
+        style={{ height: 68, paddingLeft: 16, paddingRight: pill ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <BrandTile slug={e.slug} name={e.name} />
         <TwoLine title={e.name}>{e.connected ? <StatusLine badge={{ tone: 'ok', label: sub, attention: false }} /> : sub}</TwoLine>
-        {e.connected ? (
-          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        ) : (
+        {pill ? (
           // visual only: the whole row is the button
           <View style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.fill, justifyContent: 'center' }}>
-            <Text style={{ fontSize: 14, fontWeight: '600', color: theme.fg }}>つなぐ</Text>
+            <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>つなぐ</Text>
           </View>
+        ) : (
+          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
         )}
       </PressableRow>
     );
@@ -235,33 +218,38 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
           : p.kind === 'oauth' ? ['アカウント', '—', false] : null;
     const state = p.kind === 'api_key' ? '設定済み' : p.kind === 'oauth' ? 'サインイン済み' : '接続済み';
     const swapKey = act.saveKey && p.connected;
+    const off = act.signOut ? 'サインアウト' : '接続を解除';
     return (
       <>
         <View style={{ marginTop: 6, paddingHorizontal: 4 }}>
           <KeyValue label="状態" first>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <StatusDot tone="ok" />
-              <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg }}>{state}</Text>
+              <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{state}</Text>
             </View>
           </KeyValue>
           {id ? (
             <KeyValue label={id[0]}>
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: id[2] ? 13 : 15, lineHeight: 22, fontFamily: id[2] ? MONO : undefined, color: theme.fg }}>{id[1]}</Text>
+              <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', id[2]), fontSize: id[2] ? 13 : 15, lineHeight: 22, color: theme.fg }}>{id[1]}</Text>
             </KeyValue>
           ) : null}
           <KeyValue label="使えるモデル">
-            <Text style={{ fontSize: 15, lineHeight: 22, color: theme.fg }}>{p.models == null ? '—' : String(p.models)}</Text>
+            <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{p.models == null ? '—' : String(p.models)}</Text>
           </KeyValue>
         </View>
         {swapKey || act.disconnect || act.signOut ? (
-          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-            {swapKey ? (
-              <SecondaryButton label="キーを入れ替える" icon="refresh-cw" disabled={!connected}
-                onPress={() => { forget(); setSwap(true); }} />
-            ) : null}
-            {act.disconnect ? <DangerPill label="接続を解除" icon="unplug" disabled={!connected} onPress={() => askOff(false)} /> : null}
-            {act.signOut ? <DangerPill label="サインアウト" icon="unplug" disabled={!connected} onPress={() => askOff(true)} /> : null}
-          </View>
+          <SheetConfirm sure={sure} label={off} icon="unplug" onCancel={() => setSure(false)} onConfirm={() => void turnOff(p, act.signOut)}
+            body={`${spaced(p.name)}のモデルを選べなくなります。\nもう一度つなぐには、\nキーやサインインが必要です。`}>
+            <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+              {swapKey ? (
+                <SecondaryButton label="キーを入れ替える" icon="refresh-cw" disabled={!connected}
+                  onPress={() => { forget(); setSwap(true); }} />
+              ) : null}
+              {act.disconnect || act.signOut ? (
+                <DangerButton label={off} icon="unplug" disabled={!connected} onPress={() => setSure(true)} />
+              ) : null}
+            </View>
+          </SheetConfirm>
         ) : null}
         {act.note ? <Note icon="info" style={{ marginTop: 12 }}>{act.note}</Note> : null}
       </>
@@ -288,9 +276,9 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
           <View style={{ paddingVertical: 12, paddingLeft: 16, paddingRight: 4, borderRadius: 16, backgroundColor: theme.fill2,
             flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>ブラウザでこのコードを入れます</Text>
+              <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>ブラウザでこのコードを入れます</Text>
               <Text selectable accessibilityLabel={`コード ${userCode.split('').join(' ')}`}
-                style={{ fontSize: 24, fontWeight: '600', lineHeight: 32, letterSpacing: 2, fontFamily: MONO, color: theme.fg }}>
+                style={{ ...fontStyle('600', true), fontSize: 24, lineHeight: 32, letterSpacing: 2, color: theme.fg }}>
                 {userCode}
               </Text>
             </View>
@@ -321,7 +309,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
       </View>
     ) : (
       <>
-        <Text style={{ marginTop: 6, paddingHorizontal: 4, fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+        <Text style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
           {`ブラウザを開いて ${spaced(p.name)}に\nサインインします。\n終わるとこの画面に戻ります。`}
         </Text>
         {flow?.step === 'failed' && flow.error ? <Notice tone="error" text={flow.error} style={{ marginTop: 10 }} /> : null}
@@ -340,7 +328,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
         <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
           {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: hermate-test">{TEST_BODY}</TestModeBanner> : null}
@@ -361,7 +349,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
           </React.Fragment>
         ))}
         {data && !groups.length ? (
-          <Text style={{ marginTop: 40, paddingHorizontal: 40, textAlign: 'center', fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          <Text style={{ marginTop: 40, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
             {q.trim() ? `「${q.trim()}」に一致するプロバイダーはありません。` : 'プロバイダーが見つかりませんでした。'}
           </Text>
         ) : null}
@@ -373,23 +361,14 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
 
       <ScreenHeader title="AI プロバイダー" left={<HeaderBack label="設定に戻る" onPress={() => navigation.goBack()} />} />
 
-      <KeyboardSheet visible={open} onClose={closeSheet} title={title}>
+      <KeyboardSheet visible={open} onClose={closeSheet} title={title}
+        icon={entry ? <BrandTile slug={entry.slug} name={entry.name} size={32} onCard /> : null}>
         {!entry || !actions ? null
           : mode === 'info' ? infoBody(entry, actions)
             : mode === 'key' ? keyForm(entry)
               : mode === 'oauth' ? oauthPanel(entry)
                 : actions.note ? <Note icon="info" style={{ marginTop: 6 }}>{actions.note}</Note> : null}
       </KeyboardSheet>
-
-      <ConfirmDialog
-        visible={asking}
-        title={ask ? `${spaced(ask.entry.name)}の接続を解除しますか？` : ''}
-        body={ask ? `${spaced(ask.entry.name)}のモデルを選べなくなります。\nもう一度つなぐには、\nキーやサインインが必要です。` : ''}
-        confirmLabel={ask?.signOut ? 'サインアウト' : '接続を解除'}
-        confirmIcon={ask?.signOut ? 'log-out' : 'x'}
-        onCancel={() => setAsking(false)}
-        onConfirm={() => void turnOff()}
-      />
     </View>
   );
 }

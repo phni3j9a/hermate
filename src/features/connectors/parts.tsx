@@ -4,16 +4,16 @@
 // backgroundColor flips between transparent and a colour, so state colours here are layers, never style flips).
 import React, { useEffect, useState } from 'react';
 import {
-  Image, Platform, Pressable, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps,
+  Image, Pressable, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps,
   type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SvgXml } from 'react-native-svg';
-import { Spinner, StatusDot, Tap } from '../../components';
+import { BrandMark, BrandTile, Spinner, StatusDot, Tap } from '../../components';
 import type { Badge } from '../../hermes/connectors/connectors-format';
-import { useTheme } from '../../theme';
+import { fontStyle, MONO, TABULAR_NUMS, useTheme } from '../../theme';
+import { brandKey } from '../../theme/brand-icons';
 import { Icon, type ConnectorIconName } from './icons';
 
-export const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 /** describeError's text for NEEDS_NOUS_AUTH (connectors-api REASON_TEXT). */
 export const NOUS_NEEDED = 'Nous アカウントへのサインインが必要です';
 
@@ -83,18 +83,22 @@ function loadLogo(url: string): Promise<LogoData> {
 
 const quiet = () => {};
 
-function Letter({ name, color }: { name: string; color?: string }) {
-  const { theme } = useTheme();
-  return <Text style={{ fontSize: 17, fontWeight: '700', color: color ?? theme.fg }}>{(name.trim()[0] ?? '?').toUpperCase()}</Text>;
-}
-
 const TILE = { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' } as const;
 
-/**
- * The 44 dp tile of an app: its logo (SVG or raster) or, while loading / when it fails, the first letter. In the dark
- * theme a logo sits on an `inv` layer, as most marks are drawn for a light page.
- */
-export function Logo({ url, name, onCard }: { url: string | null | undefined; name: string; onCard?: boolean }) {
+type LogoProps = { url: string | null | undefined; slug?: string; name: string; onCard?: boolean; muted?: boolean };
+
+export function Logo({ url, slug, name, onCard, muted }: LogoProps) {
+  const { theme } = useTheme();
+  if (muted) return (
+    <View style={[TILE, { backgroundColor: onCard ? theme.fill2 : theme.fill }]}>
+      <BrandMark slug={slug} name={name} size={23} color={theme.fg2} />
+    </View>
+  );
+  if (brandKey(slug) || brandKey(name) || !url) return <BrandTile slug={slug} name={name} onCard={onCard} />;
+  return <RemoteLogo key={url} url={url} name={name} onCard={onCard} />;
+}
+
+function RemoteLogo({ url, name, onCard }: LogoProps) {
   const { theme } = useTheme();
   const [logo, setLogo] = useState<LogoData>(() => (url ? ready.get(url) ?? null : null));
   const [failed, setFailed] = useState(false);
@@ -110,28 +114,24 @@ export function Logo({ url, name, onCard }: { url: string | null | undefined; na
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={[TILE, { backgroundColor: onCard ? theme.fill2 : theme.fill }]}>
-      {shown && theme.dark ? <Layer radius={14} color={theme.inv} /> : null}
       {shown && 'svg' in shown ? (
         // a mark it cannot parse falls back to the letter (onError runs during render, so it only keeps quiet)
-        <SvgXml xml={shown.svg} width={26} height={26} onError={quiet} fallback={<Letter name={name} color={theme.dark ? theme.invfg : undefined} />} />
+        <SvgXml xml={shown.svg} width={26} height={26} onError={quiet} fallback={<BrandMark name={name} />} />
       ) : shown && url ? (
         <Image source={{ uri: url }} style={{ width: 26, height: 26 }} resizeMode="contain" onError={() => setFailed(true)} />
       ) : (
-        <Letter name={name} />
+        <BrandMark name={name} />
       )}
     </View>
   );
 }
 
-/** The 44 dp tile with a letter (an MCP server, a catalog entry). */
-export function LetterTile({ name, onCard }: { name: string; onCard?: boolean }) {
-  const { theme } = useTheme();
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={[TILE, { backgroundColor: onCard ? theme.fill2 : theme.fill }]}>
-      <Letter name={name} />
-    </View>
-  );
+export function LetterTile(props: { name: string; onCard?: boolean }) {
+  return <BrandTile {...props} />;
+}
+
+export function McpTile(props: { name: string; onCard?: boolean }) {
+  return brandKey(props.name) === 'context7' ? <IconTile icon="book-open" onCard={props.onCard} /> : <BrandTile {...props} />;
 }
 
 /** The 44 dp tile with an icon (22 / 1.9). */
@@ -152,13 +152,13 @@ export function IconTile({ icon, onCard }: { icon: ConnectorIconName; onCard?: b
  */
 export function StatusLine({ badge, small }: { badge: Badge; small?: boolean }) {
   const { theme } = useTheme();
-  const text = { fontSize: small ? 13 : 14, lineHeight: small ? 18 : 20 };
+  const text = { ...TABULAR_NUMS, ...fontStyle('400'), fontSize: small ? 13 : 14, lineHeight: small ? 18 : 20 };
   if (badge.tone === 'attention' || badge.tone === 'error') {
     const attention = badge.tone === 'attention';
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
         <Icon name={attention ? 'triangle-alert' : 'circle-x'} size={small ? 14 : 15} strokeWidth={2.2} color={attention ? theme.yellow : theme.red} />
-        <Text numberOfLines={1} style={[text, { flexShrink: 1, fontWeight: '600', color: theme.fg }]}>{badge.label}</Text>
+        <Text numberOfLines={1} style={[text, { flexShrink: 1, ...fontStyle('600'), color: theme.fg }]}>{badge.label}</Text>
       </View>
     );
   }
@@ -177,7 +177,7 @@ export function Waiting({ label, small }: { label: string; small?: boolean }) {
   return (
     <View accessibilityRole="progressbar" accessibilityLabel={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <Spinner size={small ? 12 : 13} />
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: small ? 13 : 14, lineHeight: small ? 18 : 20, color: theme.fg2 }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: small ? 13 : 14, lineHeight: small ? 18 : 20, color: theme.fg2 }}>{label}</Text>
     </View>
   );
 }
@@ -199,7 +199,7 @@ export function RowPill({ label, onPress, icon, onCard, busy, disabled, accessib
         style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: onCard ? theme.fill2 : theme.fill,
           flexDirection: 'row', alignItems: 'center', gap: 6, opacity: disabled ? 0.6 : 1 }}>
         {busy ? <Spinner size={14} /> : icon ? <Icon name={icon} size={15} strokeWidth={2.2} /> : null}
-        <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: disabled ? theme.fg2 : theme.fg }}>{label}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 14, ...fontStyle('600'), color: disabled ? theme.fg2 : theme.fg }}>{label}</Text>
       </View>
     </Tap>
   );
@@ -223,7 +223,7 @@ export function MainButton({ label, onPress, icon, tone = 'primary', busy, disab
       style={[{ height, borderRadius: radius, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18 }, style]}>
       <Layer key={primary ? 'inv' : 'fill'} radius={radius} color={primary ? theme.inv : tone === 'primary' ? theme.fill : theme.fill2} />
       {busy ? <Spinner size={16} /> : icon ? <Icon name={icon} size={18} strokeWidth={2.2} color={fg} /> : null}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: height >= 52 ? 16 : 15, fontWeight: '600', color: fg }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: height >= 52 ? 16 : 15, ...fontStyle('600'), color: fg }}>{label}</Text>
     </Tap>
   );
 }
@@ -237,7 +237,7 @@ export function HeaderAction({ label, onPress, disabled, busy }: { label: string
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
       <Layer key={disabled ? 'off' : 'on'} radius={22} color={disabled ? theme.fill : theme.inv} />
       {busy ? <Spinner size={14} /> : null}
-      <Text style={{ fontSize: 15, fontWeight: '600', color: disabled ? theme.fg2 : theme.invfg }}>{label}</Text>
+      <Text style={{ fontSize: 15, ...fontStyle('600'), color: disabled ? theme.fg2 : theme.invfg }}>{label}</Text>
     </Tap>
   );
 }
@@ -251,7 +251,7 @@ export function DangerLink({ label, icon, onPress, busy, style }: {
     <Tap accessibilityLabel={label} accessibilityState={{ busy: !!busy }} disabled={busy} onPress={onPress}
       style={[{ alignSelf: 'center', height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }, style]}>
       {busy ? <Spinner size={16} /> : <Icon name={icon} size={18} strokeWidth={2} color={theme.red} />}
-      <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{label}</Text>
+      <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
     </Tap>
   );
 }
@@ -271,7 +271,7 @@ export function Notice({ tone, text, action, onAction, style }: {
       style={[{ minHeight: 52, paddingLeft: 14, paddingRight: action ? 6 : 14, paddingVertical: 4, borderRadius: 16,
         backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 10 }, style]}>
       <Icon name={icon} size={17} strokeWidth={2.2} color={tone === 'error' ? theme.red : theme.fg2} />
-      <Text style={{ flex: 1, paddingVertical: 8, fontSize: 13.5, lineHeight: 20, color: theme.fg }}>{text}</Text>
+      <Text style={{ flex: 1, paddingVertical: 8, ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg }}>{text}</Text>
       {action && onAction ? <RowPill label={action} onPress={onAction} onCard /> : null}
     </View>
   );
@@ -287,7 +287,7 @@ export function Note({ children, icon, style, center }: { children: string; icon
           <Icon name={icon} size={15} strokeWidth={2} color={theme.fg2} />
         </View>
       ) : null}
-      <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg2, textAlign: center ? 'center' : 'left' }}>{children}</Text>
+      <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2, textAlign: center ? 'center' : 'left' }}>{children}</Text>
     </View>
   );
 }
@@ -297,8 +297,8 @@ export function Section({ title, aside, inset = 16, style }: { title: string; as
   const { theme } = useTheme();
   return (
     <View style={[{ height: 40, paddingTop: 4, paddingHorizontal: inset, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, style]}>
-      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{title}</Text>
-      {aside ? <Text style={{ fontSize: 13, color: theme.fg2 }}>{aside}</Text> : null}
+      <Text accessibilityRole="header" style={{ fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{title}</Text>
+      {aside ? <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 13, color: theme.fg2 }}>{aside}</Text> : null}
     </View>
   );
 }
@@ -324,7 +324,7 @@ export function SearchField({ value, onChangeText, placeholder, autoFocus, style
       <Icon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
       <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} accessibilityLabel={placeholder} autoFocus={autoFocus}
         returnKeyType="search" autoCorrect={false} autoCapitalize="none" placeholderTextColor={theme.fg2} cursorColor={theme.fg}
-        selectionColor={theme.badge} style={{ flex: 1, height: 44, padding: 0, fontSize: 15, color: theme.fg }} />
+        selectionColor={theme.badge} style={{ flex: 1, height: 44, padding: 0, ...fontStyle('400'), fontSize: 15, color: theme.fg }} />
       {value ? (
         <Tap accessibilityLabel="入力を消す" onPress={() => onChangeText('')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />
@@ -338,18 +338,19 @@ export function SearchField({ value, onChangeText, placeholder, autoFocus, style
  * A labelled field (lab + field): on the page it is raised (surface + elev, a red ring on `error`); on a sheet or a
  * card (`flat`) it is fill2 without a shadow. `mono` for names, addresses and keys.
  */
-export function Field({ label, mono, right, flat, error, children, ...input }: Omit<TextInputProps, 'style'> & {
-  label: string; mono?: boolean; right?: React.ReactNode; flat?: boolean; error?: boolean; children?: React.ReactNode;
+export function Field({ label, mono, left, right, flat, error, children, ...input }: Omit<TextInputProps, 'style'> & {
+  label: string; mono?: boolean; left?: React.ReactNode; right?: React.ReactNode; flat?: boolean; error?: boolean; children?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const ring = error ? `0 0 0 1.5px ${theme.red}` : flat ? undefined : theme.elev;
   return (
     <View style={{ gap: 6 }}>
-      <Text style={{ paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+      <Text style={{ paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>{label}</Text>
       <View style={{ height: 52, paddingLeft: 16, paddingRight: right ? 4 : 16, borderRadius: 16, backgroundColor: flat ? theme.fill2 : theme.surface,
         boxShadow: ring, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {left}
         <TextInput accessibilityLabel={label} placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
-          style={{ flex: 1, height: 52, padding: 0, fontSize: mono ? 14 : 16, fontFamily: mono ? MONO : undefined, color: theme.fg }}
+          style={{ flex: 1, height: 52, padding: 0, fontSize: mono ? 14 : 16, ...fontStyle('400'), ...(mono && { fontFamily: MONO }), color: theme.fg }}
           {...input} />
         {right}
       </View>
@@ -366,7 +367,7 @@ export function Chip({ label, on, onPress }: { label: string; on: boolean; onPre
       style={{ height: 44, justifyContent: 'center' }}>
       <View style={{ height: 30, paddingHorizontal: 12, borderRadius: 15, backgroundColor: theme.fill, justifyContent: 'center' }}>
         {on ? <Layer radius={15} color={theme.inv} /> : null}
-        <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '500', lineHeight: 20, color: on ? theme.invfg : theme.fg }}>{label}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 13, ...fontStyle('500'), lineHeight: 20, color: on ? theme.invfg : theme.fg }}>{label}</Text>
       </View>
     </Tap>
   );
@@ -388,9 +389,9 @@ export function TwoLine({ title, children, titleStyle }: { title: string; childr
   const { theme } = useTheme();
   return (
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-      <Text numberOfLines={1} style={[{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }, titleStyle]}>{title}</Text>
+      <Text numberOfLines={1} style={[{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }, titleStyle]}>{title}</Text>
       {typeof children === 'string' ? (
-        <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
+        <Text numberOfLines={1} style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
       ) : children}
     </View>
   );

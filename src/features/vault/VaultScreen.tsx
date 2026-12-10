@@ -1,26 +1,23 @@
-// D-Vault: the logins, cards and addresses a vault keeps (metadata only — no secret ever comes back from the server),
-// whose vault it is (chat or a Bot; only the test profile under TEST_PROFILE_ONLY), the lock state of the password
-// managers it also reads, and the ways to the managers and the API keys. Items open in D-VaultItem; + adds one.
-import React, { useEffect, useState } from 'react';
-import { Animated, BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+// D-Vault: the logins, cards and addresses a vault keeps (metadata only — no secret ever comes back from the server)
+// and whose vault it is (chat or a Bot; only the test profile under TEST_PROFILE_ONLY), picked from a popover under the
+// header pill with each vault's item count. Items open in D-VaultItem; + adds one. Password managers and API keys
+// live in D-Connectors.
+import React, { useRef, useState } from 'react';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BotFace, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, Tap, useHeaderPad, usePresence,
+  BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, Tap,
+  useHeaderPad, type FloatingPopoverProps,
 } from '../../components';
-import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { describeError } from '../../hermes/vault/secrets';
-import {
-  entrySub, filterEntries, KIND_LABEL, lockSource, vaultProfile, VAULT_KINDS, type VaultSourceRow,
-} from '../../hermes/vault/vault-api';
+import { entrySub, filterEntries, KIND_LABEL, vaultProfile, VAULT_KINDS } from '../../hermes/vault/vault-api';
 import type { VaultKind } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
-import { Icon, type ConnectorIconName } from '../connectors/icons';
-import { IconTile, LayerPress, Loading, MainButton, Note, Notice, RowPill, SearchField, Section, TwoLine } from '../connectors/parts';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { Icon } from '../connectors/icons';
+import { LayerPress, Loading, Note, Notice, RowPill, SearchField, TwoLine } from '../connectors/parts';
 import { VaultIcon } from './parts';
-import { UnlockSheet } from './UnlockSheet';
-import { useVault, useVaultSources } from './use-vault';
+import { useVault, useVaultCounts, useVaultSources } from './use-vault';
 import { KindTile, ShieldNote, scopeOf, useVaultScopes, type VaultScope } from './vault-screen-parts';
 
 const TABS = VAULT_KINDS.map((value) => ({ value, label: KIND_LABEL[value] }));
@@ -29,17 +26,12 @@ const NOTES: Record<VaultKind, string> = {
   payment: 'カードを使うときは、毎回あなたに確認します。\n登録したサイトでだけ使われ、\n番号はこのアプリに表示されません。',
   address: '登録したサイトの届け先や申し込みフォームの\n入力に使います。確認はありません。',
 };
-const LINKS: [ConnectorIconName, string, string, 'Managers' | 'ApiKeys'][] = [
-  ['key-round', 'パスワード管理', '1Password や Bitwarden のログインを使う', 'Managers'],
-  ['key-square', 'API キー', 'スキルやツールが使うキー', 'ApiKeys'],
-];
 
 export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
   const profile = vaultProfile(route.params?.profile);
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(58);
-  const client = useHermesClient();
   const vault = useVault(profile);
   const sources = useVaultSources(profile);
   const scopes = useVaultScopes();
@@ -47,21 +39,17 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
   const [tab, setTab] = useState<VaultKind>('login');
   const [q, setQ] = useState('');
   const [menu, setMenu] = useState(false);
-  const [unlocking, setUnlocking] = useState<VaultSourceRow | null>(null);
-  const [locking, setLocking] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const pill = useRef<React.ComponentRef<typeof View>>(null);
+  const [anchor, setAnchor] = useState<FloatingPopoverProps['anchor']>();
+  const counts = useVaultCounts(scopes.map((s) => s.profile), menu);
 
+  const openMenu = () => pill.current?.measureInWindow((x, y, width, height) => {
+    setAnchor({ x, y, width, height });
+    setMenu(true);
+  });
   const reloadAll = () => { void vault.reload(); void sources.reload(); };
   const refreshAll = () => { void vault.refresh(); void sources.refresh(); };
   const toAdd = () => navigation.navigate('VaultItem', { profile, initialKind: tab });
-  const lock = (s: VaultSourceRow) => {
-    setLocking(s.name);
-    setFailure(null);
-    lockSource(client, s.name, profile).then(
-      () => { setLocking(null); reloadAll(); },
-      (e: unknown) => { setLocking(null); setFailure(describeError(e, 'ロックできませんでした')); },
-    );
-  };
   const sourceName = (backend: string) => sources.data?.find((s) => s.name === backend)?.displayName ?? backend;
 
   const connected = vault.connected;
@@ -78,45 +66,52 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
     <ScreenHeader
       left={<HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />}
       center={
-        <Tap accessibilityLabel={`${scope.who}の保管庫。タップで切り替え`} accessibilityState={{ expanded: menu }} onPress={() => setMenu((v) => !v)}
-          style={{ flexShrink: 1, height: 44, paddingLeft: 16, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
-            boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <ScopeMark scope={scope} small />
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, fontWeight: '600', color: theme.fg }}>{`${scope.who}の保管庫`}</Text>
-          <Icon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
-        </Tap>
+        <View ref={pill} collapsable={false} style={{ flexShrink: 1 }}>
+          <Tap accessibilityLabel={`${scope.who}の保管庫。タップで切り替え`} accessibilityState={{ expanded: menu }} onPress={openMenu}
+            style={{ height: 44, paddingLeft: 16, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
+              boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <ScopeMark scope={scope} small />
+            <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{`${scope.who}の保管庫`}</Text>
+            <Icon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
+          </Tap>
+        </View>
       }
       right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="追加" onPress={toAdd} />}
     />
   );
-  const overlays = (
-    <>
-      <ScopeMenu visible={menu} scopes={scopes} current={profile} onClose={() => setMenu(false)}
-        onPick={(p) => { setMenu(false); if (p !== profile) { setQ(''); navigation.setParams({ profile: p }); } }} />
-      <UnlockSheet source={unlocking} profile={profile} onClose={() => setUnlocking(null)}
-        onDone={() => { setUnlocking(null); reloadAll(); }} />
-    </>
-  );
-  const links = (
-    <>
-      <Section title="ほかの鍵" style={{ marginTop: 8 }} />
-      {LINKS.map(([icon, title, sub, to]) => (
-        <PressableRow key={to} accessibilityLabel={`${title}、${sub}`}
-          onPress={() => (to === 'Managers' ? navigation.navigate('Managers', { profile }) : navigation.navigate('ApiKeys'))}
-          style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <IconTile icon={icon} />
-          <TwoLine title={title}>{sub}</TwoLine>
-          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        </PressableRow>
-      ))}
-    </>
+  const scopeMenu = (
+    <FloatingPopover visible={menu} onClose={() => setMenu(false)} anchor={anchor} align="left" width={256} accessibilityLabel="だれの保管庫か">
+      <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={{ maxHeight: 6 * 52 + 12 }} contentContainerStyle={{ padding: 6 }}>
+        {scopes.map((s) => {
+          const on = s.profile === profile;
+          const n = counts[s.profile];
+          const count = n === undefined ? null : n ? `${n} 件` : '空';
+          return (
+            <LayerPress key={s.profile} radius={16} accessibilityRole="radio" accessibilityState={{ checked: on }}
+              accessibilityLabel={`${s.label}の保管庫${count ? `、${count}` : ''}`}
+              onPress={() => { setMenu(false); if (s.profile !== profile) { setQ(''); navigation.setParams({ profile: s.profile }); } }}
+              style={{ height: 52, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <ScopeMark scope={s} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 20, color: theme.fg }}>{s.label}</Text>
+                {count ? (
+                  <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 16, color: theme.fg2, ...TABULAR_NUMS }}>{count}</Text>
+                ) : null}
+              </View>
+              {on ? <Icon name="check" size={18} strokeWidth={2.4} /> : null}
+            </LayerPress>
+          );
+        })}
+      </ScrollView>
+    </FloatingPopover>
   );
 
   // ---------------------------------------------------------------- nothing yet: loading / offline / failed
   if (!vault.data) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+        <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
           {!connected ? (
             <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、保管庫の中身を\n表示します。'} />
           ) : vault.error ? (
@@ -124,11 +119,10 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
               <View style={{ marginTop: 16 }}><RowPill label="もう一度試す" icon="refresh-cw" onPress={reloadAll} /></View>
             </EmptyState>
           ) : <Loading style={{ flex: 1 }} />}
-          {links}
           {testNote}
         </ScrollView>
         {header}
-        {overlays}
+        {scopeMenu}
       </View>
     );
   }
@@ -136,35 +130,16 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
   const all = filterEntries(vault.data, tab);
   const rows = filterEntries(vault.data, tab, q);
   const kind = KIND_LABEL[tab];
-  // the managers this vault reads: locked ones can be unlocked here, unlocked ones locked again
-  const managers = (sources.data ?? []).filter((s) => s.external && (s.state === 'locked' || s.state === 'unlocked'));
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         <View style={{ paddingHorizontal: 16, gap: 8 }}>
           {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
           {error ? <Notice tone="error" text={error} action="再試行" onAction={reloadAll} /> : null}
-          {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
           <SegmentedControl label="種類" options={TABS} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
           {all.length ? <SearchField value={q} onChangeText={setQ} placeholder={`${kind}を検索`} /> : null}
-          {managers.map((s) => {
-            const locked = s.state === 'locked';
-            return (
-              <View key={s.name} accessibilityLiveRegion="polite"
-                style={{ minHeight: 52, paddingLeft: 14, paddingRight: 6, borderRadius: 16, backgroundColor: theme.fill,
-                  flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <VaultIcon name={locked ? 'lock' : 'lock-open'} size={17} strokeWidth={2.2} color={theme.fg2} />
-                <Text style={{ flex: 1, paddingVertical: 8, fontSize: 13.5, lineHeight: 20, color: theme.fg }}>
-                  {locked ? `${s.displayName} はロック中` : `${s.displayName} · 解除済み`}
-                </Text>
-                <RowPill onCard label={locked ? '解除' : 'ロック'} busy={locking === s.name} disabled={!connected}
-                  accessibilityLabel={locked ? `${s.displayName} のロックを解除` : `${s.displayName} をロック`}
-                  onPress={() => (locked ? setUnlocking(s) : lock(s))} />
-              </View>
-            );
-          })}
         </View>
         <View style={{ height: 8 }} />
 
@@ -186,7 +161,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
             <View style={{ height: 20 }} />
           </>
         ) : all.length ? (
-          <Text style={{ marginVertical: 48, paddingHorizontal: 40, textAlign: 'center', fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          <Text style={{ marginVertical: 48, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
             {`「${q.trim()}」に一致する${kind}はありません。`}
           </Text>
         ) : (
@@ -198,17 +173,21 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
                 <Icon name="vault" size={32} strokeWidth={1.8} color={theme.fg2} />
               </View>
             }
-            style={{ paddingVertical: 40 }}>
-            <MainButton label="追加" icon="plus" tone="secondary" height={48} accessibilityLabel={`${kind}を追加`} onPress={toAdd}
-              style={{ marginTop: 14, alignSelf: 'center', paddingHorizontal: 22 }} />
+            style={{ paddingBottom: 80 }}>
+            {/* mock: a fill pill on the page (MainButton's secondary is fill2, a card colour) */}
+            <Tap accessibilityLabel={`${kind}を追加`} onPress={toAdd}
+              style={{ marginTop: 14, height: 48, paddingHorizontal: 22, borderRadius: 24, backgroundColor: theme.fill,
+                flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name="plus" size={18} strokeWidth={2.4} />
+              <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color: theme.fg }}>追加</Text>
+            </Tap>
           </EmptyState>
         )}
 
-        {links}
         {testNote}
       </ScrollView>
       {header}
-      {overlays}
+      {scopeMenu}
     </View>
   );
 }
@@ -222,49 +201,5 @@ function ScopeMark({ scope, small }: { scope: VaultScope; small?: boolean }) {
       {scope.face ? <BotFace name={scope.face} size={small ? 30 : 36} />
         : <VaultIcon name={scope.icon ?? 'vault'} size={small ? 18 : 20} strokeWidth={small ? 2.2 : 2} />}
     </View>
-  );
-}
-
-/** The scope popover (256 wide under the pill); a clear veil behind it closes it, as does the back button. */
-function ScopeMenu({ visible, ...rest }: { visible: boolean; scopes: VaultScope[]; current: string; onClose: () => void; onPick: (profile: string) => void }) {
-  const { mounted, progress } = usePresence(visible, 140);
-  return mounted ? <ScopeList visible={visible} progress={progress} {...rest} /> : null;
-}
-
-function ScopeList({ visible, progress, scopes, current, onClose, onPick }: {
-  visible: boolean; progress: Animated.Value; scopes: VaultScope[]; current: string; onClose: () => void; onPick: (profile: string) => void;
-}) {
-  const { theme } = useTheme();
-  const top = useHeaderPad(58);
-  const { width } = useWindowDimensions();
-  const w = Math.min(256, width - 24);
-  useEffect(() => {
-    if (!visible) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
-    return () => back.remove();
-  }, [visible, onClose]);
-  return (
-    <Animated.View pointerEvents={visible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="閉じる" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <Animated.View accessibilityViewIsModal accessibilityRole="menu" accessibilityLabel="だれの保管庫か"
-        style={{ position: 'absolute', top, left: (width - w) / 2, width: w, maxHeight: 6 * 52 + 12,
-          padding: 6, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev2, opacity: progress,
-          transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
-        <ScrollView bounces={false}>
-          {scopes.map((s) => {
-            const on = s.profile === current;
-            return (
-              <LayerPress key={s.profile} radius={16} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                accessibilityLabel={`${s.label}の保管庫`} onPress={() => onPick(s.profile)}
-                style={{ height: 52, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <ScopeMark scope={s} />
-                <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, fontWeight: '500', lineHeight: 20, color: theme.fg }}>{s.label}</Text>
-                {on ? <Icon name="check" size={18} strokeWidth={2.4} /> : null}
-              </LayerPress>
-            );
-          })}
-        </ScrollView>
-      </Animated.View>
-    </Animated.View>
   );
 }

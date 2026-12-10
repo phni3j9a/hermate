@@ -10,7 +10,7 @@ import {
 } from '../src/hermes/connectors/connectors-api';
 import {
   accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
-  joinApps, linkedApps, liveAccounts, lockedTools, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, toolCountLabel,
+  joinApps, linkedApps, liveAccounts, lockedTools, managerSummary, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, toolCountLabel,
   validServerName, validServerUrl,
 } from '../src/hermes/connectors/connectors-format';
 import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
@@ -18,6 +18,11 @@ import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 
 assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
 const DEFAULT_PROFILE = 'default';
+
+const external = { external: true, name: 'bitwarden', displayName: 'Bitwarden' };
+const locked = { ...external, state: 'locked' as const };
+assert.deepEqual(managerSummary([{ ...external, state: 'missing' }, { ...external, state: 'ready' }, locked]), { source: locked, lockedCount: 1 });
+assert.deepEqual(managerSummary([{ ...locked, external: false }]), { source: undefined, lockedCount: 0 });
 
 // ---------------------------------------------------------------- a real HermesClient over a fake RPC
 type Call = { method: string; params: Record<string, unknown> };

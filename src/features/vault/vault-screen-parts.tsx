@@ -6,7 +6,7 @@ import { displayName, faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta'
 import { useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { VaultEntry } from '../../hermes/vault/vault-api';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { VaultIcon, type VaultIconName } from './parts';
 
 /** A vault: chat (`default`), a Bot's profile or, under TEST_PROFILE_ONLY, the test profile. */
@@ -60,7 +60,7 @@ export function ShieldNote({ children, style }: { children: string; style?: Styl
       <View style={{ height: 20, justifyContent: 'center' }}>
         <VaultIcon name="shield-check" size={16} strokeWidth={2} color={theme.fg2} />
       </View>
-      <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
+      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
     </View>
   );
 }

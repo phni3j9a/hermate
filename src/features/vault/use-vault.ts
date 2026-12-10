@@ -74,6 +74,31 @@ export function useRemote<T>(name: string, profile: string, load: (c: HermesClie
   return { data, error, refreshing, connected, refresh, reload };
 }
 
+/**
+ * How many items each vault holds (D-Vault's scope menu): the cached lists at once, then fresh ones while `active`
+ * (each kept in the cache, so a vault opened next starts filled). A vault never loaded has no count.
+ */
+export function useVaultCounts(profiles: readonly string[], active: boolean): Record<string, number | undefined> {
+  const client = useHermesClient();
+  const snap = useAuthState();
+  const connected = snap.state === 'connected';
+  const account = accountKey(snap);
+  const [, bump] = useState(0);
+  const joined = profiles.join('\n');
+  useEffect(() => {
+    if (!active || !connected) return;
+    let live = true;
+    for (const p of joined.split('\n')) {
+      listVault(client, p).then((items) => {
+        cache.set(`${account}\n${p}\nvault`, items); // useVault's key
+        if (live) bump((n) => n + 1);
+      }, () => {}); // a vault that cannot be read keeps its last count, or none
+    }
+    return () => { live = false; };
+  }, [active, connected, client, account, joined]);
+  return Object.fromEntries(profiles.map((p) => [p, (cache.get(`${account}\n${p}\nvault`) as VaultEntry[] | undefined)?.length]));
+}
+
 export const useVault = (profile?: string) =>
   useRemote<VaultEntry[]>('vault', vaultProfile(profile), listVault, '保管庫を読み込めませんでした');
 export const useVaultSources = (profile?: string) =>
