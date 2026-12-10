@@ -92,7 +92,11 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
         ) : null}
       </View>
 
-      {/* the input bar; the tab bar (FloatingTabBar, docked) carries on below it */}
+      {/* solid backing under the open tab bar (behind the input bar so the pill's drop shadow is never clipped) */}
+      {!keyboard ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: barBottom + 2, backgroundColor: theme.bg }} />
+      ) : null}
+      {/* the input bar; the open tab bar (FloatingTabBar, docked) carries on below it */}
       <View
         pointerEvents="box-none"
         onLayout={(e) => setBar(e.nativeEvent.layout.height)}
@@ -101,7 +105,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
           left: 0,
           right: 0,
           bottom: barBottom,
-          backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)`,
+          backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)`,
         }}
       >
         <FlashNote note={note} />

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { BackHandler, FlatList, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon,
@@ -25,7 +25,7 @@ import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { toolTitle } from '../chat/thread/format';
 import { Markdown } from '../chat/thread/Markdown';
 import { PlusButton, AttachmentStrip, AttachMenu, type PopoverAnchor } from '../chat/thread/Attachments';
-import { FlashNote, useFlash, useComposerDraft } from '../chat/thread/InputBar';
+import { FlashNote, SpringAction, composerShadow, useFlash, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
 import { Fill } from '../chat/thread/Fill';
@@ -42,6 +42,7 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
     driver = state?.driver_status,
     { theme } = useTheme();
   const [text, setText] = useState(''),
+    [focused, setFocused] = useState(false),
     [to, setTo] = useState(''),
     [anchor, setAnchor] = useState<PopoverAnchor>(),
     [picker, setPicker] = useState(false),
@@ -324,8 +325,8 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
         }}
       />
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
-        style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 10 : foot - 6,
-          backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)` }}>
+        style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 8 : Math.max(0, foot - 8),
+          backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
         <FlashNote note={note} />
         {blocked || error || failure ? (
           <View style={{ paddingHorizontal: 16, gap: 4 }}>
@@ -335,89 +336,104 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
         ) : null}
         <View
           style={{
-            marginTop: 8,
-            marginHorizontal: 12,
-            marginBottom: 6,
-            padding: 4,
+            marginTop: 6,
+            marginHorizontal: 14,
+            marginBottom: 8,
+            paddingHorizontal: 6,
+            paddingVertical: 3,
             backgroundColor: theme.surface,
             borderRadius: 26,
-            boxShadow: theme.elev,
+            boxShadow: composerShadow(theme.dark),
           }}
         >
           <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={(id) => {
             const a = draft.items.find((i) => i.id === id);
             if (!busy && a) { draft.remove(id); discardFile(a.uri); }
           }} />
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
+          <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'flex-end' }}>
             <PlusButton open={draft.menu} disabled={!!(busy || blocked)} onPress={draft.toggleMenu} />
             <View collapsable={false} ref={recipient}>
               <Tap
                 accessibilityLabel={`宛先: ${targets.find((t) => t.handle === to)?.label ?? '指名しない'}。タップで変更`}
                 accessibilityState={{ expanded: picker, disabled: busy }}
                 disabled={busy} onPress={() => recipient.current?.measureInWindow((x, y, width, height) => { setAnchor({ x, y, width, height }); setPicker(true); })}
-                style={{ height: 44, paddingLeft: 7, paddingRight: 1, marginRight: 6, flexDirection: 'row', alignItems: 'center' }}
+                style={{ height: 44, paddingLeft: 7, paddingRight: 1, marginRight: 4, flexDirection: 'row', alignItems: 'center' }}
               >
                 <View style={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}>{mark(to, false)}</View>
                 <AppIcon name="chevron-down" size={12} strokeWidth={2.8} color={theme.fg2} />
               </Tap>
             </View>
-            <TextInput
-              multiline
-              editable={!busy && !blocked}
-              value={text}
-              onChangeText={setText}
-              accessibilityLabel="メッセージ"
-              placeholder={`${to ? targets.find((t) => t.handle === to)?.label : room?.name || 'グループ'}にメッセージ`}
-              placeholderTextColor={theme.fg2}
-              cursorColor={theme.fg}
-              selectionColor={theme.badge}
-              style={{
-                flex: 1,
-                minHeight: 44,
-                maxHeight: 120,
-                paddingVertical: 11,
-                paddingHorizontal: 2,
-                color: theme.fg,
-                ...fontStyle(), fontSize: 16,
-                textAlignVertical: 'top',
-              }}
-            />
+            <View style={{ flex: 1, justifyContent: 'center' }}>
+              <TextInput
+                multiline
+                editable={!busy && !blocked}
+                value={text}
+                onChangeText={setText}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                accessibilityLabel="メッセージ"
+                placeholder={focused ? `${to ? targets.find((t) => t.handle === to)?.label : room?.name || 'グループ'}にメッセージ` : ''}
+                placeholderTextColor={theme.fg2}
+                cursorColor={theme.fg}
+                selectionColor={theme.badge}
+                style={{
+                  minHeight: 44,
+                  maxHeight: 120,
+                  paddingVertical: 11,
+                  paddingHorizontal: 4,
+                  color: theme.fg,
+                  ...fontStyle(), fontSize: 16,
+                  textAlignVertical: 'top',
+                }}
+              />
+              {!text && !focused ? (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 6 }]}>
+                  <Text numberOfLines={1} style={{ textAlign: 'center', ...fontStyle(), fontSize: 15.5, lineHeight: 22, color: theme.fg2, opacity: 0.8 }}>
+                    {`${to ? targets.find((t) => t.handle === to)?.label : room?.name || 'グループ'}にメッセージ`}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             {driver?.working ? (
-              <Tap
-                accessibilityLabel="停止"
-                accessibilityState={{ disabled: !!(busy || blocked) }}
-                disabled={!!(busy || blocked)}
-                onPress={() => room && run(() => api.stop(room))}
-                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              >
-                <View
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 18,
-                    backgroundColor: theme.inv,
-                    opacity: busy ? 0.5 : 1,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
+              <SpringAction>
+                <Tap
+                  accessibilityLabel="停止"
+                  accessibilityState={{ disabled: !!(busy || blocked) }}
+                  disabled={!!(busy || blocked)}
+                  onPress={() => room && run(() => api.stop(room))}
+                  style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
                 >
-                  <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: theme.invfg }} />
-                </View>
-              </Tap>
-            ) : (
-              <Tap
-                accessibilityLabel="送信"
-                accessibilityState={{ disabled: !sendable }}
-                disabled={!sendable}
-                onPress={send}
-                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              >
-                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                  {sendable ? <Fill radius={18} color={theme.inv} /> : null}
-                  <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={sendable ? theme.invfg : theme.fg2} />
-                </View>
-              </Tap>
-            )}
+                  <View
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 18,
+                      backgroundColor: theme.inv,
+                      opacity: busy ? 0.5 : 1,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: theme.invfg }} />
+                  </View>
+                </Tap>
+              </SpringAction>
+            ) : text.trim() !== '' || draft.items.length > 0 ? (
+              <SpringAction>
+                <Tap
+                  accessibilityLabel="送信"
+                  accessibilityState={{ disabled: !sendable }}
+                  disabled={!sendable}
+                  onPress={send}
+                  style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+                    {sendable ? <Fill radius={18} color={theme.inv} /> : null}
+                    <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={sendable ? theme.invfg : theme.fg2} />
+                  </View>
+                </Tap>
+              </SpringAction>
+            ) : null}
           </View>
         </View>
       </View>

@@ -1,10 +1,12 @@
-// The rounded input bar ([[bar]]) of D-Home, D-Chat and D-BotChat with D-ChatRich / D-ChatDictate: what goes
-// with the next message above the row, then + · the box · mic · send (or stop). While dictating, the
-// recording bar takes the row's place. useComposerDraft holds the picked attachments and the dictation switch.
+// The floating capsule input bar shared by D-Home, D-Chat and D-BotChat (with D-ChatRich / D-ChatDictate):
+// at rest it shows a clean symmetric [+ · centered placeholder · mic] pill; typing or attaching springs in the
+// circular send button, and a running reply swaps the right slot for stop.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useIsFocused } from '@react-navigation/native';
 import { Tap } from '../../../components';
+import { SPRING_SNAPPY } from '../../../components/motion';
 import { useHermesClient } from '../../../hermes/client-context';
 import { fontStyle, useTheme } from '../../../theme';
 import { MAX_ATTACHMENTS, admit, type Attachment } from '../logic/attachments';
@@ -17,6 +19,25 @@ import { pickAttachments, type PickSource } from './pickers';
 
 const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const japanese = /[\u3040-\u30ff\u3400-\u9fff]/;
+
+/** Soft airy floating pill shadow shared across Chat, Bots quick-send and Group composers. */
+export function composerShadow(dark: boolean): string {
+  return dark
+    ? '0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.24), 0 10px 26px rgba(0, 0, 0, 0.34)'
+    : '0 0 0 1px rgba(56, 58, 66, 0.05), 0 2px 8px rgba(56, 58, 66, 0.06), 0 8px 24px rgba(56, 58, 66, 0.08)';
+}
+
+/** Smooth UI-thread pop-in for the send / stop action button when text or attachments appear. */
+export function SpringAction({ children }: { children: React.ReactNode }) {
+  const s = useSharedValue(0.76);
+  const o = useSharedValue(0);
+  useEffect(() => {
+    s.value = withSpring(1, SPRING_SNAPPY);
+    o.value = withSpring(1, SPRING_SNAPPY);
+  }, [s, o]);
+  const style = useAnimatedStyle(() => ({ opacity: o.value, transform: [{ scale: s.value }] }));
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
 
 /** A short note over the bar for a few seconds (refused permission, too large, nothing heard…). */
 export function useFlash(ms = 3500) {
@@ -139,8 +160,22 @@ export interface InputBarProps {
 
 export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, onSend, canSend, running, canStop, onStop }: InputBarProps) {
   const { theme } = useTheme();
+  const [focused, setFocused] = useState(false);
+  const hasDraft = value.trim() !== '' || draft.items.length > 0;
+  const showCenteredPlaceholder = !value && !focused;
   return (
-    <View style={{ marginTop: 8, marginHorizontal: 12, marginBottom: 6, padding: 4, borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+    <View
+      style={{
+        marginTop: 6,
+        marginHorizontal: 14,
+        marginBottom: 8,
+        paddingHorizontal: 6,
+        paddingVertical: 3,
+        borderRadius: 26,
+        backgroundColor: theme.surface,
+        boxShadow: composerShadow(theme.dark),
+      }}
+    >
       <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={draft.remove} />
       <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'flex-end' }}>
         {draft.dictating ? (
@@ -148,31 +183,60 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
         ) : (
           <>
             <PlusButton open={draft.menu} onPress={draft.toggleMenu} />
-            <TextInput
-              value={value}
-              onChangeText={onChangeText}
-              multiline
-              placeholder={placeholder}
-              placeholderTextColor={theme.fg2}
-              accessibilityLabel={inputLabel ?? 'メッセージを入力'}
-              cursorColor={theme.fg}
-              selectionColor={theme.badge}
-              style={{ flex: 1, minHeight: 44, maxHeight: 154, paddingVertical: 11, paddingHorizontal: 2, ...fontStyle(), lineHeight: 22, fontSize: 16, color: theme.fg, textAlignVertical: 'top' }}
-            />
-            <MicButton onPress={draft.startDictation} />
+            <View style={{ flex: 1, justifyContent: 'center' }}>
+              <TextInput
+                value={value}
+                onChangeText={onChangeText}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                multiline
+                placeholder={focused ? placeholder : ''}
+                placeholderTextColor={theme.fg2}
+                accessibilityLabel={inputLabel ?? 'メッセージを入力'}
+                cursorColor={theme.fg}
+                selectionColor={theme.badge}
+                style={{
+                  minHeight: 44,
+                  maxHeight: 154,
+                  paddingVertical: 11,
+                  paddingHorizontal: 4,
+                  ...fontStyle(),
+                  lineHeight: 22,
+                  fontSize: 16,
+                  color: theme.fg,
+                  textAlignVertical: 'top',
+                }}
+              />
+              {showCenteredPlaceholder ? (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 6 }]}>
+                  <Text numberOfLines={1} style={{ textAlign: 'center', ...fontStyle(), fontSize: 15.5, lineHeight: 22, color: theme.fg2, opacity: 0.8 }}>
+                    {placeholder}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             {running ? (
-              <Tap accessibilityLabel="生成を停止" accessibilityState={{ disabled: !canStop }} disabled={!canStop} onPress={onStop} style={HIT}>
-                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.inv, opacity: canStop ? 1 : 0.5, alignItems: 'center', justifyContent: 'center' }}>
-                  <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: theme.invfg }} />
-                </View>
-              </Tap>
+              <SpringAction>
+                <Tap accessibilityLabel="生成を停止" accessibilityState={{ disabled: !canStop }} disabled={!canStop} onPress={onStop} style={HIT}>
+                  <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.inv, opacity: canStop ? 1 : 0.5, alignItems: 'center', justifyContent: 'center' }}>
+                    <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: theme.invfg }} />
+                  </View>
+                </Tap>
+              </SpringAction>
+            ) : hasDraft ? (
+              <>
+                <MicButton muted onPress={draft.startDictation} />
+                <SpringAction>
+                  <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !canSend }} disabled={!canSend} onPress={onSend} style={HIT}>
+                    <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+                      {canSend ? <Fill radius={18} color={theme.inv} /> : null}
+                      <Icon name="arrow-up" size={20} strokeWidth={2.4} color={canSend ? theme.invfg : theme.fg2} />
+                    </View>
+                  </Tap>
+                </SpringAction>
+              </>
             ) : (
-              <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !canSend }} disabled={!canSend} onPress={onSend} style={HIT}>
-                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                  {canSend ? <Fill radius={18} color={theme.inv} /> : null}
-                  <Icon name="arrow-up" size={20} strokeWidth={2.4} color={canSend ? theme.invfg : theme.fg2} />
-                </View>
-              </Tap>
+              <MicButton onPress={draft.startDictation} />
             )}
           </>
         )}
