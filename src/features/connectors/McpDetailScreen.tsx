@@ -55,6 +55,9 @@ export function McpDetailScreen({ navigation, route }: RootScreenProps<'McpDetai
   const [pasted, setPasted] = useState('');
   const [relay, setRelay] = useState<{ busy: boolean; sent: boolean; error: string | null }>({ busy: false, sent: false, error: null });
   const [key, setKey] = useState('');
+  // a stdio server reads its key from an env var it names; empty = the gateway's MCP_<NAME>_API_KEY
+  const [envVar, setEnvVar] = useState('');
+  const badEnv = !!envVar.trim() && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envVar.trim());
   const [keyState, setKeyState] = useState<{ busy: boolean; saved: boolean; error: string | null }>({ busy: false, saved: false, error: null });
   const [ask, setAsk] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -132,9 +135,9 @@ export function McpDetailScreen({ navigation, route }: RootScreenProps<'McpDetai
 
   // ---------------------------------------------------------------- API key, delete
   const saveKey = () => {
-    if (!key.trim() || keyState.busy) return;
+    if (!key.trim() || keyState.busy || badEnv) return;
     setKeyState({ busy: true, saved: false, error: null });
-    setMcpApiKey(client, name, key.trim(), p).then(
+    setMcpApiKey(client, name, key.trim(), p, server?.command ? envVar : undefined).then(
       () => {
         setKey('');
         setKeyState({ busy: false, saved: true, error: null });
@@ -179,7 +182,8 @@ export function McpDetailScreen({ navigation, route }: RootScreenProps<'McpDetai
   }
 
   const plugin = server.source === 'plugin';
-  const needsAuth = probe.kind === 'auth' || (phase === 'auth' && probe.kind !== 'ok');
+  // oauth.start refuses plugin servers (their config is the plugin's), so they get no sign-in button
+  const needsAuth = !plugin && (probe.kind === 'auth' || (phase === 'auth' && probe.kind !== 'ok'));
   const status: Badge | null = probe.kind === 'ok'
     ? { tone: 'ok', label: `${probe.signedIn ? 'サインインしました' : '正常です'} · ツール ${probe.tools}`, attention: false }
     : probe.kind === 'down' ? { tone: 'error', label: '接続できません', attention: true }
@@ -287,6 +291,11 @@ export function McpDetailScreen({ navigation, route }: RootScreenProps<'McpDetai
             <Section title="API キー" inset={4} style={{ marginTop: 8 }} />
             <Card>
               <View style={{ padding: 16, gap: 10 }}>
+                {server.command ? (
+                  <Field flat mono label="環境変数名" value={envVar} onChangeText={setEnvVar} error={badEnv}
+                    placeholder="例: SERVICE_TOKEN（空欄なら既定の名前）"
+                    autoCapitalize="characters" autoCorrect={false} autoComplete="off" />
+                ) : null}
                 <Field flat mono label={server.auth === 'header' ? '新しいキー' : 'キー'} value={key}
                   onChangeText={(t) => { setKey(t); if (keyState.saved || keyState.error) setKeyState({ busy: false, saved: false, error: null }); }}
                   placeholder="キーを貼り付け" secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off"
@@ -303,7 +312,7 @@ export function McpDetailScreen({ navigation, route }: RootScreenProps<'McpDetai
                       : server.env.length ? `環境変数: ${server.env.join(', ')}` : 'キーはサーバーに保存され、保存したあとは表示されません。'}
                   </Note>
                 )}
-                <MainButton label="保存" height={48} busy={keyState.busy} disabled={!key.trim() || !mcp.connected} onPress={saveKey} />
+                <MainButton label="保存" height={48} busy={keyState.busy} disabled={!key.trim() || badEnv || !mcp.connected} onPress={saveKey} />
               </View>
             </Card>
           </>

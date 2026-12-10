@@ -10,7 +10,7 @@ import {
 } from '../src/hermes/connectors/connectors-api';
 import {
   accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
-  joinApps, linkedApps, matchesQuery, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, toolCountLabel,
+  joinApps, linkedApps, liveAccounts, lockedTools, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, toolCountLabel,
   validServerName, validServerUrl,
 } from '../src/hermes/connectors/connectors-format';
 import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
@@ -30,6 +30,8 @@ Object.assign(client as unknown as Record<string, unknown>, {
 const reset = (h: typeof handler = () => ({})) => { calls.length = 0; handler = h; };
 const last = () => calls[calls.length - 1];
 const fastPoll = { intervalMs: 1, sleep: async () => {} };
+const acct = (connection_id: string, connector: string, alias: string | null = null) =>
+  ({ connection_id, connector, status: 'active' as const, label: `${connection_id}@example.com`, alias, active: true, created_at: '', updated_at: '' });
 
 // ---------------------------------------------------------------- profile targeting & the guard
 assert.equal(connectorProfile(), TEST_PROFILE);
@@ -39,7 +41,7 @@ assert.equal(connectorProfile('haru'), 'haru');
 reset(() => ({ available: true, connectors: [] }));
 await listConnectors(client);
 assert.deepEqual(last(), { method: 'connectors.list', params: { owner: { type: 'account' }, profile: TEST_PROFILE } });
-// every read goes through readRpc (its read-only allow list) with the profile
+// every read names the profile (connectors.list / tools write server-side, so they take writeRpc's guard)
 const reads: [string, () => Promise<unknown>][] = [
   ['connectors.catalog', () => connectorCatalog(client)],
   ['connectors.accounts', () => connectorAccounts(client, undefined, 'gmail')],
@@ -70,6 +72,8 @@ await assert.rejects(client.readRpc('mcp.servers.oauth.poll', { profile: TEST_PR
 // writes to anything but the test profile are refused before they reach the gateway
 reset(() => ({ ok: true }));
 const refused: [string, () => Promise<unknown>][] = [
+  ['list (marks apps seen)', () => listConnectors(client, 'default')],
+  ['tools (may create the guest identity)', () => connectorTools(client, 'gmail', 'default')],
   ['connect', () => runConnectFlow(client, 'gmail', { profile: 'default', openUrl: async () => {} })],
   ['wake', () => wakeOperation(client, 'op', 'default')],
   ['rename', () => renameAccount(client, 'c1', 'x', 'default')],
@@ -143,6 +147,8 @@ await addMcpServer(client, { name: 'local', ...splitCommand('uvx tool'), env: { 
 assert.deepEqual(last().params, { name: 'local', config: { command: 'uvx', args: ['tool'], env: { A: '1' } }, profile: TEST_PROFILE });
 await setMcpApiKey(client, 'keyed', 'sk-live-abcdef');
 assert.deepEqual(last(), { method: 'mcp.servers.set_api_key', params: { name: 'keyed', value: 'sk-live-abcdef', profile: TEST_PROFILE } });
+await setMcpApiKey(client, 'local', 'tok', undefined, ' SERVICE_TOKEN ');
+assert.deepEqual(last().params, { name: 'local', value: 'tok', env_var: 'SERVICE_TOKEN', profile: TEST_PROFILE });
 await testMcpServer(client, 'keyed');
 assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', profile: TEST_PROFILE } });
 await removeMcpServer(client, 'keyed');
@@ -160,7 +166,7 @@ for (const run of [() => setMcpApiKey(client, 'keyed', SECRET), () => addMcpServ
   assert.equal((err as { code?: number }).code, 4063);
   assert.match(err.message, /value •••• is not a valid credential \(••••\)/);
 }
-assert.equal(redact('a abc b', ['abc']), 'a abc b', 'too short to mask safely');
+assert.equal(redact('a abc b', ['abc']), 'a •••• b', 'short keys are masked too');
 assert.equal(redact('x', [null, undefined, '']), 'x');
 
 // ---------------------------------------------------------------- polling primitives
@@ -224,18 +230,50 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.equal(calls.length, 1);
 }
 {
-  // cancel: stops polling, gives the operation up and removes the half-made account
-  const ac = new AbortController();
-  reset((m) => (m === 'connectors.connect' || m === 'connectors.operation.status' ? op('initiated') : { status: 'ok' }));
-  const run = runConnectFlow(client, 'gmail', { signal: ac.signal, openUrl: async () => {}, intervalMs: 60_000 });
-  setTimeout(() => ac.abort(), 20);
-  await assert.rejects(run, FlowCancelled);
-  const after = calls.map((c) => c.method);
-  assert.ok(after.includes('connection.respond'));
-  assert.deepEqual(calls.find((c) => c.method === 'connectors.accounts.remove')?.params, { connection_id: 'cN', profile: TEST_PROFILE });
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(calls.length, after.length, 'no polling after the cancel');
+  // cancel: stops polling, gives the operation up and removes the half-made account (only while still pending)
+  for (const status of ['pending', 'active'] as const) {
+    const ac = new AbortController();
+    reset((m) => (m === 'connectors.connect' || m === 'connectors.operation.status' ? op('initiated')
+      : m === 'connectors.accounts' ? { accounts: [{ ...acct('cN', 'gmail'), status }, acct('cOld', 'gmail')] } : { status: 'ok' }));
+    const run = runConnectFlow(client, 'gmail', { signal: ac.signal, openUrl: async () => {}, intervalMs: 60_000 });
+    setTimeout(() => ac.abort(), 20);
+    await assert.rejects(run, FlowCancelled);
+    const after = calls.map((c) => c.method);
+    assert.ok(after.includes('connection.respond'));
+    assert.deepEqual(calls.find((c) => c.method === 'connectors.accounts')?.params, { connector: 'gmail', profile: TEST_PROFILE });
+    const removed = calls.filter((c) => c.method === 'connectors.accounts.remove').map((c) => c.params);
+    assert.deepEqual(removed, status === 'pending' ? [{ connection_id: 'cN', profile: TEST_PROFILE }] : [], `account ${status}`);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(calls.length, after.length, 'no polling after the cancel');
+  }
   assert.equal(describeError(new FlowCancelled()), 'キャンセルしました');
+}
+{
+  // cancelled while connectors.connect was in flight: the browser never opens, the operation is given up
+  const ac = new AbortController();
+  reset((m) => { if (m === 'connectors.connect') { ac.abort(); return op('initiated'); } return { status: 'ok' }; });
+  await assert.rejects(runConnectFlow(client, 'gmail', { signal: ac.signal, openUrl: async () => assert.fail('opened after cancel'), ...fastPoll }), FlowCancelled);
+  assert.ok(calls.some((c) => c.method === 'connection.respond'));
+  // a status poll stuck in flight loses to the abort at once
+  const stuck = new AbortController();
+  reset((m) => (m === 'connectors.connect' ? op('initiated') : m === 'connectors.operation.status' ? new Promise(() => {}) : { status: 'ok' }));
+  const t0 = Date.now();
+  const run = runConnectFlow(client, 'gmail', { signal: stuck.signal, openUrl: async () => {}, ...fastPoll });
+  setTimeout(() => stuck.abort(), 20);
+  await assert.rejects(run, FlowCancelled);
+  assert.ok(Date.now() - t0 < 5_000);
+}
+{
+  // the start answered before the link was minted: the link from a later status opens (once)
+  const opened: string[] = [];
+  let polls = 0;
+  reset((m) => {
+    if (m === 'connectors.connect') return op('pending', { connect_url: null });
+    if (m === 'connectors.operation.status') return ++polls < 4 ? op('initiated', { connect_url: 'https://portal.example/late' }) : { ...op('connected'), settled: true };
+    return { status: 'ok' };
+  });
+  assert.equal((await runConnectFlow(client, 'gmail', { openUrl: async (u) => { opened.push(u); }, ...fastPoll })).ok, true);
+  assert.deepEqual(opened, ['https://portal.example/late']);
 }
 {
   // timeout gives up too; a reconnect keeps the user's account
@@ -339,8 +377,6 @@ assert.equal(appAction('connected'), null);
 
 const row = (connector: string, connected: boolean, connection_status: 'active' | 'expired' | null = null) =>
   ({ connector, enabled: true, connected, connection_status, status_reason: null, gateway_disabled_tools: [] });
-const acct = (connection_id: string, connector: string, alias: string | null = null) =>
-  ({ connection_id, connector, status: 'active' as const, label: `${connection_id}@example.com`, alias, active: true, created_at: '', updated_at: '' });
 const items = joinApps(catalog, [row('gmail', true, 'active'), row('notion', true, 'expired'), row('slack', false), row('orphan', true)], [acct('a1', 'gmail', '仕事'), acct('a2', 'gmail')]);
 assert.deepEqual(items.map((i) => [i.slug, i.phase, i.accounts.length]), [
   ['gmail', 'connected', 2], ['notion', 'expired', 0], ['slack', 'available', 0], ['sentry_mcp', 'available', 0], ['orphan', 'connected', 0],
@@ -395,6 +431,26 @@ for (const bad of ['仕事', 'Work', '-x', '', 'a'.repeat(33), 'a b']) assert.eq
 // the flows' own Japanese refusals pass through describeError; gateway English does not
 assert.equal(describeError(Error('アドレスに認可コードが見つかりません')), 'アドレスに認可コードが見つかりません');
 assert.equal(describeError(Error('server said no'), 'x'), 'x');
+
+// replaced (disabled) accounts are history: not counted, not listed
+const history = { ...acct('old', 'gmail', 'work'), disabled: true };
+assert.deepEqual(liveAccounts([acct('a1', 'gmail'), history]).map((a) => a.connection_id), ['a1']);
+assert.equal(joinApps(catalog, [row('gmail', true, 'active')], [acct('a1', 'gmail'), history])[0].accounts.length, 1);
+
+// org / role layers: whole-app and per-tool locks the member cannot override
+type Layer = (typeof policy.layers)[number] | { kind: 'org' | 'role'; revision: string; body: Record<string, unknown> };
+const withOrg = (body: Record<string, unknown>) => ({ ...policy, layers: [{ kind: 'org', revision: 'o', body } as Layer, policy.layers[1]] }) as typeof policy;
+assert.equal(orgLocked(policy, 'gmail'), false);
+assert.equal(orgLocked(withOrg({ mode: 'deny-all' }), 'gmail'), true);
+assert.equal(orgLocked(withOrg({ mode: 'allow', connectors: ['slack'], tools: {} }), 'gmail'), true);
+assert.equal(orgLocked(withOrg({ mode: 'allow', connectors: ['gmail'], tools: {} }), 'gmail'), false);
+assert.equal(orgLocked(withOrg({ mode: 'deny', disabled_connectors: ['gmail'], tools: {} }), 'gmail'), true);
+assert.equal(orgLocked(null, 'gmail'), false);
+const toolList = [{ slug: 'READ', hints: ['readOnlyHint'] }, { slug: 'SEND', hints: ['openWorldHint'] }, { slug: 'DEL', hints: ['destructiveHint'] }];
+assert.deepEqual([...lockedTools(policy, 'gmail', toolList)], [], 'the member layer locks nothing');
+assert.deepEqual([...lockedTools(withOrg({ mode: 'deny', disabled_connectors: [], tools: { gmail: ['SEND'] } }), 'gmail', toolList)], ['SEND']);
+assert.deepEqual([...lockedTools(withOrg({ mode: 'deny', disabled_connectors: [], tools: {}, tags: { disable: ['destructiveHint'] } }), 'gmail', toolList)], ['DEL']);
+assert.deepEqual([...lockedTools(withOrg({ mode: 'allow', connectors: ['gmail'], tools: {}, tags: { enable: ['readOnlyHint'] } }), 'gmail', toolList)].sort(), ['DEL', 'SEND']);
 
 console.log('test-connectors-mcp: ok');
 process.exit(0);

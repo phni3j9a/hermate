@@ -1,8 +1,8 @@
 // What the Connectors screens say about apps and MCP servers: Japanese labels, status badges, catalog filters and the
 // join of connectors.list / catalog / accounts. Pure TS (bun poc/test-connectors-mcp.ts).
 import type {
-  ConnectorAccountRow, ConnectorAccountStatus, ConnectorCatalogRow, ConnectorPolicyEffectiveAllow, ConnectorRow,
-  ConnectorToolFacet, McpCatalogEntry, McpServerRuntimeRow, McpServerSummary,
+  ConnectorAccountRow, ConnectorAccountStatus, ConnectorCatalogRow, ConnectorPolicyEffectiveAllow, ConnectorPolicyGetResult,
+  ConnectorRow, ConnectorToolFacet, ConnectorToolRow, McpCatalogEntry, McpServerRuntimeRow, McpServerSummary,
 } from '../vendor/gateway-contract.generated';
 
 /** StatusDot's tones (src/components/StatusDot.tsx). */
@@ -103,7 +103,7 @@ export function joinApps(
 ): AppItem[] {
   const rows = new Map(list.map((r) => [r.connector, r]));
   const bySlug = new Map<string, ConnectorAccountRow[]>();
-  for (const a of accounts) bySlug.set(a.connector, [...(bySlug.get(a.connector) ?? []), a]);
+  for (const a of liveAccounts(accounts)) bySlug.set(a.connector, [...(bySlug.get(a.connector) ?? []), a]);
   const known = new Set(catalog.map((c) => c.slug));
   const extra = list.filter((r) => !known.has(r.connector))
     .map((r): ConnectorCatalogRow => ({ slug: r.connector, name: r.connector, description: '', category: '' }));
@@ -112,6 +112,8 @@ export function joinApps(
     phase: appPhase(rows.get(c.slug)), accounts: bySlug.get(c.slug) ?? [],
   }));
 }
+/** Accounts in use: `disabled` rows are the history a reconnect replaced. */
+export const liveAccounts = <A extends Pick<ConnectorAccountRow, 'disabled'>>(accounts: readonly A[]) => accounts.filter((a) => !a.disabled);
 /** The apps the Connectors tab lists: linked ones (any phase but available / off-and-unlinked). */
 export const linkedApps = (items: readonly AppItem[]) => items.filter((i) => i.phase !== 'available' && (i.phase !== 'off' || i.accounts.length > 0));
 
@@ -140,6 +142,27 @@ const MODES: Record<ConnectorPolicyEffectiveAllow['mode'] | 'unrestricted' | 'de
   unrestricted: '制限なし', 'deny-all': 'すべて禁止', allow: '許可したものだけ', deny: '一部を禁止',
 };
 export const policyModeLabel = (mode: string) => MODES[mode as keyof typeof MODES] ?? mode;
+
+/** True when a layer above the member's (org / role) turns the whole app off; the member cannot switch it back. */
+export function orgLocked(policy: ConnectorPolicyGetResult | null | undefined, slug: string): boolean {
+  return !!policy?.layers.some(({ kind, body }) => kind !== 'member' &&
+    (body.mode === 'deny-all' || (body.mode === 'allow' && !body.connectors.includes(slug)) ||
+      (body.mode === 'deny' && body.disabled_connectors.includes(slug))));
+}
+/** Tools an org / role layer turns off (by name or by hint tags), which the member's switches cannot turn on (desktop join.ts). */
+export function lockedTools(policy: ConnectorPolicyGetResult | null | undefined, slug: string, tools: readonly Pick<ConnectorToolRow, 'slug' | 'hints'>[]): Set<string> {
+  const locked = new Set<string>();
+  for (const { kind, body } of policy?.layers ?? []) {
+    if (kind === 'member' || (body.mode !== 'allow' && body.mode !== 'deny')) continue;
+    for (const t of body.tools[slug] ?? []) locked.add(t);
+    const off = body.tags?.disable ?? [];
+    const on = body.tags?.enable ?? [];
+    for (const t of tools) {
+      if (off.some((tag) => t.hints.includes(tag)) || (on.length > 0 && !on.some((tag) => t.hints.includes(tag)))) locked.add(t.slug);
+    }
+  }
+  return locked;
+}
 
 /** "3 / 5 許可" for a tool list and its disabled slugs. */
 export function toolCountLabel(total: number, disabled: number): string {

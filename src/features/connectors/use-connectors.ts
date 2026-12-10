@@ -77,10 +77,15 @@ export interface AppsData {
   items: AppItem[];
 }
 export async function loadApps(c: ConnectorClient, profile: string): Promise<AppsData> {
-  const [catalog, list, accounts] = await Promise.all([
-    connectorCatalog(c, profile), listConnectors(c, profile), connectorAccounts(c, profile),
+  const [list, catalog, accounts] = await Promise.allSettled([
+    listConnectors(c, profile), connectorCatalog(c, profile), connectorAccounts(c, profile),
   ]);
-  return { available: list.available, items: joinApps(catalog.connectors, list.connectors, accounts.accounts) };
+  if (list.status === 'rejected') throw list.reason;
+  // with hosted connectors off, list says so while catalog / accounts refuse (CONNECTORS_UNAVAILABLE)
+  if (!list.value.available) return { available: false, items: [] };
+  if (catalog.status === 'rejected') throw catalog.reason;
+  if (accounts.status === 'rejected') throw accounts.reason;
+  return { available: true, items: joinApps(catalog.value.connectors, list.value.connectors, accounts.value.accounts) };
 }
 
 export interface McpData {

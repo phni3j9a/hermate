@@ -12,7 +12,7 @@ import {
   removeAccount, renameAccount, setDisabledTools,
 } from '../../hermes/connectors/connectors-api';
 import {
-  accountName, accountStatusLabel, aliasProblem, ALIAS_HINT, appBadge, facetLabel, policyModeLabel, riskyFacet, toolCountLabel,
+  accountName, accountStatusLabel, aliasProblem, ALIAS_HINT, appBadge, facetLabel, liveAccounts, lockedTools, orgLocked, policyModeLabel, riskyFacet, toolCountLabel,
 } from '../../hermes/connectors/connectors-format';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ConnectorAccountRow } from '../../hermes/vendor/gateway-contract.generated';
@@ -38,7 +38,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   const client = useHermesClient();
   const apps = useApps(profile);
   const accounts = useRemote(`accounts:${slug}`, p,
-    (c, pr) => connectorAccounts(c, pr, slug).then((r) => r.accounts.filter((a) => a.connector === slug)), 'アカウントを読み込めませんでした');
+    (c, pr) => connectorAccounts(c, pr, slug).then((r) => liveAccounts(r.accounts.filter((a) => a.connector === slug))), 'アカウントを読み込めませんでした');
   const tools = useRemote(`tools:${slug}`, p, (c, pr) => connectorTools(c, slug, pr), '操作の一覧を読み込めませんでした');
   const policy = useRemote('policy', p, (c, pr) => connectorPolicy(c, pr), '許可の設定を読み込めませんでした');
   const reloadLinks = () => { void accounts.reload(); void apps.reload(); };
@@ -178,7 +178,11 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
 
   const toolRows = tools.data?.tools ?? [];
   const known = new Set(toolRows.map((t) => t.slug));
-  const off = new Set((rules?.disabled ?? []).filter((t) => known.has(t)));
+  // org / role layers can turn the app or single tools off; the member's switches cannot override them
+  const appLocked = orgLocked(policy.data, slug);
+  const locked = lockedTools(policy.data, slug, toolRows);
+  const off = new Set([...(rules?.disabled ?? []), ...locked].filter((t) => known.has(t)));
+  const offCount = appLocked ? toolRows.length : off.size;
   const readOnly = !!policy.data && rules?.revision == null;
   const shownTools = allTools ? toolRows : toolRows.slice(0, FIRST_TOOLS);
 
@@ -277,7 +281,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         )}
 
         {/* ---------------------------------------------------------------- tools */}
-        <Section title="Bot に許可する操作" aside={toolRows.length ? toolCountLabel(toolRows.length, off.size) : undefined}
+        <Section title="Bot に許可する操作" aside={toolRows.length ? toolCountLabel(toolRows.length, offCount) : undefined}
           inset={4} style={{ marginTop: 8 }} />
         {ruleError ? <Notice tone="error" text={ruleError} style={{ marginBottom: 8 }} /> : null}
         {!policy.data && policy.error && apps.connected ? (
@@ -294,7 +298,8 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         ) : (
           <Card>
             {shownTools.map((t, i) => {
-              const allowed = !off.has(t.slug);
+              const fixed = appLocked || locked.has(t.slug);
+              const allowed = !fixed && !off.has(t.slug);
               return (
                 <React.Fragment key={t.slug}>
                   {i ? <Separator /> : null}
@@ -306,7 +311,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                         <Text numberOfLines={1} style={[note, { flexShrink: 1 }]}>{facetLabel(t.facet)}</Text>
                       </View>
                     </View>
-                    <AppSwitch label={`${t.name || t.slug}、許可`} value={allowed} disabled={readOnly || !rules || !apps.connected}
+                    <AppSwitch label={`${t.name || t.slug}、許可`} value={allowed} disabled={fixed || readOnly || !rules || !apps.connected}
                       onValueChange={(on) => flip(t.slug, on)} />
                   </View>
                 </React.Fragment>
@@ -328,7 +333,9 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         )}
         {tools.data && toolRows.length ? (
           <View style={{ marginTop: 8, gap: 4 }}>
-            <Note>{readOnly ? 'この接続先では、許可する操作を変えられません。' : 'オフにした操作は、どの Bot も使えません。\n変更はすぐに反映されます。'}</Note>
+            <Note>{appLocked ? '管理者の設定で、このアプリは使えません。'
+              : readOnly ? 'この接続先では、許可する操作を変えられません。' : 'オフにした操作は、どの Bot も使えません。\n変更はすぐに反映されます。'}</Note>
+            {!appLocked && locked.size ? <Note>管理者の設定でオフの操作は、ここでは変えられません。</Note> : null}
             {policy.data ? <Note>{`いまの許可のルール: ${policyModeLabel(policy.data.effective.mode)}`}</Note> : null}
           </View>
         ) : null}

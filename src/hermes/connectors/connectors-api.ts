@@ -28,14 +28,16 @@ const write = <T>(c: ConnectorClient, method: string, profile: string | null | u
   c.writeRpc<T>(method, { ...params, profile: connectorProfile(profile) });
 
 // ---------------------------------------------------------------- hosted connectors (reads)
+// connectors.list (marks connected apps as seen) and connectors.tools (may create the guest identity) write on the
+// server, so they go through writeRpc's profile guard although their names read like reads.
 export const listConnectors = (c: ConnectorClient, profile?: string) =>
-  read<ConnectorsListResult>(c, 'connectors.list', profile, { owner: ACCOUNT });
+  write<ConnectorsListResult>(c, 'connectors.list', profile, { owner: ACCOUNT });
 export const connectorCatalog = (c: ConnectorClient, profile?: string) =>
   read<ConnectorsCatalogResult>(c, 'connectors.catalog', profile);
 export const connectorAccounts = (c: ConnectorClient, profile?: string, connector?: string) =>
   read<ConnectorAccountsResult>(c, 'connectors.accounts', profile, connector ? { connector } : {});
 export const connectorTools = (c: ConnectorClient, slug: string, profile?: string, refresh = false) =>
-  read<ConnectorToolsResult>(c, 'connectors.tools', profile, { slug, refresh });
+  write<ConnectorToolsResult>(c, 'connectors.tools', profile, { slug, refresh });
 export const connectorPolicy = (c: ConnectorClient, profile?: string) =>
   read<ConnectorPolicyGetResult>(c, 'connectors.policy.get', profile);
 export const operationStatus = (c: ConnectorClient, opId: string, profile?: string) =>
@@ -125,8 +127,11 @@ export const removeMcpServer = (c: ConnectorClient, name: string, profile?: stri
   write<McpServersRemoveResult>(c, 'mcp.servers.remove', profile, { name });
 export const testMcpServer = (c: ConnectorClient, name: string, profile?: string) =>
   write<McpServersTestResult>(c, 'mcp.servers.test', profile, { name });
-export function setMcpApiKey(c: ConnectorClient, name: string, value: string, profile?: string) {
-  return guardSecret(write<McpServersSetApiKeyResult>(c, 'mcp.servers.set_api_key', profile, { name, value }), value);
+/** `envVar`: the variable a stdio server reads (default `MCP_<NAME>_API_KEY`; URL servers get a Bearer header). */
+export function setMcpApiKey(c: ConnectorClient, name: string, value: string, profile?: string, envVar?: string) {
+  const params: Record<string, unknown> = { name, value };
+  if (envVar?.trim()) params.env_var = envVar.trim();
+  return guardSecret(write<McpServersSetApiKeyResult>(c, 'mcp.servers.set_api_key', profile, params), value);
 }
 
 /** Splits a typed command line into command + args (quotes group words; no shell expansion). */
@@ -139,7 +144,7 @@ export function splitCommand(line: string): { command: string; args: string[] } 
 const MASK = '••••';
 /** Replaces every occurrence of the secrets in a text. */
 export function redact(text: string, secrets: readonly (string | null | undefined)[]): string {
-  return secrets.reduce<string>((t, s) => (s && s.length >= 4 ? t.split(s).join(MASK) : t), text);
+  return secrets.reduce<string>((t, s) => (s ? t.split(s).join(MASK) : t), text);
 }
 /** Rejects with an error whose message cannot carry the secret (no cause, no data kept). */
 async function guardSecret<T>(pending: Promise<T>, secret: string | null | undefined): Promise<T> {
@@ -208,14 +213,21 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 export async function pollUntil<T>(step: () => Promise<T | null>, o: PollOptions = {}): Promise<T> {
   const { signal, intervalMs = 2000, timeoutMs = 600_000, maxErrors = 3, sleep = abortableSleep, now = Date.now } = o;
   const end = now() + timeoutMs;
+  // an in-flight step loses to the abort (its late answer is dropped)
+  const aborted = new Promise<never>((_, reject) => {
+    if (signal?.aborted) reject(new FlowCancelled());
+    signal?.addEventListener('abort', () => reject(new FlowCancelled()), { once: true });
+  });
+  aborted.catch(() => {});
   let errors = 0;
   for (;;) {
     if (signal?.aborted) throw new FlowCancelled();
     let value: T | null = null;
     try {
-      value = await step();
+      value = await Promise.race([step(), aborted]);
       errors = 0;
     } catch (e) {
+      if (signal?.aborted) throw new FlowCancelled();
       if (++errors > maxErrors) throw e;
     }
     if (signal?.aborted) throw new FlowCancelled();
@@ -225,25 +237,37 @@ export async function pollUntil<T>(step: () => Promise<T | null>, o: PollOptions
   }
 }
 
-/** Opens the URL alongside the poll: rejects if opening fails, calls onReturn when the browser call settles, else never settles. */
-function openAlongside(openUrl: (url: string) => Promise<unknown>, url: string, onReturn?: () => void): Promise<never> {
-  return new Promise<never>((_, reject) => {
-    Promise.resolve().then(() => openUrl(url)).then(() => onReturn?.(), reject);
-  });
-}
-
-/** Polls (on its own abort controller, tied to the caller's signal) while the browser is open; the poll stops on any exit. */
+/**
+ * Polls (on its own abort controller, tied to the caller's signal) and opens the sign-in page once `urlOf` has one
+ * (the start's answer, or a later status). Fails if the page cannot open; the poll stops on any exit; a flow the caller
+ * already cancelled never opens the browser.
+ */
 async function pollWithBrowser<T>(
-  o: BrowserFlowOptions, step: () => Promise<T | null>, url: string | null | undefined, onReturn?: () => void,
+  o: BrowserFlowOptions, step: () => Promise<T | null>, urlOf: () => string | null | undefined, onReturn?: () => void,
 ): Promise<T> {
+  if (o.signal?.aborted) throw new FlowCancelled();
   const inner = new AbortController();
   const stop = () => inner.abort();
   o.signal?.addEventListener('abort', stop);
-  if (o.signal?.aborted) inner.abort();
-  const poll = pollUntil(step, { ...o, signal: inner.signal });
+  let failOpen: (e: unknown) => void = () => {};
+  const openFailed = new Promise<never>((_, reject) => { failOpen = reject; });
+  openFailed.catch(() => {});
+  let opened = false;
+  const tryOpen = () => {
+    const url = urlOf();
+    if (opened || !url || inner.signal.aborted) return;
+    opened = true;
+    Promise.resolve().then(() => o.openUrl(url)).then(() => { if (!inner.signal.aborted) onReturn?.(); }, failOpen);
+  };
+  tryOpen();
+  const poll = pollUntil(async () => {
+    const value = await step();
+    if (value === null) tryOpen();
+    return value;
+  }, { ...o, signal: inner.signal });
   poll.catch(() => {});
   try {
-    return await (url ? Promise.race([poll, openAlongside(o.openUrl, url, onReturn)]) : poll);
+    return await Promise.race([poll, openFailed]);
   } finally {
     o.signal?.removeEventListener('abort', stop);
     inner.abort();
@@ -289,20 +313,24 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
     return s.settled || (t !== null && RESOLVED.includes(t.state));
   };
   if (done(start)) return outcome(start);
-  const url = start.targets.find((t) => t.connect_url)?.connect_url;
   let last: ConnectionOperationStatus = start;
   const step = async () => {
     last = await operationStatus(c, start.op_id, profile);
     return done(last) ? last : null;
   };
+  // a slow prepare answers without the link; a later status carries it
+  const urlOf = () => last.targets.find((t) => t.connect_url)?.connect_url;
   try {
-    return outcome(await pollWithBrowser(o, step, url, () => void wakeOperation(c, start.op_id, profile).catch(() => {})));
+    return outcome(await pollWithBrowser(o, step, urlOf, () => void wakeOperation(c, start.op_id, profile).catch(() => {})));
   } catch (e) {
     await giveUpOperation(c, start.op_id, profile).catch(() => {});
-    // An add left a pending account behind; a reconnect's id is the user's existing account, which stays.
-    if (!o.reconnect) {
-      for (const t of last.targets) {
-        if (t.state !== 'connected' && t.connection_id) await removeAccount(c, t.connection_id, profile).catch(() => {});
+    // An add leaves a pending account behind. Only accounts the server still calls pending go (one that finished
+    // signing in meanwhile stays); a reconnect's id is the user's existing account, which always stays.
+    const ids = new Set(last.targets.map((t) => t.connection_id).filter(Boolean));
+    if (!o.reconnect && ids.size) {
+      const fresh = await connectorAccounts(c, profile, slug).catch(() => null);
+      for (const a of fresh?.accounts ?? []) {
+        if (ids.has(a.connection_id) && a.status === 'pending') await removeAccount(c, a.connection_id, profile).catch(() => {});
       }
     }
     throw e;
@@ -327,7 +355,7 @@ export async function runMcpOauth(c: ConnectorClient, name: string, o: McpOauthO
   };
   let result: McpOauthPollResult;
   try {
-    result = await pollWithBrowser(o, step, start.auth_url);
+    result = await pollWithBrowser(o, step, () => start.auth_url);
   } catch (e) {
     await write<McpOauthCancelResult>(c, 'mcp.servers.oauth.cancel', profile, flow).catch(() => {});
     throw e;
