@@ -59,40 +59,47 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
   const ty = useSharedValue(screen);
   const h = useSharedValue(0);
   const from = useSharedValue(0);
+  // the release speed of a drag that asked to close, carried into the slide out
+  const fling = useSharedValue(0);
+  // set from the moment a close starts, so a drag still under the finger cannot pull the sheet back
+  const closing = useSharedValue(false);
   const opened = useRef(false);
   const live = useRef(visible);
   live.current = visible;
-  // a drag already runs the close (with the finger's speed), so the parent's visible=false must not start another
-  const dragged = useRef(false);
 
-  const closed = () => {
-    dragged.current = false;
-    if (live.current) {
-      ty.value = withSpring(0, SPRING_SHEET); // the parent kept it open
-      return;
-    }
+  // (declared before the worklets that capture it: a worklet's closure is read where it is defined)
+  const unmount = () => {
+    if (live.current) return; // opened again meanwhile
     opened.current = false;
-    ty.value = screen;
     setMounted(false);
   };
-  const dismissed = () => {
-    dragged.current = true;
-    onClose();
-  };
-  const slideOut = (velocity: number) => {
+  // the parent's `visible` alone runs the close; a drag only asks for it
+  const slideOut = () => {
     'worklet';
-    ty.value = withSpring(Math.max(h.value, 1), { ...SPRING_SHEET, velocity, overshootClamping: true }, (done) => {
-      if (done) scheduleOnRN(closed);
+    closing.value = true;
+    ty.value = withSpring(Math.max(h.value, 1), { ...SPRING_SHEET, velocity: fling.value, overshootClamping: true }, (done) => {
+      if (done) scheduleOnRN(unmount);
     });
+    fling.value = 0;
+  };
+  const settle = () => {
+    'worklet';
+    closing.value = false;
+    fling.value = 0;
+    ty.value = withSpring(0, SPRING_SHEET);
+  };
+  const dragClose = () => {
+    onClose();
+    // a parent that keeps the sheet open gets it back
+    requestAnimationFrame(() => live.current && scheduleOnUI(settle));
   };
 
   useEffect(() => {
     if (visible) {
-      dragged.current = false;
       setMounted(true);
-      if (opened.current) ty.value = withSpring(0, SPRING_SHEET); // opened again while it was leaving
-    } else if (mounted && !dragged.current) {
-      scheduleOnUI(slideOut, 0);
+      if (opened.current) scheduleOnUI(settle); // opened again while it was leaving
+    } else if (mounted) {
+      scheduleOnUI(slideOut);
     }
   }, [visible]); // only `visible` drives it
 
@@ -103,6 +110,7 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
     opened.current = true;
     scheduleOnUI((y: number) => {
       'worklet';
+      closing.value = false;
       ty.value = y;
       ty.value = withSpring(0, SPRING_SHEET);
     }, e.nativeEvent.layout.height);
@@ -117,15 +125,18 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
     },
     onUpdate: (e) => {
       'worklet';
+      if (closing.value) return;
       const y = from.value + e.translationY;
       ty.value = y < 0 ? -rubber(-y) : y;
     },
     onDeactivate: (e) => {
       'worklet';
+      if (closing.value) return;
       // a flick down, or a drag past 90 dp that is not being flung back up
       if (!e.canceled && (e.velocityY > 800 || (ty.value > 90 && e.velocityY > -400))) {
-        slideOut(e.velocityY);
-        scheduleOnRN(dismissed);
+        closing.value = true;
+        fling.value = e.velocityY;
+        scheduleOnRN(dragClose);
       } else {
         ty.value = withSpring(0, { ...SPRING_SHEET, velocity: e.velocityY });
       }

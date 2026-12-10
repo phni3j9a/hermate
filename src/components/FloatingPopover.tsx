@@ -29,7 +29,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi
 /** Where a `w`×`h` panel goes inside the room [top0, bottom0] of a `screenW` wide screen: under the anchor when it
  * fits there, else on the side with more room, clamped 12 dp inside; `originX` is the anchor's middle on the panel. */
 function place(anchor: Box | undefined, align: 'left' | 'right', w: number, h: number, screenW: number, screenH: number, top0: number, bottom0: number) {
-  if (!anchor) return { left: (screenW - w) / 2, top: (screenH - h) / 2, below: true, originX: w / 2 };
+  if (!anchor) return { left: (screenW - w) / 2, top: Math.max(top0, top0 + (bottom0 - top0 - h) / 2), below: true, originX: w / 2 };
   const left = clamp(align === 'right' ? anchor.x + anchor.width - w : anchor.x, MARGIN, screenW - w - MARGIN);
   const under = anchor.y + anchor.height + GAP;
   const below = under + h <= bottom0 || bottom0 - under >= anchor.y - GAP - top0;
