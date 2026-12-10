@@ -93,6 +93,9 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const away = state.running && !!state.banner;
   const canAct = connected && !state.banner && !state.running && !sending;
   const canRetry = connected && !state.banner && !sending;
+  // regenerate re-sends the last prompt: not one whose attachments are only on the server (no local copy to stage)
+  const lastUser = state.items.findLast((i) => i.type === 'user');
+  const regenOk = !(lastUser?.type === 'user' && lastUser.attachments?.some((a) => !/^file:/.test(a.uri)));
   const typed = text.trim();
   const canSend = canAct && (typed !== '' || draft.items.length > 0) && !draft.preparing;
 
@@ -174,7 +177,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
         <Turn
           row={item}
           pulse={pulse && item.key === streamingRow?.key}
-          canAct={canAct}
+          canAct={canAct && regenOk}
           onOpenTool={onOpenTool}
           onRegenerate={onRegenerate}
           onChangeModel={onChangeModel}

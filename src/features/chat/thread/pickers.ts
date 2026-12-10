@@ -22,10 +22,9 @@ const sizeOf = (uri: string) => {
   }
 };
 
-async function toJpeg(uri: string, width: number, height: number, name: string): Promise<Attachment> {
-  const long = Math.max(width, height);
-  let context = ImageManipulator.manipulate(uri);
-  if (long > MAX_SIDE) context = context.resize(width >= height ? { width: MAX_SIDE } : { height: MAX_SIDE });
+async function toJpeg(uri: string, name: string): Promise<Attachment> {
+  // downsampled while decoding, so a 12 MP original never sits in memory at full size
+  const context = ImageManipulator.manipulate(uri, { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE });
   const ref = await context.renderAsync();
   try {
     const out = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
@@ -44,6 +43,12 @@ async function toJpeg(uri: string, width: number, height: number, name: string):
 }
 
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+/** One at a time: ten decodes at once is what runs a small phone out of memory. */
+async function inTurn<T>(list: T[], fn: (x: T, i: number) => Promise<Attachment>) {
+  const out: Attachment[] = [];
+  for (const [i, x] of list.entries()) out.push(await fn(x, i));
+  return out;
+}
 
 /** Opens the picker; [] when the person backs out. Throws a Japanese sentence on a refused permission. */
 export async function pickAttachments(source: PickSource, room: number): Promise<Attachment[]> {
@@ -51,14 +56,12 @@ export async function pickAttachments(source: PickSource, room: number): Promise
   if (source === 'file') {
     const res = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
     if (res.canceled) return [];
-    return Promise.all(
-      res.assets.slice(0, room).map((a) => {
-        const mime = a.mimeType || guessMime(a.name);
-        // a picture picked as a file still goes to the model as a picture
-        if (/^image\/(png|jpeg|gif|webp|heic|heif)$/.test(mime)) return toJpeg(a.uri, 0, 0, a.name);
-        return Promise.resolve<Attachment>({ id: uuid(), kind: 'file', uri: a.uri, name: a.name, mime, size: a.size ?? sizeOf(a.uri) });
-      }),
-    );
+    return inTurn(res.assets.slice(0, room), async (a) => {
+      const mime = a.mimeType || guessMime(a.name);
+      // a picture picked as a file still goes to the model as a picture
+      if (/^image\/(png|jpeg|gif|webp|heic|heif)$/.test(mime)) return toJpeg(a.uri, a.name);
+      return { id: uuid(), kind: 'file', uri: a.uri, name: a.name, mime, size: a.size ?? sizeOf(a.uri) };
+    });
   }
   const camera = source === 'camera';
   const perm = camera
@@ -70,9 +73,7 @@ export async function pickAttachments(source: PickSource, room: number): Promise
     : { mediaTypes: ['images'], quality: 1, allowsMultipleSelection: true, selectionLimit: room };
   const res = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
   if (res.canceled) return [];
-  return Promise.all(
-    res.assets.slice(0, room).map((a, i) => toJpeg(a.uri, a.width, a.height, a.fileName || `photo-${stamp()}-${i + 1}`)),
-  );
+  return inTurn(res.assets.slice(0, room), (a, i) => toJpeg(a.uri, a.fileName || `photo-${stamp()}-${i + 1}`));
 }
 
 /** Removes a cache copy once it is sent or dropped (best-effort). */

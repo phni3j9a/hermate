@@ -3,6 +3,7 @@
 // recording bar takes the row's place. useComposerDraft holds the picked attachments and the dictation switch.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Text, TextInput, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { Tap } from '../../../components';
 import { useHermesClient } from '../../../hermes/client-context';
 import { useTheme } from '../../../theme';
@@ -55,20 +56,28 @@ export function useComposerDraft(onNote: (msg: string) => void) {
   live.current = items;
   const note = useRef(onNote);
   note.current = onNote;
+  // a tab screen stays mounted when it is left: the microphone must not keep listening behind another screen
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused) setDictating(false);
+  }, [focused]);
 
   const pick = useCallback(async (source: PickSource) => {
     const room = MAX_ATTACHMENTS - live.current.length;
     if (room <= 0) return note.current(`一度に添付できるのは ${MAX_ATTACHMENTS} 件までです`);
-    setPreparing(1);
+    setPreparing((n) => n + 1);
     try {
-      const { items: next, error } = admit(live.current, await pickAttachments(source, room));
+      const picked = await pickAttachments(source, room);
+      // merged into the list as it is now: a tile removed while photos were converting stays removed
+      const { items: next, error } = admit(live.current, picked);
+      live.current = next;
       setItems(next);
       if (error) note.current(error);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
       note.current(japanese.test(msg) ? msg : '添付できませんでした');
     } finally {
-      setPreparing(0);
+      setPreparing((n) => n - 1);
     }
   }, []);
   const startDictation = useCallback(() => {

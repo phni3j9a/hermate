@@ -15,11 +15,18 @@ export const NOTHING_HEARD = '聞き取れませんでした';
 export const audioDataUrl = (base64: string, mime = AUDIO_MIME) => `data:${mime};base64,${base64}`;
 
 /** The transcript of one recording, trimmed; throws a Japanese sentence the screen can show as is. */
-export async function transcribe(t: DictateTransport, profile: string, base64: string, mime = AUDIO_MIME): Promise<string> {
+export async function transcribe(
+  t: DictateTransport,
+  profile: string,
+  base64: string,
+  { mime = AUDIO_MIME, signal }: { mime?: string; signal?: AbortSignal } = {},
+): Promise<string> {
   if (!base64) throw Error(NOTHING_HEARD);
   if ((base64.length * 3) / 4 > AUDIO_MAX_BYTES) throw Error('録音が長すぎます。短く区切ってください');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const cancel = () => controller.abort();
+  signal?.addEventListener('abort', cancel);
   let v: { ok?: boolean; transcript?: unknown };
   try {
     const res = await t.requestHttp(`${AUDIO_TRANSCRIBE_PATH}?profile=${encodeURIComponent(profile)}`, {
@@ -33,6 +40,7 @@ export async function transcribe(t: DictateTransport, profile: string, base64: s
     throw Error(dictationError(e));
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
   const text = typeof v?.transcript === 'string' ? v.transcript.trim() : '';
   if (!text) throw Error(NOTHING_HEARD);

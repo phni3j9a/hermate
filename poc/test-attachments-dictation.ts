@@ -111,6 +111,12 @@ const io: A.AttachIO = { base64: async (uri) => Buffer.from('bytes of ' + uri).t
   assert.equal(hint.attachments.length, 1);
   assert.equal(hint.attachments[0].uri, 'data:image/png;base64,iVBORw0K');
   assert.equal(A.splitAttachments('[image]\nどう？').attachments[0].kind, 'image');
+  // an image-only post read without bytes: its hint and its [image] part are one image
+  const only = A.splitAttachments(`${A.IMAGE_ONLY_TEXT}\n\n[Image attached at: /h/a.jpg]\n[image]`);
+  assert.deepEqual([only.text, only.attachments.map((a) => a.name)], ['', ['a.jpg']]);
+  // several hints, then their URLs in the same order
+  const two = A.splitAttachments('x\n\n[Image attached at: /h/1.jpg]\n[Image attached at: /h/2.jpg]\ndata:image/jpeg;base64,AA==\ndata:image/jpeg;base64,BB==');
+  assert.deepEqual(two.attachments.map((a) => [a.name, a.uri]), [['1.jpg', 'data:image/jpeg;base64,AA=='], ['2.jpg', 'data:image/jpeg;base64,BB==']]);
   const plain = 'mention @file:x inline stays text';
   assert.deepEqual(A.splitAttachments(plain), { text: plain, attachments: [] });
 }

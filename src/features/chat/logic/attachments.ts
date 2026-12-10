@@ -176,27 +176,33 @@ const HINT = /^\[Image attached(?: at)?: ([^\n\]]+)\]$/;
 const DATA_IMAGE = /^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+$/;
 const unquote = (v: string) => (/^[`"']/.test(v) ? v.slice(1, -1) : v);
 
-/** A stored user row's words and the attachments its text names. */
+/** A stored user row's words and the attachments its text names. An image part (its URL, or `[image]` when read
+ *  without bytes) follows the hints in order and belongs to the first hint still without one. */
 export function splitAttachments(raw: string): { text: string; attachments: Attachment[] } {
   const attachments: Attachment[] = [];
+  const waiting: Attachment[] = [];
   const keep: string[] = [];
   const add = (kind: AttachKind, path: string, uri = '') => {
-    const name = uri && !path ? '画像' : baseName(path);
-    attachments.push({ id: `${kind}:${attachments.length}`, kind, uri, name, mime: guessMime(name), size: null });
+    const name = path ? baseName(path) : '画像';
+    const a: Attachment = { id: `${kind}:${attachments.length}`, kind, uri, name, mime: guessMime(name), size: null };
+    attachments.push(a);
+    return a;
   };
   for (const line of raw.split('\n')) {
     const t = line.trim();
     const ref = REF.exec(t);
     const hint = HINT.exec(t);
-    if (ref) add(ref[1] as AttachKind, unquote(ref[2]));
-    else if (hint) add('image', hint[1]);
+    if (ref) {
+      const a = add(ref[1] as AttachKind, unquote(ref[2]));
+      if (a.kind === 'image') waiting.push(a);
+    } else if (hint) waiting.push(add('image', hint[1]));
     else if (DATA_IMAGE.test(t)) {
-      // the URL of the image its hint named, or an image of its own
-      const last = attachments.at(-1);
-      if (last?.kind === 'image' && !last.uri) last.uri = t;
+      const w = waiting.shift();
+      if (w) w.uri = t;
       else add('image', '', t);
-    } else if (t === '[image]' || t === '[screenshot]') add('image', '');
-    else keep.push(line);
+    } else if (t === '[image]' || t === '[screenshot]') {
+      if (!waiting.shift()) add('image', '');
+    } else keep.push(line);
   }
   if (!attachments.length) return { text: raw, attachments };
   let text = keep.join('\n').trim();

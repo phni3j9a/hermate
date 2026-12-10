@@ -2,7 +2,7 @@
 // elapsed time and ✓ (話し終えて文字にする), then 文字にしています… until the words land in the input box.
 // Speech-to-text only. The recorder lives here so it exists (and polls) only while dictating.
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Text, View } from 'react-native';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { File } from 'expo-file-system';
 import { Spinner, Tap } from '../../../components';
@@ -34,6 +34,7 @@ export function DictateBar({ profile, onText, onClose }: DictateBarProps) {
   const [ms, setMs] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0));
   const alive = useRef(true);
+  const abort = useRef(new AbortController());
   const uri = useRef<string | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -60,10 +61,20 @@ export function DictateBar({ profile, onText, onClose }: DictateBarProps) {
     })();
     return () => {
       alive.current = false;
+      abort.current.abort();
       if (uri.current) discard(uri.current);
       void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
     };
   }, [recorder]);
+
+  // leaving the app ends the recording (only once it runs: the permission dialog itself backgrounds the app)
+  useEffect(() => {
+    if (phase !== 'rec') return;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') close.current();
+    });
+    return () => sub.remove();
+  }, [phase]);
 
   useEffect(() => {
     if (phase !== 'rec') return;
@@ -84,7 +95,9 @@ export function DictateBar({ profile, onText, onClose }: DictateBarProps) {
       const file = recorder.uri ?? uri.current;
       uri.current = file;
       if (!file) throw Error('録音を読み込めませんでした');
-      const text = await transcribe(client, profile, await new File(file).base64());
+      const audio = await new File(file).base64();
+      if (!alive.current) return;
+      const text = await transcribe(client, profile, audio, { signal: abort.current.signal });
       if (!alive.current) return;
       onText(text);
       close.current();

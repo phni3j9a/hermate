@@ -80,6 +80,8 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   const [text, setText] = useState('');
   const [dockH, setDockH] = useState(0);
   const draft = useComposerDraft(toast);
+  const textRef = useRef(text), draftItems = useRef(draft.items);
+  textRef.current = text; draftItems.current = draft.items;
 
   const sid = useRef<string | undefined>(undefined);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
@@ -278,7 +280,8 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     } catch (e) {
       if (current()?.submission === submission) setOwn(null);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
-      if (fromInput) { setText((cur) => cur || value); draft.restore(attachments); }
+      // the failed words and attachments go back together, and only into an untouched box
+      if (fromInput && !textRef.current.trim() && !draftItems.current.length) { setText(value); draft.restore(attachments); }
       toast(sendError(e));
     }
   }, [client, profile, finish, setOwn, toast, draft.clear, draft.restore]);
@@ -323,13 +326,14 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     return { lastBot: botItem?.kind === 'bot' && !botItem.live ? botItem.key : undefined,
       regenFrom: botItem?.kind === 'bot' && !botItem.routine && before?.kind === 'user' ? before : undefined };
   }, [data]);
-  // shortcut: "regenerate" re-submits the previous user text (and its still-local attachments) as a new turn; the
-  // transcript keeps the earlier reply, and an attachment known only from a stored row is not sent again.
+  // shortcut: "regenerate" re-submits the previous user text (and its local attachments) as a new turn; the
+  // transcript keeps the earlier reply. A prompt whose attachments are only on the server is not offered again.
   const regenAttachments = useMemo(() => resendable(regenFrom?.attachments), [regenFrom]);
   const regen = useCallback(() => {
     if (regenFrom) void send(regenFrom.text, false, regenAttachments);
   }, [regenFrom, regenAttachments, send]);
-  const canRegen = canWrite && online && !own && !!regenFrom && !!(regenFrom.text || regenAttachments.length);
+  const canRegen = canWrite && online && !own && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
+    && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);
 
   const renderItem = useCallback(({ item }: { item: Row }) => {

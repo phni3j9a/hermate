@@ -24,8 +24,8 @@ type Scope = {
   older: boolean;
   dirty: boolean;
 };
-// shortcut: an image or file known only from a stored row (no local copy) is not sent again by regenerate; fetch
-// it back (GET /api/fs/read-data-url) if regenerating attachment turns from history matters.
+// shortcut: an image or file known only from a stored row (no local copy) cannot be sent again, so the screens
+// offer no regenerate for that turn; fetch it back (GET /api/fs/read-data-url) if that ever matters.
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
 export function useChatThread({
   storedSessionId,
@@ -43,6 +43,8 @@ export function useChatThread({
   const prompt = useRef(initialPrompt);
   prompt.current = initialPrompt;
   const firstAttachments = useRef(initialAttachments ?? []);
+  // what each submission id was sent with: an uncertain replay must be byte-identical (file.attach names a new copy)
+  const submitted = useRef(new Map<string, { text: string; attachments: { path: string; mime: string }[] }>());
   function apply(s: Scope, a: ThreadAction) {
     if (s.active) dispatch(a);
   }
@@ -120,9 +122,14 @@ export function useChatThread({
     try {
       const v = await open(s);
       if (!s.active) return;
-      const staged = await stageAttachments(client, api.chatProfile(), v.session_id, attachments, deviceIO);
-      if (!s.active) return;
-      const r = await api.submitPrompt(client, v.session_id, promptText(text, staged), id, staged.attachments);
+      let payload = row ? submitted.current.get(id) : undefined;
+      if (!payload) {
+        const staged = await stageAttachments(client, api.chatProfile(), v.session_id, attachments, deviceIO);
+        if (!s.active) return;
+        payload = { text: promptText(text, staged), attachments: staged.attachments };
+        if (attachments.length) submitted.current.set(id, payload);
+      }
+      const r = await api.submitPrompt(client, v.session_id, payload.text, id, payload.attachments);
       apply(s, { type: 'submitResult', id, result: r.result });
     } catch (e) {
       fail(s, e);
