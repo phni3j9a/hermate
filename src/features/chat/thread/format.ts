@@ -126,10 +126,53 @@ export function turnErrorBody(errorText?: string): string {
   return '少し待ってからもう一度試すか、別のモデルに切り替えてください。';
 }
 
-/** One short line of the error for the details toggle (a traceback keeps only its last line). */
-export function errorDetail(errorText?: string): string {
-  const lines = (errorText ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+/** Keep a short summary and any provider/model context, without exposing a traceback. */
+export function errorDetail(errorText = ''): string {
+  const lines = errorText.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return '';
-  const line = /^Traceback/.test(lines[0]) ? lines[lines.length - 1] : lines[0];
-  return line.length > 200 ? line.slice(0, 200) + '…' : line;
+  if (/^Traceback/.test(lines[0])) return lines.at(-1)!.slice(0, 200);
+  const fields = [...errorText.trim().matchAll(/\b(provider|model)["']?\s*[:=]\s*["']?([\w./:-]+)/gi)];
+  const context = fields.map(([, k, v]) => `${k.toLowerCase()}: ${v}`).join(' · ');
+  const first = fields.length ? errorText.trim().slice(0, fields[0].index).split('\n')[0].replace(/[\s,;·({"']+$/, '') : lines[0];
+  return [first, context || lines[1]].filter(Boolean).map(l => l.slice(0, 200)).join('\n');
+}
+
+export function choiceLabel(raw: string) {
+  const label = raw.replace(/\s*[(（]\s*(?:recommended|推奨|おすすめ)\s*[)）]\s*$/i, '');
+  return { label, recommended: label !== raw };
+}
+
+export function clarifyAnswer(choices: string[], picks: number[], other: string): string {
+  return [...picks.slice().sort((a, b) => a - b).map(i => choiceLabel(choices[i] ?? '').label), other.trim()].filter(Boolean).join(', ');
+}
+
+const ARG_LABELS: Record<string, string> = {
+  path: 'ファイル', file_path: 'ファイル', command: 'コマンド', cmd: 'コマンド', query: '検索語', url: 'URL',
+  cwd: '作業フォルダ', workdir: '作業フォルダ', pattern: 'パターン', limit: '件数', offset: '開始行', content: '内容',
+  name: '名前', action: '操作', question: '質問', timeout: 'タイムアウト',
+};
+
+export function argumentRows(raw: unknown) {
+  const args = toolArgs(raw);
+  if (args == null || args === '') return [];
+  const entries: [string, unknown][] = typeof args === 'object' && !Array.isArray(args) ? Object.entries(args) : [['引数', args]];
+  return entries.map(([key, value]) => {
+    let text: string;
+    try { text = typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? ''; }
+    catch { text = String(value); }
+    return { key, label: Object.hasOwn(ARG_LABELS, key) ? ARG_LABELS[key] : key, value: key === 'content' && text.length > 200 ? text.slice(0, 200) + '…' : text };
+  });
+}
+
+export function terminalExitCode(output: unknown): number | null {
+  const args = toolArgs(output);
+  const code = args && typeof args === 'object' && 'exit_code' in args ? args.exit_code : null;
+  return typeof code === 'number' && Number.isInteger(code) ? code : null;
+}
+
+/** Hermes terminal results can wrap multiline stdout in a one-line JSON envelope. */
+export function toolOutputText(name: string, raw: string): string {
+  if (name !== 'terminal' || !raw.trimStart().startsWith('{')) return raw;
+  const result = toolArgs(raw);
+  return result && typeof result === 'object' && 'output' in result && typeof result.output === 'string' ? result.output : raw;
 }

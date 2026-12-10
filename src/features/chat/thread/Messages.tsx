@@ -2,10 +2,11 @@
 // ([[turn]]: text, thinking, tools, notes, then copy / regenerate), and a quiet system line.
 import React, { memo, useRef, useState } from 'react';
 import { Animated, Easing, Text, View } from 'react-native';
-import { PillButton, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../../components';
-import { useTheme } from '../../../theme';
+import Motion, { useAnimatedStyle, useDerivedValue, withSpring } from 'react-native-reanimated';
+import { SPRING_SNAPPY, PillButton, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../../components';
+import { fontStyle, useTheme } from '../../../theme';
 import { MessageAttachments } from './Attachments';
-import { MONO, errorDetail, turnErrorBody } from './format';
+import { errorDetail, turnErrorBody } from './format';
 import { useCopy, useDelayed } from './hooks';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
@@ -18,10 +19,9 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
   item: UserItem;
   canRetry: boolean;
   onRetry: (id: string) => void;
-  /** Drops a failed local message (削除 beside 再送信). CONTRACT STUB (Wave 1A): the thread track wires the button. */
+  /** Drops a failed local message (削除 beside 再送信). */
   onDelete?: (id: string) => void;
 }) {
-  void onDelete;
   const { theme } = useTheme();
   const sending = item.status === 'sending';
   const slow = useDelayed(sending, 700);
@@ -36,20 +36,20 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
       ) : null}
       {item.text.trim() ? (
         <View style={{ paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill, opacity: sending ? 0.7 : 1 }}>
-          <Text selectable style={{ fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
+          <Text selectable style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
         </View>
       ) : null}
       {slow ? (
         <View accessible accessibilityLiveRegion="polite" accessibilityLabel="送信しています"
           style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Spinner size={13} />
-          <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>送信しています…</Text>
+          <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>送信しています…</Text>
         </View>
       ) : null}
       {problem ? (
         <View accessibilityRole="alert" style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center' }}>
           <Icon name="circle-alert" size={15} strokeWidth={2.2} color={uncertain ? theme.yellow : theme.red} />
-          <Text style={{ marginLeft: 6, marginRight: 4, fontSize: 13, lineHeight: 20, color: theme.fg }}>
+          <Text style={{ marginLeft: 6, marginRight: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>
             {uncertain ? '送信できたか確認できません' : '送信できませんでした'}
           </Text>
           <Tap
@@ -58,10 +58,15 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
             accessibilityState={{ disabled: !canRetry }}
             disabled={!canRetry}
             onPress={() => onRetry(item.id)}
-            style={{ height: 44, minWidth: 44, paddingHorizontal: 9, marginRight: -9, justifyContent: 'center', opacity: canRetry ? 1 : 0.5 }}
+            style={{ height: 44, minWidth: 44, paddingHorizontal: 9, justifyContent: 'center', opacity: canRetry ? 1 : 0.5 }}
           >
-            <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg, textDecorationLine: 'underline' }}>再送信</Text>
+            <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg, textDecorationLine: 'underline' }}>再送信</Text>
           </Tap>
+          {item.status === 'failed' && item.submissionId && onDelete ? (
+            <Tap accessibilityLabel="削除" onPress={() => onDelete(item.id)} style={{ minWidth: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}>
+              <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg2 }}>削除</Text>
+            </Tap>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -71,6 +76,9 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
 function TurnActions({ text, canRegen, onRegenerate }: { text: string; canRegen: boolean; onRegenerate: () => void }) {
   const { theme } = useTheme();
   const { copied, copy } = useCopy();
+  const done = useDerivedValue(() => withSpring(copied ? 1 : 0, SPRING_SNAPPY));
+  const leave = useAnimatedStyle(() => ({ opacity: 1 - done.value, transform: [{ scale: 1 - 0.5 * done.value }] }));
+  const enter = useAnimatedStyle(() => ({ opacity: done.value, transform: [{ scale: 0.5 + 0.5 * done.value }] }));
   const reduced = useReducedMotion();
   const turn = useRef(new Animated.Value(0)).current;
   const regen = () => {
@@ -84,7 +92,8 @@ function TurnActions({ text, canRegen, onRegenerate }: { text: string; canRegen:
   return (
     <View style={{ flexDirection: 'row', marginTop: -6, marginBottom: -8, marginLeft: -13 }}>
       <Tap accessibilityLabel={copied ? 'コピーしました' : 'コピー'} onPress={() => void copy(text)} style={hit}>
-        {copied ? <Icon name="check" size={18} strokeWidth={2.6} color={theme.green} /> : <Icon name="copy" size={18} strokeWidth={2} color={theme.fg2} />}
+        <Motion.View style={leave}><Icon name="copy" size={18} strokeWidth={2} color={theme.fg2} /></Motion.View>
+        <Motion.View style={[{ position: 'absolute' }, enter]}><Icon name="check" size={18} strokeWidth={2.6} color={theme.green} /></Motion.View>
       </Tap>
       {canRegen ? (
         <Tap accessibilityLabel="もう一度生成" onPress={regen} style={hit}>
@@ -114,13 +123,13 @@ function TurnError({ errorText, actionable, canRetry, onRetry, onChangeModel }: 
           <Icon name="circle-alert" size={18} strokeWidth={2.3} color={theme.red} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>応答を作れませんでした</Text>
-          <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{turnErrorBody(errorText)}</Text>
+          <Text accessibilityRole="header" style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>応答を作れませんでした</Text>
+          <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{turnErrorBody(errorText)}</Text>
         </View>
       </View>
       {open && detail ? (
         <View style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.codebg }}>
-          <Text selectable style={{ fontFamily: MONO, fontSize: 12.5, lineHeight: 20, color: theme.fg2 }}>{detail}</Text>
+          <Text selectable style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 20, color: theme.fg2 }}>{detail}</Text>
         </View>
       ) : null}
       {actionable ? (
@@ -130,7 +139,7 @@ function TurnError({ errorText, actionable, canRetry, onRetry, onChangeModel }: 
             <Tap onPress={onRetry} accessibilityLabel="もう一度試す"
               style={{ flex: 1.3, height: 48, borderRadius: 24, backgroundColor: theme.inv, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               <Icon name="rotate-cw" size={16} strokeWidth={2.4} color={theme.invfg} />
-              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.invfg }}>もう一度試す</Text>
+              <Text style={{ fontSize: 15, lineHeight: 20, ...fontStyle('600'), color: theme.invfg }}>もう一度試す</Text>
             </Tap>
           ) : null}
         </View>
@@ -138,7 +147,7 @@ function TurnError({ errorText, actionable, canRetry, onRetry, onChangeModel }: 
       {detail ? (
         <Tap accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
           style={{ alignSelf: 'center', height: 44, marginTop: -10, marginBottom: -12, paddingHorizontal: 10, justifyContent: 'center' }}>
-          <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{open ? '詳細を閉じる' : 'エラーの詳細'}</Text>
+          <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg2 }}>{open ? '詳細を閉じる' : 'エラーの詳細'}</Text>
         </Tap>
       ) : null}
     </View>
@@ -151,7 +160,7 @@ function Stopped({ canRegen, onRegenerate }: { canRegen: boolean; onRegenerate: 
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="square" size={12} strokeWidth={2.6} color={theme.fg2} />
-        <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>生成を停止しました</Text>
+        <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>生成を停止しました</Text>
       </View>
       {canRegen ? (
         <View style={{ flexDirection: 'row', gap: 8 }}>

@@ -2,12 +2,9 @@
 // code with a copy button, lists, quotes, tables and rules. Links open only for http(s) and mailto.
 import React, { memo, useMemo, useState } from 'react';
 import { Linking, ScrollView, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
-import { Tap } from '../../../components';
-import { useTheme, type Theme } from '../../../theme';
+import { CopyButton } from '../../../components';
+import { TABULAR_NUMS, fontStyle, useTheme, type Theme } from '../../../theme';
 import { parseMarkdown, type MdBlock, type MdInline } from '../logic/markdown';
-import { MONO } from './format';
-import { useCopy } from './hooks';
-import { Icon } from './Icon';
 
 export interface TextBase {
   fontSize: number;
@@ -15,13 +12,15 @@ export interface TextBase {
   color: string;
 }
 
+type BlockBase = TextBase & { quoted?: boolean };
+
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 
 function openLink(url: string) {
   if (SAFE_LINK.test(url)) void Linking.openURL(url).catch(() => {});
 }
 
-function renderInline(nodes: MdInline[], theme: Theme, base: TextBase): React.ReactNode[] {
+function renderInline(nodes: MdInline[], theme: Theme, base: BlockBase): React.ReactNode[] {
   return nodes.map((n, i) => {
     switch (n.type) {
       case 'text':
@@ -29,15 +28,15 @@ function renderInline(nodes: MdInline[], theme: Theme, base: TextBase): React.Re
       case 'break':
         return '\n';
       case 'code':
-        // A nested Text cannot take padding or a radius; no-break spaces stand in for the mock's 6 px sides.
+        // A nested Text cannot take padding or a radius; thin spaces keep the chip within the text line.
         return (
-          <Text key={i} style={{ fontFamily: MONO, fontSize: Math.round(base.fontSize * 0.84 * 2) / 2, backgroundColor: theme.fill, color: theme.fg }}>
-            {'\u00A0' + n.text + '\u00A0'}
+          <Text key={i} style={{ ...fontStyle('400', true), fontSize: base.quoted ? 13 : Math.round(base.fontSize * 0.84 * 2) / 2, backgroundColor: base.quoted ? undefined : theme.fill, color: theme.fg }}>
+            {base.quoted ? n.text : `\u2009${n.text}\u2009`}
           </Text>
         );
       case 'strong':
         return (
-          <Text key={i} style={{ fontWeight: '600' }}>
+          <Text key={i} style={fontStyle('600')}>
             {renderInline(n.children, theme, base)}
           </Text>
         );
@@ -71,24 +70,16 @@ function plain(nodes: MdInline[]): string {
 
 function CodeBlock({ lang, text, onSurface }: { lang: string; text: string; onSurface: boolean }) {
   const { theme } = useTheme();
-  const { copied, copy } = useCopy();
   const body = text.replace(/\n+$/, '');
   return (
     <View style={{ borderRadius: 16, backgroundColor: onSurface ? theme.codebg : theme.codebg0, overflow: 'hidden' }}>
-      <View style={{ height: 40, paddingLeft: 14, paddingRight: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: MONO, fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{lang || 'コード'}</Text>
-        <Tap
-          accessibilityLabel={copied ? 'コピーしました' : 'コードをコピー'}
-          onPress={() => void copy(body)}
-          style={{ height: 44, marginVertical: -2, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 }}
-        >
-          {copied ? <Icon name="check" size={14} strokeWidth={2.6} color={theme.green} /> : <Icon name="copy" size={14} strokeWidth={2.2} color={theme.fg2} />}
-          <Text style={{ fontSize: 12, fontWeight: '600', color: theme.fg2 }}>{copied ? 'コピーしました' : 'コピー'}</Text>
-        </Tap>
+      <View style={{ minHeight: 44, paddingLeft: 14, paddingRight: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', true), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{lang || 'コード'}</Text>
+        <CopyButton value={body} onCard={onSurface} accessibilityLabel="コードをコピー" />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled
         contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 12 }}>
-        <Text selectable style={{ fontFamily: MONO, fontSize: 13, lineHeight: 21, color: theme.fg }}>{body}</Text>
+        <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}>{body}</Text>
       </ScrollView>
     </View>
   );
@@ -101,7 +92,7 @@ function textWidth(s: string): number {
   return w;
 }
 
-function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; base: TextBase }) {
+function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; base: BlockBase }) {
   const { theme } = useTheme();
   const window = useWindowDimensions().width;
   const [avail, setAvail] = useState(window - 32);
@@ -117,7 +108,7 @@ function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; ba
       borderTopWidth: !head && r > 0 ? 1 : 0, borderTopColor: theme.line }}>
       {widths.map((w, c) => (
         <View key={c} style={{ width: w, flexGrow: w, paddingRight: 14, paddingVertical: head ? 9 : 10 }}>
-          <Text selectable style={{ fontSize: head ? 13 : 14, lineHeight: 20, fontWeight: head ? '600' : '400',
+          <Text selectable style={{ fontSize: head ? 13 : 14, lineHeight: 20, ...fontStyle(head ? '600' : '400'),
             color: head ? theme.fg2 : base.color, textAlign: block.align[c] ?? 'left' }}>
             {cells[c] ? renderInline(cells[c], theme, { ...base, fontSize: 14, lineHeight: 20 }) : ''}
           </Text>
@@ -138,7 +129,7 @@ function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; ba
   );
 }
 
-function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, { type: 'list' }>; base: TextBase; depth: number; onSurface: boolean }) {
+function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, { type: 'list' }>; base: BlockBase; depth: number; onSurface: boolean }) {
   const { theme } = useTheme();
   const digits = String(block.start + block.items.length - 1).length;
   const dot = (base.lineHeight - 5) / 2;
@@ -147,7 +138,7 @@ function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, 
       {block.items.map((item, i) => (
         <View key={i} style={{ flexDirection: 'row', gap: block.ordered ? 6 : 10 }}>
           {block.ordered ? (
-            <Text style={{ width: 10 + 8 * digits, fontSize: base.fontSize, lineHeight: base.lineHeight, color: theme.fg2 }}>
+            <Text style={{ width: 10 + 8 * digits, ...TABULAR_NUMS, ...fontStyle(), fontSize: base.fontSize, lineHeight: base.lineHeight, color: theme.fg2 }}>
               {`${block.start + i}.`}
             </Text>
           ) : (
@@ -165,12 +156,12 @@ function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, 
 
 const HEADING: Record<number, [number, number]> = { 1: [22, 30], 2: [19, 28] };
 
-function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base: TextBase; depth: number; first: boolean; onSurface: boolean }) {
+function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base: BlockBase; depth: number; first: boolean; onSurface: boolean }) {
   const { theme } = useTheme();
   switch (block.type) {
     case 'heading': {
       const [fontSize, lineHeight] = HEADING[block.level] ?? [17, 26];
-      const style: TextStyle = { marginTop: first ? 0 : 6, fontSize, lineHeight, fontWeight: '600', color: base.color };
+      const style: TextStyle = { marginTop: first ? 0 : 6, fontSize, lineHeight, ...fontStyle('600'), color: base.color };
       return (
         <Text selectable accessibilityRole="header" style={style}>
           {renderInline(block.children, theme, { ...base, fontSize, lineHeight })}
@@ -179,7 +170,7 @@ function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base:
     }
     case 'paragraph':
       return (
-        <Text selectable style={base}>
+        <Text selectable style={[fontStyle(), { fontSize: base.fontSize, lineHeight: base.lineHeight, color: base.color }]}>
           {renderInline(block.children, theme, base)}
         </Text>
       );
@@ -188,7 +179,7 @@ function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base:
     case 'list':
       return <ListBlock block={block} base={base} depth={depth} onSurface={onSurface} />;
     case 'blockquote': {
-      const quote = { fontSize: base.fontSize - 1, lineHeight: base.lineHeight - 2, color: theme.fg2 };
+      const quote = { quoted: true, fontSize: base.fontSize - 1, lineHeight: base.lineHeight - 2, color: theme.fg2 };
       return (
         <View style={{ paddingVertical: 2, paddingLeft: 14, borderLeftWidth: 3, borderLeftColor: theme.fill2 }}>
           <Blocks blocks={block.children} base={quote} depth={depth + 1} onSurface={onSurface} gap={6} />
@@ -204,7 +195,7 @@ function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base:
 
 export function Blocks({ blocks, base, depth = 0, onSurface = false, gap = 10 }: {
   blocks: MdBlock[];
-  base: TextBase;
+  base: BlockBase;
   depth?: number;
   onSurface?: boolean;
   gap?: number;

@@ -92,10 +92,14 @@ export function pushRecent(list: string[], q: string, max = 8) {
   return q ? [q, ...list.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, max) : list;
 }
 
-/** "11/28 (土)", with the year when it is not this year. */
+/** Search and archive use local calendar days, not rolling 24-hour periods. */
 export function dayLabel(ms: number, now = new Date()): string {
   if (!ms) return '';
   const d = new Date(ms);
-  const md = `${d.getMonth() + 1}/${d.getDate()} (${'日月火水木金土'[d.getDay()]})`;
-  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}/${md}`;
+  const day = (v: Date) => Date.UTC(v.getFullYear(), v.getMonth(), v.getDate());
+  const ago = (day(now) - day(d)) / 86400000;
+  if (ago === 0) return '今日';
+  if (ago === 1) return '昨日';
+  if (ago > 1 && ago < 7) return `${'日月火水木金土'[d.getDay()]}曜`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
 }

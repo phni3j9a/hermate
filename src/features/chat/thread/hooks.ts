@@ -2,6 +2,8 @@ import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
+import { hapticSuccess } from '../../../components/motion';
+
 export { useKeyboardHeight } from '../../../components';
 
 /** Copy text; `copied` stays on for a moment so the button can show its tick (acts.c1 in build.py). */
@@ -12,11 +14,12 @@ export function useCopy(ms = 1500) {
   const copy = useCallback(
     async (text: string) => {
       try {
-        await Clipboard.setStringAsync(text);
+        if (!await Clipboard.setStringAsync(text)) return;
       } catch {
         return;
       }
       clearTimeout(timer.current);
+      hapticSuccess();
       setCopied(true);
       AccessibilityInfo.announceForAccessibility('コピーしました');
       timer.current = setTimeout(() => setCopied(false), ms);

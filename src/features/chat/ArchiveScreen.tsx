@@ -4,11 +4,11 @@ import React, { useEffect, useState } from 'react';
 import { AccessibilityInfo, FlatList, RefreshControl, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BottomSheet, EmptyState, HeaderBack, KeyValue, PillButton, PressableRow, ScreenHeader, SectionLabel, Spinner, useHeaderPad,
+  BottomSheet, EmptyState, HeaderBack, KeyValue, PrimaryButton, PillButton, PressableRow, ScreenHeader, SectionLabel, Spinner, useHeaderPad,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { useSessions } from './hooks/useSessions';
 import { sessionTitle, type SessionSummary } from './logic/history';
 import { ChatIcon, DialogAction, DialogBody, EmptyMark, NoteCard, dayLabel, joinName, useSettled } from './parts';
@@ -80,7 +80,10 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
     </View>
   ) : (
     <EmptyState mark={<EmptyMark icon="archive" />} title="アーカイブはありません"
-      body={'履歴でチャットのメニューから\n「アーカイブ」を選ぶと、ここに移ります。'} style={{ paddingBottom: 80 }} />
+      body={'履歴でチャットのメニューから\n「アーカイブ」を選ぶと、ここに移ります。'} style={{ paddingBottom: 80 }}>
+      <PrimaryButton label="履歴を開く" tone="quiet" style={{ marginTop: 14, height: 48, paddingHorizontal: 22 }}
+        onPress={() => navigation.navigate('Main', { screen: 'Chat', params: { screen: 'ChatHome', params: { openHistory: true } } })} />
+    </EmptyState>
   );
 
   return (
@@ -105,7 +108,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
                 style={{ marginVertical: 4, marginHorizontal: 16, height: 44, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.fill,
                   flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <ChatIcon name="check" size={16} strokeWidth={2.6} color={theme.green} />
-                <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, lineHeight: 20, color: theme.fg }}>{note}</Text>
+                <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>{note}</Text>
               </View>
             ) : null}
             {rows.length ? <SectionLabel>{`${rows.length} 件`}</SectionLabel> : null}
@@ -134,7 +137,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
         {sheet ? (
           <>
             {sheet.preview ? (
-              <Text numberOfLines={4} style={{ marginTop: 2, paddingHorizontal: 4, fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+              <Text numberOfLines={4} style={{ marginTop: 2, paddingHorizontal: 4, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
                 {sheet.preview.replace(/\s+/g, ' ').trim()}
               </Text>
             ) : null}
@@ -176,7 +179,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
 
 function Value({ children }: { children: string }) {
   const { theme } = useTheme();
-  return <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 22, color: theme.fg }}>{children}</Text>;
+  return <Text numberOfLines={1} style={{ ...TABULAR_NUMS, flexShrink: 1, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{children}</Text>;
 }
 
 function ArchivedRow({ row, onOpen, onRestore }: { row: SessionSummary; onOpen: () => void; onRestore: () => void }) {
@@ -187,8 +190,8 @@ function ArchivedRow({ row, onOpen, onRestore }: { row: SessionSummary; onOpen: 
     <View style={{ height: 68, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <PressableRow accessibilityLabel={joinName(title, 'の詳細')} onPress={onOpen}
         style={{ flex: 1, minWidth: 0, height: 68, paddingLeft: 16, justifyContent: 'center', gap: 2 }}>
-        <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>{title}</Text>
-        <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sub}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{title}</Text>
+        <Text numberOfLines={1} style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sub}</Text>
       </PressableRow>
       <PillButton label="戻す" accessibilityLabel={joinName(title, 'を履歴に戻す')} onPress={onRestore}
         leading={<ChatIcon name="archive-restore" size={15} strokeWidth={2.2} />} />

@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
+import { fetchApprovals } from '../../notifications/inbox-api';
 import * as api from '../logic/api';
 import { groupSessions, type SessionSummary } from '../logic/history';
-export function useSessions({ archived = false } = {}) {
+export function useSessions({ archived = false, approvals = false } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
   const [rows, setRows] = useState<SessionSummary[]>([]),
     [loading, setLoading] = useState(false),
     [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!approvals) return;
+    let live = true;
+    setWaiting(new Set());
+    if (auth.state === 'connected') void fetchApprovals(client, [api.chatProfile()]).then((cards) => {
+      if (live) setWaiting(new Set(cards.map((card) => card.sessionId)));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [approvals, auth.state, auth.origin, auth.username, client]);
   const seq = useRef(0),
     epoch = useRef(0);
   const refresh = useCallback(async () => {
@@ -73,6 +84,7 @@ export function useSessions({ archived = false } = {}) {
   return {
     rows,
     sections,
+    waiting,
     loading,
     error,
     refresh,

@@ -2,6 +2,7 @@ import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import type { ConnectionState } from '../../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from './attachments';
+import { terminalExitCode } from '../thread/format';
 export type Wire = Record<string, unknown>;
 const obj = (v: unknown): Wire => (v && typeof v === 'object' ? (v as Wire) : {});
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -30,6 +31,7 @@ export type ToolPart = {
   preview: string;
   progress: string;
   output: string;
+  exitCode?: number | null;
   status: 'running' | 'done' | 'error';
   startedAt: number | null;
   endedAt: number | null;
@@ -187,7 +189,8 @@ function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
         t.args = r.args;
         t.preview = r.labels?.map((l) => l.text).join(' · ') || r.context || '';
         t.startedAt = r.timestamp ? r.timestamp * 1000 : null;
-        t.status = r.is_error ? 'error' : 'done';
+        t.exitCode = t.name === 'terminal' ? terminalExitCode(text) : null;
+        t.status = r.is_error || t.exitCode ? 'error' : 'done';
         a.parts.push(t);
       } else {
         if (text) a.parts.push({ type: 'text', text });
@@ -209,6 +212,7 @@ export type ThreadAction =
   | { type: 'snapshot'; snapshot: ChatSnapshot }
   | { type: 'transcriptPage'; page: StoredTranscriptResult; cursor?: string; replace?: boolean }
   | { type: 'event'; event: GatewayEvent; at?: number }
+  | { type: 'discard'; id: string }
   | { type: 'submitLocal'; id: string; text: string; submissionId?: string; attachments?: Attachment[] }
   | { type: 'submitResult' | 'receipt'; id: string; result: Wire }
   | { type: 'submitUnknown'; id: string }
@@ -267,6 +271,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         hasOlder: !!a.page.next_cursor,
       };
     }
+    case 'discard':
+      return { ...s, items: s.items.filter((i) => !(i.id === a.id && i.type === 'user' && i.submissionId && i.status === 'failed')) };
     case 'submitLocal': {
       // a retry reuses its row: same id, the submission id it is sent under now
       const submissionId = a.submissionId ?? a.id;
@@ -392,8 +398,9 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
     if (type === 'tool.complete') {
       v.endedAt = a.at ?? null;
       v.output = str(p.result_text) || str(p.summary) || output(p.result) || str(p.error);
+      v.exitCode = v.name === 'terminal' ? terminalExitCode(p.result) ?? terminalExitCode(v.output) : null;
       v.status =
-        p.error ||
+        v.exitCode || p.error ||
         obj(p.result).error ||
         ['error', 'failed', 'failure', 'timeout'].includes(str(obj(p.result).status))
           ? 'error'

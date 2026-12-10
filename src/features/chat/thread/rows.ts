@@ -73,6 +73,7 @@ function mergeTool(a: ToolPart, b: ToolPart): ToolPart {
     args: objectArgs(a.args) ? a.args : (b.args ?? a.args),
     preview: b.preview || a.preview,
     progress: b.progress || a.progress,
+    exitCode: b.exitCode ?? a.exitCode,
     output: b.output || a.output,
     status: b.status,
     startedAt: a.startedAt ?? b.startedAt,

@@ -16,7 +16,7 @@ import PinOff from 'lucide-react-native/icons/pin-off';
 import TextSearch from 'lucide-react-native/icons/text-search';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import { Tap, usePresence } from '../../components';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { Fill } from './thread/Fill';
 import { useKeyboardHeight } from './thread/hooks';
 import { Icon, type ThreadIconName } from './thread/Icon';
@@ -88,7 +88,7 @@ export function PopRow({ icon, iconColor, label, onPress, trailing, accessibilit
     <RoundRow radius={16} accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
       style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       {icon ? <ChatIcon name={icon} size={19} strokeWidth={2} color={iconColor ?? theme.fg} /> : null}
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, fontWeight: '500', color: theme.fg }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>{label}</Text>
       {trailing}
     </RoundRow>
   );
@@ -116,7 +116,7 @@ export function DialogAction({ label, icon, tone = 'secondary', disabled, onPres
       style={{ flex: 1, height: 48, borderRadius: 24, backgroundColor: bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
     >
       {icon ? <ChatIcon name={icon} size={17} strokeWidth={2.2} color={tone === 'danger' ? theme.red : fg} /> : null}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, fontWeight: '600', color: fg, textAlign: 'center' }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 22, ...fontStyle('600'), color: fg, textAlign: 'center' }}>{label}</Text>
     </Tap>
   );
 }
@@ -158,7 +158,7 @@ export function ChatDialog({ visible, onClose, title, alert, children }: {
             transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
           }}
         >
-          <Text accessibilityRole="header" style={{ fontSize: 18, fontWeight: '600', lineHeight: 26, color: theme.fg }}>{title}</Text>
+          <Text accessibilityRole="header" style={{ fontSize: 18, ...fontStyle('600'), lineHeight: 26, color: theme.fg }}>{title}</Text>
           {children}
         </Animated.View>
       </View>
@@ -171,7 +171,7 @@ export function DialogBody({ children, style }: { children: string; style?: Styl
   const { theme } = useTheme();
   return (
     <View style={style}>
-      <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{children}</Text>
+      <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{children}</Text>
     </View>
   );
 }
@@ -184,7 +184,7 @@ export function NoteCard({ icon, children, style }: { icon: ChatIconName; childr
       <View style={{ height: 20, justifyContent: 'center' }}>
         <ChatIcon name={icon} size={16} strokeWidth={2} color={theme.fg2} />
       </View>
-      <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
+      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
     </View>
   );
 }

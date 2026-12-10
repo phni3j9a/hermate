@@ -3,6 +3,7 @@
 // attachments), attachments named by stored rows, transcription, and the TEST_PROFILE_ONLY HTTP guard.
 import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/attachments';
+import { dayLabel } from '../src/features/chat/logic/history';
 import * as D from '../src/features/chat/logic/dictation';
 import * as api from '../src/features/chat/logic/api';
 import * as T from '../src/features/chat/logic/thread';
@@ -148,6 +149,13 @@ const io: A.AttachIO = { base64: async (uri) => Buffer.from('bytes of ' + uri).t
   assert.deepEqual(A.takeHandoff('hi'), []);
 }
 
+// Local midnight, across month/year boundaries (the elapsed hours need not divide by 24).
+const today = new Date(2026, 0, 2, 0, 5);
+for (const [date, label] of [[2, '今日'], [1, '昨日'], [-2, '月曜'], [-29, '12/2']] as const) {
+  assert.equal(dayLabel(+new Date(2026, 0, date, 23), today), label);
+}
+assert.equal(dayLabel(0), '');
+
 // --- dictation ---
 assert.equal(D.audioDataUrl('QUJD'), 'data:audio/mp4;base64,QUJD');
 assert.equal(D.insertTranscript('', ' 出張の持ち物 '), '出張の持ち物');
@@ -175,6 +183,14 @@ assert.equal(D.levelOf(0), 1);
   await assert.rejects(D.transcribe(answer({ ok: true, transcript: '' }), TEST_PROFILE, 'QUJD'), { message: D.NOTHING_HEARD });
   await assert.rejects(D.transcribe(answer({}), TEST_PROFILE, ''), { message: D.NOTHING_HEARD });
   await assert.rejects(D.transcribe(answer({}, 400), TEST_PROFILE, 'QUJD'), /音声認識の設定/);
+  const unavailable = { ...answer({}, 400), writeRpc: async <R>(method: string, params?: Record<string, unknown>) => {
+    assert.equal(method, 'voice.toggle');
+    assert.deepEqual(params, { profile: TEST_PROFILE, action: 'status' });
+    return { stt_available: false } as R;
+  } };
+  await assert.rejects(D.transcribe(unavailable, TEST_PROFILE, 'QUJD'), { message: D.STT_UNAVAILABLE });
+  assert.equal(D.dictationError({ status: 400 }, false), D.STT_UNAVAILABLE);
+  assert.notEqual(D.dictationError({ status: 400 }, true), D.STT_UNAVAILABLE);
   await assert.rejects(D.transcribe(answer({}, 413), TEST_PROFILE, 'QUJD'), /録音が長すぎます/);
   const noHttp = { requestHttp: async () => { throw Error('No HTTP session'); } };
   await assert.rejects(D.transcribe(noHttp, TEST_PROFILE, 'QUJD'), { message: D.NEED_SIGN_IN });

@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
-import { loadPrefs, type ReasoningEffort } from '../../../storage/prefs-store';
+import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
 import {
@@ -73,7 +73,7 @@ export function useChatThread({
         v = await api.createChat(client, {
           model,
           provider,
-          reasoning: api.toHermesEffort(prefs.defaultReasoningEffort),
+          reasoning: api.toHermesEffort(reasoningLevelOf(prefs)),
           ...s.draft,
         });
       }
@@ -266,14 +266,13 @@ export function useChatThread({
       if (s?.active && !s.snap && !storedSessionId && !s.opening) s.draft = { ...s.draft, model, provider };
       else await change('model', { model, provider });
     },
-    setReasoning: async (e: ReasoningEffort | api.HermesEffort) => {
+    setReasoning: async (e: ReasoningLevel | api.HermesEffort) => {
       const s = scope.current,
         effort = e === 'off' ? 'none' : e;
       if (s?.active && !s.snap && !storedSessionId && !s.opening) s.draft = { ...s.draft, reasoning: effort };
       else await change('reasoning', { effort });
     },
     reconnect: () => client.reconnect(),
-    /** Drops a failed (never delivered) local message from the list. CONTRACT STUB (Wave 1A): the thread track implements it. */
-    discard: (id: string) => void id,
+    discard: (id: string) => dispatch({ type: 'discard', id }),
   };
 }

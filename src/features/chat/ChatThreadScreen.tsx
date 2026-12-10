@@ -4,19 +4,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Text, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, HeaderCircleButton, ScreenHeader, Spinner, Tap } from '../../components';
+import { HeaderCircleButton, ScreenHeader, Spinner, TAB_ROW, useDockFoot } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
-import type { RootScreenProps } from '../../navigation/types';
-import { usePrefs, type ReasoningEffort } from '../../storage/prefs-store';
-import { useTheme } from '../../theme';
+import type { ChatStackScreenProps } from '../../navigation/types';
+import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
+import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
-import { ModelMenu } from './ModelMenu';
+import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
 import { useChatThread } from './hooks/useChatThread';
 import { useModelOptions } from './hooks/useModelOptions';
 import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
 import { takeHandoff } from './logic/attachments';
 import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
+import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
@@ -32,7 +33,7 @@ import { WaitingRow } from './thread/TurnParts';
 /** The mock's room between the status bar and the first message (padding-top 72 under a 28 px status bar). */
 const TOP_ROOM = 72;
 
-export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThread'>) {
+export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'ChatThread'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const storedSessionId = route.params?.storedSessionId;
@@ -50,12 +51,15 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const options = useModelOptions(state.sessionId ?? undefined);
   const keyboard = useKeyboardHeight();
 
+  const dockFoot = useDockFoot();
+  const bottom = keyboard || TAB_ROW + dockFoot;
+
   const [drawer, setDrawer] = useState(false);
-  const [menu, setMenu] = useState(false);
+  const menu = useModelMenu();
   const [picked, setPicked] = useState<string | null>(null);
-  const [effort, setEffort] = useState<ReasoningEffort>(prefs.defaultReasoningEffort);
+  const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelOf(prefs));
   const [text, setText] = useState('');
-  const [dock, setDock] = useState(84);
+  const [dock, setDock] = useState(66);
   const [older, setOlder] = useState(false);
   const [toolKey, setToolKey] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -86,6 +90,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
   const shown = !!streamingRow?.parts.some(({ part }) => part.type !== 'note' && (part.type !== 'text' || part.text.trim() !== ''));
   const tail = streamingRow?.parts.at(-1)?.part;
   const quiet = !state.prompts.length;
+  const clarify = useMemo(() => state.prompts.filter((p) => p.kind !== 'approval'), [state.prompts]);
   const waiting = state.running && !state.banner && quiet && !shown;
   // a running tool has its own spinner and live thinking its own label; the dot covers the rest
   const toolRunning = !!streamingRow?.parts.some(({ part }) => part.type === 'tool' && part.status === 'running');
@@ -135,13 +140,13 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
     void chat.send(typed, undefined, draft.items);
     toBottom();
   };
+  const onDelete = useCallback((id: string) => live.current.discard(id), []);
   const onRetry = useCallback((id: string) => void live.current.retry(id), []);
   const onRegenerate = useCallback(() => {
     void live.current.regenerate();
     list.current?.scrollToOffset({ offset: 0, animated: true });
   }, []);
   const onOpenTool = useCallback((key: string) => setToolKey(key), []);
-  const onChangeModel = useCallback(() => setMenu(true), []);
   const onApproval = useCallback(
     async (p: PendingPrompt, choice: ApprovalChoice) => {
       const a = makeAnchor(live.current.state.items, p, choice);
@@ -167,12 +172,11 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
     if (!storedSessionId && !initialPrompt && !state.items.length) return; // already a fresh chat
     navigation.replace('ChatThread');
   };
-  const closeMenu = useCallback(() => setMenu(false), []);
 
   const renderItem: ListRenderItem<Row> = ({ item }) => (
     <View style={item.kind === 'system' ? { paddingTop: 12, marginBottom: -8 } : { paddingTop: 20 }}>
       {item.kind === 'user' ? (
-        <UserBubble item={item.item} canRetry={canRetry} onRetry={onRetry} />
+        <UserBubble item={item.item} canRetry={canRetry} onRetry={onRetry} onDelete={onDelete} />
       ) : item.kind === 'turn' ? (
         <Turn
           row={item}
@@ -181,7 +185,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
           canRegen={regenOk}
           onOpenTool={onOpenTool}
           onRegenerate={onRegenerate}
-          onChangeModel={onChangeModel}
+          onChangeModel={menu.openMenu}
         />
       ) : (
         <SystemLine row={item} />
@@ -200,19 +204,23 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
       {away ? (
         <View style={{ paddingTop: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Icon name="cloud-off" size={14} strokeWidth={2.2} color={theme.fg2} />
-          <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>応答の続きは、サーバーで進んでいます</Text>
+          <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>応答の続きは、サーバーで進んでいます</Text>
         </View>
       ) : null}
-      {state.prompts.map((p) => (
-        <View key={p.prompt_id} style={{ paddingTop: 20 }}>
-          {p.kind === 'approval' ? (
+      {state.prompts.map((p) =>
+        p.kind === 'approval' ? (
+          <View key={p.prompt_id} style={{ paddingTop: 20 }}>
             <ApprovalCard prompt={p} disabled={!connected} onAnswer={onApproval} />
-          ) : (
-            <ClarifyCard prompt={p} disabled={!connected} onAnswer={onClarify} />
-          )}
+          </View>
+        ) : null,
+      )}
+      {/* the questions of one turn step through a single card (1 / N, 戻る / 次へ, 確定して続行) */}
+      {clarify.length ? (
+        <View style={{ paddingTop: 20 }}>
+          <ClarifyCard prompts={clarify} disabled={!connected} onAnswer={onClarify} />
         </View>
-      ))}
-      <View style={{ height: keyboard + dock + 8 }} />
+      ) : null}
+      <View style={{ height: bottom + dock + 8 + (draft.dictation ? 48 : 0) }} />
     </View>
   );
   const head = (
@@ -250,20 +258,25 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
 
       {empty ? (
         <View pointerEvents="none"
-          style={{ position: 'absolute', top: insets.top + 64, left: 32, right: 32, bottom: dock + keyboard, alignItems: 'center', justifyContent: 'center' }}>
-          <Text accessibilityRole="header"
-            style={{ marginTop: -16, fontSize: 26, fontWeight: '600', lineHeight: 36, letterSpacing: -0.26, color: theme.fg, textAlign: 'center' }}>
+          style={{ position: 'absolute', top: topRoom, left: 32, right: 32, bottom: dock + bottom, alignItems: 'center', justifyContent: 'center' }}>
+          {draft.dictation ? <DictationStatus phase={draft.dictation} /> : <Text accessibilityRole="header"
+            style={{ marginTop: -16, fontSize: 26, ...fontStyle('600'), lineHeight: 36, letterSpacing: -0.26, color: theme.fg, textAlign: 'center' }}>
             何から始めますか？
-          </Text>
+          </Text>}
         </View>
       ) : null}
       {loading && !rows.length ? (
         <View accessible accessibilityLabel="会話を読み込んでいます" pointerEvents="none"
-          style={{ position: 'absolute', top: insets.top + 64, left: 0, right: 0, bottom: dock + keyboard, alignItems: 'center', justifyContent: 'center' }}>
+          style={{ position: 'absolute', top: topRoom, left: 0, right: 0, bottom: dock + bottom, alignItems: 'center', justifyContent: 'center' }}>
           <Spinner size={20} />
         </View>
       ) : null}
 
+      {!empty && draft.dictation ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: bottom + dock + 4, alignItems: 'center' }}>
+          <DictationStatus phase={draft.dictation} />
+        </View>
+      ) : null}
       <Composer
         draft={draft}
         profile={chatProfile()}
@@ -276,7 +289,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
         running={state.running}
         canStop={canStop(state)}
         offline={!connected || !!state.banner}
-        keyboard={keyboard}
+        bottom={bottom}
         onHeight={setDock}
         notice={notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
       />
@@ -293,24 +306,14 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
 
       <ScreenHeader
         left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}
-        center={
-          <Tap
-            accessibilityLabel={`モデルを選択: ${modelName}`}
-            accessibilityState={{ expanded: menu }}
-            onPress={() => setMenu(true)}
-            style={{ height: 44, paddingLeft: 18, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-              flexDirection: 'row', alignItems: 'center', gap: 4 }}
-          >
-            <Text numberOfLines={1} style={{ maxWidth: 200, fontSize: 15, fontWeight: '600', color: theme.fg }}>{modelName}</Text>
-            <AppIcon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
-          </Tap>
-        }
+        center={<ModelPill model={modelName} menu={menu} />}
         right={<HeaderCircleButton icon="square-pen" label="新しいチャット" iconSize={20} onPress={newChat} />}
       />
 
       <ModelMenu
-        visible={menu}
-        onClose={closeMenu}
+        visible={menu.visible}
+        anchor={menu.anchor}
+        onClose={menu.closeMenu}
         value={{ model, reasoning: effort }}
         onPickModel={(m, provider) => {
           setPicked(m);
@@ -336,7 +339,7 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
         }}
       />
 
-      <AttachMenu visible={draft.menu} bottom={keyboard + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={bottom + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
     </View>

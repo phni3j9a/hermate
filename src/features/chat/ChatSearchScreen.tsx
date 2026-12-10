@@ -6,9 +6,9 @@ import { AccessibilityInfo, FlatList, Text, TextInput, View } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState, HeaderBack, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { useChatSearch } from './hooks/useChatSearch';
-import { highlight, relativeTime, sessionTitle, type SessionSummary } from './logic/history';
+import { highlight, dayLabel, sessionTitle, type SessionSummary } from './logic/history';
 import { ChatIcon, NoteCard } from './parts';
 import { friendlyError } from './thread/format';
 
@@ -70,7 +70,7 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
         accessibilityLabel="チャットを検索"
         cursorColor={theme.fg}
         selectionColor={theme.badge}
-        style={{ flex: 1, height: 44, padding: 0, fontSize: 16, color: theme.fg }}
+        style={{ flex: 1, height: 44, padding: 0, ...fontStyle(), lineHeight: 22, fontSize: 16, color: theme.fg }}
       />
       {search.query ? (
         <Tap accessibilityLabel="入力を消す" onPress={() => {
@@ -88,11 +88,11 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
   const recent = (
     <View>
       <View style={{ height: 44, paddingLeft: 16, paddingRight: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>最近の検索</Text>
+        <Text accessibilityRole="header" style={{ lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>最近の検索</Text>
         {search.recent.length ? (
           <Tap accessibilityLabel="最近の検索を消去" onPress={() => void search.clearRecent()}
             style={{ height: 44, paddingHorizontal: 10, justifyContent: 'center' }}>
-            <Text style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>消去</Text>
+            <Text style={{ lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>消去</Text>
           </Tap>
         ) : null}
       </View>
@@ -108,12 +108,12 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
           style={{ height: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}
         >
           <ChatIcon name="history" size={19} strokeWidth={2} color={theme.fg2} />
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, lineHeight: 22, color: theme.fg }}>{t}</Text>
+          <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 16, lineHeight: 22, color: theme.fg }}>{t}</Text>
           <ChatIcon name="arrow-up-left" size={17} strokeWidth={2.2} color={theme.fg2} />
         </PressableRow>
       ))}
       {!search.recent.length ? (
-        <Text style={{ paddingTop: 4, paddingHorizontal: 16, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>最近の検索はありません。</Text>
+        <Text style={{ paddingTop: 4, paddingHorizontal: 16, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>最近の検索はありません。</Text>
       ) : null}
       <NoteCard icon="text-search" style={{ marginTop: 14, marginHorizontal: 16 }}>チャットの名前と、やりとりの本文から探します。</NoteCard>
     </View>
@@ -142,7 +142,7 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
         ListHeaderComponent={
           !q ? recent : hits.length ? (
             <View accessibilityLiveRegion="polite" style={{ height: 44, paddingTop: 4, paddingHorizontal: 16, justifyContent: 'center' }}>
-              <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{`${hits.length} 件のチャット`}</Text>
+              <Text accessibilityRole="header" style={{ ...TABULAR_NUMS, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{`${hits.length} 件のチャット`}</Text>
             </View>
           ) : undefined
         }
@@ -158,7 +158,7 @@ function Hit({ row, query, onPress }: { row: SessionSummary; query: string; onPr
   const { theme } = useTheme();
   const title = sessionTitle(row);
   const line = row.preview ? snippetParts(row.preview, query) : [];
-  const when = relativeTime(row.lastActive);
+  const when = row.pinned ? 'ピン留め' : dayLabel(row.lastActive);
   const mark = { backgroundColor: theme.fill2 };
   return (
     <PressableRow
@@ -167,14 +167,14 @@ function Hit({ row, query, onPress }: { row: SessionSummary; query: string; onPr
       style={{ paddingTop: 10, paddingHorizontal: 16, paddingBottom: 12, gap: 3 }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>
           {highlight(title, query).map((p, i) => (p.hit ? <Text key={i} style={mark}>{p.text}</Text> : p.text))}
         </Text>
-        {when ? <Text style={{ fontSize: 12, lineHeight: 22, color: theme.fg2 }}>{when}</Text> : null}
+        {when ? <Text style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 12, lineHeight: 22, color: theme.fg2 }}>{when}</Text> : null}
       </View>
       {line.length ? (
-        <Text numberOfLines={2} style={{ fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-          {line.map((p, i) => (p.hit ? <Text key={i} style={[mark, { color: theme.fg, fontWeight: '600' }]}>{p.text}</Text> : p.text))}
+        <Text numberOfLines={2} style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          {line.map((p, i) => (p.hit ? <Text key={i} style={[mark, { color: theme.fg, ...fontStyle('600') }]}>{p.text}</Text> : p.text))}
         </Text>
       ) : null}
     </PressableRow>

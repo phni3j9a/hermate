@@ -10,8 +10,8 @@ import {
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { updatePrefs, usePrefs, type ReasoningEffort } from '../../storage/prefs-store';
-import { useTheme } from '../../theme';
+import { updatePrefs, usePrefs, REASONING_LEVELS, reasoningLevelOf, setDefaultReasoning, type ReasoningLevel } from '../../storage/prefs-store';
+import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from './hooks/useModelOptions';
 import { effortLabels, providerForModel, setBotModel, shortModelName, toHermesEffort } from './logic/api';
 import { ChatIcon, joinName, useSettled } from './parts';
@@ -19,13 +19,12 @@ import { InlineNotice } from './thread/ChatBanner';
 import { Fill } from './thread/Fill';
 import { friendlyError } from './thread/format';
 
-/** Only the four depths prefs can keep (オフ / 低 / 中 / 高), with the mock's words for each. */
-const EFFORTS: { value: ReasoningEffort; hint: string }[] = [
-  { value: 'off', hint: '考える時間を取らずに、すぐ答えます。' },
-  { value: 'low', hint: '少しだけ考えます。かんたんな相談向け。' },
-  { value: 'medium', hint: 'ふつうの相談向け。速さと深さのバランス。' },
-  { value: 'high', hint: 'じっくり考えます。返事は遅くなります。' },
-];
+const hints: Record<ReasoningLevel, string> = {
+  off: '考える時間を取らずに、すぐ答えます。', minimal: 'ごく短く考えてから答えます。',
+  low: '少しだけ考えます。かんたんな相談向け。', medium: 'ふつうの相談向け。速さと深さのバランス。',
+  high: 'じっくり考えます。返事は遅くなります。', xhigh: 'さらに深く考えます。手間のかかる作業向け。',
+  max: 'モデルが使える上限まで考えます。', ultra: 'もっとも深く考えます。時間と利用量がかかります。',
+};
 
 /** A provider with more models than this shows its featured ones (or the first ones) until opened. */
 const SHORT_LIST = 8;
@@ -108,8 +107,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   };
   const pick = (c: Choice) => (bot ? pickBot(c) : pickApp(c.model));
 
-  const note = { fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
-  const effort = prefs.defaultReasoningEffort;
+  const note = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
+  const effort = reasoningLevelOf(prefs);
 
   const list = (() => {
     if (groups.length) return null;
@@ -133,7 +132,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom + (failure ? 72 : 0) }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom + (failure ? 72 : 0) }}>
         <View accessibilityRole="radiogroup" accessibilityLabel="モデル">
           {bot ? (
             <Card style={{ marginBottom: 8 }}>
@@ -183,8 +182,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
               <View key={p.slug}>
                 <View accessible accessibilityRole="header" accessibilityLabel={via ? `${p.name}、${via}` : p.name}
                   style={{ height: 40, paddingTop: 4, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{p.name}</Text>
-                  {via ? <Text style={{ fontSize: 13, color: theme.fg2 }}>{via}</Text> : null}
+                  <Text numberOfLines={1} style={{ flexShrink: 1, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{p.name}</Text>
+                  {via ? <Text style={{ ...fontStyle(), lineHeight: 20, fontSize: 13, color: theme.fg2 }}>{via}</Text> : null}
                 </View>
                 <Card>
                   {shown.map((m, i) => {
@@ -203,7 +202,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                       <Separator />
                       <PressableRow accessibilityLabel={`${p.name} のほかの ${rest} 件を表示`} onPress={() => setExpanded((x) => [...x, p.slug])}
                         style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <Text style={{ flex: 1, fontSize: 15, fontWeight: '500', color: theme.fg }}>{`ほかの ${rest} 件を表示`}</Text>
+                        <Text style={{ flex: 1, lineHeight: 22, fontSize: 15, ...fontStyle('500'), color: theme.fg }}>{`ほかの ${rest} 件を表示`}</Text>
                         <ChatIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
                       </PressableRow>
                     </>
@@ -214,31 +213,40 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
           })}
         </View>
 
-        <View style={{ marginTop: 18, gap: 8 }}>
+        <Tap accessibilityLabel="AI プロバイダーを追加" onPress={() => navigation.navigate('Providers')}
+          style={{ alignSelf: 'flex-start', height: 44, marginTop: 6, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <ChatIcon name="plus" size={17} strokeWidth={2.4} color={theme.fg} />
+          <Text style={{ lineHeight: 20, fontSize: 14, ...fontStyle('600'), color: theme.fg }}>AI プロバイダーを追加</Text>
+        </Tap>
+        <View style={{ marginTop: 10, gap: 8 }}>
           <View style={{ paddingHorizontal: 4 }}>
-            <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>思考の深さ</Text>
+            <Text accessibilityRole="header" style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>思考の深さ</Text>
           </View>
           {bot ? (
             <Text style={[note, { paddingHorizontal: 4 }]}>Bot ごとの思考の深さは未対応です。</Text>
           ) : (
             <>
-              <View accessibilityRole="radiogroup" accessibilityLabel="思考の深さ" style={{ flexDirection: 'row', gap: 8 }}>
-                {EFFORTS.map((e) => {
-                  const on = e.value === effort;
-                  const label = effortLabels[toHermesEffort(e.value)];
-                  return (
-                    <Tap key={e.value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
-                      onPress={() => void updatePrefs({ defaultReasoningEffort: e.value }).catch((err) => setFailure(friendlyError(String(err))))}
-                      style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: theme.surface, boxShadow: on ? undefined : theme.elev,
-                        alignItems: 'center', justifyContent: 'center' }}>
-                      {on ? <Fill radius={14} color={theme.inv} /> : null}
-                      <Text style={{ fontSize: 14, fontWeight: '600', color: on ? theme.invfg : theme.fg }}>{label}</Text>
-                    </Tap>
-                  );
-                })}
+              <View accessibilityRole="radiogroup" accessibilityLabel="思考の深さ" style={{ gap: 8 }}>
+                {[REASONING_LEVELS.slice(0, 4), REASONING_LEVELS.slice(4)].map((row) => (
+                  <View key={row[0]} style={{ flexDirection: 'row', gap: 8 }}>
+                    {row.map((level) => {
+                      const on = level === effort;
+                      const label = effortLabels[toHermesEffort(level)];
+                      return (
+                        <Tap key={level} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
+                          onPress={() => void setDefaultReasoning(level).catch((err) => setFailure(friendlyError(String(err))))}
+                          style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: theme.surface, boxShadow: on ? undefined : theme.elev,
+                            alignItems: 'center', justifyContent: 'center' }}>
+                          {on ? <Fill radius={14} color={theme.inv} /> : null}
+                          <Text style={{ lineHeight: 20, fontSize: 14, ...fontStyle('600'), color: on ? theme.invfg : theme.fg }}>{label}</Text>
+                        </Tap>
+                      );
+                    })}
+                  </View>
+                ))}
               </View>
               <Text accessibilityLiveRegion="polite" style={[note, { paddingHorizontal: 4 }]}>
-                {EFFORTS.find((e) => e.value === effort)?.hint ?? ''}
+                {hints[effort]}
               </Text>
             </>
           )}
@@ -286,8 +294,8 @@ function RadioRow({ title, hint, checked, disabled, busy, onPress, minHeight = 6
       style={{ minHeight, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
       <View style={{ flex: 1, minWidth: 0, paddingVertical: 9, gap: 2 }}>
-        <Text style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
-        {hint ? <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text> : null}
+        <Text style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
+        {hint ? <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text> : null}
       </View>
       {busy ? (
         <View style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>

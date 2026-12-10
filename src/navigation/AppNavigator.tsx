@@ -6,8 +6,9 @@ import { DarkTheme, DefaultTheme, NavigationContainer, useNavigationContainerRef
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { View } from 'react-native';
-import { FloatingTabBar } from '../components';
+import { FloatingTabBar, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
 import { useSignInPending } from '../features/auth/sign-in-pending';
@@ -49,22 +50,49 @@ import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { useTheme } from '../theme';
-import type { MainTabParamList, RootStackParamList } from './types';
+import type { ChatStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const ChatStack = createNativeStackNavigator<ChatStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-/** Tabs whose screen draws the dock above the tab bar (Home's input bar). */
+/** The Chat stack draws the input half of the dock. */
 const DOCKED = ['Chat'] as const;
+
+function ChatScreens() {
+  const { theme } = useTheme();
+  return (
+    <ChatStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
+      <ChatStack.Screen name="ChatHome" component={HomeScreen} />
+      <ChatStack.Screen name="ChatThread" component={ChatThreadScreen} options={{ animation: 'fade' }}
+        getId={({ params }) => params?.storedSessionId} />
+    </ChatStack.Navigator>
+  );
+}
+
+function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
+  const hidden = useKeyboardHeight() > 0;
+  const travel = TAB_ROW + useDockFoot() + 16;
+  const motion = useAnimatedStyle(() => ({
+    opacity: withSpring(hidden ? 0 : 1, SPRING_PILL),
+    transform: [{ translateY: withSpring(hidden ? travel : 0, SPRING_PILL) }],
+  }));
+  return (
+    <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+      accessibilityElementsHidden={hidden} style={[{ position: 'absolute', bottom: 0, left: 0, right: 0, height: travel }, motion]}>
+      <FloatingTabBar {...props} dockedRoutes={DOCKED} />
+    </Animated.View>
+  );
+}
 
 function MainTabs() {
   const { theme } = useTheme();
   return (
     <Tab.Navigator
       screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
-      tabBar={(props) => <FloatingTabBar {...props} dockedRoutes={DOCKED} />}
+      tabBar={(props) => <KeyboardAwareTabs {...props} />}
     >
-      <Tab.Screen name="Chat" component={HomeScreen} />
+      <Tab.Screen name="Chat" component={ChatScreens} />
       <Tab.Screen name="Bots" component={BotsScreen} />
       <Tab.Screen name="Connectors" component={ConnectorsScreen} />
     </Tab.Navigator>
@@ -113,7 +141,7 @@ export function AppNavigator() {
   if (snap.booting && snap.state === 'signed_out') return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
 
   return (
-    <NavigationContainer ref={nav} theme={navTheme} onReady={() => setReady(true)}>
+    <NavigationContainer navigationInChildEnabled ref={nav} theme={navTheme} onReady={() => setReady(true)}>
       <Stack.Navigator
         screenOptions={{
           headerShown: false,
@@ -136,7 +164,6 @@ export function AppNavigator() {
             <Stack.Screen name="Push" component={PushSettingsScreen} />
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
-            <Stack.Screen name="ChatThread" component={ChatThreadScreen} />
             <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
             <Stack.Screen name="Archive" component={ArchiveScreen} />
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
