@@ -10,18 +10,15 @@ import {
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
-import { updatePrefs, usePrefs, type Prefs, type ReasoningEffort, type ReasoningLevel } from '../../storage/prefs-store';
+import { updatePrefs, usePrefs, type Prefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
-import { chatProfile, effortLabels, shortModelName, toHermesEffort } from '../chat/logic/api';
+import { chatProfile, shortModelName } from '../chat/logic/api';
+import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { connectionStatus, displayHost, displayUser } from '../connection';
 import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
 import { ServerRow } from './ServerRow';
-
-export const EFFORT_LABEL: Record<ReasoningEffort, string> = { off: 'オフ', low: '低', medium: '中', high: '高' };
-const levelLabel = (level: ReasoningLevel | null, fallback: ReasoningEffort) =>
-  effortLabels[toHermesEffort(level ?? fallback)];
 
 const THEME_OPTIONS = [
   { value: 'system', label: '自動' },
@@ -47,6 +44,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const client = useHermesClient();
   const snap = useAuthState();
   const prefs = usePrefs();
+  const options = useModelOptions();
+  const model = prefs.defaultModel ?? options.model;
   const pushPaired = usePushPaired();
   const [askOut, setAskOut] = useState(false);
   const [providerCount, setProviderCount] = useState<number>();
@@ -82,10 +81,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>チャット</SectionLabel>
         <Card>
-          <ListRow label="既定のモデル" value={prefs.defaultModel ? shortModelName(prefs.defaultModel) : 'サーバーの既定'}
-            onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })} />
-          <Separator />
-          <ListRow label="思考の深さ" value={levelLabel(prefs.defaultReasoningLevel, prefs.defaultReasoningEffort)}
+          <ListRow label="既定のモデル" value={model ? shortModelName(model) : 'サーバーの既定'}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })} />
           <Separator />
           <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />

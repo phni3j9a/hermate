@@ -1,0 +1,55 @@
+import type { ModelCapabilities, ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
+import type { ReasoningLevel } from '../../../storage/prefs-store';
+
+const three: ReasoningLevel[] = ['low', 'medium', 'high'];
+const four: ReasoningLevel[] = [...three, 'xhigh'];
+const five: ReasoningLevel[] = [...four, 'max'];
+const ladder: ReasoningLevel[] = ['off', 'minimal', ...five, 'ultra'];
+
+type Id = string | null | undefined;
+function familyLevels(m: string, p: string): ReasoningLevel[] {
+  if (m.includes('claude')) {
+    if (m.includes('haiku')) {
+      const version = /claude[-_.]haiku[-_.](\d+)(?:[-_.](\d{1,2})(?=$|[-_.]))?/.exec(m);
+      if (!version || +version[1] < 5 || (+version[1] === 5 && +(version[2] ?? 0) < 5)) return [];
+    }
+    if (/claude-(?:fable|mythos|opus-5[.-]5)/.test(m)) return five;
+    if (/claude-(?:3|opus-4[.-][015]|sonnet-4[.-][05]|(?:opus|sonnet)-4-2025)/.test(m)) return ['off', ...four];
+    if (/claude-(?:opus|sonnet)-4[.-]6/.test(m)) return ['off', ...three, 'max'];
+    return ['off', ...five];
+  }
+  if (/^o[134]/.test(m)) return three;
+  if (p === 'openai-codex' || /^gpt-(?:[56]|daybreak)/.test(m)) {
+    if (/^(?:gpt-6-astra(?:-900k)?|gpt-6\.2-(?:astra|sol))$|^gpt-6\.1-sol/.test(m)) return five;
+    if (m.includes('gpt-5.6') || /^gpt-6-(sol|luna)|^gpt-daybreak-blue-latest(?:-900k)?$/.test(m)) return ['off', ...five];
+    return ['off', ...four];
+  }
+  if (/^gemini-4-(hydrogen|neon)/.test(m)) return four;
+  if (m.startsWith('gemini-4')) return three;
+  if (/^gemini-(2\.5|3)/.test(m)) return ['off', ...three];
+  if (/(?:^|[^a-z0-9])k3(?:[^a-z0-9]|$)/.test(m)) return ['low', 'high', 'max'];
+  if (m.startsWith('kimi') || p === 'moonshot') return three;
+  if (/^glm-5[.-]2/.test(m)) return ['high', 'max'];
+  if (/^glm-5[.-]3|^deepseek-(?:v4|r)/.test(m)) return [...three, 'max'];
+  if (m.startsWith('grok')) return /^grok-4\.6(?:-|$)/.test(m.replaceAll('_', '-')) ? four : three;
+  if (p === 'meta' || m.startsWith('muse')) return ['minimal', ...four];
+  return ['off', 'minimal', ...five];
+}
+
+export function supportedEffortsForModel(model?: Id, provider?: Id, capabilities?: ModelCapabilities | null): ReasoningLevel[] {
+  if (capabilities?.reasoning === false) return [];
+  const levels = familyLevels((model ?? '').trim().toLowerCase().split('/').pop()!, (provider ?? '').trim().toLowerCase());
+  return levels.filter(v => v !== 'off' || capabilities?.can_disable_reasoning !== false);
+}
+
+export function clampEffortToModel(current: ReasoningLevel, allowed: readonly ReasoningLevel[]): ReasoningLevel {
+  if (allowed.includes(current)) return current;
+  const enabled = ladder.filter(v => v !== 'off' && allowed.includes(v));
+  return enabled.filter(v => ladder.indexOf(v) < ladder.indexOf(current)).pop() ?? enabled[0] ?? current;
+}
+
+export function capabilitiesForModel(o: ModelOptionsResult, model: Id = o.model, provider: Id = model === o.model ? o.provider : undefined): ModelCapabilities | null {
+  if (!model) return null;
+  const p = provider ? o.providers.find(p => p.slug === provider) : o.providers.find(p => p.models?.includes(model));
+  return p?.capabilities?.[model] ?? null;
+}

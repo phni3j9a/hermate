@@ -14,7 +14,7 @@ import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
-import type { MainTabScreenProps } from '../../navigation/types';
+import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -166,7 +166,7 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
   };
 }
 
-export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
+export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const { theme } = useTheme();
   const client = useHermesClient();
   const rows = useProfiles();

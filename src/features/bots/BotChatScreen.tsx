@@ -6,14 +6,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useDockFoot, useDockPad, useKeyboardHeight } from '../../components';
+import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, type ChatItem, type ToolItem } from '../../hermes/bots/canonical-chat';
 import { markSeen } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
-import type { RootScreenProps } from '../../navigation/types';
+import type { BotsStackScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { promptText, splitAttachments, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { AttachMenu } from '../chat/thread/Attachments';
@@ -72,13 +72,13 @@ function upsertTool(tools: DetailTool[], p: Loose, type: string, at: number): De
   return i < 0 ? [...tools, next] : tools.map((t, j) => j === i ? next : t);
 }
 
-export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>) {
+export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotChat'>) {
   const { profile } = route.params;
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
   const foot = useDockFoot();
-  const dockPad = useDockPad('dockb');
   const keyboard = useKeyboardHeight();
+  const dockBottom = keyboard || TAB_ROW + foot;
   const client = useHermesClient();
   const auth = useAuthState();
   const online = auth.state === 'connected';
@@ -96,7 +96,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   const [cards, setCards] = useState<Prompt[]>([]);
   const [own, setOwnState] = useState<Own | null>(null);
   const [text, setText] = useState('');
-  const [dockH, setDockH] = useState(0);
+  const [dockH, setDockH] = useState(72);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
@@ -416,7 +416,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
     }
   }, [who, lastBot, canRegen, regen, openRoutines, respond, highlight]);
 
-  const room = (dockH || dockPad - 8) + 8 + keyboard; // the dock's height plus the mock's 8 px (dockbpad 84 over a 76 px dock)
+  const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';
   const canSend = (typed || draft.items.length > 0) && !draft.preparing && online && phase === 'ready' && !!sid.current && canWrite;
   const stoppable = online && own?.gen != null && !own.stopping;
@@ -468,8 +468,9 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
         </View>
       ) : null}
 
+      {!keyboard ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: dockBottom + 2, backgroundColor: theme.bg }} /> : null}
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
-        style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 8 : Math.max(0, foot - 8),
+        style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
         {canWrite ? (
           <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
@@ -526,7 +527,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
-      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={keyboard + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View>
   );

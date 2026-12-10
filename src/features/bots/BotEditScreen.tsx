@@ -147,7 +147,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     if (!profile) return;
     setAsking(false);
     setBusy('delete');
-    deleteBot(profile).then(() => navigation.popToTop(), (e: unknown) => {
+    deleteBot(profile).then(() => navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotsHome', pop: true } }), (e: unknown) => {
       toast.show(guardMessage(e));
       setBusy(null);
     });

@@ -12,7 +12,7 @@ import {
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { Icon } from './icons';
-import { Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, RowPill, SearchField, Section, spaced, StatusLine, TwoLine } from './parts';
+import { Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, PlusCircleButton, RowPill, SearchField, Section, spaced, StatusLine, TwoLine } from './parts';
 import { useApps, useConnectFlow } from './use-connectors';
 
 export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>) {
@@ -72,8 +72,10 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
         style={{ height: 68, paddingLeft: 16, paddingRight: action ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Logo muted={needNous} slug={item.slug} url={item.logoUrl} name={item.name} />
         <TwoLine title={item.name} titleStyle={needNous ? { color: theme.fg2 } : undefined}>{stale || item.phase === 'pending' || item.phase === 'off' ? (needNous ? badge.label : <StatusLine badge={badge} />) : sub}</TwoLine>
-        {action ? (
-          <RowPill label={action.label} disabled={blocked} accessibilityLabel={`${spaced(item.name)}${stale ? 'を再接続' : 'をつなぐ'}`}
+        {action?.kind === 'connect' ? (
+          <PlusCircleButton disabled={blocked} accessibilityLabel={`${spaced(item.name)}をつなぐ`} onPress={() => openSheet(item)} />
+        ) : action ? (
+          <RowPill label={action.label} disabled={blocked} accessibilityLabel={`${spaced(item.name)}を再接続`}
             onPress={() => openSheet(item)} />
         ) : item.phase === 'connected' ? (
           <View style={{ paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>

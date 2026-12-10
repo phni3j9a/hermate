@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
 import { modelOptions } from '../logic/api';
-const cache = new WeakMap<object, Map<string, ModelOptionsResult>>();
+let cache = new WeakMap<object, Map<string, ModelOptionsResult>>();
+const listeners = new Set<() => void>();
+export function invalidateModelOptions() {
+  cache = new WeakMap();
+  for (const refresh of listeners) refresh();
+}
 export function useModelOptions(sessionId?: string, profile?: string) {
   const client = useHermesClient(),
     auth = useAuthState(),
@@ -32,8 +37,9 @@ export function useModelOptions(sessionId?: string, profile?: string) {
   useEffect(() => {
     set(cache.get(client)?.get(key) ?? { providers: [] });
     setLoading(false);
-    if (auth.state === 'connected') void refresh();
+    if (auth.state === 'connected') { listeners.add(refresh); void refresh(); }
     return () => {
+      listeners.delete(refresh);
       ++seq.current;
     };
   }, [auth.state, key, client, refresh]);

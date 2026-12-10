@@ -47,7 +47,7 @@ function set(next: Prefs) {
   for (const l of listeners) l();
 }
 
-/** Reads the stored prefs once; later calls return the same promise. */
+/** Reads the stored prefs once; later calls return the latest preferences. */
 export function loadPrefs(): Promise<Prefs> {
   loaded ??= AsyncStorage.getItem(KEY)
     .then((raw) => {
@@ -67,7 +67,7 @@ export function loadPrefs(): Promise<Prefs> {
       loaded = null; // a failed read is retried; updatePrefs never writes over a copy it could not read
       throw e;
     });
-  return loaded;
+  return loaded.then(() => current);
 }
 
 export async function updatePrefs(

@@ -1,6 +1,6 @@
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
 import type {
-  StoredTranscriptResult,
+  ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
   ModelOptionsResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
@@ -219,21 +219,28 @@ export const modelOptions = (t: ChatTransport, id?: string, profile?: string) =>
     ...(profile && { profile }),
   });
 export const providerForModel = (o: ModelOptionsResult, m: string) =>
+  (o.model === m ? o.provider : null) ??
   o.providers.find((p) => p.is_current && p.models?.includes(m))?.slug ??
   o.providers.find((p) => p.models?.includes(m))?.slug ??
   null;
-export async function setBotModel(
-  t: ChatTransport,
-  profile: string,
-  model: string | null,
-  provider: string | null,
-) {
-  if (!model || !provider) throw Error('このサーバーではモデルの指定を解除できません');
-  const r = await t.writeRpc<{ applied?: { model?: boolean }; confirm_message?: string }>('profiles.configure', {
-    name: profile,
-    model,
-    provider,
-  });
-  if (!r.applied?.model) throw Error(r.confirm_message || 'モデルを設定できませんでした');
-  return r;
+export async function getProfileReasoning(t: ChatTransport, profile: string, sessionId?: string): Promise<ReasoningLevel | null> {
+  const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'reasoning', profile, ...(sessionId && { session_id: sessionId }) });
+  const level = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (level === 'off') return 'off';
+  return Object.hasOwn(effortLabels, level) ? fromHermesEffort(level as HermesEffort) : null;
 }
+export function setProfileReasoning(t: ChatTransport, profile: string, level: ReasoningLevel, sessionId?: string) {
+  return t.writeRpc<ConfigSetResult>('config.set', { key: 'reasoning', value: toHermesEffort(level), scope: 'global', profile, ...(sessionId && { session_id: sessionId }) });
+}
+type ModelWriteOptions = { confirmExpensive?: boolean };
+export async function setBotModel(t: ChatTransport, profile: string, model: string | null, provider: string | null, opts?: ModelWriteOptions) {
+  if (!model || !provider) throw Error('このサーバーではモデルの指定を解除できません');
+  const r = await t.writeRpc<ProfilesConfigureResult>('profiles.configure', {
+    name: profile, model, provider, ...(opts?.confirmExpensive && { confirm_expensive_model: true }),
+  });
+  if (r.confirm_required) return { ok: false, confirmRequired: true, confirmMessage: r.confirm_message || 'このモデルの選択には確認が必要です' } as const;
+  if (!r.applied?.model) throw Error(r.confirm_message || 'モデルを設定できませんでした');
+  return { ok: true } as const;
+}
+export const setDefaultModel = (t: ChatTransport, model: string, provider: string, opts?: ModelWriteOptions) =>
+  setBotModel(t, chatProfile(), model, provider, opts);

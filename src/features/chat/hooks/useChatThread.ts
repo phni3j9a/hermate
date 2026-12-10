@@ -266,8 +266,8 @@ export function useChatThread({
     answerClarify: (p: PendingPrompt, a: string) => answer(p, a, false),
     setModel: async (model: string, provider: string) => {
       const s = scope.current;
-      if (s?.active && !s.snap && !storedSessionId && !s.opening) s.draft = { ...s.draft, model, provider };
-      else await change('model', { model, provider });
+      if (s?.active && !s.snap && !storedSessionId && !s.opening) { s.draft = { ...s.draft, model, provider }; return true; }
+      return change('model', { model, provider });
     },
     setReasoning: async (e: ReasoningLevel | api.HermesEffort) => {
       const s = scope.current,

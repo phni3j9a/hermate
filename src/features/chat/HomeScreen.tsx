@@ -5,17 +5,18 @@ import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, HeaderCircleButton, ScreenHeader, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useDockPad,
+  AppIcon, ConfirmDialog, HeaderCircleButton, ScreenHeader, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useDockPad,
 } from '../../components';
-import { useAuthState } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { ChatStackScreenProps } from '../../navigation/types';
-import { reasoningLevelOf, setDefaultReasoning, updatePrefs, usePrefs } from '../../storage/prefs-store';
+import { reasoningLevelOf, setDefaultReasoning, type ReasoningLevel, updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
-import { useModelOptions } from './hooks/useModelOptions';
-import { chatProfile, shortModelName } from './logic/api';
+import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
+import { chatProfile, setDefaultModel, setProfileReasoning, shortModelName } from './logic/api';
+import { capabilitiesForModel, clampEffortToModel, supportedEffortsForModel } from './logic/effort';
 import { setHandoff } from './logic/attachments';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
@@ -44,7 +45,29 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
     navigation.setParams({ openHistory: undefined });
   }, [route.params?.openHistory, navigation]);
 
-  const current = prefs.defaultModel ?? options.model ?? null;
+  const client = useHermesClient();
+  const [pending, setPending] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ model: string; provider: string; message: string } | null>(null);
+  const pickReasoning = async (level: ReasoningLevel) => {
+    await setDefaultReasoning(level);
+    if (snap.state === 'connected') await setProfileReasoning(client, chatProfile(), level).catch(() => flash('サーバーに思考の設定を保存できませんでした'));
+  };
+  const pickModel = async (model: string, provider: string, confirmExpensive = false) => {
+    if (pending && !confirmExpensive) return;
+    setPending(model);
+    setConfirm(null);
+    try {
+      const result = await setDefaultModel(client, model, provider, { confirmExpensive });
+      if (!result.ok) { setConfirm({ model, provider, message: result.confirmMessage }); return; }
+      invalidateModelOptions();
+      await updatePrefs({ defaultModel: model });
+      const effort = reasoningLevelOf(prefs);
+      const next = clampEffortToModel(effort, supportedEffortsForModel(model, provider, capabilitiesForModel(options, model, provider)));
+      if (next !== effort) await pickReasoning(next);
+    } catch { flash('モデルの設定を保存できませんでした'); }
+    setPending(null);
+  };
+  const current = pending ?? prefs.defaultModel ?? options.model ?? null;
   const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
   const ready = (typed || draft.items.length > 0) && !draft.preparing;
@@ -52,7 +75,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const barBottom = keyboard || TAB_ROW + foot;
 
   const send = () => {
-    if (!ready) return;
+    if (!ready || pending) return;
     setHandoff(text.trim(), draft.items);
     navigation.navigate('ChatThread', { initialPrompt: text.trim() });
     setText('');
@@ -110,7 +133,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
       >
         <FlashNote note={note} />
         <InputBar draft={draft} profile={chatProfile()} value={text} onChangeText={setText} placeholder="メッセージを入力"
-          onSend={send} canSend={ready} />
+          onSend={send} canSend={ready && !pending} />
       </View>
 
       <ScreenHeader
@@ -122,11 +145,14 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
         visible={menu.visible}
         anchor={menu.anchor}
         onClose={menu.closeMenu}
-        value={{ model: prefs.defaultModel, reasoning: reasoningLevelOf(prefs) }}
-        onPickModel={(m) => void updatePrefs({ defaultModel: m }).catch(() => {})}
-        onPickReasoning={(e) => void setDefaultReasoning(e).catch(() => {})}
+        value={{ model: current, reasoning: reasoningLevelOf(prefs) }}
+        onPickModel={pickModel}
+        onPickReasoning={(e) => void pickReasoning(e).catch(() => flash('思考の設定を保存できませんでした'))}
         onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}
       />
+
+      <ConfirmDialog visible={!!confirm} title="モデルを変更しますか？" body={confirm?.message ?? ''} confirmLabel="変更" confirmIcon="check"
+        onCancel={() => { setConfirm(null); setPending(null); }} onConfirm={() => confirm && void pickModel(confirm.model, confirm.provider, true)} />
 
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={barBottom + bar - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 

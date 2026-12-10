@@ -13,6 +13,7 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
 import { useChatThread } from './hooks/useChatThread';
 import { useModelOptions } from './hooks/useModelOptions';
+import { capabilitiesForModel, clampEffortToModel, supportedEffortsForModel } from './logic/effort';
 import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
 import { takeHandoff } from './logic/attachments';
 import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
@@ -315,9 +316,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         anchor={menu.anchor}
         onClose={menu.closeMenu}
         value={{ model, reasoning: effort }}
-        onPickModel={(m, provider) => {
+        onPickModel={async (m, provider) => {
+          if (!await live.current.setModel(m, provider)) return;
           setPicked(m);
-          void live.current.setModel(m, provider);
+          const next = clampEffortToModel(effort, supportedEffortsForModel(m, provider, capabilitiesForModel(options, m, provider)));
+          if (next !== effort) { setEffort(next); await live.current.setReasoning(next); }
         }}
         onPickReasoning={(e) => {
           setEffort(e);

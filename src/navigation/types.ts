@@ -11,9 +11,15 @@ export type ChatStackParamList = {
   ChatThread: { storedSessionId?: string; initialPrompt?: string } | undefined;
 };
 
+export type BotsStackParamList = {
+  BotsHome: undefined;
+  BotChat: { profile: string };
+  Group: { groupId: string; profile?: string };
+};
+
 export type MainTabParamList = {
   Chat: NavigatorScreenParams<ChatStackParamList> | undefined;
-  Bots: undefined;
+  Bots: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
 };
 
@@ -28,7 +34,7 @@ export type RootStackParamList = {
   Archive: undefined;
   ModelPicker: { scope: 'app' } | { scope: 'bot'; profile: string };
   // 1C Bots. BotEdit without a profile creates a Bot.
-  BotChat: { profile: string };
+  BotChat: BotsStackParamList['BotChat'];
   BotDetail: { profile: string };
   BotEdit: { profile?: string } | undefined;
   BotSearch: undefined;
@@ -57,7 +63,7 @@ export type RootStackParamList = {
   Providers: undefined;
   ApiKeys: undefined;
   // 2D Groups & Computer Use
-  Group: { groupId: string; profile?: string };
+  Group: BotsStackParamList['Group'];
   GroupNew: undefined;
   GroupDetail: { groupId: string; profile?: string };
   Computer: { profile: string };
@@ -71,6 +77,10 @@ export type MainTabScreenProps<K extends keyof MainTabParamList> = CompositeScre
 
 export type ChatStackScreenProps<K extends keyof ChatStackParamList> = CompositeScreenProps<
   NativeStackScreenProps<ChatStackParamList, K>, MainTabScreenProps<'Chat'>
+>;
+
+export type BotsStackScreenProps<K extends keyof BotsStackParamList> = CompositeScreenProps<
+  NativeStackScreenProps<BotsStackParamList, K>, MainTabScreenProps<'Bots'>
 >;
 
 declare global {

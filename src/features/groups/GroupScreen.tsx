@@ -10,14 +10,14 @@ import {
   ScreenHeader,
   SecondaryButton,
   Spinner,
-  Tap,
+  TAB_ROW, Tap,
   useDockFoot,
   useKeyboardHeight,
 } from '../../components';
 import { memberName, isLead, pausedActions, pendingAction, timeline, type Action } from '../../hermes/groups/group-format';
 import { attachmentKind, checkGroupAttachments, type ManifestEntry, rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import { uuid } from '../chat/logic/api';
-import type { RootScreenProps } from '../../navigation/types';
+import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark, UserBubble } from '../bots/chat-parts';
 import { ToolRow } from '../chat/thread/TurnParts';
@@ -34,7 +34,7 @@ import { useRoom } from './use-room';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 
-export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
+export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
   const windowHeight = useWindowDimensions().height;
   const { groupId, profile } = route.params,
     { state, events, error, api, refresh } = useRoom(groupId, profile);
@@ -52,6 +52,7 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
   const held = useRef({ key: '', id: '', uploads: [] as string[] });
   const recipient = useRef<React.ComponentRef<typeof View>>(null);
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
+  const dockBottom = keyboard || TAB_ROW + foot;
   const [dockH, setDockH] = useState(72);
   const { note, flash } = useFlash(), draft = useComposerDraft(flash);
   const items = useMemo(() => timeline(events, room?.members ?? []).reverse(), [events, room?.members]);
@@ -248,7 +249,7 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
           }}
         data={items}
         keyExtractor={(i) => i.key}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: dockH + 8 + keyboard, paddingBottom: top + (search ? 116 : 72), gap: 18 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: dockH + 8 + dockBottom, paddingBottom: top + (search ? 116 : 72), gap: 18 }}
         ListEmptyComponent={
           // a View: the inverted list un-flips its empty component through the element's style prop
           <View style={{ alignItems: 'center', paddingVertical: 24 }}>
@@ -324,8 +325,9 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
           );
         }}
       />
+      {!keyboard ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: dockBottom + 2, backgroundColor: theme.bg }} /> : null}
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
-        style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, paddingBottom: keyboard ? 8 : Math.max(0, foot - 8),
+        style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
         <FlashNote note={note} />
         {blocked || error || failure ? (
@@ -465,7 +467,7 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={selectedTool ? detail ?? lastDetail.current : null} onClose={() => setSelectedTool(null)} />
-      <AttachMenu visible={draft.menu} anchor={draft.anchor} bottom={keyboard + dockH - 2} onClose={draft.closeMenu} onPick={draft.pick} />
+      <AttachMenu visible={draft.menu} anchor={draft.anchor} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={draft.pick} />
       <FloatingPopover visible={picker} onClose={() => setPicker(false)} width={272} accessibilityLabel="宛先"
         anchor={anchor && { ...anchor, height: Math.max(anchor.height, windowHeight - anchor.y) }}>
         <View style={{ padding: 6 }}>

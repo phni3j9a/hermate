@@ -49,7 +49,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
         } catch {
           Alert.alert('グループは作成しました', '目的を保存できませんでした。グループ詳細で設定してください。');
         }
-      navigation.replace('Group', { groupId: room.room_id });
+      navigation.popTo('Main', { screen: 'Bots', params: { screen: 'Group', params: { groupId: room.room_id }, initial: false } });
     } catch (e) {
       setError(String(e));
     } finally {
