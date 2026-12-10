@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { AppIcon, Card, FieldNote, HeaderCircleButton, ScreenHeader, TextField } from '../../components';
 import { displayName } from '../../hermes/bots/bot-meta';
 import { useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
-import { HeaderAction } from '../bots/bot-parts';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { AreaField, HeaderAction } from '../bots/bot-parts';
 import { GroupForm, MemberRow, useGroups } from './group-parts';
 
 export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
@@ -18,7 +18,18 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
     [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const can = !TEST_PROFILE_ONLY && !!name.trim() && selected.length >= 2 && selected.length <= 6 && !busy;
+  const [seatable, setSeatable] = useState<string[] | null>();
+  useEffect(() => {
+    let active = true;
+    setSeatable(undefined);
+    api.capabilities().then(({ seatable_profiles: profiles }) => {
+      if (!active) return;
+      setSeatable(profiles ?? null);
+      if (profiles) setSelected((s) => s.filter((id) => profiles.includes(id)));
+    }).catch(() => { if (active) setSeatable(null); });
+    return () => { active = false; };
+  }, [api]);
+  const can = seatable !== undefined && !TEST_PROFILE_ONLY && !!name.trim() && selected.length >= 2 && selected.length <= 6 && !busy;
   async function create() {
     if (!can) return;
     setBusy(true);
@@ -49,19 +60,19 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <GroupForm>
         <TextField label="グループ名" placeholder="例: サイト改修" value={name} onChangeText={setName} />
-        <TextField label="目的（任意）" placeholder="このグループの目的を一行で" value={purpose} onChangeText={setPurpose} />
+        <AreaField label="目的" aside="任意" height={24} multiline={false} placeholder="このグループの目的を一行で" value={purpose} onChangeText={setPurpose} />
         <View style={{ gap: 6 }}>
           <View style={{ marginTop: 6, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>
+            <Text accessibilityRole="header" style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>
               メンバー
             </Text>
             <Text
               accessibilityLabel={`${selected.length} 体を選択中、最大 6 体`}
-              style={{ fontSize: 12, lineHeight: 20, color: theme.fg2, fontVariant: ['tabular-nums'] }}
+              style={{ ...fontStyle(), fontSize: 12, lineHeight: 20, color: theme.fg2, ...TABULAR_NUMS }}
             >{`${selected.length} / 6`}</Text>
           </View>
           <Card>
-            {rows.map((r) => {
+            {rows.filter((r) => !seatable || seatable.includes(r.name)).map((r) => {
               const on = selected.includes(r.name);
               return (
                 <MemberRow

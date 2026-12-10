@@ -1,18 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, TextInput, View } from 'react-native';
 import {
-  BottomSheet,
   Card,
   ConfirmDialog,
   FieldNote,
   HeaderBack,
   PressableRow,
-  PrimaryButton,
   ScreenHeader,
   SectionLabel,
   Separator,
   Spinner,
-  useKeyboardHeight,
   Tap,
   TextButton,
   TextField,
@@ -21,8 +18,9 @@ import type { GroupsStateResult, RoomContext, RoomMember } from '../../hermes/ve
 import { isLead, memberName, routingLabel } from '../../hermes/groups/group-format';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
-import { AreaField } from '../bots/bot-parts';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { ChatDialog, DialogAction } from '../chat/parts';
+import { HeaderAction, AreaField } from '../bots/bot-parts';
 import { FaceCluster, GroupForm, GroupIcon, HeaderPill, MemberRow, Radio, ROUTE_HINT, useGroups } from './group-parts';
 
 /** Only a member seated from this gateway's own profile has a local BotDetail (a peer's profile name may collide). */
@@ -69,7 +67,18 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
       setBusy(false);
     }
   }
-  const keyboard = useKeyboardHeight();
+  const saved = state?.context;
+  const routed = (saved?.routing || 'everyone') !== (draft.routing || 'everyone') || (saved?.lead_member_id || '') !== (draft.lead_member_id || '');
+  const dirty = !!state && (routed || draft.purpose !== (saved?.purpose ?? '') || draft.notes !== (saved?.notes ?? ''));
+  const save = () => run(async () => {
+    const { context } = await api.context(id, {
+      purpose: draft.purpose,
+      notes: draft.notes,
+      ...(routed ? { routing: draft.routing, lead_member_id: draft.lead_member_id } : {}),
+    });
+    setDraft(context);
+    setState({ ...state!, context });
+  });
   const room = state?.room,
     blocked = !!room && rosterBlocked(room.members),
     members = room?.members ?? [];
@@ -96,10 +105,10 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
           <>
             <View style={{ alignItems: 'center' }}>
               <FaceCluster members={members} size={104} />
-              <Text accessibilityRole="header" style={{ marginTop: 10, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
+              <Text accessibilityRole="header" style={{ marginTop: 10, fontSize: 24, ...fontStyle('700'), lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
                 {room.name}
               </Text>
-              <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`グループチャット · ${members.length} Bot`}</Text>
+              <Text style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`グループチャット · ${members.length} Bot`}</Text>
             </View>
             <View style={{ gap: 8 }}>
               <View>
@@ -146,8 +155,8 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
                         style={{ minHeight: 64, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
                       >
                         <View style={{ flex: 1, minWidth: 0, paddingVertical: 9 }}>
-                          <Text style={{ fontSize: 16, fontWeight: '500', lineHeight: 22, color: theme.fg }}>{label}</Text>
-                          <Text style={{ fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text>
+                          <Text style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>{label}</Text>
+                          <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text>
                         </View>
                         <Radio on={checked} />
                       </PressableRow>
@@ -170,23 +179,6 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
               value={draft.notes}
               onChangeText={(notes) => setDraft({ ...draft, notes })}
             />
-            <PrimaryButton
-              label="保存"
-              disabled={busy}
-              onPress={() =>
-                run(async () => {
-                  const saved = state?.context;
-                  const routed = (saved?.routing || 'everyone') !== (draft.routing || 'everyone') || (saved?.lead_member_id || '') !== (draft.lead_member_id || '');
-                  const { context } = await api.context(id, {
-                    purpose: draft.purpose,
-                    notes: draft.notes,
-                    ...(routed ? { routing: draft.routing, lead_member_id: draft.lead_member_id } : {}),
-                  });
-                  setDraft(context);
-                  setState({ ...state!, context });
-                })
-              }
-            />
             <Tap
               accessibilityLabel="グループを解散"
               accessibilityState={{ disabled: busy || blocked }}
@@ -195,7 +187,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
               style={{ alignSelf: 'center', height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}
             >
               <GroupIcon name="trash-2" size={18} color={theme.red} />
-              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>グループを解散</Text>
+              <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>グループを解散</Text>
             </Tap>
             {blocked ? <FieldNote>{rosterWarning}</FieldNote> : null}
           </>
@@ -204,23 +196,29 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
       <ScreenHeader
         left={<HeaderBack onPress={navigation.goBack} />}
         right={
-          <HeaderPill
-            label="名前を変更"
-            lead={<GroupIcon name="pencil" size={17} strokeWidth={2.2} />}
-            disabled={!room || busy}
-            onPress={() => {
-              setName(room!.name);
-              setDialog('name');
-            }}
-          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <HeaderPill
+              label="名前を変更"
+              lead={<GroupIcon name="pencil" size={17} strokeWidth={2.2} />}
+              disabled={!room || busy}
+              onPress={() => {
+                setName(room!.name);
+                setDialog('name');
+              }}
+            />
+            <HeaderAction label="保存" disabled={!dirty} busy={busy} onPress={save} />
+          </View>
         }
       />
-      <BottomSheet visible={dialog === 'name'} title="グループ名を変更" onClose={() => setDialog('')}>
-        <View style={{ gap: 12, marginBottom: keyboard }}>
-          <TextField label="グループ名" value={name} onChangeText={setName} />
-          <PrimaryButton
+      <ChatDialog visible={dialog === 'name'} title="グループ名を変更" onClose={() => setDialog('')}>
+        <TextInput accessibilityLabel="グループ名" autoFocus selectTextOnFocus maxLength={100} value={name} onChangeText={setName}
+          placeholder="グループ名" placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
+          style={{ marginTop: 6, height: 52, paddingHorizontal: 16, paddingVertical: 0, borderRadius: 16, backgroundColor: theme.fill2, ...fontStyle(), fontSize: 16, color: theme.fg }} />
+        <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+          <DialogAction label="キャンセル" onPress={() => setDialog('')} />
+          <DialogAction tone="primary"
             label="保存"
-            disabled={!name.trim() || busy}
+            disabled={!name.trim() || name.trim() === room?.name || busy}
             onPress={() =>
               run(async () => {
                 const res = await api.rename(id, name);
@@ -229,12 +227,12 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
             }
           />
         </View>
-      </BottomSheet>
+      </ChatDialog>
       <ConfirmDialog
         visible={dialog === 'end'}
         title="グループチャットを解散しますか？"
         body={`${room?.name}を解散します。\nBot はそのまま残ります。元に戻せません。`}
-        confirmIcon="x"
+        confirmIcon="trash-2"
         confirmLabel="解散する"
         onCancel={() => setDialog('')}
         onConfirm={() =>

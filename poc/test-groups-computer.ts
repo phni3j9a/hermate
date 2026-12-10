@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { groupsApi, rosterBlocked } from '../src/hermes/groups/groups-api';
+import { attachmentKind, checkGroupAttachments } from '../src/hermes/groups/groups-api';
 import { pendingAction, pausedActions, timeline, isLead } from '../src/hermes/groups/group-format';
 import type { Room, RoomEvent } from '../src/hermes/vendor/gateway-contract.generated';
 import { runInNewContext } from 'node:vm';
@@ -97,6 +98,36 @@ assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by defa
   assert.match(String(eid), uuid);
   check('send', { ...base, event_id: eid, payload: { text: '@all 質問', thread_id: eid, attachments: [] } });
   await assert.rejects(() => api.send(room, '質問', 'unconfirmed'), /送信を確認/);
+  const file = { attachment_id: 'f1', name: 'notes.pdf', kind: 'pdf', size: 1, mime: 'application/pdf' };
+  const upload = { upload_id: 'u1', kind: 'pdf', name: file.name, mime: file.mime, data_base64: 'YQ==' };
+  await api.upload(room, upload);
+  check('attachment.upload', { ...base, ...upload });
+  await api.send(room, '', 'e-file', [file]);
+  check('send', { ...base, event_id: 'e-file', payload: { text: '', thread_id: 'e-file', attachments: [file] } });
+  const owner = { member_id: 'a', tool_id: 'call-a' };
+  const start = event(5, 'tool.start', { ...owner, name: 'web_search', args: { query: 'hi' } });
+  const done = event(6, 'tool.completed', { ...owner, result: { hits: 1 } });
+  const [reply, user, ...extra] = timeline([start, done, events[1], event(7, 'message.user', { attachments: [file] })], members);
+  assert.equal(reply.kind, 'bot');
+  assert.deepEqual(reply.tools, [{ type: 'tool', toolId: 'call-a', name: 'web_search', preview: '', progress: '',
+    output: '{\n  "hits": 1\n}', status: 'done', startedAt: 1000, endedAt: 1000, args: { query: 'hi' } }]);
+  assert.equal(user.kind, 'user');
+  assert.equal(user.body, '');
+  assert.deepEqual(user.attachments, [file]);
+  assert.deepEqual(extra, []);
+  const [trailing] = timeline([start], members);
+  assert.equal(trailing.kind, 'bot');
+  assert.equal(trailing.body, '');
+  assert.equal(trailing.tools[0].status, 'running');
+  assert.equal(timeline([event(8, 'tool.complete', { ...owner, result: { error: 'oops' } })], members)[0].tools[0].status, 'error');
+  assert.deepEqual(timeline([event(9, 'tool.output_risk', owner)], members), []);
+  assert.deepEqual(['image/png', 'application/pdf', 'text/plain'].map(attachmentKind), ['image', 'pdf', 'file']);
+  const limits = (...sizes: (number | null)[]) => checkGroupAttachments(sizes.map((size) => ({ name: 'file', size })));
+  assert.equal(limits(15_000_000, 10_000_000, null), null);
+  assert.equal(limits(...Array(8).fill(0)), null);
+  assert(limits(...Array(9).fill(0)));
+  assert(limits(15_000_001));
+  assert(limits(15_000_000, 10_000_001));
   await api.stop(room);
   check('stop', { ...base, cancel_id: last().params.cancel_id });
   assert.match(String(last().params.cancel_id), uuid);
@@ -160,21 +191,54 @@ assert.deepEqual([4401,4001,4000,4403,1000,1001,1003,1006].map(dapi.classifyClos
 const dhash=createHash('sha256').update('id').digest('hex'), dl={holder:'human' as const,viewer_hash:dhash.slice(0,12),since:1,epoch:1}, ds={supported:true,installed:true,running:true};
 assert.ok(dapi.holdsLease(dl,dhash)); assert.ok(!dapi.holdsLease(dl));
 assert.deepEqual([dapi.screenMode(ds,dl,dhash),dapi.screenMode(ds,dl,'foreign'),dapi.screenMode(ds,{...dl,holder:'agent'}),dapi.screenMode({...ds,running:false},dl),dapi.screenMode({...ds,running:false,installed:false},dl)],['you','other-human','bot','off','unavailable']);
-const dpage=dhtml('wss://gateway/custom'); assert.match(dpage,/<canvas/); assert.match(dpage,/RFB 003\.008/); assert.doesNotMatch(dpage,/https?:\/\/|<script\s+src/i);
+const dpage=dhtml('wss://gateway/custom','#abc'); assert.match(dpage,/background:#abc/);
+assert.ok(!dhtml('wss://gateway/custom','red;}</style><script>').includes('red;}</style><script>'));  assert.match(dpage,/<canvas/); assert.match(dpage,/RFB 003\.008/); assert.doesNotMatch(dpage,/https?:\/\/|<script\s+src/i);
 {
  const sent:number[][]=[],events:string[]=[],pixels:number[][]=[];
  class Socket { static last:Socket; readyState=1; onmessage!: (e:{data:Uint8Array})=>void; constructor(){Socket.last=this} send(arr:Uint8Array){sent.push([...arr])} }
  const input={value:'',blur() {}, oninput:null as null | ((event:object)=>void)};
- const canvas={setPointerCapture() {},getBoundingClientRect:()=>({left:0,top:0,width:1,height:1}),onpointerdown:null as null | ((event:object)=>void),getContext:()=>({putImageData:(i:{data:Uint8Array})=>pixels.push([...i.data])})};
- const env={WebSocket:Socket,ImageData:class{constructor(public data:Uint8Array){}},document:{querySelector:(s:string)=>s==='canvas'?canvas:input},window:{screenControl:null as null | ((only:boolean,keyboard:boolean)=>void),ReactNativeWebView:{postMessage:(s:string)=>events.push(JSON.parse(s).type)}}};
+ const rect={left:0,top:50,width:100,height:100}, node=()=>({style:{} as Record<string,string>}), stage=node(), tag={...node(),hidden:true,textContent:''}, body=node();
+ type Finger={pointerId:number;clientX:number;clientY:number};
+ const noop=(_e:Finger)=>{};
+ const canvas={getBoundingClientRect:()=>rect,onpointerdown:noop,onpointerup:noop,onpointermove:noop,onpointercancel:noop,getContext:()=>({putImageData:(i:{data:Uint8Array})=>pixels.push([...i.data])})};
+ let timer: (()=>void)|undefined, lastPost:Record<string,unknown>={};
+ const env={WebSocket:Socket,ImageData:class{constructor(public data:Uint8Array){}},setTimeout:(fn:()=>void)=>{timer=fn;return 1},clearTimeout:()=>{timer=undefined},document:{body,querySelector:(s:string)=>({'#stage':stage,'#tag':tag,canvas,input})[s]},window:{innerWidth:100,innerHeight:200,screenControl:(_only:boolean,_keyboard:boolean)=>{},screenModifier:(_name:string,_on:boolean)=>{},screenKey:(_name:string)=>{},screenTag:(_t:object)=>{},screenTheme:(_bg:string)=>{},screenZoomReset:()=>{},ReactNativeWebView:{postMessage:(s:string)=>{lastPost=JSON.parse(s);events.push(String(lastPost.type))}}}};
  runInNewContext(dpage.split('<script>')[1].split('</script>')[0],env);
- for(const b of [...new TextEncoder().encode('RFB 003.008\n'),1,1,0,0,0,0,0,1,0,1,...Array(20).fill(0),0,0,0,1,0,0,0,0,0,1,0,1,0,0,0,0,12,34,56,0]) Socket.last.onmessage({data:Uint8Array.of(b)});
- assert.deepEqual(events,['size','connected']);assert.deepEqual(pixels,[[12,34,56,255]]);assert.deepEqual(sent.map(s=>s.length),[12,1,1,20,16,10,10]);
- const touch={isPrimary:true,pointerId:1,clientX:0,clientY:0};
- canvas.onpointerdown!(touch);input.value='A';input.oninput!({});assert.equal(sent.length,7,'watchers send no input');
- env.window.screenControl!(false,false);canvas.onpointerdown!(touch);input.value='あ';input.oninput!({});
- assert.deepEqual(sent.slice(7),[[5,1,0,0,0,0],[4,1,0,0,1,0,48,66],[4,0,0,0,1,0,48,66]]);
- env.window.screenControl!(true,false);input.value='A';input.oninput!({});assert.equal(sent.length,10);
+ for(const b of [...new TextEncoder().encode('RFB 003.008\n'),1,1,0,0,0,0,0,100,0,100,...Array(20).fill(0),0,0,0,1,0,0,0,0,0,1,0,1,0,0,0,0,12,34,56,0]) Socket.last.onmessage({data:Uint8Array.of(b)});
+ assert.deepEqual(events,['size','connected']);assert.deepEqual(pixels,[[12,34,56,255]]);assert.deepEqual(sent.map(s=>s.length),[12,1,1,20,20,10,10]);
+ assert.deepEqual(sent[4],[2,0,0,4,0,0,0,0,0,0,0,1,255,255,255,33,87,77,86,102]);
+ assert.equal(stage.style.transform,'translate(0px,50px) scale(1)');
+ const win=env.window,p=(x:number,y:number,id=1)=>({pointerId:id,clientX:x,clientY:y}), a=p(20,80), b=p(80,80,2);
+ const down=(e:Finger)=>canvas.onpointerdown(e),up=(e:Finger)=>canvas.onpointerup(e),move=(e:Finger)=>canvas.onpointermove(e);
+ const ptr=(mask:number,x:number,y:number)=>[5,mask,0,x,0,y], key=(mask:number,k:number)=>[4,mask,0,0,0,0,k>>8,k&255];
+ win.screenTag({name:'Bot',bg:'#112233',fg:'#fff'});assert.ok(tag.hidden);
+ Socket.last.onmessage({data:Uint8Array.from([0,0,0,1,0,23,0,31,0,0,0,0,87,77,86,102])});
+ assert.ok(!events.includes('error'));assert.ok(!tag.hidden);assert.equal(tag.style.left,'23%');assert.equal(tag.style.top,'31%');
+ win.screenTheme('red;}</style><script>');assert.equal(body.style.backgroundColor,'#333');
+ sent.length=0;
+ down(a);up(a);down(a);up(a);assert.deepEqual(lastPost,{type:'zoom',scale:2});win.screenZoomReset();
+ input.value='A';input.oninput!({});win.screenKey('Tab'); assert.equal(sent.length,0,'watchers send no input');
+ win.screenControl(false,false);down(a);assert.equal(sent.length,0);up(a);
+ assert.deepEqual(sent.splice(0),[ptr(1,20,30),ptr(0,20,30)]);
+ down(a);assert.ok(timer);timer();up(a);assert.deepEqual(sent.splice(0),[ptr(4,20,30),ptr(0,20,30)]);
+ down(a);move(p(40,80));down(b);up(a);up(b);
+ assert.deepEqual(sent.splice(0),[ptr(1,20,30),ptr(1,40,30),ptr(0,40,30)]);
+ for(const dy of [-24,24]) {
+   down(a);down(b);move(p(20,80+dy));move(p(80,80+dy,2));up(a);up(b);
+   assert.deepEqual(sent.splice(0),[ptr(dy<0?16:8,50,30+dy),ptr(0,50,30+dy)]);
+ }
+ win.screenModifier('ctrl',true);win.screenKey('Tab');win.screenKey('Enter');
+ assert.deepEqual(sent.splice(0),[key(1,0xffe3),key(1,0xff09),key(0,0xff09),key(0,0xffe3),key(1,0xff0d),key(0,0xff0d)]);
+ assert.deepEqual(lastPost,{type:'modifiers',ctrl:false,alt:false});
+ win.screenModifier('ctrl',true);win.screenModifier('alt',true);
+ input.value='あA';input.oninput!({});assert.deepEqual(sent.splice(0),[
+   key(1,0xffe3),key(1,0xffe9),[4,1,0,0,1,0,48,66],[4,0,0,0,1,0,48,66],key(0,0xffe9),key(0,0xffe3),key(1,65),key(0,65)
+ ]);
+ win.screenControl(true,false);down(a);down(b);move(p(110,80,2));up(a);up(b);
+ assert.deepEqual(lastPost,{type:'zoom',scale:1.5});assert.equal(sent.length,0);
+ win.screenControl(false,false);down(a);move(p(0,80));up(p(0,80));assert.equal(sent.length,0,'zoomed drag pans locally');
+ Object.assign(rect,{left:-30,top:25,width:150,height:150});down(a);up(a);
+ assert.deepEqual(sent.splice(0),[ptr(1,33,36),ptr(0,33,36)],'click uses transformed canvas bounds');
 }
 }
 console.log('groups-computer: ok');

@@ -1,6 +1,6 @@
 // Pieces of D-Group / D-GroupNew / D-GroupDetail and the group rows of D-Bots: member faces (stacked in a pill,
 // clustered in a disc), the member row, the leader chip, the check circle and radio of the mock, the header pill
-// (hpill) and a 52 dp sheet row (the mock's popover rows, drawn in a BottomSheet).
+// (hpill) and a 52 dp sheet row (the recipient popover rows).
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,7 @@ export function GroupForm({ children }: { children: React.ReactNode }) {
     bottom = Math.max(useSafeAreaInsets().bottom, useKeyboardHeight());
   return (
     <ScrollView
+      showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingTop: top + 12, paddingBottom: bottom + 24, paddingHorizontal: 16, gap: 14 }}
     >
@@ -118,7 +119,7 @@ export function LeadChip({ onCard }: { onCard?: boolean }) {
         justifyContent: 'center',
       }}
     >
-      <Text style={{ fontSize: 12, fontWeight: '600', color: theme.fg }}>リーダー</Text>
+      <Text style={{ fontSize: 12, ...fontStyle('600'), color: theme.fg }}>リーダー</Text>
     </View>
   );
 }
@@ -195,7 +196,7 @@ export function HeaderPill({
       ]}
     >
       {lead}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, fontWeight: '600', color: theme.fg }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>
         {label}
       </Text>
       {trail}
@@ -242,12 +243,12 @@ export function MemberRow({
       <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
         <Text
           numberOfLines={1}
-          style={[{ fontSize: 16, fontWeight: '600', lineHeight: 22, color: theme.fg }, tag ? { flexShrink: 0, maxWidth: '65%' } : { flexShrink: 1 }]}
+          style={[{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }, tag ? { flexShrink: 0, maxWidth: '65%' } : { flexShrink: 1 }]}
         >
           {name}
         </Text>
         {tag ? (
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12, color: theme.fg2 }}>
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, ...fontStyle(), fontSize: 12, color: theme.fg2 }}>
             {tag}
           </Text>
         ) : null}
@@ -343,11 +344,11 @@ export function SheetRow({
           {pressed ? <View style={[StyleSheet.absoluteFill, { borderRadius: 16, backgroundColor: theme.fill }]} /> : null}
           <View style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>{lead}</View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: checked == null ? '500' : '600', lineHeight: 20, color: theme.fg }}>
+            <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle(checked == null ? '500' : '600'), lineHeight: 20, color: theme.fg }}>
               {title}
             </Text>
             {sub ? (
-              <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: theme.fg2 }}>
+              <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>
                 {sub}
               </Text>
             ) : null}
