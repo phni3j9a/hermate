@@ -1,6 +1,6 @@
 // bun poc/test-client-lifecycle.ts — network access confined to the ephemeral fake below.
 import assert from 'node:assert/strict';
-import { HermesClient, normalizeOrigin, type StoredAuth } from '../src/hermes/transport/client';
+import { HermesClient, isTestHttpWrite, normalizeOrigin, type StoredAuth } from '../src/hermes/transport/client';
 
 Object.assign(globalThis, { __DEV__: true });
 const origin = 'https://gw.example.test:8444';
@@ -112,6 +112,12 @@ try {
   const count = http.length;
   await assert.rejects(client.requestHttp('/api/write', { method: 'POST' }), /Test authority/);
   await assert.rejects(client.requestHttp('/api/profiles/default?profile=hermate-test', { method: 'PATCH' }), /Test authority/);
+  await assert.rejects(client.requestHttp('/api/chat/file-upload?profile=default', { method: 'POST' }), /Test authority/);
+  await assert.rejects(client.requestHttp('/api/audio/transcribe?profile=default', { method: 'POST' }), /Test authority/);
+  assert.equal(isTestHttpWrite('/api/chat/file-upload?profile=hermate-test', 'POST'), true);
+  assert.equal(isTestHttpWrite('/api/chat/file-upload?profile=hermate-test', 'DELETE'), false);
+  assert.equal(isTestHttpWrite('/api/audio/transcribe?profile=hermate-test', 'POST'), true);
+  assert.equal(isTestHttpWrite('/api/audio/transcribe?profile=hermate-test&x=1', 'POST'), false);
   assert.equal(http.length, count);
   // profiles.* name their target in `name`; readRpc refuses anything that is not a read.
   await assert.rejects(client.writeRpc('profiles.configure', { name: 'default' }), /Test authority/);
