@@ -32,16 +32,16 @@ export function VaultIcon({ name, size = 24, strokeWidth = 2, color }: { name: V
  * A secret input (password, card code, API key): masked until the eye is pressed, never autocorrected, autofilled or
  * remembered by the keyboard. The value lives only in the caller's state; clear it on submit and on unmount.
  */
-export function SecretField({ label, value, onChangeText, placeholder, flat, mono, error, onSubmitEditing, autoFocus, children }: {
+export function SecretField({ label, value, onChangeText, placeholder, flat, mono, error, onSubmitEditing, autoFocus, numeric, children }: {
   label: string; value: string; onChangeText: (v: string) => void; placeholder?: string; flat?: boolean; mono?: boolean;
-  error?: boolean; onSubmitEditing?: () => void; autoFocus?: boolean; children?: React.ReactNode;
+  error?: boolean; onSubmitEditing?: () => void; autoFocus?: boolean; numeric?: boolean; children?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const [shown, setShown] = useState(false);
   return (
     <Field flat={flat} mono={mono} label={label} value={value} onChangeText={onChangeText} placeholder={placeholder} error={error}
       secureTextEntry={!shown} autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no"
-      spellCheck={false} textContentType="none" keyboardType={shown ? 'visible-password' : 'default'} autoFocus={autoFocus}
+      spellCheck={false} textContentType="none" keyboardType={numeric ? 'number-pad' : shown ? 'visible-password' : 'default'} autoFocus={autoFocus}
       contextMenuHidden={!shown} onSubmitEditing={onSubmitEditing}
       right={
         <Tap accessibilityLabel={shown ? `${label}を隠す` : `${label}を表示`} accessibilityState={{ selected: shown }}

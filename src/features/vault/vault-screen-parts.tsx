@@ -1,0 +1,66 @@
+// Pieces only the Vault / VaultItem / Managers screens use: whose vault it is (chat, a Bot, or the test profile), the
+// kind tile of an item and the fill note with the shield (what the vault does with what is in it).
+import React, { useMemo } from 'react';
+import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { displayName, faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
+import { useProfiles } from '../../hermes/client-context';
+import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import type { VaultEntry } from '../../hermes/vault/vault-api';
+import { useTheme } from '../../theme';
+import { VaultIcon, type VaultIconName } from './parts';
+
+/** A vault: chat (`default`), a Bot's profile or, under TEST_PROFILE_ONLY, the test profile. */
+export interface VaultScope {
+  profile: string;
+  /** The owner in a sentence: チャット / the Bot's name (`{who}の保管庫`). */
+  who: string;
+  /** The name in the scope menu. */
+  label: string;
+  /** A Bot's face key; otherwise `icon`. */
+  face?: string;
+  icon?: VaultIconName;
+}
+
+export function useVaultScopes(): VaultScope[] {
+  const profiles = useProfiles();
+  return useMemo(() => {
+    if (TEST_PROFILE_ONLY) return [{ profile: TEST_PROFILE, who: 'テスト', label: `テスト（${TEST_PROFILE}）`, icon: 'flask-conical' }];
+    const bots = profiles.filter((r) => !r.is_default && r.name !== 'default').map((row): VaultScope => {
+      const meta = readBotMeta(row);
+      const who = displayName(row, meta);
+      return { profile: row.name, who, label: who, face: faceKeyOf(row, meta) };
+    });
+    return [{ profile: 'default', who: 'チャット', label: 'チャット', icon: 'message-circle' }, ...bots];
+  }, [profiles]);
+}
+
+export const scopeOf = (scopes: readonly VaultScope[], profile: string): VaultScope =>
+  scopes.find((s) => s.profile === profile) ?? { profile, who: profile, label: profile };
+
+export const KIND_ICON: Record<VaultEntry['kind'], VaultIconName> = {
+  login: 'globe', payment: 'credit-card', address: 'map-pin', other: 'lock',
+};
+
+/** The 44 dp tile of an item (globe / credit-card / map-pin, 21 / 1.9). */
+export function KindTile({ kind }: { kind: VaultEntry['kind'] }) {
+  const { theme } = useTheme();
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+      <VaultIcon name={KIND_ICON[kind]} size={21} strokeWidth={1.9} />
+    </View>
+  );
+}
+
+/** The fill note with shield-check (13 / 20 fg2). Write the line breaks in. */
+export function ShieldNote({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
+  const { theme } = useTheme();
+  return (
+    <View style={[{ borderRadius: 18, backgroundColor: theme.fill, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 10 }, style]}>
+      <View style={{ height: 20, justifyContent: 'center' }}>
+        <VaultIcon name="shield-check" size={16} strokeWidth={2} color={theme.fg2} />
+      </View>
+      <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
+    </View>
+  );
+}

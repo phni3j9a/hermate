@@ -1,0 +1,80 @@
+// The unlock sheet of a password manager (D-Managers' sheet, also opened from D-Vault's lock banner). The master
+// password lives only in this component's state: it is cleared when the call settles (either way), on close and on
+// unmount, and goes to the server once through unlockSource (which scrubs it from any error).
+import React, { useEffect, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { Spinner, Tap } from '../../components';
+import { useHermesClient } from '../../hermes/client-context';
+import { describeError } from '../../hermes/vault/secrets';
+import { unlockSource, type VaultSourceRow } from '../../hermes/vault/vault-api';
+import { useTheme } from '../../theme';
+import { Layer, Note, Notice } from '../connectors/parts';
+import { KeyboardSheet, SecretField, VaultIcon } from './parts';
+
+export function UnlockSheet({ source, profile, onClose, onDone }: {
+  /** The manager to unlock; null closes the sheet. */
+  source: VaultSourceRow | null; profile: string; onClose: () => void;
+  /** After a successful unlock (the parent closes the sheet and reloads). */
+  onDone: () => void;
+}) {
+  const { theme } = useTheme();
+  const client = useHermesClient();
+  // the name stays while the sheet fades out
+  const [shown, setShown] = useState(source);
+  if (source && source !== shown) setShown(source);
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // a run that settles after the sheet was closed (or unmounted) leaves the state alone
+  const run = useRef(0);
+  useEffect(() => () => { run.current++; }, []);
+
+  const close = () => {
+    run.current++;
+    setPassword('');
+    setBusy(false);
+    setError(null);
+    onClose();
+  };
+  const unlock = () => {
+    if (!source || !password || busy) return;
+    const n = ++run.current;
+    setBusy(true);
+    setError(null);
+    unlockSource(client, source.name, password, profile).then(
+      () => {
+        if (n !== run.current) return;
+        setPassword('');
+        setBusy(false);
+        onDone();
+      },
+      (e: unknown) => {
+        if (n !== run.current) return;
+        setPassword('');
+        setBusy(false);
+        setError(describeError(e, '解除できませんでした。マスターパスワードを確かめてください'));
+      },
+    );
+  };
+
+  const name = shown?.displayName ?? '';
+  const ready = !!password && !busy;
+  const label = busy ? '解除しています…' : '解除';
+  return (
+    <KeyboardSheet visible={!!source} onClose={close} title={`${name} のロックを解除`}>
+      <View style={{ marginTop: 6, gap: 8 }}>
+        <SecretField flat label="マスターパスワード" placeholder="マスターパスワード" value={password} autoFocus
+          onChangeText={(v) => { setPassword(v); if (error) setError(null); }} onSubmitEditing={unlock} />
+        <Note icon="lock">{`解除のためにサーバーへ送り、${name} に渡します。\n保存はされず、Bot にも見えません。`}</Note>
+        {error ? <Notice tone="error" text={error} /> : null}
+      </View>
+      {/* the primary button (MainButton cannot draw lock-open): an inv layer keyed by state, fill while it cannot act */}
+      <Tap accessibilityLabel={label} accessibilityState={{ disabled: !ready, busy }} disabled={!ready} onPress={unlock}
+        style={{ marginTop: 14, height: 52, borderRadius: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <Layer key={password ? 'inv' : 'fill'} radius={26} color={password ? theme.inv : theme.fill2} />
+        {busy ? <Spinner size={16} /> : <VaultIcon name="lock-open" size={18} strokeWidth={2.2} color={password ? theme.invfg : theme.fg2} />}
+        <Text style={{ fontSize: 16, fontWeight: '600', color: password ? theme.invfg : theme.fg2 }}>{label}</Text>
+      </Tap>
+    </KeyboardSheet>
+  );
+}

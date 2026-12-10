@@ -35,8 +35,13 @@ import { RoutineNewScreen } from '../features/routines/RoutineNewScreen';
 import { RoutineRunsScreen } from '../features/routines/RoutineRunsScreen';
 import { RoutinesScreen } from '../features/routines/RoutinesScreen';
 import { AboutScreen } from '../features/settings/AboutScreen';
+import { ApiKeysScreen } from '../features/settings/ApiKeysScreen';
+import { ProvidersScreen } from '../features/settings/ProvidersScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
+import { ManagersScreen } from '../features/vault/ManagersScreen';
+import { VaultItemScreen } from '../features/vault/VaultItemScreen';
+import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { useTheme } from '../theme';
@@ -147,11 +152,11 @@ export function AppNavigator() {
             <Stack.Screen name="AppDetail" component={AppDetailScreen} />
             <Stack.Screen name="McpAdd" component={McpAddScreen} />
             <Stack.Screen name="McpDetail" component={McpDetailScreen} />
-            <Stack.Screen name="Vault" component={PlaceholderScreen} />
-            <Stack.Screen name="VaultItem" component={PlaceholderScreen} />
-            <Stack.Screen name="Managers" component={PlaceholderScreen} />
-            <Stack.Screen name="Providers" component={PlaceholderScreen} />
-            <Stack.Screen name="ApiKeys" component={PlaceholderScreen} />
+            <Stack.Screen name="Vault" component={VaultScreen} />
+            <Stack.Screen name="VaultItem" component={VaultItemScreen} />
+            <Stack.Screen name="Managers" component={ManagersScreen} />
+            <Stack.Screen name="Providers" component={ProvidersScreen} />
+            <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
             <Stack.Screen name="Group" component={PlaceholderScreen} />
             <Stack.Screen name="GroupNew" component={PlaceholderScreen} />
             <Stack.Screen name="GroupDetail" component={PlaceholderScreen} />
