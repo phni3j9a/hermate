@@ -1,5 +1,5 @@
-// D-Settings: the server and account, chat defaults, notifications (with the D-Push entry), theme, about and sign-out.
-// (The mock's "AI プロバイダー" row comes with a later phase.)
+// D-Settings: the server and account, chat defaults (with the AI providers and API keys), notifications (with the D-Push
+// entry), theme, about and sign-out.
 import React, { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -64,6 +64,10 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <Separator />
           <ListRow label="思考の深さ" value={EFFORT_LABEL[prefs.defaultReasoningEffort]}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })} />
+          <Separator />
+          <ListRow label="AI プロバイダー" onPress={() => navigation.navigate('Providers')} />
+          <Separator />
+          <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
           <Separator />
           <ListRow label="アーカイブ済みのチャット" onPress={() => navigation.navigate('Archive')} />
         </Card>
