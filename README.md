@@ -32,6 +32,7 @@ bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py 
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
+bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
 bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/push・トークン検証・FCM HTTP v1 送信・レート制限）
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
 bun poc/test-attachments-dictation.ts  # 添付（image.attach_bytes / /api/chat/file-upload / file.attach）と音声入力（/api/audio/transcribe）
@@ -56,7 +57,7 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/theme/brand-icons.ts` | 接続先サービスのブランドマーク（Simple Icons CC0 / Tabler MIT のパスを転記）と `legible()`（build.py の移植）。React Native に依存しない |
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
-| `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定を AsyncStorage に保存） |
+| `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
 | `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D） |
 
@@ -66,12 +67,15 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 | 場所 | 中身 |
 | --- | --- |
-| `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理）、`effort.ts`（Hermes v0.23.6 のモデル別の思考レベルと丸め） |
-| `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別モデル両対応）、`default-model.ts`（既定モデル・思考のサーバー保存） |
+| `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理）、`effort.ts`（Hermes v0.23.6 のモデル別の思考レベルと丸め）、`model-list.ts`（モデル ID の版による新しい順の並び・プロバイダー順・吹き出しの項目・ピッカーの表示 / 「ほかの N 件」の振り分け） |
+| `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別・開いているチャットの 3 用途）、`default-model.ts`（既定モデル・思考のサーバー保存）、`session-model-handoff.ts`（チャットの「ほかのモデル」からピッカーへ渡すモデル切り替え）。設定の `settings/ModelManageScreen`（モデルの表示とお気に入り） |
 
 - 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`（dev-attach 時は `session.list` へフォールバック）。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
 - `prompt.submit` の成否が不明なときは自動再送せず `'uncertain'` として表示し、ユーザー操作で同一 `submission_id` による冪等リプレイを行う。
 - 既定のモデルはサーバーの default プロファイルに `profiles.configure {name, model, provider}` で保存する（`confirm_required` なら確認ダイアログの後 `confirm_expensive_model: true` で再送）。新しいチャットはモデルを指定せずサーバーの既定で始まる。端末の `defaultModel` はオフライン表示用の控え。
+- モデルの吹き出し（`ModelMenu`）は ★ のモデルを付けた順に（★ が無ければ使用中のプロバイダーの新しいモデル 4 件を）固定の並びで出し、選んでも並びは変わらない。並びに無いモデルを使っているときは「使用中」として上に出す。★ が複数のプロバイダーにまたがるとプロバイダー名を添える。
+- モデルは Hermes の返す順（Anthropic の API キャッシュは古い順）に関係なく、ID の版（`5-5` / `6.2` など）で新しい順に並べる。ピッカーは使用中のプロバイダー → 使えるモデルのあるプロバイダー → 全モデルが使えないプロバイダーの順で、非表示・利用できないモデル（と、手を付けていない 10 件超のリストの古いもの）は「ほかの N 件を表示」に入れる。行は 1 行で、★ で吹き出しに加える。チャット画面の「ほかのモデル」はそのチャットのモデルを変える（`scope: 'session'`）。
+- 設定の「モデルの表示とお気に入り」でモデルごとの ★・表示と、プロバイダー単位の表示をまとめて切り替える（端末だけに保存）。
 - 思考はモデルの吹き出し（`ModelMenu`）から選ぶ。選べるレベルは `model.options` の `capabilities` とモデル系統で変わり（`effort.ts`）、非対応のモデルでは出さない。Home での変更は default プロファイルにも `config.set {key: reasoning, scope: global}` で保存する。
 - テスト中（`TEST_PROFILE_ONLY`）は `hermate-test` のみを対象にする。
 

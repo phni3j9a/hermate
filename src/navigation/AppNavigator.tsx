@@ -41,6 +41,7 @@ import { RoutineRunsScreen } from '../features/routines/RoutineRunsScreen';
 import { RoutinesScreen } from '../features/routines/RoutinesScreen';
 import { AboutScreen } from '../features/settings/AboutScreen';
 import { ApiKeysScreen } from '../features/settings/ApiKeysScreen';
+import { ModelManageScreen } from '../features/settings/ModelManageScreen';
 import { ProvidersScreen } from '../features/settings/ProvidersScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
@@ -180,6 +181,7 @@ export function AppNavigator() {
             <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
             <Stack.Screen name="Archive" component={ArchiveScreen} />
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
+            <Stack.Screen name="ModelManage" component={ModelManageScreen} />
             <Stack.Screen name="BotDetail" component={BotDetailScreen} />
             <Stack.Screen name="BotEdit" component={BotEditScreen} />
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />

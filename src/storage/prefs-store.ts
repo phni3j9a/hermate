@@ -2,6 +2,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import type { ThemeMode } from '../theme/tokens';
+import { sanitizeRefs, toggleRef, type ModelRef } from './model-ref';
+
+export { isFavoriteModel, isHiddenModel, modelRefKey, type ModelRef } from './model-ref';
 
 /** The four coarse levels; Settings labels this one (`defaultReasoningLevel` holds the exact choice). */
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
@@ -25,6 +28,12 @@ export interface Prefs {
   pushPreviewEnabled: boolean;
   /** Push: the relay URL this device registers with; null = derived from the Gateway (push/api.ts defaultRelayUrl). */
   pushRelayUrl: string | null;
+  /** ★ models, in the order the model popover shows them. */
+  favoriteModels: ModelRef[];
+  /** Models kept under 「ほかの N 件を表示」 in the model picker. */
+  hiddenModels: ModelRef[];
+  /** Provider slugs whose models are all kept there. */
+  hiddenProviders: string[];
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -35,6 +44,9 @@ export const DEFAULT_PREFS: Prefs = {
   notifications: { reply: true, ask: true, routine: true },
   pushPreviewEnabled: true,
   pushRelayUrl: null,
+  favoriteModels: [],
+  hiddenModels: [],
+  hiddenProviders: [],
 };
 
 const KEY = 'hermate.prefs.v1';
@@ -60,6 +72,10 @@ export function loadPrefs(): Promise<Prefs> {
         ...DEFAULT_PREFS,
         ...saved,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
+        favoriteModels: sanitizeRefs(saved.favoriteModels),
+        hiddenModels: sanitizeRefs(saved.hiddenModels),
+        hiddenProviders: Array.isArray(saved.hiddenProviders)
+          ? [...new Set(saved.hiddenProviders.filter((s): s is string => typeof s === 'string' && !!s))] : [],
       });
       return current;
     })
@@ -70,10 +86,12 @@ export function loadPrefs(): Promise<Prefs> {
   return loaded.then(() => current);
 }
 
-export async function updatePrefs(
-  patch: Partial<Omit<Prefs, 'notifications'>> & { notifications?: Partial<Prefs['notifications']> },
-): Promise<void> {
+type PrefsPatch = Partial<Omit<Prefs, 'notifications'>> & { notifications?: Partial<Prefs['notifications']> };
+
+/** A function patch reads the prefs as they are once loaded, so quick toggles never undo each other. */
+export async function updatePrefs(patch: PrefsPatch | ((p: Prefs) => PrefsPatch)): Promise<void> {
   await loadPrefs(); // never overwrite the stored copy with defaults
+  if (typeof patch === 'function') patch = patch(current);
   set({ ...current, ...patch, notifications: { ...current.notifications, ...patch.notifications } });
   await AsyncStorage.setItem(KEY, JSON.stringify(current));
 }
@@ -100,3 +118,23 @@ export function reasoningLevelOf(p: Pick<Prefs, 'defaultReasoningEffort' | 'defa
 export function setDefaultReasoning(level: ReasoningLevel): Promise<void> {
   return updatePrefs({ defaultReasoningLevel: level, defaultReasoningEffort: coarseEffort(level) });
 }
+
+export const toggleFavoriteModel = (r: ModelRef) => updatePrefs((p) => ({ favoriteModels: toggleRef(p.favoriteModels, r) }));
+
+export const toggleHiddenModel = (r: ModelRef) => updatePrefs((p) => ({ hiddenModels: toggleRef(p.hiddenModels, r) }));
+
+/** すべて隠す, or すべて表示 (which also clears that provider's hidden models). */
+export const toggleHiddenProvider = (slug: string) =>
+  updatePrefs((p) => p.hiddenProviders.includes(slug)
+    ? { hiddenProviders: p.hiddenProviders.filter((s) => s !== slug), hiddenModels: p.hiddenModels.filter((r) => r.provider !== slug) }
+    : { hiddenProviders: [...p.hiddenProviders, slug] });
+
+/** Turning one model on in a hidden provider: the provider shows again with only that model of its `models`. */
+export const showOnlyModel = (r: ModelRef, models: readonly string[]) =>
+  updatePrefs((p) => ({
+    hiddenProviders: p.hiddenProviders.filter((s) => s !== r.provider),
+    hiddenModels: [
+      ...p.hiddenModels.filter((x) => x.provider !== r.provider),
+      ...models.filter((m) => m !== r.model).map((model) => ({ provider: r.provider, model })),
+    ],
+  }));

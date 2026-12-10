@@ -32,7 +32,12 @@ export type RootStackParamList = {
   ChatThread: ChatStackParamList['ChatThread'];
   ChatSearch: undefined;
   Archive: undefined;
-  ModelPicker: { scope: 'app' } | { scope: 'bot'; profile: string };
+  // session: the open conversation's model (its switch waits in features/chat/session-model-handoff.ts)
+  ModelPicker:
+    | { scope: 'app' }
+    | { scope: 'bot'; profile: string }
+    | { scope: 'session'; currentModel?: string | null; currentProvider?: string | null };
+  ModelManage: undefined;
   // 1C Bots. BotEdit without a profile creates a Bot.
   BotChat: BotsStackParamList['BotChat'];
   BotDetail: { profile: string };
