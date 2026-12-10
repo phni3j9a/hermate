@@ -28,6 +28,7 @@ bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテ
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
+bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py と一致し、Light / Dark の fill / fill2 タイル上で 3:1 以上か、別名解決、Bot 顔の既定プール
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
@@ -41,6 +42,7 @@ npx expo export --platform android --output-dir /tmp/hermate-export-check && rm 
 bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレー用の 9125）+ `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
 
+- `assets/` はモックの `inv` タイル＋`face-fill` から作ったアプリアイコン（adaptive・Android 13 のテーマアイコン用 monochrome）、通知の small icon（白一色）、スプラッシュ（Light `#FAFAFA` / Dark `#282C34`、テーマの bg と同じ）と Geist フォント。ダーク時は `expo-system-ui` で下地を、`Appearance.setColorScheme` でシステムのダイアログ・キーボードをアプリのテーマに合わせる。
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
 - `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みと HTTP 書き込み（`isTestHttpWrite` の許可ルート以外）がブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
 
@@ -49,7 +51,9 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | 場所 | 中身 |
 | --- | --- |
 | `src/theme/` | One Half Light / Dark のトークン（`design/mock/build.py` から移植）。テーマはシステム / ライト / ダークを選べる（`useTheme()`） |
-| `src/components/` | 共通部品（`AppIcon`、`BotFace`、`ScreenHeader`、`Card`、`ListRow`、`AppSwitch`、`SegmentedControl`、各ボタン、`BottomSheet`、`ConfirmDialog`、`EmptyState`、`FloatingTabBar` など）。色はテーマのトークンだけを使う |
+| `src/components/` | 共通部品（`AppIcon`、`BotFace`、`BrandTile`、`ScreenHeader`、`Card`、`ListRow`、`AppSwitch`、`SegmentedControl`、各ボタン・`CopyButton`、`BottomSheet`、`ConfirmDialog`、`FloatingPopover`、`EmptyState`、`FloatingTabBar` など）。色はテーマのトークンだけを使う。動きは Reanimated の UI スレッドのスプリング（`motion.ts` の `SPRING_*`）とハプティクス（`haptic*`）で、端末の「アニメーションを減らす」に従う |
+| `src/theme/tokens.ts` の `FONT` / `fontStyle()` | 文字は Geist / Geist Mono（SIL OFL 1.1、`assets/fonts/`、起動時に読み込み、スプラッシュは読み込み完了か 2.5 秒で閉じる）。`fontWeight` の代わりに `fontStyle('600')` を使う（Android の余白 `includeFontPadding: false` 込み） |
+| `src/theme/brand-icons.ts` | 接続先サービスのブランドマーク（Simple Icons CC0 / Tabler MIT のパスを転記）と `legible()`（build.py の移植）。React Native に依存しない |
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデル・通知の設定を AsyncStorage に保存） |

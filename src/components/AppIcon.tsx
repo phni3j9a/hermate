@@ -3,27 +3,50 @@ import React from 'react';
 import Svg, { Path } from 'react-native-svg';
 import type { LucideIcon } from 'lucide-react-native';
 import Activity from 'lucide-react-native/icons/activity';
+import AppWindow from 'lucide-react-native/icons/app-window';
+import Archive from 'lucide-react-native/icons/archive';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ArrowLeftRight from 'lucide-react-native/icons/arrow-left-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import BellOff from 'lucide-react-native/icons/bell-off';
 import BellRing from 'lucide-react-native/icons/bell-ring';
+import BookOpen from 'lucide-react-native/icons/book-open';
+import Bot from 'lucide-react-native/icons/bot';
+import Calendar from 'lucide-react-native/icons/calendar';
 import Check from 'lucide-react-native/icons/check';
+import CheckCheck from 'lucide-react-native/icons/check-check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleAlert from 'lucide-react-native/icons/circle-alert';
+import CircleCheck from 'lucide-react-native/icons/circle-check';
 import ClipboardList from 'lucide-react-native/icons/clipboard-list';
+import Clock from 'lucide-react-native/icons/clock';
 import CloudOff from 'lucide-react-native/icons/cloud-off';
 import Copy from 'lucide-react-native/icons/copy';
+import CreditCard from 'lucide-react-native/icons/credit-card';
+import Ellipsis from 'lucide-react-native/icons/ellipsis';
+import ExternalLink from 'lucide-react-native/icons/external-link';
 import Eye from 'lucide-react-native/icons/eye';
 import EyeOff from 'lucide-react-native/icons/eye-off';
 import FlaskConical from 'lucide-react-native/icons/flask-conical';
+import Folder from 'lucide-react-native/icons/folder';
+import Globe from 'lucide-react-native/icons/globe';
 import Hourglass from 'lucide-react-native/icons/hourglass';
+import Image from 'lucide-react-native/icons/image';
 import Info from 'lucide-react-native/icons/info';
 import KeyRound from 'lucide-react-native/icons/key-round';
+import Link from 'lucide-react-native/icons/link';
+import ListFilter from 'lucide-react-native/icons/list-filter';
 import Lock from 'lucide-react-native/icons/lock';
 import LogOut from 'lucide-react-native/icons/log-out';
+import Mail from 'lucide-react-native/icons/mail';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Mic from 'lucide-react-native/icons/mic';
+import Monitor from 'lucide-react-native/icons/monitor';
+import Paperclip from 'lucide-react-native/icons/paperclip';
+import Pause from 'lucide-react-native/icons/pause';
+import Pin from 'lucide-react-native/icons/pin';
+import Play from 'lucide-react-native/icons/play';
 import Plug from 'lucide-react-native/icons/plug';
 import Plus from 'lucide-react-native/icons/plus';
 import Power from 'lucide-react-native/icons/power';
@@ -35,36 +58,64 @@ import Send from 'lucide-react-native/icons/send';
 import Server from 'lucide-react-native/icons/server';
 import Settings from 'lucide-react-native/icons/settings';
 import ShieldCheck from 'lucide-react-native/icons/shield-check';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import Trash2 from 'lucide-react-native/icons/trash-2';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
+import Unplug from 'lucide-react-native/icons/unplug';
 import UserRound from 'lucide-react-native/icons/user-round';
+import Volume2 from 'lucide-react-native/icons/volume-2';
 import Wifi from 'lucide-react-native/icons/wifi';
 import X from 'lucide-react-native/icons/x';
 import { useTheme } from '../theme';
 
 const LUCIDE = {
   activity: Activity,
+  'app-window': AppWindow,
+  archive: Archive,
   'arrow-left': ArrowLeft,
   'arrow-left-right': ArrowLeftRight,
   'arrow-up': ArrowUp,
   'bell-off': BellOff,
   'bell-ring': BellRing,
+  'book-open': BookOpen,
+  bot: Bot,
+  calendar: Calendar,
   check: Check,
+  'check-check': CheckCheck,
   'chevron-down': ChevronDown,
   'chevron-right': ChevronRight,
   'circle-alert': CircleAlert,
+  'circle-check': CircleCheck,
   'clipboard-list': ClipboardList,
+  clock: Clock,
   'cloud-off': CloudOff,
   copy: Copy,
+  'credit-card': CreditCard,
+  ellipsis: Ellipsis,
+  'external-link': ExternalLink,
   eye: Eye,
   'eye-off': EyeOff,
   'flask-conical': FlaskConical,
+  folder: Folder,
+  globe: Globe,
   hourglass: Hourglass,
+  image: Image,
   info: Info,
   'key-round': KeyRound,
+  link: Link,
+  'list-filter': ListFilter,
   lock: Lock,
   'log-out': LogOut,
+  mail: Mail,
   'message-circle': MessageCircle,
+  mic: Mic,
+  monitor: Monitor,
+  paperclip: Paperclip,
+  pause: Pause,
+  pin: Pin,
+  play: Play,
   plug: Plug,
   plus: Plus,
   power: Power,
@@ -76,9 +127,14 @@ const LUCIDE = {
   server: Server,
   settings: Settings,
   'shield-check': ShieldCheck,
+  sparkles: Sparkles,
+  square: Square,
   'square-pen': SquarePen,
+  'trash-2': Trash2,
   'triangle-alert': TriangleAlert,
+  unplug: Unplug,
   'user-round': UserRound,
+  'volume-2': Volume2,
   wifi: Wifi,
   x: X,
 } satisfies Record<string, LucideIcon>;

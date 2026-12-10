@@ -1,7 +1,7 @@
 // An empty state centred in the room that is left (empty / emptymark / emptytitle / emptybody).
 import React from 'react';
 import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { useTheme } from '../theme';
+import { fontStyle, useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
 
 export interface EmptyStateProps {
@@ -31,10 +31,10 @@ export function EmptyState({ icon, mark, title, body, children, style }: EmptySt
             <AppIcon name={icon} size={32} strokeWidth={1.8} color={theme.fg2} />
           </View>
         ) : null)}
-      <Text accessibilityRole="header" style={{ fontSize: 18, fontWeight: '600', lineHeight: 26, color: theme.fg, textAlign: 'center' }}>
+      <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg, textAlign: 'center' }}>
         {title}
       </Text>
-      {body ? <Text style={{ fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{body}</Text> : null}
+      {body ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{body}</Text> : null}
       {children}
     </View>
   );

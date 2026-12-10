@@ -1,11 +1,14 @@
-// The floating tab bar (build.py nav() + STYLES dock / dockt): three tabs over a backing that fades in from clear,
-// with the content running on beneath it. Plus the attention flag of a tab and the room screens leave for the dock.
-import React, { useSyncExternalStore } from 'react';
-import { View } from 'react-native';
+// The floating tab bar (build.py nav() + STYLES dock / dockt): three tabs in a floating capsule over a backing that
+// fades in from clear, with the content running on beneath it; one pill glides to the open tab on the UI thread.
+// Plus the attention flag of a tab and the room screens leave for the dock.
+import React, { useEffect, useRef, useSyncExternalStore } from 'react';
+import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
+import { SPRING_PILL, hapticSelection } from './motion';
 import { Tap } from './Tap';
 
 // --- the room content leaves at its foot (STYLES dockpad / dockbpad / docktpad, for a 16 px foot) ---
@@ -56,6 +59,10 @@ const TABS: Record<string, { label: string; rest: IconName; open: IconName; atte
   Bots: { label: 'Bot', rest: 'face', open: 'face-fill', attention: 'bots' },
   Connectors: { label: 'コネクタ', rest: 'plug', open: 'plug-fill' },
 };
+// the mock's 64×40 pill; the capsule's hairline sits inside its 56 dp, so the pill is placed inside that border
+const PILL_W = 64;
+const PILL_H = 40;
+const HAIR = StyleSheet.hairlineWidth;
 
 export interface FloatingTabBarProps extends BottomTabBarProps {
   /** Tabs whose screen draws its own dock backing above the tabs (an input bar): the bar drops its fade there. */
@@ -67,6 +74,24 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
   const foot = useDockFoot();
   const flags = useTabAttention();
   const docked = dockedRoutes.includes(state.routes[state.index].name);
+  const active = state.routes[state.index].key;
+  // tab cells by route key (onLayout), and the pill: its x on the UI thread, hidden until first placed
+  const cells = useRef(new Map<string, { x: number; width: number }>()).current;
+  const placed = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const x = useSharedValue(0);
+  const shown = useSharedValue(0);
+  const place = () => {
+    const c = cells.get(activeRef.current);
+    if (!c) return;
+    const to = c.x - HAIR + (c.width - PILL_W) / 2;
+    x.value = placed.current ? withSpring(to, SPRING_PILL) : to;
+    shown.value = 1;
+    placed.current = true;
+  };
+  useEffect(place, [active]); // a cell laid out later places it from onLayout
+  const pill = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateX: x.value }] }));
   return (
     <View
       pointerEvents="box-none"
@@ -82,7 +107,29 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
           : { backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }),
       }}
     >
-      <View accessibilityRole="tablist" accessibilityLabel="メイン" style={{ height: TAB_ROW, flexDirection: 'row', paddingHorizontal: 28 }}>
+      <View
+        accessibilityRole="tablist"
+        accessibilityLabel="メイン"
+        style={{
+          height: TAB_ROW,
+          marginHorizontal: 24,
+          paddingHorizontal: 4,
+          flexDirection: 'row',
+          borderRadius: TAB_ROW / 2,
+          borderWidth: HAIR,
+          borderColor: theme.line,
+          backgroundColor: theme.surface,
+          boxShadow: theme.elev2,
+        }}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            { position: 'absolute', left: 0, top: (TAB_ROW - 2 * HAIR - PILL_H) / 2, width: PILL_W, height: PILL_H },
+            { borderRadius: PILL_H / 2, backgroundColor: theme.navpill },
+            pill,
+          ]}
+        />
         {state.routes.map((route, i) => {
           const tab = TABS[route.name];
           if (!tab) return null;
@@ -90,7 +137,15 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
           const waiting = !on && !!tab.attention && flags[tab.attention];
           const onPress = () => {
             const e = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-            if (!on && !e.defaultPrevented) navigation.navigate(route.name, route.params);
+            if (!on && !e.defaultPrevented) {
+              hapticSelection();
+              navigation.navigate(route.name, route.params);
+            }
+          };
+          const onLayout = (e: LayoutChangeEvent) => {
+            const { x: cx, width } = e.nativeEvent.layout;
+            cells.set(route.key, { x: cx, width });
+            if (route.key === activeRef.current) place();
           };
           return (
             <Tap
@@ -100,48 +155,25 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
               accessibilityState={{ selected: on }}
               onPress={onPress}
               onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
-              style={{ flex: 1, height: TAB_ROW, alignItems: 'center', justifyContent: 'center' }}
+              onLayout={onLayout}
+              style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
             >
-              <View
-                style={{
-                  width: 64,
-                  height: 40,
-                  borderRadius: 20,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {on ? (
+              <View>
+                <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? 2 : 1.9} color={on ? theme.fg : theme.fg2} />
+                {waiting ? (
                   <View
-                    pointerEvents="none"
                     style={{
                       position: 'absolute',
-                      top: 0,
-                      right: 0,
-                      bottom: 0,
-                      left: 0,
-                      borderRadius: 20,
-                      backgroundColor: theme.navpill,
+                      top: -1,
+                      right: -3,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: theme.yellow,
+                      boxShadow: `0 0 0 2px ${theme.surface}`,
                     }}
                   />
                 ) : null}
-                <View>
-                  <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? 2 : 1.9} color={on ? theme.fg : theme.fg2} />
-                  {waiting ? (
-                    <View
-                      style={{
-                        position: 'absolute',
-                        top: -1,
-                        right: -3,
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: theme.yellow,
-                        boxShadow: `0 0 0 2px ${theme.bg}`,
-                      }}
-                    />
-                  ) : null}
-                </View>
               </View>
             </Tap>
           );

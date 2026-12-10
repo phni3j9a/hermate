@@ -1,9 +1,14 @@
+import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { HermesClientProvider } from './src/hermes/client-context';
 import { AppNavigator } from './src/navigation/AppNavigator';
-import { ThemeProvider, useTheme } from './src/theme';
+import { FONT, ThemeProvider, useTheme } from './src/theme';
+
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function ThemedStatusBar() {
   const { theme } = useTheme();
@@ -11,14 +16,35 @@ function ThemedStatusBar() {
 }
 
 export default function App() {
+  const [loaded, error] = useFonts({
+    [FONT.regular]: require('./assets/fonts/Geist-Regular.ttf'),
+    [FONT.medium]: require('./assets/fonts/Geist-Medium.ttf'),
+    [FONT.semibold]: require('./assets/fonts/Geist-SemiBold.ttf'),
+    [FONT.bold]: require('./assets/fonts/Geist-Bold.ttf'),
+    [FONT.mono]: require('./assets/fonts/GeistMono-Regular.ttf'),
+    [FONT.monoMedium]: require('./assets/fonts/GeistMono-Medium.ttf'),
+  });
+  const [timedOut, setTimedOut] = useState(false);
+  const ready = loaded || !!error || timedOut;
+  useEffect(() => {
+    if (ready) {
+      void SplashScreen.hideAsync().catch(() => {});
+      return;
+    }
+    const timer = setTimeout(() => setTimedOut(true), 2500);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  if (!ready) return null;
   return (
-    <SafeAreaProvider>
-      <ThemeProvider>
-        <HermesClientProvider>
-          <AppNavigator />
-          <ThemedStatusBar />
-        </HermesClientProvider>
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <HermesClientProvider>
+            <AppNavigator />
+            <ThemedStatusBar />
+          </HermesClientProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

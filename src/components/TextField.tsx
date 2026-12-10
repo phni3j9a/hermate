@@ -1,7 +1,7 @@
 // A labelled input (lab + field): a 52 dp surface row; an error turns the shadow into a 1.5 dp red ring.
 import React from 'react';
 import { Text, TextInput, View, type TextInputProps } from 'react-native';
-import { useTheme } from '../theme';
+import { fontStyle, useTheme } from '../theme';
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
   label: string;
@@ -18,7 +18,7 @@ export function TextField({ label, error, right, children, fontSize = 16, ref, .
   const { theme } = useTheme();
   return (
     <View style={{ gap: 6 }}>
-      <Text style={{ paddingHorizontal: 4, fontSize: 13, fontWeight: '600', lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+      <Text style={{ paddingHorizontal: 4, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
       <View
         style={{
           height: 52,
@@ -38,7 +38,7 @@ export function TextField({ label, error, right, children, fontSize = 16, ref, .
           placeholderTextColor={theme.fg2}
           cursorColor={theme.fg}
           selectionColor={theme.badge}
-          style={{ flex: 1, height: 52, padding: 0, fontSize, color: theme.fg }}
+          style={{ flex: 1, height: 52, padding: 0, ...fontStyle('400'), fontSize, color: theme.fg }}
           {...input}
         />
         {right}
@@ -59,7 +59,7 @@ export function FieldNote({ children, alert, icon }: { children: string; alert?:
       style={{ paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 6 }}
     >
       {icon}
-      <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 20, color: alert ? theme.fg : theme.fg2 }}>{children}</Text>
+      <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: alert ? theme.fg : theme.fg2 }}>{children}</Text>
     </View>
   );
 }

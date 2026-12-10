@@ -1,5 +1,6 @@
 // D-About: versions, open-source licences and a diagnostics line to paste into a report.
 import * as Clipboard from 'expo-clipboard';
+import Constants from 'expo-constants';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +13,9 @@ import { useTheme } from '../../theme';
 import { serverName } from '../connection';
 import { APP_VERSION, MIN_SERVER_VERSION } from './app-info';
 
+const build = Platform.OS === 'android' ? Constants.expoConfig?.android?.versionCode : undefined;
+const version = build == null ? APP_VERSION : `${APP_VERSION} (${build})`;
+
 const LICENSES: [string, string][] = [
   ['Hermes Agent（共有クライアント）', 'MIT'],
   ['React Native', 'MIT'],
@@ -22,6 +26,11 @@ const LICENSES: [string, string][] = [
   ['react-native-screens', 'MIT'],
   ['react-native-safe-area-context', 'MIT'],
   ['Async Storage', 'MIT'],
+  ['Geist / Geist Mono', 'OFL-1.1'],
+  ['Simple Icons', 'CC0-1.0'],
+  ['Tabler Icons', 'MIT'],
+  ['react-native-reanimated', 'MIT'],
+  ['react-native-gesture-handler', 'MIT'],
   ['Lucide', 'ISC'],
   ['One Half', 'MIT'],
   ['blobatar', 'MIT'],
@@ -69,7 +78,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
             <AppIcon name="face-fill" size={44} color={theme.invfg} />
           </View>
           <Text accessibilityRole="header" style={{ marginTop: 12, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg }}>HerMate</Text>
-          <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`バージョン ${APP_VERSION}`}</Text>
+          <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`バージョン ${version}`}</Text>
         </View>
 
         <Card style={{ marginTop: 20, paddingHorizontal: 16, paddingVertical: 4 }}>

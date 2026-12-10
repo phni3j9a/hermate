@@ -3,7 +3,7 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTheme } from '../theme';
+import { fontStyle, useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
 import { Tap } from './Tap';
 
@@ -85,7 +85,7 @@ export function ScreenHeader({ title, left, center, right }: ScreenHeaderProps) 
       {title ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 68, right: 68, top: top + 6, height: 44, justifyContent: 'center' }}>
           <Text accessibilityRole="header" numberOfLines={1}
-            style={{ textAlign: 'center', fontSize: 17, fontWeight: '600', lineHeight: 24, color: theme.fg }}>
+            style={{ textAlign: 'center', ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>
             {title}
           </Text>
         </View>

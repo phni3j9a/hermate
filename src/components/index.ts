@@ -1,11 +1,12 @@
 export { AppIcon, type AppIconProps, type IconName } from './AppIcon';
 export { AppSwitch, type AppSwitchProps } from './AppSwitch';
 export { BotFace, type BotFaceProps } from './BotFace';
+export { BrandMark, BrandTile } from './BrandIcon';
 export { faceColors, faceOf } from './face-colors';
 export { BottomSheet, ConfirmDialog, type BottomSheetProps, type ConfirmDialogProps } from './BottomSheet';
 export {
-  DangerButton, PillButton, PrimaryButton, SecondaryButton, TextButton,
-  type PillButtonProps, type PrimaryButtonProps, type TextButtonProps,
+  CopyButton, CopyFeedback, DangerButton, PillButton, PrimaryButton, SecondaryButton, TextButton,
+  type CopyButtonProps, type CopyFeedbackProps, type PillButtonProps, type PrimaryButtonProps, type TextButtonProps,
 } from './Buttons';
 export { Card, KeyValue, ListRow, SectionLabel, Separator, type ListRowProps } from './Card';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
@@ -13,7 +14,11 @@ export {
   DOCK_B_PAD, DOCK_PAD, DOCK_T_PAD, FloatingTabBar, TAB_ROW, setTabAttention, useDockFoot, useDockPad, useTabAttention,
   type FloatingTabBarProps,
 } from './FloatingTabBar';
-export { usePresence, useReducedMotion } from './motion';
+export { FloatingPopover, type FloatingPopoverProps } from './FloatingPopover';
+export {
+  SPRING_GENTLE, SPRING_PILL, SPRING_POPOVER, SPRING_SHEET, SPRING_SNAPPY,
+  hapticLight, hapticSelection, hapticSuccess, hapticWarning, usePresence, useReducedMotion,
+} from './motion';
 export {
   HEADER_GAP, HeaderBack, HeaderCircleButton, ScreenHeader, useHeaderPad,
   type HeaderCircleButtonProps, type ScreenHeaderProps,
