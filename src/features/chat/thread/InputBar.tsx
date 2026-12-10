@@ -52,8 +52,12 @@ export function useComposerDraft(onNote: (msg: string) => void) {
   const [preparing, setPreparing] = useState(0);
   const [menu, setMenu] = useState(false);
   const [dictating, setDictating] = useState(false);
+  // every change goes through `live` at once, so a pick that finishes later merges into the list as it is now
   const live = useRef(items);
-  live.current = items;
+  const commit = useCallback((next: Attachment[]) => {
+    live.current = next;
+    setItems(next);
+  }, []);
   const note = useRef(onNote);
   note.current = onNote;
   // a tab screen stays mounted when it is left: the microphone must not keep listening behind another screen
@@ -68,10 +72,8 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     setPreparing((n) => n + 1);
     try {
       const picked = await pickAttachments(source, room);
-      // merged into the list as it is now: a tile removed while photos were converting stays removed
       const { items: next, error } = admit(live.current, picked);
-      live.current = next;
-      setItems(next);
+      commit(next);
       if (error) note.current(error);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
@@ -79,7 +81,7 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     } finally {
       setPreparing((n) => n - 1);
     }
-  }, []);
+  }, [commit]);
   const startDictation = useCallback(() => {
     // the transcription route is HTTP; dev-attach has only the socket
     if (client.getSnapshot().devAttach) return note.current(NEED_SIGN_IN);
@@ -95,10 +97,12 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     toggleMenu: useCallback(() => setMenu((m) => !m), []),
     closeMenu: useCallback(() => setMenu(false), []),
     pick,
-    remove: useCallback((id: string) => setItems((l) => l.filter((a) => a.id !== id)), []),
-    clear: useCallback(() => setItems([]), []),
+    remove: useCallback((id: string) => commit(live.current.filter((a) => a.id !== id)), [commit]),
+    clear: useCallback(() => commit([]), [commit]),
     /** Puts back what a failed send took, unless something new was picked meanwhile. */
-    restore: useCallback((list: Attachment[]) => setItems((cur) => (cur.length ? cur : list)), []),
+    restore: useCallback((list: Attachment[]) => {
+      if (!live.current.length) commit(list);
+    }, [commit]),
     startDictation,
     endDictation: useCallback((msg?: string) => {
       setDictating(false);

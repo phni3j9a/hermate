@@ -80,8 +80,8 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   const [text, setText] = useState('');
   const [dockH, setDockH] = useState(0);
   const draft = useComposerDraft(toast);
-  const textRef = useRef(text), draftItems = useRef(draft.items);
-  textRef.current = text; draftItems.current = draft.items;
+  const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
+  textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
@@ -281,7 +281,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
       if (current()?.submission === submission) setOwn(null);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
       // the failed words and attachments go back together, and only into an untouched box
-      if (fromInput && !textRef.current.trim() && !draftItems.current.length) { setText(value); draft.restore(attachments); }
+      if (fromInput && !textRef.current.trim() && !draftItems.current.length && !draftPicking.current) { setText(value); draft.restore(attachments); }
       toast(sendError(e));
     }
   }, [client, profile, finish, setOwn, toast, draft.clear, draft.restore]);

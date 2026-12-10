@@ -94,9 +94,10 @@ function TurnActions({ text, canRegen, onRegenerate }: { text: string; canRegen:
   );
 }
 
-function TurnError({ errorText, actionable, onRetry, onChangeModel }: {
+function TurnError({ errorText, actionable, canRetry, onRetry, onChangeModel }: {
   errorText?: string;
   actionable: boolean;
+  canRetry: boolean;
   onRetry: () => void;
   onChangeModel: () => void;
 }) {
@@ -122,11 +123,13 @@ function TurnError({ errorText, actionable, onRetry, onChangeModel }: {
       {actionable ? (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <SecondaryButton label="モデルを変更" onPress={onChangeModel} />
-          <Tap onPress={onRetry} accessibilityLabel="もう一度試す"
-            style={{ flex: 1.3, height: 48, borderRadius: 24, backgroundColor: theme.inv, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-            <Icon name="rotate-cw" size={16} strokeWidth={2.4} color={theme.invfg} />
-            <Text style={{ fontSize: 15, fontWeight: '600', color: theme.invfg }}>もう一度試す</Text>
-          </Tap>
+          {canRetry ? (
+            <Tap onPress={onRetry} accessibilityLabel="もう一度試す"
+              style={{ flex: 1.3, height: 48, borderRadius: 24, backgroundColor: theme.inv, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <Icon name="rotate-cw" size={16} strokeWidth={2.4} color={theme.invfg} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.invfg }}>もう一度試す</Text>
+            </Tap>
+          ) : null}
         </View>
       ) : null}
       {detail ? (
@@ -162,6 +165,8 @@ export interface TurnProps {
   pulse: boolean;
   /** Connected and idle: regenerate / retry may run (they only ever act on the last turn). */
   canAct: boolean;
+  /** The last prompt can be sent again (false when its attachments exist only on the server). */
+  canRegen?: boolean;
   onOpenTool: (key: string) => void;
   onRegenerate: () => void;
   onChangeModel: () => void;
@@ -169,15 +174,16 @@ export interface TurnProps {
 
 function sameTurn(a: TurnProps, b: TurnProps): boolean {
   const x = a.row, y = b.row;
-  return a.pulse === b.pulse && a.canAct === b.canAct && a.onOpenTool === b.onOpenTool && a.onRegenerate === b.onRegenerate
+  return a.pulse === b.pulse && a.canAct === b.canAct && a.canRegen === b.canRegen && a.onOpenTool === b.onOpenTool && a.onRegenerate === b.onRegenerate
     && a.onChangeModel === b.onChangeModel && x.key === y.key && x.status === y.status && x.errorText === y.errorText
     && x.last === y.last && x.copyText === y.copyText && x.parts.length === y.parts.length
     && x.parts.every((p, i) => p.key === y.parts[i].key && p.part === y.parts[i].part);
 }
 
-export const Turn = memo(function Turn({ row, pulse, canAct, onOpenTool, onRegenerate, onChangeModel }: TurnProps) {
+export const Turn = memo(function Turn({ row, pulse, canAct, canRegen = true, onOpenTool, onRegenerate, onChangeModel }: TurnProps) {
   const live = row.status === 'streaming';
   const lastAct = canAct && row.last;
+  const regen = lastAct && canRegen;
   return (
     <View style={{ gap: 8 }}>
       {row.parts.map(({ key, part }) => {
@@ -193,12 +199,12 @@ export const Turn = memo(function Turn({ row, pulse, canAct, onOpenTool, onRegen
         }
       })}
       {pulse ? <Pulse /> : null}
-      {row.status === 'interrupted' ? <Stopped canRegen={lastAct} onRegenerate={onRegenerate} /> : null}
+      {row.status === 'interrupted' ? <Stopped canRegen={regen} onRegenerate={onRegenerate} /> : null}
       {row.status === 'error' ? (
-        <TurnError errorText={row.errorText} actionable={lastAct} onRetry={onRegenerate} onChangeModel={onChangeModel} />
+        <TurnError errorText={row.errorText} actionable={lastAct} canRetry={regen} onRetry={onRegenerate} onChangeModel={onChangeModel} />
       ) : null}
       {row.status === 'complete' && row.copyText ? (
-        <TurnActions text={row.copyText} canRegen={lastAct} onRegenerate={onRegenerate} />
+        <TurnActions text={row.copyText} canRegen={regen} onRegenerate={onRegenerate} />
       ) : null}
     </View>
   );

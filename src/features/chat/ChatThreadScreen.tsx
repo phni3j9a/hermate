@@ -177,7 +177,8 @@ export function ChatThreadScreen({ navigation, route }: RootScreenProps<'ChatThr
         <Turn
           row={item}
           pulse={pulse && item.key === streamingRow?.key}
-          canAct={canAct && regenOk}
+          canAct={canAct}
+          canRegen={regenOk}
           onOpenTool={onOpenTool}
           onRegenerate={onRegenerate}
           onChangeModel={onChangeModel}

@@ -35,6 +35,7 @@ export function DictateBar({ profile, onText, onClose }: DictateBarProps) {
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0));
   const alive = useRef(true);
   const abort = useRef(new AbortController());
+  const armed = useRef(false);
   const uri = useRef<string | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -48,6 +49,7 @@ export function DictateBar({ profile, onText, onClose }: DictateBarProps) {
         if (!alive.current) return;
         if (!perm.granted)
           return close.current(perm.canAskAgain ? 'マイクを使う許可がありません' : 'マイクが許可されていません。端末の設定から許可してください');
+        armed.current = true;
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         await recorder.prepareToRecordAsync();
         if (!alive.current) return;
@@ -67,14 +69,14 @@ export function DictateBar({ profile, onText, onClose }: DictateBarProps) {
     };
   }, [recorder]);
 
-  // leaving the app ends the recording (only once it runs: the permission dialog itself backgrounds the app)
+  // leaving the app ends it: armed once the microphone is granted, since the permission dialog itself backgrounds
+  // the app; a late 'active' from that dialog is harmless
   useEffect(() => {
-    if (phase !== 'rec') return;
     const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active') close.current();
+      if (s !== 'active' && armed.current) close.current();
     });
     return () => sub.remove();
-  }, [phase]);
+  }, []);
 
   useEffect(() => {
     if (phase !== 'rec') return;
