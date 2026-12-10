@@ -16,7 +16,7 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
 import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
 import { chatProfile, setDefaultModel, setProfileReasoning, shortModelName } from './logic/api';
-import { capabilitiesForModel, clampEffortToModel, supportedEffortsForModel } from './logic/effort';
+import { clampEffortToModel, modelEfforts } from './logic/effort';
 import { setHandoff } from './logic/attachments';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
@@ -59,15 +59,16 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
     try {
       const result = await setDefaultModel(client, model, provider, { confirmExpensive });
       if (!result.ok) { setConfirm({ model, provider, message: result.confirmMessage }); return; }
-      invalidateModelOptions();
       await updatePrefs({ defaultModel: model });
+      await invalidateModelOptions(); // the pill keeps the pick until the server's own default arrives
       const effort = reasoningLevelOf(prefs);
-      const next = clampEffortToModel(effort, supportedEffortsForModel(model, provider, capabilitiesForModel(options, model, provider)));
+      const next = clampEffortToModel(effort, modelEfforts(options, model, provider));
       if (next !== effort) await pickReasoning(next);
     } catch { flash('モデルの設定を保存できませんでした'); }
     setPending(null);
   };
-  const current = pending ?? prefs.defaultModel ?? options.model ?? null;
+  // the server's default first; the stored copy only until the options load (offline, starting up)
+  const current = pending ?? options.model ?? prefs.defaultModel ?? null;
   const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
   const ready = (typed || draft.items.length > 0) && !draft.preparing;

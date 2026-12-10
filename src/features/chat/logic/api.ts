@@ -218,11 +218,6 @@ export const modelOptions = (t: ChatTransport, id?: string, profile?: string) =>
     ...routed(id ? { session_id: id } : {}),
     ...(profile && { profile }),
   });
-export const providerForModel = (o: ModelOptionsResult, m: string) =>
-  (o.model === m ? o.provider : null) ??
-  o.providers.find((p) => p.is_current && p.models?.includes(m))?.slug ??
-  o.providers.find((p) => p.models?.includes(m))?.slug ??
-  null;
 export async function getProfileReasoning(t: ChatTransport, profile: string, sessionId?: string): Promise<ReasoningLevel | null> {
   const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'reasoning', profile, ...(sessionId && { session_id: sessionId }) });
   const level = typeof value === 'string' ? value.trim().toLowerCase() : '';

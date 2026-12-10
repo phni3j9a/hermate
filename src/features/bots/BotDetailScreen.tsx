@@ -1,6 +1,6 @@
 // D-BotDetail: a Bot's face and name, what it can do (routines, skills, connectors, notifications) and where it sits
 // in the list (favourite, folder, hidden). The mock’s library remains out of scope.
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,15 +12,19 @@ import { appPhase } from '../../hermes/connectors/connectors-format';
 import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
 import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
+import type { ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
+import { useModelOptions } from '../chat/hooks/useModelOptions';
+import { getProfileReasoning, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import { modelEfforts } from '../chat/logic/effort';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
-import { CardRow } from './bot-parts';
+import { CardRow, EffortRow } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { FolderSheet } from './BotMenuSheet';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
 import { useToast } from './Toast';
-import { useBot } from './use-bot';
+import { liveBotSession, useBot } from './use-bot';
 
 type Flag = 'pinned' | 'hidden';
 
@@ -41,6 +45,9 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const [folderOpen, setFolderOpen] = useState(false);
   // switches show the new value at once; it is dropped (back to the server's) when the write settles
   const [pending, setPending] = useState<Partial<Record<Flag, boolean>>>({});
+  const options = useModelOptions(undefined, profile);
+  const [effort, setEffort] = useState<ReasoningLevel | null>(null);
+  const effortSeq = useRef(0); // a pick outranks a read still on its way
 
   useFocusEffect(useCallback(() => {
     let live = true;
@@ -51,6 +58,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         const active = apps.available ? apps.connectors.filter((r) => appPhase(r) === 'connected').length : 0;
         if (live) setConnectors(active + mcp.servers.filter((s) => s.enabled).length);
       }).catch(() => {});
+    const n = effortSeq.current;
+    getProfileReasoning(client, profile).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
     displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
     // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
     if (routineScope(profile) !== profile) setRoutines(null);
@@ -84,6 +93,18 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         return rest;
       }));
   };
+  // a Bot without its own model answers with the one its profile resolves to (model.options for that profile)
+  const model = row.model ?? options.model ?? null;
+  const allowed = modelEfforts(options, model, row.model ? row.provider : options.provider);
+  const pickEffort = (level: ReasoningLevel) => {
+    const n = ++effortSeq.current, before = effort;
+    setEffort(level);
+    // the open BotChat's session takes it at once; config.yaml carries it to the next one
+    setProfileReasoning(client, profile, level, liveBotSession.get(profile)).catch((e: unknown) => {
+      if (n === effortSeq.current) setEffort(before);
+      toast.show(guardMessage(e));
+    });
+  };
   const folder = meta.sectionId
     ? folderChoices(local, rows).find((f) => f.id === meta.sectionId)?.name ?? meta.sectionName ?? 'なし'
     : 'なし';
@@ -102,13 +123,20 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         </View>
 
         <Card style={{ marginTop: 20 }}>
+          <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : undefined}
+            onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
+          <Separator left={48} />
+          <EffortRow allowed={allowed} value={effort} onChange={pickEffort} />
+        </Card>
+
+        <Card style={{ marginTop: 16 }}>
           <CardRow icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines} 件` : undefined}
             onPress={() => navigation.navigate('Routines', { profile })} />
           <Separator left={48} />
           <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
           <Separator left={48} />
-          <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.navigate('Main', { screen: 'Connectors' })} />
+          <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', { screen: 'Connectors' })} />
           <Separator left={48} />
           <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
           <Separator left={48} />

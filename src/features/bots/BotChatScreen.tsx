@@ -29,7 +29,7 @@ import { guardMessage } from './bot-actions';
 import { reportAttention, updateBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
-import { useBot } from './use-bot';
+import { liveBotSession, useBot } from './use-bot';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -167,6 +167,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // socket took it already).
         if (sub.current && sub.current.id !== next.id) detach(sub.current);
         sub.current = next;
+        liveBotSession.set(profile, next.sid);
         if (g !== openSeq.current) return;
         id = snap.session_id;
         snapped.current = true;
@@ -201,6 +202,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       openSeq.current++;
       clearTimeout(reloadTimer.current);
       if (sub.current) detach(sub.current);
+      if (liveBotSession.get(profile) === sub.current?.sid) liveBotSession.delete(profile);
       sub.current = undefined;
       markRead();
       if (!cardsRef.current.length) reportAttention(profile, false);

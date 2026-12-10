@@ -4,9 +4,10 @@ import type { ModelOptionsResult } from '../../../hermes/vendor/gateway-contract
 import { modelOptions } from '../logic/api';
 let cache = new WeakMap<object, Map<string, ModelOptionsResult>>();
 const listeners = new Set<() => void>();
+/** Drops every cached list and reloads the mounted ones (after the default model changed); settles when they have. */
 export function invalidateModelOptions() {
   cache = new WeakMap();
-  for (const refresh of listeners) refresh();
+  return Promise.all([...listeners].map((refresh) => refresh()));
 }
 export function useModelOptions(sessionId?: string, profile?: string) {
   const client = useHermesClient(),

@@ -45,7 +45,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const snap = useAuthState();
   const prefs = usePrefs();
   const options = useModelOptions();
-  const model = prefs.defaultModel ?? options.model;
+  const model = options.model ?? prefs.defaultModel;
   const pushPaired = usePushPaired();
   const [askOut, setAskOut] = useState(false);
   const [providerCount, setProviderCount] = useState<number>();

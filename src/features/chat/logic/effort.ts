@@ -53,3 +53,7 @@ export function capabilitiesForModel(o: ModelOptionsResult, model: Id = o.model,
   const p = provider ? o.providers.find(p => p.slug === provider) : o.providers.find(p => p.models?.includes(model));
   return p?.capabilities?.[model] ?? null;
 }
+
+/** The 思考 levels `model` takes, by what the model.options payload says about it. */
+export const modelEfforts = (o: ModelOptionsResult, model: Id, provider: Id) =>
+  supportedEffortsForModel(model, provider, capabilitiesForModel(o, model, provider));

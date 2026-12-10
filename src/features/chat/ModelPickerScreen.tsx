@@ -1,4 +1,6 @@
-// Choose the server default or a Bot profile model. Expensive choices need server confirmation.
+// D-ModelPicker. `app`: the server's default model, the one new chats start with; `bot`: one Bot profile's model. Both
+// are written to the server (profiles.configure); a guarded (expensive) model asks first. Models come grouped by AI
+// provider; a provider with many models shows a short list first. 思考 lives in the model popover (ModelMenu).
 import React, { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -80,8 +82,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
       const result = bot ? await setBotModel(client, bot, c.model, c.provider, opts) : await setDefaultModel(client, c.model, c.provider, opts);
       if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
       if (!bot) await updatePrefs({ defaultModel: c.model });
-      invalidateModelOptions();
-      await client.refreshProfiles();
+      // saved already: a failed list read must not report the pick as failed
+      await Promise.all([invalidateModelOptions(), client.refreshProfiles().catch(() => {})]);
     } catch (e) { setFailure(friendlyError(String(e))); }
     finally { setPending(null); }
   };
@@ -129,7 +131,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                 </>
               ) : null}
             </Card>
-          ) : chosen && !listed ? (
+          ) : chosen && !listed && groups.length ? (
             <Card style={{ marginBottom: 8 }}>
               <RadioRow title={shortModelName(chosen.model)} hint="一覧にないモデル" checked />
             </Card>

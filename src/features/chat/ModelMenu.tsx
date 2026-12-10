@@ -4,7 +4,7 @@ import React from 'react';
 import { Text, View, useWindowDimensions } from 'react-native';
 import { AppIcon, Tap, Spinner, SegmentedControl, FloatingPopover, type FloatingPopoverProps } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
-import { capabilitiesForModel, clampEffortToModel, supportedEffortsForModel } from './logic/effort';
+import { clampEffortToModel, modelEfforts } from './logic/effort';
 import type { ReasoningLevel } from '../../storage/prefs-store';
 import { effortLabels, shortModelName, toHermesEffort } from './logic/api';
 import { useModelOptions } from './hooks/useModelOptions';
@@ -67,7 +67,7 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
     o.providers.find((p) => model && p.models?.includes(model)) ??
     o.providers.find((p) => p.models?.length);
   const provider = model === o.model ? o.provider ?? group?.slug : group?.slug;
-  const allowed = supportedEffortsForModel(model, provider, capabilitiesForModel(o, model, provider));
+  const allowed = modelEfforts(o, model, provider);
   const choices = [
     ...new Set([...(model && group?.models?.includes(model) ? [model] : []), ...(group?.models ?? [])]),
   ].slice(0, 3);
