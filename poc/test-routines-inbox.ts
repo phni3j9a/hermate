@@ -181,7 +181,7 @@ assert.deepEqual(groupRuns([], now), []);
 
 // ---------------------------------------------------------------- the API over a fake client
 type Call = [string, string, Record<string, unknown> | undefined];
-function fake(opts: { devAttach?: boolean; http?: (path: string) => unknown; rpc?: (m: string, p: Record<string, unknown>) => unknown }) {
+function fake(opts: { devAttach?: boolean; guard?: boolean; http?: (path: string) => unknown; rpc?: (m: string, p: Record<string, unknown>) => unknown } = {}) {
   const calls: Call[] = [];
   const client = {
     getSnapshot: () => ({ devAttach: !!opts.devAttach }),
@@ -196,17 +196,17 @@ function fake(opts: { devAttach?: boolean; http?: (path: string) => unknown; rpc
     },
     writeRpc: async (m: string, p: Record<string, unknown> = {}) => {
       calls.push(['write', m, p]);
-      // the client's guard (client.ts writeRpc): a routed write must name the test profile
-      if (TEST_PROFILE_ONLY && 'profile' in p && p.profile !== TEST_PROFILE) throw Error('Test authority required');
+      // optional guard check (mirrors HermesClient with testProfileOnly: true)
+      if ((opts.guard ?? TEST_PROFILE_ONLY) && 'profile' in p && p.profile !== TEST_PROFILE) throw Error('Test authority required');
       return opts.rpc?.(m, p);
     },
   } as unknown as RoutineClient;
   return { client, calls };
 }
 
-assert.equal(TEST_PROFILE_ONLY, true, 'these checks assume the test-profile guard is on');
-assert.equal(routineScope('haru'), TEST_PROFILE);
-assert.equal(routineScope(undefined), TEST_PROFILE);
+assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
+assert.equal(routineScope('haru'), 'haru');
+assert.equal(routineScope(undefined), undefined);
 // caches are per gateway and account (dev-attach: per gateway instance), since the scope is the same everywhere
 const acct = (o: Partial<Parameters<typeof accountKey>[0]>) => accountKey({ origin: null, username: null, devAttach: false, runtime: null, ...o });
 assert.notEqual(acct({ origin: 'https://a.test', username: 'u' }), acct({ origin: 'https://b.test', username: 'u' }));
@@ -280,8 +280,9 @@ assert.equal(toRoutine({ id: 'q', enabled: false })?.enabled, false);
     { action: 'resume', name: 'abc123', profile: 'hermate-test' },
     { action: 'remove', name: 'abc123', profile: 'hermate-test' },
   ]);
-  // the guard: a job of another profile is never written
-  await assert.rejects(removeRoutine(client, { ...routine, profile: 'haru' }), /Test authority required/);
+  // when guarded, a job of another profile is never written; unlocked production allows it
+  await assert.rejects(removeRoutine(fake({ guard: true }).client, { ...routine, profile: 'haru' }), /Test authority required/);
+  await removeRoutine(client, { ...routine, profile: 'haru' });
   await assert.rejects(createRoutine(fake({ rpc: () => ({ success: false, error: 'bad schedule' }) }).client,
     { profile: TEST_PROFILE, title: 'x', prompt: 'y', schedule: '?', repeat: null, deliver: 'inbox', continuity: false }),
     (e) => e instanceof CronRefused && e.message === 'bad schedule', 'the cron tool\'s own refusal is told apart');
@@ -347,8 +348,8 @@ assert.equal(confirmed[0].unread, false);
 assert.equal(pending.size, 0, 'confirmed writes are dropped');
 
 // ---------------------------------------------------------------- Inbox API over a fake client
-assert.deepEqual(inboxProfiles('haru', ['a', 'b']), [TEST_PROFILE]);
-assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
+assert.deepEqual(inboxProfiles('haru', ['a', 'b']), ['haru']);
+assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), ['a', 'b']);
 {
   const { client, calls } = fake({ rpc: (m, p) => {
     if (m === 'inbox.list') return { items: [items[2], items[0]].map(({ profile: _, bot: __, title: ___, ...raw }) => raw), unread_count: 2 };
@@ -367,11 +368,11 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
     if (m === 'approval.respond') return { status: 'resolved', prompt_id: p.prompt_id };
     return {};
   } });
-  const list = await fetchInbox(client, inboxProfiles(undefined, []));
+  const list = await fetchInbox(client, inboxProfiles(TEST_PROFILE, []));
   assert.deepEqual(list.map((i) => i.session_id), ['s1', 's3'], 'newest first');
   assert.equal(list[0].profile, TEST_PROFILE);
   await setInboxRead(client, list[0], true);
-  const cards = await fetchApprovals(client, inboxProfiles(undefined, []), items, 1234);
+  const cards = await fetchApprovals(client, inboxProfiles(TEST_PROFILE, []), items, 1234);
   // waiting sessions of the profile, chats and routine runs alike (an Inbox entry exists only once a run ended)
   assert.deepEqual(cards.map((c) => [c.sessionId, c.requestId, c.routine, c.title, c.bot]), [
     ['s2', 'r1', true, '定期テスト', 'hermate-test'], // named after its Inbox entry when it has one
@@ -399,8 +400,9 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), [TEST_PROFILE]);
   const gone = fake({ rpc: (m) => (m === 'session.resume' ? { session_id: 's2', subscription_id: 'sub', prompts: [] } : {}) });
   assert.equal(await answerApproval(gone.client, card, 'deny'), 'already_resolved');
   assert.deepEqual(gone.calls.map((c) => c[1]), ['session.resume', 'session.detach']);
-  // the guard: another profile's item is never written
-  await assert.rejects(setInboxRead(client, { session_id: 'x', profile: 'haru' }, true), /Test authority required/);
+  // when guarded, another profile's item is never written; unlocked production allows it
+  await assert.rejects(setInboxRead(fake({ guard: true }).client, { session_id: 'x', profile: 'haru' }, true), /Test authority required/);
+  await setInboxRead(client, { session_id: 'x', profile: 'haru' }, true);
   // one profile failing keeps the rest; all failing throws
   const flaky = fake({ rpc: (m, p) => { if (p.profile === 'bad') throw Error('down'); return { items: [], unread_count: 0 }; } });
   assert.deepEqual(await fetchInbox(flaky.client, ['ok', 'bad']), []);

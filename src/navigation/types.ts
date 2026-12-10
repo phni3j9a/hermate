@@ -4,6 +4,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
+import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
 export type MainTabParamList = {
   Chat: undefined;
@@ -46,7 +47,7 @@ export type RootStackParamList = {
   McpDetail: { name: string; profile?: string };
   // 2C-2 Vault & Providers / API Keys
   Vault: { profile?: string } | undefined;
-  VaultItem: { id?: string; profile?: string } | undefined;
+  VaultItem: { id?: string; profile?: string; initialKind?: VaultKind } | undefined;
   Managers: { profile?: string } | undefined;
   Providers: undefined;
   ApiKeys: undefined;

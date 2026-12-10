@@ -160,7 +160,7 @@ const t = {
   },
   async readRpc(m: string, p: T.Wire) {
     reads.push(m);
-    assert.equal(p.profile, 'hermate-test');
+    assert.equal(p.profile, 'default');
     return {
       sessions: [
         { session_id: 's', title: 'Hello' },
@@ -180,7 +180,7 @@ assert.equal(writes[0].p.source, 'gui');
 const lost = await A.submitPrompt(t, 's', 'test', 'sub');
 assert.equal(lost.outcome, 'uncertain');
 assert.equal(writes.filter((x) => x.m === 'prompt.submit').length, 1);
-assert.equal(writes.find((x) => x.m === 'prompt.submit')!.p.profile, 'hermate-test');
+assert.equal(writes.find((x) => x.m === 'prompt.submit')!.p.profile, 'default');
 // an explicit retry of that row reuses its submission id (the server dedupes the exact replay)
 {
   let st = T.threadReducer(T.initialThread, { type: 'submitLocal', id: 'sub', text: 'test' });
@@ -219,10 +219,10 @@ assert.deepEqual(writes.at(-1)?.p, {
   execution_generation: 1,
   prompt_id: 'p',
   answer: '回答',
-  profile: 'hermate-test',
+  profile: 'default',
 });
-await assert.rejects(A.setBotModel(t, 'hermate-test', null, null));
-assert(writes.every((x) => x.p.profile === 'hermate-test'));
+await assert.rejects(A.setBotModel(t, 'default', null, null));
+assert(writes.every((x) => x.p.profile === 'default'));
 const before = state;
 event('message.delta', { text: '別セッション' }, { session_id: 'other' });
 assert.equal(state, before);

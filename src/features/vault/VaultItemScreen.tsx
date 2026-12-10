@@ -50,19 +50,21 @@ const formatExpiry = (v: string) => {
 export function VaultItemScreen({ navigation, route }: RootScreenProps<'VaultItem'>) {
   const id = route.params?.id;
   const profile = vaultProfile(route.params?.profile);
-  return id ? <ItemView navigation={navigation} id={id} profile={profile} /> : <ItemNew navigation={navigation} profile={profile} />;
+  return id
+    ? <ItemView navigation={navigation} id={id} profile={profile} />
+    : <ItemNew navigation={navigation} profile={profile} initialKind={route.params?.initialKind} />;
 }
 
 type Nav = RootScreenProps<'VaultItem'>['navigation'];
 
 // ---------------------------------------------------------------- new
-function ItemNew({ navigation, profile }: { navigation: Nav; profile: string }) {
+function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profile: string; initialKind?: VaultKind }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad();
   const client = useHermesClient();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const [kind, setKind] = useState<VaultKind>('login');
+  const [kind, setKind] = useState<VaultKind>(initialKind ?? 'login');
   const [form, setForm] = useState<Form>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

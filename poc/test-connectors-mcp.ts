@@ -16,17 +16,18 @@ import {
 import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 
-assert.equal(TEST_PROFILE_ONLY, true, 'these checks assume the test-profile guard is on');
+assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
+const DEFAULT_PROFILE = 'default';
 
 // ---------------------------------------------------------------- a real HermesClient over a fake RPC
 type Call = { method: string; params: Record<string, unknown> };
 const calls: Call[] = [];
 let handler: (method: string, params: Record<string, unknown>) => unknown = () => ({});
+const fakeRpc = { request: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return handler(method, params); } };
 const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
-Object.assign(client as unknown as Record<string, unknown>, {
-  rpc: { request: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return handler(method, params); } },
-  snap: { ...client.getSnapshot(), state: 'connected', writable: true },
-});
+Object.assign(client as unknown as Record<string, unknown>, { rpc: fakeRpc, snap: { ...client.getSnapshot(), state: 'connected', writable: true } });
+const guarded = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, testProfileOnly: true });
+Object.assign(guarded as unknown as Record<string, unknown>, { rpc: fakeRpc, snap: { ...guarded.getSnapshot(), state: 'connected', writable: true } });
 const reset = (h: typeof handler = () => ({})) => { calls.length = 0; handler = h; };
 const last = () => calls[calls.length - 1];
 const fastPoll = { intervalMs: 1, sleep: async () => {} };
@@ -34,13 +35,13 @@ const acct = (connection_id: string, connector: string, alias: string | null = n
   ({ connection_id, connector, status: 'active' as const, label: `${connection_id}@example.com`, alias, active: true, created_at: '', updated_at: '' });
 
 // ---------------------------------------------------------------- profile targeting & the guard
-assert.equal(connectorProfile(), TEST_PROFILE);
-assert.equal(connectorProfile(''), TEST_PROFILE);
+assert.equal(connectorProfile(), DEFAULT_PROFILE);
+assert.equal(connectorProfile(''), DEFAULT_PROFILE);
 assert.equal(connectorProfile('haru'), 'haru');
 
 reset(() => ({ available: true, connectors: [] }));
 await listConnectors(client);
-assert.deepEqual(last(), { method: 'connectors.list', params: { owner: { type: 'account' }, profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'connectors.list', params: { owner: { type: 'account' }, profile: DEFAULT_PROFILE } });
 // every read names the profile (connectors.list / tools write server-side, so they take writeRpc's guard)
 const reads: [string, () => Promise<unknown>][] = [
   ['connectors.catalog', () => connectorCatalog(client)],
@@ -56,53 +57,53 @@ for (const [method, run] of reads) {
   reset();
   await run();
   assert.equal(last().method, method);
-  assert.equal(last().params.profile, TEST_PROFILE, method);
+  assert.equal(last().params.profile, DEFAULT_PROFILE, method);
 }
 assert.deepEqual(calls.length, 1);
 reset();
 await connectorAccounts(client, undefined, 'gmail');
-assert.deepEqual(last().params, { connector: 'gmail', profile: TEST_PROFILE });
+assert.deepEqual(last().params, { connector: 'gmail', profile: DEFAULT_PROFILE });
 await connectorTools(client, 'gmail', undefined, true);
-assert.deepEqual(last().params, { slug: 'gmail', refresh: true, profile: TEST_PROFILE });
-// a write method cannot be sent as a read
-await assert.rejects(client.readRpc('mcp.servers.add', { profile: TEST_PROFILE }), /Use writeRpc/);
-await assert.rejects(client.readRpc('connectors.connect', { profile: TEST_PROFILE }), /Use writeRpc/);
-await assert.rejects(client.readRpc('mcp.servers.oauth.poll', { profile: TEST_PROFILE }), /Use writeRpc/);
+assert.deepEqual(last().params, { slug: 'gmail', refresh: true, profile: DEFAULT_PROFILE });
+// under testProfileOnly: true, a write method cannot be sent as a read and non-test writes are refused
+await assert.rejects(guarded.readRpc('mcp.servers.add', { profile: TEST_PROFILE }), /Use writeRpc/);
+await assert.rejects(guarded.readRpc('connectors.connect', { profile: TEST_PROFILE }), /Use writeRpc/);
+await assert.rejects(guarded.readRpc('mcp.servers.oauth.poll', { profile: TEST_PROFILE }), /Use writeRpc/);
 
-// writes to anything but the test profile are refused before they reach the gateway
+// writes to anything but the test profile are refused before they reach the gateway when guarded
 reset(() => ({ ok: true }));
 const refused: [string, () => Promise<unknown>][] = [
-  ['list (marks apps seen)', () => listConnectors(client, 'default')],
-  ['tools (may create the guest identity)', () => connectorTools(client, 'gmail', 'default')],
-  ['connect', () => runConnectFlow(client, 'gmail', { profile: 'default', openUrl: async () => {} })],
-  ['wake', () => wakeOperation(client, 'op', 'default')],
-  ['rename', () => renameAccount(client, 'c1', 'x', 'default')],
-  ['remove', () => removeAccount(client, 'c1', 'default')],
-  ['policy', () => setDisabledTools(client, 'gmail', [], 'r', 'default')],
-  ['add', () => addMcpServer(client, { name: 'x', url: 'https://x' }, 'default')],
-  ['mcp remove', () => removeMcpServer(client, 'x', 'default')],
-  ['test', () => testMcpServer(client, 'x', 'default')],
-  ['key', () => setMcpApiKey(client, 'x', 'sk-secret-123', 'default')],
-  ['oauth', () => runMcpOauth(client, 'x', { profile: 'default', openUrl: async () => {} })],
+  ['list (marks apps seen)', () => listConnectors(guarded, 'default')],
+  ['tools (may create the guest identity)', () => connectorTools(guarded, 'gmail', 'default')],
+  ['connect', () => runConnectFlow(guarded, 'gmail', { profile: 'default', openUrl: async () => {} })],
+  ['wake', () => wakeOperation(guarded, 'op', 'default')],
+  ['rename', () => renameAccount(guarded, 'c1', 'x', 'default')],
+  ['remove', () => removeAccount(guarded, 'c1', 'default')],
+  ['policy', () => setDisabledTools(guarded, 'gmail', [], 'r', 'default')],
+  ['add', () => addMcpServer(guarded, { name: 'x', url: 'https://x' }, 'default')],
+  ['mcp remove', () => removeMcpServer(guarded, 'x', 'default')],
+  ['test', () => testMcpServer(guarded, 'x', 'default')],
+  ['key', () => setMcpApiKey(guarded, 'x', 'sk-secret-123', 'default')],
+  ['oauth', () => runMcpOauth(guarded, 'x', { profile: 'default', openUrl: async () => {} })],
 ];
 for (const [what, run] of refused) await assert.rejects(run(), /Test authority required/, what);
 assert.equal(calls.length, 0, 'nothing reached the gateway');
 // and without the test authority (connected to another profile) even the test profile is refused
-(client as unknown as { snap: { writable: boolean } }).snap.writable = false;
-await assert.rejects(removeMcpServer(client, 'x'), /Test authority required/);
-(client as unknown as { snap: { writable: boolean } }).snap.writable = true;
+(guarded as unknown as { snap: { writable: boolean } }).snap.writable = false;
+await assert.rejects(removeMcpServer(guarded, 'x', TEST_PROFILE), /Test authority required/);
+(guarded as unknown as { snap: { writable: boolean } }).snap.writable = true;
 assert.equal(describeError(Error('Test authority required')), 'テスト中は hermate-test 以外を変更できません');
 
 // ---------------------------------------------------------------- writes: shapes
 reset(() => ({}));
 await renameAccount(client, 'c1', '  仕事  ');
-assert.deepEqual(last(), { method: 'connectors.accounts.rename', params: { connection_id: 'c1', alias: '仕事', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'connectors.accounts.rename', params: { connection_id: 'c1', alias: '仕事', profile: DEFAULT_PROFILE } });
 await removeAccount(client, 'c1');
-assert.deepEqual(last(), { method: 'connectors.accounts.remove', params: { connection_id: 'c1', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'connectors.accounts.remove', params: { connection_id: 'c1', profile: DEFAULT_PROFILE } });
 await wakeOperation(client, 'op9');
-assert.deepEqual(last().params, { owner: { type: 'account' }, op_id: 'op9', profile: TEST_PROFILE });
+assert.deepEqual(last().params, { owner: { type: 'account' }, op_id: 'op9', profile: DEFAULT_PROFILE });
 await giveUpOperation(client, 'op9');
-assert.deepEqual(last(), { method: 'connection.respond', params: { owner: { type: 'account' }, op_id: 'op9', result: { settled_by: 'continue' }, profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'connection.respond', params: { owner: { type: 'account' }, op_id: 'op9', result: { settled_by: 'continue' }, profile: DEFAULT_PROFILE } });
 
 // policy: member revision, disabled tools, tools / connector changes
 const policy = {
@@ -121,7 +122,7 @@ assert.deepEqual(disabledTools({ ...policy, layers: [{ kind: 'member', revision:
 await setDisabledTools(client, 'gmail', ['A', 'B', 'A'], 'r-mem');
 assert.deepEqual(last(), {
   method: 'connectors.policy.set',
-  params: { change: { type: 'tools', connector: 'gmail', disabled_tools: ['A', 'B'] }, expected_revision: 'r-mem', profile: TEST_PROFILE },
+  params: { change: { type: 'tools', connector: 'gmail', disabled_tools: ['A', 'B'] }, expected_revision: 'r-mem', profile: DEFAULT_PROFILE },
 });
 await setConnectorEnabled(client, 'gmail', false, 'r-mem');
 assert.deepEqual(last().params.change, { type: 'connector', connector: 'gmail', enabled: false });
@@ -135,24 +136,24 @@ assert.equal(describeError(Error('boom')), 'うまくいきませんでした');
 
 // MCP add: preset / URL / command / API key
 await addMcpServer(client, { name: ' context7 ', preset: 'context7' });
-assert.deepEqual(last(), { method: 'mcp.servers.add', params: { name: 'context7', preset: 'context7', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'mcp.servers.add', params: { name: 'context7', preset: 'context7', profile: DEFAULT_PROFILE } });
 await addMcpServer(client, { name: 'mine', url: ' https://mcp.example.com/mcp ', auth: 'oauth' });
-assert.deepEqual(last().params, { name: 'mine', config: { url: 'https://mcp.example.com/mcp', auth: 'oauth' }, profile: TEST_PROFILE });
+assert.deepEqual(last().params, { name: 'mine', config: { url: 'https://mcp.example.com/mcp', auth: 'oauth' }, profile: DEFAULT_PROFILE });
 await addMcpServer(client, { name: 'keyed', url: 'https://k.example.com', apiKey: '  sk-live-abcdef  ' });
-assert.deepEqual(last().params, { name: 'keyed', config: { url: 'https://k.example.com' }, bearer_token: 'sk-live-abcdef', profile: TEST_PROFILE });
+assert.deepEqual(last().params, { name: 'keyed', config: { url: 'https://k.example.com' }, bearer_token: 'sk-live-abcdef', profile: DEFAULT_PROFILE });
 const cmd = splitCommand('npx -y "@scope/my server" --flag=\'a b\'');
 assert.deepEqual(cmd, { command: 'npx', args: ['-y', '@scope/my server', '--flag=a b'] });
 assert.deepEqual(splitCommand('  uvx  tool '), { command: 'uvx', args: ['tool'] });
 await addMcpServer(client, { name: 'local', ...splitCommand('uvx tool'), env: { A: '1' } });
-assert.deepEqual(last().params, { name: 'local', config: { command: 'uvx', args: ['tool'], env: { A: '1' } }, profile: TEST_PROFILE });
+assert.deepEqual(last().params, { name: 'local', config: { command: 'uvx', args: ['tool'], env: { A: '1' } }, profile: DEFAULT_PROFILE });
 await setMcpApiKey(client, 'keyed', 'sk-live-abcdef');
-assert.deepEqual(last(), { method: 'mcp.servers.set_api_key', params: { name: 'keyed', value: 'sk-live-abcdef', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'mcp.servers.set_api_key', params: { name: 'keyed', value: 'sk-live-abcdef', profile: DEFAULT_PROFILE } });
 await setMcpApiKey(client, 'local', 'tok', undefined, ' SERVICE_TOKEN ');
-assert.deepEqual(last().params, { name: 'local', value: 'tok', env_var: 'SERVICE_TOKEN', profile: TEST_PROFILE });
+assert.deepEqual(last().params, { name: 'local', value: 'tok', env_var: 'SERVICE_TOKEN', profile: DEFAULT_PROFILE });
 await testMcpServer(client, 'keyed');
-assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'mcp.servers.test', params: { name: 'keyed', profile: DEFAULT_PROFILE } });
 await removeMcpServer(client, 'keyed');
-assert.deepEqual(last(), { method: 'mcp.servers.remove', params: { name: 'keyed', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'mcp.servers.remove', params: { name: 'keyed', profile: DEFAULT_PROFILE } });
 
 // API keys never leave in an error message
 const SECRET = 'sk-live-SECRET-9876';
@@ -223,7 +224,7 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.equal(result.target?.state, 'connected');
   assert.equal(started, 'op1');
   assert.deepEqual(opened, ['https://portal.example/auth?x=1']);
-  assert.deepEqual(calls[0], { method: 'connectors.connect', params: { owner: { type: 'account' }, connectors: ['gmail'], reconnect: false, profile: TEST_PROFILE } });
+  assert.deepEqual(calls[0], { method: 'connectors.connect', params: { owner: { type: 'account' }, connectors: ['gmail'], reconnect: false, profile: DEFAULT_PROFILE } });
   assert.ok(calls.some((c) => c.method === 'connectors.operation.wake'), 'the browser return wakes the operation');
   assert.equal(calls.filter((c) => c.method === 'connectors.operation.status').length, 3);
   assert.ok(!calls.some((c) => c.method === 'connection.respond'));
@@ -234,7 +235,7 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   const result = await runConnectFlow(client, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll });
   assert.equal(result.ok, false);
   assert.equal(result.target?.state, 'failed');
-  assert.deepEqual(calls[0].params, { owner: { type: 'account' }, connectors: ['gmail'], reconnect: true, connection_id: 'c7', profile: TEST_PROFILE });
+  assert.deepEqual(calls[0].params, { owner: { type: 'account' }, connectors: ['gmail'], reconnect: true, connection_id: 'c7', profile: DEFAULT_PROFILE });
   reset(() => ({ ...op('connected'), settled: true }));
   assert.equal((await runConnectFlow(client, 'gmail', { address: { alias: '仕事' }, openUrl: async () => assert.fail('no browser when already settled') })).ok, true);
   assert.equal(calls[0].params.alias, '仕事');
@@ -317,8 +318,8 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.deepEqual(tools, [{ name: 'search', description: 'd' }]);
   assert.equal(sid, 's1');
   assert.deepEqual(opened, ['https://auth.example/authorize']);
-  assert.deepEqual(calls[0], { method: 'mcp.servers.oauth.start', params: { name: 'linear', profile: TEST_PROFILE } });
-  assert.deepEqual(calls[1].params, { name: 'linear', session_id: 's1', profile: TEST_PROFILE });
+  assert.deepEqual(calls[0], { method: 'mcp.servers.oauth.start', params: { name: 'linear', profile: DEFAULT_PROFILE } });
+  assert.deepEqual(calls[1].params, { name: 'linear', session_id: 's1', profile: DEFAULT_PROFILE });
   assert.ok(!calls.some((c) => c.method === 'mcp.servers.oauth.cancel'));
 }
 {
@@ -329,7 +330,7 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   const run = runMcpOauth(client, 'linear', { signal: ac.signal, openUrl: async () => {}, intervalMs: 60_000 });
   setTimeout(() => ac.abort(), 20);
   await assert.rejects(run, FlowCancelled);
-  assert.deepEqual(last(), { method: 'mcp.servers.oauth.cancel', params: { name: 'linear', session_id: 's3', profile: TEST_PROFILE } });
+  assert.deepEqual(last(), { method: 'mcp.servers.oauth.cancel', params: { name: 'linear', session_id: 's3', profile: DEFAULT_PROFILE } });
   // cancelled while oauth.start was in flight: the page never opens and the flow is cancelled
   let openedLate = 0;
   const quick = new AbortController();
@@ -340,7 +341,7 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   await assert.rejects(runMcpOauth(client, 'linear', { signal: quick.signal, openUrl: async () => { openedLate++; }, ...fastPoll }), FlowCancelled);
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(openedLate, 0);
-  assert.deepEqual(last(), { method: 'mcp.servers.oauth.cancel', params: { name: 'linear', session_id: 's5', profile: TEST_PROFILE } });
+  assert.deepEqual(last(), { method: 'mcp.servers.oauth.cancel', params: { name: 'linear', session_id: 's5', profile: DEFAULT_PROFILE } });
   let t = 0;
   reset((m) => (m === 'mcp.servers.oauth.start' ? { ok: true, session_id: 's4', auth_url: 'https://a', flow: 'pkce' } : m === 'mcp.servers.oauth.poll' ? { ok: true, status: 'pending' } : { ok: true }));
   await assert.rejects(runMcpOauth(client, 'linear', { openUrl: async () => {}, ...fastPoll, timeoutMs: 10, now: () => (t += 4) }), FlowTimeout);
@@ -354,7 +355,7 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.equal(parseOauthRedirect('hello'), null);
   reset(() => ({ ok: true, session_id: 's1' }));
   await relayMcpRedirect(client, 'linear', 's1', 'http://127.0.0.1:9/callback?code=c&state=st');
-  assert.deepEqual(last(), { method: 'mcp.servers.oauth.callback', params: { name: 'linear', session_id: 's1', code: 'c', state: 'st', error: undefined, iss: undefined, profile: TEST_PROFILE } });
+  assert.deepEqual(last(), { method: 'mcp.servers.oauth.callback', params: { name: 'linear', session_id: 's1', code: 'c', state: 'st', error: undefined, iss: undefined, profile: DEFAULT_PROFILE } });
   await assert.rejects(relayMcpRedirect(client, 'linear', 's1', 'nope'), /認可コード/);
   reset(() => ({ ok: false, error_message: 'state mismatch' }));
   await assert.rejects(relayMcpRedirect(client, 'linear', 's1', 'http://127.0.0.1:9/cb?code=c&state=bad'), /state mismatch/);

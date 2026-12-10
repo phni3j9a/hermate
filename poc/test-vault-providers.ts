@@ -17,8 +17,9 @@ import {
 } from '../src/hermes/vault/providers-api';
 import { describeError, guardSecrets, isRedactedPreview, NO_HTTP_TEXT, previewText, scrubSecrets, TEST_GUARD_TEXT } from '../src/hermes/vault/secrets';
 
-assert.equal(TEST_PROFILE_ONLY, true, 'these checks assume the test-profile guard is on');
-assert.equal(HTTP_WRITES_GUARDED, true);
+assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
+assert.equal(HTTP_WRITES_GUARDED, false);
+const DEFAULT_PROFILE = 'default';
 
 // ---------------------------------------------------------------- a real HermesClient over a fake RPC and a fake HTTP session
 type Call = { method: string; params: Record<string, unknown> };
@@ -36,30 +37,26 @@ const session = {
     return respond(await httpHandler(path, method, body));
   },
 };
+const fakeRpc = { request: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return handler(method, params); } };
 const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
 const internals = client as unknown as Record<string, unknown> & { snap: { writable: boolean } };
-Object.assign(internals, {
-  rpc: { request: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return handler(method, params); } },
-  session,
-  snap: { ...client.getSnapshot(), state: 'connected', writable: true },
-});
+Object.assign(internals, { rpc: fakeRpc, session, snap: { ...client.getSnapshot(), state: 'connected', writable: true } });
+const guarded = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, testProfileOnly: true });
+const guardedInternals = guarded as unknown as Record<string, unknown> & { snap: { writable: boolean } };
+Object.assign(guardedInternals, { rpc: fakeRpc, session, snap: { ...guarded.getSnapshot(), state: 'connected', writable: true } });
 const reset = (h: typeof handler = () => ({}), hh: typeof httpHandler = () => ({})) => {
   calls.length = 0; http.length = 0; handler = h; httpHandler = hh;
 };
 const last = () => calls[calls.length - 1];
 
-// A ProvidersClient with no guard: what the HTTP writes send once TEST_PROFILE_ONLY is off.
-const open: ProvidersClient = {
-  readRpc: async <T>(method: string, params?: Record<string, unknown>) => { calls.push({ method, params: params ?? {} }); return handler(method, params ?? {}) as T; },
-  writeRpc: async <T>(method: string, params: Record<string, unknown> = {}) => { calls.push({ method, params }); return handler(method, params) as T; },
-  requestHttp: (path: string, init?: RequestInit) => session.request(path, init),
-};
+// Production client itself now allows HTTP writes directly (keep `open` alias pointing at the real production client).
+const open: ProvidersClient = client;
 
 // ---------------------------------------------------------------- profile targeting
-assert.equal(vaultProfile(), TEST_PROFILE);
-assert.equal(vaultProfile(''), TEST_PROFILE);
+assert.equal(vaultProfile(), DEFAULT_PROFILE);
+assert.equal(vaultProfile(''), DEFAULT_PROFILE);
 assert.equal(vaultProfile('haru'), 'haru');
-assert.equal(settingsProfile(), TEST_PROFILE);
+assert.equal(settingsProfile(), DEFAULT_PROFILE);
 
 // ---------------------------------------------------------------- vault.list: metadata only, mapped and sorted
 reset(() => ({
@@ -72,7 +69,7 @@ reset(() => ({
   ],
 }));
 const entries = await listVault(client);
-assert.deepEqual(last(), { method: 'vault.list', params: { profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'vault.list', params: { profile: DEFAULT_PROFILE } });
 assert.deepEqual(entries.map((e) => e.id), ['v5', 'v1', 'v3', 'v4', 'v2'], 'sorted by label (ja); a nameless item shows its host');
 const lib = entries.find((e) => e.id === 'v2')!;
 assert.equal(lib.host, 'library.example.org');
@@ -102,25 +99,25 @@ reset(() => ({ sources: [
   { name: 'pass', display_name: 'pass', enabled: true, needs_unlock: true, unlocked: true, installed: true },
 ] }));
 const sources = await vaultSources(client);
-assert.deepEqual(last(), { method: 'vault.sources', params: { profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'vault.sources', params: { profile: DEFAULT_PROFILE } });
 assert.deepEqual(sources.map((s) => [s.name, s.state, s.external]), [
   ['local', 'ready', false], ['onepassword', 'locked', true], ['bitwarden', 'missing', true], ['keeper', 'off', true], ['pass', 'unlocked', true],
 ]);
 assert.equal(sources[0].displayName, 'この保管庫');
 assert.equal(sourceState({ name: 'x', display_name: 'x', enabled: true, needs_unlock: true, unlocked: true, installed: false }), 'missing');
 
-// ---------------------------------------------------------------- vault writes: shapes (test profile)
+// ---------------------------------------------------------------- vault writes: shapes (default profile)
 reset(() => ({}));
 await setSourceEnabled(client, 'onepassword', false);
-assert.deepEqual(last(), { method: 'vault.source.set', params: { name: 'onepassword', enabled: false, profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'vault.source.set', params: { name: 'onepassword', enabled: false, profile: DEFAULT_PROFILE } });
 await lockSource(client, 'onepassword');
-assert.deepEqual(last(), { method: 'vault.lock', params: { name: 'onepassword', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'vault.lock', params: { name: 'onepassword', profile: DEFAULT_PROFILE } });
 await lockSource(client);
-assert.deepEqual(last(), { method: 'vault.lock', params: { profile: TEST_PROFILE } }, 'no name = every manager');
+assert.deepEqual(last(), { method: 'vault.lock', params: { profile: DEFAULT_PROFILE } }, 'no name = every manager');
 await removeVaultItem(client, 'v2');
-assert.deepEqual(last(), { method: 'vault.remove', params: { id: 'v2', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'vault.remove', params: { id: 'v2', profile: DEFAULT_PROFILE } });
 await unlockSource(client, 'onepassword', 'master-pass-1');
-assert.deepEqual(last(), { method: 'vault.unlock', params: { name: 'onepassword', password: 'master-pass-1', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'vault.unlock', params: { name: 'onepassword', password: 'master-pass-1', profile: DEFAULT_PROFILE } });
 await assert.rejects(unlockSource(client, 'onepassword', ''), /マスターパスワードを入れてください/);
 
 const login: VaultDraft = { kind: 'login', label: ' レストラン予約 ', site: 'reserve.example.com/path', identifier: ' hana@example.com ', password: 'pw secret 9' };
@@ -128,11 +125,11 @@ reset(() => ({ id: 'vault_abc' }));
 assert.deepEqual(await addVaultItem(client, login), { id: 'vault_abc' });
 assert.deepEqual(last(), { method: 'vault.add', params: {
   kind: 'login', label: 'レストラン予約', origin: 'https://reserve.example.com',
-  secret: { identifier_type: 'email', identifier: 'hana@example.com', password: 'pw secret 9' }, profile: TEST_PROFILE,
+  secret: { identifier_type: 'email', identifier: 'hana@example.com', password: 'pw secret 9' }, profile: DEFAULT_PROFILE,
 } });
 const card: VaultDraft = { kind: 'payment', label: 'カード', site: 'shop.example.com', cardNumber: '4242 4242 4242 4242', expiry: '3 / 29', cvc: '123', holder: '' };
 await addVaultItem(client, card);
-assert.deepEqual(last().params, { kind: 'payment', label: 'カード', origin: 'https://shop.example.com', secret: { card_number: '4242424242424242', exp_month: '03', exp_year: '2029', cvc: '123' }, profile: TEST_PROFILE });
+assert.deepEqual(last().params, { kind: 'payment', label: 'カード', origin: 'https://shop.example.com', secret: { card_number: '4242424242424242', exp_month: '03', exp_year: '2029', cvc: '123' }, profile: DEFAULT_PROFILE });
 const home: VaultDraft = { kind: 'address', label: '自宅', site: 'https://shop.example.com', postalCode: '100-0001', region: '東京都', city: '千代田区', line1: '千代田 1-1', line2: ' ', country: '日本' };
 await addVaultItem(client, home);
 assert.deepEqual(last().params.secret, { postal_code: '100-0001', state: '東京都', city: '千代田区', address_line1: '千代田 1-1', country: '日本' });
@@ -169,49 +166,49 @@ assert.deepEqual(draftParams({ ...login, site: 'https://reserve.example.com' }).
 // ---------------------------------------------------------------- the guard: writes to anything but the test profile
 reset(() => ({ ok: true }));
 const refused: [string, () => Promise<unknown>][] = [
-  ['vault.add', () => addVaultItem(client, login, 'default')],
-  ['vault.remove', () => removeVaultItem(client, 'v2', 'default')],
-  ['vault.lock', () => lockSource(client, 'onepassword', 'default')],
-  ['vault.unlock', () => unlockSource(client, 'onepassword', 'master-pass-1', 'default')],
-  ['vault.source.set', () => setSourceEnabled(client, 'onepassword', true, 'default')],
-  ['model.save_key', () => saveProviderKey(client, 'anthropic', 'sk-ant-secret-value', 'default')],
-  ['model.disconnect', () => disconnectProvider(client, 'anthropic', 'default')],
+  ['vault.add', () => addVaultItem(guarded, login, 'default')],
+  ['vault.remove', () => removeVaultItem(guarded, 'v2', 'default')],
+  ['vault.lock', () => lockSource(guarded, 'onepassword', 'default')],
+  ['vault.unlock', () => unlockSource(guarded, 'onepassword', 'master-pass-1', 'default')],
+  ['vault.source.set', () => setSourceEnabled(guarded, 'onepassword', true, 'default')],
+  ['model.save_key', () => saveProviderKey(guarded, 'anthropic', 'sk-ant-secret-value', 'default')],
+  ['model.disconnect', () => disconnectProvider(guarded, 'anthropic', 'default')],
 ];
 for (const [what, run] of refused) await assert.rejects(run(), /Test authority required/, what);
 assert.equal(calls.length, 0, 'nothing reached the gateway');
-// a write method cannot be sent as a read
+// a write method cannot be sent as a read when guarded
 for (const m of ['vault.add', 'vault.remove', 'vault.lock', 'vault.unlock', 'vault.source.set', 'model.save_key', 'model.disconnect']) {
-  await assert.rejects(client.readRpc(m, { profile: TEST_PROFILE }), /Use writeRpc/, m);
+  await assert.rejects(guarded.readRpc(m, { profile: TEST_PROFILE }), /Use writeRpc/, m);
 }
-// without the test authority (connected to another profile) even the test profile is refused
-internals.snap.writable = false;
-await assert.rejects(removeVaultItem(client, 'v2'), /Test authority required/);
-await assert.rejects(saveProviderKey(client, 'anthropic', 'sk-ant-secret-value'), (e: Error) => /Test authority required/.test(e.message) && !e.message.includes('sk-ant'));
-internals.snap.writable = true;
+// without the test authority (connected to another profile) even the test profile is refused when guarded
+guardedInternals.snap.writable = false;
+await assert.rejects(removeVaultItem(guarded, 'v2', TEST_PROFILE), /Test authority required/);
+await assert.rejects(saveProviderKey(guarded, 'anthropic', 'sk-ant-secret-value', TEST_PROFILE), (e: Error) => /Test authority required/.test(e.message) && !e.message.includes('sk-ant'));
+guardedInternals.snap.writable = true;
 assert.equal(calls.length, 0);
-// the test profile itself goes through
+// production client writes go through on default profile
 reset(() => ({ provider: { slug: 'anthropic', name: 'Anthropic', authenticated: true } }));
 await saveProviderKey(client, 'anthropic', '  sk-ant-secret-value  ');
-assert.deepEqual(last(), { method: 'model.save_key', params: { slug: 'anthropic', api_key: 'sk-ant-secret-value', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'model.save_key', params: { slug: 'anthropic', api_key: 'sk-ant-secret-value', profile: DEFAULT_PROFILE } });
 reset(() => ({ slug: 'anthropic', name: 'Anthropic', disconnected: true }));
 await disconnectProvider(client, 'anthropic');
-assert.deepEqual(last(), { method: 'model.disconnect', params: { slug: 'anthropic', profile: TEST_PROFILE } });
+assert.deepEqual(last(), { method: 'model.disconnect', params: { slug: 'anthropic', profile: DEFAULT_PROFILE } });
 
-// HTTP writes are refused by HermesClient under TEST_PROFILE_ONLY before anything is sent
+// HTTP writes are refused by HermesClient when testProfileOnly: true before anything is sent
 reset(() => ({}), () => ({ ok: true }));
 const httpRefused: [string, () => Promise<unknown>][] = [
-  ['PUT /api/env', () => saveEnvKey(client, 'WEATHER_API_KEY', 'wx-secret-1234')],
-  ['DELETE /api/env', () => deleteEnvKey(client, 'WEATHER_API_KEY')],
-  ['oauth start', () => startProviderOauth(client, 'nous')],
-  ['oauth flow', () => runProviderOauth(client, 'nous', { openUrl: async () => {} })],
-  ['oauth submit', () => submitProviderOauthCode(client, 'xai-oauth', 's1', 'code-secret-1')],
-  ['oauth sign-out', () => signOutProvider(client, 'nous')],
+  ['PUT /api/env', () => saveEnvKey(guarded, 'WEATHER_API_KEY', 'wx-secret-1234')],
+  ['DELETE /api/env', () => deleteEnvKey(guarded, 'WEATHER_API_KEY')],
+  ['oauth start', () => startProviderOauth(guarded, 'nous')],
+  ['oauth flow', () => runProviderOauth(guarded, 'nous', { openUrl: async () => {} })],
+  ['oauth submit', () => submitProviderOauthCode(guarded, 'xai-oauth', 's1', 'code-secret-1')],
+  ['oauth sign-out', () => signOutProvider(guarded, 'nous')],
 ];
 for (const [what, run] of httpRefused) {
   await assert.rejects(run(), (e: Error) => /Test authority required/.test(e.message) && !/wx-secret|code-secret/.test(e.message), what);
 }
 assert.equal(http.length, 0, 'no HTTP write was sent');
-assert.deepEqual(await checkKey(client, 'OPENAI_API_KEY', 'sk-live-1234567'), { ok: true, reachable: false }, 'the guarded probe gives no verdict');
+assert.deepEqual(await checkKey(guarded, 'OPENAI_API_KEY', 'sk-live-1234567'), { ok: true, reachable: false }, 'the guarded probe gives no verdict');
 assert.equal(http.length, 0);
 assert.equal(describeError(Error('Test authority required')), TEST_GUARD_TEXT);
 
@@ -238,7 +235,7 @@ await assert.rejects(guardSecrets(Promise.reject(Object.assign(Error('HTTP 500 s
 reset(echo('wrong password: q'));
 await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) =>
   e.message === 'Request failed' && e.code === 5095 && e.reason === undefined);
-await assert.rejects(unlockSource(client, 'onepassword', 'q', 'default'), /Test authority required/);
+await assert.rejects(unlockSource(guarded, 'onepassword', 'q', 'default'), /Test authority required/);
 // a fixed client text stays readable, but a reason that may quote the short secret is still dropped
 reset(() => { throw new JsonRpcGatewayError('Not connected', { code: 1, data: { reason: 'echo: q' } }); });
 await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { reason?: string }) => e.message === 'Not connected' && e.reason === undefined);
@@ -264,7 +261,7 @@ const envWire = {
 };
 reset(() => ({}), (path) => (path.startsWith('/api/env') ? envWire : {}));
 const keys = await loadEnvKeys(client);
-assert.deepEqual(http, [{ path: `/api/env?profile=${TEST_PROFILE}`, method: 'GET', body: undefined }]);
+assert.deepEqual(http, [{ path: `/api/env?profile=${DEFAULT_PROFILE}`, method: 'GET', body: undefined }]);
 const tavily = keys.find((k) => k.name === 'TAVILY_API_KEY')!;
 assert.equal(tavily.preview, 'tvly...wxyz');
 assert.equal(keys.find((k) => k.name === 'ELEVENLABS_API_KEY')!.preview, null);
@@ -295,13 +292,13 @@ await assert.rejects(saveProviderKey(open, 'anthropic', '«redacted:sk-a...beef�
 await assert.rejects(saveEnvKey(open, 'bad name', 'value-1234'), /英大文字/);
 assert.equal(http.length + calls.length, 0, 'refused before any request');
 
-// the real write path (what runs once TEST_PROFILE_ONLY is off)
+// the real write path (runs directly on the production client now that TEST_PROFILE_ONLY is false)
 await saveEnvKey(open, ' WEATHER_API_KEY ', '  wx-secret-1234  ');
-assert.deepEqual(http.pop(), { path: `/api/env?profile=${TEST_PROFILE}`, method: 'PUT', body: { key: 'WEATHER_API_KEY', value: 'wx-secret-1234' } });
+assert.deepEqual(http.pop(), { path: `/api/env?profile=${DEFAULT_PROFILE}`, method: 'PUT', body: { key: 'WEATHER_API_KEY', value: 'wx-secret-1234' } });
 await deleteEnvKey(open, 'WEATHER_API_KEY');
-assert.deepEqual(http.pop(), { path: `/api/env?profile=${TEST_PROFILE}`, method: 'DELETE', body: { key: 'WEATHER_API_KEY' } });
+assert.deepEqual(http.pop(), { path: `/api/env?profile=${DEFAULT_PROFILE}`, method: 'DELETE', body: { key: 'WEATHER_API_KEY' } });
 await signOutProvider(open, 'nous');
-assert.deepEqual(http.pop(), { path: `/api/providers/oauth/nous?profile=${TEST_PROFILE}`, method: 'DELETE', body: undefined });
+assert.deepEqual(http.pop(), { path: `/api/providers/oauth/nous?profile=${DEFAULT_PROFILE}`, method: 'DELETE', body: undefined });
 reset(() => ({}), () => { throw Object.assign(Error('Gateway HTTP 400 wx-secret-1234'), { status: 400 }); });
 await assert.rejects(saveEnvKey(open, 'WEATHER_API_KEY', 'wx-secret-1234'), (e: Error & { status?: number }) => !e.message.includes('wx-secret') && e.status === 400);
 
@@ -363,7 +360,7 @@ assert.deepEqual([by.anthropic, by.nous, by.llamacpp, by.openrouter].map(provide
 assert.deepEqual(providerActions(by.anthropic, false), { saveKey: true, disconnect: true, signIn: false, signOut: false, note: null });
 assert.deepEqual(providerActions(by.openrouter, false), { saveKey: true, disconnect: false, signIn: false, signOut: false, note: null });
 assert.deepEqual(providerActions(by.nous, true), { saveKey: false, disconnect: false, signIn: false, signOut: true, note: null });
-assert.match(providerActions(by.nous, false).note ?? '', /テストモード中/);
+assert.match(providerActions(by.nous, false).note ?? '', /サインインして接続してください/);
 assert.equal(providerActions(by.nous, false).signOut, false);
 assert.equal(providerActions(by['xai-oauth'], true).signIn, true);
 assert.equal(providerActions(by['xai-oauth'], false).signIn, false);
@@ -378,8 +375,8 @@ assert.match(providerActions(by.mystery, true).note ?? '', /確かめられな�
 // loadProviders: three reads; HTTP unavailable (dev-attach) still lists from model.options
 reset((method) => (method === 'model.options' ? options : {}), (path) => (path.startsWith('/api/env') ? envWire : { providers: oauthWire }));
 const loaded = await loadProviders(client);
-assert.deepEqual(calls, [{ method: 'model.options', params: { profile: TEST_PROFILE, include_unconfigured: true } }]);
-assert.deepEqual(http.map((h) => `${h.method} ${h.path}`).sort(), [`GET /api/env?profile=${TEST_PROFILE}`, `GET /api/providers/oauth?profile=${TEST_PROFILE}`]);
+assert.deepEqual(calls, [{ method: 'model.options', params: { profile: DEFAULT_PROFILE, include_unconfigured: true } }]);
+assert.deepEqual(http.map((h) => `${h.method} ${h.path}`).sort(), [`GET /api/env?profile=${DEFAULT_PROFILE}`, `GET /api/providers/oauth?profile=${DEFAULT_PROFILE}`]);
 assert.equal(loaded.httpRead, true);
 assert.equal(loaded.currentProvider, 'anthropic');
 assert.equal(loaded.providers[0].slug, 'anthropic');
@@ -399,7 +396,7 @@ await assert.rejects(loadProviders(client), /Not connected/, 'model.options fail
 const fast = { sleep: async () => {}, intervalMs: 1 };
 let polls = 0;
 const flowHttp = (statuses: string[]) => (path: string, method: string) => {
-  if (method === 'POST' && path.endsWith(`/start?profile=${TEST_PROFILE}`)) {
+  if (method === 'POST' && path.endsWith(`/start?profile=${DEFAULT_PROFILE}`)) {
     return { session_id: 's1', flow: 'device_code', verification_url: 'https://portal.example.com/device', user_code: 'ABCD-1234', expires_in: 600, poll_interval: 5 };
   }
   if (method === 'GET' && path.includes('/poll/')) return { status: statuses[Math.min(polls++, statuses.length - 1)], account_email: 'hana@example.com' };
@@ -414,13 +411,13 @@ const outcome = await runProviderOauth(open, 'nous', { ...fast, openUrl: async (
 assert.deepEqual(outcome, { account: 'hana@example.com' });
 assert.deepEqual(opened, ['https://portal.example.com/device']);
 assert.deepEqual(started, { sessionId: 's1', flow: 'device_code', url: 'https://portal.example.com/device', userCode: 'ABCD-1234', expiresIn: 600, pollInterval: 5 });
-assert.equal(http.filter((h) => h.path === `/api/providers/oauth/nous/poll/s1?profile=${TEST_PROFILE}`).length, 3);
+assert.equal(http.filter((h) => h.path === `/api/providers/oauth/nous/poll/s1?profile=${DEFAULT_PROFILE}`).length, 3);
 assert.ok(!http.some((h) => h.method === 'DELETE'), 'an approved flow is not cancelled');
 
 polls = 0;
 reset(() => ({}), flowHttp(['pending', 'denied']));
 await assert.rejects(runProviderOauth(open, 'nous', { ...fast, openUrl: async () => {} }), /サインインが拒否されました/);
-assert.deepEqual(http.at(-1), { path: `/api/providers/oauth/sessions/s1?profile=${TEST_PROFILE}`, method: 'DELETE', body: undefined });
+assert.deepEqual(http.at(-1), { path: `/api/providers/oauth/sessions/s1?profile=${DEFAULT_PROFILE}`, method: 'DELETE', body: undefined });
 
 polls = 0;
 reset(() => ({}), flowHttp(['pending']));
@@ -454,7 +451,7 @@ await assert.rejects(startProviderOauth(open, 'xai-oauth'), /サインインを�
 reset(() => ({}), () => ({ ok: true, status: 'approved' }));
 await submitProviderOauthCode(open, 'xai-oauth', 's2', '  https://127.0.0.1/cb?code=abc-secret&state=x  ');
 assert.deepEqual(http.pop(), {
-  path: `/api/providers/oauth/xai-oauth/submit?profile=${TEST_PROFILE}`, method: 'POST',
+  path: `/api/providers/oauth/xai-oauth/submit?profile=${DEFAULT_PROFILE}`, method: 'POST',
   body: { session_id: 's2', code: 'https://127.0.0.1/cb?code=abc-secret&state=x' },
 });
 reset(() => ({}), () => ({ ok: false, status: 'error', message: 'bad code abc-secret' }));
