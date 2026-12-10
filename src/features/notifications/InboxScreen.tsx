@@ -37,7 +37,8 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     return profiles.filter(p => names.has(p.name));
   }, [profiles, scope]);
   const status = useRosterStatus(rows);
-  const questions = rows.filter(p => status[p.name]?.attention && !inbox.approvals.some(c => c.profile === p.name || c.bot === p.name));
+  // approvals come from approval.pending (all waiting sessions); the roster adds the questions (clarify) a Bot asks
+  const questions = rows.filter(p => status[p.name]?.question);
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<Note | null>(null);

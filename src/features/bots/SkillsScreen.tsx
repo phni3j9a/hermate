@@ -53,6 +53,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const confirmed = useRef<Lists | null>(null); // what the server last accepted
   const flips = useRef<Record<string, number>>({});
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const reading = useRef(false); // a refocus read is on its way: a flip now would write a list without what was just added
 
   const load = useCallback(async (active: () => boolean = () => true) => {
     const next = listsOf(await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }));
@@ -63,12 +64,15 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   useFocusEffect(useCallback(() => {
     let live = true;
     setFailed(false);
-    // Include a newly added MCP server before the next whole-list write.
-    queue.current.then(() => live ? load(() => live) : undefined).catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
+    reading.current = true;
+    // Include a newly added MCP server (McpAdd) before the next whole-list write.
+    queue.current.then(() => live ? load(() => live) : undefined).catch(() => { if (live) setFailed(true); })
+      .finally(() => { if (live) reading.current = false; });
+    return () => { live = false; reading.current = false; };
   }, [load]));
 
   const flip = (t: Tab, name: string, on: boolean) => {
+    if (reading.current) return;
     const apply = (v: boolean) => {
       const cur = latest.current;
       if (!cur) return;

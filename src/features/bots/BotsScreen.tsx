@@ -206,7 +206,8 @@ export function BotsScreen({ navigation }: MainTabScreenProps<'Bots'>) {
 
   // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
   const inboxAttention = needsAttention(inbox.items, inbox.approvals);
-  useEffect(() => { setTabAttention('bots', inboxAttention || attention > 0); }, [inboxAttention, attention]);
+  // (again after each Inbox refresh: its store sets the dot from its own part alone)
+  useEffect(() => { setTabAttention('bots', inboxAttention || attention > 0); }, [inbox.items, inbox.approvals, inboxAttention, attention]);
   // a Bot seen for the first time starts read
   useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
 

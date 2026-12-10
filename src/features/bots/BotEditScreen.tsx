@@ -132,7 +132,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         }
         if (choice) {
           await setBotModel(client, made.current, choice.model, choice.provider);
-          await client.refreshProfiles();
+          await client.refreshProfiles().catch(() => {}); // saved already: a failed list read must not hold the form
         }
       }
       navigation.goBack();

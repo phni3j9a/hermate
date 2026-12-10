@@ -216,7 +216,7 @@ export function BotChatScreen({ navigation, route }: RootScreenProps<'BotChat'>)
   useEffect(() => {
     if (snapped.current) {
       const c = cards[0];
-      reportAttention(profile, cards.length > 0, c ? c.question || c.description || c.command || '' : '');
+      reportAttention(profile, cards.length > 0, c ? c.question || c.description || c.command || '' : '', c?.kind === 'clarify');
     }
   }, [cards, profile]);
 

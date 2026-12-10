@@ -13,7 +13,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs, type ReasoningEffort } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
-import { listSessions } from '../chat/logic/api';
+import { chatProfile } from '../chat/logic/api';
 import { connectionStatus, displayHost, displayUser } from '../connection';
 import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
@@ -55,7 +55,9 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
     setArchiveCount(undefined);
     if (snap.state === 'connected') {
       void loadProviders(client).then(({ providers }) => live && setProviderCount(providers.filter(p => p.connected).length), () => {});
-      void listSessions(client, { archived: true }).then(rows => live && setArchiveCount(rows.length), () => {});
+      // the total, not a page (a server without the HTTP list shows no count)
+      void client.requestJson<{ total?: number }>(`/api/sessions?limit=1&archived=only&profile=${chatProfile()}`)
+        .then(r => live && typeof r.total === 'number' && setArchiveCount(r.total), () => {});
     }
     return () => { live = false; };
   }, [client, snap.state, snap.origin, snap.username]));
