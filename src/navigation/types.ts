@@ -6,8 +6,13 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
+export type ChatStackParamList = {
+  ChatHome: { openHistory?: boolean } | undefined;
+  ChatThread: { storedSessionId?: string; initialPrompt?: string } | undefined;
+};
+
 export type MainTabParamList = {
-  Chat: undefined;
+  Chat: NavigatorScreenParams<ChatStackParamList> | undefined;
   Bots: undefined;
   Connectors: undefined;
 };
@@ -17,8 +22,8 @@ export type RootStackParamList = {
   SignIn: undefined;
   Offline: { reason: 'down' | 'auth' };
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
-  // 1B Chat. storedSessionId is the persistent id (history, deep links); omitted = a new chat, sent initialPrompt first.
-  ChatThread: { storedSessionId?: string; initialPrompt?: string } | undefined;
+  // Child navigation lets root callers (including notification links) target this nested screen.
+  ChatThread: ChatStackParamList['ChatThread'];
   ChatSearch: undefined;
   Archive: undefined;
   ModelPicker: { scope: 'app' } | { scope: 'bot'; profile: string };
@@ -62,6 +67,10 @@ export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScr
 export type MainTabScreenProps<K extends keyof MainTabParamList> = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, K>,
   NativeStackScreenProps<RootStackParamList>
+>;
+
+export type ChatStackScreenProps<K extends keyof ChatStackParamList> = CompositeScreenProps<
+  NativeStackScreenProps<ChatStackParamList, K>, MainTabScreenProps<'Chat'>
 >;
 
 declare global {

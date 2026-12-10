@@ -6,11 +6,11 @@ import { AccessibilityInfo, Text, TextInput, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { Tap } from '../../../components';
 import { useHermesClient } from '../../../hermes/client-context';
-import { useTheme } from '../../../theme';
+import { fontStyle, useTheme } from '../../../theme';
 import { MAX_ATTACHMENTS, admit, type Attachment } from '../logic/attachments';
 import { NEED_SIGN_IN, insertTranscript } from '../logic/dictation';
-import { AttachmentStrip, MicButton, PlusButton } from './Attachments';
-import { DictateBar } from './DictateBar';
+import { AttachmentStrip, MicButton, PlusButton, type PopoverAnchor } from './Attachments';
+import { DictateBar, type DictationPhase } from './DictateBar';
 import { Fill } from './Fill';
 import { Icon } from './Icon';
 import { pickAttachments, type PickSource } from './pickers';
@@ -40,7 +40,7 @@ export function FlashNote({ note }: { note: string | null }) {
       <View style={{ maxWidth: 300, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.surface,
         boxShadow: theme.elev2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Icon name="circle-alert" size={16} strokeWidth={2.2} color={theme.fg2} />
-        <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg }}>{note}</Text>
+        <Text style={{ flexShrink: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>{note}</Text>
       </View>
     </View>
   );
@@ -51,6 +51,8 @@ export function useComposerDraft(onNote: (msg: string) => void) {
   const [items, setItems] = useState<Attachment[]>([]);
   const [preparing, setPreparing] = useState(0);
   const [menu, setMenu] = useState(false);
+  const [anchor, setAnchor] = useState<PopoverAnchor | undefined>(undefined);
+  const [dictation, setDictation] = useState<DictationPhase | null>(null);
   const [dictating, setDictating] = useState(false);
   // every change goes through `live` at once, so a pick that finishes later merges into the list as it is now
   const live = useRef(items);
@@ -94,7 +96,14 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     preparing,
     menu,
     dictating,
-    toggleMenu: useCallback(() => setMenu((m) => !m), []),
+    /** The + button's box (measureInWindow) the menu hangs from; undefined until measured. */
+    anchor,
+    /** Hero status for the screen (DictationStatus); null while not dictating. */
+    dictation, setDictation,
+    toggleMenu: useCallback((at?: PopoverAnchor) => {
+      if (at) setAnchor(at);
+      setMenu((m) => !m);
+    }, []),
     closeMenu: useCallback(() => setMenu(false), []),
     pick,
     remove: useCallback((id: string) => commit(live.current.filter((a) => a.id !== id)), [commit]),
@@ -135,7 +144,7 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
       <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={draft.remove} />
       <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'flex-end' }}>
         {draft.dictating ? (
-          <DictateBar profile={profile} onText={(t) => onChangeText(insertTranscript(value, t))} onClose={draft.endDictation} />
+          <DictateBar onPhase={draft.setDictation} profile={profile} onText={(t) => onChangeText(insertTranscript(value, t))} onClose={draft.endDictation} />
         ) : (
           <>
             <PlusButton open={draft.menu} onPress={draft.toggleMenu} />
@@ -148,7 +157,7 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
               accessibilityLabel={inputLabel ?? 'メッセージを入力'}
               cursorColor={theme.fg}
               selectionColor={theme.badge}
-              style={{ flex: 1, minHeight: 44, maxHeight: 154, paddingVertical: 11, paddingHorizontal: 2, fontSize: 16, color: theme.fg, textAlignVertical: 'top' }}
+              style={{ flex: 1, minHeight: 44, maxHeight: 154, paddingVertical: 11, paddingHorizontal: 2, ...fontStyle(), lineHeight: 22, fontSize: 16, color: theme.fg, textAlignVertical: 'top' }}
             />
             <MicButton onPress={draft.startDictation} />
             {running ? (

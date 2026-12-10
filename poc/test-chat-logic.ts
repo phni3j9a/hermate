@@ -1,9 +1,38 @@
 import assert from 'node:assert/strict';
 import { parseInline, parseMarkdown } from '../src/features/chat/logic/markdown';
 import * as H from '../src/features/chat/logic/history';
+import { argumentRows, choiceLabel, clarifyAnswer, errorDetail, terminalExitCode, toolOutputText } from '../src/features/chat/thread/format';
 import * as T from '../src/features/chat/logic/thread';
 import * as A from '../src/features/chat/logic/api';
 import type { GatewayEvent } from '../src/hermes/vendor/gateway-events';
+
+assert.deepEqual(choiceLabel('npm ci （推奨） '), { label: 'npm ci', recommended: true });
+assert.deepEqual(choiceLabel('npm (Recommended)'), { label: 'npm', recommended: true });
+assert.equal(choiceLabel('例 (Recommended) 以外').recommended, false);
+assert.equal(clarifyAnswer(['A (Recommended)', 'B', 'C'], [2, 0], ' 他 '), 'A, C, 他');
+assert.equal(clarifyAnswer([], [], ''), '');
+assert.deepEqual(argumentRows('{"file_path":"README.md","limit":0,"options":["a"]}'), [
+  { key: 'file_path', label: 'ファイル', value: 'README.md' },
+  { key: 'limit', label: '件数', value: '0' },
+  { key: 'options', label: 'options', value: '[\n  "a"\n]' },
+]);
+assert.equal(argumentRows({ content: 'x'.repeat(256) })[0].value, 'x'.repeat(200) + '…');
+assert.equal(toolOutputText('terminal', JSON.stringify({ output: 'a\nb', exit_code: 1 })), 'a\nb');
+assert.equal(toolOutputText('terminal', JSON.stringify({ output: '', exit_code: -1, error: 'Failed to execute command' })), 'Failed to execute command');
+assert.equal(terminalExitCode('{"exit_code":2}'), 2);
+assert.equal(terminalExitCode({ exit_code: 0 }), 0);
+assert.equal(terminalExitCode('exit_code: 2'), null);
+assert.equal(errorDetail('429 rate_limit_error provider: anthropic model: sonnet-5.5'),
+  '429 rate_limit_error\nprovider: anthropic · model: sonnet-5.5');
+assert.equal(errorDetail('problem\nmore information\nstack'), 'problem\nmore information');
+assert.equal(errorDetail('Traceback...\nstack\nFinal error'), 'Final error');
+for (const status of ['failed', 'uncertain', 'sent', 'sending'] as const) {
+  for (const submissionId of ['local', undefined]) {
+    const item: T.ThreadItem = { type: 'user', id: 'u', text: 'hello', status, submissionId };
+    const next = T.threadReducer({ ...T.initialThread, items: [item] }, { type: 'discard', id: 'u' });
+    assert.deepEqual(next.items, status === 'failed' && submissionId ? [] : [item]);
+  }
+}
 
 const blocks = parseMarkdown(
   '# 見出し\n段落\n***\n> > 引用\n4. item\n   - 子\n5. next\n\n|a|b|c|\n|:---|:---:|---:|\n|*1*|2|3|\n```ts\nconst x=',
@@ -103,9 +132,9 @@ assert.equal(T.lastAssistantText(state), 'hello');
 assert.deepEqual(turn().parts[0], { type: 'thinking', text: 'ab', done: true });
 event('tool.start', { tool_id: 't', name: 'terminal', args: { cmd: 'x' } });
 event('tool.progress', { tool_id: 't', message: 'progress' });
-event('tool.complete', { tool_id: 't', result: { status: 'failed' }, result_text: 'err' });
+event('tool.complete', { tool_id: 't', result: { exit_code: 3 }, result_text: 'err' });
 const tool = turn().parts.at(-1);
-assert(tool?.type === 'tool' && tool.status === 'error' && tool.output === 'err' && tool.progress === 'progress');
+assert(tool?.type === 'tool' && tool.status === 'error' && tool.exitCode === 3 && tool.output === 'err' && tool.progress === 'progress');
 event('message.complete', { status: 'complete', text: 'hello!' });
 assert.equal(T.lastAssistantText(state), 'hello!');
 assert(!T.canStop(state));

@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
-import { loadPrefs, type ReasoningEffort } from '../../../storage/prefs-store';
+import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
 import {
@@ -73,7 +73,7 @@ export function useChatThread({
         v = await api.createChat(client, {
           model,
           provider,
-          reasoning: api.toHermesEffort(prefs.defaultReasoningEffort),
+          reasoning: api.toHermesEffort(reasoningLevelOf(prefs)),
           ...s.draft,
         });
       }
@@ -118,7 +118,7 @@ export function useChatThread({
     s.sendLock = true;
     setError(null);
     const id = row?.submissionId ?? api.uuid();
-    apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id, attachments });
+    apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id, attachments, at: Date.now() });
     try {
       const v = await open(s);
       if (!s.active) return;
@@ -183,14 +183,17 @@ export function useChatThread({
       if (s.snap) detach(s.snap);
     };
   }, [client, storedSessionId, auth.origin, auth.username]);
-  async function act(fn: (s: Scope, id: string) => Promise<void>) {
+  /** Runs `fn` on the open session; false when it could not run or failed (the error is shown). */
+  async function act(fn: (s: Scope, id: string) => Promise<void>): Promise<boolean> {
     const s = scope.current;
-    if (!s?.active || !s.snap || s.opening) return;
+    if (!s?.active || !s.snap || s.opening) return false;
     setError(null);
     try {
       await fn(s, s.snap.session_id);
+      return true;
     } catch (e) {
       fail(s, e);
+      return false;
     }
   }
   const stop = () =>
@@ -266,12 +269,13 @@ export function useChatThread({
       if (s?.active && !s.snap && !storedSessionId && !s.opening) s.draft = { ...s.draft, model, provider };
       else await change('model', { model, provider });
     },
-    setReasoning: async (e: ReasoningEffort | api.HermesEffort) => {
+    setReasoning: async (e: ReasoningLevel | api.HermesEffort) => {
       const s = scope.current,
         effort = e === 'off' ? 'none' : e;
       if (s?.active && !s.snap && !storedSessionId && !s.opening) s.draft = { ...s.draft, reasoning: effort };
       else await change('reasoning', { effort });
     },
     reconnect: () => client.reconnect(),
+    discard: (id: string) => dispatch({ type: 'discard', id }),
   };
 }

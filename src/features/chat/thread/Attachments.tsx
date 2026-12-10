@@ -1,29 +1,39 @@
 // D-ChatRich's attachment pieces, shared by D-Home, D-Chat and D-BotChat: the 追加メニュー popover over the +,
 // the strip of what goes with the next message (送る前の添付), the images and file pills in a sent message, and
 // the full-screen image view a thumbnail opens.
-import React, { useEffect, useState } from 'react';
-import { Animated, BackHandler, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Alert, Image, Modal, Platform, Share, ScrollView, useWindowDimensions, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Spinner, Tap, usePresence } from '../../../components';
-import { useTheme } from '../../../theme';
+import { FloatingPopover, Spinner, Tap, type FloatingPopoverProps } from '../../../components';
+import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import { Directory, File } from 'expo-file-system';
+import Download from 'lucide-react-native/icons/download';
+import { SPRING_SNAPPY } from '../../../components/motion';
+import { THEMES, TABULAR_NUMS, fontStyle, useTheme } from '../../../theme';
 import { PopRow } from '../parts';
 import { badgeOf, describe, type Attachment } from '../logic/attachments';
-import { MONO } from './format';
 import { Icon } from './Icon';
 import type { PickSource } from './pickers';
 
 const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 
+/** A control's box in window coordinates (measureInWindow), which a FloatingPopover hangs from. */
+export type PopoverAnchor = NonNullable<FloatingPopoverProps['anchor']>;
+
 /** The + of an input bar; it turns into × while the menu is open. */
-export function PlusButton({ open, disabled, onPress }: { open: boolean; disabled?: boolean; onPress: () => void }) {
+export function PlusButton({ open, disabled, onPress }: { open: boolean; disabled?: boolean; onPress: (at?: PopoverAnchor) => void }) {
   const { theme } = useTheme();
+  const box = useRef<React.ComponentRef<typeof View>>(null);
+  const rotation = useAnimatedStyle(() => ({ transform: [{ rotate: withSpring(open ? '45deg' : '0deg', SPRING_SNAPPY) }] }));
   return (
-    <Tap accessibilityLabel="ファイルや写真を追加" accessibilityState={{ expanded: open, disabled }} disabled={disabled}
-      onPress={onPress} style={[HIT, { opacity: disabled ? 0.5 : 1 }]}>
-      <View style={{ transform: [{ rotate: open ? '45deg' : '0deg' }] }}>
-        <Icon name="plus" size={23} strokeWidth={2} color={theme.fg2} />
-      </View>
-    </Tap>
+    <View ref={box} collapsable={false}>
+      <Tap accessibilityLabel="ファイルや写真を追加" accessibilityState={{ expanded: open, disabled }} disabled={disabled}
+        onPress={() => box.current?.measureInWindow((x, y, width, height) => onPress({ x, y, width, height }))} style={[HIT, { opacity: disabled ? 0.5 : 1 }]}>
+        <Animated.View style={rotation}>
+          <Icon name="plus" size={23} strokeWidth={2} color={theme.fg} />
+        </Animated.View>
+      </Tap>
+    </View>
   );
 }
 
@@ -33,57 +43,36 @@ export function MicButton({ disabled, onPress }: { disabled?: boolean; onPress: 
   return (
     <Tap accessibilityLabel="音声入力" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
       style={[HIT, { opacity: disabled ? 0.5 : 1 }]}>
-      <Icon name="mic" size={21} strokeWidth={2} color={theme.fg2} />
+      <Icon name="mic" size={21} strokeWidth={2} color={theme.fg} />
     </Tap>
   );
 }
 
 /** [[popover]] at left 12, `bottom` px above the screen's foot; a clear veil behind it closes it. */
-export function AttachMenu({ visible, bottom, onClose, onPick }: {
+export function AttachMenu({ visible, anchor, bottom, onClose, onPick }: {
   visible: boolean;
+  /** Fallback placement (callers without an anchor, e.g. BotChat): the menu's foot this far above the screen's foot. */
   bottom: number;
+  /** The + button's box (draft.anchor); preferred over `bottom` when known. */
+  anchor?: PopoverAnchor;
   onClose: () => void;
   onPick: (source: PickSource) => void;
 }) {
-  const { theme } = useTheme();
-  const { mounted, progress } = usePresence(visible, 140);
-  useEffect(() => {
-    if (!visible) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => back.remove();
-  }, [visible, onClose]);
-  if (!mounted) return null;
+  const { height } = useWindowDimensions();
   const pick = (s: PickSource) => () => {
     onClose();
     onPick(s);
   };
   return (
-    <View pointerEvents={visible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="追加メニューを閉じる" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <Animated.View
-        accessibilityViewIsModal
-        style={{
-          position: 'absolute',
-          left: 12,
-          bottom,
-          width: 216,
-          padding: 6,
-          borderRadius: 22,
-          backgroundColor: theme.surface,
-          boxShadow: theme.elev2,
-          opacity: progress,
-          transformOrigin: 'bottom left',
-          transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
-        }}
-      >
+    <FloatingPopover visible={visible} onClose={onClose} width={216} accessibilityLabel="追加メニュー"
+      // reaching the screen's foot leaves no room below, so it opens above (FloatingPopover ignores the keyboard)
+      anchor={anchor ? { ...anchor, height: Math.max(anchor.height, height - anchor.y) } : { x: 12, y: height - bottom + 6, width: 44, height: bottom }}>
+      <View style={{ padding: 6 }}>
         <PopRow icon="image" label="写真を選ぶ" onPress={pick('library')} />
         <PopRow icon="camera" label="カメラで撮る" onPress={pick('camera')} />
         <PopRow icon="paperclip" label="ファイルを選ぶ" onPress={pick('file')} />
-      </Animated.View>
-    </View>
+      </View>
+    </FloatingPopover>
   );
 }
 
@@ -104,7 +93,7 @@ export function AttachmentStrip({ items, preparing, onRemove }: { items: Attachm
             <View accessible accessibilityLabel={`${a.name}、${describe(a)}`}
               style={{ width: 60, height: 60, borderRadius: 16, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center', gap: 3 }}>
               <Icon name="file-text" size={20} strokeWidth={1.9} color={theme.fg} />
-              <Text style={{ fontSize: 10, fontWeight: '600', lineHeight: 12, color: theme.fg2 }}>{badgeOf(a.name)}</Text>
+              <Text style={{ fontSize: 10, ...fontStyle('600'), lineHeight: 12, color: theme.fg2 }}>{badgeOf(a.name)}</Text>
             </View>
           )}
           <Tap accessibilityLabel={`${a.kind === 'image' ? '画像' : a.name}を添付から外す`} onPress={() => onRemove(a.id)}
@@ -127,7 +116,7 @@ export function AttachmentStrip({ items, preparing, onRemove }: { items: Attachm
 }
 
 /** The attachments of a sent message, right-aligned over its bubble: image thumbnails, then file pills. */
-export function MessageAttachments({ items }: { items: Attachment[] }) {
+export function MessageAttachments({ items, at }: { items: Attachment[]; at?: number }) {
   const { theme } = useTheme();
   const [open, setOpen] = useState<Attachment | null>(null);
   if (!items.length) return null;
@@ -137,7 +126,7 @@ export function MessageAttachments({ items }: { items: Attachment[] }) {
         a.kind === 'image' && a.uri ? (
           <Tap key={a.id} accessibilityLabel="添付した画像を開く" onPress={() => setOpen(a)}>
             <Image source={{ uri: a.uri }} accessibilityIgnoresInvertColors resizeMode="cover"
-              style={{ width: 200, height: 150, borderRadius: 20, backgroundColor: theme.fill2 }} />
+              style={{ width: 156, height: 104, borderRadius: 20, backgroundColor: theme.fill2 }} />
           </Tap>
         ) : (
           <View key={a.id} accessible accessibilityLabel={`添付${a.kind === 'image' ? '画像' : 'ファイル'} ${a.name}、${describe(a)}`}
@@ -147,35 +136,49 @@ export function MessageAttachments({ items }: { items: Attachment[] }) {
               <Icon name={a.kind === 'image' ? 'image' : 'file-text'} size={20} strokeWidth={1.9} color={theme.fg} />
             </View>
             <View style={{ flexShrink: 1 }}>
-              <Text numberOfLines={1} style={{ fontFamily: MONO, fontSize: 14, fontWeight: '500', lineHeight: 20, color: theme.fg }}>{a.name}</Text>
-              <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{describe(a)}</Text>
+              <Text numberOfLines={1} style={{ ...fontStyle('500', true), fontSize: 14, lineHeight: 20, color: theme.fg }}>{a.name}</Text>
+              <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{describe(a)}</Text>
             </View>
           </View>
         ),
       )}
-      <ImagePreview image={open} onClose={() => setOpen(null)} />
+      <ImagePreview at={at} image={open} onClose={() => setOpen(null)} />
     </View>
   );
 }
 
 /** The dark full-screen view of one image (dialog 添付した画像), closed by × or back. */
-function ImagePreview({ image, onClose }: { image: Attachment | null; onClose: () => void }) {
+function ImagePreview({ image, at, onClose }: { at?: number; image: Attachment | null; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   if (!image) return null;
+  const theme = THEMES.dark;
+  const save = async () => {
+    try {
+      if (Platform.OS !== 'android') { await Share.share({ url: image.uri }); return; }
+      const dir = await Directory.pickDirectoryAsync();
+      const data = image.uri.startsWith('data:') ? image.uri.slice(image.uri.indexOf(',') + 1) : await new File(image.uri).bytes();
+      await dir.createFile(image.name.replace(/[\\/]/g, '_'), /^data:([^;,]+)/.exec(image.uri)?.[1] ?? image.mime).write(data, { encoding: 'base64' });
+    } catch (err) {
+      if (!/cancel/i.test(String(err))) Alert.alert('画像を保存・共有できませんでした');
+    }
+  };
   return (
     <Modal visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <View accessibilityViewIsModal accessibilityLabel="添付した画像" style={{ flex: 1, backgroundColor: '#0e0f12' }}>
-        <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 12, flexDirection: 'row' }}>
+      <View accessibilityViewIsModal accessibilityLabel="添付した画像" style={{ flex: 1, backgroundColor: theme.bg }}>
+        <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between' }}>
           <Tap accessibilityLabel="画像を閉じる" onPress={onClose}
-            style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#2c2f36', alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="x" size={22} strokeWidth={2} color="#ffffff" />
+            style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="x" size={22} strokeWidth={2} color={theme.fg} />
+          </Tap>
+          <Tap accessibilityLabel="画像を保存・共有" onPress={() => void save()} style={[HIT, { borderRadius: 22, backgroundColor: theme.fill2 }]}>
+            <Download size={21} color={theme.fg} />
           </Tap>
         </View>
         <View style={{ flex: 1, padding: 16 }}>
           <Image source={{ uri: image.uri }} accessibilityIgnoresInvertColors resizeMode="contain" style={{ flex: 1 }} />
         </View>
-        <Text numberOfLines={1} style={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24, textAlign: 'center', fontSize: 13, lineHeight: 20, color: '#b4b9c4' }}>
-          {image.name}
+        <Text numberOfLines={1} style={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24, textAlign: 'center', ...fontStyle(), fontSize: 13, lineHeight: 20, ...TABULAR_NUMS, color: theme.fg2 }}>
+          {image.name}{at == null ? '' : ` · ${new Date(at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false })}`}
         </Text>
       </View>
     </Modal>

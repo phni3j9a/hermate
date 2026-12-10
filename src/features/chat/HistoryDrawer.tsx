@@ -6,12 +6,15 @@ import {
   AccessibilityInfo, Animated, Modal, Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View,
   useWindowDimensions,
 } from 'react-native';
+import AnimatedDrawer, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, EmptyState, HeaderCircleButton, PillButton, PressableRow, Spinner, StatusDot, Tap, usePresence,
+  SPRING_SHEET, AppIcon, EmptyState, HeaderCircleButton, PillButton, PressableRow, Spinner, StatusDot, Tap, usePresence,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { connectionStatus, displayHost, displayUser } from '../connection';
 import { useSessions } from './hooks/useSessions';
 import { groupSessions, sessionTitle, type SessionSummary } from './logic/history';
@@ -38,20 +41,34 @@ const MENU_H = 4 * 48 + 12;
 let lastList: { key: string; rows: SessionSummary[] } | null = null;
 
 export function HistoryDrawer(props: HistoryDrawerProps) {
-  const { mounted, progress } = usePresence(props.visible, 220);
+  const { visible } = props;
+  const progress = useSharedValue(0);
+  const [mounted, setMounted] = useState(visible);
+  const live = useRef(visible);
+  live.current = visible;
+  const unmount = () => { if (!live.current) setMounted(false); };
+  useEffect(() => {
+    if (visible) setMounted(true);
+    if (visible || mounted) progress.value = withSpring(visible ? 1 : 0, { ...SPRING_SHEET, overshootClamping: true }, (done) => {
+      if (done && !visible) scheduleOnRN(unmount);
+    });
+  }, [visible, progress]);
   // the list (and its server subscription) lives only while the drawer is open
   return mounted ? <Drawer {...props} progress={progress} /> : null;
 }
 
 type Menu = { row: SessionSummary; top: number };
 
-function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, currentId, progress }: HistoryDrawerProps & { progress: Animated.Value }) {
+function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, currentId, visible, progress }: HistoryDrawerProps & { progress: SharedValue<number> }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
   const width = Math.min(328, win.width - 64);
   const snap = useAuthState();
-  const s = useSessions();
+  const s = useSessions({ approvals: visible });
+  const start = useSharedValue(0);
+  const panelStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (progress.value - 1) * (width + 24) }] }));
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const key = `${snap.origin}|${snap.username}`;
 
   // --- the list: the remembered one until this drawer's first load settles ---
@@ -76,6 +93,22 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
   const [draft, setDraft] = useState('');
   const [deleting, setDeleting] = useState<SessionSummary | null>(null);
+
+  const pan = usePanGesture({
+    enabled: visible && !menuOpen && !renaming && !deleting,
+    activeOffsetX: -12,
+    failOffsetY: [-10, 10],
+    onActivate: () => { 'worklet'; start.value = progress.value; },
+    onUpdate: (e) => {
+      'worklet';
+      progress.value = Math.min(1, Math.max(0, start.value + e.translationX / (width + 24)));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (!e.canceled && (progress.value < 0.65 || e.velocityX < -800)) scheduleOnRN(onClose);
+      else if (visible) progress.value = withSpring(1, SPRING_SHEET);
+    },
+  });
 
   const openMenu = (row: SessionSummary, y: number, h: number) => {
     if (cached) return; // the hook can only change rows it has loaded itself
@@ -173,15 +206,17 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
 
   return (
     <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+      <AnimatedDrawer.View style={[StyleSheet.absoluteFill, scrimStyle]}>
         <Pressable accessibilityRole="button" accessibilityLabel="履歴を閉じて会話に戻る" onPress={onClose}
           style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim }]} />
-      </Animated.View>
+      </AnimatedDrawer.View>
 
-      <Animated.View
+      <GestureDetector gesture={pan}>
+      <AnimatedDrawer.View
         accessibilityViewIsModal
         accessibilityLabel="チャット履歴"
-        style={{
+        style={[{
           position: 'absolute',
           left: 0,
           top: 0,
@@ -192,8 +227,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
           borderBottomRightRadius: 28,
           backgroundColor: theme.bg,
           boxShadow: theme.elev2,
-          transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-width - 24, 0] }) }],
-        }}
+        }, panelStyle]}
       >
         <View style={{ paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Tap
@@ -203,7 +237,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
               flexDirection: 'row', alignItems: 'center', gap: 8 }}
           >
             <AppIcon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
-            <Text style={{ fontSize: 15, color: theme.fg2 }}>チャットを検索</Text>
+            <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>チャットを検索</Text>
           </Tap>
           <HeaderCircleButton icon="square-pen" iconSize={20} label="新しいチャット" onPress={go(onNewChat)} />
         </View>
@@ -221,12 +255,13 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
           }
           renderSectionHeader={({ section }) => (
             <View style={{ height: 36, paddingTop: 8, paddingHorizontal: 12, justifyContent: 'center' }}>
-              <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>{section.title}</Text>
+              <Text accessibilityRole="header" style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg2 }}>{section.title}</Text>
             </View>
           )}
           renderItem={({ item }) => (
             <HistoryRow
               row={item}
+              waiting={s.waiting.has(item.id)}
               current={item.id === currentId}
               onOpen={go(() => onOpenSession(item.id))}
               onMenu={openMenu}
@@ -249,17 +284,13 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
             style={{ height: 56, paddingLeft: 10, paddingRight: 12, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 10 }}
           >
             <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-              {user ? (
-                <Text style={{ fontSize: 15, fontWeight: '600', color: theme.fg }}>{user.slice(0, 1).toUpperCase()}</Text>
-              ) : (
-                <AppIcon name="user-round" size={19} />
-              )}
+              <AppIcon name="user-round" size={19} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', lineHeight: 20, color: theme.fg }}>{user}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{user}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <StatusDot tone={status.tone} />
-                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{host}</Text>
+                <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{host}</Text>
               </View>
             </View>
             <AppIcon name="settings" size={20} color={theme.fg2} />
@@ -292,7 +323,8 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
             </Animated.View>
           </>
         ) : null}
-      </Animated.View>
+      </AnimatedDrawer.View>
+      </GestureDetector>
 
       <ChatDialog visible={!!renaming} onClose={() => setRenaming(null)} title="チャットの名前を変更">
         <TextInput
@@ -308,7 +340,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
           placeholderTextColor={theme.fg2}
           cursorColor={theme.fg}
           selectionColor={theme.badge}
-          style={{ marginTop: 6, height: 52, paddingHorizontal: 16, paddingVertical: 0, borderRadius: 16, backgroundColor: theme.fill2, fontSize: 16, color: theme.fg }}
+          style={{ marginTop: 6, height: 52, paddingHorizontal: 16, paddingVertical: 0, borderRadius: 16, backgroundColor: theme.fill2, ...fontStyle('400'), fontSize: 16, lineHeight: 24, color: theme.fg }}
         />
         <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
           <DialogAction label="キャンセル" onPress={() => setRenaming(null)} />
@@ -323,14 +355,16 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
           <DialogAction label="削除" icon="trash-2" tone="danger" onPress={confirmDelete} />
         </View>
       </ChatDialog>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 type RowAction = 'rename' | 'pin' | 'archive' | 'delete';
 
-function HistoryRow({ row, current, onOpen, onMenu, actions }: {
+function HistoryRow({ row, waiting, current, onOpen, onMenu, actions }: {
   row: SessionSummary;
+  waiting: boolean;
   current: boolean;
   onOpen: () => void;
   onMenu: (row: SessionSummary, y: number, h: number) => void;
@@ -341,10 +375,10 @@ function HistoryRow({ row, current, onOpen, onMenu, actions }: {
   const ref = useRef<React.ComponentRef<typeof View>>(null);
   const title = sessionTitle(row);
   const menu = () => ref.current?.measureInWindow((_x, y, _w, h) => onMenu(row, y, h));
-  const label = title + (row.pinned ? '、ピン留め' : '') + (row.running ? '、実行中' : '');
+  const label = title + (row.pinned ? '、ピン留め' : '') + (waiting ? '、承認待ち' : row.running ? '、実行中' : '');
   const marks = (
     <>
-      {row.running ? (
+      {waiting ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.yellow }} /> : row.running ? (
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginRight: 1 }}>
           <Spinner size={13} />
         </View>
@@ -372,7 +406,7 @@ function HistoryRow({ row, current, onOpen, onMenu, actions }: {
         style={{ flex: 1, height: 48, paddingLeft: 12, paddingRight: current ? 44 : 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}
       >
         <Text numberOfLines={1}
-          style={[{ fontSize: 15, fontWeight: current ? '600' : '400', color: theme.fg }, current ? { flexShrink: 1 } : { flex: 1 }]}>
+          style={[{ fontSize: 15, lineHeight: 22, ...fontStyle(current ? '600' : '400'), color: theme.fg }, current ? { flexShrink: 1 } : { flex: 1 }]}>
           {title}
         </Text>
         {marks}
