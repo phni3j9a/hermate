@@ -290,7 +290,7 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 | Vault | `vault.list/sources/source.set/unlock/lock/add/remove/preview.fill`。サーバー要求 `vault.code/save_login/unlock_prompt` | `list` はメタデータのみ。`unlock` と `add` は秘密値を**入力として**受け取る。`preview.fill` はクライアント側ブラウザへの `preview.act` を前提にしている |
 | Computer Use | `display.status/start/stop/thumbnail/observe/lease.acquire/release`。イベント `display.status`, `display.lease` | 下の補足を参照 |
 | Tools/Skills | `tools.list/configure/show`, `toolsets.list`, `skills.manage/reload` | 未確認: 有効化の引数 |
-| モデル | `model.options`, `config.get/set`、`session.mutate operation:model/reasoning` | 未確認: 引数の詳細 |
+| モデル | `model.options`, `config.get/set`、`session.mutate operation:model/reasoning`、`profiles.configure {model, provider}` | `config.get/set` の `key: reasoning` は `profile` 単位（`scope: global` で config.yaml の `agent.reasoning_effort`、生きている `session_id` を添えると実行中のエージェントにも反映。未設定の読み取りは `medium`）。`profiles.configure` の高価なモデルは `confirm_required` を返し何も書かない（`confirm_expensive_model: true` で再送）。ソース確認 |
 
 MCP の補足:
 

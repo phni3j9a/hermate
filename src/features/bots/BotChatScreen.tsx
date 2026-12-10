@@ -140,7 +140,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
     if (navigation.isFocused()) markRead();
   }, [client, profile, markRead, navigation]);
-  useFocusEffect(markRead);
+  // back in view: what loaded meanwhile is read now (the first open reads from load, once the transcript is in)
+  useFocusEffect(useCallback(() => { if (phaseRef.current === 'ready') markRead(); }, [markRead]));
 
   const loadOlder = useCallback(async () => {
     const id = sid.current;

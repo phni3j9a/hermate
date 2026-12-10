@@ -156,12 +156,13 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           await setAvatar(made.current, draft.image);
           await saveMeta(made.current, { imageKind: 'photo' });
         }
+        // 思考 before the model: declining a guarded model below keeps it
+        if (newEffort) await setProfileReasoning(client, made.current, newEffort);
         if (choice) {
           const r = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive });
           if (!r.ok) return setAskModel(r.confirmMessage); // created already: 作成 again (or the dialog) resumes from here
           await client.refreshProfiles().catch(() => {}); // saved already: a failed list read must not hold the form
         }
-        if (newEffort) await setProfileReasoning(client, made.current, newEffort);
       }
       navigation.goBack();
     } catch (e) {

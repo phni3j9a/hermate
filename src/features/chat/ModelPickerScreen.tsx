@@ -80,6 +80,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
       const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })
         : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
       if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
+      if ('effortFailed' in result && result.effortFailed) setFailure('モデルは変更しました。思考の設定は保存できませんでした');
       // saved already: a failed list read must not report the pick as failed
       await Promise.all([bot ? invalidateModelOptions() : null, client.refreshProfiles().catch(() => {})]);
     } catch (e) { setFailure(friendlyError(String(e))); }

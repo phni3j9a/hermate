@@ -44,4 +44,7 @@ assert.equal(clamp('medium', levels('moonshot/kimi-k3'), 'moonshot/kimi-k3'), 'h
 assert.equal(clamp('xhigh', levels('kimi-k3'), 'kimi-k3'), 'max');
 assert.equal(clamp('minimal', levels('kimi-k3'), 'kimi-k3'), 'low');
 assert.equal(clamp('medium', levels('kimi-k3')), 'low'); // without the model: the plain nearest-weaker rule
+for (const m of ['zai/glm-5.2', 'glm-5-3', 'deepseek-v4-pro']) assert.equal(clamp('xhigh', levels(m), m), 'max', m);
+assert.equal(clamp('medium', levels('glm-5.2'), 'glm-5.2'), 'high'); // below the floor: the weakest it takes
+assert.equal(clamp('xhigh', levels('claude-opus-4.6'), 'claude-opus-4.6'), 'high'); // no declared rounding there
 console.log('Model effort families, capabilities and clamping passed');

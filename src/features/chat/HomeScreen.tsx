@@ -57,6 +57,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
     try {
       const result = await saveDefaultModel(client, options, model, provider, confirmExpensive);
       if (!result.ok) return setConfirm({ model, provider, message: result.confirmMessage });
+      if (result.effortFailed) flash('思考の設定を保存できませんでした');
     } catch { flash('モデルの設定を保存できませんでした'); }
     setPending(null);
   };

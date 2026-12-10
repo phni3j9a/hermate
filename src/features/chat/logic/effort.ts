@@ -9,6 +9,10 @@ const ladder: ReasoningLevel[] = ['off', 'minimal', ...five, 'ultra'];
 type Id = string | null | undefined;
 const bare = (model: Id) => (model ?? '').trim().toLowerCase().split('/').pop()!;
 const isK3 = (m: string) => /(?:^|[^a-z0-9])k3(?:[^a-z0-9]|$)/.test(m);
+/** Hermes' declared roundings, ahead of nearest-weaker (reasoning_effort.py KIMI_K3 / GLM52 / GLM53 / DEEPSEEK_V4_OVERRIDES):
+ *  K3's middle is high, and on these ladders xhigh asks for the top tier. */
+const overrides = (m: string): Partial<Record<ReasoningLevel, ReasoningLevel>> =>
+  isK3(m) ? { medium: 'high', xhigh: 'max' } : /^(?:glm-5[.-][23]|deepseek-(?:v4|r))/.test(m) ? { xhigh: 'max' } : {};
 function familyLevels(m: string, p: string): ReasoningLevel[] {
   if (m.includes('claude')) {
     if (m.includes('haiku')) {
@@ -44,11 +48,10 @@ export function supportedEffortsForModel(model?: Id, provider?: Id, capabilities
   return levels.filter(v => v !== 'off' || capabilities?.can_disable_reasoning !== false);
 }
 
-/** The level Hermes sends `model` for `current` (clamp_effort): `model` adds Kimi K3's KIMI_K3_OVERRIDES. */
+/** The level Hermes sends `model` for `current` (clamp_effort; `model` adds that family's declared roundings). */
 export function clampEffortToModel(current: ReasoningLevel, allowed: readonly ReasoningLevel[], model?: Id): ReasoningLevel {
   if (allowed.includes(current)) return current;
-  // K3's middle is high, so medium rounds up to it rather than down to low; xhigh goes to max
-  const up = isK3(bare(model)) ? ({ medium: 'high', xhigh: 'max' } as Partial<Record<ReasoningLevel, ReasoningLevel>>)[current] : undefined;
+  const up = overrides(bare(model))[current];
   if (up && allowed.includes(up)) return up;
   const enabled = ladder.filter(v => v !== 'off' && allowed.includes(v));
   return enabled.filter(v => ladder.indexOf(v) < ladder.indexOf(current)).pop() ?? enabled[0] ?? current;

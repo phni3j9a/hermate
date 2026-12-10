@@ -12,7 +12,8 @@ export async function saveDefaultReasoning(client: ChatTransport, level: Reasoni
   if (online) await setProfileReasoning(client, chatProfile(), level);
 }
 
-/** The server's default model; once saved, its copy here, a 思考 the model takes, and fresh model lists. */
+/** The server's default model; once saved, its copy here, a 思考 the model takes (`effortFailed` when that write
+ *  failed), and fresh model lists. */
 export async function saveDefaultModel(
   client: ChatTransport, o: ModelOptionsResult, model: string, provider: string, confirmExpensive = false,
 ) {
@@ -22,7 +23,7 @@ export async function saveDefaultModel(
   // read now, not when the pick began: a 思考 chosen while this saved stays when the model takes it
   const effort = reasoningLevelOf(getPrefs());
   const next = clampEffortToModel(effort, modelEfforts(o, model, provider), model);
-  if (next !== effort) await saveDefaultReasoning(client, next).catch(() => {});
+  const effortFailed = next !== effort && !(await saveDefaultReasoning(client, next).then(() => true, () => false));
   await invalidateModelOptions();
-  return r;
+  return { ...r, effortFailed };
 }
