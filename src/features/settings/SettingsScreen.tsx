@@ -84,6 +84,10 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <ListRow label="既定のモデル" value={model ? shortModelName(model) : 'サーバーの既定'}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })} />
           <Separator />
+          <ListRow label="モデルの表示とお気に入り" value={prefs.favoriteModels.length ? `★ ${prefs.favoriteModels.length}` : undefined}
+            accessibilityLabel={`モデルの表示とお気に入り${prefs.favoriteModels.length ? `、お気に入り ${prefs.favoriteModels.length} 件` : ''}`}
+            onPress={() => navigation.navigate('ModelManage')} />
+          <Separator />
           <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />
           <Separator />
           <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />

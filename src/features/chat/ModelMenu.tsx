@@ -1,20 +1,23 @@
-// The model popover of D-Home / D-Chat ([[modelpop]]): up to three models of the provider in use, a way to the full
-// picker, and the 思考 segments, under the header pill. A clear veil behind it closes it.
+// The model popover of D-Home / D-Chat ([[modelpop]]): the ★ models in their saved order (else the newest models of the
+// provider in use), the model in use when it is not among them, a way to the full picker, and the 思考 segments, under
+// the header pill. Rows never move when one is picked (logic/model-list.ts). A clear veil behind it closes it.
 import React from 'react';
-import { Text, View, useWindowDimensions } from 'react-native';
-import { AppIcon, Tap, Spinner, SegmentedControl, FloatingPopover, type FloatingPopoverProps } from '../../components';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { AppIcon, BrandMark, Tap, Spinner, SegmentedControl, FloatingPopover, type FloatingPopoverProps } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
-import type { ReasoningLevel } from '../../storage/prefs-store';
+import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { effortLabels, shortModelName, toHermesEffort } from './logic/api';
+import { buildPopoverModels, resolveProvider, type PopoverItem } from './logic/model-list';
 import { useModelOptions } from './hooks/useModelOptions';
-import { ChatIcon, PopRow } from './parts';
+import { ChatIcon, PopRow, RoundRow } from './parts';
 
 export interface ModelMenuProps {
   anchor?: FloatingPopoverProps['anchor'];
   visible: boolean;
   onClose(): void;
-  value: { model: string | null; reasoning: ReasoningLevel };
+  /** `provider`: the one `model` runs on, when known (the same id can be under two providers). */
+  value: { model: string | null; provider?: string | null; reasoning: ReasoningLevel };
   onPickModel(model: string, provider: string): void;
   onPickReasoning(effort: ReasoningLevel): void;
   sessionId?: string;
@@ -60,37 +63,53 @@ export function ModelMenu(props: ModelMenuProps) {
 
 function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore }: ModelMenuProps) {
   const { theme } = useTheme();
+  const prefs = usePrefs();
   const o = useModelOptions(sessionId);
-  const model = value.model ?? o.model;
-  const group =
-    o.providers.find((p) => p.slug === o.provider && (!model || p.models?.includes(model))) ??
-    o.providers.find((p) => model && p.models?.includes(model)) ??
-    o.providers.find((p) => p.models?.length);
-  const provider = model === o.model ? o.provider ?? group?.slug : group?.slug;
+  const listHeight = Math.min(260, useWindowDimensions().height * 0.38);
+  const model = value.model ?? o.model ?? null;
+  const current = { model, provider: value.model ? value.provider : o.provider };
+  const provider = resolveProvider(o, current);
   const allowed = modelEfforts(o, model, provider);
-  const choices = [
-    ...new Set([...(model && group?.models?.includes(model) ? [model] : []), ...(group?.models ?? [])]),
-  ].slice(0, 3);
+  const { activeOutsideFavorites: active, items, headerLabel } = buildPopoverModels(o, current, prefs);
+  // the same id can sit under two providers: say whose each row is once they mix
+  const mixed = new Set([...items, ...(active ? [active] : [])].map((i) => i.provider)).size > 1;
+  // the model in use is shown, not offered: its provider may not be known yet (a stored default before the list loads)
+  const row = (i: PopoverItem, pickable = true) => {
+    const on = i.model === model && (!provider || i.provider === provider);
+    const name = shortModelName(i.model);
+    return (
+      <RoundRow key={`${i.provider}\0${i.model}`} radius={16} accessibilityLabel={`${name}${mixed ? `、${i.providerName}` : ''}${on ? '、選択中' : ''}`}
+        onPress={() => {
+          if (pickable) onPickModel(i.model, i.provider);
+          onClose();
+        }}
+        style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        {mixed ? <BrandMark slug={i.provider} name={i.providerName} size={16} /> : null}
+        <View style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}>
+          <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>{name}</Text>
+          {mixed ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, ...fontStyle(), color: theme.fg2 }}>{i.providerName}</Text> : null}
+        </View>
+        {on ? <ChatIcon name="check" size={18} strokeWidth={2.4} /> : null}
+      </RoundRow>
+    );
+  };
+  const label = (words: string) => (
+    <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, ...fontStyle('600'), lineHeight: 16, color: theme.fg2 }}>{words}</Text>
+  );
   return (
     <View style={{ padding: 6 }}>
+      {active ? <>
+        <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4 }}>{label('使用中')}</View>
+        {row(active, false)}
+        <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
+      </> : null}
       <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, ...fontStyle('600'), lineHeight: 16, color: theme.fg2 }}>
-          {group?.name ?? (o.loading ? 'モデルを読み込んでいます' : 'モデル')}
-        </Text>
-        {o.loading && !group ? <Spinner size={12} /> : null}
+        {label(items.length ? headerLabel : o.loading ? 'モデルを読み込んでいます' : 'モデル')}
+        {o.loading && !items.length ? <Spinner size={12} /> : null}
       </View>
-      {choices.map((m) => (
-        <PopRow
-          key={m}
-          label={shortModelName(m)}
-          accessibilityLabel={shortModelName(m) + (m === model ? '、選択中' : '')}
-          onPress={() => {
-            onPickModel(m, group!.slug);
-            onClose();
-          }}
-          trailing={m === model ? <ChatIcon name="check" size={18} strokeWidth={2.4} /> : null}
-        />
-      ))}
+      <ScrollView style={{ maxHeight: listHeight }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {items.map((i) => row(i))}
+      </ScrollView>
       {o.error ? <PopRow icon="refresh-cw" label="モデルを再読み込み" onPress={() => void o.refresh()} /> : null}
       {onMore ? (
         <PopRow

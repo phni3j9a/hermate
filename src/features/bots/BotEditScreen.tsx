@@ -9,12 +9,13 @@ import { useHermesClient } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_RE } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import type { ReasoningLevel } from '../../storage/prefs-store';
+import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { SheetRow } from '../groups/group-parts';
 import { getProfileReasoning, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
+import { partitionProviderModels, sortProviders } from '../chat/logic/model-list';
 import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { AreaField, CardRow, EffortRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
@@ -38,13 +39,24 @@ function LookPill({ icon, label, onPress }: { icon: BotIconName; label: string; 
 type ModelChoice = { model: string; provider: string };
 function DraftModelList({ choice, pick }: { choice: ModelChoice | null; pick: (c: ModelChoice | null) => void }) {
   const options = useModelOptions();
+  const prefs = usePrefs();
   const { height } = useWindowDimensions();
-  const models = options.providers.flatMap((p) => (p.models ?? []).map((model) => ({ model, provider: p.slug, name: p.name })));
+  const [all, setAll] = useState(false);
+  // as the model picker: newest first, hidden and unavailable models (and providers with nothing usable) behind ほかの N 件
+  const groups = sortProviders(options.providers.filter((p) => p.models?.length), options.provider)
+    .map((p) => ({ p, ...partitionProviderModels(p, prefs) }))
+    .sort((a, b) => +a.providerHidden - +b.providerHidden);
+  const models = groups.flatMap(({ p, visible, hidden }) => [...visible, ...(all ? hidden : [])].map((model) => ({ model, provider: p.slug, name: p.name })));
+  if (choice && !models.some((m) => m.model === choice.model && m.provider === choice.provider))
+    models.unshift({ ...choice, name: options.providers.find((p) => p.slug === choice.provider)?.name ?? choice.provider });
+  const listed = new Set(models.map((m) => `${m.provider}\0${m.model}`));
+  const rest = groups.reduce((n, g) => n + g.hidden.filter((m) => !listed.has(`${g.p.slug}\0${m}`)).length, 0);
   return (
     <FlatList showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.55 }} data={models} keyExtractor={(m) => `${m.provider}:${m.model}`}
       ListHeaderComponent={<SheetRow lead={<BotIcon name="cpu" size={20} />} title="既定のモデル" checked={!choice} onPress={() => pick(null)} />}
       ListEmptyComponent={options.loading ? <View style={{ height: 52, justifyContent: 'center' }}><Spinner size={18} /></View>
         : <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="モデルを再読み込み" onPress={() => void options.refresh()} />}
+      ListFooterComponent={rest ? <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`ほかの ${rest} 件を表示`} onPress={() => setAll(true)} /> : undefined}
       renderItem={({ item }) => <SheetRow lead={<BrandMark slug={item.provider} name={item.name} size={22} />} title={shortModelName(item.model)} sub={item.name}
         checked={choice?.model === item.model && choice.provider === item.provider} onPress={() => pick(item)} />} />
   );

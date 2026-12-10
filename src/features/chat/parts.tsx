@@ -13,9 +13,11 @@ import Info from 'lucide-react-native/icons/info';
 import Pencil from 'lucide-react-native/icons/pencil';
 import Pin from 'lucide-react-native/icons/pin';
 import PinOff from 'lucide-react-native/icons/pin-off';
+import Star from 'lucide-react-native/icons/star';
 import TextSearch from 'lucide-react-native/icons/text-search';
 import Trash2 from 'lucide-react-native/icons/trash-2';
-import { Tap, usePresence } from '../../components';
+import { hapticSelection, Tap, usePresence } from '../../components';
+import { toggleFavoriteModel, type ModelRef } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { Fill } from './thread/Fill';
 import { useKeyboardHeight } from './thread/hooks';
@@ -71,6 +73,18 @@ export function RoundRow({ radius, base, style, children, accessibilityRole = 'b
         </>
       )}
     </Pressable>
+  );
+}
+
+/** The ★ of a model row (model picker, モデルの表示とお気に入り): 44 dp, toggles the favourite and nothing else. */
+export function StarToggle({ model, on, label }: { model: ModelRef; on: boolean; label: string }) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityRole="switch" accessibilityLabel={`${label} をお気に入りに追加`} accessibilityState={{ checked: on }}
+      onPress={() => { hapticSelection(); void toggleFavoriteModel(model); }}
+      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: on ? 1 : 0.55 }}>
+      <Star size={20} strokeWidth={2} color={on ? theme.yellow : theme.fg2} fill={on ? theme.yellow : 'none'} />
+    </Tap>
   );
 }
 

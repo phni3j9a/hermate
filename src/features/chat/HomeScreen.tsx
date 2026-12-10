@@ -46,13 +46,13 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   }, [route.params?.openHistory, navigation]);
 
   const client = useHermesClient();
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ model: string; provider: string } | null>(null);
   const [confirm, setConfirm] = useState<{ model: string; provider: string; message: string } | null>(null);
   const pickReasoning = (level: ReasoningLevel) =>
     void saveDefaultReasoning(client, level, snap.state === 'connected').catch(() => flash('思考の設定を保存できませんでした'));
   const pickModel = async (model: string, provider: string, confirmExpensive = false) => {
     if (pending && !confirmExpensive) return;
-    setPending(model); // the pill shows the pick until the server's own default arrives
+    setPending({ model, provider }); // the pill shows the pick until the server's own default arrives
     setConfirm(null);
     try {
       const result = await saveDefaultModel(client, options, model, provider, confirmExpensive);
@@ -62,7 +62,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
     setPending(null);
   };
   // the server's default first; the stored copy only until the options load (offline, starting up)
-  const current = pending ?? options.model ?? prefs.defaultModel ?? null;
+  const current = pending?.model ?? options.model ?? prefs.defaultModel ?? null;
   const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
   const ready = (typed || draft.items.length > 0) && !draft.preparing;
@@ -140,7 +140,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
         visible={menu.visible}
         anchor={menu.anchor}
         onClose={menu.closeMenu}
-        value={{ model: current, reasoning: reasoningLevelOf(prefs) }}
+        value={{ model: current, provider: pending?.provider, reasoning: reasoningLevelOf(prefs) }}
         onPickModel={pickModel}
         onPickReasoning={pickReasoning}
         onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}

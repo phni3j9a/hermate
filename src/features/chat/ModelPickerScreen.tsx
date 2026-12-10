@@ -1,7 +1,10 @@
 // D-ModelPicker. `app`: the server's default model, the one new chats start with; `bot`: one Bot profile's model. Both
-// are written to the server (profiles.configure); a guarded (expensive) model asks first. Models come grouped by AI
-// provider; a provider with many models shows a short list first. 思考 lives in the model popover (ModelMenu).
-import React, { useState } from 'react';
+// are written to the server (profiles.configure); a guarded (expensive) model asks first. `session`: the open
+// conversation's model, switched through the chat screen (session-model-handoff.ts). Models come grouped by AI
+// provider, newest first, the provider in use on top; hidden, unavailable and (for a long list) older models wait
+// behind 「ほかの N 件を表示」, providers with nothing to show at the foot (logic/model-list.ts). Each row is one line with a
+// ★ for the model popover. 思考 lives in the model popover (ModelMenu).
+import React, { useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -10,16 +13,16 @@ import {
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
+import { isFavoriteModel, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
 import { saveDefaultModel } from './default-model';
 import { setBotModel, shortModelName } from './logic/api';
-import { ChatIcon, joinName, useSettled } from './parts';
+import { partitionProviderModels, sortProviders } from './logic/model-list';
+import { ChatIcon, joinName, StarToggle, useSettled } from './parts';
+import { takeSessionModelSwitch } from './session-model-handoff';
 import { InlineNotice } from './thread/ChatBanner';
 import { friendlyError } from './thread/format';
-
-/** A provider with more models than this shows its featured ones (or the first ones) until opened. */
-const SHORT_LIST = 8;
 
 function viaLabel(p: ModelOptionProvider): string {
   if (p.authenticated === false) return '未設定';
@@ -29,17 +32,6 @@ function viaLabel(p: ModelOptionProvider): string {
   if (t === 'local') return 'ローカル';
   if (t === 'aws_sdk' || t === 'vertex') return 'クラウドの認証';
   return p.authenticated ? '接続済み' : '';
-}
-
-/** What the provider says about a model; the raw id when it says nothing and the id is not the name shown. */
-function modelHint(p: ModelOptionProvider, m: string): string {
-  const bits: string[] = [];
-  if (p.unavailable_models?.includes(m)) bits.push('いまは使えません');
-  if (p.pricing?.[m]?.free) bits.push('無料');
-  const c = p.capabilities?.[m];
-  if (c?.fast) bits.push('速い');
-  if (c?.reasoning) bits.push('思考に対応');
-  return bits.length ? bits.join(' · ') : m !== shortModelName(m) ? m : '';
 }
 
 type Choice = { model: string; provider: string };
@@ -54,7 +46,10 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const profiles = useProfiles();
   const params = route.params;
   const bot = params.scope === 'bot' ? params.profile : null;
+  const session = params.scope === 'session' ? params : null;
+  const [switchModel] = useState(takeSessionModelSwitch);
   const o = useModelOptions(undefined, bot ?? undefined);
+  const prefs = usePrefs();
   const settled = useSettled(o.loading);
   const profile = bot ? profiles.find((p) => p.name === bot) : undefined;
   const botName = profile?.display_name || profile?.name || bot || '';
@@ -63,20 +58,34 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const [expanded, setExpanded] = useState<string[]>([]);
   const [pending, setPending] = useState<Choice | null>(null);
   const [confirm, setConfirm] = useState<{ choice: Choice; message: string } | null>(null);
-  const groups = o.providers.filter((p) => p.models?.length);
+  const listed = o.providers.filter((p) => p.models?.length);
   const located = (model: string | null | undefined, provider?: string | null): Choice | null => {
     if (!model) return null;
     // a known provider stays even when its list lacks the model (the row above shows it), never another's same id
-    return { model, provider: provider || (groups.find((p) => p.models!.includes(model))?.slug ?? '') };
+    return { model, provider: provider || (listed.find((p) => p.models!.includes(model))?.slug ?? '') };
   };
-  const chosen = pending ?? (bot ? located(profile?.model, profile?.provider) : located(o.model, o.provider));
-  const listed = !!chosen && groups.some((p) => p.slug === chosen.provider && p.models!.includes(chosen.model));
+  const own = bot ? located(profile?.model, profile?.provider)
+    : session ? located(session.currentModel, session.currentProvider) : located(o.model, o.provider);
+  const chosen = pending ?? own;
+  // providers keep the order they had once the model in use was known: a pick made here never moves them
+  const inUse = useRef<string | null>(null);
+  inUse.current ||= own?.provider || null;
+  const groups = sortProviders(listed, inUse.current).map((p) => ({ p, ...partitionProviderModels(p, prefs) }));
+  groups.sort((a, b) => +a.providerHidden - +b.providerHidden); // stable: providers with nothing to show go last
+  const rowsOf = (g: (typeof groups)[number]) => (expanded.includes(g.p.slug) ? [...g.visible, ...g.hidden] : g.visible);
+  const onScreen = !!chosen && groups.some((g) => g.p.slug === chosen.provider && rowsOf(g).includes(chosen.model));
 
   const pick = async (c: Choice, confirmExpensive = false) => {
     setFailure(null);
     setConfirm(null);
+    if (session && !switchModel) return setFailure('チャットに戻って、もう一度モデルを選んでください');
     setPending(c);
     try {
+      if (switchModel) {
+        // back to the chat only from here: a screen opened meanwhile (AI プロバイダーを追加) stays
+        if (await switchModel(c.model, c.provider)) return void (navigation.isFocused() && navigation.goBack());
+        return setFailure('このチャットのモデルを変更できませんでした');
+      }
       const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })
         : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
       if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
@@ -90,7 +99,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const note = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
 
   const list = (() => {
-    if (groups.length) return null;
+    if (listed.length) return null;
     if (o.error)
       return (
         <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
@@ -123,34 +132,25 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                 disabled
                 minHeight={64}
               />
-              {chosen && !listed ? (
-                <>
-                  <Separator />
-                  <RadioRow title={shortModelName(chosen.model)} hint={chosen.model} checked busy={!!pending} />
-                </>
-              ) : null}
-            </Card>
-          ) : chosen && !listed ? (
-            <Card style={{ marginBottom: 8 }}>
-              <RadioRow title={shortModelName(chosen.model)} hint="一覧にないモデル" checked />
             </Card>
           ) : null}
+          {chosen && !onScreen ? (
+            <>
+              <GroupHeader title="使用中" />
+              <Card style={{ marginBottom: 8 }}>
+                <RadioRow title={shortModelName(chosen.model)} checked busy={!!pending} />
+              </Card>
+            </>
+          ) : null}
           {list}
-          {groups.map((p) => {
-            const all = p.models!;
-            const open = expanded.includes(p.slug) || all.length <= SHORT_LIST + 2;
-            const featured = (p.featured_models ?? []).filter((m) => all.includes(m));
-            let shown = open ? all : (featured.length ? featured : all).slice(0, SHORT_LIST);
-            if (!open && chosen?.provider === p.slug && all.includes(chosen.model) && !shown.includes(chosen.model)) shown = [chosen.model, ...shown];
-            const rest = all.length - shown.length;
+          {groups.map((g) => {
+            const { p } = g;
+            const shown = rowsOf(g);
+            const rest = shown.length < g.visible.length + g.hidden.length ? g.hidden.length : 0;
             const via = viaLabel(p);
             return (
               <View key={p.slug}>
-                <View accessible accessibilityRole="header" accessibilityLabel={via ? `${p.name}、${via}` : p.name}
-                  style={{ height: 40, paddingTop: 4, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 1, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{p.name}</Text>
-                  {via ? <Text style={{ ...fontStyle(), lineHeight: 20, fontSize: 13, color: theme.fg2 }}>{via}</Text> : null}
-                </View>
+                <GroupHeader title={p.name} via={via} />
                 <Card>
                   {shown.map((m, i) => {
                     const c = { model: m, provider: p.slug };
@@ -158,14 +158,15 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                     return (
                       <React.Fragment key={m}>
                         {i ? <Separator /> : null}
-                        <RadioRow title={shortModelName(m)} hint={modelHint(p, m)} checked={on} disabled={!!pending} busy={on && !!pending}
+                        <RadioRow title={shortModelName(m)} checked={on} disabled={!!pending} busy={on && !!pending}
+                          star={<StarToggle model={c} on={isFavoriteModel(prefs, c)} label={shortModelName(m)} />}
                           onPress={() => !on && pick(c)} />
                       </React.Fragment>
                     );
                   })}
                   {rest > 0 ? (
                     <>
-                      <Separator />
+                      {shown.length ? <Separator /> : null}
                       <PressableRow accessibilityLabel={`${p.name} のほかの ${rest} 件を表示`} onPress={() => setExpanded((x) => [...x, p.slug])}
                         style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                         <Text style={{ flex: 1, lineHeight: 22, fontSize: 15, ...fontStyle('500'), color: theme.fg }}>{`ほかの ${rest} 件を表示`}</Text>
@@ -189,7 +190,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
             <ChatIcon name="info" size={15} strokeWidth={2} color={theme.fg2} />
           </View>
           <Text style={[note, { flex: 1 }]}>
-            {bot ? joinName(botName, 'の次の返信から使われます。') : '新しいチャットから使われます。途中で変えるには、\n画面上のモデル名をタップします。'}
+            {bot ? joinName(botName, 'の次の返信から使われます。') : session ? 'このチャットの次の返信から使われます。'
+              : '新しいチャットから使われます。途中で変えるには、\n画面上のモデル名をタップします。'}
           </Text>
         </View>
       </ScrollView>
@@ -202,18 +204,32 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
 
       <ConfirmDialog visible={!!confirm} title="モデルを変更しますか？" body={confirm?.message ?? ''} confirmLabel="変更" confirmIcon="check"
         onCancel={() => setConfirm(null)} onConfirm={() => confirm && void pick(confirm.choice, true)} />
-      <ScreenHeader title={bot ? joinName(botName, 'のモデル') : '既定のモデル'} left={<HeaderBack onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title={bot ? joinName(botName, 'のモデル') : session ? 'このチャットのモデル' : '既定のモデル'}
+        left={<HeaderBack onPress={() => navigation.goBack()} />} />
     </View>
   );
 }
 
-function RadioRow({ title, hint, checked, disabled, busy, onPress, minHeight = 60 }: {
+function GroupHeader({ title, via }: { title: string; via?: string }) {
+  const { theme } = useTheme();
+  return (
+    <View accessible accessibilityRole="header" accessibilityLabel={via ? `${title}、${via}` : title}
+      style={{ height: 40, paddingTop: 4, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{title}</Text>
+      {via ? <Text style={{ ...fontStyle(), lineHeight: 20, fontSize: 13, color: theme.fg2 }}>{via}</Text> : null}
+    </View>
+  );
+}
+
+/** One line: the name, then (model rows) the ★, then the radio. `hint` only explains a row that cannot be chosen. */
+function RadioRow({ title, hint, checked, disabled, busy, onPress, star, minHeight = 52 }: {
   title: string;
   hint?: string;
   checked: boolean;
   disabled?: boolean;
   busy?: boolean;
   onPress?: () => void;
+  star?: React.ReactNode;
   minHeight?: number;
 }) {
   const { theme } = useTheme();
@@ -225,12 +241,13 @@ function RadioRow({ title, hint, checked, disabled, busy, onPress, minHeight = 6
       accessibilityLabel={hint ? `${title}、${hint}` : title}
       disabled={disabled || !onPress}
       onPress={onPress}
-      style={{ minHeight, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+      style={{ minHeight, paddingLeft: 16, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: star ? 4 : 12 }}
     >
       <View style={{ flex: 1, minWidth: 0, paddingVertical: 9, gap: 2 }}>
-        <Text style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
         {hint ? <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text> : null}
       </View>
+      {star}
       {busy ? (
         <View style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
           <Spinner size={18} />

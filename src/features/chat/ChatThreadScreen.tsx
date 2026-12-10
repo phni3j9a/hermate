@@ -12,6 +12,7 @@ import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
 import { useChatThread } from './hooks/useChatThread';
+import { setSessionModelSwitch } from './session-model-handoff';
 import { useModelOptions } from './hooks/useModelOptions';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
 import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
@@ -57,7 +58,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
   const [drawer, setDrawer] = useState(false);
   const menu = useModelMenu();
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ model: string; provider: string } | null>(null);
   const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelOf(prefs));
   const [text, setText] = useState('');
   const [dock, setDock] = useState(66);
@@ -126,7 +127,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   }, [chat.error]);
   const notice = chat.error && chat.error !== dismissed ? friendlyError(chat.error) : null;
 
-  const model = picked ?? options.model ?? prefs.defaultModel ?? null;
+  const model = picked?.model ?? options.model ?? prefs.defaultModel ?? null;
+  const provider = picked ? picked.provider : model === options.model ? options.provider ?? null : null;
   const modelName = model ? shortModelName(model) : '既定のモデル';
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;
   const empty = !rows.length && !initialPrompt && !initialAttachments.length && !storedSessionId;
@@ -169,6 +171,15 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     setOlder(true);
     void live.current.loadOlder().finally(() => setOlder(false));
   };
+  const pickModel = async (m: string, p: string) => {
+    if (!await live.current.setModel(m, p)) return false;
+    setPicked({ model: m, provider: p });
+    const next = clampEffortToModel(effort, modelEfforts(options, m, p), m);
+    if (next !== effort) { setEffort(next); await live.current.setReasoning(next); }
+    return true;
+  };
+  const pickRef = useRef(pickModel);
+  pickRef.current = pickModel;
   const newChat = () => {
     if (!storedSessionId && !initialPrompt && !state.items.length) return; // already a fresh chat
     navigation.replace('ChatThread');
@@ -315,19 +326,18 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         visible={menu.visible}
         anchor={menu.anchor}
         onClose={menu.closeMenu}
-        value={{ model, reasoning: effort }}
-        onPickModel={async (m, provider) => {
-          if (!await live.current.setModel(m, provider)) return;
-          setPicked(m);
-          const next = clampEffortToModel(effort, modelEfforts(options, m, provider), m);
-          if (next !== effort) { setEffort(next); await live.current.setReasoning(next); }
-        }}
+        value={{ model, provider, reasoning: effort }}
+        onPickModel={(m, p) => void pickModel(m, p)}
         onPickReasoning={(e) => {
           setEffort(e);
           void live.current.setReasoning(e);
         }}
         sessionId={state.sessionId ?? undefined}
-        onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}
+        onMore={() => {
+          // the picker switches this conversation through the latest pickModel, however long it stays open
+          setSessionModelSwitch((m, p) => pickRef.current(m, p));
+          navigation.navigate('ModelPicker', { scope: 'session', currentModel: model, currentProvider: provider });
+        }}
       />
 
       <HistoryDrawer
