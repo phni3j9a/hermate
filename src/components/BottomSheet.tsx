@@ -71,13 +71,15 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
   const unmount = () => {
     if (live.current) return; // opened again meanwhile
     opened.current = false;
+    ty.value = screen; // the next sheet rises from off screen, whatever its height
     setMounted(false);
   };
   // the parent's `visible` alone runs the close; a drag only asks for it
   const slideOut = () => {
     'worklet';
     closing.value = true;
-    ty.value = withSpring(Math.max(h.value, 1), { ...SPRING_SHEET, velocity: fling.value, overshootClamping: true }, (done) => {
+    // never upwards: a sheet closed before its first layout stays off screen
+    ty.value = withSpring(Math.max(h.value, ty.value, 1), { ...SPRING_SHEET, velocity: fling.value, overshootClamping: true }, (done) => {
       if (done) scheduleOnRN(unmount);
     });
     fling.value = 0;
@@ -106,8 +108,9 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
   // the first layout gives the height to rise from
   const onLayout = (e: LayoutChangeEvent) => {
     h.value = e.nativeEvent.layout.height;
-    if (opened.current || !live.current) return;
-    opened.current = true;
+    if (opened.current) return;
+    opened.current = true; // also when it is already closing, so opening again settles it
+    if (!live.current) return;
     scheduleOnUI((y: number) => {
       'worklet';
       closing.value = false;
