@@ -3,13 +3,23 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import type { ThemeMode } from '../theme/tokens';
 
+/** The four coarse levels; Settings labels this one (`defaultReasoningLevel` holds the exact choice). */
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
+/** Every thinking depth Hermes takes (logic/api.ts effortLabels; 'off' is Hermes' 'none'), shallowest first. */
+export const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+export type ReasoningLevel = (typeof REASONING_LEVELS)[number];
+
+/** The coarse level a fine one falls under. */
+export const coarseEffort = (l: ReasoningLevel): ReasoningEffort =>
+  l === 'minimal' ? 'low' : l === 'xhigh' || l === 'max' || l === 'ultra' ? 'high' : l;
 
 export interface Prefs {
   themeMode: ThemeMode;
   /** Hermes model id; null = the server's default. */
   defaultModel: string | null;
   defaultReasoningEffort: ReasoningEffort;
+  /** The exact default depth; null = `defaultReasoningEffort`. Write both with setDefaultReasoning. */
+  defaultReasoningLevel: ReasoningLevel | null;
   notifications: { reply: boolean; ask: boolean; routine: boolean };
   /** Push: decrypt and show the preview text (else a generic line). The keys themselves live in secure storage. */
   pushPreviewEnabled: boolean;
@@ -21,6 +31,7 @@ export const DEFAULT_PREFS: Prefs = {
   themeMode: 'system',
   defaultModel: null,
   defaultReasoningEffort: 'medium',
+  defaultReasoningLevel: null,
   notifications: { reply: true, ask: true, routine: true },
   pushPreviewEnabled: true,
   pushRelayUrl: null,
@@ -78,4 +89,14 @@ export function subscribePrefs(listener: () => void): () => void {
 
 export function usePrefs(): Prefs {
   return useSyncExternalStore(subscribePrefs, getPrefs);
+}
+
+/** The default thinking depth: the exact level, unless something wrote only the coarse field since. */
+export function reasoningLevelOf(p: Pick<Prefs, 'defaultReasoningEffort' | 'defaultReasoningLevel'>): ReasoningLevel {
+  const l = p.defaultReasoningLevel;
+  return l && coarseEffort(l) === p.defaultReasoningEffort ? l : p.defaultReasoningEffort;
+}
+
+export function setDefaultReasoning(level: ReasoningLevel): Promise<void> {
+  return updatePrefs({ defaultReasoningLevel: level, defaultReasoningEffort: coarseEffort(level) });
 }

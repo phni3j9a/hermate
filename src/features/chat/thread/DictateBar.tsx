@@ -18,6 +18,21 @@ const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'cent
 // mono AAC at 64 kb/s: speech needs no more, and a minute stays under 0.5 MB
 const OPTIONS = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000, isMeteringEnabled: true };
 
+/** What dictation is doing, for the screen's hero status (DictationStatus); null = not dictating. */
+export type DictationPhase = 'listening' | 'transcribing';
+
+/** The hero status line of D-ChatDictate: ● 聴いています (pulsing) / 文字にしています…; nothing while `phase` is null.
+ * CONTRACT STUB (Wave 1A): the input track fills in the look; screens render it where their greeting sits. */
+export function DictationStatus({ phase }: { phase: DictationPhase | null }) {
+  const { theme } = useTheme();
+  if (!phase) return null;
+  return (
+    <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 24, color: theme.fg2 }}>
+      {phase === 'listening' ? '聴いています' : '文字にしています…'}
+    </Text>
+  );
+}
+
 export interface DictateBarProps {
   /** The profile whose speech-to-text settings transcribe the recording. */
   profile: string;

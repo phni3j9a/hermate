@@ -3,7 +3,7 @@ import type {
   StoredTranscriptResult,
   ModelOptionsResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
-import type { ReasoningEffort } from '../../../storage/prefs-store';
+import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
 import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
 export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
@@ -26,9 +26,8 @@ export const effortLabels = {
   ultra: 'ウルトラ',
 } as const;
 export type HermesEffort = keyof typeof effortLabels;
-export const toHermesEffort = (e: ReasoningEffort): HermesEffort => (e === 'off' ? 'none' : e);
-export const fromHermesEffort = (e: HermesEffort): ReasoningEffort =>
-  e === 'none' ? 'off' : e === 'minimal' ? 'low' : e === 'low' || e === 'medium' ? e : 'high';
+export const toHermesEffort = (e: ReasoningLevel): HermesEffort => (e === 'off' ? 'none' : e);
+export const fromHermesEffort = (e: HermesEffort): ReasoningLevel => (e === 'none' ? 'off' : e);
 export const shortModelName = (m: string) => m.split('/').pop() || m;
 const noHttp = (e: unknown) => String(e).includes('No HTTP session');
 async function live(t: ChatTransport) {

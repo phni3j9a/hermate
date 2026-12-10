@@ -1,9 +1,9 @@
 // Words and numbers the conversation shows: tool names, previews, times, and error messages in plain Japanese.
-import { Platform } from 'react-native';
 import type { ToolPart } from '../logic/thread';
 import type { ThreadIconName } from './Icon';
 
-export const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
+// Geist Mono (theme tokens); re-exported for the thread parts that import it from here
+export { MONO } from '../../../theme/tokens';
 
 // Hermes Agent's built-in tools. Each name reads as a finished action; a running tool adds 中.
 const TOOL_NAMES: Record<string, string> = {

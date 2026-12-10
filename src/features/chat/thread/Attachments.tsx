@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { Animated, BackHandler, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Spinner, Tap, usePresence } from '../../../components';
+import { Spinner, Tap, usePresence, type FloatingPopoverProps } from '../../../components';
 import { useTheme } from '../../../theme';
 import { PopRow } from '../parts';
 import { badgeOf, describe, type Attachment } from '../logic/attachments';
@@ -13,6 +13,9 @@ import { Icon } from './Icon';
 import type { PickSource } from './pickers';
 
 const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
+
+/** A control's box in window coordinates (measureInWindow), which a FloatingPopover hangs from. */
+export type PopoverAnchor = NonNullable<FloatingPopoverProps['anchor']>;
 
 /** The + of an input bar; it turns into × while the menu is open. */
 export function PlusButton({ open, disabled, onPress }: { open: boolean; disabled?: boolean; onPress: () => void }) {
@@ -41,7 +44,10 @@ export function MicButton({ disabled, onPress }: { disabled?: boolean; onPress: 
 /** [[popover]] at left 12, `bottom` px above the screen's foot; a clear veil behind it closes it. */
 export function AttachMenu({ visible, bottom, onClose, onPick }: {
   visible: boolean;
+  /** Fallback placement (callers without an anchor, e.g. BotChat): the menu's foot this far above the screen's foot. */
   bottom: number;
+  /** The + button's box (draft.anchor); preferred over `bottom` when known. CONTRACT STUB (Wave 1A). */
+  anchor?: PopoverAnchor;
   onClose: () => void;
   onPick: (source: PickSource) => void;
 }) {

@@ -9,8 +9,8 @@ import { useHermesClient } from '../../../hermes/client-context';
 import { useTheme } from '../../../theme';
 import { MAX_ATTACHMENTS, admit, type Attachment } from '../logic/attachments';
 import { NEED_SIGN_IN, insertTranscript } from '../logic/dictation';
-import { AttachmentStrip, MicButton, PlusButton } from './Attachments';
-import { DictateBar } from './DictateBar';
+import { AttachmentStrip, MicButton, PlusButton, type PopoverAnchor } from './Attachments';
+import { DictateBar, type DictationPhase } from './DictateBar';
 import { Fill } from './Fill';
 import { Icon } from './Icon';
 import { pickAttachments, type PickSource } from './pickers';
@@ -51,6 +51,9 @@ export function useComposerDraft(onNote: (msg: string) => void) {
   const [items, setItems] = useState<Attachment[]>([]);
   const [preparing, setPreparing] = useState(0);
   const [menu, setMenu] = useState(false);
+  // CONTRACT STUB (Wave 1A): the + button's box in window coordinates (AttachMenu hangs from it), and what dictation is doing
+  const [anchor, setAnchor] = useState<PopoverAnchor | undefined>(undefined);
+  const [dictation] = useState<DictationPhase | null>(null);
   const [dictating, setDictating] = useState(false);
   // every change goes through `live` at once, so a pick that finishes later merges into the list as it is now
   const live = useRef(items);
@@ -94,7 +97,14 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     preparing,
     menu,
     dictating,
-    toggleMenu: useCallback(() => setMenu((m) => !m), []),
+    /** The + button's box (measureInWindow) the menu hangs from; undefined until measured. */
+    anchor,
+    /** Hero status for the screen (DictationStatus); null while not dictating. */
+    dictation,
+    toggleMenu: useCallback((at?: PopoverAnchor) => {
+      if (at) setAnchor(at);
+      setMenu((m) => !m);
+    }, []),
     closeMenu: useCallback(() => setMenu(false), []),
     pick,
     remove: useCallback((id: string) => commit(live.current.filter((a) => a.id !== id)), [commit]),

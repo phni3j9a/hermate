@@ -91,3 +91,11 @@ export function pushRecent(list: string[], q: string, max = 8) {
   q = q.trim();
   return q ? [q, ...list.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, max) : list;
 }
+
+/** "11/28 (土)", with the year when it is not this year. */
+export function dayLabel(ms: number, now = new Date()): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const md = `${d.getMonth() + 1}/${d.getDate()} (${'日月火水木金土'[d.getDay()]})`;
+  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}/${md}`;
+}

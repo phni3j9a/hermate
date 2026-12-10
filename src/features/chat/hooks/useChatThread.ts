@@ -273,5 +273,7 @@ export function useChatThread({
       else await change('reasoning', { effort });
     },
     reconnect: () => client.reconnect(),
+    /** Drops a failed (never delivered) local message from the list. CONTRACT STUB (Wave 1A): the thread track implements it. */
+    discard: (id: string) => void id,
   };
 }

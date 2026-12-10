@@ -219,10 +219,4 @@ export function joinName(name: string, words: string): string {
   return name + (name.charCodeAt(name.length - 1) < 128 ? ' ' : '') + words;
 }
 
-/** "11/28 (土)", with the year when it is not this year. */
-export function dayLabel(ms: number, now = new Date()): string {
-  if (!ms) return '';
-  const d = new Date(ms);
-  const md = `${d.getMonth() + 1}/${d.getDate()} (${'日月火水木金土'[d.getDay()]})`;
-  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}/${md}`;
-}
+export { dayLabel } from './logic/history';

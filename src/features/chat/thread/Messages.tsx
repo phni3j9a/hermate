@@ -14,11 +14,14 @@ import { NoteLine, Pulse, ThinkingBlock, ToolRow } from './TurnParts';
 
 type TurnRow = Extract<Row, { kind: 'turn' }>;
 
-export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry }: {
+export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, onDelete }: {
   item: UserItem;
   canRetry: boolean;
   onRetry: (id: string) => void;
+  /** Drops a failed local message (削除 beside 再送信). CONTRACT STUB (Wave 1A): the thread track wires the button. */
+  onDelete?: (id: string) => void;
 }) {
+  void onDelete;
   const { theme } = useTheme();
   const sending = item.status === 'sending';
   const slow = useDelayed(sending, 700);
