@@ -1,6 +1,7 @@
 import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import type { ConnectionState } from '../../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../../hermes/vendor/gateway-contract.generated';
+import { splitAttachments, type Attachment } from './attachments';
 export type Wire = Record<string, unknown>;
 const obj = (v: unknown): Wire => (v && typeof v === 'object' ? (v as Wire) : {});
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -45,7 +46,7 @@ export type Assistant = {
   errorText?: string;
 };
 export type ThreadItem =
-  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus }
+  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[] }
   | Assistant
   | { type: 'system'; id: string; text: string };
 export type PendingPrompt = {
@@ -151,8 +152,8 @@ function pendingUsers(items: ThreadItem[], pending: unknown) {
   for (const row of pending) {
     const p = obj(row),
       id = str(p.input_id),
-      text = str(p.text);
-    if (!id || !text) continue;
+      { text, attachments } = splitAttachments(str(p.text));
+    if (!id || !(text || attachments.length)) continue;
     const index = next.findIndex((i) => i.type === 'user' && i.submissionId === id);
     if (index >= 0) {
       const item = next[index];
@@ -160,7 +161,7 @@ function pendingUsers(items: ThreadItem[], pending: unknown) {
       continue;
     }
     const turn = next.findIndex((i) => i.type === 'assistant' && i.admissionId === p.admission_id);
-    next.splice(turn < 0 ? next.length : turn, 0, { type: 'user', id, submissionId: id, text, status: 'sent' });
+    next.splice(turn < 0 ? next.length : turn, 0, { type: 'user', id, submissionId: id, text, status: 'sent', ...(attachments.length && { attachments }) });
   }
   return next;
 }
@@ -172,7 +173,10 @@ function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
         str(r.text) ||
         str(r.content) ||
         (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
-    if (r.role === 'user') items.push({ id, type: 'user', text, status: 'sent' });
+    if (r.role === 'user') {
+      const v = splitAttachments(text);
+      items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }) });
+    }
     else if (r.role === 'tool' || r.role === 'assistant') {
       const a = assistant(id);
       const reasoning = r.reasoning || str(r.reasoning_content);
@@ -205,7 +209,7 @@ export type ThreadAction =
   | { type: 'snapshot'; snapshot: ChatSnapshot }
   | { type: 'transcriptPage'; page: StoredTranscriptResult; cursor?: string; replace?: boolean }
   | { type: 'event'; event: GatewayEvent; at?: number }
-  | { type: 'submitLocal'; id: string; text: string; submissionId?: string }
+  | { type: 'submitLocal'; id: string; text: string; submissionId?: string; attachments?: Attachment[] }
   | { type: 'submitResult' | 'receipt'; id: string; result: Wire }
   | { type: 'submitUnknown'; id: string }
   | { type: 'promptAnswered' | 'promptClosed'; id: string; note?: string }
@@ -271,7 +275,13 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
             ...s,
             items: s.items.map((i) => (i.id === a.id && i.type === 'user' ? { ...i, submissionId, status: 'sending' } : i)),
           }
-        : { ...s, items: [...s.items, { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending' }] };
+        : {
+            ...s,
+            items: [
+              ...s.items,
+              { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending', ...(a.attachments?.length && { attachments: a.attachments }) },
+            ],
+          };
     }
     case 'receipt':
     case 'submitResult':

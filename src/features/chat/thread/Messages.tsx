@@ -4,6 +4,7 @@ import React, { memo, useRef, useState } from 'react';
 import { Animated, Easing, Text, View } from 'react-native';
 import { PillButton, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../../components';
 import { useTheme } from '../../../theme';
+import { MessageAttachments } from './Attachments';
 import { MONO, errorDetail, turnErrorBody } from './format';
 import { useCopy, useDelayed } from './hooks';
 import { Icon } from './Icon';
@@ -25,9 +26,16 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry }: 
   const problem = item.status === 'failed' || uncertain;
   return (
     <View style={{ alignSelf: 'flex-end', maxWidth: '85%', alignItems: 'flex-end' }}>
-      <View style={{ paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill, opacity: sending ? 0.7 : 1 }}>
-        <Text selectable style={{ fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
-      </View>
+      {item.attachments?.length ? (
+        <View style={{ marginBottom: item.text.trim() ? 6 : 0, opacity: sending ? 0.7 : 1 }}>
+          <MessageAttachments items={item.attachments} />
+        </View>
+      ) : null}
+      {item.text.trim() ? (
+        <View style={{ paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill, opacity: sending ? 0.7 : 1 }}>
+          <Text selectable style={{ fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
+        </View>
+      ) : null}
       {slow ? (
         <View accessible accessibilityLiveRegion="polite" accessibilityLabel="送信しています"
           style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>

@@ -1,13 +1,17 @@
-// AppIcon plus the Lucide marks only the conversation uses (D-Chat / D-ChatRich / D-ToolDetail / D-ChatError).
+// AppIcon plus the Lucide marks only the conversation uses (D-Chat / D-ChatRich / D-ChatDictate / D-ToolDetail /
+// D-ChatError).
 // Kept here because src/components is shared; these can move into AppIcon when another screen needs them.
 import React from 'react';
 import type { LucideIcon } from 'lucide-react-native';
 import Brain from 'lucide-react-native/icons/brain';
+import Camera from 'lucide-react-native/icons/camera';
 import CircleX from 'lucide-react-native/icons/circle-x';
 import Copy from 'lucide-react-native/icons/copy';
 import FilePenLine from 'lucide-react-native/icons/file-pen-line';
 import FileText from 'lucide-react-native/icons/file-text';
 import Globe from 'lucide-react-native/icons/globe';
+import ImageIcon from 'lucide-react-native/icons/image';
+import Mic from 'lucide-react-native/icons/mic';
 import MessageCircleQuestion from 'lucide-react-native/icons/message-circle-question-mark';
 import Minus from 'lucide-react-native/icons/minus';
 import Paperclip from 'lucide-react-native/icons/paperclip';
@@ -21,12 +25,15 @@ import { useTheme } from '../../../theme';
 
 const EXTRA = {
   brain: Brain,
+  camera: Camera,
   'circle-x': CircleX,
   copy: Copy,
   'file-pen-line': FilePenLine,
   'file-text': FileText,
   globe: Globe,
+  image: ImageIcon,
   'message-circle-question': MessageCircleQuestion,
+  mic: Mic,
   minus: Minus,
   paperclip: Paperclip,
   'rotate-cw': RotateCw,

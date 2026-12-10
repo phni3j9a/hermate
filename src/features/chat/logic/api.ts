@@ -6,7 +6,7 @@ import type {
 import type { ReasoningEffort } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
 import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
-export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson'>;
+export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
 export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
 const routed = (p: Wire) => ({ ...p, profile: chatProfile() });
 export const uuid = (): string =>
@@ -180,10 +180,19 @@ export const deleteSession = (t: ChatTransport, id: string, f?: Fence) => mutate
  * admission_id that answer carried, so the user's explicit retry replays the SAME submission_id instead: the
  * server dedupes it to the existing admission (persistence/authority/admissions.py `admit`, "exact replay").
  */
-export async function submitPrompt(t: ChatTransport, id: string, text: string, submissionId = uuid()) {
+export async function submitPrompt(
+  t: ChatTransport,
+  id: string,
+  text: string,
+  submissionId = uuid(),
+  attachments: { path: string; mime: string }[] = [],
+) {
   let result: Wire;
   try {
-    result = await t.writeRpc<Wire>('prompt.submit', routed({ session_id: id, submission_id: submissionId, text }));
+    result = await t.writeRpc<Wire>(
+      'prompt.submit',
+      routed({ session_id: id, submission_id: submissionId, text, ...(attachments.length && { attachments }) }),
+    );
   } catch (e) {
     if (!/timeout|timed out|disconnect|not connected|network|socket|connection|transport|closed/i.test(String(e)))
       throw e;

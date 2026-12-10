@@ -1,8 +1,8 @@
 // D-Home: the history drawer, the model pill (its popover sets the app's default model and 思考), a greeting and the
-// input bar over the tab bar. Sending opens the conversation screen with the words; nothing goes over the network
-// here except the model list for the pill.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Text, TextInput, View } from 'react-native';
+// input bar over the tab bar, with attachments (D-ChatRich) and dictation (D-ChatDictate). Sending opens the
+// conversation screen with the words and what was picked (attachments.ts handoff); nothing is staged here.
+import React, { useCallback, useState } from 'react';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, HeaderCircleButton, ScreenHeader, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useDockPad,
@@ -15,14 +15,11 @@ import { useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu } from './ModelMenu';
 import { useModelOptions } from './hooks/useModelOptions';
-import { shortModelName } from './logic/api';
-import { Fill } from './thread/Fill';
+import { chatProfile, shortModelName } from './logic/api';
+import { setHandoff } from './logic/attachments';
+import { AttachMenu } from './thread/Attachments';
 import { useKeyboardHeight } from './thread/hooks';
-import { Icon } from './thread/Icon';
-
-// The same words as the conversation's input bar (thread/Composer): attachments come in Phase 2.
-const ATTACH_NOTE = 'ファイルの添付は今後の更新で使えるようになります';
-const HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
+import { FlashNote, InputBar, useComposerDraft, useFlash } from './thread/InputBar';
 
 export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
   const { theme } = useTheme();
@@ -36,26 +33,24 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState(false);
   const [text, setText] = useState('');
-  const [hint, setHint] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const [bar, setBar] = useState(60);
+  const { note, flash } = useFlash();
+  const draft = useComposerDraft(flash);
   const closeMenu = useCallback(() => setMenu(false), []);
 
   const current = prefs.defaultModel ?? options.model ?? null;
   const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
+  const ready = (typed || draft.items.length > 0) && !draft.preparing;
   const busy = snap.state === 'connecting' || snap.state === 'reconnecting';
+  const barBottom = keyboard || TAB_ROW + foot;
 
-  const attach = () => {
-    setHint(true);
-    AccessibilityInfo.announceForAccessibility(ATTACH_NOTE);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setHint(false), 3000);
-  };
   const send = () => {
-    if (!typed) return;
+    if (!ready) return;
+    setHandoff(text.trim(), draft.items);
     navigation.navigate('ChatThread', { initialPrompt: text.trim() });
     setText('');
+    draft.clear();
   };
 
   return (
@@ -94,47 +89,18 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
       {/* the input bar; the tab bar (FloatingTabBar, docked) carries on below it */}
       <View
         pointerEvents="box-none"
+        onLayout={(e) => setBar(e.nativeEvent.layout.height)}
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
-          bottom: keyboard || TAB_ROW + foot,
+          bottom: barBottom,
           backgroundImage: `linear-gradient(${theme.bg0} 22px, ${theme.bg} 58px)`,
         }}
       >
-        {hint ? (
-          <View pointerEvents="none"
-            style={{ position: 'absolute', left: 12, right: 12, bottom: '100%', marginBottom: -4, alignItems: 'flex-start' }}>
-            <View style={{ maxWidth: 300, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.surface,
-              boxShadow: theme.elev2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Icon name="paperclip" size={16} strokeWidth={2.2} color={theme.fg2} />
-              <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg }}>{ATTACH_NOTE}</Text>
-            </View>
-          </View>
-        ) : null}
-        <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, padding: 4, borderRadius: 26,
-          backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'flex-end' }}>
-          <Tap accessibilityLabel="ファイルや写真を追加" accessibilityHint={ATTACH_NOTE} onPress={attach} style={HIT}>
-            <Icon name="plus" size={23} strokeWidth={2} color={theme.fg2} />
-          </Tap>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            multiline
-            placeholder="メッセージを入力"
-            placeholderTextColor={theme.fg2}
-            accessibilityLabel="メッセージを入力"
-            cursorColor={theme.fg}
-            selectionColor={theme.badge}
-            style={{ flex: 1, minHeight: 44, maxHeight: 154, paddingVertical: 11, paddingHorizontal: 2, fontSize: 16, color: theme.fg, textAlignVertical: 'top' }}
-          />
-          <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !typed }} disabled={!typed} onPress={send} style={HIT}>
-            <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-              {typed ? <Fill radius={18} color={theme.inv} /> : null}
-              <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={typed ? theme.invfg : theme.fg2} />
-            </View>
-          </Tap>
-        </View>
+        <FlashNote note={note} />
+        <InputBar draft={draft} profile={chatProfile()} value={text} onChangeText={setText} placeholder="メッセージを入力"
+          onSend={send} canSend={ready} />
       </View>
 
       <ScreenHeader
@@ -161,6 +127,8 @@ export function HomeScreen({ navigation }: MainTabScreenProps<'Chat'>) {
         onPickReasoning={(e) => void updatePrefs({ defaultReasoningEffort: e }).catch(() => {})}
         onMore={() => navigation.navigate('ModelPicker', { scope: 'app' })}
       />
+
+      <AttachMenu visible={draft.menu} bottom={barBottom + bar - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 
       <HistoryDrawer
         visible={drawer}
