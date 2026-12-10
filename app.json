@@ -1,17 +1,43 @@
 {
   "expo": {
-    "name": "Hermate",
+    "name": "HerMate",
     "slug": "hermate",
     "scheme": "hermate",
     "version": "0.1.0",
     "userInterfaceStyle": "automatic",
     "android": {
-      "package": "app.hermate"
+      "package": "app.hermate",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon-foreground.png",
+        "monochromeImage": "./assets/adaptive-icon-monochrome.png",
+        "backgroundColor": "#383A42"
+      }
     },
     "plugins": [
       "expo-secure-store",
       "expo-status-bar",
-      "expo-notifications",
+      "expo-font",
+      "expo-system-ui",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon-light.png",
+          "imageWidth": 200,
+          "backgroundColor": "#FAFAFA",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#282C34"
+          }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0184BC"
+        }
+      ],
       [
         "expo-audio",
         {
@@ -20,6 +46,8 @@
       ],
       "expo-web-browser",
       "./plugins/withHermatePush"
-    ]
+    ],
+    "backgroundColor": "#FAFAFA",
+    "icon": "./assets/icon.png"
   }
 }

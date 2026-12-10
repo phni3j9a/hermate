@@ -1,7 +1,7 @@
 // Grouped rows on a floating surface (STYLES card, row / navrow, sep / sep0, sect, kv).
 import React from 'react';
 import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { useTheme } from '../theme';
+import { fontStyle, useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
 import { PressableRow } from './Tap';
 
@@ -35,8 +35,8 @@ export function ListRow({ label, value, icon, chevron, onPress, accessory, minHe
   const body = (
     <>
       {icon ? <AppIcon name={icon} size={20} strokeWidth={2} color={theme.fg2} /> : null}
-      <Text style={{ flex: 1, fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
-      {value ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
+      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
+      {value ? <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
       {accessory}
       {(chevron ?? !!onPress) ? <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
     </>
@@ -70,7 +70,7 @@ export function SectionLabel({ children, inset = 16, style }: { children: string
   const { theme } = useTheme();
   return (
     <View style={[{ height: 40, paddingTop: 4, paddingHorizontal: inset, justifyContent: 'center' }, style]}>
-      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: theme.fg2 }}>
+      <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>
         {children}
       </Text>
     </View>
@@ -93,7 +93,7 @@ export function KeyValue({ label, children, first }: { label: string; children: 
         borderTopColor: theme.line,
       }}
     >
-      <Text style={{ flexShrink: 0, fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
+      <Text style={{ flexShrink: 0, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
       {children}
     </View>
   );

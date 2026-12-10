@@ -75,7 +75,9 @@ class HermateFirebaseMessagingService : ExpoFirebaseMessagingService() {
         NotificationChannel("hermate_urgent", "承認・質問", NotificationManager.IMPORTANCE_HIGH)
       ))
     }
-    val notification = NotificationCompat.Builder(this, channel).setSmallIcon(applicationInfo.icon)
+    val icon = resources.getIdentifier("notification_icon", "drawable", packageName)
+    val notification = NotificationCompat.Builder(this, channel).setSmallIcon(if (icon == 0) applicationInfo.icon else icon)
+      .setColor(0xFF0184BC.toInt())
       .setContentTitle(title).setContentText(body).setSubText(message.text("subtitle"))
       .setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true)
       .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).build()

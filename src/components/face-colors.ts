@@ -3,12 +3,12 @@ import { ACCENTS, hue, mix, type Theme } from '../theme/tokens';
 import { FACES, type FaceName } from './faces';
 
 /** The faces an unknown name is spread over (ren-thinking is a state of ren, not a face of its own). */
-const POOL = (Object.keys(FACES) as FaceName[]).filter((n) => n !== 'ren-thinking');
+const POOL = ['haru', 'ren', 'yui', 'tomo', 'tsumugi', 'sora'] as const satisfies readonly FaceName[];
 
 /** The face key for a face key or any Bot / profile name (the same name always gets the same face). */
 export function faceOf(name = ''): FaceName {
   const key = name.toLowerCase();
-  if (key in FACES) return key as FaceName;
+  if (Object.prototype.hasOwnProperty.call(FACES, key)) return key as FaceName;
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
   return POOL[h % POOL.length];

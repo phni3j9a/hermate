@@ -1,10 +1,11 @@
-// The mock's [[spin n]]: a 2 px ring in blue_t with a blue head, turning.
+// The mock's [[spin n]]: a 2 px ring in blue_t with a blue head, turning. `color` paints the head instead (a
+// button's text colour) over a faint ring of it.
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing } from 'react-native';
 import { useTheme } from '../theme';
 import { useReducedMotion } from './motion';
 
-export function Spinner({ size = 16 }: { size?: number }) {
+export function Spinner({ size = 16, color }: { size?: number; color?: string }) {
   const { theme } = useTheme();
   const turn = useRef(new Animated.Value(0)).current;
   const reduced = useReducedMotion();
@@ -26,8 +27,9 @@ export function Spinner({ size = 16 }: { size?: number }) {
         height: size,
         borderRadius: size / 2,
         borderWidth: 2,
-        borderColor: theme.blue_t,
-        borderTopColor: theme.blue,
+        // a faint ring needs a hex to add alpha to; any other colour draws the head alone
+        borderColor: !color ? theme.blue_t : /^#[0-9a-f]{6}$/i.test(color) ? `${color}33` : 'transparent',
+        borderTopColor: color ?? theme.blue,
         transform: [{ rotate }],
       }}
     />

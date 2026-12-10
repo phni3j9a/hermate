@@ -1,8 +1,10 @@
-// A segmented control (segtrack / seghit / segpill): 44 dp tall targets around 30 dp pills; the chosen one is
-// raised (segon + elev).
-import React from 'react';
+// A segmented control (segtrack / seghit / segpill): 44 dp tall targets around 30 dp pills; one raised pill
+// (segon + elev) glides to the chosen segment on the UI thread.
+import React, { useEffect, useRef } from 'react';
 import { Text, View } from 'react-native';
-import { useTheme } from '../theme';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { fontStyle, useTheme } from '../theme';
+import { SPRING_PILL, hapticSelection } from './motion';
 import { Tap } from './Tap';
 
 export interface SegmentedControlProps<T extends string> {
@@ -23,41 +25,51 @@ export function SegmentedControl<T extends string>({
   options, value, onChange, label, track = 'seg0', minWidth = 44, stretch,
 }: SegmentedControlProps<T>) {
   const { theme } = useTheme();
+  // segment boxes by value (onLayout); the pill's x / width on the UI thread, hidden until first placed
+  const cells = useRef(new Map<string, { x: number; width: number }>()).current;
+  for (const k of cells.keys()) if (!options.some((o) => o.value === k)) cells.delete(k);
+  const known = options.some((o) => o.value === value);
+  const placed = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const x = useSharedValue(0);
+  const w = useSharedValue(0);
+  const shown = useSharedValue(0);
+  const place = () => {
+    const c = cells.get(valueRef.current);
+    if (!c) return;
+    x.value = placed.current ? withSpring(c.x, SPRING_PILL) : c.x;
+    w.value = placed.current ? withSpring(c.width, SPRING_PILL) : c.width;
+    shown.value = 1;
+    placed.current = true;
+  };
+  useEffect(() => {
+    if (known) return place();
+    placed.current = false;
+    shown.value = 0;
+  }, [value, known]); // a segment laid out later places it from onLayout
+  const pill = useAnimatedStyle(() => ({ opacity: shown.value, width: w.value, transform: [{ translateX: x.value }] }));
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={label}
       style={{ flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: theme[track] }}>
+      {/* 6 dp down: the 44 dp target starts 1 dp above the track's content (3 padding − 4 margin), the pill 7 dp into it */}
+      <Animated.View pointerEvents="none"
+        style={[{ position: 'absolute', left: 0, top: 6, height: 30, borderRadius: 15, backgroundColor: theme.segon, boxShadow: theme.elev }, pill]} />
       {options.map((o) => {
         const on = o.value === value;
         return (
           <Tap key={o.value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
-            onPress={() => onChange(o.value)}
+            onPress={() => {
+              if (!on) hapticSelection();
+              onChange(o.value);
+            }}
+            onLayout={(e) => {
+              cells.set(o.value, { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width });
+              if (o.value === valueRef.current) place();
+            }}
             style={{ height: 44, marginVertical: -4, justifyContent: 'center', flex: stretch ? 1 : undefined }}>
-            <View
-              style={{
-                minWidth,
-                height: 30,
-                paddingHorizontal: 10,
-                borderRadius: 15,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {on ? (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    left: 0,
-                    borderRadius: 15,
-                    backgroundColor: theme.segon,
-                    boxShadow: theme.elev,
-                  }}
-                />
-              ) : null}
-              <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
+            <View style={{ minWidth, height: 30, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
+              <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
             </View>
           </Tap>
         );
