@@ -22,6 +22,20 @@ const NAMES: Partial<Record<keyof RootStackParamList, string>> = {
   RoutineNew: 'ルーティンの作成',
   RoutineRuns: 'ルーティンの実行履歴',
   Inbox: '受信トレイ',
+  // Phase 2 routes (Wave 3)
+  Catalog: 'アプリを探す',
+  AppDetail: 'アプリの詳細',
+  McpAdd: 'MCP サーバーを追加',
+  McpDetail: 'MCP サーバーの詳細',
+  Vault: 'パスワードと鍵',
+  VaultItem: '認証情報の編集',
+  Managers: '外部パスワードマネージャー',
+  Providers: 'AI プロバイダー',
+  ApiKeys: 'API キー',
+  Group: 'グループチャット',
+  GroupNew: 'グループを作成',
+  GroupDetail: 'グループの詳細',
+  Computer: 'コンピューター',
 };
 
 export function PlaceholderScreen() {

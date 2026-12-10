@@ -39,6 +39,22 @@ export type RootStackParamList = {
   About: undefined;
   // 2A Push (D-Push)
   Push: undefined;
+  // 2C-1 Connectors & MCP
+  Catalog: { profile?: string } | undefined;
+  AppDetail: { slug: string; profile?: string };
+  McpAdd: { profile?: string; templateId?: string } | undefined;
+  McpDetail: { name: string; profile?: string };
+  // 2C-2 Vault & Providers / API Keys
+  Vault: { profile?: string } | undefined;
+  VaultItem: { id?: string; profile?: string } | undefined;
+  Managers: { profile?: string } | undefined;
+  Providers: undefined;
+  ApiKeys: undefined;
+  // 2D Groups & Computer Use
+  Group: { groupId: string; profile?: string };
+  GroupNew: undefined;
+  GroupDetail: { groupId: string; profile?: string };
+  Computer: { profile: string };
 };
 
 export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, K>;

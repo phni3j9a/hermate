@@ -87,17 +87,25 @@ const withTimeout = (f: typeof fetch): typeof fetch => (input, init) => {
 };
 // Under TEST_PROFILE_ONLY, readRpc sends only methods that cannot change anything; the rest must use writeRpc.
 const READ_ONLY =
-  /\.(list|describe|info|get|get_asset|status|search|transcript|since|stats|catalog|receipt|options|capabilities|pending|show)$/;
+  /\.(list|describe|info|get|get_asset|status|search|transcript|since|stats|catalog|receipt|options|capabilities|pending|show|accounts|tools|sources|state|log|context|replica_state|thumbnail|download)$/;
 /** The push pairing route (hermes-mobile-app-connector). Its target profile is only in `?profile=`. */
 export const PUSH_PAIR_PATH = '/api/plugins/hermes-mobile-app-connector/pair';
+/** Phase 2B chat file staging & voice dictation transcription routes (profile-scoped via `?profile=`). */
+export const CHAT_UPLOAD_PATH = '/api/chat/file-upload';
+export const AUDIO_TRANSCRIBE_PATH = '/api/audio/transcribe';
 /**
- * The HTTP writes TEST_PROFILE_ONLY lets through: POST / DELETE of exactly `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`.
+ * The HTTP writes TEST_PROFILE_ONLY lets through:
+ * - POST / DELETE of `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`
+ * - POST of `CHAT_UPLOAD_PATH?profile=<TEST_PROFILE>` and `AUDIO_TRANSCRIBE_PATH?profile=<TEST_PROFILE>`
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
  */
 export function isTestHttpWrite(path: string, method: string): boolean {
-  if (!['POST', 'DELETE'].includes(method.toUpperCase())) return false;
+  const m = method.toUpperCase();
   const [route, query, ...rest] = path.split('?');
-  return route === PUSH_PAIR_PATH && !rest.length && !path.includes('#') && query === 'profile=' + TEST_PROFILE;
+  if (rest.length || path.includes('#') || query !== 'profile=' + TEST_PROFILE) return false;
+  if (route === PUSH_PAIR_PATH) return m === 'POST' || m === 'DELETE';
+  if (route === CHAT_UPLOAD_PATH || route === AUDIO_TRANSCRIBE_PATH) return m === 'POST';
+  return false;
 }
 const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
   if (typeof __DEV__ !== 'undefined' && __DEV__ && nativeAttach) {
