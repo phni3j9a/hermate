@@ -28,6 +28,7 @@ bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール�
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
+bun poc/test-connectors-mcp.ts  # Connectors / MCP: RPC の形と書き込みガード、ブラウザ認可のポーリング（完了・取り消し・時間切れ）、API キーの伏せ字、絞り込み・表示
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
 bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレー用の 9125）+ `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
@@ -48,7 +49,7 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデル・通知の設定を AsyncStorage に保存） |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1 全ルートを実装画面へ接続） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Phase 1B、下記）、`bots/`（Phase 1C、下記）、`routines/`・`notifications/`（Phase 1D、下記）、`connectors/`（タブの仮の画面） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Phase 1B、下記）、`bots/`（Phase 1C、下記）、`routines/`・`notifications/`（Phase 1D、下記）、`connectors/`（Phase 2C-1、下記） |
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
@@ -106,6 +107,20 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - **リレー URL**: D-Push の「リレー」で変えられる。既定は、USB 開発（`adb reverse`）なら `http://127.0.0.1:9125`、tailnet の `https://<host>:8444` なら `https://<host>:8445`。
 - **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。「この端末への通知を止める」は、リレーの端末登録と Gateway のペアリングを消し、端末の鍵も消す。
 - **ビルドの注意**: この Mac mini の `java-21-openjdk` には `javac` が無く、Gradle の toolchain 自動検出がそれを選ぶと失敗した。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
+
+## コネクタと MCP（Phase 2C-1）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/hermes/connectors/` | React Native に依存しないロジック。`connectors-api.ts`（`connectors.*` / `mcp.*` の呼び出し、アプリ接続と MCP OAuth のブラウザ認可フロー、API キーの伏せ字、エラーの日本語化）、`connectors-format.ts`（状態の表示、カテゴリと検索、アプリ一覧の結合、許可ルールの読み取り、別名の形式） |
+| `src/features/connectors/` | `ConnectorsScreen`（タブ。D-Connectors / D-ConnectorsEmpty）、`CatalogScreen`（D-Catalog）、`AppDetailScreen`（D-AppDetail）、`McpAddScreen`（D-McpAdd）、`McpDetailScreen`（D-McpDetail）、`use-connectors.ts`（読み込み・キャッシュ・接続フローのフック） |
+
+- アプリ（Nous 経由のホスト型コネクタ）は `owner: {type: 'account'}` で扱う。つなぐ・再接続は `connectors.connect` → `connect_url` をアプリ内ブラウザ（`expo-web-browser`）で開く → `connectors.operation.status` をポーリング。やめる・時間切れは `connection.respond`（`settled_by: continue`）で待機を終えるだけで、できかけのアカウントは自動では消さない（「このアカウントを外す」で消す）。
+- アカウントの呼び名は Gateway の形式（半角英小文字・数字・ハイフン、32 文字まで）。2 つ目以降のアカウントは呼び名を付けて追加する。「既定のアカウント」を設定する RPC は無いので出していない。
+- Bot に許可する操作は `connectors.policy` の member レイヤーだけを変える（org / role レイヤーで止められた操作は変えられない表示）。
+- `connectors.list` と `connectors.tools` はサーバー側で書き込みを伴うため、名前は読み取りでも `writeRpc`（`hermate-test` 限定）で送る。
+- MCP の OAuth は `mcp.servers.oauth.start` → ブラウザ → `mcp.servers.oauth.poll`。Gateway のリダイレクト先は Gateway 側の `127.0.0.1` で端末からは届かないため、ブラウザに出たアドレスを貼り付けて `mcp.servers.oauth.callback` で中継する。
+- MCP サーバーの有効 / 無効やツールごとの切り替えは RPC が無いので出していない。パスワードと鍵（`D-Vault` など）は Phase 2C-2。
 
 ## Phase 0 PoC スクリプト
 

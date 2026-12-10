@@ -214,26 +214,29 @@ export async function pollUntil<T>(step: () => Promise<T | null>, o: PollOptions
   const { signal, intervalMs = 2000, timeoutMs = 600_000, maxErrors = 3, sleep = abortableSleep, now = Date.now } = o;
   const end = now() + timeoutMs;
   // an in-flight step loses to the abort (its late answer is dropped)
-  const aborted = new Promise<never>((_, reject) => {
-    if (signal?.aborted) reject(new FlowCancelled());
-    signal?.addEventListener('abort', () => reject(new FlowCancelled()), { once: true });
-  });
+  let onAbort = () => {};
+  const aborted = new Promise<never>((_, reject) => { onAbort = () => reject(new FlowCancelled()); });
   aborted.catch(() => {});
-  let errors = 0;
-  for (;;) {
-    if (signal?.aborted) throw new FlowCancelled();
-    let value: T | null = null;
-    try {
-      value = await Promise.race([step(), aborted]);
-      errors = 0;
-    } catch (e) {
+  signal?.addEventListener('abort', onAbort);
+  try {
+    let errors = 0;
+    for (;;) {
       if (signal?.aborted) throw new FlowCancelled();
-      if (++errors > maxErrors) throw e;
+      let value: T | null = null;
+      try {
+        value = await Promise.race([step(), aborted]);
+        errors = 0;
+      } catch (e) {
+        if (signal?.aborted) throw new FlowCancelled();
+        if (++errors > maxErrors) throw e;
+      }
+      if (signal?.aborted) throw new FlowCancelled();
+      if (value !== null) return value;
+      if (now() >= end) throw new FlowTimeout();
+      await sleep(intervalMs, signal);
     }
-    if (signal?.aborted) throw new FlowCancelled();
-    if (value !== null) return value;
-    if (now() >= end) throw new FlowTimeout();
-    await sleep(intervalMs, signal);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -257,7 +260,11 @@ async function pollWithBrowser<T>(
     const url = urlOf();
     if (opened || !url || inner.signal.aborted) return;
     opened = true;
-    Promise.resolve().then(() => o.openUrl(url)).then(() => { if (!inner.signal.aborted) onReturn?.(); }, failOpen);
+    try { // synchronously after the abort check, so a cancelled flow never opens the page
+      o.openUrl(url).then(() => { if (!inner.signal.aborted) onReturn?.(); }, failOpen);
+    } catch (e) {
+      failOpen(e);
+    }
   };
   tryOpen();
   const poll = pollUntil(async () => {
@@ -297,7 +304,7 @@ export interface ConnectFlowOptions extends BrowserFlowOptions {
 
 /**
  * connectors.connect → open the target's connect_url → poll connectors.operation.status until the target resolves or
- * the operation settles. Cancel (signal) or timeout gives the operation up and removes the half-made account.
+ * the operation settles. Cancel (signal) or timeout gives the operation up.
  */
 export async function runConnectFlow(c: ConnectorClient, slug: string, o: ConnectFlowOptions): Promise<ConnectOutcome> {
   const { profile } = o;
@@ -323,16 +330,9 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
   try {
     return outcome(await pollWithBrowser(o, step, urlOf, () => void wakeOperation(c, start.op_id, profile).catch(() => {})));
   } catch (e) {
+    // Only the wait ends. A pending account it may have made is left for the user to remove: no RPC removes it only
+    // while still pending, and a sign-in that finishes meanwhile must not lose its account.
     await giveUpOperation(c, start.op_id, profile).catch(() => {});
-    // An add leaves a pending account behind. Only accounts the server still calls pending go (one that finished
-    // signing in meanwhile stays); a reconnect's id is the user's existing account, which always stays.
-    const ids = new Set(last.targets.map((t) => t.connection_id).filter(Boolean));
-    if (!o.reconnect && ids.size) {
-      const fresh = await connectorAccounts(c, profile, slug).catch(() => null);
-      for (const a of fresh?.accounts ?? []) {
-        if (ids.has(a.connection_id) && a.status === 'pending') await removeAccount(c, a.connection_id, profile).catch(() => {});
-      }
-    }
     throw e;
   }
 }

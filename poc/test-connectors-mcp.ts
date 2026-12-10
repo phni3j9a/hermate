@@ -178,6 +178,17 @@ assert.equal(redact('x', [null, undefined, '']), 'x');
   n = 0;
   assert.equal(await pollUntil(async () => { if (++n < 3) throw Error('blip'); return n; }, fastPoll), 3);
   await assert.rejects(pollUntil(async () => { throw Error('gone'); }, { ...fastPoll, maxErrors: 2 }), /gone/);
+  // the abort listener is released when the poll ends
+  const keep = new AbortController();
+  let added = 0, removed = 0;
+  const add = keep.signal.addEventListener.bind(keep.signal), rem = keep.signal.removeEventListener.bind(keep.signal);
+  Object.assign(keep.signal, {
+    addEventListener: (...a: Parameters<typeof add>) => { added++; add(...a); },
+    removeEventListener: (...a: Parameters<typeof rem>) => { removed++; rem(...a); },
+  });
+  for (let i = 0; i < 3; i++) await pollUntil(async () => 1, { ...fastPoll, signal: keep.signal });
+  assert.equal(added, 3);
+  assert.equal(removed, 3);
   // timeout
   let t = 0;
   await assert.rejects(pollUntil(async () => null, { ...fastPoll, timeoutMs: 10, now: () => (t += 4) }), FlowTimeout);
@@ -230,19 +241,16 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.equal(calls.length, 1);
 }
 {
-  // cancel: stops polling, gives the operation up and removes the half-made account (only while still pending)
-  for (const status of ['pending', 'active'] as const) {
+  // cancel: stops polling and gives the operation up; accounts are never removed behind the user's back
+  {
     const ac = new AbortController();
-    reset((m) => (m === 'connectors.connect' || m === 'connectors.operation.status' ? op('initiated')
-      : m === 'connectors.accounts' ? { accounts: [{ ...acct('cN', 'gmail'), status }, acct('cOld', 'gmail')] } : { status: 'ok' }));
+    reset((m) => (m === 'connectors.connect' || m === 'connectors.operation.status' ? op('initiated') : { status: 'ok' }));
     const run = runConnectFlow(client, 'gmail', { signal: ac.signal, openUrl: async () => {}, intervalMs: 60_000 });
     setTimeout(() => ac.abort(), 20);
     await assert.rejects(run, FlowCancelled);
     const after = calls.map((c) => c.method);
     assert.ok(after.includes('connection.respond'));
-    assert.deepEqual(calls.find((c) => c.method === 'connectors.accounts')?.params, { connector: 'gmail', profile: TEST_PROFILE });
-    const removed = calls.filter((c) => c.method === 'connectors.accounts.remove').map((c) => c.params);
-    assert.deepEqual(removed, status === 'pending' ? [{ connection_id: 'cN', profile: TEST_PROFILE }] : [], `account ${status}`);
+    assert.ok(!after.includes('connectors.accounts.remove'));
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(calls.length, after.length, 'no polling after the cancel');
   }
@@ -322,6 +330,17 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   setTimeout(() => ac.abort(), 20);
   await assert.rejects(run, FlowCancelled);
   assert.deepEqual(last(), { method: 'mcp.servers.oauth.cancel', params: { name: 'linear', session_id: 's3', profile: TEST_PROFILE } });
+  // cancelled while oauth.start was in flight: the page never opens and the flow is cancelled
+  let openedLate = 0;
+  const quick = new AbortController();
+  reset((m) => {
+    if (m === 'mcp.servers.oauth.start') { quick.abort(); return { ok: true, session_id: 's5', auth_url: 'https://a', flow: 'pkce' }; }
+    return m === 'mcp.servers.oauth.poll' ? { ok: true, status: 'pending' } : { ok: true };
+  });
+  await assert.rejects(runMcpOauth(client, 'linear', { signal: quick.signal, openUrl: async () => { openedLate++; }, ...fastPoll }), FlowCancelled);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(openedLate, 0);
+  assert.deepEqual(last(), { method: 'mcp.servers.oauth.cancel', params: { name: 'linear', session_id: 's5', profile: TEST_PROFILE } });
   let t = 0;
   reset((m) => (m === 'mcp.servers.oauth.start' ? { ok: true, session_id: 's4', auth_url: 'https://a', flow: 'pkce' } : m === 'mcp.servers.oauth.poll' ? { ok: true, status: 'pending' } : { ok: true }));
   await assert.rejects(runMcpOauth(client, 'linear', { openUrl: async () => {}, ...fastPoll, timeoutMs: 10, now: () => (t += 4) }), FlowTimeout);
