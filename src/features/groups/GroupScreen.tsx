@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { FlatList, Text, TextInput, View } from 'react-native';
+import { FlatList, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon,
@@ -25,6 +25,7 @@ import { Faces, GroupIcon, HeaderPill, LeadChip, MemberFace, ROUTE_HINT, SheetRo
 import { useRoom } from './use-room';
 
 export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
+  const windowHeight = useWindowDimensions().height;
   const { groupId, profile } = route.params,
     { state, events, error, api, refresh } = useRoom(groupId, profile);
   const room = state?.room,
@@ -352,7 +353,8 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
         }
       />
       <BottomSheet visible={picker} title="宛先" onClose={() => setPicker(false)}>
-        <View accessibilityRole="radiogroup" style={{ marginTop: 6 }}>
+        {/* up to 8 rows: scroll when large text makes them taller than the sheet can show */}
+        <ScrollView accessibilityRole="radiogroup" style={{ marginTop: 6, maxHeight: windowHeight * 0.6 }}>
           {targets.map((t) => (
             <SheetRow
               key={t.handle}
@@ -366,7 +368,7 @@ export function GroupScreen({ route, navigation }: RootScreenProps<'Group'>) {
               }}
             />
           ))}
-        </View>
+        </ScrollView>
       </BottomSheet>
       <ConfirmDialog
         visible={!!discard}

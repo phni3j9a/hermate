@@ -144,7 +144,8 @@ function Viewer({ route, navigation, origin }: Props & { origin: string | null }
   const title = unavailable ? 'コンピューターを利用できません' : lost ? '画面の中継が切れました' : mode === 'you' ? 'あなたが操作しています' : `${bot.name}のデスクトップ`;
   const blocker = status?.image_switch ? `デスクトップ対応のイメージ（${status.image_switch.target_image}）への切り替えが必要です。` : status?.missing.length ? `必要なソフトウェアがありません：${status.missing.join('、')}` : status?.blocker?.startsWith('Not enough free memory') ? `空きメモリが足りません（利用可能：${status.memory_available_mb} MB）。` : status?.blocker;
   const detail = unavailable ? blocker || (!status?.supported ? 'この環境には対応していません。' : 'デスクトップのセットアップが必要です。') : lost || (mode === 'you' ? `画面をタップするとクリックできます。その間、${bot.name}は画面を使えません。` : off ? `起動すると、${bot.name}の動きを見守り、必要なときに操作を引き継げます。` : '操作を引き継ぐと、画面に入力できます。');
-  const [head, tail] = label.split(' · ');
+  // Only the first separator splits: a Bot name may contain ' · ' itself.
+  const cut = label.indexOf(' · '), head = cut < 0 ? label : label.slice(0, cut), tail = cut < 0 ? undefined : label.slice(cut + 3);
   return <View style={{ flex: 1, backgroundColor: theme.bg }}>
     <ScrollView scrollEnabled={!expanded} contentContainerStyle={expanded ? { flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom } : { paddingTop: top, paddingHorizontal: 16, gap: 12, paddingBottom: 24 }}>
       <View style={{ display: expanded ? 'none' : 'flex', minHeight: 28, marginBottom: -6, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>

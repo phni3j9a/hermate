@@ -54,12 +54,14 @@ export const ROUTE_HINT: Record<string, string> = {
 
 function useRowOf() {
   const profiles = useProfiles();
-  return (m?: RoomMember) => profiles.find((r) => r.name === m?.profile) ?? { name: m?.profile || '', path: '' };
+  // A peer member's profile name may collide with a local Bot: never borrow the local face or role for it.
+  const local = (m?: RoomMember) => m?.target == null || m.target.kind === 'local';
+  return (m?: RoomMember) => (local(m) && profiles.find((r) => r.name === m?.profile)) || { name: m?.profile || '', path: '' };
 }
 /** The role a member's Bot was given (btag), from its profile. */
 export function useMemberTag() {
   const rowOf = useRowOf();
-  return (m?: RoomMember) => (m?.profile ? botTag(rowOf(m)) : '');
+  return (m?: RoomMember) => (m?.profile && (m.target == null || m.target.kind === 'local') ? botTag(rowOf(m)) : '');
 }
 /** A member's face at `size`, centred in `box` when given (the mock's face boxes). */
 export function MemberFace({ member, size, box }: { member?: RoomMember; size: number; box?: number }) {
@@ -298,7 +300,7 @@ export function SheetRow({
       accessibilityState={checked == null ? undefined : { checked }}
       accessibilityLabel={[title, sub].filter(Boolean).join('、')}
       onPress={onPress}
-      style={{ height: 52, paddingLeft: 8, paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+      style={{ minHeight: 52, paddingVertical: 6, paddingLeft: 8, paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}
     >
       {({ pressed }) => (
         <>
