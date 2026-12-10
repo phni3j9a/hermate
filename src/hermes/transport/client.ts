@@ -7,10 +7,11 @@ import { GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket 
 import { GatewayEventHub, JsonRpcGatewayClient } from '../vendor/json-rpc-gateway';
 
 /**
- * Test-profile safety guard — the single switch. While true, the WS ticket is minted for TEST_PROFILE only
- * (the server locks the authority to it) and every write is refused unless it targets TEST_PROFILE.
+ * Test-profile safety guard — the single switch. Set to false to unlock production profiles (`default` and all Bots).
+ * While true, the WS ticket is minted for TEST_PROFILE only (the server locks the authority to it) and every write is
+ * refused unless it targets TEST_PROFILE.
  */
-export const TEST_PROFILE_ONLY = true;
+export const TEST_PROFILE_ONLY = false;
 export const TEST_PROFILE = 'hermate-test';
 
 export type ConnectionState = 'signed_out' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'auth_expired';
@@ -62,6 +63,8 @@ export interface HermesClientOptions {
   createSocket?: (url: string, protocols: string[], nativeAttach: boolean) => WebSocket;
   /** Reconnect delays in ms; after the last one the state becomes 'offline'. */
   reconnectDelaysMs?: number[];
+  /** Override TEST_PROFILE_ONLY (defaults to TEST_PROFILE_ONLY). Used by tests to verify the safety guard. */
+  testProfileOnly?: boolean;
 }
 
 /** Adds https:// when the scheme is missing and returns a validated origin (see validateGatewayOrigin). */
@@ -211,7 +214,7 @@ export class HermesClient {
   private async establish(g: number, ticket?: SocketTicket) {
     this.check(g);
     const rpc = this.rpc!;
-    const endpoint = ticket ?? await this.session!.mintWsTicket(TEST_PROFILE_ONLY ? { profile: TEST_PROFILE } : undefined);
+    const endpoint = ticket ?? await this.session!.mintWsTicket(this.guard ? { profile: TEST_PROFILE } : undefined);
     this.check(g);
     this.endpoint = endpoint;
     try {
@@ -228,7 +231,7 @@ export class HermesClient {
     this.check(g);
     if (rpc.connectionState !== 'open') throw Error('Disconnected');
     this.update({ state: 'connected', runtime, profiles, error: null,
-      writable: !TEST_PROFILE_ONLY || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
+      writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
   }
   async signIn(origin: string, username: string, password: string): Promise<void> {
     origin = normalizeOrigin(origin);
@@ -354,7 +357,7 @@ export class HermesClient {
     // HTTP writes are not covered by the WS ticket's profile lock and a query string cannot prove their target
     // (e.g. /api/profiles/<name>), so only routes whose whole target is checked here are sent (isTestHttpWrite).
     const method = init?.method ?? 'GET';
-    if (TEST_PROFILE_ONLY && !['GET', 'HEAD'].includes(method.toUpperCase()) && !isTestHttpWrite(path, method))
+    if (this.guard && !['GET', 'HEAD'].includes(method.toUpperCase()) && !isTestHttpWrite(path, method))
       throw Error('Test authority required');
     try {
       const response = await session.request(path, init);
@@ -369,11 +372,11 @@ export class HermesClient {
     return (await this.requestHttp(path, init)).json();
   }
   async readRpc<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    if (TEST_PROFILE_ONLY && !READ_ONLY.test(method)) throw Error('Use writeRpc for ' + method);
+    if (this.guard && !READ_ONLY.test(method)) throw Error('Use writeRpc for ' + method);
     return this.send<T>(method, params);
   }
   async writeRpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    if (TEST_PROFILE_ONLY) {
+    if (this.guard) {
       // profiles.* name their target in `name`; routed methods in `profile`. Either must be the test profile.
       // Without either, the method runs on the connected authority, which the ticket locked to the test profile.
       const named = method.startsWith('profiles.');
@@ -382,6 +385,9 @@ export class HermesClient {
         throw Error('Test authority required');
     }
     return this.send<T>(method, params);
+  }
+  private get guard(): boolean {
+    return this.options.testProfileOnly ?? TEST_PROFILE_ONLY;
   }
   private send<T>(method: string, params?: Record<string, unknown>): Promise<T> {
     if (!this.rpc) return Promise.reject(Error('Not connected'));

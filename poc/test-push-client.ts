@@ -144,8 +144,10 @@ const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return Response.json({ install_key: gatewayKey, install_id: createHash('sha256').update(gatewayKey!).digest('hex'),
     preview_key: KEY, relay_url: operatorRelay ?? body.relay_url, source: operatorRelay ? 'config' : 'plugin', notifications_ready: true });
 }) as typeof fetch;
-const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch });
+const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch, testProfileOnly: true });
 Object.assign(client as object, { session: new GatewaySession(origin, { fetchImpl: gatewayFetch }) });
+const prodClient = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch });
+Object.assign(prodClient as object, { session: new GatewaySession(origin, { fetchImpl: gatewayFetch }) });
 
 const signal = AbortSignal.timeout(5000);
 await client.requestHttp(`${PAIR}?profile=${TEST_PROFILE}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"relay_url":"http://127.0.0.1:9125"}', signal });
@@ -157,6 +159,9 @@ await assert.rejects(client.requestHttp(`${PAIR}?profile=${TEST_PROFILE}`, { met
 await assert.rejects(client.requestHttp('/api/write', { method: 'POST' }), /Test authority/);
 await assert.rejects(client.requestHttp(`/api/profiles/default?profile=${TEST_PROFILE}`, { method: 'DELETE' }), /Test authority/);
 assert.equal(sent.length, before); // nothing refused reached the gateway
+// production client (default TEST_PROFILE_ONLY === false) allows pairing default profile
+await prodClient.requestHttp(`${PAIR}?profile=default`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"relay_url":"http://127.0.0.1:9125"}', signal });
+await prodClient.requestHttp(`${PAIR}?profile=default`, { method: 'DELETE', signal });
 sent.length = 0;
 
 // ---- Gateway /pair ----

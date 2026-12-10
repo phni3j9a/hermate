@@ -45,7 +45,7 @@ class InboxStore {
   /** request id → when this client first saw it */
   private seen = new Map<string, number>();
 
-  constructor(private client: HermesClient, private account: string, private profiles: string[]) {}
+  constructor(private client: HermesClient, private account: string, private profiles: string[], private ownsDot: boolean) {}
 
   private current() {
     return this.client.getSnapshot().state !== 'signed_out' && accountKey(this.client.getSnapshot()) === this.account;
@@ -85,9 +85,8 @@ class InboxStore {
 
   private set(patch: Partial<InboxSnapshot>) {
     this.snap = { ...this.snap, ...patch };
-    // shortcut: the last store of the account to change owns the dot; fine while TEST_PROFILE_ONLY gives one scope,
-    // revisit for several scopes at once
-    if (!this.current()) return void this.notify();
+    // Only the global (unscoped) store owns the Bot tab's attention dot so a single-Bot Inbox never overwrites it.
+    if (!this.ownsDot || !this.current()) return void this.notify();
     if (dot?.owner !== this) {
       dot?.off();
       // signed out or another account: this account's dot goes; the next account's store sets its own
@@ -171,12 +170,12 @@ class InboxStore {
 
 const stores = new WeakMap<HermesClient, Map<string, InboxStore>>();
 
-function storeFor(client: HermesClient, account: string, profiles: string[]): InboxStore {
-  const key = `${account}\n${profiles.join('\n')}`;
+function storeFor(client: HermesClient, account: string, profiles: string[], ownsDot: boolean): InboxStore {
+  const key = `${account}\n${ownsDot ? 'all' : 'scoped'}\n${profiles.join('\n')}`;
   const byKey = stores.get(client) ?? new Map<string, InboxStore>();
   stores.set(client, byKey);
   let store = byKey.get(key);
-  if (!store) byKey.set(key, (store = new InboxStore(client, account, profiles)));
+  if (!store) byKey.set(key, (store = new InboxStore(client, account, profiles, ownsDot)));
   return store;
 }
 
@@ -186,7 +185,7 @@ export function useInbox(profile?: string) {
   const account = accountKey(useAuthState());
   const names = useProfiles().map((p) => p.name).join('\n');
   const store = useMemo(
-    () => storeFor(client, account, inboxProfiles(profile, names ? names.split('\n') : [])),
+    () => storeFor(client, account, inboxProfiles(profile, names ? names.split('\n') : []), !profile),
     [client, account, profile, names],
   );
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);

@@ -2,7 +2,7 @@
 
 Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
 
-**Phase 0（接続・互換性の技術検証）・経路 C 認証検証（Issue #4）・Phase 1（基本クライアント: 1A 基盤 #8 / 1B 通常 Chat #10 / 1C Bot #11 / 1D ルーティン＆受信トレイ #12）まで実装完了**（現在は `TEST_PROFILE_ONLY` ガードにより `hermate-test` 限定）。サインイン（パスワードログイン経路 C）、通常 Chat（履歴・検索・アーカイブ・ストリーミング・Markdown・ツール詳細・承認/質問・モデル選択）、Bot 一覧・正規 Bot Chat・詳細/編集・アバター・スキル/ツール/MCP、ルーティン（一覧・作成・実行履歴）、受信トレイ（既読共有・承認待ち）、設定・オフライン画面が揃っている。**Phase 2A-2（Android Push のアプリ側、#18）** として、パッケージ名を `app.hermate` に確定し、Push のペアリング・E2E 暗号化プレビューの復号（アプリ終了中も）・D-Push 画面・通知タップの遷移を実装した（実機での受信確認は未了）。次は Push の実機確認、Phase 1 の実機試用・本番 Profile 解禁判断、および Phase 2 の残り（添付/音声入力・Connectors/MCP/Vault・Computer Use・グループ）。
+**Phase 0〜Phase 2 の合意スコープ全機能を実装・統合完了し、本番プロファイル（`default` および全 Bot）を解禁済み**（`TEST_PROFILE_ONLY = false`）。サインイン（パスワードログイン経路 C）、通常 Chat（履歴・検索・アーカイブ・ストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力）、Bot 一覧・正規 Bot Chat・詳細/編集・アバター・スキル/ツール/MCP、ルーティン（一覧・作成・実行履歴）、受信トレイ（既読共有・承認待ち）、Android Push（`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・`D-Push`・通知タップ遷移）、コネクタ・MCP、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、グループチャット、Computer Use 画面ビューア、設定・オフライン画面が揃っている。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
 
 ## ドキュメント
 
@@ -13,32 +13,36 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 - [docs/architecture.md](docs/architecture.md): アーキテクチャ設計
 - [design/mock/](design/mock/README.md): 画面モック（55 画面 × Light / Dark）のソース
 
-## アプリ（Android 開発ビルド）
+## アプリ（Android ビルドとテスト）
 
 ```sh
 npm ci
 export ANDROID_HOME=~/Android/Sdk
 npx expo run:android            # Pixel 3 などの実機に開発ビルドを入れる（app.hermate。Firebase の設定は下の「Push」）
+# スタンドアロン Release APK（Metro / USB 不要）:
+# npx expo prebuild --platform android --clean
+# JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./android/gradlew -p android assembleRelease -Dorg.gradle.java.installations.auto-detect=false
 npm run typecheck
-bun poc/test-chat-guard.ts      # 偽の Gateway で、テスト Profile 以外への書き込みが拒否されることを確認
+npx tsc -p relay/tsconfig.json
+bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
-bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（Cookie 保存・再接続ごとの新チケット・401・書き込みガード・サインアウト）
+bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
-bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認（偽のクライアントで RPC の形とガードも確認）
+bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
+bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/push・トークン検証・FCM HTTP v1 送信・レート制限）
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
+bun poc/test-attachments-dictation.ts  # 添付（image.attach_bytes / /api/chat/file-upload / file.attach）と音声入力（/api/audio/transcribe）
 bun poc/test-connectors-mcp.ts  # Connectors / MCP: RPC の形と書き込みガード、ブラウザ認可のポーリング（完了・取り消し・時間切れ）、API キーの伏せ字、絞り込み・表示
-bun poc/test-groups-computer.ts  # グループ / Computer Use: groups.* と display.* の RPC の形・書き込みガード（メンバー構成のガードを含む）、タイムライン・対応待ちの解釈、中継 URL と切断コードの分類、RFB クライアント（分割したバイト列・閲覧専用時は入力を送らない）
+bun poc/test-vault-providers.ts # 保管庫（vault.*）・AI プロバイダー（model.options / OAuth）・API キー（/api/env）と秘密値マスキング
+bun poc/test-groups-computer.ts  # グループ / Computer Use: groups.* と display.* の RPC の形・書き込みガード、タイムライン・対応待ちの解釈、中継 URL と切断コードの分類、RFB クライアント
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
 bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレー用の 9125）+ `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
 
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
-- 書き込み（送信・停止など）は、接続先が `hermate-test` のときだけ許可している。スイッチは `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` の 1 か所（PoC の `chat.ts` も同じ方針）。有効な間は次のとおり。
-  - WS のチケットは `hermate-test` 専用（`/api/webapp/socket-ticket?socket=gateway&profile=hermate-test`）。
-  - `writeRpc` は宛先（`profile`、`profiles.*` では `name`）が `hermate-test` のときだけ送る。`readRpc` は読み取りのメソッド（`*.list` / `*.describe` / `*.info` など）しか送らない。
-  - HTTP の書き込み（GET / HEAD 以外）は送らない。例外は Push のペアリング `/api/plugins/hermes-mobile-app-connector/pair?profile=hermate-test` への `POST` / `DELETE` だけ（パスとクエリを文字どおり比較する `isTestHttpWrite`）。
+- `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みと HTTP 書き込み（`isTestHttpWrite` の許可ルート以外）がブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
 
 ## アプリの構成（Phase 1A）
 
@@ -49,8 +53,8 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデル・通知の設定を AsyncStorage に保存） |
-| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1 全ルートを実装画面へ接続） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About）、`chat/`（Phase 1B、下記）、`bots/`（Phase 1C、下記）、`routines/`・`notifications/`（Phase 1D、下記）、`connectors/`（Phase 2C-1、下記）、`groups/`・`computer/`（Phase 2D、下記） |
+| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D） |
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
@@ -109,6 +113,16 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。「この端末への通知を止める」は、リレーの端末登録と Gateway のペアリングを消し、端末の鍵も消す。
 - **ビルドの注意**: この Mac mini の `java-21-openjdk` には `javac` が無く、Gradle の toolchain 自動検出がそれを選ぶと失敗した。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
 
+## 添付と音声入力（Phase 2B）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/features/chat/logic/` | `attachments.ts`（画像の縮小・`image.attach_bytes`・`/api/chat/file-upload` + `file.attach`・`@file:` 参照の整形、Home → Chat の添付引き継ぎ）、`dictation.ts`（`/api/audio/transcribe` 呼び出しと日本語エラー整形） |
+| `src/features/chat/thread/` | `InputBar.tsx`、`Attachments.tsx`（写真/カメラ/ファイル選択とプレビュー・拡大表示）、`DictateBar.tsx`（録音波形・経過時間・文字起こし確定）、`pickers.ts` |
+
+- 通常チャット・Home・Bot Chat のすべてで画像・ファイル添付と音声文字起こしに対応。マイクボタンは文字起こし専用（音声会話 `D-ChatVoice` は対象外）。
+- 送信の成否が不明な再試行では初回アップロード結果を再利用し、二重実行を防ぐ。
+
 ## コネクタと MCP（Phase 2C-1）
 
 | 場所 | 中身 |
@@ -121,7 +135,17 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - Bot に許可する操作は `connectors.policy` の member レイヤーだけを変える（org / role レイヤーで止められた操作は変えられない表示）。
 - `connectors.list` と `connectors.tools` はサーバー側で書き込みを伴うため、名前は読み取りでも `writeRpc`（`hermate-test` 限定）で送る。
 - MCP の OAuth は `mcp.servers.oauth.start` → ブラウザ → `mcp.servers.oauth.poll`。Gateway のリダイレクト先は Gateway 側の `127.0.0.1` で端末からは届かないため、ブラウザに出たアドレスを貼り付けて `mcp.servers.oauth.callback` で中継する。
-- MCP サーバーの有効 / 無効やツールごとの切り替えは RPC が無いので出していない。パスワードと鍵（`D-Vault` など）は Phase 2C-2。
+- MCP サーバーの有効 / 無効やツールごとの切り替えは RPC が無いので出していない。
+
+## 保管庫・AI プロバイダー・API キー（Phase 2C-2）
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/hermes/vault/` | `vault-api.ts`（`vault.list` / `sources` / `add` / `remove` / `lock` / `unlock` / `source.set`）、`providers-api.ts`（`model.options`・OAuth カード・`/api/env` の統合、キー検証・保存・切断、ブラウザサインイン）、`secrets.ts`（エラー文からの秘密値除去・伏せ字の再保存防止） |
+| `src/features/vault/` | `VaultScreen`（チャット / Bot 単位の保管庫、種類タブ引き継ぎ）、`VaultItemScreen`、`ManagersScreen`（1Password / Bitwarden 連携）、`UnlockSheet` |
+| `src/features/settings/` | `ProvidersScreen`（AI プロバイダー設定）、`ApiKeysScreen`（ツール・スキル用 API キー管理） |
+
+- 保管庫・API キーの秘密値は入力専用で、送信・画面終了時に状態から消去する。サーバーが返す伏せ字（`«redacted:...»` 等）をそのまま上書き保存しないよう防止している。
 
 ## グループと Computer Use（Phase 2D）
 

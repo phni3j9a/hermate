@@ -1,8 +1,8 @@
 // bun poc/test-groups-computer.ts — Groups (Phase 2D) and Computer Use display logic against a fake gateway
 // (real HermesClient guards, no network) and the WebView RFB client against a fragmented byte stream.
 import assert from 'node:assert/strict';
-import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
-import { groupsApi, GroupRosterError } from '../src/hermes/groups/groups-api';
+import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
+import { groupsApi, rosterBlocked } from '../src/hermes/groups/groups-api';
 import { pendingAction, pausedActions, timeline, isLead } from '../src/hermes/groups/group-format';
 import type { Room, RoomEvent } from '../src/hermes/vendor/gateway-contract.generated';
 import { runInNewContext } from 'node:vm';
@@ -10,9 +10,10 @@ import { createHash } from 'node:crypto';
 import * as dapi from '../src/hermes/computer/display-api';
 import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
 
+assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
 {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
-  const profile = TEST_PROFILE,
+  const profile = 'default',
     members = [{ member_id: 'a', profile, display_name: 'レン' }];
   const room: Room = {
     room_id: 'r',
@@ -125,33 +126,31 @@ import { rfbHtml as dhtml } from '../src/hermes/computer/rfb-html';
   assert.deepEqual(pendingAction(approval), { kind: 'approval', attempt, request: 'q', preview: 'pwd', allow: true, deny: true });
   assert.equal(pendingAction({ ...approval, execution_generation: 0 }), null);
   assert.deepEqual(pendingAction({ kind: 'retry', ...attempt }), { kind: 'retry', attempt });
-  const count = calls.length,
-    foreign = { ...room, members: [{ profile: 'other' }] };
-  for (const run of [
-    () => api.create('名前', foreign.members),
-    () => api.send(foreign, 'hi'),
-    () => api.retry(foreign, attempt),
-    () => api.approve(foreign, attempt, 'q', 'once'),
-    () => api.continue(foreign, 'e1'),
-    () => api.stop(foreign),
-    () => api.discard(foreign, attempt),
-    () => api.disband(foreign),
-  ])
-    await assert.rejects(run, GroupRosterError);
-  // Even though readRpc's regex accepts the name, context must take writeRpc's profile guard.
-  await assert.rejects(async () => groupsApi(client, 'other').context('r', ctx), /Test authority required/);
+  // Production mode (TEST_PROFILE_ONLY === false): multi-profile rooms are allowed, while guarded client still blocks.
+  const foreign = { ...room, members: [{ profile: 'default' }, { profile: 'other' }] };
+  assert.equal(rosterBlocked(foreign.members), false);
+  await api.create('複数Bot', foreign.members);
+  await api.send(foreign, 'hi');
+  const guarded = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, testProfileOnly: true });
+  Object.assign(guarded, { snap: { ...guarded.getSnapshot(), state: 'connected', writable: true }, rpc: (client as unknown as { rpc: unknown }).rpc });
+  const count = calls.length;
+  // Even though readRpc's regex accepts the name, context must take writeRpc's profile guard when guarded.
+  await assert.rejects(async () => groupsApi(guarded, 'other').context('r', ctx), /Test authority required/);
   assert.equal(calls.length, count);
 }
 // ---------------------------------------------------------------- display (Computer Use)
 {
 const dcalls: unknown[] = [];
+const fakeDisplayRpc = { request: async (m: string, p: unknown) => { dcalls.push([m, p]); return {}; } };
 const dclient = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
-Object.assign(dclient, { rpc: { request: async (m: string, p: unknown) => { dcalls.push([m, p]); return {}; } }, snap: { ...dclient.getSnapshot(), state: 'connected', writable: true } });
+Object.assign(dclient, { rpc: fakeDisplayRpc, snap: { ...dclient.getSnapshot(), state: 'connected', writable: true } });
+const dguarded = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, testProfileOnly: true });
+Object.assign(dguarded, { rpc: fakeDisplayRpc, snap: { ...dguarded.getSnapshot(), state: 'connected', writable: true } });
 await dapi.displayStatus(dclient, 'other'); await dapi.displayThumbnail(dclient, 'other'); await dapi.displayStart(dclient);
 await dapi.displayObserve(dclient); await dapi.displayObserve(dclient, TEST_PROFILE, 'id'); await dapi.displayAcquire(dclient,TEST_PROFILE,'id'); await dapi.displayRelease(dclient,TEST_PROFILE,'id'); await dapi.displayStop(dclient);
-const dp = { profile: TEST_PROFILE }, dv = { ...dp, viewer_id: 'id' };
-assert.deepEqual(dcalls, [['display.status',{profile:'other'}],['display.thumbnail',{profile:'other'}],['display.start',dp],['display.observe',dp],['display.observe',dv],['display.lease.acquire',dv],['display.lease.release',dv],['display.stop',dp]]);
-for (const f of [dapi.displayStart,dapi.displayStop,dapi.displayObserve,dapi.displayAcquire,dapi.displayRelease]) await assert.rejects(f(dclient,'other','id'), /Test authority required/);
+const dp = { profile: 'default' }, tv = { profile: TEST_PROFILE, viewer_id: 'id' };
+assert.deepEqual(dcalls, [['display.status',{profile:'other'}],['display.thumbnail',{profile:'other'}],['display.start',dp],['display.observe',dp],['display.observe',tv],['display.lease.acquire',tv],['display.lease.release',tv],['display.stop',dp]]);
+for (const f of [dapi.displayStart,dapi.displayStop,dapi.displayObserve,dapi.displayAcquire,dapi.displayRelease]) await assert.rejects(f(dguarded,'other','id'), /Test authority required/);
 assert.equal(dcalls.length,8);
 for (const [scheme,ws] of [['http','ws'],['https','wss']]) {
  const u = new URL(dapi.displayWsUrl(scheme+'://gateway:9120','/custom/ws','one+/=?&')); assert.equal(u.protocol,ws+':'); assert.equal(u.pathname,'/custom/ws'); assert.equal(u.searchParams.get('display_ticket'),'one+/=?&');

@@ -1,12 +1,15 @@
 // bun poc/test-client-lifecycle.ts — network access confined to the ephemeral fake below.
 import assert from 'node:assert/strict';
-import { HermesClient, isTestHttpWrite, normalizeOrigin, type StoredAuth } from '../src/hermes/transport/client';
+import { HermesClient, isTestHttpWrite, normalizeOrigin, TEST_PROFILE_ONLY, type StoredAuth } from '../src/hermes/transport/client';
+
+assert.equal(TEST_PROFILE_ONLY, false, 'production profiles are unlocked by default');
 
 Object.assign(globalThis, { __DEV__: true });
 const origin = 'https://gw.example.test:8444';
 const auth = { origin, username: 'tester' };
 const password = 'fake-password-do-not-persist';
 const scoped = '/api/webapp/socket-ticket?socket=gateway&profile=hermate-test';
+const unscoped = '/api/auth/ws-ticket';
 const http: string[] = [], rpc: string[] = [], minted: string[] = [], redeemed: string[] = [];
 const fresh = new Set<string>();
 let authority = '/x/profiles/hermate-test', ticketStatus = 200, logoutCookie: string | null = null;
@@ -23,7 +26,7 @@ const gateway = Bun.serve({
       assert.deepEqual(body, { provider: 'basic', username: auth.username, password });
       return Response.json({}, { headers: { 'set-cookie': 'sid=a; HttpOnly' } });
     }
-    if (path === scoped) {
+    if (path === scoped || path === unscoped) {
       assert.equal(req.method, 'POST');
       assert.match(req.headers.get('Cookie') ?? '', /^sid=[ab]$/);
       if (ticketStatus !== 200) return new Response(null, { status: ticketStatus });
@@ -46,6 +49,7 @@ const gateway = Bun.serve({
       return new Response(null, { status: 303, headers: { location: '/login' } });
     }
     if (path === '/api/sessions?profile=hermate-test') return Response.json([], { headers: { 'set-cookie': 'sid=b' } });
+    if (path === '/api/write' && req.method === 'POST') return Response.json({ ok: true });
     return new Response(null, { status: 404 });
   },
   websocket: {
@@ -84,7 +88,10 @@ const options = {
   },
   reconnectDelaysMs: [20, 20],
 };
-const client = new HermesClient(options), restored = new HermesClient(options);
+// Run the full lifecycle & guard assertions with testProfileOnly: true, then verify production default (false).
+const client = new HermesClient({ ...options, testProfileOnly: true });
+const restored = new HermesClient({ ...options, testProfileOnly: true });
+const prod = new HermesClient(options);
 const snap = () => client.getSnapshot();
 async function until(test: () => boolean) {
   const end = Date.now() + 1500;
@@ -152,7 +159,17 @@ try {
   assert(await restored.restoreSession()); assert.equal(restored.getSnapshot().state, 'auth_expired');
   assert.equal(http.length, before);
   assert(!JSON.stringify(saves).includes(password));
+  // Production mode (default TEST_PROFILE_ONLY === false): unscoped ticket, default authority writable, writes allowed.
+  ticketStatus = 200;
+  authority = '/x/profiles/default';
+  await prod.signIn(origin, auth.username, password);
+  assert(http.includes('POST ' + unscoped));
+  assert.equal(prod.getSnapshot().state, 'connected');
+  assert.equal(prod.getSnapshot().writable, true);
+  await prod.writeRpc('session.create', { profile: 'default' });
+  await prod.requestJson('/api/write', { method: 'POST' });
+  await prod.signOut();
   console.log('test-client-lifecycle: all assertions passed');
 } finally {
-  client.dispose(); restored.dispose(); gateway.stop(true);
+  client.dispose(); restored.dispose(); prod.dispose(); gateway.stop(true);
 }

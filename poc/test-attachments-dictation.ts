@@ -11,7 +11,7 @@ import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/tra
 import { GatewaySession } from '../src/hermes/transport/session';
 import type { TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
 
-assert.equal(TEST_PROFILE_ONLY, true);
+assert.equal(TEST_PROFILE_ONLY, false);
 const att = (kind: A.AttachKind, name: string, size: number | null = 10, mime = A.guessMime(name)): A.Attachment =>
   ({ id: name, kind, uri: 'file:///cache/' + name, name, mime, size });
 
@@ -80,7 +80,7 @@ const io: A.AttachIO = { base64: async (uri) => Buffer.from('bytes of ' + uri).t
   await api.submitPrompt(t as unknown as api.ChatTransport, 'sess', 'look', 'sub1', staged.attachments);
   await api.submitPrompt(t as unknown as api.ChatTransport, 'sess', 'plain', 'sub2');
   const submits = writes.filter((w) => w.m === 'prompt.submit');
-  assert.deepEqual(submits[0].p, { session_id: 'sess', submission_id: 'sub1', text: 'look', attachments: staged.attachments, profile: TEST_PROFILE });
+  assert.deepEqual(submits[0].p, { session_id: 'sess', submission_id: 'sub1', text: 'look', attachments: staged.attachments, profile: 'default' });
   assert(!('attachments' in submits[1].p));
 }
 {
@@ -180,7 +180,7 @@ assert.equal(D.levelOf(0), 1);
   await assert.rejects(D.transcribe(noHttp, TEST_PROFILE, 'QUJD'), { message: D.NEED_SIGN_IN });
 }
 
-// --- the TEST_PROFILE_ONLY HTTP guard on the real client: only ?profile=hermate-test reaches the gateway ---
+// --- the HTTP guard under testProfileOnly: true vs unlocked production mode ---
 {
   const sent: string[] = [];
   const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -193,21 +193,28 @@ assert.equal(D.levelOf(0), 1);
     if (url.pathname === '/api/audio/transcribe') return Response.json({ ok: true, transcript: 'はい' });
     return Response.json({ detail: 'Not Found' }, { status: 404 });
   }) as typeof fetch;
-  const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch });
-  Object.assign(client as object, { session: new GatewaySession('https://gw.example.test', { fetchImpl: gatewayFetch }) });
+  const guarded = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch, testProfileOnly: true });
+  Object.assign(guarded as object, { session: new GatewaySession('https://gw.example.test', { fetchImpl: gatewayFetch }) });
   const writes: Call[] = [];
-  const t = { requestHttp: client.requestHttp.bind(client), writeRpc: async <R>(m: string, p: Record<string, unknown>) => {
+  const t = { requestHttp: guarded.requestHttp.bind(guarded), writeRpc: async <R>(m: string, p: Record<string, unknown>) => {
     writes.push({ m, p });
     return { ref_text: '@file:attachments/n.txt' } as R;
   } };
   await A.stageAttachments(t, TEST_PROFILE, 's', [att('file', 'n.txt')], io);
-  assert.equal(await D.transcribe(client, TEST_PROFILE, 'QUJD'), 'はい');
+  assert.equal(await D.transcribe(guarded, TEST_PROFILE, 'QUJD'), 'はい');
   assert.deepEqual(sent, [`POST /api/chat/file-upload?profile=${TEST_PROFILE}`, `POST /api/audio/transcribe?profile=${TEST_PROFILE}`]);
   await assert.rejects(A.stageAttachments(t, 'default', 's', [att('file', 'n.txt')], io), /Test authority required/);
-  await assert.rejects(D.transcribe(client, 'default', 'QUJD'), /テスト用のプロファイル以外では使えません/);
+  await assert.rejects(D.transcribe(guarded, 'default', 'QUJD'), /テスト用のプロファイル以外では使えません/);
   assert.equal(sent.length, 2); // nothing refused reached the gateway
   assert.equal(writes.length, 1);
-  // and the socket side: the real client refuses an attach RPC until the test authority is connected
-  await assert.rejects(A.stageAttachments(client, TEST_PROFILE, 's', [att('image', 'p.jpg')], io), /Test authority required/);
+  // and the socket side: the guarded client refuses an attach RPC until the test authority is connected
+  await assert.rejects(A.stageAttachments(guarded, TEST_PROFILE, 's', [att('image', 'p.jpg')], io), /Test authority required/);
+  // production client (default TEST_PROFILE_ONLY === false) allows default profile uploads & dictation
+  const prod = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch });
+  Object.assign(prod as object, { session: new GatewaySession('https://gw.example.test', { fetchImpl: gatewayFetch }) });
+  const pt = { requestHttp: prod.requestHttp.bind(prod), writeRpc: t.writeRpc };
+  await A.stageAttachments(pt, 'default', 's', [att('file', 'n.txt')], io);
+  assert.equal(await D.transcribe(prod, 'default', 'QUJD'), 'はい');
+  assert.deepEqual(sent.slice(2), ['POST /api/chat/file-upload?profile=default', 'POST /api/audio/transcribe?profile=default']);
 }
 console.log('attachments + dictation: ok');

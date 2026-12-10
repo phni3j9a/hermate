@@ -53,7 +53,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
 
   const reloadAll = () => { void vault.reload(); void sources.reload(); };
   const refreshAll = () => { void vault.refresh(); void sources.refresh(); };
-  const toAdd = () => navigation.navigate('VaultItem', { profile });
+  const toAdd = () => navigation.navigate('VaultItem', { profile, initialKind: tab });
   const lock = (s: VaultSourceRow) => {
     setLocking(s.name);
     setFailure(null);
