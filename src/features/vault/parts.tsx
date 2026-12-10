@@ -42,7 +42,7 @@ export function SecretField({ label, value, onChangeText, placeholder, flat, mon
     <Field flat={flat} mono={mono} label={label} value={value} onChangeText={onChangeText} placeholder={placeholder} error={error}
       secureTextEntry={!shown} autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no"
       spellCheck={false} textContentType="none" keyboardType={numeric ? 'number-pad' : shown ? 'visible-password' : 'default'} autoFocus={autoFocus}
-      contextMenuHidden={!shown} onSubmitEditing={onSubmitEditing}
+      onSubmitEditing={onSubmitEditing}
       right={
         <Tap accessibilityLabel={shown ? `${label}を隠す` : `${label}を表示`} accessibilityState={{ selected: shown }}
           onPress={() => setShown((v) => !v)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>

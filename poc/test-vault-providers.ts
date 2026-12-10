@@ -130,10 +130,10 @@ assert.deepEqual(last(), { method: 'vault.add', params: {
   kind: 'login', label: 'レストラン予約', origin: 'https://reserve.example.com',
   secret: { identifier_type: 'email', identifier: 'hana@example.com', password: 'pw secret 9' }, profile: TEST_PROFILE,
 } });
-const card: VaultDraft = { kind: 'payment', label: 'カード', site: '', cardNumber: '4242 4242 4242 4242', expiry: '3 / 29', cvc: '123', holder: '' };
+const card: VaultDraft = { kind: 'payment', label: 'カード', site: 'shop.example.com', cardNumber: '4242 4242 4242 4242', expiry: '3 / 29', cvc: '123', holder: '' };
 await addVaultItem(client, card);
-assert.deepEqual(last().params, { kind: 'payment', label: 'カード', secret: { card_number: '4242424242424242', exp_month: '03', exp_year: '2029', cvc: '123' }, profile: TEST_PROFILE });
-const home: VaultDraft = { kind: 'address', label: '自宅', site: '', postalCode: '100-0001', region: '東京都', city: '千代田区', line1: '千代田 1-1', line2: ' ', country: '日本' };
+assert.deepEqual(last().params, { kind: 'payment', label: 'カード', origin: 'https://shop.example.com', secret: { card_number: '4242424242424242', exp_month: '03', exp_year: '2029', cvc: '123' }, profile: TEST_PROFILE });
+const home: VaultDraft = { kind: 'address', label: '自宅', site: 'https://shop.example.com', postalCode: '100-0001', region: '東京都', city: '千代田区', line1: '千代田 1-1', line2: ' ', country: '日本' };
 await addVaultItem(client, home);
 assert.deepEqual(last().params.secret, { postal_code: '100-0001', state: '東京都', city: '千代田区', address_line1: '千代田 1-1', country: '日本' });
 
@@ -146,6 +146,9 @@ assert.equal(draftProblem({ ...login, site: 'ftp://x.example.com' }), 'サイト
 assert.equal(draftProblem({ ...login, identifier: '' }), 'ユーザー名を入れてください');
 assert.equal(draftProblem({ ...login, password: '' }), 'パスワードを入れてください');
 assert.equal(draftProblem({ ...card, cardNumber: '4242' }), 'カード番号を確かめてください');
+// cards and addresses are filled only on their saved site too (browser_vault_tool _bound_page_origin)
+assert.equal(draftProblem({ ...card, site: ' ' }), '使うサイトを入れてください');
+assert.equal(draftProblem({ ...home, site: '' }), '使うサイトを入れてください');
 assert.equal(draftProblem({ ...card, expiry: '13/29' }), '有効期限を「月 / 年」で入れてください');
 assert.equal(draftProblem({ ...card, cvc: '12' }), 'セキュリティコードを確かめてください');
 assert.equal(draftProblem({ ...home, city: '' }), '市区町村を入れてください');
@@ -231,6 +234,11 @@ await assert.rejects(saveProviderKey(client, 'anthropic', ' sk-ant-secret-value 
 assert.equal(scrubSecrets('a xx b x', ['xx', 'x', null, '']), 'a •••• b x', 'one-character values are left alone');
 await assert.rejects(guardSecrets(Promise.reject(Object.assign(Error('HTTP 500 secret-9'), { status: 500 })), ['secret-9']),
   (e: Error & { status?: number }) => e.message === 'HTTP 500 ••••' && e.status === 500);
+// a one-character secret cannot be scrubbed: the text is withheld (client refusals stay readable)
+reset(echo('wrong password: q'));
+await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) =>
+  e.message === 'Request failed' && e.code === 5095 && e.reason === undefined);
+await assert.rejects(unlockSource(client, 'onepassword', 'q', 'default'), /Test authority required/);
 // describeError never shows a gateway's English text (it may carry details)
 assert.equal(describeError(Error('unlock failed: something'), '解除できませんでした'), '解除できませんでした');
 assert.equal(describeError(Error('No HTTP session')), NO_HTTP_TEXT);
@@ -360,7 +368,9 @@ assert.match(providerActions(by['openai-codex'], true).note ?? '', /default/, 'a
 assert.equal(providerActions(by['openai-codex'], true).signOut, false);
 assert.match(providerActions(by.bedrock, true).note ?? '', /hermes model/);
 assert.match(providerActions(by['claude-code'], true).note ?? '', /サーバーで設定されています/);
-assert.deepEqual(providerActions(by.mystery, false), { saveKey: false, disconnect: true, signIn: false, signOut: false, note: null });
+// model.disconnect also drops OAuth grants: an unknown auth kind gets nothing destructive
+assert.equal(providerActions(by.mystery, true).disconnect, false);
+assert.match(providerActions(by.mystery, true).note ?? '', /確かめられません/);
 
 // loadProviders: three reads; HTTP unavailable (dev-attach) still lists from model.options
 reset((method) => (method === 'model.options' ? options : {}), (path) => (path.startsWith('/api/env') ? envWire : { providers: oauthWire }));

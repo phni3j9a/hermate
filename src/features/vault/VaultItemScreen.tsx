@@ -29,8 +29,10 @@ const EMPTY = {
   postalCode: '', region: '', city: '', line1: '', line2: '', country: '日本',
 };
 type Form = typeof EMPTY;
-/** Everything that must not outlive a save attempt. */
-const NO_SECRETS = { password: '', cardNumber: '', expiry: '', cvc: '' } satisfies Partial<Form>;
+/** The secret payload (every card and address field is secret on the server): it must not outlive a save attempt. */
+const NO_SECRETS = {
+  password: '', cardNumber: '', expiry: '', cvc: '', holder: '', postalCode: '', region: '', city: '', line1: '', line2: '',
+} satisfies Partial<Form>;
 
 function toDraft(kind: VaultKind, f: Form): VaultDraft {
   if (kind === 'login') return { kind, label: f.label, site: f.site, identifier: f.identifier, password: f.password };
@@ -70,12 +72,13 @@ function ItemNew({ navigation, profile }: { navigation: Nav; profile: string }) 
   const siteBad = !!form.site.trim() && !normalizeSite(form.site);
   const save = () => {
     if (problem || saving) return;
+    // the draft is taken; the fields empty as the request leaves
+    setForm((f) => ({ ...f, ...NO_SECRETS }));
     setSaving(true);
     setError(null);
     addVaultItem(client, draft, profile).then(
-      () => { setForm((f) => ({ ...f, ...NO_SECRETS })); navigation.goBack(); },
+      () => navigation.goBack(),
       (e: unknown) => {
-        setForm((f) => ({ ...f, ...NO_SECRETS }));
         setSaving(false);
         setError(describeError(e, '保存できませんでした'));
         scroll.current?.scrollTo({ y: 0, animated: true });
@@ -83,7 +86,6 @@ function ItemNew({ navigation, profile }: { navigation: Nav; profile: string }) 
     );
   };
 
-  const optional = kind !== 'login';
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
@@ -94,10 +96,10 @@ function ItemNew({ navigation, profile }: { navigation: Nav; profile: string }) 
 
         <Field label="名前" value={form.label} onChangeText={set('label')} maxLength={80}
           placeholder={kind === 'login' ? '例: レストラン予約' : kind === 'payment' ? '例: メインのカード' : '例: 自宅'} />
-        <Field label={optional ? '使うサイト（任意）' : '使うサイト'} mono value={form.site} onChangeText={set('site')}
+        <Field label="使うサイト" mono value={form.site} onChangeText={set('site')}
           placeholder="https://example.com" keyboardType="url" autoCapitalize="none" autoCorrect={false} autoComplete="off" error={siteBad}>
           {siteBad ? <FieldNote alert>サイトのアドレスを確かめてください</FieldNote>
-            : <Note>{optional ? '入れると、このサイトでだけ使われます。' : 'このサイトでだけ使われます。ほかには入力されません。'}</Note>}
+            : <Note>このサイトでだけ使われます。ほかには入力されません。</Note>}
         </Field>
 
         {kind === 'login' ? (

@@ -2,7 +2,7 @@
 // their channel), by name with the server's masked preview. A key can be swapped or deleted and a new one added by name
 // (PUT / DELETE /api/env). HermesClient refuses these HTTP writes under TEST_PROFILE_ONLY, so the screen is read-only
 // there; a dev-attach connection cannot read them at all. Typed values live only in this screen's state.
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -45,6 +45,8 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const [doomed, setDoomed] = useState<EnvKey | null>(null);
   const [asking, setAsking] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
+  // bumped on every open / close: a save that settles later leaves a newer sheet alone
+  const sheetGen = useRef(0);
 
   const noHttp = env.error === NO_HTTP_TEXT;
   const writable = !HTTP_WRITES_GUARDED && !noHttp && connected;
@@ -54,6 +56,7 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const edited = sheet.kind === 'edit' ? data?.find((k) => k.name === sheet.key.name) ?? sheet.key : null;
 
   const show = (next: Sheet, prefill = '') => {
+    sheetGen.current++;
     setSheet(next);
     setSwap(false);
     setName(prefill);
@@ -63,6 +66,7 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
     setOpen(true);
   };
   const close = () => {
+    sheetGen.current++;
     setOpen(false);
     setVal('');
     setSheetError(null);
@@ -76,15 +80,19 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const save = async () => {
     if (!canSave || busy) return;
     const value = val;
+    const gen = sheetGen.current;
+    const added = !edited;
     setVal('');
     setBusy(true);
     setSheetError(null);
     try {
       await saveEnvKey(client, target, value);
-      close();
-      setOutcome({ tone: 'done', text: edited ? '保存しました' : `${target} を追加しました` });
+      if (gen === sheetGen.current) close();
+      setOutcome({ tone: 'done', text: added ? `${target} を追加しました` : '保存しました' });
     } catch (e) {
-      setSheetError(describeError(e, '保存できませんでした'));
+      const text = describeError(e, '保存できませんでした');
+      if (gen === sheetGen.current) setSheetError(text);
+      else setOutcome({ tone: 'error', text });
     } finally {
       setBusy(false);
     }

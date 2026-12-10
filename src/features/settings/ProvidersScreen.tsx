@@ -4,7 +4,7 @@
 // key writes go to the test profile only and the HTTP writes (sign-in / sign-out) are held back with a note.
 // Typed keys and pasted codes live only in this screen's state and are cleared on submit and close.
 import * as Clipboard from 'expo-clipboard';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -24,6 +24,7 @@ import { Icon, type ConnectorIconName } from '../connectors/icons';
 import {
   LetterTile, Loading, MainButton, MONO, Note, Notice, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
 } from '../connectors/parts';
+import { openInBrowser } from '../connectors/use-connectors';
 import { KeyboardSheet, SecretField, TestModeBanner } from '../vault/parts';
 import { useProviderOauth, useProviders } from '../vault/use-vault';
 
@@ -81,6 +82,8 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const [ask, setAsk] = useState<{ entry: ProviderEntry; signOut: boolean } | null>(null);
   const [asking, setAsking] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
+  // bumped on every open / close: a save that settles later leaves a newer sheet alone
+  const sheetGen = useRef(0);
 
   const groups = useMemo(() => {
     const shown = (data?.providers ?? []).filter((p) => matchesQuery(q, p.name, p.slug));
@@ -115,6 +118,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     setCopied(false);
   };
   const openSheet = (e: ProviderEntry) => {
+    sheetGen.current++;
     forget();
     setSwap(false);
     setOutcome(null);
@@ -122,6 +126,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     setOpen(true);
   };
   const closeSheet = () => {
+    sheetGen.current++;
     forget();
     setOpen(false);
     if (oauth.state.step === 'starting' || oauth.state.step === 'waiting') oauth.cancel();
@@ -132,21 +137,24 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const saveKey = async () => {
     if (!entry || saving || !keyOk || !connected) return;
     const value = draft;
+    const gen = sheetGen.current;
+    // a failure goes to the sheet it came from, or to the page once that sheet is gone
+    const fail = (text: string) => (gen === sheetGen.current ? setKeyError(text) : setOutcome({ tone: 'error', text }));
     setDraft('');
     setSaving(true);
     setKeyError(null);
     try {
       const check = await checkKey(client, entry.keyEnv, value);
       if (!check.ok) {
-        setKeyError(REFUSED);
+        fail(REFUSED);
         return;
       }
       await saveProviderKey(client, entry.slug, value);
-      closeSheet();
+      if (gen === sheetGen.current) closeSheet();
       void providers.reload();
       setOutcome({ tone: 'done', text: check.reachable ? '保存しました' : '保存しました（キーの確認はできませんでした）' });
     } catch (e) {
-      setKeyError(describeError(e, '保存できませんでした'));
+      fail(describeError(e, '保存できませんでした'));
     } finally {
       setSaving(false);
     }
@@ -298,6 +306,11 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
               onSubmitEditing={() => void sendCode()} />
             {codeNote ? (codeNote.ok ? <Note icon="check">{codeNote.text}</Note> : <Notice tone="error" text={codeNote.text} />) : null}
           </>
+        ) : null}
+        {flow?.start ? (
+          // the page can be opened again (e.g. after closing it to note the code)
+          <MainButton label="ブラウザを開く" icon="external-link" tone="secondary" height={48}
+            onPress={() => { if (flow.start) void openInBrowser(flow.start.url).catch(() => {}); }} />
         ) : null}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <MainButton label="やめる" tone="secondary" height={48} onPress={() => { forget(); oauth.cancel(); }} style={{ flex: 1 }} />

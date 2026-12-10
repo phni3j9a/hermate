@@ -183,10 +183,10 @@ const digits = (s: string) => s.replace(/\D/g, '');
 /** Why the draft cannot be saved yet (Japanese), or null. Never quotes a value. */
 export function draftProblem(d: VaultDraft): string | null {
   if (!d.label.trim()) return '名前を入れてください';
-  const site = d.site.trim() ? normalizeSite(d.site) : null;
-  if (d.site.trim() && !site) return 'サイトのアドレスを確かめてください';
+  // every kind is filled only on its saved origin (tools/browser_vault_tool.py _bound_page_origin), so it is required
+  if (!d.site.trim()) return '使うサイトを入れてください';
+  if (!normalizeSite(d.site)) return 'サイトのアドレスを確かめてください';
   if (d.kind === 'login') {
-    if (!site) return '使うサイトを入れてください';
     if (!d.identifier.trim()) return 'ユーザー名を入れてください';
     if (!d.password) return 'パスワードを入れてください';
   } else if (d.kind === 'payment') {

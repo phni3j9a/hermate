@@ -39,18 +39,18 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
   const unlock = () => {
     if (!source || !password || busy) return;
     const n = ++run.current;
+    // the field empties as the request leaves: nothing to reveal while the manager answers
+    setPassword('');
     setBusy(true);
     setError(null);
     unlockSource(client, source.name, password, profile).then(
       () => {
         if (n !== run.current) return;
-        setPassword('');
         setBusy(false);
         onDone();
       },
       (e: unknown) => {
         if (n !== run.current) return;
-        setPassword('');
         setBusy(false);
         setError(describeError(e, '解除できませんでした。マスターパスワードを確かめてください'));
       },

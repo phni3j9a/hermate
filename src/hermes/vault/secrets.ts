@@ -12,6 +12,9 @@ export function scrubSecrets(text: string, secrets: readonly (string | null | un
   return list.sort((a, b) => b.length - a.length).reduce<string>((t, s) => t.split(s).join(MASK), text);
 }
 
+/** HermesClient's own refusals: fixed texts that never carry a request. */
+const CLIENT_TEXTS = new Set(['Test authority required', 'No HTTP session', 'Not connected', 'Cancelled', 'Disconnected']);
+
 /**
  * Awaits a request that carries secrets; a failure is rethrown as a new Error whose message is scrubbed and which keeps
  * only `code` / `status` / `reason` (never `data`, never a cause that could hold the request).
@@ -20,13 +23,16 @@ export async function guardSecrets<T>(pending: Promise<T>, secrets: readonly (st
   try {
     return await pending;
   } catch (e) {
-    const err = Error(scrubSecrets((e as Error | null)?.message ?? String(e), secrets));
+    // a one-character secret cannot be scrubbed safely: withhold the text altogether
+    const message = (e as Error | null)?.message ?? String(e);
+    const short = !CLIENT_TEXTS.has(message) && secrets.some((s) => !!s && (s.length < 2 || s.trim().length < 2));
+    const err = Error(short ? 'Request failed' : scrubSecrets(message, secrets));
     const { code, status } = (e ?? {}) as { code?: unknown; status?: unknown };
     const reason = jsonRpcErrorReason(e);
     throw Object.assign(err,
       code !== undefined ? { code } : {},
       status !== undefined ? { status } : {},
-      typeof reason === 'string' ? { reason: scrubSecrets(reason, secrets) } : {});
+      typeof reason === 'string' && !short ? { reason: scrubSecrets(reason, secrets) } : {});
   }
 }
 
