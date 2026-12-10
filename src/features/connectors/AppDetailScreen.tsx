@@ -274,7 +274,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
           </>
         ) : (
           <View style={{ marginTop: 16, gap: 8 }}>
-            <MainButton label="つなぐ" icon="external-link" disabled={!apps.connected || item?.phase === 'off'}
+            <MainButton label="つなぐ" icon="plus" disabled={!apps.connected || item?.phase === 'off'}
               onPress={() => openConnect({ kind: 'connect' })} />
             <Note center>{'ブラウザでサインインすると、\nBot がこのアプリを使えるようになります。'}</Note>
           </View>

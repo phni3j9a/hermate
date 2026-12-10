@@ -1,30 +1,22 @@
-// D-ModelPicker. `app`: the model and 思考の深さ new chats start with (prefs), or the server's own default.
-// `bot`: the model of one Bot's profile, written to the server (profiles.configure). Models come grouped by AI
-// provider; a provider with many models shows a short list first.
-import React, { useEffect, useRef, useState } from 'react';
+// D-ModelPicker. `app`: the server's default model, the one new chats start with; `bot`: one Bot profile's model. Both
+// are written to the server (profiles.configure); a guarded (expensive) model asks first. Models come grouped by AI
+// provider; a provider with many models shows a short list first. 思考 lives in the model popover (ModelMenu).
+import React, { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Card, HeaderBack, PillButton, PressableRow, ScreenHeader, Separator, Spinner, Tap, useHeaderPad,
+  Card, ConfirmDialog, HeaderBack, PillButton, PressableRow, ScreenHeader, Separator, Spinner, Tap, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
-import { updatePrefs, usePrefs, REASONING_LEVELS, reasoningLevelOf, setDefaultReasoning, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
-import { useModelOptions } from './hooks/useModelOptions';
-import { effortLabels, providerForModel, setBotModel, shortModelName, toHermesEffort } from './logic/api';
+import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
+import { saveDefaultModel } from './default-model';
+import { setBotModel, shortModelName } from './logic/api';
 import { ChatIcon, joinName, useSettled } from './parts';
 import { InlineNotice } from './thread/ChatBanner';
-import { Fill } from './thread/Fill';
 import { friendlyError } from './thread/format';
-
-const hints: Record<ReasoningLevel, string> = {
-  off: '考える時間を取らずに、すぐ答えます。', minimal: 'ごく短く考えてから答えます。',
-  low: '少しだけ考えます。かんたんな相談向け。', medium: 'ふつうの相談向け。速さと深さのバランス。',
-  high: 'じっくり考えます。返事は遅くなります。', xhigh: 'さらに深く考えます。手間のかかる作業向け。',
-  max: 'モデルが使える上限まで考えます。', ultra: 'もっとも深く考えます。時間と利用量がかかります。',
-};
 
 /** A provider with more models than this shows its featured ones (or the first ones) until opened. */
 const SHORT_LIST = 8;
@@ -59,7 +51,6 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const top = useHeaderPad();
   const client = useHermesClient();
   const snap = useAuthState();
-  const prefs = usePrefs();
   const profiles = useProfiles();
   const params = route.params;
   const bot = params.scope === 'bot' ? params.profile : null;
@@ -70,45 +61,33 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
 
   const [failure, setFailure] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
-  // bot: the model just picked, shown at once; dropped when the profile row agrees, or put back if the write fails
-  const [pending, setPending] = useState<(Choice & { saving: boolean }) | null>(null);
-  const seq = useRef(0);
-  useEffect(() => {
-    if (pending && !pending.saving && profile?.model === pending.model) setPending(null);
-  }, [pending, profile?.model]);
-
+  const [pending, setPending] = useState<Choice | null>(null);
+  const [confirm, setConfirm] = useState<{ choice: Choice; message: string } | null>(null);
   const groups = o.providers.filter((p) => p.models?.length);
   const located = (model: string | null | undefined, provider?: string | null): Choice | null => {
     if (!model) return null;
-    const own = provider && groups.some((p) => p.slug === provider && p.models!.includes(model)) ? provider : null;
-    const slug = own ?? providerForModel(o, model) ?? provider ?? '';
-    return { model, provider: slug };
+    // a known provider stays even when its list lacks the model (the row above shows it), never another's same id
+    return { model, provider: provider || (groups.find((p) => p.models!.includes(model))?.slug ?? '') };
   };
-  const chosen = bot ? located(pending?.model ?? profile?.model, pending?.provider ?? profile?.provider) : located(prefs.defaultModel);
+  const chosen = pending ?? (bot ? located(profile?.model, profile?.provider) : located(o.model, o.provider));
   const listed = !!chosen && groups.some((p) => p.slug === chosen.provider && p.models!.includes(chosen.model));
 
-  const pickApp = (model: string | null) => {
+  const pick = async (c: Choice, confirmExpensive = false) => {
     setFailure(null);
-    void updatePrefs({ defaultModel: model }).catch((e) => setFailure(friendlyError(String(e))));
+    setConfirm(null);
+    setPending(c);
+    try {
+      const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })
+        : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
+      if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
+      if ('effortFailed' in result && result.effortFailed) setFailure('モデルは変更しました。思考の設定は保存できませんでした');
+      // saved already: a failed list read must not report the pick as failed
+      await Promise.all([bot ? invalidateModelOptions() : null, client.refreshProfiles().catch(() => {})]);
+    } catch (e) { setFailure(friendlyError(String(e))); }
+    finally { setPending(null); }
   };
-  const pickBot = (c: Choice) => {
-    if (!bot) return;
-    const n = ++seq.current;
-    setFailure(null);
-    setPending({ ...c, saving: true });
-    setBotModel(client, bot, c.model, c.provider)
-      .then(() => client.refreshProfiles().catch(() => {}))
-      .then(() => n === seq.current && setPending((p) => p && { ...p, saving: false }))
-      .catch((e) => {
-        if (n !== seq.current) return;
-        setPending(null);
-        setFailure(friendlyError(String(e)));
-      });
-  };
-  const pick = (c: Choice) => (bot ? pickBot(c) : pickApp(c.model));
 
   const note = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
-  const effort = reasoningLevelOf(prefs);
 
   const list = (() => {
     if (groups.length) return null;
@@ -147,28 +126,15 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
               {chosen && !listed ? (
                 <>
                   <Separator />
-                  <RadioRow title={shortModelName(chosen.model)} hint={chosen.model} checked busy={pending?.saving} />
+                  <RadioRow title={shortModelName(chosen.model)} hint={chosen.model} checked busy={!!pending} />
                 </>
               ) : null}
             </Card>
-          ) : (
+          ) : chosen && !listed ? (
             <Card style={{ marginBottom: 8 }}>
-              <RadioRow
-                title="サーバーの既定"
-                hint={o.model ? `いまは ${shortModelName(o.model)}` : 'サーバーで設定したモデルを使います'}
-                checked={!prefs.defaultModel}
-                onPress={() => pickApp(null)}
-                minHeight={64}
-              />
-              {chosen && !listed && groups.length ? (
-                <>
-                  <Separator />
-                  <RadioRow title={shortModelName(chosen.model)} hint="一覧にないモデル" checked />
-                </>
-              ) : null}
+              <RadioRow title={shortModelName(chosen.model)} hint="一覧にないモデル" checked />
             </Card>
-          )}
-
+          ) : null}
           {list}
           {groups.map((p) => {
             const all = p.models!;
@@ -192,7 +158,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
                     return (
                       <React.Fragment key={m}>
                         {i ? <Separator /> : null}
-                        <RadioRow title={shortModelName(m)} hint={modelHint(p, m)} checked={on} busy={on && pending?.saving}
+                        <RadioRow title={shortModelName(m)} hint={modelHint(p, m)} checked={on} disabled={!!pending} busy={on && !!pending}
                           onPress={() => !on && pick(c)} />
                       </React.Fragment>
                     );
@@ -218,40 +184,6 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
           <ChatIcon name="plus" size={17} strokeWidth={2.4} color={theme.fg} />
           <Text style={{ lineHeight: 20, fontSize: 14, ...fontStyle('600'), color: theme.fg }}>AI プロバイダーを追加</Text>
         </Tap>
-        <View style={{ marginTop: 10, gap: 8 }}>
-          <View style={{ paddingHorizontal: 4 }}>
-            <Text accessibilityRole="header" style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>思考の深さ</Text>
-          </View>
-          {bot ? (
-            <Text style={[note, { paddingHorizontal: 4 }]}>Bot ごとの思考の深さは未対応です。</Text>
-          ) : (
-            <>
-              <View accessibilityRole="radiogroup" accessibilityLabel="思考の深さ" style={{ gap: 8 }}>
-                {[REASONING_LEVELS.slice(0, 4), REASONING_LEVELS.slice(4)].map((row) => (
-                  <View key={row[0]} style={{ flexDirection: 'row', gap: 8 }}>
-                    {row.map((level) => {
-                      const on = level === effort;
-                      const label = effortLabels[toHermesEffort(level)];
-                      return (
-                        <Tap key={level} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
-                          onPress={() => void setDefaultReasoning(level).catch((err) => setFailure(friendlyError(String(err))))}
-                          style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: theme.surface, boxShadow: on ? undefined : theme.elev,
-                            alignItems: 'center', justifyContent: 'center' }}>
-                          {on ? <Fill radius={14} color={theme.inv} /> : null}
-                          <Text style={{ lineHeight: 20, fontSize: 14, ...fontStyle('600'), color: on ? theme.invfg : theme.fg }}>{label}</Text>
-                        </Tap>
-                      );
-                    })}
-                  </View>
-                ))}
-              </View>
-              <Text accessibilityLiveRegion="polite" style={[note, { paddingHorizontal: 4 }]}>
-                {hints[effort]}
-              </Text>
-            </>
-          )}
-        </View>
-
         <View style={{ marginTop: 14, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
           <View style={{ height: 20, justifyContent: 'center' }}>
             <ChatIcon name="info" size={15} strokeWidth={2} color={theme.fg2} />
@@ -268,6 +200,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         </View>
       ) : null}
 
+      <ConfirmDialog visible={!!confirm} title="モデルを変更しますか？" body={confirm?.message ?? ''} confirmLabel="変更" confirmIcon="check"
+        onCancel={() => setConfirm(null)} onConfirm={() => confirm && void pick(confirm.choice, true)} />
       <ScreenHeader title={bot ? joinName(botName, 'のモデル') : '既定のモデル'} left={<HeaderBack onPress={() => navigation.goBack()} />} />
     </View>
   );

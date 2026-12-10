@@ -2,10 +2,13 @@
 // AppIcon names), the header's text action (hact / hactoff), a multi-line field, and the quiet action under a card.
 import React from 'react';
 import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
-import { AppSwitch, PressableRow, Spinner, Tap } from '../../components';
+import { AppSwitch, PressableRow, SegmentedControl, Spinner, Tap } from '../../components';
 import { FACES } from '../../components/faces';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotIcon, type BotIconName } from './bot-icons';
+import type { ReasoningLevel } from '../../storage/prefs-store';
+import { effortLabels, toHermesEffort } from '../chat/logic/api';
+import { clampEffortToModel } from '../chat/logic/effort';
 
 /** A face key other than `except` (ren-thinking is a state of ren, not a face). */
 export function randomFace(except: string, pool: readonly string[] = Object.keys(FACES).filter((k) => k !== 'ren-thinking')) {
@@ -40,6 +43,25 @@ export function CardRow({ icon, label, note, value, onPress, disabled, toggle, s
       accessibilityLabel={toggle ? undefined : [label, note, value].filter(Boolean).join('、')} style={style}>{body}</View>;
   }
   return <PressableRow accessibilityLabel={value ? `${label}、${value}` : label} onPress={onPress} style={style}>{body}</PressableRow>;
+}
+
+/** 思考: the levels the Bot's model takes, one tap each (blank until the current one is known); 非対応 when it takes none. */
+export function EffortRow({ model, allowed, value, onChange }: {
+  model: string | null | undefined; allowed: readonly ReasoningLevel[]; value: ReasoningLevel | null; onChange: (level: ReasoningLevel) => void;
+}) {
+  const { theme } = useTheme();
+  if (!allowed.length) return <CardRow icon="brain" label="思考" value="非対応" />;
+  return (
+    <View style={{ paddingLeft: 16, paddingRight: 12, paddingVertical: 12, gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <BotIcon name="brain" size={20} strokeWidth={2} color={theme.fg2} />
+        <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle(), color: theme.fg }}>思考</Text>
+      </View>
+      <SegmentedControl<ReasoningLevel | ''> label="思考" track="seg" stretch compact minWidth={0}
+        value={value ? clampEffortToModel(value, allowed, model) : ''} onChange={(v) => v && onChange(v)}
+        options={allowed.map((v) => ({ value: v, label: effortLabels[toHermesEffort(v)] }))} />
+    </View>
+  );
 }
 
 /** The header's text action: hact (inv) when it can act, hactoff (fill, fg2) when not; a spinner while it works. */

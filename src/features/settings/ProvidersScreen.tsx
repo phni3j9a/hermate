@@ -23,7 +23,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon } from '../connectors/icons';
 import {
-  Loading, MainButton, Note, Notice, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
+  Loading, MainButton, Note, Notice, PlusCircleButton, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
 } from '../connectors/parts';
 import { openInBrowser } from '../connectors/use-connectors';
 import { KeyboardSheet, SecretField, SheetConfirm, TestModeBanner } from '../vault/parts';
@@ -186,17 +186,14 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const row = (e: ProviderEntry) => {
     const sub = providerSub(e) + (e.current ? ' · 使用中' : '');
     // the others (set up on the server, sign-in held back) open their note behind a chevron
-    const pill = connectsHere(e, writable);
+    const canConnect = connectsHere(e, writable);
     return (
       <PressableRow key={e.slug} onPress={() => openSheet(e)} accessibilityLabel={`${e.name}、${e.connected ? '接続済み' : '未接続'}、${sub}`}
-        style={{ height: 68, paddingLeft: 16, paddingRight: pill ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        style={{ height: 68, paddingLeft: 16, paddingRight: canConnect ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <BrandTile slug={e.slug} name={e.name} />
         <TwoLine title={e.name}>{e.connected ? <StatusLine badge={{ tone: 'ok', label: sub, attention: false }} /> : sub}</TwoLine>
-        {pill ? (
-          // visual only: the whole row is the button
-          <View style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.fill, justifyContent: 'center' }}>
-            <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>つなぐ</Text>
-          </View>
+        {canConnect ? (
+          <PlusCircleButton accessibilityLabel={`${e.name} をつなぐ`} onPress={() => openSheet(e)} />
         ) : (
           <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
         )}

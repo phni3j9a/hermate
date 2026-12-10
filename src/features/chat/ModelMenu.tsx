@@ -1,10 +1,11 @@
 // The model popover of D-Home / D-Chat ([[modelpop]]): up to three models of the provider in use, a way to the full
 // picker, and the 思考 segments, under the header pill. A clear veil behind it closes it.
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Text, View, useWindowDimensions } from 'react-native';
 import { AppIcon, Tap, Spinner, SegmentedControl, FloatingPopover, type FloatingPopoverProps } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
-import { coarseEffort, type ReasoningLevel, type ReasoningEffort } from '../../storage/prefs-store';
+import { clampEffortToModel, modelEfforts } from './logic/effort';
+import type { ReasoningLevel } from '../../storage/prefs-store';
 import { effortLabels, shortModelName, toHermesEffort } from './logic/api';
 import { useModelOptions } from './hooks/useModelOptions';
 import { ChatIcon, PopRow } from './parts';
@@ -15,26 +16,22 @@ export interface ModelMenuProps {
   onClose(): void;
   value: { model: string | null; reasoning: ReasoningLevel };
   onPickModel(model: string, provider: string): void;
-  onPickReasoning(effort: ReasoningEffort): void;
+  onPickReasoning(effort: ReasoningLevel): void;
   sessionId?: string;
   onMore?(): void;
 }
 
-const efforts = (['off', 'low', 'medium', 'high'] as const).map((value) => ({
-  value,
-  label: effortLabels[toHermesEffort(value)],
-}));
-
-const WIDTH = 268;
+const useMenuWidth = () => Math.min(304, useWindowDimensions().width - 24);
 
 export function useModelMenu() {
+  const WIDTH = useMenuWidth();
   const pill = React.useRef<React.ComponentRef<typeof View>>(null);
   const [anchor, setAnchor] = React.useState<FloatingPopoverProps['anchor']>();
   const [visible, setVisible] = React.useState(false);
   const openMenu = React.useCallback(() => pill.current?.measureInWindow((x, y, width, height) => {
     setAnchor({ x: x + (width - WIDTH) / 2, y, width: WIDTH, height });
     setVisible(true);
-  }), []);
+  }), [WIDTH]);
   const closeMenu = React.useCallback(() => setVisible(false), []);
   return { pill, anchor, visible, openMenu, closeMenu };
 }
@@ -55,7 +52,7 @@ export function ModelPill({ model, menu }: { model: string; menu: ReturnType<typ
 
 export function ModelMenu(props: ModelMenuProps) {
   return (
-    <FloatingPopover visible={props.visible} onClose={props.onClose} anchor={props.anchor} align="left" width={WIDTH} accessibilityLabel="モデルを選択">
+    <FloatingPopover visible={props.visible} onClose={props.onClose} anchor={props.anchor} align="left" width={useMenuWidth()} accessibilityLabel="モデルを選択">
       <Menu {...props} />
     </FloatingPopover>
   );
@@ -69,6 +66,8 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
     o.providers.find((p) => p.slug === o.provider && (!model || p.models?.includes(model))) ??
     o.providers.find((p) => model && p.models?.includes(model)) ??
     o.providers.find((p) => p.models?.length);
+  const provider = model === o.model ? o.provider ?? group?.slug : group?.slug;
+  const allowed = modelEfforts(o, model, provider);
   const choices = [
     ...new Set([...(model && group?.models?.includes(model) ? [model] : []), ...(group?.models ?? [])]),
   ].slice(0, 3);
@@ -103,11 +102,14 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
           trailing={<ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />}
         />
       ) : null}
-      <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
-      <View style={{ paddingTop: 4, paddingRight: 6, paddingBottom: 6, paddingLeft: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <Text style={{ fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>思考</Text>
-        <SegmentedControl label="思考" track="seg" value={coarseEffort(value.reasoning)} options={efforts} onChange={onPickReasoning} />
-      </View>
+      {allowed.length ? <>
+        <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
+        <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 6 }}>
+          <Text style={{ paddingLeft: 8, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>思考</Text>
+          <SegmentedControl label="思考" track="seg" stretch compact minWidth={0} value={clampEffortToModel(value.reasoning, allowed, model)}
+            options={allowed.map(value => ({ value, label: effortLabels[toHermesEffort(value)] }))} onChange={onPickReasoning} />
+        </View>
+      </> : null}
     </View>
   );
 }

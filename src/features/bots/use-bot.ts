@@ -9,6 +9,8 @@ export function useBot(profile: string) {
   const meta = readBotMeta(row), fallback = row ?? { name: profile, path: '' };
   return { row, meta, name: displayName(fallback, meta), tag: botTag(fallback, meta), face: faceKeyOf(fallback, meta) };
 }
+/** Each open BotChat's live session by profile: a 思考 change from BotDetail / BotEdit reaches its running agent at once. */
+export const liveBotSession = new Map<string, string>();
 interface Entry { profile: string; uri?: string }
 const cache = new Map<string, Entry>();
 const listeners = new Set<() => void>();

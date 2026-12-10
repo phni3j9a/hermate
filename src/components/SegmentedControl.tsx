@@ -19,10 +19,12 @@ export interface SegmentedControlProps<T extends string> {
   minWidth?: number;
   /** Segments share the width of the track. */
   stretch?: boolean;
+  /** Narrow label padding, so up to seven short labels share one row (the model popover's 思考). */
+  compact?: boolean;
 }
 
 export function SegmentedControl<T extends string>({
-  options, value, onChange, label, track = 'seg0', minWidth = 44, stretch,
+  options, value, onChange, label, track = 'seg0', minWidth = 44, stretch, compact,
 }: SegmentedControlProps<T>) {
   const { theme } = useTheme();
   // segment boxes by value (onLayout); the pill's x / width on the UI thread, hidden until first placed
@@ -68,7 +70,7 @@ export function SegmentedControl<T extends string>({
               if (o.value === valueRef.current) place();
             }}
             style={{ height: 44, marginVertical: -4, justifyContent: 'center', flex: stretch ? 1 : undefined }}>
-            <View style={{ minWidth, height: 30, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ minWidth, height: 30, paddingHorizontal: compact ? 2 : 10, alignItems: 'center', justifyContent: 'center' }}>
               <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
             </View>
           </Tap>

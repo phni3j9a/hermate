@@ -65,17 +65,8 @@ export function useChatThread({
       else {
         const prefs = await loadPrefs();
         if (!s.active) throw Error('チャットを閉じました');
-        const model = s.draft?.model ?? prefs.defaultModel;
-        // prefs keep only the model id; name its provider so the server does not guess
-        const provider =
-          s.draft?.provider ??
-          (model ? await api.modelOptions(client).then((o) => api.providerForModel(o, model), () => null) : null);
-        v = await api.createChat(client, {
-          model,
-          provider,
-          reasoning: api.toHermesEffort(reasoningLevelOf(prefs)),
-          ...s.draft,
-        });
+        // no model unless one was picked here: the server starts it on its default model (set from the app, profiles.configure)
+        v = await api.createChat(client, { reasoning: api.toHermesEffort(reasoningLevelOf(prefs)), ...s.draft });
       }
       if (!s.active) {
         detach(v);
@@ -266,8 +257,8 @@ export function useChatThread({
     answerClarify: (p: PendingPrompt, a: string) => answer(p, a, false),
     setModel: async (model: string, provider: string) => {
       const s = scope.current;
-      if (s?.active && !s.snap && !storedSessionId && !s.opening) s.draft = { ...s.draft, model, provider };
-      else await change('model', { model, provider });
+      if (s?.active && !s.snap && !storedSessionId && !s.opening) { s.draft = { ...s.draft, model, provider }; return true; }
+      return change('model', { model, provider });
     },
     setReasoning: async (e: ReasoningLevel | api.HermesEffort) => {
       const s = scope.current,

@@ -183,6 +183,21 @@ export function Waiting({ label, small }: { label: string; small?: boolean }) {
 }
 
 // ---------------------------------------------------------------- buttons
+export function PlusCircleButton({ accessibilityLabel, onPress, busy = false, disabled = false }: {
+  accessibilityLabel: string; onPress: () => void; busy?: boolean; disabled?: boolean;
+}) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy}
+      onPress={onPress} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, opacity: disabled ? 0.6 : 1,
+        alignItems: 'center', justifyContent: 'center' }}>
+        {busy ? <Spinner size={16} /> : <Icon name="plus" size={18} strokeWidth={2.2} color={theme.fg} />}
+      </View>
+    </Tap>
+  );
+}
+
 /**
  * A small action in a row (pillhit + pill, pill2 on a card). `busy` shows a spinner; the pill is keyed by its state so
  * a change remounts it instead of recolouring it.

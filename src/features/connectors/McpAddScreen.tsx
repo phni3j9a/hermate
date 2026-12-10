@@ -16,7 +16,7 @@ import type { McpCatalogEntry } from '../../hermes/vendor/gateway-contract.gener
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { Icon } from './icons';
-import { Field, HeaderAction, McpTile, Loading, Note, Notice, Radio, RowPill, SearchField } from './parts';
+import { Field, HeaderAction, McpTile, Loading, Note, Notice, PlusCircleButton, Radio, SearchField } from './parts';
 import { useRemote } from './use-connectors';
 
 const TABS = [{ value: 'preset', label: 'おすすめ' }, { value: 'custom', label: '自分で設定' }] as const;
@@ -144,7 +144,7 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
                         <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>追加済み</Text>
                       </View>
                     ) : (
-                      <RowPill label="追加" busy={busy} disabled={(!!adding && !busy) || !catalog.connected}
+                      <PlusCircleButton busy={busy} disabled={(!!adding && !busy) || !catalog.connected}
                         accessibilityLabel={`${entry.name} を追加`} onPress={() => addPreset(entry)} />
                     )}
                   </View>

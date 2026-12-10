@@ -24,6 +24,7 @@ import MessageCircleQuestion from 'lucide-react-native/icons/message-circle-ques
 import Square from 'lucide-react-native/icons/square';
 import Inbox from 'lucide-react-native/icons/inbox';
 import CircleStop from 'lucide-react-native/icons/circle-stop';
+import Brain from 'lucide-react-native/icons/brain';
 import { AppIcon, type IconName } from '../../components/AppIcon';
 import { useTheme } from '../../theme';
 
@@ -31,7 +32,7 @@ const extra = { star: Star, pencil: Pencil, copy: Copy, folder: Folder, 'folder-
   'calendar-clock': CalendarClock, puzzle: Puzzle, bell: Bell, cpu: Cpu, 'sliders-horizontal': SlidersHorizontal,
   dices: Dices, image: Image, camera: Camera, sparkles: Sparkles, info: Info, history: History, 'arrow-up-left': ArrowUpLeft,
   'circle-x': CircleX, 'search-x': SearchX, 'rotate-cw': RotateCw, 'shield-alert': ShieldAlert, 'message-circle-question': MessageCircleQuestion,
-  square: Square, inbox: Inbox, 'circle-stop': CircleStop };
+  square: Square, inbox: Inbox, 'circle-stop': CircleStop, brain: Brain };
 export type BotIconName = IconName | keyof typeof extra;
 export function BotIcon({ name, size = 24, strokeWidth = 2, color }: { name: BotIconName; size?: number; strokeWidth?: number; color?: string }) {
   const { theme } = useTheme();

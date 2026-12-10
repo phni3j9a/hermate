@@ -50,13 +50,14 @@ import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { useTheme } from '../theme';
-import type { ChatStackParamList, MainTabParamList, RootStackParamList } from './types';
+import type { BotsStackParamList, ChatStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const ChatStack = createNativeStackNavigator<ChatStackParamList>();
+const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-/** The Chat stack and Bots screen draw the input half of the dock above the tab bar. */
+/** Every screen in Chat and Bots supplies its own backing below the input dock. */
 const DOCKED = ['Chat', 'Bots'] as const;
 
 function ChatScreens() {
@@ -67,6 +68,17 @@ function ChatScreens() {
       <ChatStack.Screen name="ChatThread" component={ChatThreadScreen} options={{ animation: 'fade' }}
         getId={({ params }) => params?.storedSessionId} />
     </ChatStack.Navigator>
+  );
+}
+
+function BotsScreens() {
+  const { theme } = useTheme();
+  return (
+    <BotsStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
+      <BotsStack.Screen name="BotsHome" component={BotsScreen} />
+      <BotsStack.Screen name="BotChat" component={BotChatScreen} getId={({ params }) => params.profile} />
+      <BotsStack.Screen name="Group" component={GroupScreen} getId={({ params }) => params.groupId} />
+    </BotsStack.Navigator>
   );
 }
 
@@ -93,7 +105,8 @@ function MainTabs() {
       tabBar={(props) => <KeyboardAwareTabs {...props} />}
     >
       <Tab.Screen name="Chat" component={ChatScreens} />
-      <Tab.Screen name="Bots" component={BotsScreen} />
+      {/* Root notification links target child routes even before the first Bots tab visit. */}
+      <Tab.Screen name="Bots" component={BotsScreens} options={{ lazy: false }} />
       <Tab.Screen name="Connectors" component={ConnectorsScreen} />
     </Tab.Navigator>
   );
@@ -167,7 +180,6 @@ export function AppNavigator() {
             <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
             <Stack.Screen name="Archive" component={ArchiveScreen} />
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
-            <Stack.Screen name="BotChat" component={BotChatScreen} />
             <Stack.Screen name="BotDetail" component={BotDetailScreen} />
             <Stack.Screen name="BotEdit" component={BotEditScreen} />
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
@@ -187,7 +199,6 @@ export function AppNavigator() {
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
-            <Stack.Screen name="Group" component={GroupScreen} />
             <Stack.Screen name="GroupNew" component={GroupNewScreen} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />
             <Stack.Screen name="Computer" component={ComputerScreen} />

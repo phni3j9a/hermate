@@ -4,22 +4,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
+import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_RE } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
+import type { ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { SheetRow } from '../groups/group-parts';
-import { setBotModel, shortModelName } from '../chat/logic/api';
+import { getProfileReasoning, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
 import { BotIcon, type BotIconName } from './bot-icons';
-import { AreaField, CardRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
+import { AreaField, CardRow, EffortRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { DeleteBotDialog } from './BotMenuSheet';
 import { useToast } from './Toast';
-import { useBot, useBotAvatar } from './use-bot';
+import { liveBotSession, useBot, useBotAvatar } from './use-bot';
 
 function LookPill({ icon, label, onPress }: { icon: BotIconName; label: string; onPress: () => void }) {
   const { theme } = useTheme();
@@ -76,6 +78,14 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const [choice, setChoice] = useState<ModelChoice | null>(null);
   const model = profile ? bot.row?.model : choice?.model;
   const made = useRef<string | null>(null); // a created Bot whose model or picture may still need saving
+  const [askModel, setAskModel] = useState<string | null>(null); // the server's question about a guarded model
+  // 思考: what the profile holds (a fresh one thinks at Hermes' default, which config.get reports as medium)
+  const loadedEffort = useRef<ReasoningLevel | null>(profile ? null : 'medium');
+  const [effort, setEffort] = useState<ReasoningLevel | null>(loadedEffort.current);
+  const options = useModelOptions(undefined, profile);
+  const own = profile ? (bot.row?.model ? { model: bot.row.model, provider: bot.row.provider } : null) : choice;
+  const botModel = own?.model ?? options.model;
+  const allowed = modelEfforts(options, botModel, own ? own.provider : options.provider);
 
   const n = name.trim(), d = desc.trim();
   const slug = botProfileIdentity(n).slug;
@@ -104,14 +114,29 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     return () => { live = false; };
   }, [client, profile]);
 
+  useEffect(() => {
+    if (!profile) return;
+    let live = true;
+    getProfileReasoning(client, profile).then((v) => {
+      if (!live) return;
+      loadedEffort.current = v;
+      setEffort((e) => e ?? v); // a pick made while it loaded stays
+    }, () => {});
+    return () => { live = false; };
+  }, [client, profile]);
+
   const reroll = () => setAvatarDraft(key, {
     face: randomFace(face), custom: true, ...(image ? { image: picture ? null : undefined } : {}),
   });
 
-  async function save() {
+  async function save(confirmExpensive = false) {
     if (!n || badName || busy) return;
+    setAskModel(null);
     setBusy('save');
     try {
+      // a level the (newly picked) model does not take is saved as the one shown for it
+      const level = effort && allowed.length ? clampEffortToModel(effort, allowed, botModel) : effort;
+      const newEffort = level && level !== loadedEffort.current ? level : null;
       const look = { shape: face, custom: draft.custom };
       // an untouched look is not written back (it may be a Desktop shape this app cannot draw)
       const touched = draft.custom !== init.look.custom || (draft.custom && draft.face !== init.look.face);
@@ -124,14 +149,18 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         if (draft.image !== undefined) await setAvatar(profile, draft.image);
         await saveMeta(profile, { ...(touched && look), title: n, description: d,
           ...(draft.image !== undefined && { imageKind: draft.image ? 'photo' : 'shape' }) });
+        if (newEffort) await setProfileReasoning(client, profile, newEffort, liveBotSession.get(profile));
       } else {
         made.current ??= await createBot({ name: n, description: d, soul: soul.trim(), meta: { ...look, created: Date.now(), description: d } });
         if (draft.image) {
           await setAvatar(made.current, draft.image);
           await saveMeta(made.current, { imageKind: 'photo' });
         }
+        // 思考 before the model: declining a guarded model below keeps it
+        if (newEffort) await setProfileReasoning(client, made.current, newEffort);
         if (choice) {
-          await setBotModel(client, made.current, choice.model, choice.provider);
+          const r = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive });
+          if (!r.ok) return setAskModel(r.confirmMessage); // created already: 作成 again (or the dialog) resumes from here
           await client.refreshProfiles().catch(() => {}); // saved already: a failed list read must not hold the form
         }
       }
@@ -147,7 +176,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     if (!profile) return;
     setAsking(false);
     setBusy('delete');
-    deleteBot(profile).then(() => navigation.popToTop(), (e: unknown) => {
+    deleteBot(profile).then(() => navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotsHome', pop: true } }), (e: unknown) => {
       toast.show(guardMessage(e));
       setBusy(null);
     });
@@ -189,6 +218,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : '既定のモデル'}
             onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : () => setModelOpen(true)} />
           <Separator left={48} />
+          <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
+          <Separator left={48} />
           <CardRow icon="sliders-horizontal" label="詳細設定" value="スキル、ツール、MCP" disabled={!profile}
             onPress={() => profile && navigation.navigate('Skills', { profile })} />
         </Card>
@@ -209,6 +240,10 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
       <BottomSheet title="モデル" visible={modelOpen} onClose={() => setModelOpen(false)}>
         <DraftModelList choice={choice} pick={(c) => { hapticSelection(); setChoice(c); setModelOpen(false); }} />
       </BottomSheet>
+      <ConfirmDialog visible={askModel != null} title="モデルを変更しますか？" body={askModel ?? ''} confirmLabel="変更" confirmIcon="check"
+        // the Bot exists already: declining the model leaves its edit form, not a create form that would not save again
+        onCancel={() => { setAskModel(null); if (made.current) navigation.replace('BotEdit', { profile: made.current }); }}
+        onConfirm={() => void save(true)} />
       <DeleteBotDialog visible={asking} name={bot.name} onCancel={() => setAsking(false)} onConfirm={remove} />
       {toast.node}
     </KeyboardAvoidingView>
