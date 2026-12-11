@@ -6,21 +6,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Text, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HeaderCircleButton, ScreenHeader, Spinner, TAB_ROW, useDockFoot } from '../../components';
-import { useAuthState } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ChatStackScreenProps } from '../../navigation/types';
 import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
 import { ProjectGreeting, ProjectLabel, ProjectSheet, choiceTag } from './ProjectPicker';
-import { useChatThread } from './hooks/useChatThread';
+import { useChatThread, type SlashUi } from './hooks/useChatThread';
+import { useSlashCompletions } from './hooks/useSlashCompletions';
 import { useProjects } from './hooks/useProjects';
 import { setSessionModelSwitch } from './session-model-handoff';
 import { useModelOptions } from './hooks/useModelOptions';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
-import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
+import { chatProfile, modelOptions, shortModelName, type ApprovalChoice } from './logic/api';
 import { takeHandoff } from './logic/attachments';
 import { baseName, sessionProject, type ProjectChoice } from './logic/projects';
+import { findModel, routeSlash } from './logic/slash';
 import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
 import { DictationStatus } from './thread/DictateBar';
@@ -30,9 +32,10 @@ import { friendlyError } from './thread/format';
 import { useKeyboardHeight } from './thread/hooks';
 import { Icon } from './thread/Icon';
 import { useComposerDraft, useFlash } from './thread/InputBar';
-import { SystemLine, Turn, UserBubble } from './thread/Messages';
+import { CommandRow, SystemLine, Turn, UserBubble } from './thread/Messages';
 import { ApprovalCard, ClarifyCard } from './thread/PromptCards';
 import { buildRows, makeAnchor, type NoteAnchor, type Row } from './thread/rows';
+import { SlashCompletions } from './thread/SlashCompletions';
 import { ToolDetailSheet } from './thread/ToolDetailSheet';
 import { WaitingRow } from './thread/TurnParts';
 
@@ -53,12 +56,15 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   });
   const [projectSheet, setProjectSheet] = useState(false);
   const projects = useProjects();
-  const chat = useChatThread({ storedSessionId, initialPrompt, initialAttachments, cwd: project?.cwd });
+  // a slash command typed on Home arrives as the initial prompt; what it leaves to this screen comes back here
+  const slashUi = useRef<(r: SlashUi) => void>(() => {});
+  const chat = useChatThread({ storedSessionId, initialPrompt, initialAttachments, cwd: project?.cwd, onSlash: (r) => slashUi.current(r) });
   const { state } = chat;
   // the hook's functions are new on every render; rows get stable wrappers that call the latest ones
   const live = useRef(chat);
   live.current = chat;
-  const snap = useAuthState();
+  const snap = useAuthState(),
+    client = useHermesClient();
   const connected = snap.state === 'connected';
   const prefs = usePrefs();
   const options = useModelOptions(state.sessionId ?? undefined);
@@ -115,7 +121,12 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const lastUser = state.items.findLast((i) => i.type === 'user');
   const regenOk = !(lastUser?.type === 'user' && lastUser.attachments?.some((a) => !/^file:/.test(a.uri)));
   const typed = text.trim();
-  const canSend = canAct && (typed !== '' || draft.items.length > 0) && !draft.preparing;
+  // a `/command` runs instead of being sent: also during a reply (/stop, /status), and it leaves the attachments be
+  const slashLine = routeSlash(text.trimStart()) ? typed : null;
+  const slash = useSlashCompletions(text, state.sessionId);
+  const canSend = slashLine
+    ? connected && !state.banner && !sending
+    : canAct && (typed !== '' || draft.items.length > 0) && !draft.preparing;
 
   // "再接続しました" for a moment after an outage ends
   const lost = useRef(false);
@@ -152,9 +163,27 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
   // --- actions ---
   const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
+  const onSlashUi = async (r: SlashUi) => {
+    if (r.prefill !== undefined) setText((t) => t || r.prefill!); // never over something typed meanwhile
+    if (r.ui === 'new') newChat();
+    else if (r.ui === 'model') {
+      if (!r.arg) return menu.openMenu();
+      // from Home the list may not be loaded yet
+      const list = options.providers.length ? options : await modelOptions(client, state.sessionId ?? undefined).catch(() => options);
+      const hit = findModel(list, r.arg, provider);
+      if (!hit) return showFlash(`モデル「${r.arg}」が見つかりません`);
+      if (await pickRef.current(hit.model, hit.provider)) showFlash(`モデルを ${shortModelName(hit.model)} に切り替えました`);
+    }
+  };
+  slashUi.current = (r) => void onSlashUi(r);
   const onSend = () => {
     if (!canSend) return;
     setText('');
+    if (slashLine) {
+      void chat.runSlash(slashLine).then((r) => slashUi.current(r));
+      toBottom();
+      return;
+    }
     draft.clear();
     void chat.send(typed, undefined, draft.items);
     toBottom();
@@ -202,7 +231,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   };
 
   const renderItem: ListRenderItem<Row> = ({ item }) => (
-    <View style={item.kind === 'system' ? { paddingTop: 12, marginBottom: -8 } : { paddingTop: 20 }}>
+    <View style={item.kind === 'system' ? { paddingTop: 12, marginBottom: -8 } : item.kind === 'command' ? { paddingTop: 16 } : { paddingTop: 20 }}>
       {item.kind === 'user' ? (
         <UserBubble item={item.item} canRetry={canRetry} onRetry={onRetry} onDelete={onDelete} />
       ) : item.kind === 'turn' ? (
@@ -215,6 +244,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
           onRegenerate={onRegenerate}
           onChangeModel={menu.openMenu}
         />
+      ) : item.kind === 'command' ? (
+        <CommandRow item={item.item} onDismiss={onDelete} />
       ) : (
         <SystemLine row={item} />
       )}
@@ -316,13 +347,18 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         onSend={onSend}
         onStop={() => void chat.stop()}
         canSend={canSend}
-        running={state.running}
+        running={state.running && !slashLine}
         canStop={canStop(state)}
         offline={!connected || !!state.banner}
         bottom={bottom}
         onHeight={setDock}
         notice={notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
       />
+
+      {/* over the input bar, outside the composer: Android takes no touch past a parent's bounds */}
+      {slash.items.length ? (
+        <SlashCompletions items={slash.items} bottom={bottom + dock} onPick={(item) => setText(slash.accept(item))} />
+      ) : null}
 
       {bannerKind ? (
         <ChatBanner

@@ -1,10 +1,12 @@
 // The rows of a conversation: the person's bubble ([[mine]], with D-ChatError's unsent line), a reply turn
-// ([[turn]]: text, thinking, tools, notes, then copy / regenerate), and a quiet system line.
+// ([[turn]]: text, thinking, tools, notes, then copy / regenerate), a quiet system line, and a slash command's
+// own outlined block (the typed line and what it answered).
 import React, { memo, useRef, useState } from 'react';
 import { Animated, Easing, Text, View } from 'react-native';
 import Motion, { useAnimatedStyle, useDerivedValue, withSpring } from 'react-native-reanimated';
 import { SPRING_SNAPPY, PillButton, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../../components';
 import { fontStyle, useTheme } from '../../../theme';
+import type { CommandItem } from '../logic/thread';
 import { MessageAttachments } from './Attachments';
 import { errorDetail, turnErrorBody } from './format';
 import { useCopy, useDelayed } from './hooks';
@@ -225,3 +227,75 @@ export const Turn = memo(function Turn({ row, pulse, canAct, canRegen = true, on
 export function SystemLine({ row }: { row: Extract<Row, { kind: 'system' }> }) {
   return <NoteLine note={row.note} />;
 }
+
+const OUTPUT = { fontSize: 14, lineHeight: 22 };
+const FOLD = 260;
+
+/** Command output is often plain terminal text: its single line breaks are kept (as Markdown hard breaks), except
+ *  inside fenced code. */
+function keepLines(text: string): string {
+  let code = false;
+  return text.split('\n').map((l) => {
+    if (/^\s{0,3}(`{3,}|~{3,})/.test(l)) code = !code;
+    return code || !l.trim() ? l : l + '  ';
+  }).join('\n');
+}
+
+export const CommandRow = memo(function CommandRow({ item, onDismiss }: { item: CommandItem; onDismiss(id: string): void }) {
+  const { theme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(0);
+  const pending = item.tone === 'pending';
+  const long = !pending && full > FOLD + 1;
+  return (
+    <View style={{ borderRadius: 18, borderWidth: 1, borderColor: theme.line, paddingLeft: 14, paddingBottom: long ? 0 : 14 }}>
+      <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: pending ? 14 : 0 }}>
+        <Icon name="terminal" size={15} strokeWidth={2.2} color={theme.fg2} />
+        <Text numberOfLines={1} accessibilityLabel={`コマンド ${item.command}`}
+          style={{ flex: 1, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{item.command}</Text>
+        {pending ? null : (
+          <Tap accessibilityLabel="この結果を閉じる" onPress={() => onDismiss(item.id)}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="x" size={16} strokeWidth={2.2} color={theme.fg2} />
+          </Tap>
+        )}
+      </View>
+      {pending ? (
+        <View accessible accessibilityLiveRegion="polite" accessibilityLabel={item.text}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 14 }}>
+          <Spinner size={14} />
+          <Text style={{ flexShrink: 1, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{item.text}</Text>
+        </View>
+      ) : (
+        // closed, the output stops at FOLD; the inner view keeps its full height, which says whether it overflows
+        <View style={{ maxHeight: open ? undefined : FOLD, overflow: 'hidden', paddingRight: 14 }}>
+          <View onLayout={(e) => setFull(e.nativeEvent.layout.height)}>
+            {item.tone === 'error' ? (
+              <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <View style={{ height: 22, justifyContent: 'center' }}>
+                  <Icon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />
+                </View>
+                <Text selectable style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg }}>{item.text}</Text>
+              </View>
+            ) : (
+              <Markdown text={keepLines(item.text)} base={OUTPUT} />
+            )}
+          </View>
+          {long && !open ? (
+            <View pointerEvents="none"
+              style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 44, backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg})` }} />
+          ) : null}
+        </View>
+      )}
+      {long ? (
+        <Tap accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
+          style={{ alignSelf: 'flex-start', height: 44, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg2 }}>{open ? '閉じる' : 'すべて表示'}</Text>
+          <View style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }}>
+            <Icon name="chevron-down" size={14} strokeWidth={2.4} color={theme.fg2} />
+          </View>
+        </Tap>
+      ) : null}
+    </View>
+  );
+});

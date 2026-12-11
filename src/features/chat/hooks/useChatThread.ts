@@ -4,11 +4,13 @@ import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
+import { directiveStep, routeSlash, slashErrorText, type NativeAction } from '../logic/slash';
 import {
   canStop,
   initialThread,
   threadReducer,
   type ChatSnapshot,
+  type CommandTone,
   type PendingPrompt,
   type ThreadAction,
 } from '../logic/thread';
@@ -23,7 +25,10 @@ type Scope = {
   sendLock: boolean;
   older: boolean;
   dirty: boolean;
+  compacting?: boolean;
 };
+/** What a slash command leaves the screen to do: its own UI (`new` / `model`), or text to put back in the input. */
+export type SlashUi = { ui?: Extract<NativeAction, 'new' | 'model'>; arg?: string; prefill?: string };
 /** How long a running turn may go without a frame before the live owner is asked whether it still runs. */
 const STALL_MS = 20000;
 // shortcut: an image or file known only from a stored row (no local copy) cannot be sent again, so the screens
@@ -34,7 +39,15 @@ export function useChatThread({
   initialPrompt,
   initialAttachments,
   cwd,
-}: { storedSessionId?: string; initialPrompt?: string; initialAttachments?: Attachment[]; cwd?: string | null } = {}) {
+  onSlash,
+}: {
+  storedSessionId?: string;
+  initialPrompt?: string;
+  initialAttachments?: Attachment[];
+  cwd?: string | null;
+  /** What an initial prompt that is a slash command (typed on Home) leaves the screen to do. */
+  onSlash?: (r: SlashUi) => void;
+} = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
   const [state, dispatch] = useReducer(threadReducer, initialThread),
@@ -46,11 +59,15 @@ export function useChatThread({
   const prompt = useRef(initialPrompt);
   prompt.current = initialPrompt;
   const firstAttachments = useRef(initialAttachments ?? []);
+  const slashDone = useRef(onSlash);
+  slashDone.current = onSlash;
   // the project folder picked for a new chat, read when it is created (its first send)
   const folder = useRef(cwd);
   folder.current = cwd;
   // what each submission id was sent with: an uncertain replay must be byte-identical (file.attach names a new copy)
   const submitted = useRef(new Map<string, { text: string; attachments: { path: string; mime: string }[] }>());
+  // a row whose bubble is not what was sent (a skill shows `/work …`, sends the skill body): its sent text, by row id
+  const wires = useRef(new Map<string, string>());
   function apply(s: Scope, a: ThreadAction) {
     if (s.active) dispatch(a);
   }
@@ -108,13 +125,16 @@ export function useChatThread({
     return s.opening;
   }
   /** `row` resends an existing user row: under its own submission id (an idempotent replay) or a new one.
-   *  Attachments are staged on the session first (image.attach_bytes / file.attach), each time it is sent. */
-  async function send(text: string, row?: { id: string; submissionId: string }, attachments: Attachment[] = []) {
+   *  Attachments are staged on the session first (image.attach_bytes / file.attach), each time it is sent.
+   *  `wire`: what is sent when it is not the shown `text` (a skill command's body). */
+  async function send(text: string, row?: { id: string; submissionId: string }, attachments: Attachment[] = [], wire?: string) {
     const s = scope.current;
     if (!s?.active || s.sendLock || !(text.trim() || attachments.length)) return;
     s.sendLock = true;
     setError(null);
     const id = row?.submissionId ?? api.uuid();
+    if (wire !== undefined) wires.current.set(row?.id ?? id, wire);
+    else wire = row ? wires.current.get(row.id) : undefined;
     apply(s, { type: 'submitLocal', id: row?.id ?? id, text, submissionId: id, attachments, at: Date.now() });
     try {
       const v = await open(s);
@@ -123,7 +143,7 @@ export function useChatThread({
       if (!payload) {
         const staged = await stageAttachments(client, api.chatProfile(), v.session_id, attachments, deviceIO);
         if (!s.active) return;
-        payload = { text: promptText(text, staged), attachments: staged.attachments };
+        payload = { text: promptText(wire ?? text, staged), attachments: staged.attachments };
         if (attachments.length) submitted.current.set(id, payload);
       }
       const r = await api.submitPrompt(client, v.session_id, payload.text, id, payload.attachments);
@@ -162,7 +182,9 @@ export function useChatThread({
         started = true;
         if ((prompt.current || firstAttachments.current.length) && !initialSent.current) {
           initialSent.current = true;
-          void send(prompt.current ?? '', undefined, firstAttachments.current);
+          const first = prompt.current ?? '';
+          if (routeSlash(first) && !firstAttachments.current.length) void runSlash(first.trim()).then((r) => slashDone.current?.(r));
+          else void send(first, undefined, firstAttachments.current);
         } else if (storedSessionId) void open(s).catch((e) => fail(s, e));
       } else if (s.dirty && !s.opening && (s.snap || storedSessionId)) {
         s.dirty = false;
@@ -251,9 +273,13 @@ export function useChatThread({
       resendable(i.attachments),
     );
   };
-  const regenerate = () => {
+  const regenerate = async () => {
     const i = state.items.filter((x) => x.type === 'user').at(-1);
-    return i?.type === 'user' ? send(i.text, undefined, resendable(i.attachments)) : Promise.resolve();
+    if (i?.type !== 'user') return;
+    const wire = wires.current.get(i.id);
+    // a skill turn read back from the transcript shows its invocation (`/work …`): run it again, never send it as is
+    if (wire === undefined && i.skill) slashDone.current?.(await runSlash(i.text));
+    else await send(i.text, undefined, resendable(i.attachments), wire);
   };
   function answer(p: PendingPrompt, value: string, approval: boolean) {
     return act(async (s, id) => {
@@ -281,9 +307,100 @@ export function useChatThread({
       await api.mutateSession(client, id, op, payload, { revision: v.revision, generation: v.generation });
       if (s.active) await open(s, true);
     });
+  /** Adds or replaces the command row `id` (`text` null: removes it). */
+  function note(s: Scope, id: string, command: string, text: string | null, tone: CommandTone = 'ok') {
+    apply(s, text === null ? { type: 'discard', id } : { type: 'command', id, command, text, tone });
+  }
+  /** /compact: the server summarises the conversation (session.compress), then the thread reloads. Also the context
+   *  sheet's button (#57). A fresh chat has nothing to compress and is not created for it. */
+  async function compact(focus = '', id = 'cmd:' + api.uuid()): Promise<boolean> {
+    const s = scope.current,
+      line = '/compact' + (focus ? ' ' + focus : '');
+    if (!s?.active || s.compacting) return false;
+    if (!s.snap && !s.opening && !storedSessionId) {
+      note(s, id, line, 'まだ圧縮する会話がありません');
+      return false;
+    }
+    s.compacting = true;
+    note(s, id, line, '会話を圧縮しています…', 'pending');
+    try {
+      const v = await open(s),
+        t = latest.current;
+      const r = await api.compressSession(client, v.session_id, focus, { revision: t.revision, generation: t.generation });
+      if (!s.active) return false;
+      // `--preview`: a read-only report, nothing changed
+      if (r.status === 'preview') {
+        note(s, id, line, Array.isArray(r.lines) ? r.lines.join('\n') : '（出力はありません）');
+        return true;
+      }
+      // the conversation goes on in a new stored segment (_mutation_publish.py); only a reload shows the shorter
+      // transcript (and the context figures after it)
+      if (r.status !== 'noop') {
+        if (typeof r.target_session_id === 'string' && s.snap) s.snap = { ...s.snap, stored_session_id: r.target_session_id };
+        await open(s, true).catch((e) => fail(s, e));
+      }
+      const m = (r.summary ?? {}) as Record<string, unknown>;
+      const summary = [m.headline, m.token_line, m.note].filter((x) => typeof x === 'string' && x).join('\n');
+      const kept = typeof r.message_count === 'number' ? r.message_count : null;
+      // a failed summary keeps the history as it was (noop + aborted)
+      const aborted = m.aborted === true || r.status === 'aborted';
+      note(s, id, line, summary || (aborted ? '会話を圧縮できませんでした' : r.status === 'noop' ? '圧縮するものはありませんでした'
+        : kept !== null ? `会話を圧縮しました（${kept} 件のメッセージを保持）` : '会話を圧縮しました'), aborted ? 'error' : 'ok');
+      return !aborted;
+    } catch (e) {
+      note(s, id, line, slashErrorText(e), 'error');
+      return false;
+    } finally {
+      s.compacting = false;
+    }
+  }
+  /** Runs a typed `/command` line instead of sending it: the app's own commands here or on the screen (SlashUi),
+   *  the rest on the server (slash.exec, else command.dispatch as Desktop does), its answer as a command row. */
+  async function runSlash(line: string, depth = 0, id = 'cmd:' + api.uuid()): Promise<SlashUi> {
+    const s = scope.current,
+      route = routeSlash(line);
+    if (!s?.active || !route) return {};
+    if (route.kind === 'native') {
+      if (depth) note(s, id, line, null); // an alias that landed here leaves no pending row
+      if (route.action === 'compact') await compact(route.arg, id);
+      else if (route.action === 'stop') {
+        if (canStop(latest.current)) await stop();
+        else note(s, id, line, '止める応答はありません');
+      } else return { ui: route.action, arg: route.arg };
+      return {};
+    }
+    note(s, id, line, '実行しています…', 'pending');
+    try {
+      const v = await open(s);
+      const step = directiveStep(await api.runCommand(client, v.session_id, route.name, route.arg), line, route.arg);
+      if (!s.active) return {};
+      if (step.kind === 'show') {
+        note(s, id, line, step.text, step.tone);
+        return {};
+      }
+      if (step.kind === 'alias') {
+        if (depth >= 4) throw Error('コマンドの別名が循環しています');
+        return runSlash(step.line, depth + 1, id);
+      }
+      note(s, id, line, step.notice || null);
+      if (step.kind === 'prefill') return { prefill: step.text };
+      // shortcut: no next-turn queue in this app; a prompt command during a reply (or a send) goes back to the input
+      if (latest.current.running || s.sendLock) {
+        note(s, id, line, '応答の実行中は送れません。終わってからもう一度送ってください', 'error');
+        return { prefill: line };
+      }
+      await send(step.display, undefined, [], step.message);
+      return {};
+    } catch (e) {
+      note(s, id, line, slashErrorText(e), 'error');
+      return {};
+    }
+  }
   return {
     state,
     send,
+    runSlash,
+    compact,
     stop,
     retry,
     regenerate,
