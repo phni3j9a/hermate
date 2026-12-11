@@ -161,7 +161,7 @@ export async function disablePush(deps: PushDeps): Promise<PushStatus> {
   return { phase: 'off', creds: null, error };
 }
 
-export const TEST_PREVIEW = { title: 'HerMate', body: 'テスト通知です。内容はこの端末で開いています。' } as const;
+export const TEST_PREVIEW = { title: 'Hermate', body: 'テスト通知です。内容はこの端末で開いています。' } as const;
 
 /** テスト通知を送る: sealed with the preview key when previews are on, so the native decrypt path is exercised. */
 export async function sendTestPush(deps: PushDeps, creds: PushCredentials): Promise<void> {

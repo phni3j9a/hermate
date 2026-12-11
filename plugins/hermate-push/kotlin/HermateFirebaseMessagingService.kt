@@ -53,7 +53,7 @@ class HermateFirebaseMessagingService : ExpoFirebaseMessagingService() {
     val hermes = message?.optJSONObject("hermes")
     val kind = hermes.text("kind")?.takeIf(kindPattern::matches) ?: data["kind"]?.takeIf(kindPattern::matches)
     val urgent = kind in urgentKinds
-    val title = message.text("title") ?: "HerMate"
+    val title = message.text("title") ?: "Hermate"
     val body = message.text("body") ?: if (kind == "test") "テスト通知が届きました" else "新しい動きがあります"
     val uri = Uri.Builder().scheme("hermate").authority("push-open").apply {
       kind?.let { appendQueryParameter("kind", it) }

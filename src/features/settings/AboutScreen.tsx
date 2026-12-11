@@ -40,7 +40,7 @@ const LICENSES: [string, string][] = [
 function diagnostics(server: string | null): string {
   const model = Platform.OS === 'android' ? Platform.constants.Model : '';
   return [
-    `HerMate ${APP_VERSION}`,
+    `Hermate ${APP_VERSION}`,
     `サーバー: ${server ?? '不明'}`,
     `OS: ${Platform.OS} ${Platform.Version}`,
     model ? `機種: ${model}` : null,
@@ -77,7 +77,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
             style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: theme.inv, alignItems: 'center', justifyContent: 'center' }}>
             <AppIcon name="face-fill" size={44} color={theme.invfg} />
           </View>
-          <Text accessibilityRole="header" style={{ marginTop: 12, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg }}>HerMate</Text>
+          <Text accessibilityRole="header" style={{ marginTop: 12, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg }}>Hermate</Text>
           <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`バージョン ${version}`}</Text>
         </View>
 
@@ -110,7 +110,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
         </Text>
 
         <Text style={[note, { marginTop: 20, paddingHorizontal: 4, textAlign: 'center' }]}>
-          {'HerMate は、自分の Hermes Agent につないで使う\n非公式のアプリです。'}
+          {'Hermate は、自分の Hermes Agent につないで使う\n非公式のアプリです。'}
         </Text>
       </ScrollView>
 

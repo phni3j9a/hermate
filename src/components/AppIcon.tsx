@@ -1,4 +1,4 @@
-// Lucide icons (ISC) by name, plus the marks drawn for HerMate (CUSTOM_ICONS in design/mock/build.py).
+// Lucide icons (ISC) by name, plus the marks drawn for Hermate (CUSTOM_ICONS in design/mock/build.py).
 import React from 'react';
 import Svg, { Path } from 'react-native-svg';
 import type { LucideIcon } from 'lucide-react-native';

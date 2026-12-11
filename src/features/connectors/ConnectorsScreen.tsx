@@ -1,8 +1,8 @@
 // D-Connectors: the apps linked through the Nous portal, the gateway's MCP servers and the way to passwords & keys.
 // すべて (the default) puts what needs the person first (an expired app reconnects in place), then the connected apps
 // and servers as a row of tiles, the catalog by category, MCP and passwords. The title switches to the full list of
-// what is connected (接続済み) or only what needs the person (要対応); + opens the menu of things to connect; the bar
-// over the tab bar searches what is connected and the catalog.
+// what is connected (接続済み) or only what needs the person (要対応); the bar over the tab bar searches what is connected
+// and the catalog.
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -22,9 +22,9 @@ import type { MainTabScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
 import { UnlockSheet } from '../vault/UnlockSheet';
-import { Icon, type ConnectorIconName } from './icons';
+import { Icon } from './icons';
 import {
-  IconTile, McpTile, Loading, Logo, Note, Notice, RowPill, Section, spaced, StatusLine, TwoLine, Waiting,
+  IconTile, McpTile, Loading, Logo, Note, Notice, NOUS_NEEDED, RowPill, Section, spaced, StatusLine, TwoLine, Waiting,
 } from './parts';
 import { SearchDock } from './SearchDock';
 import { useApps, useConnectFlow, useMcpServers } from './use-connectors';
@@ -98,10 +98,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const toApp = (slug: string) => navigation.navigate('AppDetail', { slug });
   const toMcp = (name: string) => navigation.navigate('McpDetail', { name });
 
-  // ---------------------------------------------------------------- header: settings, the view, + (popovers hang from them)
-  const plusRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [add, setAdd] = useState<{ open: boolean; anchor?: Box }>({ open: false });
-  const closeAdd = () => setAdd((a) => ({ ...a, open: false }));
+  // ---------------------------------------------------------------- header: settings and the view (its list hangs from the title)
   const modeRef = useRef<React.ComponentRef<typeof View>>(null);
   const [modes, setModes] = useState<{ open: boolean; anchor?: Box }>({ open: false });
   const closeModes = () => setModes((m) => ({ ...m, open: false }));
@@ -110,24 +107,6 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
     setModes({ open: true, anchor: { x: x + w / 2 - MODE_W / 2, y, width: MODE_W, height } }));
 
   const settings = <HeaderCircleButton icon="settings" label="設定" onPress={() => navigation.navigate('Settings')} />;
-  const plus = (
-    <View ref={plusRef} collapsable={false}>
-      <HeaderCircleButton icon="plus" strokeWidth={2.3} label="コネクタを追加" accessibilityState={{ expanded: add.open }}
-        onPress={() => plusRef.current?.measureInWindow((x, y, w, height) => setAdd({ open: true, anchor: { x, y, width: w, height } }))} />
-    </View>
-  );
-  const addItems: [ConnectorIconName, string, () => void][] = [
-    ['layout-grid', 'アプリをつなぐ', toCatalog],
-    ['server', 'MCP サーバーを追加', toMcpAdd],
-    ['key-round', 'パスワード管理をつなぐ', toManagers],
-  ];
-  const addMenu = (
-    <FloatingPopover visible={add.open} onClose={closeAdd} anchor={add.anchor} align="right" width={260} accessibilityLabel="コネクタを追加">
-      <View style={{ padding: 6 }}>
-        {addItems.map(([icon, label, go]) => <PopRow key={label} icon={icon} label={label} onPress={() => { closeAdd(); go(); }} />)}
-      </View>
-    </FloatingPopover>
-  );
 
   const refresh = (
     <RefreshControl refreshing={apps.refreshing || mcp.refreshing || vault.refreshing || sources.refreshing || envKeys.refreshing} onRefresh={refreshAll} progressViewOffset={top}
@@ -138,26 +117,22 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const error = connected ? apps.error ?? mcp.error : null;
   const testNote = TEST_PROFILE_ONLY ? <Note icon="flask-conical" center style={{ marginTop: 16, paddingHorizontal: 20 }}>{`テスト中: ${TEST_PROFILE} の設定を表示しています`}</Note> : null;
 
-  // ---------------------------------------------------------------- nothing yet: loading / offline / failed
-  // (one list still on its way waits for the other, so the layout does not flash in half-filled)
+  // ---------------------------------------------------------------- nothing yet: loading / offline
+  // (one list still on its way waits for the other, so the layout does not flash in half-filled; when both failed the
+  // list below shows the error, so adding MCP servers and the password rows stay reachable)
   const pending = connected && ((!apps.data && !apps.error) || (!mcp.data && !mcp.error));
-  if ((!apps.data && !mcp.data) || pending) {
+  if ((!apps.data && !mcp.data && !error) || pending) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <ScrollView showsVerticalScrollIndicator={false} refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: padTabs, paddingHorizontal: 16 }}>
           {!connected ? (
             <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、つないだアプリと\nMCP サーバーを表示します。'} />
-          ) : error ? (
-            <EmptyState icon="circle-alert" title="読み込めませんでした" body={error}>
-              <View style={{ marginTop: 16 }}><RowPill label="もう一度試す" icon="refresh-cw" onPress={reloadAll} /></View>
-            </EmptyState>
           ) : <Loading style={{ flex: 1 }} />}
         </ScrollView>
         {/* no search bar here: the tab bar's fade (it leaves this tab to the screen, AppNavigator DOCKED) */}
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: TAB_ROW + foot + 14,
           backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }} />
-        <ScreenHeader title="コネクタ" left={settings} right={plus} />
-        {addMenu}
+        <ScreenHeader title="コネクタ" left={settings} />
       </View>
     );
   }
@@ -175,7 +150,8 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const showManager = (!warnOnly || lockedCount > 0) && !(all && locked) && matchesQuery(needle, managerTitle, 'パスワード管理');
   const showKeys = !warnOnly && matchesQuery(needle, 'API キー');
   const found = needle && apps.data?.available ? filterCatalog(apps.data.items, needle).filter((i) => i.phase === 'available') : [];
-  const none = !shownApps.length && !shownMcp.length && !showVault && !showManager && !showKeys && !found.length;
+  // 「ない」 only once both lists are in (a failed one is not empty; its error is shown above)
+  const none = loaded && !shownApps.length && !shownMcp.length && !showVault && !showManager && !showKeys && !found.length;
   const flowFailed = flow.step === 'failed' && flow.slug ? appRows.find((r) => r.item.slug === flow.slug)?.item.name ?? flow.slug : null;
   const nothing = loaded && !appRows.length && !mcpRows.length && !source && !vault.data?.length && !keyCount;
   const warnApps = appRows.filter((r) => r.badge.attention);
@@ -386,7 +362,9 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
         {!connected || error || flowFailed ? (
           <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
             {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-            {error ? <Notice tone="error" text={error} action="再試行" onAction={reloadAll} /> : null}
+            {/* Nous sign-in is fixed in 設定 (the catalog, which used to lead there, needs the app list) */}
+            {error ? <Notice tone="error" text={error} action={error === NOUS_NEEDED ? '設定を開く' : '再試行'}
+              onAction={error === NOUS_NEEDED ? () => navigation.navigate('Providers') : reloadAll} /> : null}
             {flowFailed ? <Notice tone="error" text={`${flowFailed}: ${flow.error ?? '接続できませんでした'}`} action="閉じる" onAction={flow.reset} /> : null}
           </View>
         ) : null}
@@ -408,7 +386,6 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
             </Tap>
           </View>
         }
-        right={plus}
       />
 
       <FloatingPopover visible={modes.open} onClose={closeModes} anchor={modes.anchor} width={MODE_W} accessibilityLabel="表示">
@@ -430,23 +407,10 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
           })}
         </View>
       </FloatingPopover>
-      {addMenu}
 
       <UnlockSheet source={unlock} profile={vaultProfile()} onClose={() => setUnlock(null)}
         onDone={() => { setUnlock(null); void sources.reload(); void vault.reload(); }} />
     </View>
-  );
-}
-
-/** A popover row (BotsScreen's poprow): 48 dp, a 20 dp icon and a 15/500 label. */
-function PopRow({ icon, label, onPress }: { icon: ConnectorIconName; label: string; onPress: () => void }) {
-  const { theme } = useTheme();
-  return (
-    <PressableRow accessibilityLabel={label} onPress={onPress}
-      style={{ height: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Icon name={icon} size={20} strokeWidth={2} />
-      <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, color: theme.fg }}>{label}</Text>
-    </PressableRow>
   );
 }
 

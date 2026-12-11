@@ -106,7 +106,7 @@ export function SignInScreen() {
           </View>
           <Text accessibilityRole="header"
             style={{ marginTop: 18, fontSize: 28, ...fontStyle('700'), lineHeight: 36, letterSpacing: -0.28, color: theme.fg }}>
-            HerMate
+            Hermate
           </Text>
           <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>自分の Hermes サーバーにつないで使います</Text>
         </View>
