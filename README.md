@@ -94,8 +94,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 - 通常チャット（Home とチャット画面）の入力が `/` で始まると、入力バーの上に候補を出す（`complete.slash`、120 ms 待ってから。失敗時は `commands.catalog` の名前で代用し、それも無理なら何も出さない）。候補を押すとコマンド名＋空白（引数の候補は `replace_from` から置き換え）が入る。
 - `/名前 引数` を送ると通常のメッセージにはせずコマンドとして実行する（`logic/slash.ts`、`useChatThread.runSlash`）。先頭が `/` の 1 語でなければ（`/usr/local は？` など）通常のメッセージ。添付は送らず次のメッセージ用に残す。応答中でも送れる（送信ボタンに戻る）。
-  - アプリが自分で行う: `/new` `/clear` `/reset`（新しいチャット）、`/stop`（応答を止める）、`/model`（モデルの吹き出しを開く。`/model 名前` は ID か短い名前で切り替え。`--runtime` だけはサーバーへ）、`/compact` `/compress [焦点]`（`session.mutate` の `compress`。共有 Gateway に `session.compress` は無い。終わると会話を読み直す）。`compact()` はコンテキスト表示（#57）からも呼べる。
-  - それ以外はサーバーの `slash.exec`（`4018` / メソッドなしのときだけ `command.dispatch`。タイムアウト後は二重実行を避けて再送しない）。`exec` / `plugin` の出力と拒否・エラーは会話内のコマンド行（入力した行＋Markdown の結果、長いものは折りたたみ、× で消せる）に出す。`alias` はその先を実行、`prefill` は入力欄に入れる、`send` / `skill` は `prompt.submit` で送る（吹き出しは `display`、送るのはスキル本文。応答中・送信中なら送らず入力欄に戻す）。
+  - アプリが自分で行う: `/new` `/clear` `/reset`（新しいチャット）、`/stop`（応答を止める）、`/model`（モデルの吹き出しを開く。`/model 名前` は ID か短い名前で切り替え。`--runtime` だけはサーバーへ）、`/compact` `/compress [焦点]`（`session.mutate` の `compress`。共有 Gateway に `session.compress` は無い。要約の LLM 呼び出しが二重にならないよう revision 競合でも自動再試行しない。終わると会話を読み直す）。`compact()` はコンテキスト表示（#57）からも呼べる。
+  - それ以外はサーバーの `slash.exec`（`4018` の「command.dispatch を使う」指示かメソッドなしのときだけ `command.dispatch`。タイムアウトや実行後の失敗は二重実行を避けて再送しない）。`exec` / `plugin` の出力と拒否・エラーは会話内のコマンド行（入力した行＋Markdown の結果、長いものは折りたたみ、× で消せる）に出す。`alias` はその先を実行、`prefill` は入力欄に入れる、`send` / `skill` は `prompt.submit` で送る（吹き出しは `display`、送るのはスキル本文。応答中・送信中なら送らず入力欄に戻す）。履歴から読んだスキルのターン（`display_kind: skill_invocation`）の再生成はコマンドとして実行し直す。
   - コマンド行は端末内だけのもので、会話の読み直しでは後ろにサーバーの行が来ていないものだけ残る。
 - RPC はすべて `profile: chatProfile()` 付き。`complete.slash` / `slash.exec` / `command.dispatch` は読み取り専用の名前ではないので `writeRpc` を使い、`TEST_PROFILE_ONLY` では `hermate-test` 以外に送られない（`commands.catalog` だけ `readRpc`）。
 - 対象外: Bot Chat・グループのスラッシュコマンド（従来どおり文として送る）、Desktop 専用の操作（`/undo` `/retry` `/steer` `/queue` `/btw` `/bg` `/branch` など。サーバーが拒否した理由を表示する）、`/reasoning` 実行後の思考表示の追従。

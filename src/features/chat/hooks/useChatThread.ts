@@ -278,7 +278,7 @@ export function useChatThread({
     if (i?.type !== 'user') return;
     const wire = wires.current.get(i.id);
     // a skill turn read back from the transcript shows its invocation (`/work …`): run it again, never send it as is
-    if (wire === undefined && routeSlash(i.text) && !i.attachments?.length) await runSlash(i.text);
+    if (wire === undefined && i.skill) slashDone.current?.(await runSlash(i.text));
     else await send(i.text, undefined, resendable(i.attachments), wire);
   };
   function answer(p: PendingPrompt, value: string, approval: boolean) {
@@ -342,8 +342,11 @@ export function useChatThread({
       const m = (r.summary ?? {}) as Record<string, unknown>;
       const summary = [m.headline, m.token_line, m.note].filter((x) => typeof x === 'string' && x).join('\n');
       const kept = typeof r.message_count === 'number' ? r.message_count : null;
-      note(s, id, line, summary || (r.status === 'noop' ? '圧縮するものはありませんでした' : kept !== null ? `会話を圧縮しました（${kept} 件のメッセージを保持）` : '会話を圧縮しました'));
-      return true;
+      // a failed summary keeps the history as it was (noop + aborted)
+      const aborted = m.aborted === true || r.status === 'aborted';
+      note(s, id, line, summary || (aborted ? '会話を圧縮できませんでした' : r.status === 'noop' ? '圧縮するものはありませんでした'
+        : kept !== null ? `会話を圧縮しました（${kept} 件のメッセージを保持）` : '会話を圧縮しました'), aborted ? 'error' : 'ok');
+      return !aborted;
     } catch (e) {
       note(s, id, line, slashErrorText(e), 'error');
       return false;

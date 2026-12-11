@@ -56,7 +56,8 @@ export type Assistant = {
   errorText?: string;
 };
 export type ThreadItem =
-  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[]; at?: number }
+  // `skill`: a stored skill turn, shown as its invocation (`/work …`, display_kind skill_invocation), not what was sent
+  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[]; at?: number; skill?: boolean }
   | Assistant
   | { type: 'system'; id: string; text: string }
   | CommandItem;
@@ -207,7 +208,7 @@ function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
         (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
     if (r.role === 'user') {
       const v = splitAttachments(text);
-      items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }) });
+      items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }), ...(r.display_kind === 'skill_invocation' && { skill: true }) });
     }
     else if (r.role === 'tool' || r.role === 'assistant') {
       const a = assistant(id);

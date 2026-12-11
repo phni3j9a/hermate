@@ -121,7 +121,7 @@ assert.deepEqual(calls.map((c) => c.p), [
 ]);
 // slash.exec refused (an older worker's skill): command.dispatch answers
 calls.length = 0;
-execError = Object.assign(Error('skill'), { code: 4018 });
+execError = Object.assign(Error('skill command: use command.dispatch for /work'), { code: 4018 });
 assert.deepEqual(await A.runCommand(t, 's1', 'work', 'fix'), { type: 'skill', name: 'work', message: 'BODY', display: undefined });
 assert.deepEqual(calls.map((c) => c.m), ['slash.exec', 'command.dispatch']);
 assert.deepEqual(calls[1].p, { session_id: 's1', name: 'work', arg: 'fix', profile: 'default' });
@@ -136,10 +136,22 @@ execError = Error('Request timed out after 120s');
 await assert.rejects(A.runCommand(t, 's1', 'review', ''), /timed out/);
 execError = Object.assign(Error('unsupported_command'), { code: 4001, data: { reason: 'unsupported_command' } });
 await assert.rejects(A.runCommand(t, 's1', 'undo', ''), /unsupported_command/);
-assert.deepEqual(calls.map((c) => c.m), ['slash.exec', 'slash.exec']);
+execError = Object.assign(Error('quick command failed with exit code 1'), { code: 4018 }); // it ran
+await assert.rejects(A.runCommand(t, 's1', 'deploy', ''), /exit code 1/);
+assert.deepEqual(calls.map((c) => c.m), ['slash.exec', 'slash.exec', 'slash.exec']);
+dispatchError = null;
+execError = Object.assign(Error('Method not found'), { code: -32601 });
+assert.equal((await A.runCommand(t, 's1', 'work', '')).type, 'skill');
 execError = dispatchError = null;
 const bad = { ...t, writeRpc: async () => ({ type: 'weird' }) } as unknown as A.ChatTransport;
 await assert.rejects(A.runCommand(bad, 's1', 'x', ''), /読み取れません/);
+
+// a compress that lost the revision race is not run (and paid for) again
+let mutates = 0;
+const racing = { writeRpc: async () => { mutates++; throw Error('revision_conflict'); } } as unknown as A.ChatTransport;
+await assert.rejects(A.compressSession(racing, 's1', '', { revision: 1, generation: 1 }), /revision_conflict/);
+assert.equal(mutates, 1);
+assert.equal(S.slashErrorText(Error('revision_conflict')), 'ほかの端末で会話が更新されました。もう一度試してください');
 
 // the test guard: these methods have no read-only suffix, so only writeRpc (to the test profile) may send them
 const guarded = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, testProfileOnly: true });
@@ -178,6 +190,12 @@ const page = T.threadReducer(snap, {
   page: { rows: [{ role: 'user', text: 'hi', row_id: 1 }, { role: 'assistant', text: 'hello', row_id: 2 }] as never, next_cursor: null } as never,
 });
 assert.deepEqual(page.items.map((i) => i.id), ['row:1', 'row:2', 'new', 'u2']);
+// a stored skill turn is marked (regenerate runs it again instead of sending `/work …`)
+const skillRow = T.threadReducer(T.initialThread, {
+  type: 'snapshot',
+  snapshot: { session_id: 's9', messages: [{ role: 'user', text: '/work fix', display_kind: 'skill_invocation', row_id: 5 }, { role: 'user', text: '/x', row_id: 6 }] as never },
+}).items;
+assert.deepEqual(skillRow.map((i) => i.type === 'user' && !!i.skill), [true, false]);
 // another session's snapshot keeps none
 assert.deepEqual(T.threadReducer(snap, { type: 'snapshot', snapshot: { session_id: 'other', messages: [] } }).items, []);
 

@@ -114,6 +114,7 @@ export function slashErrorText(e: unknown): string {
     : /test authority required/i.test(reason) ? 'テスト用のプロファイル以外には書き込めません'
     : /not connected/i.test(reason) ? '接続していません'
     : /timed? ?out/i.test(reason) ? 'サーバーから時間内に応答がありませんでした'
+    : /revision[ _]conflict/i.test(reason) ? 'ほかの端末で会話が更新されました。もう一度試してください'
     : reason || 'コマンドを実行できませんでした';
   return detail && detail !== head ? `${head}\n${detail}` : head;
 }

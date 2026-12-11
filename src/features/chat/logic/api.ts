@@ -220,8 +220,9 @@ export async function mutateSession(
         );
       return result;
     } catch (e) {
+      // compress is not retried: its paid summary ran before the commit found the conflict
       if (
-        attempt ||
+        attempt || operation === 'compress' ||
         !(/revision[ _]conflict/i.test(String(e)) || (e as { data?: Wire })?.data?.reason === 'revision_conflict')
       )
         throw e;
@@ -272,15 +273,17 @@ export const slashExec = (t: ChatTransport, id: string, command: string) =>
   t.writeRpc<Wire>('slash.exec', routed({ session_id: id, command }));
 export const commandDispatch = (t: ChatTransport, id: string, name: string, arg: string) =>
   t.writeRpc<Wire>('command.dispatch', routed({ session_id: id, name, arg }));
-/** A server command's answer: slash.exec, else command.dispatch when slash.exec says it did not run it (4018: the
- *  TUI worker's "use command.dispatch"; no such method). Never after a timeout: the first may still be running.
+/** A server command's answer: slash.exec, else command.dispatch when slash.exec says it did not run it (the TUI
+ *  worker's 4018 "use command.dispatch"; no such method). Never after a timeout or another 4018 (a quick command that
+ *  ran and failed): the first may have done its work.
  *  Dispatch's own "not a quick/plugin/skill command" would only hide the first error. */
 export async function runCommand(t: ChatTransport, id: string, name: string, arg: string): Promise<Directive> {
   let raw: unknown;
   try {
     raw = await slashExec(t, id, arg ? `${name} ${arg}` : name);
   } catch (e) {
-    if (![4018, -32601].includes(Number((e as { code?: unknown })?.code))) throw e;
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    if (!(code === -32601 || (code === 4018 && /use command\.dispatch/i.test(String(message))))) throw e;
     raw = await commandDispatch(t, id, name, arg).catch((d: unknown) => {
       throw /not a quick\b/i.test(String((d as Error)?.message ?? d)) ? e : d;
     });
