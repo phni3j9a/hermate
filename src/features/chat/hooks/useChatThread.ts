@@ -181,22 +181,34 @@ export function useChatThread({
     };
   }, [client, storedSessionId, auth.origin, auth.username]);
   // safety net: a turn shown running with no frame for STALL_MS is checked against the live owner, and the
-  // thread resyncs (session.resume) only when the owner says it is idle; a long tool call stays untouched
+  // thread resyncs (session.resume) only when the owner says it is idle; a long tool call stays untouched.
+  // A frame arriving meanwhile re-runs this effect, so an answer read before it is ignored.
   useEffect(() => {
     if (!state.running) return;
+    let gone = false,
+      asking = false;
     const timer = setInterval(() => {
       const s = scope.current,
         id = s?.snap?.session_id;
-      if (!s?.active || !id || s.opening || client.getSnapshot().state !== 'connected') return;
+      if (asking || !s?.active || !id || s.opening || client.getSnapshot().state !== 'connected') return;
+      asking = true;
       void api
         .liveRunning(client)
         .then((live) => {
-          if (live.get(id) === false && s.active && s.snap?.session_id === id && !s.opening && latest.current.running)
+          // shortcut: absent counts as idle (an open chat has a viewer, so it is listed); past the list's 200 newest
+          // live sessions a running chat would resync each tick, ask per session if that many ever stay live
+          if (!gone && live.get(id) !== true && s.active && s.snap?.session_id === id && !s.opening && latest.current.running)
             return open(s, true);
         })
-        .catch(() => {}); // the next tick asks again
+        .catch(() => {}) // the next tick asks again
+        .finally(() => {
+          asking = false;
+        });
     }, STALL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
   }, [client, state.running, state.lastSeq, state.items]);
   /** Runs `fn` on the open session; false when it could not run or failed (the error is shown). */
   async function act(fn: (s: Scope, id: string) => Promise<void>): Promise<boolean> {

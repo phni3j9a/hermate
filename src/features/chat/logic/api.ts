@@ -56,7 +56,7 @@ export async function listSessions(t: ChatTransport, { archived = false } = {}) 
   }
   // the HTTP rows only know `is_active` (activity within 300 s); a failed live read shows none running
   const running = await liveRunning(t).catch(() => null);
-  return running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? r.running })) : rows;
+  return running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? false })) : rows;
 }
 export async function searchSessions(t: ChatTransport, q: string) {
   q = q.trim();
