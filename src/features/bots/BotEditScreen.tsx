@@ -105,6 +105,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   // the Bot this form made already (a create resumed after an error or the model question) is not a clash
   const nameProblem = !profile && n && slug !== made.current ? profileNameProblem(slug, profiles.map((r) => r.name)) : null;
   const badName = !!nameProblem;
+  // once the profile is made, a resumed create keeps the name, description and role it was made with
+  const locked = !!made.current;
   const auto = faceOf(profile ?? slug);
   const who = d ? `${n} — ${d}` : n;
 
@@ -214,15 +216,15 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         </View>
 
         <View style={{ marginTop: 10 }}>
-          <TextField label="名前" value={name} onChangeText={setName} placeholder="例: コハル" error={badName} maxLength={64} returnKeyType="next">
+          <TextField label="名前" value={name} onChangeText={setName} placeholder="例: コハル" error={badName} maxLength={64} returnKeyType="next" editable={!locked}>
             {nameProblem ? <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>{PROFILE_NAME_PROBLEMS[nameProblem]}</FieldNote> : null}
           </TextField>
         </View>
         <View style={{ marginTop: 16 }}>
-          <TextField label="説明" value={desc} onChangeText={setDesc} placeholder="この Bot は何を手伝いますか？" />
+          <TextField label="説明" value={desc} onChangeText={setDesc} placeholder="この Bot は何を手伝いますか？" editable={!locked} />
         </View>
         <View style={{ marginTop: 16 }}>
-          <AreaField label="役割・指示" aside="任意" height={96} value={soul} onChangeText={setSoul} editable={soulState === 'ready'}
+          <AreaField label="役割・指示" aside="任意" height={96} value={soul} onChangeText={setSoul} editable={soulState === 'ready' && !locked}
             placeholder={soulState === 'ready' ? '口調や進め方、いつもやってほしいこと。\n空のままなら、説明をもとに用意します。' : ''}>
             {soulState === 'loading' ? (
               <View accessible accessibilityLabel="読み込んでいます" style={{ position: 'absolute', top: 14, left: 16 }}><Spinner size={16} /></View>

@@ -8,9 +8,11 @@ const rpc = (kind: string) => async (...args: unknown[]) => {
   if (rpcError) throw rpcError;
   return reply;
 };
+let pinned = false; // an administrator's key: the PUT answers ok but keeps the old value
 const http = (kind: string) => async (path: string, init?: RequestInit) => {
   calls.push([kind, path, ...(init ? [init.method, JSON.parse(String(init.body))] : [])]);
   if (httpError) throw httpError;
+  if (init?.method === 'PUT' && !pinned) config = JSON.parse(String(init.body)).config;
   return kind === 'json' ? config : new Response('{"ok":true}');
 };
 const client = { readRpc: rpc('read'), writeRpc: rpc('write'), requestJson: http('json'), requestHttp: http('http') } as unknown as ChatTransport;
@@ -24,9 +26,10 @@ await getProfileReasoning(client, 'bot');
 assert.deepEqual(calls.pop(), ['read', 'config.get', { key: 'reasoning', profile: 'bot' }]);
 
 // config.get refuses a profile this socket does not serve: config.yaml over HTTP, read as Hermes parses it
-for (const [raw, expected] of [['none', 'off'], ['false', 'off'], [false, 'off'], ['off', 'off'], ['disabled', 'off'], [' High ', 'high'],
+// as parse_reasoning_effort: an unknown word ('off' included) runs at the default, a dict's effort passes verbatim
+for (const [raw, expected] of [['none', 'off'], ['false', 'off'], [false, 'off'], ['disabled', 'off'], [' High ', 'high'], ['off', 'medium'],
   [{ enabled: false, effort: 'high' }, 'off'], [{ enabled: true, effort: 'low' }, 'low'], [{ effort: 'xhigh' }, 'xhigh'], [{ enabled: true }, 'medium'],
-  [undefined, 'medium'], ['', 'medium'], [true, 'medium'], ['bogus', null], [{ effort: 'bogus' }, null]] as const) {
+  [undefined, 'medium'], ['', 'medium'], [true, 'medium'], ['bogus', 'medium'], [{ effort: 'bogus' }, null]] as const) {
   assert.equal(configEffort(raw), expected, JSON.stringify(raw));
 }
 rpcError = refusal('profile_mismatch');
@@ -39,18 +42,33 @@ httpError = Error('No HTTP session'); // dev attach: the RPC's own error
 await assert.rejects(getProfileReasoning(client, 'bot'), e => e === rpcError);
 httpError = Object.assign(Error('Gateway HTTP 404'), { status: 404 });
 await assert.rejects(getProfileReasoning(client, 'bot'), e => e === httpError);
-calls.length = 0; httpError = null; rpcError = null;
+httpError = null;
+await assert.rejects(getProfileReasoning(client, 'current'), /current/); // HTTP's name for the dashboard's own profile
+calls.length = 0;
+for (const e of [refusal('permission_denied'), Error('Not connected')]) { // not a routing refusal: no HTTP read around it
+  rpcError = e;
+  await assert.rejects(getProfileReasoning(client, 'bot'), x => x === e);
+  assert.deepEqual(calls.splice(0).map(c => c[0]), ['read']);
+}
+rpcError = null;
 
 // no session: config.set would refuse (invalid_params), so the profile's config.yaml is written directly
-const put = (profile: string, value: string) => ['http', '/api/config?profile=' + encodeURIComponent(profile), 'PUT', { config: { agent: { reasoning_effort: value } } }];
+const put = (profile: string, value: string) => [['http', '/api/config?profile=' + encodeURIComponent(profile), 'PUT', { config: { agent: { reasoning_effort: value } } }],
+  ['json', '/api/config?profile=' + encodeURIComponent(profile)]]; // then read back
 await setProfileReasoning(client, 'bot', 'off');
-assert.deepEqual(calls.splice(0), [put('bot', 'none')]);
+assert.deepEqual(calls.splice(0), put('bot', 'none'));
+pinned = true;
+await assert.rejects(setProfileReasoning(client, 'bot', 'max'), /反映されませんでした/);
+assert.deepEqual(calls.splice(0), put('bot', 'max'));
+pinned = false;
+await assert.rejects(setProfileReasoning(client, 'current', 'low'), /current/);
+assert.deepEqual(calls.splice(0), []);
 await setProfileReasoning(client, 'bot', 'high', 'session');
 assert.deepEqual(calls.splice(0), [['write', 'config.set', { key: 'reasoning', profile: 'bot', scope: 'global', value: 'high', session_id: 'session' }]]);
 for (const e of [refusal('invalid_params'), refusal('profile_mismatch'), refusal('not_found'), refusal('session_not_owned', 4090), new JsonRpcGatewayError('profile unavailable', { code: 4064 })]) {
   rpcError = e;
   await setProfileReasoning(client, 'bot', 'low', 'stale');
-  assert.deepEqual(calls.splice(0), [['write', 'config.set', { key: 'reasoning', profile: 'bot', scope: 'global', value: 'low', session_id: 'stale' }], put('bot', 'low')]);
+  assert.deepEqual(calls.splice(0), [['write', 'config.set', { key: 'reasoning', profile: 'bot', scope: 'global', value: 'low', session_id: 'stale' }], ...put('bot', 'low')]);
 }
 for (const e of [refusal('permission_denied'), Error('Test authority required'), Error('Not connected')]) {
   rpcError = e;

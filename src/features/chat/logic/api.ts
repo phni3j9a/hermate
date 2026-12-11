@@ -220,18 +220,22 @@ export const modelOptions = (t: ChatTransport, id?: string, profile?: string) =>
   });
 const levelOf = (v: unknown): ReasoningLevel | null => {
   const level = typeof v === 'string' ? v.trim().toLowerCase() : '';
-  if (level === 'off' || level === 'false' || level === 'disabled') return 'off';
+  if (level === 'off') return 'off';
   return Object.hasOwn(effortLabels, level) ? fromHermesEffort(level as HermesEffort) : null;
 };
-/** A config.yaml `agent.reasoning_effort` as Hermes reads it (hermes_constants.py `parse_reasoning_effort`):
- *  false / 'none' / `{ enabled: false }` are off, unset is its default (medium), an unknown level is null. */
+/** A config.yaml `agent.reasoning_effort` as Hermes reads it (hermes_constants.py `parse_reasoning_effort`): false /
+ *  'none' / 'disabled' / `{ enabled: false }` are off, an unset or unknown word is its default (medium), and an
+ *  unknown `{ effort }` (passed through verbatim) is null. */
+// shortcut: ignores agent.reasoning_overrides (per-model, config.yaml-only); resolve them if Bots start using them
 export function configEffort(raw: unknown): ReasoningLevel | null {
-  if (raw === false) return 'off';
   if (raw && typeof raw === 'object') {
     if ((raw as { enabled?: unknown }).enabled === false) return 'off';
-    raw = (raw as { effort?: unknown }).effort;
+    const effort = (raw as { effort?: unknown }).effort;
+    return effort ? levelOf(String(effort)) : 'medium';
   }
-  return raw == null || raw === true || raw === '' ? 'medium' : levelOf(raw);
+  const word = String(raw ?? '').trim().toLowerCase();
+  if (word === 'none' || word === 'false' || word === 'disabled') return 'off';
+  return Object.hasOwn(effortLabels, word) ? fromHermesEffort(word as HermesEffort) : 'medium';
 }
 // config.get / config.set reach only a profile this socket serves (gateway/session_controls.py `_sibling_for`:
 // 4001 profile_mismatch), and config.set reasoning needs a session (session_tui_config.py: 4001 invalid_params);
@@ -241,15 +245,21 @@ const unrouted = (e: unknown) => {
   const { code, data, message } = (e ?? {}) as { code?: unknown; data?: { reason?: unknown }; message?: unknown };
   return code === 4006 || code === 4064 || code === 4090 || RPC_UNROUTED.has(String(data?.reason ?? message));
 };
-const configPath = (profile: string) => '/api/config?profile=' + encodeURIComponent(profile);
+function configPath(profile: string) {
+  // HTTP reads `?profile=current` as the dashboard's own profile (web_server_profiles.py `_is_current_profile`)
+  if (profile.trim().toLowerCase() === 'current') throw Error('「current」という名前の Bot の思考はこの接続では読み書きできません');
+  return '/api/config?profile=' + encodeURIComponent(profile);
+}
+const configReasoning = async (t: ChatTransport, profile: string) =>
+  configEffort((await t.requestJson<{ agent?: { reasoning_effort?: unknown } }>(configPath(profile)))?.agent?.reasoning_effort);
 export async function getProfileReasoning(t: ChatTransport, profile: string, sessionId?: string): Promise<ReasoningLevel | null> {
   try {
     const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'reasoning', profile, ...(sessionId && { session_id: sessionId }) });
     return levelOf(value);
   } catch (e) {
+    if (!unrouted(e)) throw e;
     // no HTTP (dev attach): the RPC's error says more than that
-    const config = await t.requestJson<{ agent?: { reasoning_effort?: unknown } }>(configPath(profile)).catch((h: unknown) => { throw noHttp(h) ? e : h; });
-    return configEffort(config?.agent?.reasoning_effort);
+    return configReasoning(t, profile).catch((h: unknown) => { throw noHttp(h) ? e : h; });
   }
 }
 /** The open session (`sessionId`) takes it at once and config.yaml keeps it; without one only config.yaml changes. */
@@ -269,6 +279,8 @@ export async function setProfileReasoning(t: ChatTransport, profile: string, lev
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ config: { agent: { reasoning_effort: value } } }),
   });
+  // a key an administrator pins is left out of the save, which still answers ok (config.py `_strip_managed_keys_for_save`)
+  if ((await configReasoning(t, profile)) !== level) throw Error('思考の設定がサーバーに反映されませんでした（管理者が固定している可能性があります）');
 }
 type ModelWriteOptions = { confirmExpensive?: boolean };
 export async function setBotModel(t: ChatTransport, profile: string, model: string | null, provider: string | null, opts?: ModelWriteOptions) {
