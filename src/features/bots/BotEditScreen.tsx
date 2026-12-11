@@ -5,8 +5,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
-import { useHermesClient } from '../../hermes/client-context';
-import { botProfileIdentity, PROFILE_NAME_RE } from '../../hermes/bots/bot-meta';
+import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
@@ -69,6 +69,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(52);
   const client = useHermesClient();
+  const profiles = useProfiles();
   const bot = useBot(key);
   const picture = useBotAvatar(profile ? bot.row : undefined, bot.meta);
   const { configure, saveMeta, createBot, deleteBot, setAvatar } = useBotActions();
@@ -100,8 +101,10 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const allowed = modelEfforts(options, botModel, own ? own.provider : options.provider);
 
   const n = name.trim(), d = desc.trim();
-  const slug = botProfileIdentity(n).slug;
-  const badName = !profile && !!n && !PROFILE_NAME_RE.test(slug);
+  const { slug, title } = botProfileIdentity(n);
+  // the Bot this form made already (a create resumed after an error or the model question) is not a clash
+  const nameProblem = !profile && n && slug !== made.current ? profileNameProblem(slug, profiles.map((r) => r.name)) : null;
+  const badName = !!nameProblem;
   const auto = faceOf(profile ?? slug);
   const who = d ? `${n} — ${d}` : n;
 
@@ -163,7 +166,9 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           ...(draft.image !== undefined && { imageKind: draft.image ? 'photo' : 'shape' }) });
         if (newEffort) await setProfileReasoning(client, profile, newEffort, liveBotSession.get(profile));
       } else {
-        made.current ??= await createBot({ name: n, description: d, soul: soul.trim(), meta: { ...look, created: Date.now(), description: d } });
+        made.current ??= await createBot({ name: n, description: d, soul: soul.trim() });
+        // every try: the first may have stopped after the profile was made
+        await saveMeta(made.current, { ...look, created: Date.now(), description: d, title });
         if (draft.image) {
           await setAvatar(made.current, draft.image);
           await saveMeta(made.current, { imageKind: 'photo' });
@@ -210,7 +215,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
 
         <View style={{ marginTop: 10 }}>
           <TextField label="名前" value={name} onChangeText={setName} placeholder="例: コハル" error={badName} maxLength={64} returnKeyType="next">
-            {badName ? <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>名前に使えない文字があります</FieldNote> : null}
+            {nameProblem ? <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>{PROFILE_NAME_PROBLEMS[nameProblem]}</FieldNote> : null}
           </TextField>
         </View>
         <View style={{ marginTop: 16 }}>

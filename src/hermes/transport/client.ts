@@ -97,18 +97,29 @@ export const PUSH_PAIR_PATH = '/api/plugins/hermes-mobile-app-connector/pair';
 /** Phase 2B chat file staging & voice dictation transcription routes (profile-scoped via `?profile=`). */
 export const CHAT_UPLOAD_PATH = '/api/chat/file-upload';
 export const AUDIO_TRANSCRIBE_PATH = '/api/audio/transcribe';
+/** A profile's config.yaml (setProfileReasoning). */
+export const CONFIG_PATH = '/api/config';
+// Hermes prefers a body's `profile` over the query's (config_env.py `body.profile or profile`)
+const bodyNamesNoProfile = (body: unknown) => {
+  try {
+    const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
+    return !!v && typeof v === 'object' && !Array.isArray(v) && !('profile' in v);
+  } catch { return false; }
+};
 /**
  * The HTTP writes TEST_PROFILE_ONLY lets through:
  * - POST / DELETE of `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`
  * - POST of `CHAT_UPLOAD_PATH?profile=<TEST_PROFILE>` and `AUDIO_TRANSCRIBE_PATH?profile=<TEST_PROFILE>`
+ * - PUT of `CONFIG_PATH?profile=<TEST_PROFILE>` with a JSON object body that names no `profile`
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
  */
-export function isTestHttpWrite(path: string, method: string): boolean {
+export function isTestHttpWrite(path: string, method: string, body?: unknown): boolean {
   const m = method.toUpperCase();
   const [route, query, ...rest] = path.split('?');
   if (rest.length || path.includes('#') || query !== 'profile=' + TEST_PROFILE) return false;
   if (route === PUSH_PAIR_PATH) return m === 'POST' || m === 'DELETE';
   if (route === CHAT_UPLOAD_PATH || route === AUDIO_TRANSCRIBE_PATH) return m === 'POST';
+  if (route === CONFIG_PATH) return m === 'PUT' && bodyNamesNoProfile(body);
   return false;
 }
 const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
@@ -361,7 +372,7 @@ export class HermesClient {
     // HTTP writes are not covered by the WS ticket's profile lock and a query string cannot prove their target
     // (e.g. /api/profiles/<name>), so only routes whose whole target is checked here are sent (isTestHttpWrite).
     const method = init?.method ?? 'GET';
-    if (this.guard && !['GET', 'HEAD'].includes(method.toUpperCase()) && !isTestHttpWrite(path, method))
+    if (this.guard && !['GET', 'HEAD'].includes(method.toUpperCase()) && !isTestHttpWrite(path, method, init?.body))
       throw Error('Test authority required');
     try {
       const response = await session.request(path, init);

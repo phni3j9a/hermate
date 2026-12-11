@@ -50,6 +50,7 @@ const gateway = Bun.serve({
     }
     if (path === '/api/sessions?profile=hermate-test') return Response.json([], { headers: { 'set-cookie': 'sid=b' } });
     if (path === '/api/write' && req.method === 'POST') return Response.json({ ok: true });
+    if (path === '/api/config?profile=hermate-test' && req.method === 'PUT') return Response.json({ ok: true });
     return new Response(null, { status: 404 });
   },
   websocket: {
@@ -128,7 +129,22 @@ try {
   assert.equal(isTestHttpWrite('/api/chat/file-upload?profile=hermate-test', 'DELETE'), false);
   assert.equal(isTestHttpWrite('/api/audio/transcribe?profile=hermate-test', 'POST'), true);
   assert.equal(isTestHttpWrite('/api/audio/transcribe?profile=hermate-test&x=1', 'POST'), false);
+  // config.yaml writes: the query names the target only while the body names none (Hermes prefers body.profile)
+  const cfg = JSON.stringify({ config: { agent: { reasoning_effort: 'high' } } });
+  assert.equal(isTestHttpWrite('/api/config?profile=hermate-test', 'PUT', cfg), true);
+  for (const [path, method, body] of [
+    ['/api/config?profile=hermate-test', 'PUT', JSON.stringify({ profile: 'default', config: {} })],
+    ['/api/config?profile=hermate-test', 'PUT', JSON.stringify({ profile: 'hermate-test', config: {} })],
+    ['/api/config?profile=hermate-test', 'PUT', 'not json'], ['/api/config?profile=hermate-test', 'PUT', undefined],
+    ['/api/config?profile=hermate-test', 'PUT', '[]'], ['/api/config?profile=hermate-test', 'POST', cfg],
+    ['/api/config?profile=default', 'PUT', cfg], ['/api/config?profile=hermate-test&profile=default', 'PUT', cfg],
+    ['/api/config/raw?profile=hermate-test', 'PUT', cfg],
+  ] as const) assert.equal(isTestHttpWrite(path, method, body), false, `${method} ${path} ${body}`);
+  await assert.rejects(client.requestHttp('/api/config?profile=default', { method: 'PUT', body: cfg }), /Test authority/);
+  await assert.rejects(client.requestHttp('/api/config?profile=hermate-test', { method: 'PUT', body: JSON.stringify({ profile: 'default', config: {} }) }), /Test authority/);
   assert.equal(http.length, count);
+  assert.deepEqual(await client.requestJson('/api/config?profile=hermate-test', { method: 'PUT', body: cfg }), { ok: true });
+  assert.equal(http.pop(), 'PUT /api/config?profile=hermate-test');
   // profiles.* name their target in `name`; readRpc refuses anything that is not a read.
   await assert.rejects(client.writeRpc('profiles.configure', { name: 'default' }), /Test authority/);
   await assert.rejects(client.writeRpc('profiles.configure', { profile: 'hermate-test', name: 'default' }), /Test authority/);

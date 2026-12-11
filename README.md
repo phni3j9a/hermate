@@ -45,7 +45,7 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 
 - `assets/` はモックの `inv` タイル＋`face-fill` から作ったアプリアイコン（adaptive・Android 13 のテーマアイコン用 monochrome）、通知の small icon（白一色）、スプラッシュ（Light `#FAFAFA` / Dark `#282C34`、テーマの bg と同じ）と Geist フォント。ダーク時は `expo-system-ui` で下地を、`Appearance.setColorScheme` でシステムのダイアログ・キーボードをアプリのテーマに合わせる。
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
-- `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みと HTTP 書き込み（`isTestHttpWrite` の許可ルート以外）がブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
+- `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みと HTTP 書き込み（`isTestHttpWrite` の許可ルート以外。`PUT /api/config?profile=hermate-test` は本文に `profile` が無いときだけ通す）がブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
 
 ## アプリの構成（Phase 1A）
 
@@ -76,7 +76,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - モデルの吹き出し（`ModelMenu`）は ★ のモデルを付けた順に（★ が無ければ使用中のプロバイダーの新しいモデル 4 件を）固定の並びで出し、選んでも並びは変わらない。並びに無いモデルを使っているときは「使用中」として上に出す。★ が複数のプロバイダーにまたがるとプロバイダー名を添える。
 - モデルは Hermes の返す順（Anthropic の API キャッシュは古い順）に関係なく、ID の版（`5-5` / `6.2` など）で新しい順に並べる。ピッカーは使用中のプロバイダー → 使えるモデルのあるプロバイダー → 全モデルが使えないプロバイダーの順で、非表示・利用できないモデル（と、手を付けていない 10 件超のリストの古いもの）は「ほかの N 件を表示」に入れる。行は 1 行で、★ で吹き出しに加える。チャット画面の「ほかのモデル」はそのチャットのモデルを変える（`scope: 'session'`）。
 - 設定の「モデルの表示とお気に入り」でモデルごとの ★・表示と、プロバイダー単位の表示をまとめて切り替える（端末だけに保存）。
-- 思考はモデルの吹き出し（`ModelMenu`）から選ぶ。選べるレベルは `model.options` の `capabilities` とモデル系統で変わり（`effort.ts`）、非対応のモデルでは出さない。Home での変更は default プロファイルにも `config.set {key: reasoning, scope: global}` で保存する。
+- 思考はモデルの吹き出し（`ModelMenu`）から選ぶ。選べるレベルは `model.options` の `capabilities` とモデル系統で変わり（`effort.ts`）、非対応のモデルでは出さない。Home での変更は default プロファイルの config.yaml にも HTTP `PUT /api/config?profile=` で保存する（下記の Bot の思考と同じ経路）。
 - テスト中（`TEST_PROFILE_ONLY`）は `hermate-test` のみを対象にする。
 
 ## ルーティンと受信トレイ（Phase 1D）
@@ -106,7 +106,9 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
 - **N-3**: cron の `deliver: bot-chat` の結果は、Bot Chat に `role: user`・`display_kind: internal_notification` の行（本文が `[Cronjob "<ジョブ名>" output — scheduled job, not the user. …]`）として入る。hermate はこれを利用者の発言として出さず、ルーティン名のバッジ（タップでルーティン一覧）を付けた Bot 側の返答としてまとめる。
 - アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。
-- Bot の思考は `BotDetail` / `BotEdit` で選ぶ。`config.get` / `config.set {key: reasoning, profile, scope: global}` でその Bot の `agent.reasoning_effort` を読み書きし、`BotChat` を開いていればその `session_id` も渡して実行中のエージェントにすぐ反映する。
+- Bot の思考は `BotDetail` / `BotEdit` で選ぶ。読み取りは `config.get {key: reasoning, profile}`、この接続が受け持たない Profile（`4001 profile_mismatch`。作ったばかりの Bot など）では HTTP `GET /api/config?profile=` の `agent.reasoning_effort` を読む（`none` / `false` / `{enabled: false}` はオフ、未設定は `medium`）。書き込みは `BotChat` を開いていれば `config.set {key: reasoning, profile, scope: global, session_id}` で実行中のエージェントにもすぐ反映し、セッションが無い・古い・Profile を受け持たない（`invalid_params` / `profile_mismatch` / `not_found` など）ときは HTTP `PUT /api/config?profile=` に `{config: {agent: {reasoning_effort}}}` を送って config.yaml へ深くマージする（`permission_denied` はそのまま失敗にする）。
+- Bot の作成（`BotEdit`）は、名前から作る Profile 名が使えない文字を含む・Hermes の予約名（`hermes` / `default` / `test` / `tmp` / `root` / `sudo`。大文字・前後の空白は無視）・既存の Bot と同じ、のどれかならその場で理由を出して「作成」を押せなくする。作成は `profiles.create` の後に BotMeta を保存し、途中で失敗しても再度「作成」で続きから保存する。
+- 保存に失敗したときのトースト（`guard-message.ts`）は、テストモード・BotMeta の競合 / 見つからない / 未反映・接続切れ・認証切れ（HTTP 401/403）・`profiles.create` の拒否（予約名・重複・使えない名前）を言葉で出し、それ以外は JSON-RPC の `code reason` か HTTP の状態を括弧で添える。
 - スキル・ツール・MCP は `profiles.describe` を読み、`profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers`（どれも全体を置き換える）で切り替える。ツールを全部オフにすると既定のツールに戻る。
 - テスト中（`TEST_PROFILE_ONLY`）は、`hermate-test` 以外の Bot への変更・送信・作成・複製はガードで止まり、その旨をトーストで出す（Bot Chat は読み取りだけになる）。Bot の削除（HTTP `DELETE /api/profiles/<name>`）は確認ダイアログの後、テスト中は送らずに「テストモード中は Bot を削除できません」と出す。
 - 対象外: Bot ライブラリ（`D-Library`）。コンピューター（`D-Computer`）とグループ（`D-Group*`）は Phase 2D（下記）。一覧の送り先つき入力欄、Bot Chat の添付・音声入力、MCP サーバーの追加（`D-McpAdd`）は後の Phase で作る。

@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import type { ProfileRow } from '../src/hermes/transport/client';
 import type { ProfilesConfigureResult, TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
-import { BOT_META_KEY as key, BotMetaError, botProfileIdentity, saveBotMeta, slugifyProfileName } from '../src/hermes/bots/bot-meta';
+import { BOT_META_KEY as key, BotMetaError, botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem, saveBotMeta, slugifyProfileName } from '../src/hermes/bots/bot-meta';
+import { GuardError, guardMessage } from '../src/features/bots/guard-message';
+import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 import { EMPTY_LOCAL, addFolder, baselineSeen, createLocalStore, markSeen, notifyOn, parseLocal, pushRecent, setNotify, unreadCount } from '../src/hermes/bots/local-state';
 import { buildRoster, timeLabel } from '../src/hermes/bots/roster';
 import { buildChatItems, classifyRow, isOwnTurnEvent, openCanonicalChat, parseRoutineDelivery, type ChatDeps } from '../src/hermes/bots/canonical-chat';
@@ -118,4 +120,33 @@ assert.equal(bot.key,'77'); assert.deepEqual(bot.routine,routine); assert.equal(
 assert.equal(isOwnTurnEvent({session_id:'a'},'a'),false);
 assert.equal(isOwnTurnEvent({session_id:'a',admission_id:'b'},'a','b'),true);
 assert.equal(isOwnTurnEvent({session_id:'a',admission_id:'b'},'a','c'),false);
+// New Bot names: Hermes' reserved names (hermes_cli/profiles.py _RESERVED_NAMES), as typed, and existing profiles
+for (const name of ['test', ' Test ', 'DEFAULT', 'hermes', 'tmp', 'root', 'sudo']) assert.equal(profileNameProblem(botProfileIdentity(name).slug), 'reserved', name);
+assert.equal(profileNameProblem(botProfileIdentity('コハル').slug, ['u30b3-u30cf-u30eb']), 'exists');
+assert.equal(profileNameProblem(botProfileIdentity('My Bot').slug, ['my-bot-2']), null);
+assert.equal(profileNameProblem(botProfileIdentity('!!!').slug), 'invalid');
+assert.equal(profileNameProblem('testing'), null);
+
+// Save errors: known causes in words, the rest with a short code
+const rpcError = (code: number, message: string, data?: unknown) => new JsonRpcGatewayError(message, { code, data });
+for (const [e, text] of [
+  [new GuardError('delete'), 'テストモード中は Bot を削除できません'],
+  [Error('Test authority required'), 'テストモード中は hermate-test 以外の Bot を変更できません'],
+  [new BotMetaError('conflict'), '他の端末で変更されました。もう一度お試しください'],
+  [new BotMetaError('missing'), 'Bot が見つかりません（一覧を更新してやり直してください）'],
+  [new BotMetaError('not_applied'), 'サーバーに変更が反映されませんでした'],
+  [Object.assign(Error('Gateway HTTP 401'), { status: 401 }), 'サインインし直してください（HTTP 401）'],
+  [Object.assign(Error('Gateway HTTP 403'), { status: 403 }), 'サインインし直してください（HTTP 403）'],
+  [Error('No HTTP session'), 'この接続ではサーバーに保存できません（HTTP セッションがありません）'],
+  ...['Not connected', 'Disconnected', 'Cancelled', 'request timed out after 30s: config.set'].map(m => [Error(m), 'サーバーに接続できませんでした。接続を確かめてもう一度お試しください'] as const),
+  [rpcError(4062, "Profile name 'test' is reserved — it collides with...", { type: 'ValueError' }), PROFILE_NAME_PROBLEMS.reserved],
+  [rpcError(4062, "A profile named 'kohal' already exists. Switch to it...", { type: 'FileExistsError' }), PROFILE_NAME_PROBLEMS.exists],
+  [rpcError(4062, "'X!' is not a valid profile name. Use ...", { type: 'ValueError' }), PROFILE_NAME_PROBLEMS.invalid],
+  [Error(PROFILE_NAME_PROBLEMS.exists), PROFILE_NAME_PROBLEMS.exists],
+  [rpcError(4001, 'permission_denied', { reason: 'permission_denied' }), '保存できませんでした（4001 permission_denied）'],
+  [Object.assign(Error('Gateway HTTP 500'), { status: 500 }), '保存できませんでした（HTTP 500）'],
+  [Error('Avatar not saved'), '保存できませんでした（Avatar not saved）'],
+  [Error('x'.repeat(100)), `保存できませんでした（${'x'.repeat(59)}…）`],
+  [undefined, '保存できませんでした'],
+] as const) assert.equal(guardMessage(e), text, String(e));
 console.log('test-bots-logic: all assertions passed');

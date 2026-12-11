@@ -49,6 +49,19 @@ export function botProfileIdentity(name: string) {
   return { slug: slugifyProfileName(title), title: /[^\x00-\x7f]/.test(title) ? title : '' };
 }
 export const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** Names Hermes refuses for a new profile (hermes_cli/profiles.py `_RESERVED_NAMES`). */
+export const RESERVED_PROFILE_NAMES = new Set(['hermes', 'default', 'test', 'tmp', 'root', 'sudo']);
+export const PROFILE_NAME_PROBLEMS = {
+  invalid: '名前に使えない文字があります',
+  reserved: 'この名前は予約されているため使えません',
+  exists: '同じ名前の Bot がすでにあります',
+} as const;
+/** Why `slug` (botProfileIdentity's, so trimmed and lowercased) cannot name a new Bot, or null. */
+export function profileNameProblem(slug: string, existing: readonly string[] = []): keyof typeof PROFILE_NAME_PROBLEMS | null {
+  if (!PROFILE_NAME_RE.test(slug)) return 'invalid';
+  if (RESERVED_PROFILE_NAMES.has(slug)) return 'reserved';
+  return existing.includes(slug) ? 'exists' : null;
+}
 export interface BotMetaDeps {
   listProfiles(): Promise<ProfileRow[]>;
   configure(params: Record<string, unknown>): Promise<ProfilesConfigureResult>;

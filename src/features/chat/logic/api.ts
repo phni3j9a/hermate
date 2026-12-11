@@ -218,14 +218,57 @@ export const modelOptions = (t: ChatTransport, id?: string, profile?: string) =>
     ...routed(id ? { session_id: id } : {}),
     ...(profile && { profile }),
   });
-export async function getProfileReasoning(t: ChatTransport, profile: string, sessionId?: string): Promise<ReasoningLevel | null> {
-  const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'reasoning', profile, ...(sessionId && { session_id: sessionId }) });
-  const level = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (level === 'off') return 'off';
+const levelOf = (v: unknown): ReasoningLevel | null => {
+  const level = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  if (level === 'off' || level === 'false' || level === 'disabled') return 'off';
   return Object.hasOwn(effortLabels, level) ? fromHermesEffort(level as HermesEffort) : null;
+};
+/** A config.yaml `agent.reasoning_effort` as Hermes reads it (hermes_constants.py `parse_reasoning_effort`):
+ *  false / 'none' / `{ enabled: false }` are off, unset is its default (medium), an unknown level is null. */
+export function configEffort(raw: unknown): ReasoningLevel | null {
+  if (raw === false) return 'off';
+  if (raw && typeof raw === 'object') {
+    if ((raw as { enabled?: unknown }).enabled === false) return 'off';
+    raw = (raw as { effort?: unknown }).effort;
+  }
+  return raw == null || raw === true || raw === '' ? 'medium' : levelOf(raw);
 }
-export function setProfileReasoning(t: ChatTransport, profile: string, level: ReasoningLevel, sessionId?: string) {
-  return t.writeRpc<ConfigSetResult>('config.set', { key: 'reasoning', value: toHermesEffort(level), scope: 'global', profile, ...(sessionId && { session_id: sessionId }) });
+// config.get / config.set reach only a profile this socket serves (gateway/session_controls.py `_sibling_for`:
+// 4001 profile_mismatch), and config.set reasoning needs a session (session_tui_config.py: 4001 invalid_params);
+// /api/config reads and writes any profile's config.yaml. permission_denied (a managed key) is never retried there.
+const RPC_UNROUTED = new Set(['invalid_params', 'profile_mismatch', 'not_found', 'session_not_owned', 'profile_unavailable']);
+const unrouted = (e: unknown) => {
+  const { code, data, message } = (e ?? {}) as { code?: unknown; data?: { reason?: unknown }; message?: unknown };
+  return code === 4006 || code === 4064 || code === 4090 || RPC_UNROUTED.has(String(data?.reason ?? message));
+};
+const configPath = (profile: string) => '/api/config?profile=' + encodeURIComponent(profile);
+export async function getProfileReasoning(t: ChatTransport, profile: string, sessionId?: string): Promise<ReasoningLevel | null> {
+  try {
+    const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'reasoning', profile, ...(sessionId && { session_id: sessionId }) });
+    return levelOf(value);
+  } catch (e) {
+    // no HTTP (dev attach): the RPC's error says more than that
+    const config = await t.requestJson<{ agent?: { reasoning_effort?: unknown } }>(configPath(profile)).catch((h: unknown) => { throw noHttp(h) ? e : h; });
+    return configEffort(config?.agent?.reasoning_effort);
+  }
+}
+/** The open session (`sessionId`) takes it at once and config.yaml keeps it; without one only config.yaml changes. */
+export async function setProfileReasoning(t: ChatTransport, profile: string, level: ReasoningLevel, sessionId?: string): Promise<void> {
+  const value = toHermesEffort(level);
+  if (sessionId) {
+    try {
+      await t.writeRpc<ConfigSetResult>('config.set', { key: 'reasoning', value, scope: 'global', profile, session_id: sessionId });
+      return;
+    } catch (e) {
+      if (!unrouted(e)) throw e;
+    }
+  }
+  // deep-merged into that profile's config.yaml (hermes_cli/web_routers/config_env.py `update_config`); no body
+  // `profile`, which Hermes would prefer over the query the test guard checks (isTestHttpWrite)
+  await t.requestHttp(configPath(profile), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config: { agent: { reasoning_effort: value } } }),
+  });
 }
 type ModelWriteOptions = { confirmExpensive?: boolean };
 export async function setBotModel(t: ChatTransport, profile: string, model: string | null, provider: string | null, opts?: ModelWriteOptions) {
