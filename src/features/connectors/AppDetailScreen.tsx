@@ -20,7 +20,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon } from './icons';
 import {
-  DangerLink, LayerPress, Loading, Logo, MainButton, Note, Notice, RowPill, Section, Field, spaced, StatusLine, Waiting,
+  DangerLink, LayerPress, Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, RowPill, Section, Field, spaced, StatusLine, Waiting,
 } from './parts';
 import { useApps, useConnectFlow, useRemote } from './use-connectors';
 
@@ -386,7 +386,11 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
             <Note style={{ marginTop: 8 }}>{newAlias.trim() && addProblem ? addProblem : ALIAS_HINT}</Note>
           </View>
         ) : null}
-        {flow.step === 'failed' && flow.error ? <Notice tone="error" text={flow.error} style={{ marginTop: 10 }} /> : null}
+        {flow.step === 'failed' && flow.error ? (
+          // the portal needs a Nous sign-in: retrying alone cannot fix it (CatalogScreen shows the same way out)
+          <Notice tone="error" text={flow.error} style={{ marginTop: 10 }}
+            action={flow.error === NOUS_NEEDED ? '設定を開く' : undefined} onAction={() => { closeConnect(); navigation.navigate('Providers'); }} />
+        ) : null}
         <MainButton busy={flow.step === 'waiting'} disabled={!apps.connected || !!addProblem}
           label={flow.step === 'waiting' ? 'ブラウザで待っています…' : flow.step === 'failed' ? 'もう一度試す' : 'ブラウザで続ける'}
           icon={flow.step === 'failed' ? 'refresh-cw' : 'external-link'} onPress={go} style={{ marginTop: 14 }} />

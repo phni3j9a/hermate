@@ -67,7 +67,8 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<Mode>('all');
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  useEffect(() => scroller.current?.scrollTo({ y: 0, animated: false }), [mode]);
+  // a new view or a new query starts at the top
+  useEffect(() => scroller.current?.scrollTo({ y: 0, animated: false }), [mode, q.trim()]);
   // back from 接続済み / 要対応 returns to すべて (only while this tab is shown)
   useFocusEffect(useCallback(() => {
     if (mode === 'all') return;
@@ -418,7 +419,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
             return (
               <PressableRow key={m} accessibilityRole="radio" accessibilityState={{ checked: on }}
                 accessibilityLabel={n == null ? MODES[m] : `${MODES[m]}、${n} 件`}
-                onPress={() => { hapticSelection(); setMode(m); closeModes(); }}
+                onPress={() => { hapticSelection(); setMode(m); setQ(''); closeModes(); }}
                 style={{ height: 48, paddingLeft: 12, paddingRight: 10, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, color: theme.fg }}>{MODES[m]}</Text>
                 {m === 'warn' && n ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: theme.yellow }} /> : null}
