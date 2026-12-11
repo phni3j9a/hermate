@@ -33,6 +33,7 @@ bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール�
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 bun poc/test-slash-commands.ts  # スラッシュコマンド: 解析・振り分け（アプリ側 / サーバー）・応答（exec / alias / send / skill / prefill）・補完・RPC の形と書き込みガード・コマンド行の保持
+bun poc/test-context-window.ts  # コンテキスト表示: 使用量の正規化（payload.usage / 旧 context_tokens・context_length）・ThreadState への反映（snapshot / session.info / session.usage / message.complete / 切り替え）・段階と表記・内訳の解析
 bun poc/test-projects.ts        # プロジェクト: パス→プロジェクト解決（project_for_path）・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動・projects.* / fs API と session.create の cwd
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
 bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/push・トークン検証・FCM HTTP v1 送信・レート制限）
@@ -99,6 +100,14 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
   - コマンド行は端末内だけのもので、会話の読み直しでは後ろにサーバーの行が来ていないものだけ残る。
 - RPC はすべて `profile: chatProfile()` 付き。`complete.slash` / `slash.exec` / `command.dispatch` は読み取り専用の名前ではないので `writeRpc` を使い、`TEST_PROFILE_ONLY` では `hermate-test` 以外に送られない（`commands.catalog` だけ `readRpc`）。
 - 対象外: Bot Chat・グループのスラッシュコマンド（従来どおり文として送る）、Desktop 専用の操作（`/undo` `/retry` `/steer` `/queue` `/btw` `/bg` `/branch` など。サーバーが拒否した理由を表示する）、`/reasoning` 実行後の思考表示の追従。
+
+### コンテキスト表示（#57）
+
+- チャット画面のヘッダー、モデル名の右に、コンテキストウィンドウの使用率をリング（44 dp の円、中に `42%`）で出す。70% 以上は黄、90% 以上は赤。プロバイダーの実測でない値（`context_estimated`）は `~42%`。読み取りがまだ無いとき（新しいチャットの最初の応答前、`context_max` が無い / 0）は出さない。狭い画面ではモデル名が省略されて縮む。
+- 使用量は `ThreadState.usage`（`logic/context.ts`）。`session.usage` の `payload.usage`（`context_used` / `context_max` / `context_percent` / `context_estimated` / `context_source`、`input` / `output` / `cache_hit_pct` / `cost_usd`）、無ければ旧形式の上位の `context_tokens` / `context_length`。`message.complete.usage`、`session.info` の `usage`、開くとき・再開のスナップショットの `info.usage` からも更新する。窓の数字が無い読み取り（圧縮直後など）は表示を消し、空の `usage: {}` は無視する。別のセッション・新しいチャットでは引き継がない。
+- リングを押すとシートが開く: 使用量（`used / max` トークン・%・推定の注記）、このチャットの合計（入力 / 出力 / キャッシュヒット / 費用。あるものだけ）、内訳（開くたびに `session.context_breakdown` を読む。積み上げ棒と項目ごとのトークン・%、コンテキストファイルとプロンプトキャッシュの要約）、「会話を圧縮（/compact）」ボタン（`useChatThread.compact()`。実行中は待機表示で二重に押せない。応答中・オフラインでは押せない。終わると会話を読み直し、内訳も読み直す）。内訳が古い Gateway で無い・失敗したときはその旨だけ出し、ほかはそのまま使える。
+- `session.context_breakdown` は読み取りだが、テストガードの読み取り専用の名前に当たらないので `complete.slash` と同じく `writeRpc`（`profile: chatProfile()`）で送る。
+- 対象外: Bot Chat・グループのコンテキスト表示。
 
 ## ルーティンと受信トレイ（Phase 1D）
 
