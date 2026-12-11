@@ -157,16 +157,18 @@ export function ContextSheet({ visible, onClose, usage, sessionId, running, offl
     else setBreakdown({ kind: 'empty' });
     // a fresh read per opening (and per session), not per render
   }, [visible, sessionId]);
+  // a compaction (this button or a typed /compact) that ends while open changed what fills the window
+  const wasCompacting = useRef(compacting);
+  useEffect(() => {
+    if (wasCompacting.current && !compacting && open.current.visible && open.current.sessionId) load(open.current.sessionId);
+    wasCompacting.current = compacting;
+  }, [compacting]);
 
   const compact = async () => {
     if (compacting || running || offline || !sessionId) return;
     setResult(null);
     const ok = await onCompact();
-    const now = open.current;
-    if (!now.visible) return;
-    setResult(ok ? 'ok' : 'error');
-    // the transcript is shorter now: what fills the window changed
-    if (ok && now.sessionId) load(now.sessionId);
+    if (open.current.visible) setResult(ok ? 'ok' : 'error');
   };
 
   const tier = usage ? contextTier(usage.percent) : 'normal';
@@ -243,7 +245,7 @@ export function ContextSheet({ visible, onClose, usage, sessionId, running, offl
           <View accessibilityLiveRegion="polite">
             <Quiet>
               {compacting ? '要約しています。数分かかることがあります…'
-                : result === 'ok' ? '圧縮しました。結果はチャットに表示しています。'
+                : result === 'ok' ? '完了しました。結果はチャットに表示しています。'
                 : result === 'error' ? '圧縮できませんでした。理由はチャットに表示しています。'
                 : blocked ?? '古いやり取りを要約して、コンテキストの空きを増やします。'}
             </Quiet>

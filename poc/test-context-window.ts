@@ -50,6 +50,14 @@ assert.deepEqual(
   { used: 50_000, input: 7, costUsd: 1.5 },
 );
 assert.equal(C.usageFromFrame({ ...legacy, context_source: 'estimate' })!.estimated, true);
+// last_prompt_tokens (what tui_usage reads) first, else the anchored context_tokens; counters: first non-zero
+assert.equal(C.usageFromFrame({ last_prompt_tokens: 4200, context_length: 10_000 })!.percent, 42);
+assert.equal(C.usageFromFrame({ ...legacy, last_prompt_tokens: 60_000 })!.used, 60_000);
+assert.equal(C.usageFromFrame({ ...legacy, last_prompt_tokens: 0 })!.used, 50_000);
+assert.deepEqual(
+  (({ input, output }) => ({ input, output }))(C.usageFromFrame({ ...legacy, input_tokens: 0, output_tokens: 0, completion_tokens: 0 })!),
+  { input: 1000, output: 0 },
+);
 assert.equal(C.usageFromFrame({ context_tokens: 0, context_length: 100 }), null);
 assert.equal(C.usageFromFrame({ usage: { input: 3 } }), null);
 assert.equal(C.usageFromFrame(null), null);
@@ -102,12 +110,18 @@ s = T.threadReducer(s, ev('message.delta', { text: 'hi' }, 7));
 assert.equal(s.usage?.percent, 95);
 s = T.threadReducer(s, ev('message.complete', { text: 'hi', status: 'complete', usage: { ...full, context_estimated: true } }, 8));
 assert.deepEqual([s.running, s.usage?.percent, s.usage?.estimated], [false, 42, true]);
-// a late complete of a settled turn still brings its usage (the turn itself stays as it was)
+// a late (replayed) complete of a settled turn changes neither the turn nor a newer reading
+s = T.threadReducer(s, ev('session.usage', { usage: { context_used: 10, context_max: 100 } }, 9));
 const turns = s.items;
-s = T.threadReducer(s, ev('message.complete', { text: 'late', usage: { context_used: 10, context_max: 100 } }, 9));
-assert.deepEqual([s.usage?.percent, s.items], [10, turns]);
-// an empty usage keeps the reading
-assert.equal(T.threadReducer(s, ev('message.complete', { status: 'error', usage: {} }, 10)).usage?.percent, 10);
+s = T.threadReducer(s, ev('message.complete', { text: 'late', usage: full }, 10));
+assert.deepEqual([s.usage?.percent, s.items, s.lastSeq], [10, turns, 10]);
+// the next turn's complete does update it; an empty usage keeps the reading
+const turn = (g: number, payload: unknown, seq: number) =>
+  ({ type: 'event', event: { type: 'message.complete', session_id: 's1', payload, seq, execution_generation: g } as unknown as GatewayEvent }) as const;
+s = T.threadReducer(s, turn(4, { text: 'b', usage: { context_used: 30, context_max: 100 } }, 11));
+assert.equal(s.usage?.percent, 30);
+const failed = T.threadReducer(s, turn(5, { status: 'error', usage: {} }, 12));
+assert.deepEqual([failed.usage?.percent, failed.items.at(-1)?.type === 'assistant' && failed.items.at(-1)?.status], [30, 'error']);
 
 // --- session.context_breakdown ---
 const raw = {

@@ -380,7 +380,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   if (e.session_id !== s.sessionId || (e.seq !== undefined && e.seq <= s.lastSeq)) return s;
   const p = obj(e.payload),
     type: string = e.type;
-  const u = eventUsage(type, p);
+  // a turn's late (replayed) complete must not put back what a newer reading replaced
+  const u = type === 'message.complete' && isSettled(s, e.admission_id, e.execution_generation) ? undefined : eventUsage(type, p);
   const next = { ...s, lastSeq: e.seq ?? s.lastSeq, usage: u === undefined ? s.usage : u };
   if (type === 'session.info' || type === 'session.updated') {
     // an unsequenced info, or one about a turn that already completed, is stale: it cannot start running again

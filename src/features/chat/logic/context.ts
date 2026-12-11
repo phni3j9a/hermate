@@ -55,18 +55,25 @@ export function usageOf(raw: unknown): ContextUsage | null {
   return c && { ...c, ...stats(u) };
 }
 
-/** A `session.usage` frame: `usage` (the status-bar view) first, else the deprecated top-level counters
- *  (`context_tokens` / `context_length`, `gateway/session_usage.py::usage_frame`) older gateways send alone. */
+/** The first non-zero counter, else a zero one (`tui_usage`'s `a or b`). */
+const first = (...v: unknown[]) => {
+  const n = v.map(count);
+  return n.find((x) => !!x) ?? n.find((x) => x !== null) ?? null;
+};
+
+/** A `session.usage` frame: `usage` (the status-bar view) first, else the deprecated top-level counters older
+ *  gateways send alone (`gateway/session_usage.py::usage_frame`; read as `tui_usage` / Desktop's `usageFromTick` do:
+ *  `last_prompt_tokens`, else the anchored `context_tokens`, against `context_length`). */
 export function usageFromFrame(payload: unknown): ContextUsage | null {
   const p = obj(payload),
     u = obj(p.usage);
   const fromUsage = usageOf(u);
   if (fromUsage) return fromUsage;
-  const c = contextOf(p.context_tokens, p.context_length, p.context_source);
+  const c = contextOf(first(p.last_prompt_tokens, p.context_tokens), p.context_length, p.context_source);
   if (!c) return null;
   const s = stats(u);
-  const input = s.input ?? count(p.input_tokens) ?? count(p.prompt_tokens);
-  const output = s.output ?? count(p.output_tokens) ?? count(p.completion_tokens);
+  const input = s.input ?? first(p.input_tokens, p.prompt_tokens);
+  const output = s.output ?? first(p.output_tokens, p.completion_tokens);
   const prompt = count(p.prompt_tokens),
     read = count(p.cache_read_tokens);
   const cacheHitPct = s.cacheHitPct ?? (prompt && read ? clamp((read / prompt) * 100) : null);
