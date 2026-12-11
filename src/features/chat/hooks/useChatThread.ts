@@ -195,9 +195,9 @@ export function useChatThread({
       void api
         .liveRunning(client)
         .then((live) => {
-          // shortcut: absent counts as idle (an open chat has a viewer, so it is listed); past the list's 200 newest
-          // live sessions a running chat would resync each tick, ask per session if that many ever stay live
-          if (!gone && live.get(id) !== true && s.active && s.snap?.session_id === id && !s.opening && latest.current.running)
+          // shortcut: only a listed idle row resyncs; tool / oneshot / kanban sessions and those past the 200 newest
+          // live rows are never listed, so they get no safety net (a per-session state read would cover them)
+          if (!gone && live.get(id) === false && s.active && s.snap?.session_id === id && !s.opening && latest.current.running)
             return open(s, true);
         })
         .catch(() => {}) // the next tick asks again
