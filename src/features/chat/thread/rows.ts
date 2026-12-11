@@ -2,7 +2,7 @@
 //  - consecutive assistant items are one turn (a stored transcript splits a turn into assistant / tool rows);
 //  - a tool that appears twice in a turn (the call in tool_calls, then its result row) is drawn once, merged;
 //  - an answer note (note:<prompt_id>) is drawn where the prompt was answered, not after the text that followed.
-import type { Assistant, PendingPrompt, ThreadItem, ToolPart, TurnPart } from '../logic/thread';
+import type { Assistant, CommandItem, PendingPrompt, ThreadItem, ToolPart, TurnPart } from '../logic/thread';
 
 export type NoteTone = 'ok' | 'deny' | 'skip' | 'info';
 export type NotePart = { type: 'note'; tone: NoteTone; text: string; detail: string };
@@ -20,7 +20,8 @@ export type Row =
       copyText: string;
       last: boolean;
     }
-  | { kind: 'system'; key: string; note: NotePart };
+  | { kind: 'system'; key: string; note: NotePart }
+  | { kind: 'command'; key: string; item: CommandItem };
 
 /** Where an answered prompt's note goes: after `at` parts of assistant item `itemId`. */
 export interface NoteAnchor {
@@ -144,6 +145,7 @@ export function buildRows(items: ThreadItem[], anchors: ReadonlyMap<string, Note
     if (placed.has(item.id)) continue;
     flush();
     if (item.type === 'user') rows.push({ kind: 'user', key: item.id, item });
+    else if (item.type === 'command') rows.push({ kind: 'command', key: item.id, item });
     else rows.push({ kind: 'system', key: item.id, note: systemNote(item.text) });
   }
   flush();

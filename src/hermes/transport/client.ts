@@ -390,7 +390,8 @@ export class HermesClient {
     if (this.guard && !READ_ONLY.test(method)) throw Error('Use writeRpc for ' + method);
     return this.send<T>(method, params);
   }
-  async writeRpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  /** `timeoutMs`: a call the server may legitimately hold longer than the default (session.compress). */
+  async writeRpc<T>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     if (this.guard) {
       // profiles.* name their target in `name`; routed methods in `profile`. Either must be the test profile.
       // Without either, the method runs on the connected authority, which the ticket locked to the test profile.
@@ -399,14 +400,14 @@ export class HermesClient {
       if (!this.snap.writable || target !== TEST_PROFILE || (named && params.name !== TEST_PROFILE))
         throw Error('Test authority required');
     }
-    return this.send<T>(method, params);
+    return this.send<T>(method, params, timeoutMs);
   }
   private get guard(): boolean {
     return this.options.testProfileOnly ?? TEST_PROFILE_ONLY;
   }
-  private send<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+  private send<T>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
     if (!this.rpc) return Promise.reject(Error('Not connected'));
-    return this.rpc.request<T>(method, params);
+    return this.rpc.request<T>(method, params, timeoutMs);
   }
   async refreshProfiles(): Promise<ProfileRow[]> {
     const g = this.generation;

@@ -19,13 +19,16 @@ import { ProjectGreeting, ProjectSheet } from './ProjectPicker';
 import { saveDefaultModel, saveDefaultReasoning } from './default-model';
 import { useModelOptions } from './hooks/useModelOptions';
 import { useProjects } from './hooks/useProjects';
+import { useSlashCompletions } from './hooks/useSlashCompletions';
 import { chatProfile, shortModelName } from './logic/api';
 import { setHandoff } from './logic/attachments';
 import type { ProjectChoice } from './logic/projects';
+import { routeSlash } from './logic/slash';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { useKeyboardHeight } from './thread/hooks';
 import { FlashNote, InputBar, useComposerDraft, useFlash } from './thread/InputBar';
+import { SlashCompletions } from './thread/SlashCompletions';
 
 export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome'>) {
   const { theme } = useTheme();
@@ -72,17 +75,20 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const current = pending?.model ?? options.model ?? prefs.defaultModel ?? null;
   const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
-  const ready = (typed || draft.items.length > 0) && !draft.preparing;
+  // a `/command` runs in the new chat (useChatThread); the attachments stay here for a message
+  const slashLine = !!routeSlash(text);
+  const slash = useSlashCompletions(text);
+  const ready = slashLine || ((typed || draft.items.length > 0) && !draft.preparing);
   const busy = snap.state === 'connecting' || snap.state === 'reconnecting';
   const barBottom = keyboard || TAB_ROW + foot;
 
   const send = () => {
     if (!ready || pending) return;
-    setHandoff(text.trim(), draft.items);
+    setHandoff(text.trim(), slashLine ? [] : draft.items);
     navigation.navigate('ChatThread', { initialPrompt: text.trim(), ...(project && { cwd: project.cwd, projectName: project.name }) });
     setText('');
     setProject(null);
-    draft.clear();
+    if (!slashLine) draft.clear();
   };
 
   return (
@@ -135,6 +141,10 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
         <InputBar draft={draft} profile={chatProfile()} value={text} onChangeText={setText} placeholder="メッセージを入力"
           onSend={send} canSend={ready && !pending} />
       </View>
+
+      {slash.items.length ? (
+        <SlashCompletions items={slash.items} bottom={barBottom + bar} onPick={(item) => setText(slash.accept(item))} />
+      ) : null}
 
       <ScreenHeader
         left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}

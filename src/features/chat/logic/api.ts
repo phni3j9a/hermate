@@ -2,10 +2,12 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../her
 import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
+  CommandsCatalogResult, CompleteSlashResult, SessionCompressResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
 import { baseName, normalizePath, projectForPath, type FsEntry } from './projects';
+import { parseDirective, type Directive } from './slash';
 import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
 export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
 export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
@@ -257,6 +259,35 @@ export async function submitPrompt(
   }
   return { submissionId, result, outcome: receiptOutcome(result) };
 }
+// --- slash commands (gateway/session_commands.py, session_discovery.py): every value a string, closed key sets.
+// Under the test guard readRpc sends only *.catalog of these; the rest name the test profile through writeRpc.
+export const completeSlash = (t: ChatTransport, text: string, sessionId?: string | null) =>
+  t.writeRpc<CompleteSlashResult>('complete.slash', routed({ text, ...(sessionId && { session_id: sessionId }) }));
+export const commandsCatalog = (t: ChatTransport, sessionId?: string | null) =>
+  t.readRpc<CommandsCatalogResult>('commands.catalog', routed(sessionId ? { session_id: sessionId } : {}));
+/** `command`: the typed line without its slash (`title 新しい名前`). */
+export const slashExec = (t: ChatTransport, id: string, command: string) =>
+  t.writeRpc<Wire>('slash.exec', routed({ session_id: id, command }));
+export const commandDispatch = (t: ChatTransport, id: string, name: string, arg: string) =>
+  t.writeRpc<Wire>('command.dispatch', routed({ session_id: id, name, arg }));
+/** A server command's answer: slash.exec, else command.dispatch, as Desktop runs them (an older slash worker sends
+ *  skills and quick commands there; its "not a quick/plugin/skill command" would hide the first error). */
+export async function runCommand(t: ChatTransport, id: string, name: string, arg: string): Promise<Directive> {
+  let raw: unknown;
+  try {
+    raw = await slashExec(t, id, arg ? `${name} ${arg}` : name);
+  } catch (e) {
+    raw = await commandDispatch(t, id, name, arg).catch((d: unknown) => {
+      throw /not a quick\b/i.test(String((d as Error)?.message ?? d)) ? e : d;
+    });
+  }
+  const d = parseDirective(raw);
+  if (!d) throw Error('コマンドの応答を読み取れませんでした');
+  return d;
+}
+/** The summarising call can outlive the default wait; past its own cap (630 s) the server answers `status: pending`. */
+export const compressSession = (t: ChatTransport, id: string, focus?: string) =>
+  t.writeRpc<SessionCompressResult>('session.compress', routed({ session_id: id, ...(focus && { focus_topic: focus }) }), 660_000);
 export const interrupt = (t: ChatTransport, id: string, generation: number) =>
   t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }));
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';

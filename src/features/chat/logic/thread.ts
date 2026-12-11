@@ -58,7 +58,11 @@ export type Assistant = {
 export type ThreadItem =
   | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[]; at?: number }
   | Assistant
-  | { type: 'system'; id: string; text: string };
+  | { type: 'system'; id: string; text: string }
+  | CommandItem;
+export type CommandTone = 'pending' | 'ok' | 'error';
+/** A slash command's own row (`/status` and what it answered): local to this screen, never in the transcript. */
+export type CommandItem = { type: 'command'; id: string; command: string; text: string; tone: CommandTone };
 export type PendingPrompt = {
   kind: 'approval' | 'clarify';
   prompt_id: string;
@@ -120,6 +124,11 @@ export const lastAssistantText = (s: ThreadState) =>
     .at(-1)
     ?.parts.flatMap((p) => (p.type === 'text' ? [p.text] : []))
     .join('') ?? '';
+/** Command rows no server row came after stay through a resync (still last); an earlier one would move, so it goes. */
+function localTail(items: ThreadItem[]) {
+  const last = items.findLastIndex((i) => i.type === 'assistant' || i.type === 'system' || (i.type === 'user' && i.status === 'sent'));
+  return (i: ThreadItem, j: number) => i.type === 'command' && j > last;
+}
 const turnKey = (ad?: string | null, g?: number | null) => (ad ? 'a:' + ad : g != null ? 'g:' + g : null);
 const isSettled = (s: ThreadState, ad?: string | null, g?: number | null) => {
   const key = turnKey(ad, g);
@@ -234,6 +243,7 @@ export type ThreadAction =
   | { type: 'transcriptPage'; page: StoredTranscriptResult; cursor?: string; replace?: boolean }
   | { type: 'event'; event: GatewayEvent; at?: number }
   | { type: 'discard'; id: string }
+  | { type: 'command'; id: string; command: string; text: string; tone: CommandTone }
   | { type: 'submitLocal'; id: string; text: string; submissionId?: string; attachments?: Attachment[]; at?: number }
   | { type: 'submitResult' | 'receipt'; id: string; result: Wire }
   | { type: 'submitUnknown'; id: string }
@@ -255,7 +265,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
               : { kind: 'offline', message: '接続していません' },
       };
     case 'snapshot': {
-      const v = a.snapshot;
+      const v = a.snapshot,
+        tail = localTail(s.items);
       return {
         ...initialThread,
         sessionId: v.session_id,
@@ -272,7 +283,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
           [
             ...transcript(v.display_messages ?? v.messages ?? [], 'snapshot'),
             ...(s.sessionId === null || s.sessionId === v.session_id
-              ? s.items.filter((i) => i.type === 'user' && i.status !== 'sent')
+              ? s.items.filter((i, j) => (i.type === 'user' && i.status !== 'sent') || tail(i, j))
               : []),
           ],
           v.pending,
@@ -283,7 +294,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       };
     }
     case 'transcriptPage': {
-      const old = a.replace || a.page.reset ? s.items.filter((i) => i.type === 'user' && i.submissionId) : s.items;
+      const tail = localTail(s.items);
+      const old = a.replace || a.page.reset ? s.items.filter((i, j) => (i.type === 'user' && i.submissionId) || tail(i, j)) : s.items;
       const seen = new Set(old.map((x) => x.id));
       return {
         ...s,
@@ -295,7 +307,16 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       };
     }
     case 'discard':
-      return { ...s, items: s.items.filter((i) => !(i.id === a.id && i.type === 'user' && i.submissionId && i.status === 'failed')) };
+      return {
+        ...s,
+        items: s.items.filter((i) => !(i.id === a.id && (i.type === 'command' || (i.type === 'user' && i.submissionId && i.status === 'failed')))),
+      };
+    case 'command': {
+      const item: CommandItem = { type: 'command', id: a.id, command: a.command, text: a.text, tone: a.tone };
+      return s.items.some((i) => i.id === a.id)
+        ? { ...s, items: s.items.map((i) => (i.id === a.id ? item : i)) }
+        : { ...s, items: [...s.items, item] };
+    }
     case 'submitLocal': {
       // a retry reuses its row: same id, the submission id it is sent under now
       const submissionId = a.submissionId ?? a.id;
