@@ -1,6 +1,7 @@
 // D-Home: the history drawer, the model pill (its popover sets the app's default model and 思考), a greeting and the
 // input bar over the tab bar, with attachments (D-ChatRich) and dictation (D-ChatDictate). Sending opens the
-// conversation screen with the words and what was picked (attachments.ts handoff); nothing is staged here.
+// conversation screen with the words and what was picked (attachments.ts handoff); nothing is staged here. The
+// greeting picks the project the chat starts in (#53); it goes with the words and is プロジェクトなし again after.
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,10 +15,13 @@ import { reasoningLevelOf, type ReasoningLevel, usePrefs } from '../../storage/p
 import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
+import { ProjectGreeting, ProjectSheet } from './ProjectPicker';
 import { saveDefaultModel, saveDefaultReasoning } from './default-model';
 import { useModelOptions } from './hooks/useModelOptions';
+import { useProjects } from './hooks/useProjects';
 import { chatProfile, shortModelName } from './logic/api';
 import { setHandoff } from './logic/attachments';
+import type { ProjectChoice } from './logic/projects';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { useKeyboardHeight } from './thread/hooks';
@@ -38,6 +42,9 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const [bar, setBar] = useState(60);
   const { note, flash } = useFlash();
   const draft = useComposerDraft(flash);
+  const projects = useProjects();
+  const [project, setProject] = useState<ProjectChoice>(null);
+  const [projectSheet, setProjectSheet] = useState(false);
 
   useEffect(() => {
     if (!route.params?.openHistory) return;
@@ -72,18 +79,16 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const send = () => {
     if (!ready || pending) return;
     setHandoff(text.trim(), draft.items);
-    navigation.navigate('ChatThread', { initialPrompt: text.trim() });
+    navigation.navigate('ChatThread', { initialPrompt: text.trim(), ...(project && { cwd: project.cwd, projectName: project.name }) });
     setText('');
+    setProject(null);
     draft.clear();
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flex: 1, paddingTop: top + 64, paddingHorizontal: 32, paddingBottom: keyboard ? keyboard + bar : dockPad, alignItems: 'center', justifyContent: 'center' }}>
-        {draft.dictation ? <DictationStatus phase={draft.dictation} /> : <Text accessibilityRole="header"
-          style={{ marginTop: -16, fontSize: 26, ...fontStyle('600'), lineHeight: 36, letterSpacing: -0.26, color: theme.fg, textAlign: 'center' }}>
-          何から始めますか？
-        </Text>}
+        {draft.dictation ? <DictationStatus phase={draft.dictation} /> : <ProjectGreeting project={project} onPick={() => setProjectSheet(true)} />}
       </View>
 
       <View pointerEvents="box-none" style={{ position: 'absolute', top: top + 70, left: 16, right: 16, alignItems: 'center', gap: 6 }}>
@@ -150,6 +155,9 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
         onCancel={() => { setConfirm(null); setPending(null); }} onConfirm={() => confirm && void pickModel(confirm.model, confirm.provider, true)} />
 
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={barBottom + bar - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+
+      <ProjectSheet visible={projectSheet} onClose={() => setProjectSheet(false)} value={project} onChange={setProject} onNotice={flash}
+        projects={projects} />
 
       <HistoryDrawer
         visible={drawer}

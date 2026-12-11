@@ -1,6 +1,7 @@
 // D-Chat / D-ChatRich / D-ChatError: one conversation. The history drawer, the model pill and a new chat in the
 // floating header; the turns in an inverted list that stays on the newest line unless scrolled up; approval and
-// question cards at its foot; the input bar over the keyboard. All behaviour comes from useChatThread.
+// question cards at its foot; the input bar over the keyboard. All behaviour comes from useChatThread. Until its
+// first send a new chat can still pick its project (the greeting); after that the project is a quiet line on top.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Text, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,12 +12,15 @@ import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/p
 import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
+import { ProjectGreeting, ProjectLabel, ProjectSheet, choiceTag } from './ProjectPicker';
 import { useChatThread } from './hooks/useChatThread';
+import { useProjects } from './hooks/useProjects';
 import { setSessionModelSwitch } from './session-model-handoff';
 import { useModelOptions } from './hooks/useModelOptions';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
 import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
 import { takeHandoff } from './logic/attachments';
+import { baseName, sessionProject, type ProjectChoice } from './logic/projects';
 import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
 import { DictationStatus } from './thread/DictateBar';
@@ -42,7 +46,14 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const initialPrompt = route.params?.initialPrompt;
   // what Home picked to go with its first prompt (attachments.ts handoff; route params stay plain)
   const [initialAttachments] = useState(() => takeHandoff(initialPrompt));
-  const chat = useChatThread({ storedSessionId, initialPrompt, initialAttachments });
+  // the project the chat starts in (Home's pick, else プロジェクトなし); read when the session is created
+  const [project, setProject] = useState<ProjectChoice>(() => {
+    const cwd = route.params?.cwd;
+    return cwd ? { cwd, name: route.params?.projectName || baseName(cwd) } : null;
+  });
+  const [projectSheet, setProjectSheet] = useState(false);
+  const projects = useProjects();
+  const chat = useChatThread({ storedSessionId, initialPrompt, initialAttachments, cwd: project?.cwd });
   const { state } = chat;
   // the hook's functions are new on every render; rows get stable wrappers that call the latest ones
   const live = useRef(chat);
@@ -133,6 +144,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;
   const empty = !rows.length && !initialPrompt && !initialAttachments.length && !storedSessionId;
   const topRoom = insets.top + TOP_ROOM + (bannerKind ? BANNER_ROOM : 0);
+  // where it runs: the session's project, else the project or folder its cwd is in, else (sent, no answer yet) the pick
+  const where = empty ? null
+    : state.project?.name ? { key: 'p:' + state.project.id, name: state.project.name }
+    : state.cwd ? sessionProject({ cwd: state.cwd }, projects.projects)
+    : project ? sessionProject({ cwd: project.cwd }, projects.projects) ?? choiceTag(project) : null;
 
   // --- actions ---
   const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
@@ -181,7 +197,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const pickRef = useRef(pickModel);
   pickRef.current = pickModel;
   const newChat = () => {
-    if (!storedSessionId && !initialPrompt && !state.items.length) return; // already a fresh chat
+    if (!storedSessionId && !initialPrompt && !state.items.length) return setProject(null); // already fresh: only the project resets
     navigation.replace('ChatThread');
   };
 
@@ -237,6 +253,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   );
   const head = (
     <View style={{ paddingTop: topRoom, alignItems: 'center' }}>
+      {where ? (
+        <View style={{ marginTop: -6, marginBottom: -4 }}>
+          <ProjectLabel tag={where} />
+        </View>
+      ) : null}
       {older ? (
         <View accessible accessibilityLabel="前のメッセージを読み込んでいます" style={{ height: 44, justifyContent: 'center' }}>
           <Spinner size={18} />
@@ -269,12 +290,9 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       />
 
       {empty ? (
-        <View pointerEvents="none"
+        <View pointerEvents="box-none"
           style={{ position: 'absolute', top: topRoom, left: 32, right: 32, bottom: dock + bottom, alignItems: 'center', justifyContent: 'center' }}>
-          {draft.dictation ? <DictationStatus phase={draft.dictation} /> : <Text accessibilityRole="header"
-            style={{ marginTop: -16, fontSize: 26, ...fontStyle('600'), lineHeight: 36, letterSpacing: -0.26, color: theme.fg, textAlign: 'center' }}>
-            何から始めますか？
-          </Text>}
+          {draft.dictation ? <DictationStatus phase={draft.dictation} /> : <ProjectGreeting project={project} onPick={() => setProjectSheet(true)} />}
         </View>
       ) : null}
       {loading && !rows.length ? (
@@ -355,6 +373,10 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={bottom + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
+
+      {/* the project is the new chat's until its first send creates the session */}
+      <ProjectSheet visible={projectSheet && empty} onClose={() => setProjectSheet(false)} value={project}
+        onChange={(c) => empty && setProject(c)} onNotice={showFlash} projects={projects} />
     </View>
   );
 }
