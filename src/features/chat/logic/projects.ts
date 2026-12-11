@@ -126,6 +126,30 @@ export function breadcrumbs(path: string): { name: string; path: string }[] {
   const segs = normalizePath(path).split('/').filter(Boolean);
   return [{ name: '/', path: '/' }, ...segs.map((name, i) => ({ name, path: '/' + segs.slice(0, i + 1).join('/') }))];
 }
+/** What the picker shows for a typed or tapped path. `dir` is the folder listed; only `canPick` may be confirmed
+ *  (the folder itself listed fine). A partial name lists its parent narrowed to it. */
+export type Browse = { dir: string; entries: FsEntry[]; canPick: boolean; message: string | null; error: boolean };
+export async function browseFolder(
+  list: (path: string) => Promise<{ entries?: FsEntry[]; error?: string }>,
+  input: string,
+): Promise<Browse> {
+  const q = pathQuery(input);
+  if (!q) return { dir: '', entries: [], canPick: false, message: '/ から始まるフォルダのパスを入力してください', error: true };
+  // an HTTP error (a path the host will not read, 400 / 403 / 404) reads like a scan error
+  const read = (p: string) => list(p).catch((e: unknown) => ({ entries: [], error: (e as { status?: number })?.status === 403 ? 'EACCES' : 'read-error' }));
+  const r = await read(q.dir);
+  if (!r.error) return { dir: q.dir, entries: folderEntries(r.entries ?? []), canPick: true, message: null, error: false };
+  if (q.prefix && (r.error === 'ENOENT' || r.error === 'ENOTDIR')) {
+    const p = await read(q.parent);
+    if (!p.error) {
+      const entries = folderEntries(p.entries ?? [], q.prefix);
+      return entries.length
+        ? { dir: q.parent, entries, canPick: false, message: `「${q.prefix}」で始まるフォルダ`, error: false }
+        : { dir: q.parent, entries, canPick: false, message: fsErrorMessage(r.error), error: true };
+    }
+  }
+  return { dir: q.dir, entries: [], canPick: false, message: fsErrorMessage(r.error), error: true };
+}
 /** `/api/fs/list` answers a failed scan with `{entries: [], error}` (hermes_cli/web_routers/files.py `fs_list`). */
 export function fsErrorMessage(code: string): string {
   switch (code) {

@@ -106,6 +106,40 @@ assert.equal(P.fsErrorMessage('ENOENT'), 'このフォルダは見つかりま�
 assert.equal(P.fsErrorMessage('EACCES'), 'このフォルダを開く権限がありません');
 assert.match(P.fsErrorMessage('read-error'), /read-error/);
 
+// the picker follows the path field: the folder, a partial name in its parent, or a plain error
+{
+  const fs: Record<string, { entries?: P.FsEntry[]; error?: string }> = {
+    '/h': { entries },
+    '/h/Projects': { entries: [{ name: 'a', path: '/h/Projects/a', isDirectory: true }] },
+    '/h/profile.txt': { entries: [], error: 'ENOTDIR' },
+    '/secret': { entries: [], error: 'EACCES' },
+  };
+  const seen: string[] = [];
+  const list = async (p: string) => {
+    seen.push(p);
+    if (p === '/forbidden') throw Object.assign(Error('Gateway HTTP 403'), { status: 403 });
+    return fs[p] ?? { entries: [], error: 'ENOENT' };
+  };
+  assert.deepEqual(await P.browseFolder(list, '/h/Projects/'),
+    { dir: '/h/Projects', entries: [{ name: 'a', path: '/h/Projects/a', isDirectory: true }], canPick: true, message: null, error: false });
+  assert.deepEqual(await P.browseFolder(list, '/h'),
+    { dir: '/h', entries: entries.slice(0, 3), canPick: true, message: null, error: false });
+  seen.length = 0;
+  const partial = await P.browseFolder(list, '/h/pro');
+  assert.deepEqual(seen, ['/h/pro', '/h']);
+  assert.deepEqual([partial.dir, partial.entries.map((e) => e.name), partial.canPick, partial.error], ['/h', ['Projects'], false, false]);
+  assert.match(partial.message ?? '', /「pro」/);
+  const none = await P.browseFolder(list, '/h/zzz');
+  assert.deepEqual([none.dir, none.entries, none.canPick, none.message, none.error], ['/h', [], false, 'このフォルダは見つかりません', true]);
+  const file = await P.browseFolder(list, '/h/profile.txt');
+  assert.deepEqual([file.canPick, file.error, file.message], [false, true, 'フォルダではありません（ファイルです）'], 'a file');
+  assert.deepEqual(await P.browseFolder(list, '/secret'), { dir: '/secret', entries: [], canPick: false, message: 'このフォルダを開く権限がありません', error: true });
+  assert.equal((await P.browseFolder(list, '/forbidden/')).message, 'このフォルダを開く権限がありません');
+  assert.equal((await P.browseFolder(list, '/gone/x/')).message, 'このフォルダは見つかりません', 'a trailing slash never narrows');
+  const rel = await P.browseFolder(list, 'projects');
+  assert.deepEqual([rel.canPick, rel.error], [false, true]);
+}
+
 // history rows carry where they ran
 const row = normalizeHttpSession({ id: 's', cwd: '/w', git_repo_root: '/w', git_branch: 'main' });
 assert.deepEqual([row.cwd, row.gitRepoRoot, row.gitBranch], ['/w', '/w', 'main']);
