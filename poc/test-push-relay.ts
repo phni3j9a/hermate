@@ -330,7 +330,7 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
   assert.deepEqual(lastSend().data, {
     hermate_v: '1',
     kind: 'test',
-    title: 'HerMate',
+    title: 'Hermate',
     body: 'テスト通知が届きました',
     install_id: ID_A,
   });

@@ -90,7 +90,7 @@ bun run relay/src/server.ts
 
 ### `POST /devices/:deviceId/test`
 
-本文は任意で `{ "sealed": { "v": 1, "data": "<base64>" } }`。`kind: "test"`、`title: "HerMate"`、`body: "テスト通知が届きました"` で送る。
+本文は任意で `{ "sealed": { "v": 1, "data": "<base64>" } }`。`kind: "test"`、`title: "Hermate"`、`body: "テスト通知が届きました"` で送る。
 
 ### 端末へ届く FCM メッセージ
 

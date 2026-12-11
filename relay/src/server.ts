@@ -173,7 +173,7 @@ export function createRelayServer(opts: RelayOptions): Server {
         if (sealed === null) throw INVALID_BODY();
         const device = store.get(installId, deviceId);
         if (!device) return reply(res, 404, { error: 'device_not_found' });
-        const data = buildFcmData({ kind: 'test', title: 'HerMate', body: 'テスト通知が届きました', installId, sealed });
+        const data = buildFcmData({ kind: 'test', title: 'Hermate', body: 'テスト通知が届きました', installId, sealed });
         const [result] = await fanOut(installId, [device], data);
         log(`test notification ok=${result.ok} install=${short(installId)}`);
         return result.ok
