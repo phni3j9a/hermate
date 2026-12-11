@@ -37,6 +37,8 @@ import { ApprovalCard, ClarifyCard } from './thread/PromptCards';
 import { buildRows, makeAnchor, type NoteAnchor, type Row } from './thread/rows';
 import { SlashCompletions } from './thread/SlashCompletions';
 import { ToolDetailSheet } from './thread/ToolDetailSheet';
+import { ContextIndicator } from './thread/ContextIndicator';
+import { ContextSheet } from './thread/ContextSheet';
 import { WaitingRow } from './thread/TurnParts';
 
 /** The mock's room between the status bar and the first message (padding-top 72 under a 28 px status bar). */
@@ -81,6 +83,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const [dock, setDock] = useState(66);
   const [older, setOlder] = useState(false);
   const [toolKey, setToolKey] = useState<string | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [back, setBack] = useState(false);
   const { note: flash, flash: showFlash } = useFlash();
@@ -372,7 +375,13 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
       <ScreenHeader
         left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}
-        center={<ModelPill model={modelName} menu={menu} />}
+        center={
+          // the ring only once a reading names the window (none before the first turn)
+          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>
+            <ModelPill model={modelName} menu={menu} />
+            {state.usage ? <ContextIndicator usage={state.usage} onPress={() => setContextOpen(true)} /> : null}
+          </View>
+        }
         right={<HeaderCircleButton icon="square-pen" label="新しいチャット" iconSize={20} onPress={newChat} />}
       />
 
@@ -409,6 +418,9 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={bottom + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
+
+      <ContextSheet visible={contextOpen} onClose={() => setContextOpen(false)} usage={state.usage} sessionId={state.sessionId}
+        running={state.running} offline={!connected || !!state.banner} compacting={chat.compacting} onCompact={() => live.current.compact()} />
 
       {/* the project is the new chat's until its first send creates the session */}
       <ProjectSheet visible={projectSheet && empty} onClose={() => setProjectSheet(false)} value={project}

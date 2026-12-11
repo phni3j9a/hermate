@@ -3,6 +3,7 @@ import type { ConnectionState } from '../../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from './attachments';
 import { terminalExitCode } from '../thread/format';
+import { carriedUsage, eventUsage, type ContextUsage } from './context';
 export type Wire = Record<string, unknown>;
 const obj = (v: unknown): Wire => (v && typeof v === 'object' ? (v as Wire) : {});
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -95,6 +96,8 @@ export interface ThreadState {
   ownAdmission: string | null;
   /** Turns whose `message.complete` arrived (`a:<admission>` / `g:<generation>`, newest last): no later frame reopens them. */
   settled: string[];
+  /** The context window's fill (logic/context.ts), null until a reading names it. */
+  usage: ContextUsage | null;
 }
 export const initialThread: ThreadState = {
   sessionId: null,
@@ -115,6 +118,7 @@ export const initialThread: ThreadState = {
   title: '',
   cwd: '',
   project: null,
+  usage: null,
 };
 export const canStop = (s: ThreadState) => s.running && s.generation !== null && !s.banner;
 export const isBusy = (s: ThreadState) =>
@@ -267,7 +271,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       };
     case 'snapshot': {
       const v = a.snapshot,
-        tail = localTail(s.items);
+        tail = localTail(s.items),
+        carried = carriedUsage(v.info?.usage);
       return {
         ...initialThread,
         sessionId: v.session_id,
@@ -292,6 +297,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         prompts: [...(v.prompts ?? []), ...(v.pending ?? [])].flatMap((p) => prompt(p)),
         ownAdmission: s.sessionId === v.session_id ? s.ownAdmission : null,
         settled: s.sessionId === v.session_id ? s.settled : [],
+        // a resume without usage keeps this session's last reading; another session's never carries over
+        usage: carried !== undefined ? carried : s.sessionId === v.session_id ? s.usage : null,
       };
     }
     case 'transcriptPage': {
@@ -373,7 +380,9 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   if (e.session_id !== s.sessionId || (e.seq !== undefined && e.seq <= s.lastSeq)) return s;
   const p = obj(e.payload),
     type: string = e.type;
-  const next = { ...s, lastSeq: e.seq ?? s.lastSeq };
+  // a turn's late (replayed) complete must not put back what a newer reading replaced
+  const u = type === 'message.complete' && isSettled(s, e.admission_id, e.execution_generation) ? undefined : eventUsage(type, p);
+  const next = { ...s, lastSeq: e.seq ?? s.lastSeq, usage: u === undefined ? s.usage : u };
   if (type === 'session.info' || type === 'session.updated') {
     // an unsequenced info, or one about a turn that already completed, is stale: it cannot start running again
     const stale = e.seq === undefined || isSettled(s, null, num(p.execution_generation));
