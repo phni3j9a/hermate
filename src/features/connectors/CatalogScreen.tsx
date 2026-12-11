@@ -7,7 +7,7 @@ import { RefreshControl, SectionList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet, Card, HeaderBack, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
 import {
-  appAction, appBadge, categoryLabel, filterCatalog, linkedApps, type AppItem,
+  ALL_CATEGORIES, appAction, appBadge, categoryLabel, filterCatalog, linkedApps, type AppItem,
 } from '../../hermes/connectors/connectors-format';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -17,6 +17,7 @@ import { useApps, useConnectFlow } from './use-connectors';
 
 export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>) {
   const profile = route.params?.profile;
+  const category = route.params?.category;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(58);
@@ -28,14 +29,14 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
 
   const items = useMemo(() => apps.data?.items ?? [], [apps.data]);
   const sections = useMemo(() => {
-    const keep = new Set(filterCatalog(items, q).map((r) => r.slug));
+    const keep = new Set(filterCatalog(items, q, category ?? ALL_CATEGORIES).map((r) => r.slug));
     const linked = new Set(linkedApps(items).map((i) => i.slug));
     const shown = items.filter((i) => keep.has(i.slug));
     return [
       { title: '接続済み', data: shown.filter((i) => linked.has(i.slug)) },
       { title: 'つなげるアプリ', data: shown.filter((i) => !linked.has(i.slug)) },
     ].filter((s) => s.data.length);
-  }, [items, q]);
+  }, [items, q, category]);
 
   // the portal needs a Nous sign-in: the warning card replaces the sheet
   useEffect(() => {
@@ -158,7 +159,7 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
         }
       />
 
-      <ScreenHeader title="アプリをつなぐ" left={<HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title={category ? categoryLabel(category) : 'アプリをつなぐ'} left={<HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />} />
 
       <BottomSheet visible={sheet.open} onClose={closeSheet}
         title={current ? `${spaced(current.name)}${again ? 'を再接続' : 'をつなぐ'}` : ''}>

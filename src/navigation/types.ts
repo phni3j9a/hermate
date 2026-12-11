@@ -58,7 +58,8 @@ export type RootStackParamList = {
   // 2A Push (D-Push)
   Push: undefined;
   // 2C-1 Connectors & MCP
-  Catalog: { profile?: string } | undefined;
+  // category: open on one catalog category (the Connectors tab's section headers)
+  Catalog: { profile?: string; category?: string } | undefined;
   AppDetail: { slug: string; profile?: string };
   McpAdd: { profile?: string; templateId?: string } | undefined;
   McpDetail: { name: string; profile?: string };

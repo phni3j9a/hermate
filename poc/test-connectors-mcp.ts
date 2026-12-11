@@ -9,8 +9,8 @@ import {
   testMcpServer, wakeOperation,
 } from '../src/hermes/connectors/connectors-api';
 import {
-  accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
-  joinApps, linkedApps, liveAccounts, lockedTools, managerSummary, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, toolCountLabel,
+  accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, catalogSections, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
+  joinApps, linkedApps, liveAccounts, lockedTools, managerSummary, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, tileStrip, toolCountLabel,
   validServerName, validServerUrl,
 } from '../src/hermes/connectors/connectors-format';
 import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
@@ -409,6 +409,27 @@ assert.deepEqual(items.map((i) => [i.slug, i.phase, i.accounts.length]), [
 assert.equal(items[0].logoUrl, 'https://logos/gmail');
 assert.equal(items[4].name, 'orphan', 'a listed app the catalog lacks keeps its slug as name');
 assert.deepEqual(linkedApps(items).map((i) => i.slug), ['gmail', 'notion', 'orphan']);
+// the tab's catalog: unlinked apps by category, most apps first (ties by name), capped per section
+const more = joinApps([...catalog,
+  { slug: 'discord', name: 'Discord', description: 'Chat', category: 'Communication' },
+  { slug: 'teams', name: 'Teams', description: 'Chat', category: 'Communication' },
+  { slug: 'drive', name: 'Drive', description: 'Files', category: 'Files and docs' },
+], [row('gmail', true, 'active'), row('notion', true, 'expired'), row('stray', false)], []);
+assert.deepEqual(catalogSections(more).map((s) => [s.category, s.label, s.items.map((i) => i.slug), s.total]), [
+  ['Communication', 'コミュニケーション', ['slack', 'discord', 'teams'], 3],
+  ['Developer', '開発', ['sentry_mcp'], 1],
+  ['Files and docs', 'ファイルと文書', ['drive'], 1],
+], 'linked apps and apps without a category are left out');
+assert.deepEqual(catalogSections(more, 2)[0].items.map((i) => i.slug), ['slack', 'discord']);
+assert.equal(catalogSections(more, 2)[0].total, 3);
+assert.deepEqual(catalogSections([]), []);
+assert.deepEqual(filterCatalog(more, 'chat', 'Communication').map((i) => i.phase), ['available', 'available'], 'filterCatalog keeps the item type');
+// the connected tiles: up to max, else max - 1 and +N
+assert.deepEqual(tileStrip([1, 2, 3]), { shown: [1, 2, 3], more: 0 });
+assert.deepEqual(tileStrip([1, 2, 3, 4, 5, 6]), { shown: [1, 2, 3, 4, 5, 6], more: 0 });
+assert.deepEqual(tileStrip([1, 2, 3, 4, 5, 6, 7]), { shown: [1, 2, 3, 4, 5], more: 2 });
+assert.deepEqual(tileStrip([1, 2, 3, 4, 5, 6, 7, 8, 9], 4), { shown: [1, 2, 3], more: 6 });
+assert.deepEqual(tileStrip([]), { shown: [], more: 0 });
 assert.equal(accountName(acct('a1', 'gmail', ' 仕事 ')), '仕事');
 assert.equal(accountName(acct('a2', 'gmail')), 'a2@example.com');
 assert.equal(facetLabel('destructive'), '取り消せない操作');
