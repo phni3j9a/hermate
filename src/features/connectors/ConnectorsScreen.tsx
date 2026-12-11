@@ -150,7 +150,8 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const showManager = (!warnOnly || lockedCount > 0) && !(all && locked) && matchesQuery(needle, managerTitle, 'パスワード管理');
   const showKeys = !warnOnly && matchesQuery(needle, 'API キー');
   const found = needle && apps.data?.available ? filterCatalog(apps.data.items, needle).filter((i) => i.phase === 'available') : [];
-  const none = !shownApps.length && !shownMcp.length && !showVault && !showManager && !showKeys && !found.length;
+  // 「ない」 only once both lists are in (a failed one is not empty; its error is shown above)
+  const none = loaded && !shownApps.length && !shownMcp.length && !showVault && !showManager && !showKeys && !found.length;
   const flowFailed = flow.step === 'failed' && flow.slug ? appRows.find((r) => r.item.slug === flow.slug)?.item.name ?? flow.slug : null;
   const nothing = loaded && !appRows.length && !mcpRows.length && !source && !vault.data?.length && !keyCount;
   const warnApps = appRows.filter((r) => r.badge.attention);
