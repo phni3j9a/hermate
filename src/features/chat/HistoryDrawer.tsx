@@ -47,8 +47,8 @@ let lastList: { key: string; rows: SessionSummary[] } | null = null;
 
 /** The project filter: all chats, those without a project, or one project's (its tag, so the chip keeps its name). */
 type Filter = 'all' | 'none' | ProjectTag;
-// kept while the app runs, so closing and opening the drawer does not lose it
-let lastFilter: Filter = 'all';
+// kept per account while the app runs, so closing and opening the drawer does not lose it
+let lastFilter: { key: string; filter: Filter } | null = null;
 const filterKey = (f: Filter) => (typeof f === 'string' ? f : f.key);
 
 export function HistoryDrawer(props: HistoryDrawerProps) {
@@ -92,9 +92,9 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
 
   // --- the project filter ---
   const { projects } = useProjects();
-  const [filter, setFilterState] = useState<Filter>(lastFilter);
+  const [filter, setFilterState] = useState<Filter>(() => (lastFilter?.key === key ? lastFilter.filter : 'all'));
   const setFilter = (f: Filter) => {
-    lastFilter = f;
+    lastFilter = { key, filter: f };
     setFilterState(f);
   };
   const [filterOpen, setFilterOpen] = useState(false);

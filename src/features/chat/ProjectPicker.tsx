@@ -254,7 +254,7 @@ export function FolderPicker({ visible, ...rest }: FolderPickerProps) {
   return (
     <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={rest.onClose}>
       <Animated.View accessibilityViewIsModal style={[{ flex: 1, backgroundColor: theme.bg }, rise]}>
-        <Browser {...rest} />
+        <Browser {...rest} open={visible} />
       </Animated.View>
     </Modal>
   );
@@ -262,7 +262,7 @@ export function FolderPicker({ visible, ...rest }: FolderPickerProps) {
 
 const DEBOUNCE_MS = 300;
 
-function Browser({ start, onClose, openFolder, onPicked }: Omit<FolderPickerProps, 'visible'>) {
+function Browser({ start, onClose, openFolder, onPicked, open }: Omit<FolderPickerProps, 'visible'> & { open: boolean }) {
   const { theme } = useTheme();
   const client = useHermesClient();
   const insets = useSafeAreaInsets();
@@ -280,6 +280,13 @@ function Browser({ start, onClose, openFolder, onPicked }: Omit<FolderPickerProp
   const trail = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const list = useRef<FlatList<FsEntry>>(null);
   const slow = useDelayed(loading, 180);
+  // closed (× / back) while a pick was registering: its answer must not change the choice any more
+  const picks = useRef(0);
+  useEffect(() => {
+    if (open) return;
+    picks.current++;
+    setBusy(false);
+  }, [open]);
 
   /** List what `input` names. `settle`: an explicit go puts the folder's clean path back in the field. */
   const browse = useCallback(async (input: string, settle = false) => {
@@ -340,7 +347,9 @@ function Browser({ start, onClose, openFolder, onPicked }: Omit<FolderPickerProp
   const confirm = async () => {
     if (!pickable || busy) return;
     setBusy(true);
+    const n = ++picks.current;
     const r = await openFolder(dir);
+    if (n !== picks.current) return;
     setBusy(false);
     onPicked(r);
   };

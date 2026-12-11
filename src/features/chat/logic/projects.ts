@@ -120,7 +120,8 @@ export function pathQuery(input: string): { dir: string; parent: string; prefix:
 export type FsEntry = { name: string; path: string; isDirectory: boolean };
 /** Folders only (as `/api/fs/list` sorts them), narrowed to a name prefix without regard to case. */
 export const folderEntries = (entries: readonly FsEntry[], prefix = '') =>
-  entries.filter((e) => e.isDirectory && e.name.toLowerCase().startsWith(prefix.toLowerCase()));
+  entries.filter((e) => e?.isDirectory === true && typeof e.name === 'string' && typeof e.path === 'string' &&
+    e.name.toLowerCase().startsWith(prefix.toLowerCase()));
 /** The trail above the list: `/`, then each folder down to `path`. */
 export function breadcrumbs(path: string): { name: string; path: string }[] {
   const segs = normalizePath(path).split('/').filter(Boolean);
@@ -136,7 +137,11 @@ export async function browseFolder(
   const q = pathQuery(input);
   if (!q) return { dir: '', entries: [], canPick: false, message: '/ から始まるフォルダのパスを入力してください', error: true };
   // an HTTP error (a path the host will not read, 400 / 403 / 404) reads like a scan error
-  const read = (p: string) => list(p).catch((e: unknown) => ({ entries: [], error: (e as { status?: number })?.status === 403 ? 'EACCES' : 'read-error' }));
+  // and an answer without an entries list is no proof the folder is there
+  const read = (p: string) => list(p).then(
+    (v) => (v?.error ? { entries: [], error: String(v.error) } : Array.isArray(v?.entries) ? v : { entries: [], error: 'read-error' }),
+    (e: unknown) => ({ entries: [], error: (e as { status?: number })?.status === 403 ? 'EACCES' : 'read-error' }),
+  );
   const r = await read(q.dir);
   if (!r.error) return { dir: q.dir, entries: folderEntries(r.entries ?? []), canPick: true, message: null, error: false };
   if (q.prefix && (r.error === 'ENOENT' || r.error === 'ENOTDIR')) {

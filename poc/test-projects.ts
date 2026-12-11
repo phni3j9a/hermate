@@ -136,6 +136,10 @@ assert.match(P.fsErrorMessage('read-error'), /read-error/);
   assert.deepEqual(await P.browseFolder(list, '/secret'), { dir: '/secret', entries: [], canPick: false, message: 'このフォルダを開く権限がありません', error: true });
   assert.equal((await P.browseFolder(list, '/forbidden/')).message, 'このフォルダを開く権限がありません');
   assert.equal((await P.browseFolder(list, '/gone/x/')).message, 'このフォルダは見つかりません', 'a trailing slash never narrows');
+  // an answer without an entries list proves nothing; malformed entries are skipped
+  const odd = async (p: string) => (p === '/empty' ? {} : { entries: [{ name: null, path: '/b/x', isDirectory: true }, { name: 'ok', path: '/b/ok', isDirectory: true }] as never });
+  assert.deepEqual(await P.browseFolder(odd, '/empty/'), { dir: '/empty', entries: [], canPick: false, message: 'フォルダを読み込めませんでした（read-error）', error: true });
+  assert.deepEqual((await P.browseFolder(odd, '/b/')).entries.map((e) => e.name), ['ok']);
   const rel = await P.browseFolder(list, 'projects');
   assert.deepEqual([rel.canPick, rel.error], [false, true]);
 }
@@ -215,7 +219,21 @@ function fake(answers: Record<string, unknown>) {
   assert.deepEqual(calls[1], { kind: 'write', method: 'projects.create', params: { name: 'new-app', folders: ['/x/new-app'], primary_path: '/x/new-app', profile: 'default' } });
 }
 {
-  const { t } = fake({ 'projects.for_cwd': Error('unknown method'), 'projects.create': { project: null } });
+  // a failed lookup never creates (the folder may be inside a project the app has not loaded)
+  const { t, calls } = fake({ 'projects.for_cwd': Error('timeout'), 'projects.create': { project: proj('z', 'z', ['/x/z']) } });
+  await assert.rejects(A.projectForFolder(t, '/x/z', projects), /timeout/);
+  assert.deepEqual(calls.map((c) => c.method), ['projects.for_cwd']);
+}
+{
+  const { t } = fake({ 'projects.for_cwd': { cwd: '/x/z', project: null }, 'projects.create': { project: null } });
   await assert.rejects(A.projectForFolder(t, '/x/z', projects), /作成できません/);
+}
+{
+  // malformed rows never reach the screens
+  const { t } = fake({ 'projects.list': { projects: [null, { id: 1, name: 'n' }, { id: 'a', name: 'A', primary_path: 5, folders: [null, { path: 7 }, { path: '/a' }] }, 'x'] } });
+  const list = await A.listProjects(t);
+  assert.deepEqual(list.map((p) => [p.id, p.primary_path, p.folders]), [['a', null, [{ path: '/a' }]]]);
+  assert.deepEqual(P.liveProjects(list).map((p) => P.projectPath(p)), ['/a']);
+  assert.deepEqual(await A.listProjects(fake({ 'projects.list': {} }).t), []);
 }
 console.log('projects: ok');

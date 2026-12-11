@@ -95,8 +95,20 @@ export function createChat(
     .then((v) => lease(t, v));
 }
 // --- projects (tui_gateway/methods_projects.py) and the server's folders (hermes_cli/web_routers/files.py) ---
+const text = (v: unknown) => (typeof v === 'string' ? v : null);
+/** Rows without an id or a name are dropped, and paths that are not strings, before anything draws them. */
 export const listProjects = (t: ChatTransport) =>
-  t.readRpc<ProjectsPayload>('projects.list', routed({})).then((v) => v.projects ?? []);
+  t.readRpc<ProjectsPayload>('projects.list', routed({})).then((v): ProjectInfo[] =>
+    (Array.isArray(v?.projects) ? v.projects : []).flatMap((p) =>
+      p && text(p.id) && text(p.name)
+        ? [{
+            ...p,
+            primary_path: text(p.primary_path),
+            folders: (Array.isArray(p.folders) ? p.folders : []).filter((f) => !!text(f?.path)),
+          }]
+        : [],
+    ),
+  );
 // only reads, but readRpc's test-guard allow-list has no `for_cwd`
 export const projectForCwd = (t: ChatTransport, cwd: string) =>
   t.writeRpc<ProjectsForCwdResult>('projects.for_cwd', routed({ cwd }));
@@ -115,7 +127,8 @@ export async function projectForFolder(t: ChatTransport, dir: string, known: rea
   dir = normalizePath(dir);
   const local = projectForPath(dir, known);
   if (local) return { project: local, created: false };
-  const found = await projectForCwd(t, dir).catch(() => null);
+  // a failed lookup is not "no project": creating then could register a folder inside an existing project
+  const found = await projectForCwd(t, dir);
   if (found?.project) return { project: found.project, created: false };
   const made = await t.writeRpc<OptionalProjectResult>(
     'projects.create', routed({ name: baseName(dir), folders: [dir], primary_path: dir }),
