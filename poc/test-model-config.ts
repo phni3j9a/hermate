@@ -29,7 +29,7 @@ assert.deepEqual(calls.pop(), ['read', 'config.get', { key: 'reasoning', profile
 // as parse_reasoning_effort: an unknown word ('off' included) runs at the default, a dict's effort passes verbatim
 for (const [raw, expected] of [['none', 'off'], ['false', 'off'], [false, 'off'], ['disabled', 'off'], [' High ', 'high'], ['off', 'medium'],
   [{ enabled: false, effort: 'high' }, 'off'], [{ enabled: true, effort: 'low' }, 'low'], [{ effort: 'xhigh' }, 'xhigh'], [{ enabled: true }, 'medium'],
-  [undefined, 'medium'], ['', 'medium'], [true, 'medium'], ['bogus', 'medium'], [{ effort: 'bogus' }, null]] as const) {
+  [undefined, 'medium'], ['', 'medium'], [true, 'medium'], ['bogus', 'medium'], [{ effort: 'bogus' }, null], [{ enabled: true, effort: 'off' }, null], [{ effort: 'none' }, null], [{ effort: ' High ' }, 'high']] as const) {
   assert.equal(configEffort(raw), expected, JSON.stringify(raw));
 }
 rpcError = refusal('profile_mismatch');

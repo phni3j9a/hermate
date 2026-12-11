@@ -230,8 +230,8 @@ const levelOf = (v: unknown): ReasoningLevel | null => {
 export function configEffort(raw: unknown): ReasoningLevel | null {
   if (raw && typeof raw === 'object') {
     if ((raw as { enabled?: unknown }).enabled === false) return 'off';
-    const effort = (raw as { effort?: unknown }).effort;
-    return effort ? levelOf(String(effort)) : 'medium';
+    const effort = String((raw as { effort?: unknown }).effort || '').trim().toLowerCase();
+    return !effort ? 'medium' : effort !== 'none' && Object.hasOwn(effortLabels, effort) ? fromHermesEffort(effort as HermesEffort) : null;
   }
   const word = String(raw ?? '').trim().toLowerCase();
   if (word === 'none' || word === 'false' || word === 'disabled') return 'off';

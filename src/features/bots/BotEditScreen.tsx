@@ -105,8 +105,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   // the Bot this form made already (a create resumed after an error or the model question) is not a clash
   const nameProblem = !profile && n && slug !== made.current ? profileNameProblem(slug, profiles.map((r) => r.name)) : null;
   const badName = !!nameProblem;
-  // once the profile is made, a resumed create keeps the name, description and role it was made with
-  const locked = !!made.current;
+  // while a create runs and once it has made the profile, a resumed create keeps the name, description and role it was made with
+  const locked = !profile && (busy === 'save' || !!made.current);
   const auto = faceOf(profile ?? slug);
   const who = d ? `${n} — ${d}` : n;
 
