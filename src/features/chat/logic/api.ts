@@ -1,10 +1,11 @@
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
 import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
-  ModelOptionsResult,
+  ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
+import { baseName, normalizePath, projectForPath, type FsEntry } from './projects';
 import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
 export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
 export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
@@ -31,7 +32,8 @@ export const fromHermesEffort = (e: HermesEffort): ReasoningLevel => (e === 'non
 export const shortModelName = (m: string) => m.split('/').pop() || m;
 const noHttp = (e: unknown) => String(e).includes('No HTTP session');
 async function live(t: ChatTransport) {
-  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50 }));
+  // picker: the rows' cwd (gateway/session_picker_fields.py), for the project badges
+  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50, picker: true }));
   return v.sessions.map(normalizeLiveSession).filter((r) => r.id);
 }
 export async function listSessions(t: ChatTransport, { archived = false } = {}) {
@@ -75,7 +77,8 @@ export function createChat(
     model,
     provider,
     reasoning,
-  }: { model?: string | null; provider?: string | null; reasoning?: HermesEffort } = {},
+    cwd,
+  }: { model?: string | null; provider?: string | null; reasoning?: HermesEffort; cwd?: string | null } = {},
 ) {
   return t
     .writeRpc<ChatSnapshot>(
@@ -85,9 +88,53 @@ export function createChat(
         ...(model && { model }),
         ...(provider && { provider }),
         ...(reasoning && { reasoning }),
+        // a picked project's folder; without one the server starts in its own default (プロジェクトなし)
+        ...(cwd && { cwd, cwd_explicit: true }),
       }),
     )
     .then((v) => lease(t, v));
+}
+// --- projects (tui_gateway/methods_projects.py) and the server's folders (hermes_cli/web_routers/files.py) ---
+const text = (v: unknown) => (typeof v === 'string' ? v : null);
+/** Rows without an id or a name are dropped, and paths that are not strings, before anything draws them. */
+export const listProjects = (t: ChatTransport) =>
+  t.readRpc<ProjectsPayload>('projects.list', routed({})).then((v): ProjectInfo[] =>
+    (Array.isArray(v?.projects) ? v.projects : []).flatMap((p) =>
+      p && text(p.id) && text(p.name)
+        ? [{
+            ...p,
+            primary_path: text(p.primary_path),
+            folders: (Array.isArray(p.folders) ? p.folders : []).filter((f) => !!text(f?.path)),
+          }]
+        : [],
+    ),
+  );
+// only reads, but readRpc's test-guard allow-list has no `for_cwd`
+export const projectForCwd = (t: ChatTransport, cwd: string) =>
+  t.writeRpc<ProjectsForCwdResult>('projects.for_cwd', routed({ cwd }));
+export const defaultCwd = (t: ChatTransport) =>
+  t.requestJson<{ cwd: string; branch?: string }>(`/api/fs/default-cwd?profile=${chatProfile()}`);
+/** A failed scan answers 200 with `error` (ENOENT / ENOTDIR / EACCES / …), not an HTTP error. */
+export const listFolder = (t: ChatTransport, path: string) =>
+  t.requestJson<{ entries?: FsEntry[]; error?: string }>(
+    `/api/fs/list?path=${encodeURIComponent(path)}&profile=${chatProfile()}`,
+  );
+/**
+ * Desktop's openFolderAsProject (apps/desktop/src/store/projects.ts): the project that already holds the folder,
+ * else a new one named after it. No `use`: Desktop's active project is not this app's to change.
+ */
+export async function projectForFolder(t: ChatTransport, dir: string, known: readonly ProjectInfo[]) {
+  dir = normalizePath(dir);
+  const local = projectForPath(dir, known);
+  if (local) return { project: local, created: false };
+  // a failed lookup is not "no project": creating then could register a folder inside an existing project
+  const found = await projectForCwd(t, dir);
+  if (found?.project) return { project: found.project, created: false };
+  const made = await t.writeRpc<OptionalProjectResult>(
+    'projects.create', routed({ name: baseName(dir), folders: [dir], primary_path: dir }),
+  );
+  if (!made.project) throw Error('プロジェクトを作成できませんでした');
+  return { project: made.project, created: true };
 }
 export const resumeChat = (t: ChatTransport, id: string) =>
   t.writeRpc<ChatSnapshot>('session.resume', routed({ session_id: id })).then((v) => lease(t, v));

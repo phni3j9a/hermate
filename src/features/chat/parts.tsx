@@ -6,8 +6,11 @@ import { Animated, Modal, Pressable, StyleSheet, Text, View, type PressableProps
 import type { LucideIcon } from 'lucide-react-native';
 import Archive from 'lucide-react-native/icons/archive';
 import ArchiveRestore from 'lucide-react-native/icons/archive-restore';
+import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import ArrowUpLeft from 'lucide-react-native/icons/arrow-up-left';
+import CornerLeftUp from 'lucide-react-native/icons/corner-left-up';
 import Ellipsis from 'lucide-react-native/icons/ellipsis';
+import FolderSearch from 'lucide-react-native/icons/folder-search';
 import History from 'lucide-react-native/icons/history';
 import Info from 'lucide-react-native/icons/info';
 import Pencil from 'lucide-react-native/icons/pencil';
@@ -26,8 +29,11 @@ import { Icon, type ThreadIconName } from './thread/Icon';
 const MORE = {
   archive: Archive,
   'archive-restore': ArchiveRestore,
+  'arrow-right': ArrowRight,
   'arrow-up-left': ArrowUpLeft,
+  'corner-left-up': CornerLeftUp,
   ellipsis: Ellipsis,
+  'folder-search': FolderSearch,
   history: History,
   info: Info,
   pencil: Pencil,

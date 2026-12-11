@@ -201,6 +201,21 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 - 削除: `operation:"delete"`
 - 未確認: 各 `operation` の `payload` の形式。
 
+#### プロジェクトと作業フォルダ（#53、ソース確認: vendor コミット `a6d60ed`）
+
+| メソッド / ルート | 引数 → 応答 | 備考 |
+|---|---|---|
+| `projects.list` | `profile` → `{projects: Project[], active_id}` | アーカイブ済みも含む。`Project` = `{id, slug, name, description, icon, color, board_slug, primary_path, archived, created_at, folders: [{path, label, is_primary, added_at}]}`（`hermes_cli/projects_db.py`） |
+| `projects.for_cwd` | `profile, cwd`（省略時は Gateway の既定 cwd）→ `{project: Project \| null, cwd, branch}` | アーカイブ済みは対象外。読み取りだが `readRpc` の許可リストに合わないため hermate では `writeRpc` で送る |
+| `projects.create` | `profile, name, folders, primary_path, slug, description, icon, color, board_slug, use` → `{project}` | `use` は作成後に Desktop のアクティブプロジェクトを切り替えるため hermate は送らない。同名は可（slug に `-2` など）。非アーカイブの既存 primary と同じパスは `5063`。フォルダの実在チェックはない |
+| HTTP `GET /api/fs/default-cwd?profile=` | → `{cwd, branch}` | このサーバーでは `/home/server`（= プロジェクトなし） |
+| HTTP `GET /api/fs/list?path=&profile=` | → `{entries: [{name, path, isDirectory}]}` | `~` 展開・シンボリックリンク解決済みの絶対パス。ファイルも含み、フォルダ優先・名前順。`.git` `node_modules` `.venv` などと機密パスは除外。**読めないときも 200** で `{entries: [], error: "ENOENT" \| "ENOTDIR" \| "EACCES" \| strerror \| "read-error"}`（パスなし・不正は 400、ホストの読み取り制限は別の HTTP エラー）（`hermes_cli/web_routers/files.py` `fs_list`） |
+
+- パス→プロジェクトの対応（`project_for_path`）: 非アーカイブのプロジェクトの各フォルダについて、完全一致かパス区切り境界での祖先一致を探し、最長のフォルダを採る。正規化は `expanduser` + `abspath` + 末尾区切り除去（`realpath` はしない）。
+- 未登録のフォルダ: Desktop のサイドバー（`projects.tree`）は git ルートか cwd で自動のまとまりを作る。`/`・ホーム・その親・`/home`・`/Users` と `HERMES_HOME`（git ルートはその配下も）はまとめない（`tui_gateway/methods_projects.py`）。hermate は履歴のバッジで同じ規則を端末側で近似する（ホームは `/home/<user>` `/Users/<user>` `/root`、`.hermes` は配下もすべて除外）。
+- セッションの場所: HTTP `GET /api/sessions` の行に `cwd` / `git_branch` / `git_repo_root`（sessions テーブルの列）。`session.list` は `picker: true` のとき `cwd` / `workspace` / `git_branch`。`session.create` / `session.resume` の `info` と `session.info` イベントに `cwd` / `branch` / `project`（登録済みのみ `{id, slug, name, primary_path}`、無ければ `null`）。
+- フォルダで始める: `session.create {cwd, cwd_explicit: true}`。Desktop の「フォルダをプロジェクトとして開く」（`apps/desktop/src/store/projects.ts` `openFolderAsProject`）は、既存の所属プロジェクトがあればそれを、無ければ `projects.create {name: フォルダ名, folders: [dir], primary_path: dir, use: true}` を使う。hermate は `use` なしで同じ順に行い、`projects.for_cwd` が失敗したときは作成せずフォルダだけで始める。
+
 ### 4.3 送信・停止・承認
 
 | メソッド | 内容 | 確度 |

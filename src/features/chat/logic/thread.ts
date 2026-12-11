@@ -7,6 +7,14 @@ export type Wire = Record<string, unknown>;
 const obj = (v: unknown): Wire => (v && typeof v === 'object' ? (v as Wire) : {});
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+/** cwd / project from a session info; an absent key keeps what `s` has (`project: null` is no project). */
+function place(info: Wire, s: Pick<ThreadState, 'cwd' | 'project'>): Pick<ThreadState, 'cwd' | 'project'> {
+  const p = obj(info.project);
+  return {
+    cwd: 'cwd' in info ? str(info.cwd) : s.cwd,
+    project: !('project' in info) ? s.project : str(p.id) ? { id: str(p.id), name: str(p.name) || str(p.slug) } : null,
+  };
+}
 export interface ChatSnapshot {
   session_id: string;
   stored_session_id?: string;
@@ -75,6 +83,9 @@ export interface ThreadState {
   olderCursor: string | null;
   hasOlder: boolean;
   title: string;
+  /** Where the session runs and its registered project (session info `cwd` / `project`), for the header. */
+  cwd: string;
+  project: { id: string; name: string } | null;
   banner: null | { kind: 'reconnecting' | 'offline' | 'error'; message: string };
   ownAdmission: string | null;
 }
@@ -94,6 +105,8 @@ export const initialThread: ThreadState = {
   banner: null,
   ownAdmission: null,
   title: '',
+  cwd: '',
+  project: null,
 };
 export const canStop = (s: ThreadState) => s.running && s.generation !== null && !s.banner;
 export const isBusy = (s: ThreadState) =>
@@ -246,6 +259,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         lastSeq: v.last_sequence ?? 0,
         replayEpoch: v.replay_epoch ?? null,
         title: str(v.info?.title),
+        ...place(obj(v.info), initialThread),
         items: pendingUsers(
           [
             ...transcript(v.display_messages ?? v.messages ?? [], 'snapshot'),
@@ -334,6 +348,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       generation: num(p.execution_generation) ?? s.generation,
       running: typeof p.running === 'boolean' ? p.running : s.running,
       items: pendingUsers(s.items, p.pending),
+      ...place(p, s),
     };
   if (type === 'session.title') return { ...next, title: str(p.title) };
   if (type === 'approval.request' || type === 'clarify.request') {

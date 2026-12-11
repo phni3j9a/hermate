@@ -32,6 +32,7 @@ bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py 
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
+bun poc/test-projects.ts        # プロジェクト: パス→プロジェクト解決（project_for_path）・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動・projects.* / fs API と session.create の cwd
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
 bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/push・トークン検証・FCM HTTP v1 送信・レート制限）
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
@@ -67,8 +68,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 | 場所 | 中身 |
 | --- | --- |
-| `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理）、`effort.ts`（Hermes v0.23.6 のモデル別の思考レベルと丸め）、`model-list.ts`（モデル ID の版による新しい順の並び・プロバイダー順・吹き出しの項目・ピッカーの表示 / 「ほかの N 件」の振り分け） |
-| `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別・開いているチャットの 3 用途）、`default-model.ts`（既定モデル・思考のサーバー保存）、`session-model-handoff.ts`（チャットの「ほかのモデル」からピッカーへ渡すモデル切り替え）。設定の `settings/ModelManageScreen`（モデルの表示とお気に入り） |
+| `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理）、`effort.ts`（Hermes v0.23.6 のモデル別の思考レベルと丸め）、`model-list.ts`（モデル ID の版による新しい順の並び・プロバイダー順・吹き出しの項目・ピッカーの表示 / 「ほかの N 件」の振り分け）、`projects.ts`（パス→プロジェクト解決・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動） |
+| `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別・開いているチャットの 3 用途）、`ProjectPicker`（挨拶のプロジェクト切替・選択シート・リモートフォルダピッカー）、`default-model.ts`（既定モデル・思考のサーバー保存）、`session-model-handoff.ts`（チャットの「ほかのモデル」からピッカーへ渡すモデル切り替え）。設定の `settings/ModelManageScreen`（モデルの表示とお気に入り） |
 
 - 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`（dev-attach 時は `session.list` へフォールバック）。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
 - `prompt.submit` の成否が不明なときは自動再送せず `'uncertain'` として表示し、ユーザー操作で同一 `submission_id` による冪等リプレイを行う。
@@ -78,6 +79,14 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 設定の「モデルの表示とお気に入り」でモデルごとの ★・表示と、プロバイダー単位の表示をまとめて切り替える（端末だけに保存）。
 - 思考はモデルの吹き出し（`ModelMenu`）から選ぶ。選べるレベルは `model.options` の `capabilities` とモデル系統で変わり（`effort.ts`）、非対応のモデルでは出さない。Home での変更は default プロファイルの config.yaml にも HTTP `PUT /api/config?profile=` で保存する（下記の Bot の思考と同じ経路）。
 - テスト中（`TEST_PROFILE_ONLY`）は `hermate-test` のみを対象にする。
+
+### プロジェクト（#53）
+
+- 新しいチャット（Home と未送信のチャット画面）は常に「プロジェクトなし」で始まる。挨拶の下の「プロジェクトなし ▾」（選択後は「<u>名前</u> で何から始めますか？」）を押すとシートで「プロジェクトなし / 登録済みプロジェクト（`projects.list`、アーカイブ除く）/ フォルダから選ぶ…」を選べる。送信すると選んだフォルダが `session.create {cwd, cwd_explicit: true}` に渡り、Home は「プロジェクトなし」に戻る。
+- 「フォルダから選ぶ…」はサーバー（Mac mini）のフォルダを `GET /api/fs/default-cwd` を起点に `GET /api/fs/list` で辿る。上のパス入力欄と一覧は双方向に連動し（入力途中の名前は親フォルダを前方一致で絞る）、存在しない・ファイル・権限なしは日本語で案内して確定させない。`/` やホームなどプロジェクトにしないフォルダも確定できない。確定すると Desktop の `openFolderAsProject` と同じく、そのフォルダを含む既存プロジェクトを使い、無ければ `projects.create` でフォルダ名のプロジェクトを登録する（失敗時はフォルダだけで始める）。
+- 履歴ドロワーの各行にプロジェクトの頭文字バッジ（プロジェクトなしは吹き出し）を付ける。所属は行の `cwd` / `git_repo_root` から、登録済みプロジェクト（最長一致）→ git ルート / フォルダの自動プロジェクトの順に決める（`logic/projects.ts`）。検索欄の下のチップで「すべて / プロジェクトなし / 各プロジェクト」に絞れ、絞り込み中はチップが色付きになり × で解除できる（アプリ実行中はアカウントごとに保持）。
+- 会話中の画面では、会話の先頭に所属プロジェクトを小さく出す（セッション情報の `project` / `cwd`。プロジェクトなしは出さない）。
+- 対象外: 既存チャットのプロジェクト変更・移動、ブランチ / worktree の選択、`projects.discover_repos` の表示、プロジェクトの編集・削除。
 
 ## ルーティンと受信トレイ（Phase 1D）
 

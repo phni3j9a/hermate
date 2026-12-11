@@ -8,7 +8,8 @@ import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
 export type ChatStackParamList = {
   ChatHome: { openHistory?: boolean } | undefined;
-  ChatThread: { storedSessionId?: string; initialPrompt?: string } | undefined;
+  // cwd / projectName: the project Home picked for the new chat (its folder starts the session)
+  ChatThread: { storedSessionId?: string; initialPrompt?: string; cwd?: string; projectName?: string } | undefined;
 };
 
 export type BotsStackParamList = {

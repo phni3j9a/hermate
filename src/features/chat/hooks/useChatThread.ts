@@ -31,7 +31,8 @@ export function useChatThread({
   storedSessionId,
   initialPrompt,
   initialAttachments,
-}: { storedSessionId?: string; initialPrompt?: string; initialAttachments?: Attachment[] } = {}) {
+  cwd,
+}: { storedSessionId?: string; initialPrompt?: string; initialAttachments?: Attachment[]; cwd?: string | null } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
   const [state, dispatch] = useReducer(threadReducer, initialThread),
@@ -43,6 +44,9 @@ export function useChatThread({
   const prompt = useRef(initialPrompt);
   prompt.current = initialPrompt;
   const firstAttachments = useRef(initialAttachments ?? []);
+  // the project folder picked for a new chat, read when it is created (its first send)
+  const folder = useRef(cwd);
+  folder.current = cwd;
   // what each submission id was sent with: an uncertain replay must be byte-identical (file.attach names a new copy)
   const submitted = useRef(new Map<string, { text: string; attachments: { path: string; mime: string }[] }>());
   function apply(s: Scope, a: ThreadAction) {
@@ -66,7 +70,7 @@ export function useChatThread({
         const prefs = await loadPrefs();
         if (!s.active) throw Error('チャットを閉じました');
         // no model unless one was picked here: the server starts it on its default model (set from the app, profiles.configure)
-        v = await api.createChat(client, { reasoning: api.toHermesEffort(reasoningLevelOf(prefs)), ...s.draft });
+        v = await api.createChat(client, { reasoning: api.toHermesEffort(reasoningLevelOf(prefs)), cwd: folder.current, ...s.draft });
       }
       if (!s.active) {
         detach(v);
