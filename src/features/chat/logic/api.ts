@@ -36,16 +36,27 @@ async function live(t: ChatTransport) {
   const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50, picker: true }));
   return v.sessions.map(normalizeLiveSession).filter((r) => r.id);
 }
+/** Session id → whether its live owner runs a turn now (`execution_state`), hidden and archived chats too. */
+export async function liveRunning(t: ChatTransport) {
+  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 200, include_hidden: true }));
+  return new Map(
+    v.sessions.flatMap((r) => [r.session_id, r.id].filter((id) => !!id).map((id) => [String(id), r.running === true] as const)),
+  );
+}
 export async function listSessions(t: ChatTransport, { archived = false } = {}) {
+  let rows;
   try {
     const v = await t.requestJson<{ sessions: Wire[] }>(
       `/api/sessions?limit=50&archived=${archived ? 'only' : 'exclude'}&profile=${chatProfile()}`,
     );
-    return v.sessions.map(normalizeHttpSession).filter((r) => r.id);
+    rows = v.sessions.map(normalizeHttpSession).filter((r) => r.id);
   } catch (e) {
     if (!noHttp(e)) throw e;
     return (await live(t)).filter((r) => r.archived === archived);
   }
+  // the HTTP rows only know `is_active` (activity within 300 s); a failed live read shows none running
+  const running = await liveRunning(t).catch(() => null);
+  return running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? false })) : rows;
 }
 export async function searchSessions(t: ChatTransport, q: string) {
   q = q.trim();

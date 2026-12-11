@@ -41,7 +41,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     const off = client.onEvent((e) => {
       if (
         (!e.profile || e.profile === api.chatProfile()) &&
-        (e.type === 'sessions.changed' || e.type === 'session.title')
+        (e.type === 'sessions.changed' || e.type === 'session.title' || e.type === 'message.complete')
       )
         void refresh();
     });
@@ -51,6 +51,32 @@ export function useSessions({ archived = false, approvals = false } = {}) {
       off();
     };
   }, [client, auth.state, auth.origin, auth.username, refresh]);
+  // a turn ending on another device sends this socket no message.complete: re-read the running flags while a
+  // row still runs. Only the flags: rows a pending edit hid or renamed stay as they are, and errors stay quiet.
+  const busy = rows.some((r) => r.running);
+  useEffect(() => {
+    if (!busy || auth.state !== 'connected') return;
+    let gone = false,
+      asking = false;
+    const timer = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void api
+        .liveRunning(client)
+        .then((live) => {
+          const on = (r: SessionSummary) => live.get(r.id) ?? false;
+          if (!gone) setRows((list) => (list.some((r) => r.running !== on(r)) ? list.map((r) => ({ ...r, running: on(r) })) : list));
+        })
+        .catch(() => {})
+        .finally(() => {
+          asking = false;
+        });
+    }, 5000);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [busy, auth.state, client]);
   async function edit(
     id: string,
     patch: Partial<SessionSummary> | null,

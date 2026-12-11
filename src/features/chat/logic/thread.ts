@@ -88,6 +88,8 @@ export interface ThreadState {
   project: { id: string; name: string } | null;
   banner: null | { kind: 'reconnecting' | 'offline' | 'error'; message: string };
   ownAdmission: string | null;
+  /** Turns whose `message.complete` arrived (`a:<admission>` / `g:<generation>`, newest last): no later frame reopens them. */
+  settled: string[];
 }
 export const initialThread: ThreadState = {
   sessionId: null,
@@ -104,6 +106,7 @@ export const initialThread: ThreadState = {
   hasOlder: false,
   banner: null,
   ownAdmission: null,
+  settled: [],
   title: '',
   cwd: '',
   project: null,
@@ -117,6 +120,11 @@ export const lastAssistantText = (s: ThreadState) =>
     .at(-1)
     ?.parts.flatMap((p) => (p.type === 'text' ? [p.text] : []))
     .join('') ?? '';
+const turnKey = (ad?: string | null, g?: number | null) => (ad ? 'a:' + ad : g != null ? 'g:' + g : null);
+const isSettled = (s: ThreadState, ad?: string | null, g?: number | null) => {
+  const key = turnKey(ad, g);
+  return !!key && s.settled.includes(key);
+};
 export const planCatchUp = (v: Wire) => (v.truncated || v.snapshot_required ? 'resume' : 'apply');
 export function receiptOutcome(r: Wire): 'failed' | 'sent' | 'uncertain' {
   if (r.status === 'terminal')
@@ -271,6 +279,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         ),
         prompts: [...(v.prompts ?? []), ...(v.pending ?? [])].flatMap((p) => prompt(p)),
         ownAdmission: s.sessionId === v.session_id ? s.ownAdmission : null,
+        settled: s.sessionId === v.session_id ? s.settled : [],
       };
     }
     case 'transcriptPage': {
@@ -310,7 +319,9 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       const status = receiptOutcome(r),
         admission = str(r.admission_id);
       const turn = admission ? s.items.find((i) => i.type === 'assistant' && i.admissionId === admission) : null;
-      const waiting = status === 'sent' && !turn && r.status !== 'terminal';
+      // a receipt that arrives after its turn's message.complete must not start the wait again
+      const waiting =
+        status === 'sent' && !turn && r.status !== 'terminal' && !isSettled(s, admission, num(r.execution_generation));
       return {
         ...s,
         ownAdmission: admission || s.ownAdmission,
@@ -341,15 +352,18 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   const p = obj(e.payload),
     type: string = e.type;
   const next = { ...s, lastSeq: e.seq ?? s.lastSeq };
-  if (type === 'session.info' || type === 'session.updated')
+  if (type === 'session.info' || type === 'session.updated') {
+    // an unsequenced info, or one about a turn that already completed, is stale: it cannot start running again
+    const stale = e.seq === undefined || isSettled(s, null, num(p.execution_generation));
     return {
       ...next,
       revision: num(p.revision) ?? s.revision,
       generation: num(p.execution_generation) ?? s.generation,
-      running: typeof p.running === 'boolean' ? p.running : s.running,
+      running: typeof p.running === 'boolean' && !(p.running && stale) ? p.running : s.running,
       items: pendingUsers(s.items, p.pending),
       ...place(p, s),
     };
+  }
   if (type === 'session.title') return { ...next, title: str(p.title) };
   if (type === 'approval.request' || type === 'clarify.request') {
     const [v] = prompt(p, type.split('.')[0], e.execution_generation);
@@ -374,6 +388,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
     return next;
   const g = e.execution_generation,
     ad = e.admission_id;
+  // a late frame of a completed turn (a tool's last progress tick, a delta behind the complete) is dropped
+  if (isSettled(s, ad, g)) return next;
   const ix = s.items.findLastIndex(
     (i) =>
       i.type === 'assistant' &&
@@ -427,6 +443,10 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   if (type === 'message.complete') {
     t.status = p.status === 'error' || p.status === 'interrupted' ? p.status : 'complete';
     t.errorText = str(p.error) || str(p.failure_reason) || undefined;
+    // a tool whose tool.complete never came stops spinning with its turn
+    for (const [j, x] of parts.entries())
+      if (x.type === 'tool' && x.status === 'running')
+        parts[j] = { ...x, status: t.status === 'complete' ? 'done' : 'error', endedAt: a.at ?? null };
     if (typeof p.text === 'string' && p.text) {
       const j = parts.findLastIndex((x) => x.type === 'text');
       const prefix = parts
@@ -444,5 +464,12 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   const items = [...s.items];
   if (ix < 0) items.push(t);
   else items[ix] = t;
-  return { ...next, items, generation: t.generation, running: t.status === 'streaming' };
+  const done = t.status === 'streaming' ? [] : [turnKey(t.admissionId), turnKey(null, t.generation)].filter((k) => k !== null);
+  return {
+    ...next,
+    items,
+    generation: t.generation,
+    running: t.status === 'streaming',
+    settled: done.length ? [...s.settled.filter((k) => !done.includes(k)), ...done].slice(-32) : s.settled,
+  };
 }

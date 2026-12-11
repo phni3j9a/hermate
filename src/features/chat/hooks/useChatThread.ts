@@ -24,6 +24,8 @@ type Scope = {
   older: boolean;
   dirty: boolean;
 };
+/** How long a running turn may go without a frame before the live owner is asked whether it still runs. */
+const STALL_MS = 20000;
 // shortcut: an image or file known only from a stored row (no local copy) cannot be sent again, so the screens
 // offer no regenerate for that turn; fetch it back (GET /api/fs/read-data-url) if that ever matters.
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
@@ -178,6 +180,36 @@ export function useChatThread({
       if (s.snap) detach(s.snap);
     };
   }, [client, storedSessionId, auth.origin, auth.username]);
+  // safety net: a turn shown running with no frame for STALL_MS is checked against the live owner, and the
+  // thread resyncs (session.resume) only when the owner says it is idle; a long tool call stays untouched.
+  // A frame arriving meanwhile re-runs this effect, so an answer read before it is ignored.
+  useEffect(() => {
+    if (!state.running) return;
+    let gone = false,
+      asking = false;
+    const timer = setInterval(() => {
+      const s = scope.current,
+        id = s?.snap?.session_id;
+      if (asking || !s?.active || !id || s.opening || client.getSnapshot().state !== 'connected') return;
+      asking = true;
+      void api
+        .liveRunning(client)
+        .then((live) => {
+          // shortcut: only a listed idle row resyncs; tool / oneshot / kanban sessions and those past the 200 newest
+          // live rows are never listed, so they get no safety net (a per-session state read would cover them)
+          if (!gone && live.get(id) === false && s.active && s.snap?.session_id === id && !s.opening && latest.current.running)
+            return open(s, true);
+        })
+        .catch(() => {}) // the next tick asks again
+        .finally(() => {
+          asking = false;
+        });
+    }, STALL_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [client, state.running, state.lastSeq, state.items]);
   /** Runs `fn` on the open session; false when it could not run or failed (the error is shown). */
   async function act(fn: (s: Scope, id: string) => Promise<void>): Promise<boolean> {
     const s = scope.current;
