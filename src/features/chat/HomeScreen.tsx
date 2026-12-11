@@ -76,7 +76,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const model = current ? shortModelName(current) : '既定のモデル';
   const typed = text.trim() !== '';
   // a `/command` runs in the new chat (useChatThread); the attachments stay here for a message
-  const slashLine = !!routeSlash(text);
+  const slashLine = !!routeSlash(text.trimStart());
   const slash = useSlashCompletions(text);
   const ready = slashLine || ((typed || draft.items.length > 0) && !draft.preparing);
   const busy = snap.state === 'connecting' || snap.state === 'reconnecting';

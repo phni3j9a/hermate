@@ -5,6 +5,12 @@ import { commandsCatalog, completeSlash } from '../logic/api';
 import { applyCompletion, catalogCompletions, completionQuery } from '../logic/slash';
 
 const DEBOUNCE_MS = 120;
+const fits = (f: { query: string; replaceFrom?: number | null }, q: string) => {
+  const from = f.replaceFrom ?? 1;
+  return from > 1
+    ? q.slice(0, from) === f.query.slice(0, from) && !/\s/.test(q.slice(from))
+    : !/\s/.test(q) && !/\s/.test(f.query);
+};
 
 /** The `/` popover's rows for the input `text`: `complete.slash` (the session's own skills when `sessionId` is
  *  known), else the `commands.catalog` names. Only the answer for the text as it is now is shown; a failure shows
@@ -38,9 +44,9 @@ export function useSlashCompletions(text: string, sessionId?: string | null) {
       clearTimeout(timer);
     };
   }, [client, query, sessionId]);
-  // the last answer stays up while the next one is on its way (no blink per keystroke), but not across a space:
-  // the rows of the command name are not those of its argument
-  const live = found && query && /\s/.test(found.query) === /\s/.test(query) ? found : null;
+  // the last answer stays up while the next one is on its way (no blink per keystroke), while it still fits: the same
+  // command name stage, or the same argument being typed (its `replace_from` still points at it)
+  const live = found && query && fits(found, query) ? found : null;
   // a row that would leave the input as it is (the command typed in full) is not offered
   const items = live && query ? live.items.filter((i) => applyCompletion(query, i, live.replaceFrom).trim() !== query.trim()) : [];
   return {

@@ -2,7 +2,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../her
 import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
-  CommandsCatalogResult, CompleteSlashResult, SessionCompressResult,
+  CommandsCatalogResult, CompleteSlashResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
@@ -189,11 +189,12 @@ async function counters(t: ChatTransport, id: string): Promise<Fence> {
 export async function mutateSession(
   t: ChatTransport,
   id: string,
-  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning',
+  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress',
   payload: Wire,
   f: Fence = {},
+  timeoutMs?: number,
 ) {
-  const fenced = ['delete', 'model', 'reasoning'].includes(operation);
+  const fenced = ['delete', 'model', 'reasoning', 'compress'].includes(operation);
   let original = f.generation;
   for (let attempt = 0; ; attempt++) {
     if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id);
@@ -211,6 +212,7 @@ export async function mutateSession(
           operation,
           payload,
         }),
+        timeoutMs,
       );
       if (result.confirm_required || result.status === 'confirmation_required')
         throw Error(
@@ -270,13 +272,15 @@ export const slashExec = (t: ChatTransport, id: string, command: string) =>
   t.writeRpc<Wire>('slash.exec', routed({ session_id: id, command }));
 export const commandDispatch = (t: ChatTransport, id: string, name: string, arg: string) =>
   t.writeRpc<Wire>('command.dispatch', routed({ session_id: id, name, arg }));
-/** A server command's answer: slash.exec, else command.dispatch, as Desktop runs them (an older slash worker sends
- *  skills and quick commands there; its "not a quick/plugin/skill command" would hide the first error). */
+/** A server command's answer: slash.exec, else command.dispatch when slash.exec says it did not run it (4018: the
+ *  TUI worker's "use command.dispatch"; no such method). Never after a timeout: the first may still be running.
+ *  Dispatch's own "not a quick/plugin/skill command" would only hide the first error. */
 export async function runCommand(t: ChatTransport, id: string, name: string, arg: string): Promise<Directive> {
   let raw: unknown;
   try {
     raw = await slashExec(t, id, arg ? `${name} ${arg}` : name);
   } catch (e) {
+    if (![4018, -32601].includes(Number((e as { code?: unknown })?.code))) throw e;
     raw = await commandDispatch(t, id, name, arg).catch((d: unknown) => {
       throw /not a quick\b/i.test(String((d as Error)?.message ?? d)) ? e : d;
     });
@@ -285,9 +289,10 @@ export async function runCommand(t: ChatTransport, id: string, name: string, arg
   if (!d) throw Error('コマンドの応答を読み取れませんでした');
   return d;
 }
-/** The summarising call can outlive the default wait; past its own cap (630 s) the server answers `status: pending`. */
-export const compressSession = (t: ChatTransport, id: string, focus?: string) =>
-  t.writeRpc<SessionCompressResult>('session.compress', routed({ session_id: id, ...(focus && { focus_topic: focus }) }), 660_000);
+/** /compact: `session.mutate` compress, as Desktop sends it to the shared gateway (which has no session.compress).
+ *  `focus` is the raw argument (a topic, `--preview`, `here 4`). The summarising LLM call may take minutes. */
+export const compressSession = (t: ChatTransport, id: string, focus: string, f?: Fence) =>
+  mutateSession(t, id, 'compress', focus ? { focus } : {}, f, 660_000);
 export const interrupt = (t: ChatTransport, id: string, generation: number) =>
   t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }));
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';

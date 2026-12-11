@@ -273,9 +273,13 @@ export function useChatThread({
       resendable(i.attachments),
     );
   };
-  const regenerate = () => {
+  const regenerate = async () => {
     const i = state.items.filter((x) => x.type === 'user').at(-1);
-    return i?.type === 'user' ? send(i.text, undefined, resendable(i.attachments), wires.current.get(i.id)) : Promise.resolve();
+    if (i?.type !== 'user') return;
+    const wire = wires.current.get(i.id);
+    // a skill turn read back from the transcript shows its invocation (`/work …`): run it again, never send it as is
+    if (wire === undefined && routeSlash(i.text) && !i.attachments?.length) await runSlash(i.text);
+    else await send(i.text, undefined, resendable(i.attachments), wire);
   };
   function answer(p: PendingPrompt, value: string, approval: boolean) {
     return act(async (s, id) => {
@@ -320,20 +324,26 @@ export function useChatThread({
     s.compacting = true;
     note(s, id, line, '会話を圧縮しています…', 'pending');
     try {
-      const v = await open(s);
-      const r = await api.compressSession(client, v.session_id, focus || undefined);
+      const v = await open(s),
+        t = latest.current;
+      const r = await api.compressSession(client, v.session_id, focus, { revision: t.revision, generation: t.generation });
       if (!s.active) return false;
-      if (r.status === 'pending') {
-        note(s, id, line, '圧縮はサーバーで続いています。終わると次の応答から反映されます');
+      // `--preview`: a read-only report, nothing changed
+      if (r.status === 'preview') {
+        note(s, id, line, Array.isArray(r.lines) ? r.lines.join('\n') : '（出力はありません）');
         return true;
       }
-      // the transcript shrank outside any turn: only a reload shows it (and the context figures after it)
-      await open(s, true).catch((e) => fail(s, e));
-      const aborted = r.status === 'aborted' || r.summary?.aborted === true;
-      const summary = [r.summary?.headline, r.summary?.token_line, r.summary?.note].filter(Boolean).join('\n');
-      const removed = r.removed ?? 0;
-      note(s, id, line, summary || (removed > 0 ? `${removed} 件のメッセージを要約しました` : '圧縮するものはありませんでした'), aborted ? 'error' : 'ok');
-      return !aborted;
+      // the conversation goes on in a new stored segment (_mutation_publish.py); only a reload shows the shorter
+      // transcript (and the context figures after it)
+      if (r.status !== 'noop') {
+        if (typeof r.target_session_id === 'string' && s.snap) s.snap = { ...s.snap, stored_session_id: r.target_session_id };
+        await open(s, true).catch((e) => fail(s, e));
+      }
+      const m = (r.summary ?? {}) as Record<string, unknown>;
+      const summary = [m.headline, m.token_line, m.note].filter((x) => typeof x === 'string' && x).join('\n');
+      const kept = typeof r.message_count === 'number' ? r.message_count : null;
+      note(s, id, line, summary || (r.status === 'noop' ? '圧縮するものはありませんでした' : kept !== null ? `会話を圧縮しました（${kept} 件のメッセージを保持）` : '会話を圧縮しました'));
+      return true;
     } catch (e) {
       note(s, id, line, slashErrorText(e), 'error');
       return false;
@@ -371,8 +381,8 @@ export function useChatThread({
       }
       note(s, id, line, step.notice || null);
       if (step.kind === 'prefill') return { prefill: step.text };
-      // shortcut: no next-turn queue in this app; a prompt command during a reply goes back to the input
-      if (latest.current.running) {
+      // shortcut: no next-turn queue in this app; a prompt command during a reply (or a send) goes back to the input
+      if (latest.current.running || s.sendLock) {
         note(s, id, line, '応答の実行中は送れません。終わってからもう一度送ってください', 'error');
         return { prefill: line };
       }

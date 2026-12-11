@@ -102,14 +102,15 @@ const t = {
 await A.completeSlash(t, '/mo', 's1');
 await A.completeSlash(t, '/mo');
 await A.commandsCatalog(t);
-await A.compressSession(t, 's1', '');
-await A.compressSession(t, 's1', 'API');
-assert.deepEqual(calls.map(({ via, m, p, timeout }) => [via, m, p, timeout]), [
+// /compact is a fenced session.mutate (the shared gateway has no session.compress), given minutes to answer
+await A.compressSession(t, 's1', '', { revision: 3, generation: 7 });
+await A.compressSession(t, 's1', 'API', { revision: 3, generation: 7 });
+assert.deepEqual(calls.map(({ via, m, p, timeout }) => [via, m, { ...p, ...(p.request_id ? { request_id: 'r' } : {}) }, timeout]), [
   ['write', 'complete.slash', { text: '/mo', session_id: 's1', profile: 'default' }, undefined],
   ['write', 'complete.slash', { text: '/mo', profile: 'default' }, undefined],
   ['read', 'commands.catalog', { profile: 'default' }, undefined],
-  ['write', 'session.compress', { session_id: 's1', profile: 'default' }, 660_000],
-  ['write', 'session.compress', { session_id: 's1', focus_topic: 'API', profile: 'default' }, 660_000],
+  ['write', 'session.mutate', { session_id: 's1', request_id: 'r', expected_revision: 3, expected_generation: 7, operation: 'compress', payload: {}, profile: 'default' }, 660_000],
+  ['write', 'session.mutate', { session_id: 's1', request_id: 'r', expected_revision: 3, expected_generation: 7, operation: 'compress', payload: { focus: 'API' }, profile: 'default' }, 660_000],
 ]);
 calls.length = 0;
 assert.deepEqual(await A.runCommand(t, 's1', 'status', ''), { type: 'exec', output: 'ok' });
@@ -129,6 +130,13 @@ dispatchError = Error('not a quick/plugin/skill command: nope');
 await assert.rejects(A.runCommand(t, 's1', 'nope', ''), /skill/);
 dispatchError = Error('dispatch broke');
 await assert.rejects(A.runCommand(t, 's1', 'nope', ''), /dispatch broke/);
+// a timeout (or any refusal) is never sent again through command.dispatch: the first may still be running
+calls.length = 0;
+execError = Error('Request timed out after 120s');
+await assert.rejects(A.runCommand(t, 's1', 'review', ''), /timed out/);
+execError = Object.assign(Error('unsupported_command'), { code: 4001, data: { reason: 'unsupported_command' } });
+await assert.rejects(A.runCommand(t, 's1', 'undo', ''), /unsupported_command/);
+assert.deepEqual(calls.map((c) => c.m), ['slash.exec', 'slash.exec']);
 execError = dispatchError = null;
 const bad = { ...t, writeRpc: async () => ({ type: 'weird' }) } as unknown as A.ChatTransport;
 await assert.rejects(A.runCommand(bad, 's1', 'x', ''), /読み取れません/);

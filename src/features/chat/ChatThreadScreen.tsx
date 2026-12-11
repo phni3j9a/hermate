@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Text, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HeaderCircleButton, ScreenHeader, Spinner, TAB_ROW, useDockFoot } from '../../components';
-import { useAuthState } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ChatStackScreenProps } from '../../navigation/types';
 import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
@@ -19,7 +19,7 @@ import { useProjects } from './hooks/useProjects';
 import { setSessionModelSwitch } from './session-model-handoff';
 import { useModelOptions } from './hooks/useModelOptions';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
-import { chatProfile, shortModelName, type ApprovalChoice } from './logic/api';
+import { chatProfile, modelOptions, shortModelName, type ApprovalChoice } from './logic/api';
 import { takeHandoff } from './logic/attachments';
 import { baseName, sessionProject, type ProjectChoice } from './logic/projects';
 import { findModel, routeSlash } from './logic/slash';
@@ -63,7 +63,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   // the hook's functions are new on every render; rows get stable wrappers that call the latest ones
   const live = useRef(chat);
   live.current = chat;
-  const snap = useAuthState();
+  const snap = useAuthState(),
+    client = useHermesClient();
   const connected = snap.state === 'connected';
   const prefs = usePrefs();
   const options = useModelOptions(state.sessionId ?? undefined);
@@ -121,7 +122,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const regenOk = !(lastUser?.type === 'user' && lastUser.attachments?.some((a) => !/^file:/.test(a.uri)));
   const typed = text.trim();
   // a `/command` runs instead of being sent: also during a reply (/stop, /status), and it leaves the attachments be
-  const slashLine = routeSlash(text) ? typed : null;
+  const slashLine = routeSlash(text.trimStart()) ? typed : null;
   const slash = useSlashCompletions(text, state.sessionId);
   const canSend = slashLine
     ? connected && !state.banner && !sending
@@ -167,7 +168,9 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     if (r.ui === 'new') newChat();
     else if (r.ui === 'model') {
       if (!r.arg) return menu.openMenu();
-      const hit = findModel(options, r.arg, provider);
+      // from Home the list may not be loaded yet
+      const list = options.providers.length ? options : await modelOptions(client, state.sessionId ?? undefined).catch(() => options);
+      const hit = findModel(list, r.arg, provider);
       if (!hit) return showFlash(`モデル「${r.arg}」が見つかりません`);
       if (await pickRef.current(hit.model, hit.provider)) showFlash(`モデルを ${shortModelName(hit.model)} に切り替えました`);
     }

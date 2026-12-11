@@ -32,6 +32,7 @@ bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py 
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
+bun poc/test-slash-commands.ts  # スラッシュコマンド: 解析・振り分け（アプリ側 / サーバー）・応答（exec / alias / send / skill / prefill）・補完・RPC の形と書き込みガード・コマンド行の保持
 bun poc/test-projects.ts        # プロジェクト: パス→プロジェクト解決（project_for_path）・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動・projects.* / fs API と session.create の cwd
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
 bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/push・トークン検証・FCM HTTP v1 送信・レート制限）
@@ -88,6 +89,16 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 履歴ドロワーの各行にプロジェクトの頭文字バッジ（プロジェクトなしは吹き出し）を付ける。所属は行の `cwd` / `git_repo_root` から、登録済みプロジェクト（最長一致）→ git ルート / フォルダの自動プロジェクトの順に決める（`logic/projects.ts`）。検索欄の下のチップで「すべて / プロジェクトなし / 各プロジェクト」に絞れ、絞り込み中はチップが色付きになり × で解除できる（アプリ実行中はアカウントごとに保持）。
 - 会話中の画面では、会話の先頭に所属プロジェクトを小さく出す（セッション情報の `project` / `cwd`。プロジェクトなしは出さない）。
 - 対象外: 既存チャットのプロジェクト変更・移動、ブランチ / worktree の選択、`projects.discover_repos` の表示、プロジェクトの編集・削除。
+
+### スラッシュコマンド（#56）
+
+- 通常チャット（Home とチャット画面）の入力が `/` で始まると、入力バーの上に候補を出す（`complete.slash`、120 ms 待ってから。失敗時は `commands.catalog` の名前で代用し、それも無理なら何も出さない）。候補を押すとコマンド名＋空白（引数の候補は `replace_from` から置き換え）が入る。
+- `/名前 引数` を送ると通常のメッセージにはせずコマンドとして実行する（`logic/slash.ts`、`useChatThread.runSlash`）。先頭が `/` の 1 語でなければ（`/usr/local は？` など）通常のメッセージ。添付は送らず次のメッセージ用に残す。応答中でも送れる（送信ボタンに戻る）。
+  - アプリが自分で行う: `/new` `/clear` `/reset`（新しいチャット）、`/stop`（応答を止める）、`/model`（モデルの吹き出しを開く。`/model 名前` は ID か短い名前で切り替え。`--runtime` だけはサーバーへ）、`/compact` `/compress [焦点]`（`session.mutate` の `compress`。共有 Gateway に `session.compress` は無い。終わると会話を読み直す）。`compact()` はコンテキスト表示（#57）からも呼べる。
+  - それ以外はサーバーの `slash.exec`（`4018` / メソッドなしのときだけ `command.dispatch`。タイムアウト後は二重実行を避けて再送しない）。`exec` / `plugin` の出力と拒否・エラーは会話内のコマンド行（入力した行＋Markdown の結果、長いものは折りたたみ、× で消せる）に出す。`alias` はその先を実行、`prefill` は入力欄に入れる、`send` / `skill` は `prompt.submit` で送る（吹き出しは `display`、送るのはスキル本文。応答中・送信中なら送らず入力欄に戻す）。
+  - コマンド行は端末内だけのもので、会話の読み直しでは後ろにサーバーの行が来ていないものだけ残る。
+- RPC はすべて `profile: chatProfile()` 付き。`complete.slash` / `slash.exec` / `command.dispatch` は読み取り専用の名前ではないので `writeRpc` を使い、`TEST_PROFILE_ONLY` では `hermate-test` 以外に送られない（`commands.catalog` だけ `readRpc`）。
+- 対象外: Bot Chat・グループのスラッシュコマンド（従来どおり文として送る）、Desktop 専用の操作（`/undo` `/retry` `/steer` `/queue` `/btw` `/bg` `/branch` など。サーバーが拒否した理由を表示する）、`/reasoning` 実行後の思考表示の追従。
 
 ## ルーティンと受信トレイ（Phase 1D）
 
