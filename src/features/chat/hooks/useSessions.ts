@@ -41,7 +41,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     const off = client.onEvent((e) => {
       if (
         (!e.profile || e.profile === api.chatProfile()) &&
-        (e.type === 'sessions.changed' || e.type === 'session.title')
+        (e.type === 'sessions.changed' || e.type === 'session.title' || e.type === 'message.complete')
       )
         void refresh();
     });
@@ -51,6 +51,13 @@ export function useSessions({ archived = false, approvals = false } = {}) {
       off();
     };
   }, [client, auth.state, auth.origin, auth.username, refresh]);
+  // a turn ending on another device sends this socket no message.complete: re-read while a row still runs
+  const busy = rows.some((r) => r.running);
+  useEffect(() => {
+    if (!busy || auth.state !== 'connected') return;
+    const timer = setInterval(() => void refresh(), 5000);
+    return () => clearInterval(timer);
+  }, [busy, auth.state, refresh]);
   async function edit(
     id: string,
     patch: Partial<SessionSummary> | null,

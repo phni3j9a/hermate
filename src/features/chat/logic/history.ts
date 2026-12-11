@@ -33,7 +33,8 @@ export function normalizeHttpSession(r: Record<string, unknown>): SessionSummary
     messageCount: Number(r.message_count) || 0,
     pinned: !!r.pinned,
     archived: !!r.archived,
-    running: !!(r.running ?? r.is_active ?? r.execution_state === 'running'),
+    // not `is_active`: that is only activity within the last 300 s, not a running turn
+    running: !!(r.running ?? r.execution_state === 'running'),
     model: String(r.model || ''),
     source: String(r.source || ''),
     revision: typeof rev === 'number' ? rev : undefined,

@@ -272,4 +272,77 @@ event('session.info', {
 });
 assert(state.items.some((i) => i.type === 'user' && i.text === '共有'));
 assert(T.canStop(state));
+
+// #55: a finished chat never shows running because of `is_active`; the live owner's `running` decides
+assert.equal(H.normalizeHttpSession({ id: 'x', is_active: true }).running, false);
+assert.equal(H.normalizeHttpSession({ id: 'x', execution_state: 'running' }).running, true);
+{
+  let liveFails = false;
+  const http = {
+    async requestJson() {
+      return { sessions: [{ id: 'done', is_active: true }, { id: 'busy', is_active: true }, { id: 'old' }] };
+    },
+    async readRpc(m: string, p: T.Wire) {
+      assert.equal(m, 'session.list');
+      assert.equal(p.scope, 'live');
+      if (liveFails) throw Error('unknown method');
+      return { sessions: [{ session_id: 'busy', id: 'busy', running: true }, { session_id: 'done', id: 'done', running: false }] };
+    },
+  } as unknown as A.ChatTransport;
+  const running = async () => Object.fromEntries((await A.listSessions(http)).map((r) => [r.id, r.running]));
+  assert.deepEqual(await running(), { done: false, busy: true, old: false });
+  liveFails = true;
+  assert.deepEqual(await running(), { done: false, busy: false, old: false });
+}
+// #55: frames, receipts and infos that arrive after message.complete cannot reopen the turn
+{
+  let st = T.threadReducer(T.initialThread, { type: 'snapshot', snapshot: { session_id: 's' } });
+  let n = 0;
+  const ev = (type: GatewayEvent['type'], payload: T.Wire = {}, extra: Partial<GatewayEvent> = {}) =>
+    (st = T.threadReducer(st, { type: 'event', at: 1, event: { session_id: 's', seq: ++n, type, payload, ...extra } as GatewayEvent }));
+  const turn1 = { admission_id: 'ad1', execution_generation: 5 };
+  st = T.threadReducer(st, { type: 'submitLocal', id: 'u1', text: 'q' });
+  ev('message.start', {}, turn1);
+  ev('tool.start', { tool_id: 'tl', name: 'terminal' }, turn1);
+  ev('message.delta', { text: 'a' }, turn1);
+  assert(st.running);
+  ev('message.complete', { status: 'complete', text: 'a' }, turn1);
+  assert(!st.running);
+  const done = st.items.filter((i) => i.type === 'assistant');
+  assert.equal(done.length, 1);
+  // the tool whose tool.complete never came stops spinning with its turn
+  assert(done[0].type === 'assistant' && done[0].parts.every((x) => x.type !== 'tool' || x.status === 'done'));
+  // late frames of that turn (higher seq) are dropped: no second bubble, no running
+  ev('message.delta', { text: 'late' }, turn1);
+  ev('tool.progress', { tool_id: 'tl', message: '99%' }, turn1);
+  ev('reasoning.delta', { text: 'hmm' }, { execution_generation: 5 });
+  ev('message.complete', { status: 'complete', text: 'a' }, turn1);
+  assert(!st.running);
+  assert.deepEqual(st.items.filter((i) => i.type === 'assistant'), done);
+  // its prompt.submit receipt arriving after the complete does not start waiting again …
+  st = T.threadReducer(st, { type: 'submitResult', id: 'u1', result: { status: 'started', ...turn1 } });
+  assert(!st.running);
+  assert.equal(st.items[0].type === 'user' && st.items[0].status, 'sent');
+  // … not even after a resume rebuilt the items without admission ids
+  st = T.threadReducer(st, { type: 'snapshot', snapshot: { session_id: 's', running: false, last_sequence: n } });
+  st = T.threadReducer(st, { type: 'submitResult', id: 'u1', result: { status: 'started', ...turn1 } });
+  assert(!st.running);
+  // a stale session.info (no seq, or about the completed generation) cannot set running
+  ev('session.info', { running: true }, { seq: undefined });
+  assert(!st.running);
+  ev('session.info', { running: true, execution_generation: 5 });
+  assert(!st.running);
+  // a new turn still runs: a sequenced info for a new generation, then its frames
+  ev('session.info', { running: true, execution_generation: 6 });
+  assert(st.running);
+  ev('message.delta', { text: 'b' }, { admission_id: 'ad2', execution_generation: 6 });
+  assert(st.running && T.lastAssistantText(st) === 'b');
+  ev('message.complete', { status: 'interrupted' }, { admission_id: 'ad2', execution_generation: 6 });
+  assert(!st.running);
+  ev('session.info', { running: false });
+  assert(!st.running);
+  // a different session's snapshot starts with nothing settled
+  st = T.threadReducer(st, { type: 'snapshot', snapshot: { session_id: 'other' } });
+  assert.deepEqual(st.settled, []);
+}
 console.log('Chat logic: Markdown, history, thread, prompts, replay, RPC fences and guarded submission passed');
