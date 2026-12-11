@@ -1,17 +1,14 @@
 import { useMemo } from 'react';
 import { useHermesClient } from '../../hermes/client-context';
-import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { ProfilesConfigureResult, ProfilesSetAssetResult } from '../../hermes/vendor/gateway-contract.generated';
-import { BOT_META_KEY, BotMetaError, type BotMeta, botProfileIdentity, displayName, PROFILE_NAME_RE, readBotMeta, saveBotMeta } from '../../hermes/bots/bot-meta';
+import {
+  BOT_META_KEY, BotMetaError, type BotMeta, botProfileIdentity, displayName, PROFILE_NAME_PROBLEMS, profileNameProblem, readBotMeta, saveBotMeta,
+} from '../../hermes/bots/bot-meta';
+import { GuardError } from './guard-message';
 import { invalidateAvatar } from './use-bot';
 
-export class GuardError extends Error {}
-export function guardMessage(e: unknown): string {
-  if (e instanceof GuardError && e.message === 'delete') return 'テストモード中は Bot を削除できません';
-  if (e instanceof GuardError || (e instanceof Error ? e.message : e) === 'Test authority required') return `テストモード中は ${TEST_PROFILE} 以外の Bot を変更できません`;
-  if (e instanceof BotMetaError && e.reason === 'conflict') return '他の端末で変更されました。もう一度お試しください';
-  return '保存できませんでした';
-}
+export { GuardError, guardMessage } from './guard-message';
 export function useBotActions() {
   const client = useHermesClient();
   return useMemo(() => {
@@ -42,11 +39,12 @@ export function useBotActions() {
         } else if ((await apply(params)).applied?.ui_meta_conflicts) throw new BotMetaError('conflict');
         await listProfiles();
       },
-      async createBot({ name, description, soul, meta }: { name: string; description: string; soul: string; meta: BotMeta }) {
-        const { slug, title } = botProfileIdentity(name);
-        if (!PROFILE_NAME_RE.test(slug)) throw Error('Invalid profile name');
+      /** Only the profile: its metadata is saveMeta's, so a create that fails after this is resumed, not repeated. */
+      async createBot({ name, description, soul }: { name: string; description: string; soul: string }) {
+        const { slug } = botProfileIdentity(name);
+        const problem = profileNameProblem(slug, client.getSnapshot().profiles.map((r) => r.name));
+        if (problem) throw Error(PROFILE_NAME_PROBLEMS[problem]);
         await client.writeRpc('profiles.create', { name: slug, description, soul, clone_channels: false });
-        await saveMeta(slug, { ...meta, title: meta.title || title });
         return slug;
       },
       async duplicateBot(profile: string) {
