@@ -42,11 +42,12 @@ export function useModelMenu() {
 export function ModelPill({ model, menu }: { model: string; menu: ReturnType<typeof useModelMenu> }) {
   const { theme } = useTheme();
   return (
-    <View ref={menu.pill} collapsable={false}>
+    // shrinks (the name ellipsised) when the header also holds the context ring on a narrow screen
+    <View ref={menu.pill} collapsable={false} style={{ flexShrink: 1 }}>
       <Tap accessibilityLabel={`モデルを選択: ${model}`} accessibilityState={{ expanded: menu.visible }} onPress={menu.openMenu}
         style={{ height: 44, paddingLeft: 18, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-          flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <Text numberOfLines={1} style={{ maxWidth: 200, ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{model}</Text>
+          flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 }}>
+        <Text numberOfLines={1} style={{ maxWidth: 200, flexShrink: 1, ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{model}</Text>
         <AppIcon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
       </Tap>
     </View>

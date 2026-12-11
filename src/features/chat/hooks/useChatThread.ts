@@ -51,7 +51,9 @@ export function useChatThread({
   const client = useHermesClient(),
     auth = useAuthState();
   const [state, dispatch] = useReducer(threadReducer, initialThread),
-    [error, setError] = useState<string | null>(null);
+    [error, setError] = useState<string | null>(null),
+    // a /compact in flight (typed or the context sheet's button): the sheet shows it and offers no second one
+    [compacting, setCompacting] = useState(false);
   const scope = useRef<Scope | null>(null),
     latest = useRef(state);
   latest.current = state;
@@ -160,6 +162,7 @@ export function useChatThread({
     scope.current = s;
     dispatch({ type: 'reset' });
     setError(null);
+    setCompacting(false);
     const off = client.onEvent((event) => {
       if (event.profile && event.profile !== api.chatProfile()) return;
       if (s.buffer) {
@@ -322,6 +325,7 @@ export function useChatThread({
       return false;
     }
     s.compacting = true;
+    setCompacting(true);
     note(s, id, line, '会話を圧縮しています…', 'pending');
     try {
       const v = await open(s),
@@ -352,6 +356,7 @@ export function useChatThread({
       return false;
     } finally {
       s.compacting = false;
+      if (s.active) setCompacting(false);
     }
   }
   /** Runs a typed `/command` line instead of sending it: the app's own commands here or on the screen (SlashUi),
@@ -401,6 +406,7 @@ export function useChatThread({
     send,
     runSlash,
     compact,
+    compacting,
     stop,
     retry,
     regenerate,

@@ -2,7 +2,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../her
 import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
-  CommandsCatalogResult, CompleteSlashResult,
+  CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
@@ -296,6 +296,11 @@ export async function runCommand(t: ChatTransport, id: string, name: string, arg
  *  `focus` is the raw argument (a topic, `--preview`, `here 4`). The summarising LLM call may take minutes. */
 export const compressSession = (t: ChatTransport, id: string, focus: string, f?: Fence) =>
   mutateSession(t, id, 'compress', focus ? { focus } : {}, f, 660_000);
+/** What fills the context window (the context sheet, #57). Read-only, but the test guard's read list has no
+ *  `*_breakdown`, so it names the test profile through writeRpc as complete.slash does. An older gateway answers
+ *  method-not-found: the caller shows the summary without it. */
+export const contextBreakdown = (t: ChatTransport, id: string) =>
+  t.writeRpc<SessionContextBreakdownResult>('session.context_breakdown', routed({ session_id: id }));
 export const interrupt = (t: ChatTransport, id: string, generation: number) =>
   t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }));
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
