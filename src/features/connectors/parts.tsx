@@ -85,20 +85,27 @@ const quiet = () => {};
 
 const TILE = { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' } as const;
 
-type LogoProps = { url: string | null | undefined; slug?: string; name: string; onCard?: boolean; muted?: boolean };
+/** `bare`: the mark without the tile's colour, for a tile drawn around it (the tab's row of connected apps). */
+type LogoProps = { url: string | null | undefined; slug?: string; name: string; onCard?: boolean; muted?: boolean; bare?: boolean };
 
-export function Logo({ url, slug, name, onCard, muted }: LogoProps) {
+function Mark({ slug, name, color, bare, onCard }: { slug?: string; name: string; color?: string; bare?: boolean; onCard?: boolean }) {
   const { theme } = useTheme();
-  if (muted) return (
-    <View style={[TILE, { backgroundColor: onCard ? theme.fill2 : theme.fill }]}>
-      <BrandMark slug={slug} name={name} size={23} color={theme.fg2} />
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={[TILE, { backgroundColor: bare ? undefined : onCard ? theme.fill2 : theme.fill }]}>
+      <BrandMark slug={slug} name={name} size={23} color={color} />
     </View>
   );
-  if (brandKey(slug) || brandKey(name) || !url) return <BrandTile slug={slug} name={name} onCard={onCard} />;
-  return <RemoteLogo key={url} url={url} name={name} onCard={onCard} />;
 }
 
-function RemoteLogo({ url, name, onCard }: LogoProps) {
+export function Logo({ url, slug, name, onCard, muted, bare }: LogoProps) {
+  const { theme } = useTheme();
+  if (muted) return <Mark slug={slug} name={name} color={theme.fg2} onCard={onCard} />;
+  if (brandKey(slug) || brandKey(name) || !url) return bare ? <Mark slug={slug} name={name} bare /> : <BrandTile slug={slug} name={name} onCard={onCard} />;
+  return <RemoteLogo key={url} url={url} name={name} onCard={onCard} bare={bare} />;
+}
+
+function RemoteLogo({ url, name, onCard, bare }: LogoProps) {
   const { theme } = useTheme();
   const [logo, setLogo] = useState<LogoData>(() => (url ? ready.get(url) ?? null : null));
   const [failed, setFailed] = useState(false);
@@ -113,7 +120,7 @@ function RemoteLogo({ url, name, onCard }: LogoProps) {
   const shown = logo && !failed ? logo : null;
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={[TILE, { backgroundColor: onCard ? theme.fill2 : theme.fill }]}>
+      style={[TILE, { backgroundColor: bare ? undefined : onCard ? theme.fill2 : theme.fill }]}>
       {shown && 'svg' in shown ? (
         // a mark it cannot parse falls back to the letter (onError runs during render, so it only keeps quiet)
         <SvgXml xml={shown.svg} width={26} height={26} onError={quiet} fallback={<BrandMark name={name} />} />
@@ -130,16 +137,17 @@ export function LetterTile(props: { name: string; onCard?: boolean }) {
   return <BrandTile {...props} />;
 }
 
-export function McpTile(props: { name: string; onCard?: boolean }) {
-  return brandKey(props.name) === 'context7' ? <IconTile icon="book-open" onCard={props.onCard} /> : <BrandTile {...props} />;
+export function McpTile({ name, onCard, bare }: { name: string; onCard?: boolean; bare?: boolean }) {
+  if (brandKey(name) === 'context7') return <IconTile icon="book-open" onCard={onCard} bare={bare} />;
+  return bare ? <Mark name={name} bare /> : <BrandTile name={name} onCard={onCard} />;
 }
 
 /** The 44 dp tile with an icon (22 / 1.9). */
-export function IconTile({ icon, onCard }: { icon: ConnectorIconName; onCard?: boolean }) {
+export function IconTile({ icon, onCard, bare }: { icon: ConnectorIconName; onCard?: boolean; bare?: boolean }) {
   const { theme } = useTheme();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={[TILE, { backgroundColor: onCard ? theme.fill2 : theme.fill }]}>
+      style={[TILE, { backgroundColor: bare ? undefined : onCard ? theme.fill2 : theme.fill }]}>
       <Icon name={icon} size={22} strokeWidth={1.9} />
     </View>
   );
@@ -328,18 +336,18 @@ export function Loading({ style }: { style?: StyleProp<ViewStyle> }) {
 }
 
 // ---------------------------------------------------------------- inputs
-/** The search field (search on surface + elev), with a clear button while it has words. */
-export function SearchField({ value, onChangeText, placeholder, autoFocus, style }: {
-  value: string; onChangeText: (q: string) => void; placeholder: string; autoFocus?: boolean; style?: StyleProp<ViewStyle>;
+/** The search field (search on surface + elev), with a clear button while it has words; 50 tall as a dock. */
+export function SearchField({ value, onChangeText, placeholder, autoFocus, height = 44, style }: {
+  value: string; onChangeText: (q: string) => void; placeholder: string; autoFocus?: boolean; height?: number; style?: StyleProp<ViewStyle>;
 }) {
   const { theme } = useTheme();
   return (
-    <View style={[{ height: 44, paddingLeft: 14, paddingRight: value ? 0 : 14, borderRadius: 22, backgroundColor: theme.surface,
+    <View style={[{ height, paddingLeft: height > 44 ? 16 : 14, paddingRight: value ? (height - 44) / 2 : 14, borderRadius: height / 2, backgroundColor: theme.surface,
       boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 8 }, style]}>
       <Icon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
       <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} accessibilityLabel={placeholder} autoFocus={autoFocus}
         returnKeyType="search" autoCorrect={false} autoCapitalize="none" placeholderTextColor={theme.fg2} cursorColor={theme.fg}
-        selectionColor={theme.badge} style={{ flex: 1, height: 44, padding: 0, ...fontStyle('400'), fontSize: 15, color: theme.fg }} />
+        selectionColor={theme.badge} style={{ flex: 1, height, padding: 0, ...fontStyle('400'), fontSize: 15, color: theme.fg }} />
       {value ? (
         <Tap accessibilityLabel="入力を消す" onPress={() => onChangeText('')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />

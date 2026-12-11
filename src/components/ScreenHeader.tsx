@@ -1,7 +1,7 @@
 // The floating header (STYLES header / circle / htitle / hspace): 44 dp controls on a backing that fades out,
 // over the content that scrolls beneath it.
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Text, View, type AccessibilityState } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontStyle, useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
@@ -22,14 +22,17 @@ export interface HeaderCircleButtonProps {
   variant?: 'surface' | 'inv';
   iconSize?: number;
   strokeWidth?: number;
+  /** e.g. `{ expanded }` for a button that opens a menu. */
+  accessibilityState?: AccessibilityState;
 }
 
-export function HeaderCircleButton({ icon, label, onPress, variant = 'surface', iconSize = 22, strokeWidth = 2 }: HeaderCircleButtonProps) {
+export function HeaderCircleButton({ icon, label, onPress, variant = 'surface', iconSize = 22, strokeWidth = 2, accessibilityState }: HeaderCircleButtonProps) {
   const { theme } = useTheme();
   const inv = variant === 'inv';
   return (
     <Tap
       accessibilityLabel={label}
+      accessibilityState={accessibilityState}
       onPress={onPress}
       style={{
         width: 44,

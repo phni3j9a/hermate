@@ -58,8 +58,8 @@ const ChatStack = createNativeStackNavigator<ChatStackParamList>();
 const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-/** Every screen in Chat and Bots supplies its own backing below the input dock. */
-const DOCKED = ['Chat', 'Bots'] as const;
+/** Every screen in Chat and Bots (and the Connectors tab, with its search bar) supplies its own backing below the dock. */
+const DOCKED = ['Chat', 'Bots', 'Connectors'] as const;
 
 function ChatScreens() {
   const { theme } = useTheme();

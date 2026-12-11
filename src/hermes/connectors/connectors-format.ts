@@ -53,7 +53,9 @@ export function catalogCategories(rows: readonly ConnectorCatalogRow[]): { value
   return [{ value: ALL_CATEGORIES, label: 'すべて' }, ...cats.map((c) => ({ value: c, label: categoryLabel(c) }))];
 }
 
-export function filterCatalog(rows: readonly ConnectorCatalogRow[], q: string, category = ALL_CATEGORIES): ConnectorCatalogRow[] {
+export function filterCatalog<R extends Pick<ConnectorCatalogRow, 'slug' | 'name' | 'description' | 'category'>>(
+  rows: readonly R[], q: string, category = ALL_CATEGORIES,
+): R[] {
   return rows.filter(
     (r) => (category === ALL_CATEGORIES || r.category === category) &&
       matchesQuery(q, r.name, r.slug, r.description, categoryLabel(r.category)),
@@ -120,6 +122,22 @@ export function joinApps(
     phase: appPhase(rows.get(c.slug)), accounts: bySlug.get(c.slug) ?? [],
   }));
 }
+/** The tab's catalog sections: apps not linked yet by category (catalogCategories' order), `perSection` each. Apps
+ * without a category stay in the full catalog. */
+export function catalogSections(items: readonly AppItem[], perSection = 4): { category: string; label: string; items: AppItem[]; total: number }[] {
+  const open = items.filter((i) => i.phase === 'available' && i.category);
+  return catalogCategories(open).slice(1).map(({ value, label }) => {
+    const all = open.filter((i) => i.category === value);
+    return { category: value, label, items: all.slice(0, perSection), total: all.length };
+  });
+}
+/** A row of at most `max` tiles: all of them, or the first `max - 1` and a +N for the rest. */
+export function tileStrip<T>(items: readonly T[], max = 6): { shown: T[]; more: number } {
+  if (items.length <= max) return { shown: [...items], more: 0 };
+  const keep = Math.max(0, max - 1);
+  return { shown: items.slice(0, keep), more: items.length - keep };
+}
+
 /** Accounts in use: `disabled` rows are the history a reconnect replaced. */
 export const liveAccounts = <A extends Pick<ConnectorAccountRow, 'disabled'>>(accounts: readonly A[]) => accounts.filter((a) => !a.disabled);
 /** The apps the Connectors tab lists: linked ones (any phase but available / off-and-unlinked). */

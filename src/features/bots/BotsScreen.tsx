@@ -7,7 +7,7 @@ import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  AppIcon, SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
+  SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
   TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight, useReducedMotion, type FloatingPopoverProps,
 } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
@@ -252,11 +252,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   );
   const plus = (
     <View ref={plusRef} collapsable={false}>
-      <Tap accessibilityLabel="Bot またはグループを作成" accessibilityState={{ expanded: create.open }}
-        onPress={() => plusRef.current?.measureInWindow((x, y, width, height) => setCreate({ open: true, anchor: { x, y, width, height } }))}
-        style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.inv, boxShadow: theme.elev, alignItems: 'center', justifyContent: 'center' }}>
-        <AppIcon name="plus" size={22} strokeWidth={2.3} color={theme.invfg} />
-      </Tap>
+      <HeaderCircleButton icon="plus" strokeWidth={2.3} label="Bot またはグループを作成" accessibilityState={{ expanded: create.open }}
+        onPress={() => plusRef.current?.measureInWindow((x, y, width, height) => setCreate({ open: true, anchor: { x, y, width, height } }))} />
     </View>
   );
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
