@@ -24,7 +24,7 @@ import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
 import { UnlockSheet } from '../vault/UnlockSheet';
 import { Icon } from './icons';
 import {
-  IconTile, McpTile, Loading, Logo, Note, Notice, RowPill, Section, spaced, StatusLine, TwoLine, Waiting,
+  IconTile, McpTile, Loading, Logo, Note, Notice, NOUS_NEEDED, RowPill, Section, spaced, StatusLine, TwoLine, Waiting,
 } from './parts';
 import { SearchDock } from './SearchDock';
 import { useApps, useConnectFlow, useMcpServers } from './use-connectors';
@@ -117,19 +117,16 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const error = connected ? apps.error ?? mcp.error : null;
   const testNote = TEST_PROFILE_ONLY ? <Note icon="flask-conical" center style={{ marginTop: 16, paddingHorizontal: 20 }}>{`テスト中: ${TEST_PROFILE} の設定を表示しています`}</Note> : null;
 
-  // ---------------------------------------------------------------- nothing yet: loading / offline / failed
-  // (one list still on its way waits for the other, so the layout does not flash in half-filled)
+  // ---------------------------------------------------------------- nothing yet: loading / offline
+  // (one list still on its way waits for the other, so the layout does not flash in half-filled; when both failed the
+  // list below shows the error, so adding MCP servers and the password rows stay reachable)
   const pending = connected && ((!apps.data && !apps.error) || (!mcp.data && !mcp.error));
-  if ((!apps.data && !mcp.data) || pending) {
+  if ((!apps.data && !mcp.data && !error) || pending) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <ScrollView showsVerticalScrollIndicator={false} refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: padTabs, paddingHorizontal: 16 }}>
           {!connected ? (
             <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、つないだアプリと\nMCP サーバーを表示します。'} />
-          ) : error ? (
-            <EmptyState icon="circle-alert" title="読み込めませんでした" body={error}>
-              <View style={{ marginTop: 16 }}><RowPill label="もう一度試す" icon="refresh-cw" onPress={reloadAll} /></View>
-            </EmptyState>
           ) : <Loading style={{ flex: 1 }} />}
         </ScrollView>
         {/* no search bar here: the tab bar's fade (it leaves this tab to the screen, AppNavigator DOCKED) */}
@@ -364,7 +361,9 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
         {!connected || error || flowFailed ? (
           <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
             {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-            {error ? <Notice tone="error" text={error} action="再試行" onAction={reloadAll} /> : null}
+            {/* Nous sign-in is fixed in 設定 (the catalog, which used to lead there, needs the app list) */}
+            {error ? <Notice tone="error" text={error} action={error === NOUS_NEEDED ? '設定を開く' : '再試行'}
+              onAction={error === NOUS_NEEDED ? () => navigation.navigate('Providers') : reloadAll} /> : null}
             {flowFailed ? <Notice tone="error" text={`${flowFailed}: ${flow.error ?? '接続できませんでした'}`} action="閉じる" onAction={flow.reset} /> : null}
           </View>
         ) : null}
