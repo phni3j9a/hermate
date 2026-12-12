@@ -95,7 +95,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     const rows = client.getSnapshot().profiles;
     const own = roster ? canonicalIds(rows.find(p => p.name === roster) ?? { name: roster, path: '' })[0] : undefined;
     const lookup = tap ? locatePrompt(client, { ...tap, profile: scope }, rows.map(p => p.name), heldByBotChat)
-      : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own }, [roster!], heldByBotChat);
+      : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own, prompted: true }, [roster!], heldByBotChat);
     void lookup.then(result => {
       if (!live) return;
       if (tap) navigation.setParams({ open: undefined });

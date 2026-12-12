@@ -138,7 +138,12 @@ console.log('push Bot mutes: ok');
   // a stored id the live list does not show: resume resolves it
   assert.equal((await locate({ kind: 'clarify', profile, session_id: 'stored', request_id: 'q' })).status, 'found');
   assert.deepEqual(methods(), ['session.active_list', 'session.resume', 'session.detach']);
-  assert.equal((await locate({ kind: 'clarify', session_id: 'b' })).status, 'unknown', 'two questions');
+  // a notification without a request id may be a batch of questions (a server request): never resumed
+  assert.equal((await locate({ kind: 'clarify', session_id: 'b' })).status, 'unknown');
+  assert.ok(!methods().includes('session.resume'));
+  // the roster saw a clarify.request (a prompt) for the session: resumed, but two questions stay ambiguous
+  assert.equal((await locate({ kind: 'clarify', session_id: 'b', prompted: true })).status, 'unknown', 'two questions');
+  assert.ok(methods().includes('session.resume'));
   assert.equal((await locate({ kind: 'clarify', session_id: 'b', request_id: 'gone' })).status, 'gone');
   assert.equal((await locate({ kind: 'clarify', session_id: 'idle', request_id: 'q' })).status, 'gone');
   assert.ok(!methods().includes('session.resume'), 'a session no longer waiting is not resumed');
@@ -165,6 +170,20 @@ console.log('push Bot mutes: ok');
   calls.length = 0;
   assert.equal(await s4api.answerClarify(client, card, 'A', () => true), 'resolved');
   assert.deepEqual(methods(), ['session.resume', 'clarify.respond']);
+  // session ids are unique per profile only: the same id in two profiles is ambiguous without the profile
+  {
+    const dupCalls: string[] = [];
+    const dup = { writeRpc: async (m: string, p: Record<string, unknown>) => {
+      dupCalls.push(m);
+      if (m === 'session.active_list') return { sessions: [{ id: 'dup', status: p.profile === 'p1' ? 'idle' : 'waiting' }] };
+      throw Error(m);
+    } } as unknown as s4api.InboxClient;
+    for (const profiles of [['p1', 'p2'], ['p2', 'p1']]) {
+      dupCalls.length = 0;
+      assert.equal((await s4api.locatePrompt(dup, { kind: 'clarify', session_id: 'dup', request_id: 'q' }, profiles)).status, 'unknown');
+      assert.deepEqual(dupCalls, ['session.active_list', 'session.active_list']);
+    }
+  }
   // the chat profile's sessions share the chat module's lease: an open ChatThread keeps its subscription
   {
     const chatCalls: string[] = [];
@@ -183,6 +202,13 @@ console.log('push Bot mutes: ok');
     chatCalls.length = 0;
     assert.equal(await s4api.answerClarify(chatClient, chatCard, 'A'), 'resolved');
     assert.deepEqual(chatCalls, ['session.resume', 'clarify.respond', 'session.detach']);
+    // held by an open Bot Chat: no lease is taken, nothing detached
+    chatCalls.length = 0;
+    assert.equal(await s4api.answerClarify(chatClient, chatCard, 'A', (p, id) => p === 'default' && id === 'x'), 'resolved');
+    assert.deepEqual(chatCalls, ['session.resume', 'clarify.respond']);
+    chatCalls.length = 0;
+    await s4chat.detachChat(chatClient, 'x', 'sub-x'); // no count was left behind: this detaches at once
+    assert.deepEqual(chatCalls, ['session.detach']);
   }
   const original = sessions.splice(0, 2);
 

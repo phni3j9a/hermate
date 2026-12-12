@@ -111,7 +111,9 @@ const NONE: Held = () => false;
 async function withSession<T>(
   client: InboxClient, profile: string, sessionId: string, run: (snap: CanonicalSnapshot) => T | Promise<T>, held = NONE,
 ): Promise<T> {
-  const chat = profile === chatProfile();
+  // shortcut: resumeChat takes no omit_messages, so a chat-profile prompt costs a transcript read; add it in chat/logic.
+  // A session a Bot Chat holds skips the lease: it is never detached here, so no count may be left behind.
+  const chat = profile === chatProfile() && !held(profile, sessionId);
   const transport = client as unknown as ChatTransport; // resumeChat / detachChat only call writeRpc
   const snap = chat
     ? await resumeChat(transport, sessionId) as unknown as CanonicalSnapshot
@@ -141,7 +143,11 @@ const GONE: Located = { status: 'gone' };
  * vault, a batch of questions: `srq-` ids) are never resumed nor answered here. Ambiguity or failure → the list.
  */
 export async function locatePrompt(
-  client: InboxClient, open: InboxOpen & { profile?: string }, profiles: readonly string[], held = NONE,
+  client: InboxClient,
+  /** `prompted`: the caller saw this session's `clarify.request` (a prompt), so it may be resumed without an id. */
+  open: InboxOpen & { profile?: string; prompted?: boolean },
+  profiles: readonly string[],
+  held = NONE,
 ): Promise<Located> {
   const { kind, request_id, session_id } = open;
   const names = inboxProfiles(open.profile, profiles);
@@ -157,12 +163,14 @@ export async function locatePrompt(
     if (!session_id) return UNKNOWN; // never resume sessions just to search them
     const rows = (await profileLists(names.map(async profile =>
       (await active(client, profile)).filter(s => s.id === session_id).map(row => ({ profile, row }))))).flat();
+    if (rows.length > 1) return UNKNOWN; // session ids are unique per profile only
     const row = rows[0]?.row;
     const profile = rows[0]?.profile ?? open.profile;
     if (row && row.status !== 'waiting') return GONE;
     const request = kind !== 'clarify' || !!request_id?.startsWith('srq-');
     if (request) return row ? { status: 'other', sessionId: row.id, profile: rows[0].profile } : UNKNOWN;
-    if (!profile) return UNKNOWN;
+    // without an id it may be a batch of questions (a server request): a resume would decline it
+    if (!profile || (!request_id && !open.prompted)) return UNKNOWN;
     return await withSession<Located>(client, profile, session_id, snap => {
       const other = { status: 'other', sessionId: snap.session_id, profile } as const;
       const requests = snap.open_requests ?? [];
