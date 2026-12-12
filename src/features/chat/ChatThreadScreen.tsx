@@ -434,7 +434,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
               <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
                 元の会話は残したまま、新しい会話として送信します。添付は引き継ぎません。
               </Text>
-              <Tap accessibilityLabel="入力の修正をキャンセル" disabled={branching} onPress={() => { setText(edit.draft); setEdit(null); }}
+              <Tap accessibilityLabel="入力の修正をキャンセル" disabled={branching} onPress={() => { draft.endDictation(); setText(edit.draft); setEdit(null); }}
                 style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="x" size={16} color={theme.fg2} />
               </Tap>

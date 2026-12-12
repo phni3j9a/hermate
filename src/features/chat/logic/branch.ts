@@ -2,6 +2,15 @@ import type { TranscriptMessage } from '../../../hermes/vendor/gateway-contract.
 import { splitAttachments } from './attachments';
 import { transcriptText, type ChatSnapshot, type ThreadItem } from './thread';
 
+// A policy-withheld prompt stores a placeholder; what the user typed is in display_metadata (session_rules/turns.py).
+const storedText = (r: TranscriptMessage) => {
+  const held = (r.display_metadata as { withheld_prompt?: unknown } | null | undefined)?.withheld_prompt;
+  return typeof held === 'string' ? held : transcriptText(r);
+};
+// Compaction can fold its summary into a prompt row (agent/context_compressor.py, session_rules/turns.py).
+const compacted = (r: TranscriptMessage, text: string) =>
+  !!r._compressed_summary || /\[PRIOR CONTEXT — for reference only|\[CONTEXT COMPACTION|\[CONTEXT SUMMARY\]:/.test(text);
+
 export type BranchTarget = {
   rowId: number;
   editThrough?: number;
@@ -18,12 +27,12 @@ function liveRow(items: ThreadItem[], id: string, rows: TranscriptMessage[], wir
   if (edge >= 0 && start < 0) return;
   const live = items.slice(edge + 1).filter((i): i is Extract<ThreadItem, { type: 'user' }> => i.type === 'user' && i.status === 'sent');
   const saved = rows.slice(start + 1).filter((r) =>
-    r.role === 'user' && !r.display_kind && !transcriptText(r).trimStart().startsWith('[System:'));
+    r.role === 'user' && !r.display_kind && !storedText(r).trimStart().startsWith('[System:'));
   const index = live.findIndex((i) => i.id === id);
   if (index < 0 || live.length !== saved.length) return;
   // A retry can invert persistence order without moving the original bubble.
   if (new Set(live.map((i) => i.text.trim())).size !== live.length) return;
-  if (live.some((item, n) => !item.skill && !wires?.has(item.id) && item.text !== splitAttachments(transcriptText(saved[n])).text)) return;
+  if (live.some((item, n) => !item.skill && !wires?.has(item.id) && item.text !== splitAttachments(storedText(saved[n])).text)) return;
   return saved[index];
 }
 
@@ -38,14 +47,14 @@ export function branchTarget(items: ThreadItem[], id: string, fresh: ChatSnapsho
   const row = stored ? rows.find((r) => `row:${r.row_id}` === id) : liveRow(items, id, rows, wires);
   if (!row) return { reason: stored ? '圧縮済み・無効な履歴です' : '最新の状態と照合できません。会話を開き直してからお試しください' };
   const rowId = row.row_id;
-  const text = transcriptText(row);
+  const text = storedText(row);
   const skill = wires?.has(id) || items.some((i) => i.id === id && i.type === 'user' && i.skill) ||
     /^\[IMPORTANT: The (?:user has invoked the "|"[^"]+" skill is auto-loaded\.)/.test(text);
   if (skill || row.role !== 'user' || row.display_kind || row.truncated || !rowId || !Number.isSafeInteger(rowId) || rowId < 0)
     return { reason: 'この発言は分岐できません' };
   const plain = row.content == null || typeof row.content === 'string' || (Array.isArray(row.content) && row.content.every((p) =>
     typeof p?.text === 'string' && ['text', 'input_text', 'output_text'].includes(p.type) && Object.keys(p).length === 2));
-  const editText = plain && text ? splitAttachments(text).text : undefined;
+  const editText = plain && text && !compacted(row, transcriptText(row)) ? splitAttachments(text).text : undefined;
   let through: number | undefined, target: BranchTarget | undefined;
   for (const r of rows) {
     if (target && r.role === 'user') break;

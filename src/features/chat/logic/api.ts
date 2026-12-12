@@ -253,6 +253,11 @@ async function counters(t: ChatTransport, id: string, profile = chatProfile()): 
 }
 // A lost reply may hide a committed child. Replay its exact receipt key and fences before reading new counters.
 const pendingBranches = new Map<string, Wire>();
+// storage_unavailable can follow the commit (result projection, the child's auto-resume)
+const unknownOutcome = (e: unknown) => {
+  const reason = (e as { data?: Wire })?.data?.reason;
+  return !reason || reason === 'storage_unavailable';
+};
 export async function mutateSession(
   t: ChatTransport,
   id: string,
@@ -271,8 +276,8 @@ export async function mutateSession(
       pendingBranches.delete(key);
       return result;
     } catch (e) {
+      if (unknownOutcome(e)) throw e;
       const reason = (e as { data?: Wire })?.data?.reason;
-      if (!reason) throw e;
       pendingBranches.delete(key);
       if (reason !== 'revision_conflict' && reason !== 'stale_generation') throw e;
       f = { generation: f.generation };
@@ -300,7 +305,7 @@ export async function mutateSession(
         );
       return result;
     } catch (e) {
-      if (key && !(e as { data?: Wire })?.data?.reason) {
+      if (key && unknownOutcome(e)) {
         pendingBranches.set(key, params);
         throw e;
       }

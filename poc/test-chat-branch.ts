@@ -55,6 +55,13 @@ assert.equal(branchTarget([], 'row:2', { ...fresh, messages: fresh.messages!.sli
   const media = stored([{ type: 'text', text: '一部' }, { type: 'image_url', image_url: 'img' }]);
   assert.equal(media?.branchThrough, 2);
   assert.equal(media?.editText, undefined);
+  // a compaction carrier (summary folded into the prompt) may be branched through, never edited as a prompt
+  const row = (r: Wire) => branchTarget([], 'row:2', { ...fresh, messages: [{ role: 'user', row_id: 2, ...r }, fresh.messages![4]] }).target;
+  const carrier = row({ content: '[PRIOR CONTEXT — for reference only; not a new message]\n質問\n[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]\n[CONTEXT COMPACTION — REFERENCE ONLY] ...' });
+  assert.equal(carrier?.branchThrough, 5);
+  assert.equal(carrier?.editText, undefined);
+  assert.equal(row({ content: '質問', _compressed_summary: true })?.editText, undefined);
+  assert.equal(row({ content: '[Message withheld: a pre_llm_call policy hook blocked it.]', display_metadata: { withheld_prompt: '元の入力' } })?.editText, '元の入力');
 }
 
 const refusal = (reason: string) => Object.assign(Error('refused'), { data: { reason } });
@@ -127,6 +134,13 @@ const read = ['session.resume', 'session.detach'];
   assert.equal(calls.filter((c) => c === 'snapshot').length, 1);
   await run();
   assert.notEqual(mutations[2].request_id, mutations[0].request_id);
+}
+{
+  // storage_unavailable can follow the commit: keep the request for an exact replay
+  const { run, mutations } = fake({ errors: ['storage_unavailable'] });
+  await assert.rejects(run(), refusal('storage_unavailable'));
+  assert.equal(await run(), 'child');
+  assert.deepEqual(mutations[1], mutations[0]);
 }
 for (const reason of ['session_busy', 'revision_conflict', 'stale_generation']) {
   const { run, mutations } = fake({ errors: ['timeout', reason] });
