@@ -178,7 +178,8 @@ export function describeError(e: unknown, fallback = 'うまくいきません�
   if (e instanceof FlowCancelled) return 'キャンセルしました';
   if (e instanceof FlowTimeout) return '時間内に終わりませんでした。もう一度お試しください';
   if (message === 'Test authority required') return 'テスト中は hermate-test 以外を変更できません';
-  if (message === 'Not connected' || message === 'Cancelled') return 'サーバーにつながっていません';
+  if (message === 'Cancelled' || /not connected|websocket closed|disconnected/i.test(message)) return 'サーバーにつながっていません';
+  if (e instanceof JsonRpcGatewayError && e.code === 5024) return mcpOauthText(message, fallback);
   // the flows' own refusals are already Japanese (gateway texts are English and may carry details)
   return /[\u3040-\u30ff\u4e00-\u9fff]/.test(message) ? message : fallback;
 }
@@ -265,12 +266,20 @@ async function pollWithBrowser<T>(
   const openFailed = new Promise<never>((_, reject) => { failOpen = reject; });
   openFailed.catch(() => {});
   let opened = false;
+  let foreground: { remove(): void } | undefined;
   const tryOpen = () => {
     const url = urlOf();
     if (opened || !url || inner.signal.aborted) return;
     opened = true;
     try { // synchronously after the abort check, so a cancelled flow never opens the page
-      o.openUrl(url).then(() => { if (!inner.signal.aborted) onReturn?.(); }, failOpen);
+      o.openUrl(url).then((result) => {
+        if (!onReturn || inner.signal.aborted) return;
+        // Android Custom Tabs resolve on launch; iOS resolves when the browser closes.
+        if ((result as { type?: string } | null)?.type !== 'opened') return onReturn();
+        foreground = o.appState?.addEventListener('change', (state) => {
+          if (state === 'active' && !inner.signal.aborted) onReturn();
+        });
+      }, failOpen);
     } catch (e) {
       failOpen(e);
     }
@@ -287,6 +296,7 @@ async function pollWithBrowser<T>(
   } finally {
     o.signal?.removeEventListener('abort', stop);
     inner.abort();
+    foreground?.remove();
   }
 }
 
@@ -294,6 +304,8 @@ export interface BrowserFlowOptions extends PollOptions {
   profile?: string;
   /** Opens the sign-in page (the app passes expo-web-browser's openBrowserAsync). */
   openUrl: (url: string) => Promise<unknown>;
+  /** Injected by the app; polling alone still works without React Native. */
+  appState?: Pick<typeof import('react-native').AppState, 'addEventListener'>;
 }
 
 // ---------------------------------------------------------------- connect an app (browser sign-in)
@@ -454,6 +466,19 @@ export interface McpOauthOptions extends BrowserFlowOptions {
   onStarted?: (sessionId: string, authUrl: string) => void;
 }
 
+/** OAuth start can refuse with RPC 5024; poll and callback carry the reason in error_message. */
+function mcpOauthText(message: string | null | undefined, fallback: string): string {
+  if (!message) return fallback;
+  if (/OAuth session not found or expired/i.test(message)) return 'サインインの有効期限が切れました。もう一度お試しください';
+  if (/already in progress/i.test(message)) return 'すでにサインインの手続き中です。しばらく待ってからもう一度お試しください';
+  if (/invalid_grant/i.test(message)) return '認可コードが無効か、期限が切れています。もう一度サインインしてください';
+  if (/state mismatch/i.test(message)) return 'このサインインに対応するアドレスを貼り付けてください';
+  if (/timed out|timeout/i.test(message)) return '時間内に終わりませんでした。もう一度お試しください';
+  if (/cancell?ed/i.test(message)) return 'サインインがキャンセルされました';
+  if (/access_denied/i.test(message)) return 'サインインが拒否されました';
+  return fallback;
+}
+
 /** mcp.servers.oauth.start → open auth_url → poll mcp.servers.oauth.poll; cancel/timeout cancels the flow. Returns the tools. */
 export async function runMcpOauth(c: ConnectorClient, name: string, o: McpOauthOptions): Promise<McpProbeTool[]> {
   const { profile } = o;
@@ -461,8 +486,13 @@ export async function runMcpOauth(c: ConnectorClient, name: string, o: McpOauthO
   const flow = { name, session_id: start.session_id };
   o.onStarted?.(start.session_id, start.auth_url);
   const step = async () => {
-    const r = await write<McpOauthPollResult>(c, 'mcp.servers.oauth.poll', profile, flow);
-    return r.status === 'pending' ? null : r;
+    try {
+      const r = await write<McpOauthPollResult>(c, 'mcp.servers.oauth.poll', profile, flow);
+      return r.status === 'pending' ? null : r;
+    } catch (e) {
+      if (isTransient(e)) return null;
+      throw e;
+    }
   };
   let result: McpOauthPollResult;
   try {
@@ -471,7 +501,7 @@ export async function runMcpOauth(c: ConnectorClient, name: string, o: McpOauthO
     await write<McpOauthCancelResult>(c, 'mcp.servers.oauth.cancel', profile, flow).catch(() => {});
     throw e;
   }
-  if (result.status !== 'approved') throw Error(result.error_message || 'サインインできませんでした');
+  if (result.status !== 'approved') throw Error(mcpOauthText(result.error_message, 'サインインできませんでした'));
   return result.tools ?? [];
 }
 
@@ -497,7 +527,7 @@ export async function relayMcpRedirect(c: ConnectorClient, name: string, session
   const parsed = parseOauthRedirect(pasted);
   if (!parsed) throw Error('アドレスに認可コードが見つかりません');
   const r = await write<McpOauthCallbackResult>(c, 'mcp.servers.oauth.callback', profile, { name, session_id: sessionId, ...parsed });
-  if (!r.ok) throw Error(r.error_message || 'コードを受け付けませんでした');
+  if (!r.ok) throw Error(mcpOauthText(r.error_message, 'コードを受け付けませんでした'));
   return r;
 }
 

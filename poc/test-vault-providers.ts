@@ -239,8 +239,14 @@ await assert.rejects(guardSecrets(Promise.reject(Object.assign(Error('HTTP 500 s
   (e: Error & { status?: number }) => e.message === 'HTTP 500 ••••' && e.status === 500);
 // a one-character secret cannot be scrubbed: the text is withheld (client refusals stay readable)
 reset(echo('wrong password: q'));
-await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) =>
-  e.message === 'Request failed' && e.code === 5095 && e.reason === undefined);
+await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) => {
+  assert.equal(e.message, 'Request failed');
+  assert.equal(e.code, 5095);
+  assert.equal(e.reason, undefined);
+  assert.ok(!JSON.stringify(e).includes('q'));
+  assert.equal(describeError(e), 'マスターパスワードが正しくありません', 'a short password hides the message but not the diagnosis');
+  return true;
+});
 await assert.rejects(unlockSource(guarded, 'onepassword', 'q', 'default'), /Test authority required/);
 // a fixed client text stays readable, but a reason that may quote the short secret is still dropped
 reset(() => { throw new JsonRpcGatewayError('Not connected', { code: 1, data: { reason: 'echo: q' } }); });
@@ -248,7 +254,47 @@ await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { rea
 // describeError never shows a gateway's English text (it may carry details)
 assert.equal(describeError(Error('unlock failed: something'), '解除できませんでした'), '解除できませんでした');
 assert.equal(describeError(Error('No HTTP session')), NO_HTTP_TEXT);
-assert.equal(describeError(Error('Not connected')), 'サーバーにつながっていません');
+assert.equal(describeError(Error('Cancelled')), 'サーバーにつながっていません');
+for (const message of ['Not connected', 'gateway NOT CONNECTED', 'WebSocket closed: 1006', 'disconnected']) {
+  assert.equal(describeError(Error(message)), 'サーバーにつながっていません');
+  reset(() => { throw Error(`${message} (echo: 秘)`); });
+  const err = await unlockSource(client, 'onepassword', '秘').catch((e) => e);
+  assert.ok(!err.message.includes('秘'));
+  assert.equal(describeError(err), 'サーバーにつながっていません');
+}
+// 5095 carries both vault validation failures and manager CLI stderr. Only fixed messages may reach the sheet.
+const unlockFallback = '解除できませんでした';
+for (const [message, text] of [
+  ['Bitwarden unlock failed: Invalid master password.', 'マスターパスワードが正しくありません'],
+  ['1Password unlock failed: wrong password', 'マスターパスワードが正しくありません'],
+  ['The account password is incorrect.', 'マスターパスワードが正しくありません'],
+  ['onepassword is not an enabled password manager', 'このパスワード管理アプリは有効になっていません'],
+  ['Bitwarden CLI (bw) not found — install it or set vault.bitwarden.binary_path', 'サーバーにパスワード管理アプリのコマンドが見つかりません'],
+  ['1Password CLI not installed', 'サーバーにパスワード管理アプリのコマンドが見つかりません'],
+  ['CLI missing', 'サーバーにパスワード管理アプリのコマンドが見つかりません'],
+  ['failed to invoke op: permission denied', 'サーバーでパスワード管理アプリのコマンドを実行できませんでした'],
+  ['Bitwarden unlock failed: not logged in — run `bw login` once in a terminal first', 'サーバーでパスワード管理アプリにサインインしてください'],
+  ['no saved login with this handle', '保存済みのログイン情報が見つかりません'],
+  ['master password is required', 'マスターパスワードを入れてください'],
+  ['secret payload is required', '必須項目が不足しています'],
+  ['handle and target are required', '必須項目が不足しています'],
+  ['login items require identifier and password', '必須項目が不足しています'],
+  ['op unlock timed out after 30s', '保管庫の操作がタイムアウトしました。もう一度お試しください'],
+  ['Bitwarden was locked while unlocking; try again', '解除中にロックされました。もう一度お試しください'],
+  ['unknown vault source: custom', '指定された保管庫が見つかりません'],
+  ['1Password unlock failed: no session token', unlockFallback],
+]) {
+  reset(echo(`${message} (非公開: master-pass-1)`));
+  const err = await unlockSource(client, 'onepassword', 'master-pass-1').catch((e) => e);
+  assert.equal(describeError(err, unlockFallback), text, message);
+  assert.ok(!err.message.includes('master-pass-1') && !JSON.stringify(err).includes('master-pass-1'));
+}
+reset(echo('不明なエラー: 秘'));
+const shortError = await unlockSource(client, 'onepassword', '秘').catch((e) => e);
+assert.equal(describeError(shortError, unlockFallback), unlockFallback);
+assert.ok(!shortError.message.includes('秘') && !JSON.stringify(shortError).includes('秘'));
+reset(() => { throw Error('サーバーの詳細: master-pass-1'); });
+assert.equal(describeError(await unlockSource(client, 'onepassword', 'master-pass-1').catch((e) => e), unlockFallback), unlockFallback);
 assert.equal(describeError(Object.assign(Error('x'), { status: 401 })), 'サインインし直してください');
 assert.equal(describeError(Object.assign(Error('x'), { code: 4006 })), 'このサーバーでは鍵を変更できません（管理されたインストール）');
 // the gateway's codes survive guardSecrets and get their own words instead of the fallback
@@ -257,6 +303,10 @@ for (const [code, words] of [[4000, /バージョン.*最新/], [4002, /登録�
   const text = describeError(await saveProviderKey(client, 'anthropic', 'sk-ant-secret-value').catch((e) => e), '保存できませんでした');
   assert.match(text, words, String(code));
   assert.ok(!text.includes('sk-ant'));
+}
+for (const code of [4002, 4003, 4004]) {
+  reset(() => { throw new JsonRpcGatewayError('詳細は非公開', { code }); });
+  assert.equal(describeError(await unlockSource(client, 'onepassword', 'master-pass-1').catch((e) => e), unlockFallback), unlockFallback);
 }
 assert.equal(describeError(Object.assign(Error('x'), { code: 4001 }), '保存できませんでした'), '保存できませんでした', 'other codes keep the fallback');
 assert.equal(describeError(Error('名前を入れてください')), '名前を入れてください');
@@ -421,11 +471,15 @@ await assert.rejects(loadProviders(client), /Not connected/, 'model.options fail
 // ---------------------------------------------------------------- OAuth sign-in flow (the real path, unguarded fake)
 const fast = { sleep: async () => {}, intervalMs: 1 };
 let polls = 0;
-const flowHttp = (statuses: string[]) => (path: string, method: string) => {
+const flowHttp = (statuses: (string | Error)[]) => (path: string, method: string) => {
   if (method === 'POST' && path.endsWith(`/start?profile=${DEFAULT_PROFILE}`)) {
     return { session_id: 's1', flow: 'device_code', verification_url: 'https://portal.example.com/device', user_code: 'ABCD-1234', expires_in: 600, poll_interval: 5 };
   }
-  if (method === 'GET' && path.includes('/poll/')) return { status: statuses[Math.min(polls++, statuses.length - 1)], account_email: 'hana@example.com' };
+  if (method === 'GET' && path.includes('/poll/')) {
+    const status = statuses[Math.min(polls++, statuses.length - 1)];
+    if (status instanceof Error) throw status;
+    return { status, account_email: 'hana@example.com' };
+  }
   if (method === 'DELETE') return { ok: true };
   return {};
 };
@@ -439,6 +493,30 @@ assert.deepEqual(opened, ['https://portal.example.com/device']);
 assert.deepEqual(started, { sessionId: 's1', flow: 'device_code', url: 'https://portal.example.com/device', userCode: 'ABCD-1234', expiresIn: 600, pollInterval: 5 });
 assert.equal(http.filter((h) => h.path === `/api/providers/oauth/nous/poll/s1?profile=${DEFAULT_PROFILE}`).length, 3);
 assert.ok(!http.some((h) => h.method === 'DELETE'), 'an approved flow is not cancelled');
+
+// More than pollUntil's usual three failed polls can pass while the browser is in front.
+const httpError = (status: number) => Object.assign(Error(`Gateway HTTP ${status}`), { status });
+const fastFlow = { ...fast, openUrl: async () => {} };
+for (const failure of [TypeError('Network request failed'), Error('request timed out'), httpError(500), httpError(503)]) {
+  polls = 0;
+  reset(() => ({}), flowHttp([failure, failure, failure, failure, 'approved']));
+  assert.deepEqual(await runProviderOauth(open, 'nous', fastFlow), { account: 'hana@example.com' });
+  assert.equal(polls, 5);
+  assert.ok(!http.some((h) => h.method === 'DELETE'));
+}
+polls = 0;
+reset(() => ({}), flowHttp([httpError(404), 'approved']));
+await assert.rejects(runProviderOauth(open, 'nous', fastFlow), /時間内にサインインされませんでした/);
+assert.deepEqual(http.map((h) => h.method), ['POST', 'GET'], 'a missing session is neither retried nor cancelled');
+polls = 0;
+reset(() => ({}), flowHttp([Error('Cancelled'), 'approved']));
+await assert.rejects(runProviderOauth(open, 'nous', fastFlow), /Cancelled/);
+assert.deepEqual(http.map((h) => h.method), ['POST', 'GET'], 'never send an old session ID to a new connection');
+polls = 0;
+reset(() => ({}), flowHttp([httpError(403)]));
+await assert.rejects(runProviderOauth(open, 'nous', fastFlow), /HTTP 403/);
+assert.equal(polls, 4, 'other HTTP errors keep the retry limit');
+assert.equal(http.at(-1)?.method, 'DELETE');
 
 polls = 0;
 reset(() => ({}), flowHttp(['pending', 'denied']));
@@ -458,11 +536,15 @@ reset(() => ({}), flowHttp(['pending']));
 await assert.rejects(runProviderOauth(open, 'nous', { ...fast, openUrl: async () => { throw Error('no browser'); } }), /ブラウザを開けませんでした/);
 assert.equal(http.at(-1)?.method, 'DELETE');
 
-polls = 0;
-let t = 0;
-reset(() => ({}), flowHttp(['pending']));
-await assert.rejects(runProviderOauth(open, 'nous', { sleep: async () => { t += 1000; }, now: () => t, timeoutMs: 3000, openUrl: async () => {} }),
-  (e: Error) => e.name === 'FlowTimeout');
+for (const waiting of ['pending', Error('request timed out'), httpError(502)]) {
+  polls = 0;
+  let t = 0;
+  reset(() => ({}), flowHttp([waiting]));
+  await assert.rejects(runProviderOauth(open, 'nous', { sleep: async () => { t += 1000; }, now: () => t, timeoutMs: 4000, openUrl: async () => {} }),
+    (e: Error) => e.name === 'FlowTimeout');
+  assert.equal(t, 4000);
+  assert.equal(http.at(-1)?.method, 'DELETE', 'the deadline still cancels the session');
+}
 
 const pre = new AbortController();
 pre.abort();

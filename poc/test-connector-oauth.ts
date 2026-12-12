@@ -70,6 +70,60 @@ assert.equal(isTransient(new JsonRpcGatewayError('busy', { code: 5032 })), true)
 assert.equal(isTransient(new JsonRpcGatewayError('no', { code: 4003, data: { reason: 'NOT_OWNER' } })), false);
 assert.equal(isTransient(unknownOp()), false);
 assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終わっています。一覧で状態を確認してください');
+for (const message of ['gateway not connected', 'WebSocket closed', 'Disconnected', 'NOT CONNECTED', 'Cancelled']) {
+  assert.equal(describeError(Error(message)), 'サーバーにつながっていません');
+}
+
+// Android reports 'opened' at launch. Only a foreground transition during the poll wakes the operation.
+{
+  const wake = 'connectors.operation.wake';
+  const listeners = new Set<(state: string) => void>();
+  const appState = {
+    addEventListener(event: string, fn: (state: string) => void) {
+      assert.equal(event, 'change');
+      listeners.add(fn);
+      return { remove: () => listeners.delete(fn) };
+    },
+  };
+  const change = (state: string) => listeners.forEach((fn) => fn(state));
+  const openUrl = async () => {
+    assert.equal(listeners.size, 0);
+    return { type: 'opened' };
+  };
+  for (const cancel of [false, true]) {
+    const ac = new AbortController();
+    reset(gateway([op('connected')], [], []));
+    const run = runConnectFlow(watched, 'gmail', {
+      openUrl, appState, signal: ac.signal,
+      sleep: async () => {
+        assert.equal(listeners.size, 1);
+        change('background');
+        assert.equal(count(wake), 0, 'opening a Custom Tab does not wake the operation');
+        change('active');
+        assert.equal(count(wake), 1);
+        if (cancel) ac.abort();
+      },
+    });
+    if (cancel) await assert.rejects(run, FlowCancelled);
+    else assert.equal((await run).ok, true);
+    assert.equal(listeners.size, 0);
+    change('active');
+    assert.equal(count(wake), 1);
+  }
+
+  reset(gateway([op('connected')], [], []));
+  assert.equal((await runConnectFlow(watched, 'gmail', { openUrl, ...fastPoll })).ok, true);
+  assert.equal(count(wake), 0, 'without AppState the poll alone is enough');
+
+  // A delayed native result must not register a listener after the operation ends.
+  reset(gateway([op('connected')], [], []));
+  const opening = Promise.withResolvers<{ type: string }>();
+  await runConnectFlow(watched, 'gmail', { openUrl: () => opening.promise, appState, ...fastPoll });
+  opening.resolve({ type: 'opened' });
+  await opening.promise;
+  assert.equal(listeners.size, 0);
+  assert.equal(count(wake), 0);
+}
 
 // ---------------------------------------------------------------- the socket drops while the browser is in front
 {
@@ -382,6 +436,40 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   await assert.rejects(runConnectFlow(watched, 'gmail', { signal: ac2.signal, openUrl: async () => {}, intervalMs: 5 }), FlowCancelled);
   assert.equal(gaveUp(), false);
   assert.equal(listening, 0);
+}
+
+// No focus reload on a profile switch: both a previous error and a late rejection must stay on the old key.
+{
+  const { mock } = await import('bun:test');
+  // Retain state and refs across direct calls to the hook without loading the native renderer.
+  const slots: unknown[] = [];
+  let cursor = 0;
+  const useState = (initial: unknown) => {
+    const i = cursor++;
+    if (i === slots.length) slots.push(typeof initial === 'function' ? initial() : initial);
+    return [slots[i], (value: unknown) => { slots[i] = value; }];
+  };
+  mock.module('react', () => ({
+    useState, useRef: (current: unknown) => useState({ current })[0], useCallback: (fn: unknown) => fn, useEffect: () => {},
+  }));
+  mock.module('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
+  mock.module('react-native', () => ({ AppState: undefined }));
+  mock.module('expo-web-browser', () => ({}));
+  mock.module('../src/hermes/client-context', () => ({ useAuthState: () => client.getSnapshot(), useHermesClient: () => client }));
+  const { useRemote } = await import('../src/features/connectors/use-connectors');
+  const render = (profile: string, load = async () => { throw wsDown(); }) => {
+    cursor = 0;
+    return useRemote('apps', profile, load, '失敗');
+  };
+  await render('a').reload();
+  assert.equal(render('a').error, 'サーバーにつながっていません');
+  const late = Promise.withResolvers<never>();
+  const loading = render('a', () => late.promise).reload();
+  render('b'); // schedules the key change; the next render sees it
+  assert.equal(render('b').error, null);
+  late.reject(wsDown());
+  await loading;
+  assert.equal(render('b').error, null);
 }
 
 console.log('test-connector-oauth: ok');
