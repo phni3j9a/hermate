@@ -23,10 +23,17 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     epoch = useRef(0);
   const [hasMore, setHasMore] = useState(false),
     [loadingMore, setLoadingMore] = useState(false);
-  const paging = useRef({ offset: 0, editing: 0 });
-  const read = useCallback(async (more: boolean) => {
+  // one read at a time: a refresh asked for meanwhile (an event, an edit) runs once afterwards over the range the
+  // running read settles, so an event neither drops a page being added nor keeps cancelling a long re-read
+  const paging = useRef({ offset: 0, editing: 0, busy: false, again: false });
+  const read = useCallback(async (more: boolean): Promise<void> => {
     const page = paging.current;
-    if (page.editing) return;
+    if (page.editing || page.busy) {
+      if (!more) page.again = true;
+      return;
+    }
+    page.busy = true;
+    page.again = false;
     const n = ++seq.current;
     setLoading(!more);
     setLoadingMore(more);
@@ -42,15 +49,17 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     } catch (e) {
       if (n === seq.current) setError(String(e));
     } finally {
+      page.busy = false;
       if (n === seq.current) {
         setLoading(false);
         setLoadingMore(false);
       }
+      if (page.again && !page.editing && paging.current === page) void read(false);
     }
   }, [client, archived]);
   const refresh = useCallback(() => read(false), [read]);
   useEffect(() => {
-    paging.current = { offset: 0, editing: 0 };
+    paging.current = { offset: 0, editing: 0, busy: false, again: false };
     setHasMore(false);
     setLoadingMore(false);
     setError(null);
@@ -123,13 +132,16 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     try {
       await write(before);
       if (current !== epoch.current) return;
-      if (leaving) paging.current.offset = Math.max(0, paging.current.offset - 1);
+      // re-read the same range: a pin Hermes appends past the page never counted in the offset
       paging.current.editing--;
       await refresh();
     } catch (e) {
       if (current !== epoch.current) return;
-      paging.current.editing--;
+      const page = paging.current;
+      page.editing--;
       setRows((list) => [...list.filter((r) => r.id !== id), before]);
+      // a refresh an event asked for during the edit runs now; it clears the error first, so set it after
+      if (page.again && !page.editing) void refresh();
       setError(String(e));
     }
   }
