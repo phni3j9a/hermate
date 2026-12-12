@@ -2,7 +2,12 @@
 
 Hermes Agent をスマートフォンから使うためのパーソナル AI アプリ（React Native / Expo）。
 
-**Phase 0〜Phase 2 の合意スコープ全機能を実装・統合完了し、本番プロファイル（`default` および全 Bot）を解禁済み**（`TEST_PROFILE_ONLY = false`）。サインイン（パスワードログイン経路 C）、通常 Chat（履歴・検索・アーカイブ・ストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力）、Bot 一覧・正規 Bot Chat・詳細/編集・アバター・スキル/ツール/MCP、ルーティン（一覧・作成・実行履歴）、受信トレイ（既読共有・承認待ち）、Android Push（`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・`D-Push`・通知タップ遷移）、コネクタ・MCP、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、グループチャット、Computer Use 画面ビューア、設定・オフライン画面が揃っている。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
+**Phase 0〜Phase 2 と Wave 1〜5（S-1〜S-7・A-1〜A-8）を実装。本番プロファイル（`default` および全 Bot）を解禁済み**（`TEST_PROFILE_ONLY = false`）。
+
+- 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（二重送信防止・再接続時の状態復元）。
+- 通常 Chat と Bot Chat でストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力・推論表示・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
+- ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、Android Push（`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
+- サインイン（パスワードログイン経路 C）、アプリロック、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
 
 ## ドキュメント
 
@@ -27,20 +32,33 @@ npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
+bun poc/test-app-lock.ts  # アプリロックの設定保存・復帰時の猶予・通知タップの保留
 bun poc/test-reconnect-events.ts # フォアグラウンド復帰、グループと実行履歴の再読込・購読解除（疑似イベント）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
 bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py と一致し、Light / Dark の fill / fill2 タイル上で 3:1 以上か、別名解決、Bot 顔の既定プール
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
+bun poc/test-routines-management.ts  # ルーティンの編集・今すぐ実行/中止・詳細設定・配信先と HTTP 書き込みガード
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
+bun poc/test-bot-chat-parity.ts  # Bot Chat の送信照合・同一 ID での再試行・推論・コンテキスト・圧縮
+bun poc/test-bot-slash.ts  # Bot Chat のコマンド補完・正規セッションへの振り分け・スキル実行と履歴の照合
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
+bun poc/test-busy-queue.ts  # 実行中の補足・予約の編集/昇格/取消・拒否と再接続時の照合
+bun poc/test-chat-branch.ts  # 会話の分岐・入力修正の境界と応答不明時の request_id の再利用
+bun poc/test-history-search.ts  # 履歴のページング・ピン留め・検索上限・会話内検索と前後の取得
+bun poc/test-drafts-scroll.ts  # 下書きの暗号化・期限/件数・サインアウト時の消去・読書位置の復元条件
 bun poc/test-slash-commands.ts  # スラッシュコマンド: 解析・振り分け（アプリ側 / サーバー）・応答（exec / alias / send / skill / prefill）・補完・RPC の形と書き込みガード・コマンド行の保持
 bun poc/test-context-window.ts  # コンテキスト表示: 使用量の正規化（payload.usage / 旧 context_tokens・context_length）・ThreadState への反映（snapshot / session.info / session.usage / message.complete / 切り替え）・段階と表記・内訳の解析
 bun poc/test-projects.ts        # プロジェクト: パス→プロジェクト解決（project_for_path）・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動・projects.* / fs API と session.create の cwd
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
-bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/push・トークン検証・FCM HTTP v1 送信・レート制限）
+bun poc/test-effort.ts  # モデルごとの思考レベルと対応範囲への丸め
+bun poc/test-model-config.ts  # 既定モデル・Bot モデル・思考の設定経路（RPC / HTTP）と拒否時の扱い
+bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/notify・トークン検証・FCM HTTP v1 送信・event_id の重複排除）
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
+bun poc/test-push-bot-inbox.ts  # Bot 別ミュートの端末同期と通知に対応する承認/質問の特定・回答
 bun poc/test-attachments-dictation.ts  # 添付（image.attach_bytes / /api/chat/file-upload / file.attach）と音声入力（/api/audio/transcribe）
+bun poc/test-artifacts-download.ts  # MEDIA: 参照の解析・取得上限と MIME 判定・グループ添付の SHA-256 検証
 bun poc/test-connectors-mcp.ts  # Connectors / MCP: RPC の形と書き込みガード、ブラウザ認可のポーリング（完了・取り消し・時間切れ）、API キーの伏せ字、絞り込み・表示
+bun poc/test-connector-oauth.ts  # ブラウザ認可中の WS 切断と 4004 UNKNOWN_OPERATION の扱い
 bun poc/test-vault-providers.ts # 保管庫（vault.*）・AI プロバイダー（model.options / OAuth）・API キー（/api/env）と秘密値マスキング
 bun poc/test-groups-computer.ts  # グループ / Computer Use: groups.* と display.* の RPC の形・書き込みガード、タイムライン・対応待ちの解釈、中継 URL と切断コードの分類、RFB クライアント
 npx expo export --platform android --output-dir /tmp/hermate-export-check && rm -rf /tmp/hermate-export-check  # JS バンドルの確認
@@ -49,7 +67,8 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 
 - `assets/` はモックの `inv` タイル＋`face-fill` から作ったアプリアイコン（adaptive・Android 13 のテーマアイコン用 monochrome）、通知の small icon（白一色）、スプラッシュ（Light `#FAFAFA` / Dark `#282C34`、テーマの bg と同じ）と Geist フォント。ダーク時は `expo-system-ui` で下地を、`Appearance.setColorScheme` でシステムのダイアログ・キーボードをアプリのテーマに合わせる。
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
-- `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みと HTTP 書き込み（`isTestHttpWrite` の許可ルート以外。`PUT /api/config?profile=hermate-test` は本文に `profile` が無いときだけ通す）がブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
+- `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みがブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
+  - テスト専用ガード中の HTTP 書き込みは `isTestHttpWrite` で `?profile=hermate-test` の次の経路だけを通す。`/api/plugins/hermes-mobile-app-connector/pair` の `POST` / `DELETE`、`/api/chat/file-upload` と `/api/audio/transcribe` の `POST`、`PUT /api/config`（本文に `profile` が無い場合）、`PUT /api/cron/jobs/{id}`（本文は `{"updates":{…}}` のみ）とその `/trigger`・`/cancel` の `POST`（本文なし）。cron は `requestHttp` でテスト用ジョブ一覧に ID があることも確かめる。
 
 ## アプリの構成（Phase 1A）
 
@@ -62,8 +81,11 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。フォアグラウンド復帰時は切断・再試行中のセッションを自動再接続する（手動で中止した場合と開発用 `hermate://dev-attach` は対象外） |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
+| `src/storage/drafts-logic.ts`・`drafts-store.ts`・`use-drafts.tsx` | 会話ごとの下書きと読書位置の保存・復元（A-5）。暗号鍵は SecureStore、暗号文は AsyncStorage |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D）、`artifacts/`（成果物とグループ添付の閲覧・保存）、`lock/`（アプリロック） |
+
+アプリロック（A-7）は既定オフ。起動時と復帰時（すぐ / 1 分 / 5 分）に端末認証で解除する。`src/features/lock/lock-store.ts` の設定（SecureStore の `hermate.lock.v1`）はサインアウトしても残る。Push の鍵は `src/hermes/push/store.ts` で管理する。
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
@@ -72,9 +94,14 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | 場所 | 中身 |
 | --- | --- |
 | `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理）、`effort.ts`（Hermes v0.23.6 のモデル別の思考レベルと丸め）、`model-list.ts`（モデル ID の版による新しい順の並び・プロバイダー順・吹き出しの項目・ピッカーの表示 / 「ほかの N 件」の振り分け）、`projects.ts`（パス→プロジェクト解決・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動） |
+| `src/features/chat/logic/` | `slash.ts`（コマンド）、`context.ts`（使用量）、`submission.ts`（送信内容と受付状態の照合）、`queue.ts`（補足と予約）、`branch.ts`（分岐の境界）、`thread-search.ts`（会話内検索） |
+| `src/features/chat/thread/` | `BusyQueue.tsx`（補足と予約の操作）、`ThreadSearch.tsx`（一致行と前後の表示）、`ContextSheet.tsx`（使用量の内訳・圧縮） |
 | `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別・開いているチャットの 3 用途）、`ProjectPicker`（挨拶のプロジェクト切替・選択シート・リモートフォルダピッカー）、`default-model.ts`（既定モデル・思考のサーバー保存）、`session-model-handoff.ts`（チャットの「ほかのモデル」からピッカーへ渡すモデル切り替え）。設定の `settings/ModelManageScreen`（モデルの表示とお気に入り） |
 
-- 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`。一覧は `order=recent&exclude_sources=cron` で最近使った会話を取得し、設定のアーカイブ件数も cron を除く。dev-attach 時は `session.list` に切り替え、アーカイブ状態がわからない場合は空と断定せずその旨を表示する。行の「実行中」は HTTP の `is_active`（最終活動から 300 秒以内）ではなく、`session.list {scope: live, include_hidden}` の `running` を ID で突き合わせて決める。一覧は `sessions.changed` / `session.title` / `message.complete` で読み直し、実行中の行がある間は 5 秒ごとにも読み直す。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
+- 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`。一覧は `order=recent&exclude_sources=cron` で `offset` を進めて追加読み込みし、検索は最大 100 件（A-4）。設定のアーカイブ件数も cron を除く。dev-attach 時は `session.list` に切り替え、アーカイブ状態がわからない場合は空と断定せずその旨を表示する。行の「実行中」は HTTP の `is_active`（最終活動から 300 秒以内）ではなく、`session.list {scope: live, include_hidden}` の `running` を ID で突き合わせて決める。一覧は `sessions.changed` / `session.title` / `message.complete` で読み直し、実行中の行がある間は 5 秒ごとにも読み直す。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
+- 会話内検索は読み込み済みの行に加え、以前の依頼を `GET /api/sessions/{id}/timeline` のプレビューから探し、`messages/around?row_id=` で前後を開ける。dev-attach 時の履歴検索は `session.list` のタイトル・プレビューに限る。
+- 通常 Chat と Bot Chat では、応答中にテキストを「今の実行へ補足する」（`session.steer`）か、次の依頼として「順番待ちに予約する」（`prompt.submit`）かを選べる。予約は編集（末尾へ移動）・補足への切り替え・取消ができる（A-2）。
+- 通常 Chat では応答が終わった後に「この回答までで分岐」または「入力を修正して別案を試す」を選べる（A-3）。`session.mutate` の `branch` で指定した回答まで、修正なら元の入力の直前までを別の会話に引き継ぐ。先頭の入力を修正するときは新規チャットを開く。元の会話は書き換えない。
 - スレッドは `message.complete` を受けたターン（admission / 実行世代）を覚え、その後に届いたそのターンのフレーム・`prompt.submit` の応答・`seq` の無い（または完了した世代の）`session.info` では「実行中」に戻さない。完了時に `tool.complete` の来ていないツールも止める。実行中のまま 20 秒フレームが来なければ `session.list {scope: live}` に問い合わせ、実行していなければ `session.resume` で読み直す（長いツール実行中は何もしない）。
 - `prompt.submit` の成否が不明なときは自動再送せず `'uncertain'` として表示し、ユーザー操作で同一 `submission_id` による冪等リプレイを行う。
 - 既定のモデルはサーバーの default プロファイルに `profiles.configure {name, model, provider}` で保存する（`confirm_required` なら確認ダイアログの後 `confirm_expensive_model: true` で再送）。新しいチャットはモデルを指定せずサーバーの既定で始まる。端末の `defaultModel` はオフライン表示用の控え。
@@ -84,13 +111,20 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 思考はモデルの吹き出し（`ModelMenu`）から選ぶ。選べるレベルは `model.options` の `capabilities` とモデル系統で変わり（`effort.ts`）、非対応のモデルでは出さない。Home での変更は default プロファイルの config.yaml にも HTTP `PUT /api/config?profile=` で保存する（下記の Bot の思考と同じ経路）。
 - テスト中（`TEST_PROFILE_ONLY`）は `hermate-test` のみを対象にする。
 
+### 下書きと読書位置（A-5）
+
+- Gateway の origin・ユーザー名と、`new`（Home と新規チャットで共通）/ `chat:<storedSessionId>` / `bot:<profile>` / `group:<room_id>` の組み合わせで区別する。保存するのは入力欄の本文と読書位置（行キーとオフセット）だけで、添付や認証情報・保管庫の秘密値は下書きに取り込まない。
+- まずメモリで更新し、最後の変更から 400 ms 後に識別情報も含めてまとめて AES-256-GCM で暗号化し、AsyncStorage の `hermate.drafts.v1` に保存する。ランダムな 256 ビット鍵は SecureStore の `hermate.drafts.key.v1`。更新から 7 日間、最大 50 件。明示的なサインアウト（サーバー変更を含む）で消去し、401 による認証切れでは残す。
+- 下書きは自動送信せず、入力を空にしたときと送信時に消す。クイック送信・`initialPrompt`・分岐時の入力修正を下書きより優先する。
+- 最新から 80 dp を超えて離れていた場合に、目印の行が読み込み済みならその位置に戻す。会話内検索での移動を優先する。
+
 ### プロジェクト（#53）
 
 - 新しいチャット（Home と未送信のチャット画面）は常に「プロジェクトなし」で始まる。挨拶の下の「プロジェクトなし ▾」（選択後は「<u>名前</u> で何から始めますか？」）を押すとシートで「プロジェクトなし / 登録済みプロジェクト（`projects.list`、アーカイブ除く）/ フォルダから選ぶ…」を選べる。送信すると選んだフォルダが `session.create {cwd, cwd_explicit: true}` に渡り、Home は「プロジェクトなし」に戻る。
 - 「フォルダから選ぶ…」はサーバー（Mac mini）のフォルダを `GET /api/fs/default-cwd` を起点に `GET /api/fs/list` で辿る。上のパス入力欄と一覧は双方向に連動し（入力途中の名前は親フォルダを前方一致で絞る）、存在しない・ファイル・権限なしは日本語で案内して確定させない。`/` やホームなどプロジェクトにしないフォルダも確定できない。確定すると Desktop の `openFolderAsProject` と同じく、そのフォルダを含む既存プロジェクトを使い、無ければ `projects.create` でフォルダ名のプロジェクトを登録する（失敗時はフォルダだけで始める）。
 - 履歴ドロワーの各行にプロジェクトの頭文字バッジ（プロジェクトなしは吹き出し）を付ける。所属は行の `cwd` / `git_repo_root` から、登録済みプロジェクト（最長一致）→ git ルート / フォルダの自動プロジェクトの順に決める（`logic/projects.ts`）。検索欄の下のチップで「すべて / プロジェクトなし / 各プロジェクト」に絞れ、絞り込み中はチップが色付きになり × で解除できる（アプリ実行中はアカウントごとに保持）。
 - 会話中の画面では、会話の先頭に所属プロジェクトを小さく出す（セッション情報の `project` / `cwd`。プロジェクトなしは出さない）。
-- 対象外: 既存チャットのプロジェクト変更・移動、ブランチ / worktree の選択、`projects.discover_repos` の表示、プロジェクトの編集・削除。
+- 対象外: 既存チャットのプロジェクト変更・移動、Git ブランチ / worktree の選択、`projects.discover_repos` の表示、プロジェクトの編集・削除。
 
 ### スラッシュコマンド（#56）
 
@@ -99,8 +133,9 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
   - アプリが自分で行う: `/new` `/clear` `/reset`（新しいチャット）、`/stop`（応答を止める）、`/model`（モデルの吹き出しを開く。`/model 名前` は ID か短い名前で切り替え。`--runtime` だけはサーバーへ）、`/compact` `/compress [焦点]`（`session.mutate` の `compress`。共有 Gateway に `session.compress` は無い。要約の LLM 呼び出しが二重にならないよう revision 競合でも自動再試行しない。終わると会話を読み直す）。`compact()` はコンテキスト表示（#57）からも呼べる。
   - それ以外はサーバーの `slash.exec`（`4018` の「command.dispatch を使う」指示かメソッドなしのときだけ `command.dispatch`。タイムアウトや実行後の失敗は二重実行を避けて再送しない）。`exec` / `plugin` の出力と拒否・エラーは会話内のコマンド行（入力した行＋Markdown の結果、長いものは折りたたみ、× で消せる）に出す。`alias` はその先を実行、`prefill` は入力欄に入れる、`send` / `skill` は `prompt.submit` で送る（吹き出しは `display`、送るのはスキル本文。応答中・送信中なら送らず入力欄に戻す）。履歴から読んだスキルのターン（`display_kind: skill_invocation`）の再生成はコマンドとして実行し直す。
   - コマンド行は端末内だけのもので、会話の読み直しでは後ろにサーバーの行が来ていないものだけ残る。
-- RPC はすべて `profile: chatProfile()` 付き。`complete.slash` / `slash.exec` / `command.dispatch` は読み取り専用の名前ではないので `writeRpc` を使い、`TEST_PROFILE_ONLY` では `hermate-test` 以外に送られない（`commands.catalog` だけ `readRpc`）。
-- 対象外: Bot Chat・グループのスラッシュコマンド（従来どおり文として送る）、Desktop 専用の操作（`/undo` `/retry` `/steer` `/queue` `/btw` `/bg` `/branch` など。サーバーが拒否した理由を表示する）、`/reasoning` 実行後の思考表示の追従。
+- 通常 Chat の RPC は `profile: chatProfile()` 付き。`complete.slash` / `slash.exec` / `command.dispatch` は読み取り専用の名前ではないので `writeRpc` を使い、`TEST_PROFILE_ONLY` では `hermate-test` 以外に送られない（`commands.catalog` だけ `readRpc`）。
+- Bot Chat でも Bot の `profile` と正規 `session_id` で補完・コマンド・スキルを使える（A-1）。`/new` `/clear` `/reset` は候補から外し、実行しない。グループではそのまま文として送る。
+- 対象外: Desktop 専用の操作（`/undo` `/retry` `/btw` `/bg` など。サーバーが拒否した理由を表示する）、`/reasoning` 実行後の思考表示の追従。
 
 ### コンテキスト表示（#57）
 
@@ -108,20 +143,23 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 使用量は `ThreadState.usage`（`logic/context.ts`）。`session.usage` の `payload.usage`（`context_used` / `context_max` / `context_percent` / `context_estimated` / `context_source`、`input` / `output` / `cache_hit_pct` / `cost_usd`）、無ければ旧形式の上位の `context_tokens` / `context_length`。`message.complete.usage`、`session.info` の `usage`、開くとき・再開のスナップショットの `info.usage` からも更新する。窓の数字が無い読み取り（圧縮直後など）は表示を消し、空の `usage: {}` は無視する。別のセッション・新しいチャットでは引き継がない。
 - リングを押すとシートが開く: 使用量（`used / max` トークン・%・推定の注記）、このチャットの合計（入力 / 出力 / キャッシュヒット / 費用。あるものだけ）、内訳（開くたびに `session.context_breakdown` を読む。積み上げ棒と項目ごとのトークン・%、コンテキストファイルとプロンプトキャッシュの要約）、「会話を圧縮（/compact）」ボタン（`useChatThread.compact()`。実行中は待機表示で二重に押せない。応答中・オフラインでは押せない。終わると会話を読み直し、内訳も読み直す）。内訳が古い Gateway で無い・失敗したときはその旨だけ出し、ほかはそのまま使える。
 - `session.context_breakdown` は読み取りだが、テストガードの読み取り専用の名前に当たらないので `complete.slash` と同じく `writeRpc`（`profile: chatProfile()`）で送る。
-- 対象外: Bot Chat・グループのコンテキスト表示。
+- Bot Chat もリング・内訳・圧縮に対応する（S-7）。グループは対象外。
 
 ## ルーティンと受信トレイ（Phase 1D）
 
 | 場所 | 中身 |
 | --- | --- |
-| `src/hermes/routines/` | `routine-format.ts`（`[bot:<profile>] <題名>` の命名、スケジュール文字列と日本語の要約、回数の上限、送信先、実行履歴の正規化と週ごとの分類）、`routines-api.ts`（一覧・作成・一時停止/再開・削除・実行履歴・実行の出力）。React Native に依存しない |
-| `src/features/routines/` | `Routines`（一覧・有効/一時停止・詳細シート・削除）、`RoutineNew`（作成）、`RoutineRuns`（実行履歴）の画面と `useRoutines()` |
+| `src/hermes/routines/` | `routine-format.ts`（`[bot:<profile>] <題名>` の命名、スケジュール文字列と日本語の要約、回数の上限、送信先、実行履歴の正規化と週ごとの分類）、`routines-api.ts`（一覧・作成・編集・一時停止/再開・削除・今すぐ実行/中止・実行履歴・実行の出力）。React Native に依存しない |
+| `src/features/routines/` | `Routines`（一覧・有効/一時停止・詳細シート・削除）、`RoutineNew`（作成・編集・詳細設定）、`RoutineRuns`（実行履歴）の画面と `useRoutines()` |
 | `src/features/notifications/` | `Inbox` の画面、`useInbox()`（`inbox.list` / `inbox.read`、承認待ち、Bot タブの注意ドット）、`useInboxSummary()` |
 
 - 一覧は HTTP `GET /api/cron/jobs?profile=`（dev-attach で HTTP が無いときは `cron.manage list`）。作成・一時停止・再開・削除は `cron.manage`。一時停止・再開・削除はジョブ ID を `name` に入れる（v0.23.6 の実装）。
+- 編集はジョブ ID と履歴を保ち、変更分だけ `PUT /api/cron/jobs/{id}` の `updates` に入れる（S-1）。詳細設定（A-8）はタイムゾーン・実行を逃したときの扱いと猶予（分、cron 式のみ）・失敗時の配信先・モデル/プロバイダー。配信先候補は `GET /api/cron/delivery-targets`。
+- 詳細シートの「今すぐ実行」（一時停止中は「再開して今すぐ実行」）は `POST /api/cron/jobs/{id}/trigger`。「今回の実行を中止」は `POST …/cancel` で予定は残す（S-2）。編集・今すぐ実行・中止は HTTP のみ。
 - 「1 回」は `in 30m` の形で作る。v0.23.6 は `30m` だけだと繰り返しの間隔として扱う。
 - 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。接続後、画面への復帰時・再接続時と `cron.changed` で読み直す。実行の出力は `session.transcript` の最後の応答。
-- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。一部の Profile が停止中でも、取得できた Profile の承認は表示する。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
+- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。一部の Profile が停止中でも、取得できた Profile の承認は表示する。
+- 通知から開くと `session_id`・`request_id` などで該当する承認/質問を特定し、受信トレイで回答できる（S-4、`approval.respond` / `clarify.respond`）。一意に絞れなければ一覧に戻る。`sudo`・秘密値などのサーバー要求にはここから回答しない。
 - テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
 - Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使い、Bot タブは起動時から読み込む（`lazy: false`。通知から `BotChat` を開くため）ので常に更新される。
 
@@ -130,31 +168,35 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | 場所 | 中身 |
 | --- | --- |
 | `src/hermes/bots/` | React Native に依存しない Bot のロジック。`bot-meta.ts`（`ui_meta["hermes-bots"]` の BotMeta。Desktop の `types.ts` と互換。`profiles.configure` の CAS 保存は競合したら `profiles.list` を読み直して 1 回だけ再試行し、`applied.ui_meta` で成否を判定）、`roster.ts`（お気に入り / フォルダ / 未分類 / 非表示への振り分け、実行中・要対応の絞り込み、時刻の表示）、`local-state.ts`（端末だけに置くフォルダの一覧と順序、Bot ごとの通知、未読の基準、セクションの開閉、最近の検索）、`canonical-chat.ts`（正規 Bot Chat を開く手順と、履歴の行の判定） |
-| `src/features/bots/` | `Bots`（一覧・長押しメニュー・フォルダ）、`BotSearch`、`BotChat`、`BotDetail`、`BotEdit`（作成と編集）、`Avatar`、`Skills` の画面と、Bot 用の部品・フック（`bots-store.ts`、`bot-actions.ts`、`use-bot.ts` など） |
+| `src/features/bots/` | `Bots`（一覧・長押しメニュー・フォルダ・`QuickSendDock`）、`BotSearch`、`BotChat`、`BotDetail`、`BotEdit`（作成と編集）、`Avatar`、`Skills` の画面と、Bot 用の部品・フック（`bots-store.ts`、`bot-actions.ts`、`use-bot.ts` など） |
 
 - 一覧は `profiles.list`。実行中は Bot ごとの `session.list`（`include_hidden`）で正規 Bot Chat の `running` を見る。要対応は 1D の `useInbox()` の承認待ちと、Bot Chat で見た承認・質問のイベントを合わせる。ヘッダーの「実行中 / 要対応」は受信トレイを開く。
 - フォルダの所属・お気に入り・非表示は BotMeta（`sectionId` / `sectionName` / `pinned` / `hidden`）としてサーバーに保存し、Desktop と共有する。空のフォルダと並び順は Desktop と同じく端末だけに保存する（OPEN-07）。Bot Chat の未読は端末だけで数える（開いた時点の `canonical_session.message_count` を基準にする）。
 - Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
+- 一覧の入力欄で送り先の Bot を選んでクイック送信できる。画像/ファイル添付と音声入力は Bot Chat の入力欄で使う。
+- 通信が切れたら再接続時に `pending[].input_id` と `submission_id` を照合し、見つからず `admission_id` が分かる場合は `prompt.receipt` で受付状態を復元する（S-6）。成否不明のままなら自動再送せず、同じ `submission_id`・本文・添付参照で手動再試行する。
+- Bot Chat の推論は配信・保存された内容を折りたたんで表示する。コンテキストの使用率・内訳を確認し、応答中でなければ会話を圧縮できる（S-7）。
 - **N-3**: cron の `deliver: bot-chat` の結果は、Bot Chat に `role: user`・`display_kind: internal_notification` の行（本文が `[Cronjob "<ジョブ名>" output — scheduled job, not the user. …]`）として入る。hermate はこれを利用者の発言として出さず、ルーティン名のバッジ（タップでルーティン一覧）を付けた Bot 側の返答としてまとめる。
 - アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。
 - Bot の思考は `BotDetail` / `BotEdit` で選ぶ。読み取りは `config.get {key: reasoning, profile}`、この接続が受け持たない Profile（`4001 profile_mismatch`。作ったばかりの Bot など）では HTTP `GET /api/config?profile=` の `agent.reasoning_effort` を Hermes の `parse_reasoning_effort` と同じに読む（`none` / `false` / `disabled` / `{enabled: false}` はオフ、未設定や不明な語は `medium`。モデル別の `reasoning_overrides` は見ない）。書き込みは `BotChat` を開いていれば `config.set {key: reasoning, profile, scope: global, session_id}` で実行中のエージェントにもすぐ反映し、セッションが無い・古い・Profile を受け持たない（`invalid_params` / `profile_mismatch` / `not_found` など）ときは HTTP `PUT /api/config?profile=` に `{config: {agent: {reasoning_effort}}}` を送って config.yaml へ深くマージし、読み戻して反映を確かめる（管理者が固定したキーは `{ok: true}` のまま保存から外れるため）。`permission_denied` など経路以外の拒否は HTTP で回り込まずに失敗にする。HTTP は `?profile=current` を自分の Profile と読むので、`current` という名前の Bot には使わない。
 - Bot の作成（`BotEdit`）は、名前から作る Profile 名が使えない文字を含む・Hermes の予約名（`hermes` / `default` / `test` / `tmp` / `root` / `sudo`。大文字・前後の空白は無視）・既存の Bot と同じ、のどれかならその場で理由を出して「作成」を押せなくする。作成は `profiles.create` の後に BotMeta を保存し、途中で失敗しても再度「作成」で続きから保存する（作成済みなら名前・説明・役割は作ったときのまま固定する）。
 - 保存に失敗したときのトースト（`guard-message.ts`）は、テストモード・BotMeta の競合 / 見つからない / 未反映・接続切れ・認証切れ（HTTP 401/403）・`profiles.create` の拒否（予約名・重複・使えない名前）を言葉で出し、それ以外は JSON-RPC の `code reason` か HTTP の状態を括弧で添える。
-- スキル・ツール・MCP は `profiles.describe` を読み、`profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers`（どれも全体を置き換える）で切り替える。ツールを全部オフにすると既定のツールに戻る。
+- スキル・ツール・MCP は `profiles.describe` を読み、`profiles.configure` の `disabled_skills` / `enabled_toolsets` / `enabled_mcp_servers`（どれも全体を置き換える）で切り替える。ツールを全部オフにすると既定のツールに戻る。MCP サーバーの追加（`D-McpAdd`）はコネクタタブから行う。
 - テスト中（`TEST_PROFILE_ONLY`）は、`hermate-test` 以外の Bot への変更・送信・作成・複製はガードで止まり、その旨をトーストで出す（Bot Chat は読み取りだけになる）。Bot の削除（HTTP `DELETE /api/profiles/<name>`）は確認ダイアログの後、テスト中は送らずに「テストモード中は Bot を削除できません」と出す。
-- 対象外: Bot ライブラリ（`D-Library`）。コンピューター（`D-Computer`）とグループ（`D-Group*`）は Phase 2D（下記）。一覧の送り先つき入力欄、Bot Chat の添付・音声入力、MCP サーバーの追加（`D-McpAdd`）は後の Phase で作る。
+- 対象外: Bot ライブラリ（`D-Library`）。コンピューター（`D-Computer`）とグループ（`D-Group*`）は Phase 2D（下記）。
 
 ## Push（Phase 2A-2）
 
 | 場所 | 中身 |
 | --- | --- |
-| `src/hermes/push/` | React Native に依存しない Push のロジック。`crypto.ts`（公式プラグインの `push/privacy.py` と互換な AES-256-GCM。`@noble/ciphers`）、`api.ts`（Gateway `/pair` と自前リレーの `/devices/*`、リレー URL の既定値と検証）、`service.ts`（D-Push の確認・開始・停止・テスト通知・再登録の流れ）、`deep-link.ts`（`hermate://push-open?…` の検証と遷移先）。`store.ts` だけは RN 用（`expo-secure-store` とネイティブの `HermatePushNative`） |
+| `src/hermes/push/` | React Native に依存しない Push のロジック。`crypto.ts`（公式プラグインの `push/privacy.py` と互換な AES-256-GCM。`@noble/ciphers`）、`api.ts`（Gateway `/pair` と自前リレーの `/devices/*`、リレー URL の既定値と検証）、`service.ts`（D-Push の確認・開始・停止・テスト通知・再登録・Bot 別ミュートの端末への同期）、`deep-link.ts`（`hermate://push-open?…` の検証と遷移先、承認/質問の `session_id`・`request_id` の引き渡し）。`store.ts` だけは RN 用（`expo-secure-store` とネイティブの `HermatePushNative`） |
 | `src/features/notifications/` | `PushSettingsScreen`（D-Push）、`use-push.ts`（画面用フック、設定画面の「有効 / 未設定」、通知タップの遷移、起動時とトークン更新時のリレー再登録） |
 | `plugins/withHermatePush.js` | Config Plugin。prebuild で Kotlin（`plugins/hermate-push/kotlin/`）を `android/` に入れる。`HermateFirebaseMessagingService` がアプリ終了中でも data-only FCM を受け、Android Keystore で守った `preview_key` で復号して通知を出す |
 
 - **Firebase**: `google-services.json` はリポジトリに入れない。`HERMATE_GOOGLE_SERVICES_FILE`、無ければ `~/.config/hermate/google-services.json` があるときだけ `app.config.js` が設定に入れる（無い環境でもビルドはできるが、Push は使えない）。
 - **リレー URL**: D-Push の「リレー」で変えられる。既定は、USB 開発（`adb reverse`）なら `http://127.0.0.1:9125`、tailnet の `https://<host>:8444` なら `https://<host>:8445`。
 - **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。「この端末への通知を止める」は、リレーの端末登録と Gateway のペアリングを消し、端末の鍵も消す。
+- **Bot 別ミュート（S-3）**: Bot 詳細で通知をオフにすると、復号後にその Bot と判別できた通知を端末で非表示にする。承認・質問などの緊急通知とテスト通知は対象外。FCM の配信自体は止めない。
 - **ビルドの注意**: この Mac mini の `java-21-openjdk` には `javac` が無く、Gradle の toolchain 自動検出がそれを選ぶと失敗した。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
 
 ## 添付と音声入力（Phase 2B）
@@ -166,6 +208,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 - 通常チャット・Home・Bot Chat のすべてで画像・ファイル添付と音声文字起こしに対応。マイクボタンは文字起こし専用（音声会話 `D-ChatVoice` は対象外）。
 - 送信の成否が不明な再試行では初回アップロード結果を再利用し、二重実行を防ぐ。
+- **成果物（S-5）**: 返信の `MEDIA:` 参照を `src/hermes/artifacts/` で取得する（`/api/fs/download`、画像は先に `/api/media` を試す、上限 25 MiB）。`src/features/artifacts/` で閲覧・保存・他のアプリで開く操作に対応。Android は保存先を SAF で選び、外部ビューアは `File.preview`、ほかの OS は `Share.share` を使う。実行形式や MIME 不一致のファイルは保存のみ。
 
 ## コネクタと MCP（Phase 2C-1）
 
@@ -201,12 +244,13 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | `src/hermes/computer/` | `display-api.ts`（`display.*` の呼び出し、中継 URL、切断コードの分類、操作権の判定）、`rfb-html.ts`（WebView に入れる自己完結の RFB 3.8 クライアント。外部への読み込みなし） |
 | `src/features/computer/` | `ComputerScreen`（D-Computer）。Bot 詳細の「コンピューター」から開く |
 
-- **グループ**: 読み取りは `groups.list` / `groups.state` / `groups.log` / `groups.capabilities`（`readRpc`）、それ以外は `writeRpc`。`groups.context` は名前が読み取り風でも設定の書き込みなので `writeRpc` で送る。送信は `{ text, attachments: [], thread_id: event_id }`、宛先は本文の `@handle` / `@all`（Desktop と同じ）。`room_id` / `event_id` は UUID で、送信の再試行は同じ `event_id` を使う。
+- **グループ**: 読み取りは `groups.list` / `groups.state` / `groups.log` / `groups.capabilities` / `groups.attachment.download`（`readRpc`）、それ以外は `writeRpc`。`groups.context` は名前が読み取り風でも設定の書き込みなので `writeRpc` で送る。添付は `groups.attachment.upload` の結果を `attachments` にまとめ、`groups.send` で `{ text, attachments, thread_id: event_id }` を送る。宛先は本文の `@handle` / `@all`（Desktop と同じ）。`room_id` / `event_id` は UUID で、送信の再試行は同じ `event_id` を使う。
+- 履歴の確定済み添付は `groups.attachment.download` で再取得し、サイズと SHA-256 を検証してから開く・保存する（A-6、上限 15,000,000 バイト）。会話内検索は読み込み済みの発言本文を端末で部分一致検索する。
 - 「リーダー」は `groups.context` の `routing: 'lead'` と `lead_member_id`。目的・共有メモだけを保存するときは `routing` / `lead_member_id` を送らない（ほかの端末の変更を上書きしない）。`groups.promote` / `groups.demote` はメンバーの役割ではなく、ルームを管理するゲートウェイの移動（連携用）なので、Desktop と同じく画面には出さず API だけ用意した。
 - **テスト中（`TEST_PROFILE_ONLY`）**: メンバーのターンは各メンバーの Profile で動くため、`hermate-test` 以外のメンバーを含むグループへの作成・送信・停止・承認・続行・やり直し・破棄・解散は `groups-api.ts` で止め、その旨を表示する。サーバーは同じ Profile を 2 回メンバーにできないので、テスト中はグループを作れない（新規作成画面に理由を出す）。既存のグループは読み取りで表示できる。
 - **Computer Use**: `display.status` / `display.thumbnail` は `readRpc`、`display.start` / `stop` / `observe` / `lease.acquire` / `lease.release` は `writeRpc`。`display.observe` の `path` に `?display_ticket=<30 秒・1 回限りのチケット>` を付けて `/api/display/ws` に WebView からつなぐ（WebView の `baseUrl` はゲートウェイと同じ Origin。dev-attach 時は `http://127.0.0.1:9120`）。切断コード 4401 はチケットを取り直して再接続、4001 は画面停止、4000 は操作権がほかの人に移ったので閲覧に戻して再接続。
 - RFB は SecurityType None、Raw / CopyRect / DesktopSize だけ（Tight などの圧縮は使わないので、LAN 向け）。入力（ポインタ・キー）は操作権を持っているときだけ送る。自分の操作権は `viewer_hash`（`SHA-256(viewer_id)` の先頭 12 桁）で判定し、画面を離れるときに返す。
-- 省いたもの: モックの通知・お気に入り・フォルダ（D-GroupDetail）、添付・検索（D-Group）、「いましていること」と自動で開くスイッチ（D-Computer）は対応する API が無い。
+- 省いたもの: モックの通知・お気に入り・フォルダ（D-GroupDetail）、「いましていること」と自動で開くスイッチ（D-Computer）は対応する API が無い。
 
 ## Phase 0 PoC スクリプト
 

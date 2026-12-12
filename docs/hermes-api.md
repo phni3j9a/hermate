@@ -222,7 +222,7 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 | メソッド | 内容 | 確度 |
 |---|---|---|
 | `prompt.submit` [C] | 引数は下の補足を参照 → `admission_id, sequence, status: queued/started/unknown/terminal, outcome, execution_generation` | ソース確認 |
-| `prompt.receipt` / `prompt.cancel` / `prompt.resolve_unknown` [C] | 受付（admission）の状態確認、取消、Owner 再起動で失われたターンの確認。**`resolve_unknown` は入力を再投入しない** | ソース確認 |
+| `prompt.receipt {session_id, admission_id}` / `prompt.cancel` / `prompt.resolve_unknown` [C] | 受付（admission）の状態確認、取消、Owner 再起動で失われたターンの確認。**`resolve_unknown` は入力を再投入しない** | ソース確認 |
 | `session.interrupt` [C] | `session_id, execution_generation` → `execution_state` | ソース確認 |
 | `session.steer` / `session.redirect` [C] | 実行中のターンへ指示を追加する | ソース確認 |
 | `prompt.background` | 別タスクで実行し、完了時に `background.complete` を発行 | ソース確認 |
@@ -237,7 +237,7 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 
 `prompt.submit` 応答の扱い:
 
-- `submission_id` と `prompt.receipt` を使えば、成否が不明な送信を**再送せずに確認できる**（要件書「利用体験」のデータ整合性に対応）。
+- `prompt.receipt` の引数は `{session_id, admission_id}`。`submission_id` だけでは照会できない。再接続時は `session.resume` / `session.info` の `pending[].input_id` と `submission_id` を照合し、見つからず `admission_id` が分かる場合に受付状態を照会する。初回応答を失った場合など、成否が不明なままなら**自動再送せず**、同じ `submission_id`・本文・添付参照で手動再試行する。
 
 実行中の補足と送信キュー（A-2・通常 Chat / Bot Chat 共通、`src/features/chat/logic/queue.ts`。ソース確認 `gateway/session_busy_controls.py`・`session_queued_controls.py`）:
 
@@ -355,7 +355,7 @@ Computer Use の補足:
 
 補足 1（通常 Chat）:
 
-- `session.create`（タイトルなし）→ `prompt.submit`（応答は `queued`）→ ストリーミング → `message.complete.status = "complete"` → `prompt.receipt`（応答は `terminal` / `completed`）。
+- `session.create`（タイトルなし）→ `prompt.submit`（応答は `queued`）→ ストリーミング → `message.complete.status = "complete"` → `prompt.receipt {session_id, admission_id}`（応答は `terminal` / `completed`）。
 - 1 ターンで届いたイベント: `session.info`, `message.start`, `agent.step`, `thinking.delta`, `message.delta`, `session.usage`, `message.complete`。
 
 補足 2（切断と再接続）:
