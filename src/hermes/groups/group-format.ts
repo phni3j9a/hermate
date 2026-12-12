@@ -33,8 +33,8 @@ type Item = { key: string; kind: 'user' | 'bot' | 'system'; body: string; member
   day: string; time: string; tools: ToolPart[]; attachments: ManifestEntry[] };
 function manifest(raw: unknown): ManifestEntry[] {
   return Array.isArray(raw) ? raw.flatMap((a) =>
-    a && typeof a.attachment_id === 'string' && typeof a.name === 'string' && typeof a.mime === 'string' &&
-    typeof a.size === 'number' && ['image', 'pdf', 'file'].includes(a.kind)
+    a && str(a.attachment_id) && typeof a.name === 'string' && typeof a.mime === 'string' &&
+    Number.isSafeInteger(a.size) && a.size >= 0 && ['image', 'pdf', 'file'].includes(a.kind)
       ? [{ attachment_id: a.attachment_id, kind: a.kind, name: a.name, mime: a.mime, size: a.size }] : []) : [];
 }
 export function timeline(events: RoomEvent[], members: RoomMember[]) {
@@ -80,7 +80,7 @@ export function timeline(events: RoomEvent[], members: RoomMember[]) {
     let body = Object.hasOwn(notices, e.kind) ? notices[e.kind] : '';
     if (message) {
       body = str(p.text) || str(p.content);
-      if (item.kind === 'user') item.attachments = manifest(p.attachments);
+      if (str(e.event_id)) item.attachments = manifest(p.attachments);
       if (e.kind === 'message.member' && pending.has(owner)) {
         item.tools = [...pending.get(owner)!.tools.values()];
         pending.delete(owner);

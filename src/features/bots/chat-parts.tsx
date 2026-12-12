@@ -7,7 +7,7 @@ import Terminal from 'lucide-react-native/icons/terminal';
 import { hapticSuccess, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../components';
 import type { Attachment } from '../chat/logic/attachments';
 import { Fill } from '../chat/thread/Fill';
-import { Markdown } from '../chat/thread/Markdown';
+import { AssistantText } from '../artifacts/Artifacts';
 import { MessageAttachments } from '../chat/thread/Attachments';
 import { SendProblem } from '../chat/thread/Messages';
 import { ThinkingBlock } from '../chat/thread/TurnParts';
@@ -113,7 +113,8 @@ function Pulse() {
     style={[{ width: 10, height: 10, marginVertical: 4, marginLeft: 2, borderRadius: 5, backgroundColor: theme.fg }, motion]} />;
 }
 
-export const BotTurn = memo(function BotTurn({ item, who, actions, highlighted, onTool, onRegen, onRoutine }: {
+export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, onTool, onRegen, onRoutine }: {
+  profile: string; sessionId: string | null;
   highlighted: boolean; onTool: (key: string) => void; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
 }) {
   const { theme } = useTheme();
@@ -139,7 +140,7 @@ export const BotTurn = memo(function BotTurn({ item, who, actions, highlighted, 
       {item.tools.map((t) => <ToolRow key={t.key} tool={t} onOpen={onTool} />)}
       {item.text ? <View>
         {highlighted && <Fill radius={8} color={theme.blue_t} />}
-        <Markdown text={item.text} />
+        <AssistantText text={item.text} complete={!item.live} profile={profile} sessionId={sessionId} />
       </View> : null}
       {item.live && <Pulse />}
       {actions && (item.text || onRegen) ? (

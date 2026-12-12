@@ -20,6 +20,8 @@ import { uuid } from '../chat/logic/api';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark, UserBubble } from '../bots/chat-parts';
+import { ArtifactChips, ArtifactHost } from '../artifacts/Artifacts';
+import { safeName } from '../../hermes/artifacts/refs';
 import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { friendlyError, toolTitle } from '../chat/thread/format';
@@ -238,7 +240,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     );
   }
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
@@ -285,15 +287,20 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           </View>
         }
         renderItem={({ item, index }) => {
+          const files = item.attachments.length ? <ArtifactChips items={item.attachments.map(a => ({
+            kind: 'group-attachment', roomId: groupId, eventId: item.key, attachmentId: a.attachment_id,
+            name: safeName(a.name), mime: a.mime, size: a.size, profile,
+          }))} /> : null;
           // a system line: its subject (who assigned) in fg 600, the rest in fg2
           const at = item.kind === 'user' || item.kind === 'bot' ? -1 : item.body.indexOf(' が ');
           return (
             <View style={{ gap: 18 }}>
               {items[index + 1]?.day !== item.day && <DayMark label={item.day} />}
               {item.kind === 'user' ? (
-                <UserBubble text={item.body} highlighted={item.key === highlight} attachments={item.attachments.map((a) => ({
-                  id: a.attachment_id, kind: a.kind === 'image' ? 'image' : 'file', uri: '', name: a.name, mime: a.mime, size: a.size,
-                }))} />
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  {files}
+                  <UserBubble text={item.body} highlighted={item.key === highlight} />
+                </View>
               ) : item.kind === 'bot' ? (
                 <View style={{ gap: 6 }}>
                   <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -311,6 +318,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
                     {item.key === highlight && <Fill radius={8} color={theme.blue_t} />}
                     <Markdown text={item.body} />
                   </View>}
+                  {files}
                 </View>
               ) : (
                 <View style={{ marginVertical: -6, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -502,6 +510,6 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           setDiscard(null);
         }}
       />
-    </View>
+    </View></ArtifactHost>
   );
 }

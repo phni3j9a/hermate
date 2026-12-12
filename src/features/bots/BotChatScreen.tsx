@@ -31,6 +31,7 @@ import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
+import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
@@ -78,8 +79,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const canWrite = !TEST_PROFILE_ONLY || profile === TEST_PROFILE;
 
   const [phase, setPhase] = useState<'loading' | 'error' | 'ready'>('loading');
-  const [rows, setRows] = useState<TranscriptMessage[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [history, setHistory] = useState<{
+    rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
+  }>({ rows: [], cursor: null, sessionId: null });
+  const { rows, cursor } = history;
+  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
   const [cards, setCards] = useState<Prompt[]>([]);
@@ -98,6 +102,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
+  const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
   const busyRef = useRef(false), compactingRef = useRef(false);
@@ -137,14 +142,17 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   /** The newest page. An open replaces the list; a reload merges it over the loaded rows (or replaces them when
    *  they no longer meet) and drops the live turns that had ended before the read: their rows are in it now. */
   const load = useCallback(async (id: string, fresh: boolean) => {
+    const owner = storedSid.current;
     const settled = new Set(tailRef.current.filter((x) => x.done).map(tailKey));
     const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, limit: PAGE, order: 'latest', profile });
-    if (id !== sid.current) return;
+    if (id !== sid.current || owner !== storedSid.current) return;
     const page = res.rows as TranscriptMessage[];
     const first = page.find((r) => r.row_id != null)?.row_id;
-    const meets = !fresh && first != null && rowsRef.current.some((r) => r.row_id != null && r.row_id >= first);
-    if (meets) setRows((old) => [...old.filter((r) => r.row_id != null && r.row_id < first), ...page]);
-    else { setRows(page); setCursor(res.next_cursor); }
+    setHistory((old) => {
+      if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
+        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page] };
+      return { rows: page, cursor: res.next_cursor, sessionId: owner };
+    });
     // A bubble of ours also goes once its row is stored (another turn's reload can bring it before ours ends).
     // S-6: an unsent one (uncertain / failed) is settled by its submission id only, never by a lookalike row
     const stored = (x: Tail) => x.t === 'mine' && !x.problem && !x.held && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
@@ -157,25 +165,25 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   const loadOlder = useCallback(async () => {
     const id = sid.current;
-    if (!id || !cursor || older) return;
+    if (!id || !cursor || older || history.sessionId !== storedSid.current) return;
     setOlder(true);
     try {
       const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, cursor, limit: PAGE, order: 'latest', profile });
-      if (id !== sid.current) return;
-      setRows((old) => {
-        const have = new Set(old.map((r) => r.row_id));
-        return [...(res.rows as TranscriptMessage[]).filter((r) => r.row_id == null || !have.has(r.row_id)), ...old];
+      if (id !== sid.current || history.sessionId !== storedSid.current) return;
+      setHistory((old) => {
+        const have = new Set(old.rows.map((r) => r.row_id));
+        const earlier = (res.rows as TranscriptMessage[]).filter((r) => r.row_id == null || !have.has(r.row_id));
+        return { ...old, rows: [...earlier, ...old.rows], cursor: res.next_cursor };
       });
-      setCursor(res.next_cursor);
     } catch { /* reaching the top again retries */ } finally { setOlder(false); }
-  }, [client, profile, cursor, older]);
+  }, [client, profile, cursor, older, history.sessionId]);
 
   const open = useCallback(async () => {
     const g = ++openSeq.current;
     // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
     const seen = new Set(tailRef.current.map(tailKey)), o = ownRef.current;
     try {
-      let id: string | undefined;
+      let id: string | undefined, storedId: string | undefined;
       if (canWrite) {
         const snap = await openCanonicalChat({ listProfiles: () => client.refreshProfiles(),
           write: <T,>(m: string, p: Record<string, unknown>) => client.writeRpc<T>(m, p) }, profile);
@@ -206,6 +214,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         const idle = !snap.running && !newer;
         const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
         id = snap.session_id;
+        storedId = snap.stored_session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
         if (!newer) {
@@ -247,8 +256,16 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         if (g !== openSeq.current) return;
         id = row ? canonicalIds(row)[0] : undefined;
       }
-      sid.current = id;
-      if (id) await load(id, true); else setRows([]);
+      const owner = storedId || id || null;
+      if (sid.current !== id || storedSid.current !== owner) {
+        // Keep the old transcript visible but inert until a page for the new session arrives.
+        sid.current = id;
+        storedSid.current = owner;
+        setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
+        setLiveSessionId(owner);
+        setTail((t) => t.filter((x) => x.t !== 'live'));
+      }
+      if (id) await load(id, true);
       if (g === openSeq.current) setPhase('ready');
     } catch {
       if (g !== openSeq.current || !alive.current) return;
@@ -601,10 +618,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         : <ClarifyCard card={item.card} who={who} onAnswer={(v) => respond(item.card, v)} />;
       default: {
         const actions = item.key === lastBot;
-        return <BotTurn highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        // A completed live turn still has live=false until its transcript row replaces it.
+        const sessionId = item.live !== undefined ? liveSessionId : history.sessionId;
+        return <BotTurn profile={profile} sessionId={sessionId} highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveSessionId, history.sessionId, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';
@@ -618,7 +637,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       {phase === 'ready' && data.length ? (
         <FlatList
           ref={list} inverted showsVerticalScrollIndicator={false}
@@ -727,6 +746,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       ) : null}
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
-    </View>
+    </View></ArtifactHost>
   );
 }

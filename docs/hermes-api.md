@@ -256,7 +256,8 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 | `pdf.attach` | `path` または `content_base64`（各ページを PNG 化） | ソース確認 |
 | `file.attach` | `path` または `data_url` + `name`、`staged_upload` | ソース確認 |
 | `session.export` [C] | `/save` 相当の内容を応答で返す（Gateway は書き込まない） | ソース確認 |
-| 成果物ダウンロード | HTTP ルーター `files.py`, `uploads.py`, `transfer.py` がある | 未確認（OPEN-06） |
+| 成果物ダウンロード | 本文の `MEDIA:` タグだけを参照とし、画像は `GET /api/media?path=`（JSON `data_url`、`$HERMES_HOME/images・screenshots・cache` 配下、25 MiB）、403/415 またはそれ以外は `GET /api/fs/download?path=&profile=&session_id=`（保存済みセッションの所有確認あり、上限なし→端末側で 25 MiB）。Cookie 付き GET で足りるため `POST /api/files/ticket` は使わない（Issue #80） | ソース確認（実機未確認） |
+| `groups.attachment.download` | `room_id`・`event_id`・`attachment_id` → `data_base64`・`size`・`sha256`・`name`・`mime`。確定済み（送信でイベントに束縛された）添付のみ、1 件 15,000,000 bytes まで | ソース確認 |
 
 端末上のファイルはパスでは渡さず、base64 / data URL で送る。
 
