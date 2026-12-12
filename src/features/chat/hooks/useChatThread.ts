@@ -4,7 +4,9 @@ import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
+import { compactNote } from '../logic/context';
 import { directiveStep, routeSlash, slashErrorText, type NativeAction } from '../logic/slash';
+import { confirmSubmission, payloadFor, submitPayload, type Ledger } from '../logic/submission';
 import {
   canStop,
   initialThread,
@@ -66,8 +68,8 @@ export function useChatThread({
   // the project folder picked for a new chat, read when it is created (its first send)
   const folder = useRef(cwd);
   folder.current = cwd;
-  // what each submission id was sent with: an uncertain replay must be byte-identical (file.attach names a new copy)
-  const submitted = useRef(new Map<string, { text: string; attachments: { path: string; mime: string }[] }>());
+  // what each submission id was sent with (an uncertain replay must be byte-identical) and the admission it got
+  const submitted = useRef<Ledger>(new Map());
   // a row whose bubble is not what was sent (a skill shows `/work …`, sends the skill body): its sent text, by row id
   const wires = useRef(new Map<string, string>());
   function apply(s: Scope, a: ThreadAction) {
@@ -99,6 +101,14 @@ export function useChatThread({
       }
       if (s.snap) detach(s.snap);
       s.snap = v;
+      // S-6: a prompt left uncertain whose admission is known is asked about first, so the snapshot drops it
+      // once its receipt says the server has it (a pending one comes back from pending[] by its input_id)
+      await Promise.all(latest.current.items.map(async (i) => {
+        const admission = i.type === 'user' && i.status === 'uncertain' && i.submissionId ? submitted.current.get(i.submissionId)?.admission : undefined;
+        if (!admission || i.type !== 'user' || !i.submissionId) return;
+        const c = await confirmSubmission(client, v.session_id, i.submissionId, admission, v.pending);
+        if (c.result && c.outcome !== 'uncertain') apply(s, { type: 'receipt', id: i.submissionId, result: c.result });
+      }));
       apply(s, { type: 'snapshot', snapshot: v });
       if (id)
         try {
@@ -141,14 +151,12 @@ export function useChatThread({
     try {
       const v = await open(s);
       if (!s.active) return;
-      let payload = row ? submitted.current.get(id) : undefined;
-      if (!payload) {
+      const payload = await payloadFor(submitted.current, id, async () => {
         const staged = await stageAttachments(client, api.chatProfile(), v.session_id, attachments, deviceIO);
-        if (!s.active) return;
-        payload = { text: promptText(wire ?? text, staged), attachments: staged.attachments };
-        if (attachments.length) submitted.current.set(id, payload);
-      }
-      const r = await api.submitPrompt(client, v.session_id, payload.text, id, payload.attachments);
+        return { text: promptText(wire ?? text, staged), attachments: staged.attachments };
+      });
+      if (!s.active) return;
+      const r = await submitPayload(client, v.session_id, id, payload, submitted.current);
       apply(s, { type: 'submitResult', id, result: r.result });
     } catch (e) {
       fail(s, e);
@@ -343,14 +351,9 @@ export function useChatThread({
         if (typeof r.target_session_id === 'string' && s.snap) s.snap = { ...s.snap, stored_session_id: r.target_session_id };
         await open(s, true).catch((e) => fail(s, e));
       }
-      const m = (r.summary ?? {}) as Record<string, unknown>;
-      const summary = [m.headline, m.token_line, m.note].filter((x) => typeof x === 'string' && x).join('\n');
-      const kept = typeof r.message_count === 'number' ? r.message_count : null;
-      // a failed summary keeps the history as it was (noop + aborted)
-      const aborted = m.aborted === true || r.status === 'aborted';
-      note(s, id, line, summary || (aborted ? '会話を圧縮できませんでした' : r.status === 'noop' ? '圧縮するものはありませんでした'
-        : kept !== null ? `会話を圧縮しました（${kept} 件のメッセージを保持）` : '会話を圧縮しました'), aborted ? 'error' : 'ok');
-      return !aborted;
+      const done = compactNote(r);
+      note(s, id, line, done.text, done.ok ? 'ok' : 'error');
+      return done.ok;
     } catch (e) {
       note(s, id, line, slashErrorText(e), 'error');
       return false;

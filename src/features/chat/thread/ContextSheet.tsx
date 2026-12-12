@@ -119,9 +119,11 @@ export interface ContextSheetProps {
   compacting: boolean;
   /** useChatThread.compact: true when it compacted (or found nothing to do). */
   onCompact: () => Promise<boolean>;
+  /** The session's profile (a Bot Chat's Bot); the normal chat's by default. */
+  profile?: string;
 }
 
-export function ContextSheet({ visible, onClose, usage, sessionId, running, offline, compacting, onCompact }: ContextSheetProps) {
+export function ContextSheet({ visible, onClose, usage, sessionId, running, offline, compacting, onCompact, profile }: ContextSheetProps) {
   const { theme } = useTheme();
   const client = useHermesClient();
   const { height } = useWindowDimensions();
@@ -136,7 +138,7 @@ export function ContextSheet({ visible, onClose, usage, sessionId, running, offl
   const load = (id: string) => {
     const mine = ++token.current;
     setBreakdown({ kind: 'loading' });
-    contextBreakdown(client, id).then(
+    contextBreakdown(client, id, profile).then(
       (r) => {
         if (mine !== token.current) return;
         const data = parseBreakdown(r, max);

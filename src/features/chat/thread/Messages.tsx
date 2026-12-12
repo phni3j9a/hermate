@@ -17,6 +17,37 @@ import { NoteLine, Pulse, ThinkingBlock, ToolRow } from './TurnParts';
 
 type TurnRow = Extract<Row, { kind: 'turn' }>;
 
+/** D-ChatError's line under an unsent bubble (the normal chat and Bot Chat): an uncertain one is retried as the same
+ *  submission (same id, text and attachments), a failed one as a new one. */
+export function SendProblem({ uncertain, canRetry, onRetry, onDelete }: {
+  uncertain: boolean; canRetry: boolean; onRetry: () => void; onDelete?: () => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View accessibilityRole="alert" style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center' }}>
+      <Icon name="circle-alert" size={15} strokeWidth={2.2} color={uncertain ? theme.yellow : theme.red} />
+      <Text style={{ marginLeft: 6, marginRight: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>
+        {uncertain ? '送信できたか確認できません' : '送信できませんでした'}
+      </Text>
+      <Tap
+        accessibilityLabel="再送信"
+        accessibilityHint={uncertain ? '同じ送信としてやり直すため、二重には届きません' : undefined}
+        accessibilityState={{ disabled: !canRetry }}
+        disabled={!canRetry}
+        onPress={onRetry}
+        style={{ height: 44, minWidth: 44, paddingHorizontal: 9, justifyContent: 'center', opacity: canRetry ? 1 : 0.5 }}
+      >
+        <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg, textDecorationLine: 'underline' }}>再送信</Text>
+      </Tap>
+      {onDelete ? (
+        <Tap accessibilityLabel="削除" onPress={onDelete} style={{ minWidth: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}>
+          <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg2 }}>削除</Text>
+        </Tap>
+      ) : null}
+    </View>
+  );
+}
+
 export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, onDelete }: {
   item: UserItem;
   canRetry: boolean;
@@ -49,27 +80,8 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
         </View>
       ) : null}
       {problem ? (
-        <View accessibilityRole="alert" style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center' }}>
-          <Icon name="circle-alert" size={15} strokeWidth={2.2} color={uncertain ? theme.yellow : theme.red} />
-          <Text style={{ marginLeft: 6, marginRight: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>
-            {uncertain ? '送信できたか確認できません' : '送信できませんでした'}
-          </Text>
-          <Tap
-            accessibilityLabel="再送信"
-            accessibilityHint={uncertain ? '同じ送信としてやり直すため、二重には届きません' : undefined}
-            accessibilityState={{ disabled: !canRetry }}
-            disabled={!canRetry}
-            onPress={() => onRetry(item.id)}
-            style={{ height: 44, minWidth: 44, paddingHorizontal: 9, justifyContent: 'center', opacity: canRetry ? 1 : 0.5 }}
-          >
-            <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg, textDecorationLine: 'underline' }}>再送信</Text>
-          </Tap>
-          {item.status === 'failed' && item.submissionId && onDelete ? (
-            <Tap accessibilityLabel="削除" onPress={() => onDelete(item.id)} style={{ minWidth: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}>
-              <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg2 }}>削除</Text>
-            </Tap>
-          ) : null}
-        </View>
+        <SendProblem uncertain={uncertain} canRetry={canRetry} onRetry={() => onRetry(item.id)}
+          onDelete={item.status === 'failed' && item.submissionId && onDelete ? () => onDelete(item.id) : undefined} />
       ) : null}
     </View>
   );

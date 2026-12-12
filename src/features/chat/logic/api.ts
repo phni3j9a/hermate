@@ -2,7 +2,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../her
 import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
-  CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult,
+  CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
@@ -11,7 +11,8 @@ import { parseDirective, type Directive } from './slash';
 import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
 export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
 export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
-const routed = (p: Wire) => ({ ...p, profile: chatProfile() });
+/** Every call names its profile: the normal chat's (chatProfile) unless a Bot Chat passes its Bot's. */
+const routed = (p: Wire, profile = chatProfile()) => ({ ...p, profile });
 export const uuid = (): string =>
   globalThis.crypto?.randomUUID?.() ??
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -156,14 +157,14 @@ export async function projectForFolder(t: ChatTransport, dir: string, known: rea
   if (!made.project) throw Error('プロジェクトを作成できませんでした');
   return { project: made.project, created: true };
 }
-export const resumeChat = (t: ChatTransport, id: string) =>
-  t.writeRpc<ChatSnapshot>('session.resume', routed({ session_id: id })).then((v) => lease(t, v));
+export const resumeChat = (t: ChatTransport, id: string, profile?: string) =>
+  t.writeRpc<ChatSnapshot>('session.resume', routed({ session_id: id }, profile)).then((v) => lease(t, v));
 export const loadTranscript = (t: ChatTransport, id: string, cursor?: string) =>
   t.readRpc<StoredTranscriptResult>(
     'session.transcript',
     routed({ session_id: id, ...(cursor && { cursor }), limit: 50, order: 'latest' }),
   );
-export async function detachChat(t: ChatTransport, id: string, sub: string) {
+export async function detachChat(t: ChatTransport, id: string, sub: string, profile?: string) {
   const map = leases.get(t),
     count = map?.get(sub) ?? 1;
   if (count > 1) {
@@ -171,13 +172,13 @@ export async function detachChat(t: ChatTransport, id: string, sub: string) {
     return;
   }
   map?.delete(sub);
-  await t.writeRpc('session.detach', routed({ session_id: id, subscription_id: sub }));
+  await t.writeRpc('session.detach', routed({ session_id: id, subscription_id: sub }, profile));
 }
-type Fence = { revision?: number | null; generation?: number | null };
-async function counters(t: ChatTransport, id: string): Promise<Fence> {
+export type Fence = { revision?: number | null; generation?: number | null };
+async function counters(t: ChatTransport, id: string, profile = chatProfile()): Promise<Fence> {
   try {
     const r = await t.requestJson<Wire>(
-      `/api/sessions/${encodeURIComponent(id)}/mutation-snapshot?profile=${chatProfile()}`,
+      `/api/sessions/${encodeURIComponent(id)}/mutation-snapshot?profile=${encodeURIComponent(profile)}`,
     );
     return {
       revision: typeof r.runtime_revision === 'number' ? r.runtime_revision : null,
@@ -185,11 +186,11 @@ async function counters(t: ChatTransport, id: string): Promise<Fence> {
     };
   } catch (e) {
     if (!noHttp(e)) throw e;
-    const s = await resumeChat(t, id);
+    const s = await resumeChat(t, id, profile);
     try {
       return { revision: s.revision, generation: s.execution_generation };
     } finally {
-      if (s.subscription_id) await detachChat(t, id, s.subscription_id);
+      if (s.subscription_id) await detachChat(t, id, s.subscription_id, profile);
     }
   }
 }
@@ -200,11 +201,12 @@ export async function mutateSession(
   payload: Wire,
   f: Fence = {},
   timeoutMs?: number,
+  profile = chatProfile(),
 ) {
   const fenced = ['delete', 'model', 'reasoning', 'compress'].includes(operation);
   let original = f.generation;
   for (let attempt = 0; ; attempt++) {
-    if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id);
+    if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id, profile);
     if (f.revision == null || (fenced && f.generation == null)) throw Error('セッション情報を取得できません');
     original ??= f.generation;
     if (fenced && original != null && f.generation !== original) throw Error('セッションが更新されました');
@@ -218,7 +220,7 @@ export async function mutateSession(
           ...(fenced && { expected_generation: f.generation }),
           operation,
           payload,
-        }),
+        }, profile),
         timeoutMs,
       );
       if (result.confirm_required || result.status === 'confirmation_required')
@@ -233,7 +235,7 @@ export async function mutateSession(
         !(/revision[ _]conflict/i.test(String(e)) || (e as { data?: Wire })?.data?.reason === 'revision_conflict')
       )
         throw e;
-      f = await counters(t, id);
+      f = await counters(t, id, profile);
     }
   }
 }
@@ -248,6 +250,7 @@ export const deleteSession = (t: ChatTransport, id: string, f?: Fence) => mutate
  * A lost answer leaves the outcome 'uncertain' and is never resent here. v0.23.6 `prompt.receipt` needs the
  * admission_id that answer carried, so the user's explicit retry replays the SAME submission_id instead: the
  * server dedupes it to the existing admission (persistence/authority/admissions.py `admit`, "exact replay").
+ * logic/submission.ts confirms such an outcome after a reconnect (pending input_id, else prompt.receipt).
  */
 export async function submitPrompt(
   t: ChatTransport,
@@ -255,12 +258,13 @@ export async function submitPrompt(
   text: string,
   submissionId = uuid(),
   attachments: { path: string; mime: string }[] = [],
+  profile?: string,
 ) {
   let result: Wire;
   try {
     result = await t.writeRpc<Wire>(
       'prompt.submit',
-      routed({ session_id: id, submission_id: submissionId, text, ...(attachments.length && { attachments }) }),
+      routed({ session_id: id, submission_id: submissionId, text, ...(attachments.length && { attachments }) }, profile),
     );
   } catch (e) {
     if (!/timeout|timed out|disconnect|not connected|network|socket|connection|transport|closed/i.test(String(e)))
@@ -269,6 +273,10 @@ export async function submitPrompt(
   }
   return { submissionId, result, outcome: receiptOutcome(result) };
 }
+/** An admission's state (gateway/session_controls.py `receipt`): queued / started / unknown / terminal + outcome.
+ *  Only by admission_id: a submission whose answer was lost has none to ask with. */
+export const promptReceipt = (t: ChatTransport, id: string, admissionId: string, profile?: string) =>
+  t.readRpc<PromptReceiptResult>('prompt.receipt', routed({ session_id: id, admission_id: admissionId }, profile));
 // --- slash commands (gateway/session_commands.py, session_discovery.py): every value a string, closed key sets.
 // Under the test guard readRpc sends only *.catalog of these; the rest name the test profile through writeRpc.
 export const completeSlash = (t: ChatTransport, text: string, sessionId?: string | null) =>
@@ -301,13 +309,13 @@ export async function runCommand(t: ChatTransport, id: string, name: string, arg
 }
 /** /compact: `session.mutate` compress, as Desktop sends it to the shared gateway (which has no session.compress).
  *  `focus` is the raw argument (a topic, `--preview`, `here 4`). The summarising LLM call may take minutes. */
-export const compressSession = (t: ChatTransport, id: string, focus: string, f?: Fence) =>
-  mutateSession(t, id, 'compress', focus ? { focus } : {}, f, 660_000);
+export const compressSession = (t: ChatTransport, id: string, focus: string, f?: Fence, profile?: string) =>
+  mutateSession(t, id, 'compress', focus ? { focus } : {}, f, 660_000, profile);
 /** What fills the context window (the context sheet, #57). Read-only, but the test guard's read list has no
  *  `*_breakdown`, so it names the test profile through writeRpc as complete.slash does. An older gateway answers
  *  method-not-found: the caller shows the summary without it. */
-export const contextBreakdown = (t: ChatTransport, id: string) =>
-  t.writeRpc<SessionContextBreakdownResult>('session.context_breakdown', routed({ session_id: id }));
+export const contextBreakdown = (t: ChatTransport, id: string, profile?: string) =>
+  t.writeRpc<SessionContextBreakdownResult>('session.context_breakdown', routed({ session_id: id }, profile));
 export const interrupt = (t: ChatTransport, id: string, generation: number) =>
   t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }));
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';

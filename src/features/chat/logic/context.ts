@@ -111,6 +111,20 @@ export function formatTokens(n: number): string {
 }
 export const formatUsd = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 
+/** A compaction's answer (session.mutate compress, not `--preview`) as the line the chat shows: the server's summary,
+ *  else the outcome. `ok` false: nothing was compressed (a failed summary keeps the history as it was: noop + aborted). */
+export function compactNote(r: Wire): { text: string; ok: boolean } {
+  const m = obj(r.summary);
+  const summary = [m.headline, m.token_line, m.note].filter((x) => typeof x === 'string' && x).join('\n');
+  const kept = typeof r.message_count === 'number' ? r.message_count : null;
+  const aborted = m.aborted === true || r.status === 'aborted';
+  return {
+    ok: !aborted,
+    text: summary || (aborted ? '会話を圧縮できませんでした' : r.status === 'noop' ? '圧縮するものはありませんでした'
+      : kept !== null ? `会話を圧縮しました（${kept} 件のメッセージを保持）` : '会話を圧縮しました'),
+  };
+}
+
 // --- session.context_breakdown ---
 export interface BreakdownCategory {
   id: string;
