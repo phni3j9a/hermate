@@ -331,27 +331,27 @@ export const promptReceipt = (t: ChatTransport, id: string, admissionId: string,
   t.readRpc<PromptReceiptResult>('prompt.receipt', routed({ session_id: id, admission_id: admissionId }, profile));
 // --- slash commands (gateway/session_commands.py, session_discovery.py): every value a string, closed key sets.
 // Under the test guard readRpc sends only *.catalog of these; the rest name the test profile through writeRpc.
-export const completeSlash = (t: ChatTransport, text: string, sessionId?: string | null) =>
-  t.writeRpc<CompleteSlashResult>('complete.slash', routed({ text, ...(sessionId && { session_id: sessionId }) }));
-export const commandsCatalog = (t: ChatTransport, sessionId?: string | null) =>
-  t.readRpc<CommandsCatalogResult>('commands.catalog', routed(sessionId ? { session_id: sessionId } : {}));
+export const completeSlash = (t: ChatTransport, text: string, sessionId?: string | null, profile?: string) =>
+  t.writeRpc<CompleteSlashResult>('complete.slash', routed({ text, ...(sessionId && { session_id: sessionId }) }, profile));
+export const commandsCatalog = (t: ChatTransport, sessionId?: string | null, profile?: string) =>
+  t.readRpc<CommandsCatalogResult>('commands.catalog', routed(sessionId ? { session_id: sessionId } : {}, profile));
 /** `command`: the typed line without its slash (`title 新しい名前`). */
-export const slashExec = (t: ChatTransport, id: string, command: string) =>
-  t.writeRpc<Wire>('slash.exec', routed({ session_id: id, command }));
-export const commandDispatch = (t: ChatTransport, id: string, name: string, arg: string) =>
-  t.writeRpc<Wire>('command.dispatch', routed({ session_id: id, name, arg }));
+export const slashExec = (t: ChatTransport, id: string, command: string, profile?: string) =>
+  t.writeRpc<Wire>('slash.exec', routed({ session_id: id, command }, profile));
+export const commandDispatch = (t: ChatTransport, id: string, name: string, arg: string, profile?: string) =>
+  t.writeRpc<Wire>('command.dispatch', routed({ session_id: id, name, arg }, profile));
 /** A server command's answer: slash.exec, else command.dispatch when slash.exec says it did not run it (the TUI
  *  worker's 4018 "use command.dispatch"; no such method). Never after a timeout or another 4018 (a quick command that
  *  ran and failed): the first may have done its work.
  *  Dispatch's own "not a quick/plugin/skill command" would only hide the first error. */
-export async function runCommand(t: ChatTransport, id: string, name: string, arg: string): Promise<Directive> {
+export async function runCommand(t: ChatTransport, id: string, name: string, arg: string, profile?: string): Promise<Directive> {
   let raw: unknown;
   try {
-    raw = await slashExec(t, id, arg ? `${name} ${arg}` : name);
+    raw = await slashExec(t, id, arg ? `${name} ${arg}` : name, profile);
   } catch (e) {
     const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
     if (!(code === -32601 || (code === 4018 && /use command\.dispatch/i.test(String(message))))) throw e;
-    raw = await commandDispatch(t, id, name, arg).catch((d: unknown) => {
+    raw = await commandDispatch(t, id, name, arg, profile).catch((d: unknown) => {
       throw /not a quick\b/i.test(String((d as Error)?.message ?? d)) ? e : d;
     });
   }
