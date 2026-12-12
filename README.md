@@ -27,6 +27,7 @@ npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
+bun poc/test-reconnect-events.ts # フォアグラウンド復帰、グループと実行履歴の再読込・購読解除（疑似イベント）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
 bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py と一致し、Light / Dark の fill / fill2 タイル上で 3:1 以上か、別名解決、Bot 顔の既定プール
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
@@ -59,7 +60,7 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/theme/tokens.ts` の `FONT` / `fontStyle()` | 文字は Geist / Geist Mono（SIL OFL 1.1、`assets/fonts/`、起動時に読み込み、スプラッシュは読み込み完了か 2.5 秒で閉じる）。`fontWeight` の代わりに `fontStyle('600')` を使う（Android の余白 `includeFontPadding: false` 込み） |
 | `src/theme/brand-icons.ts` | 接続先サービスのブランドマーク（Simple Icons CC0 / Tabler MIT のパスを転記）と `legible()`（build.py の移植）。React Native に依存しない |
 | `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
-| `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。開発用の `hermate://dev-attach` もここで受ける |
+| `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。フォアグラウンド復帰時は切断・再試行中のセッションを自動再接続する（手動で中止した場合と開発用 `hermate://dev-attach` は対象外） |
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
 | `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D） |
@@ -73,7 +74,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | `src/features/chat/logic/` | React Native に依存しない通常 Chat のロジック。`api.ts`（HTTP 履歴・検索、WS `session.create/resume/transcript/detach/mutate`、`prompt.submit` 冪等再送、`approval.respond`、`clarify.respond`、`model.options`、`profiles.configure`）、`history.ts`（ピン留め・日付グループ分け）、`markdown.ts`（軽量 Markdown パーサー）、`thread.ts`（スレッド状態 reducer・再接続計画・停止世代管理）、`effort.ts`（Hermes v0.23.6 のモデル別の思考レベルと丸め）、`model-list.ts`（モデル ID の版による新しい順の並び・プロバイダー順・吹き出しの項目・ピッカーの表示 / 「ほかの N 件」の振り分け）、`projects.ts`（パス→プロジェクト解決・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動） |
 | `src/features/chat/` | `HomeScreen`、`HistoryDrawer`、`ChatThreadScreen`（`thread/` 配下に Markdown・ツール詳細シート・承認/質問カード・エラーバナー・入力バー）、`ChatSearchScreen`、`ArchiveScreen`、`ModelPickerScreen`（アプリ既定・Bot 個別・開いているチャットの 3 用途）、`ProjectPicker`（挨拶のプロジェクト切替・選択シート・リモートフォルダピッカー）、`default-model.ts`（既定モデル・思考のサーバー保存）、`session-model-handoff.ts`（チャットの「ほかのモデル」からピッカーへ渡すモデル切り替え）。設定の `settings/ModelManageScreen`（モデルの表示とお気に入り） |
 
-- 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`（dev-attach 時は `session.list` へフォールバック）。行の「実行中」は HTTP の `is_active`（最終活動から 300 秒以内）ではなく、`session.list {scope: live, include_hidden}` の `running` を ID で突き合わせて決める。一覧は `sessions.changed` / `session.title` / `message.complete` で読み直し、実行中の行がある間は 5 秒ごとにも読み直す。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
+- 履歴一覧・検索は HTTP `GET /api/sessions` / `/api/sessions/search`。一覧は `order=recent&exclude_sources=cron` で最近使った会話を取得し、設定のアーカイブ件数も cron を除く。dev-attach 時は `session.list` に切り替え、アーカイブ状態がわからない場合は空と断定せずその旨を表示する。行の「実行中」は HTTP の `is_active`（最終活動から 300 秒以内）ではなく、`session.list {scope: live, include_hidden}` の `running` を ID で突き合わせて決める。一覧は `sessions.changed` / `session.title` / `message.complete` で読み直し、実行中の行がある間は 5 秒ごとにも読み直す。リネーム・ピン留め・アーカイブ・削除・モデル/思考変更は `session.mutate`（`revision_conflict` リトライ・`expected_generation` フェンス付き）。
 - スレッドは `message.complete` を受けたターン（admission / 実行世代）を覚え、その後に届いたそのターンのフレーム・`prompt.submit` の応答・`seq` の無い（または完了した世代の）`session.info` では「実行中」に戻さない。完了時に `tool.complete` の来ていないツールも止める。実行中のまま 20 秒フレームが来なければ `session.list {scope: live}` に問い合わせ、実行していなければ `session.resume` で読み直す（長いツール実行中は何もしない）。
 - `prompt.submit` の成否が不明なときは自動再送せず `'uncertain'` として表示し、ユーザー操作で同一 `submission_id` による冪等リプレイを行う。
 - 既定のモデルはサーバーの default プロファイルに `profiles.configure {name, model, provider}` で保存する（`confirm_required` なら確認ダイアログの後 `confirm_expensive_model: true` で再送）。新しいチャットはモデルを指定せずサーバーの既定で始まる。端末の `defaultModel` はオフライン表示用の控え。
@@ -119,8 +120,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 - 一覧は HTTP `GET /api/cron/jobs?profile=`（dev-attach で HTTP が無いときは `cron.manage list`）。作成・一時停止・再開・削除は `cron.manage`。一時停止・再開・削除はジョブ ID を `name` に入れる（v0.23.6 の実装）。
 - 「1 回」は `in 30m` の形で作る。v0.23.6 は `30m` だけだと繰り返しの間隔として扱う。
-- 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。実行の出力は `session.transcript` の最後の応答。
-- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
+- 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。接続後、画面への復帰時・再接続時と `cron.changed` で読み直す。実行の出力は `session.transcript` の最後の応答。
+- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。一部の Profile が停止中でも、取得できた Profile の承認は表示する。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
 - テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
 - Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使い、Bot タブは起動時から読み込む（`lazy: false`。通知から `BotChat` を開くため）ので常に更新される。
 
@@ -196,7 +197,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | 場所 | 中身 |
 | --- | --- |
 | `src/hermes/groups/` | React Native に依存しないロジック。`groups-api.ts`（`groups.*` の呼び出しと、テスト中のメンバー構成ガード）、`group-format.ts`（`groups.log` のイベントから会話の行を作る、対応待ち（承認・続行・やり直し・破棄）の解釈、リーダー・宛先の表示） |
-| `src/features/groups/` | `GroupScreen`（D-Group）、`GroupNewScreen`（D-GroupNew）、`GroupDetailScreen`（D-GroupDetail）、`use-room.ts`（`groups.state` / `groups.log` の差分読み込み、`groups.changed` とポーリングでの更新）、`group-parts.tsx` |
+| `src/features/groups/` | `GroupScreen`（D-Group）、`GroupNewScreen`（D-GroupNew）、`GroupDetailScreen`（D-GroupDetail）、`use-room.ts`（`groups.state` / `groups.log` の差分読み込み、再接続・`groups.changed`・ポーリングでの更新）、`group-parts.tsx` |
 | `src/hermes/computer/` | `display-api.ts`（`display.*` の呼び出し、中継 URL、切断コードの分類、操作権の判定）、`rfb-html.ts`（WebView に入れる自己完結の RFB 3.8 クライアント。外部への読み込みなし） |
 | `src/features/computer/` | `ComputerScreen`（D-Computer）。Bot 詳細の「コンピューター」から開く |
 

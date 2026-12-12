@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { parseInline, parseMarkdown } from '../src/features/chat/logic/markdown';
 import * as H from '../src/features/chat/logic/history';
-import { argumentRows, choiceLabel, clarifyAnswer, errorDetail, terminalExitCode, toolOutputText } from '../src/features/chat/thread/format';
+import { argumentRows, choiceLabel, clarifyAnswer, errorDetail, friendlyError, terminalExitCode, toolOutputText } from '../src/features/chat/thread/format';
 import * as T from '../src/features/chat/logic/thread';
 import * as A from '../src/features/chat/logic/api';
 import type { GatewayEvent } from '../src/hermes/vendor/gateway-events';
@@ -26,6 +26,8 @@ assert.equal(errorDetail('429 rate_limit_error provider: anthropic model: sonnet
   '429 rate_limit_error\nprovider: anthropic · model: sonnet-5.5');
 assert.equal(errorDetail('problem\nmore information\nstack'), 'problem\nmore information');
 assert.equal(errorDetail('Traceback...\nstack\nFinal error'), 'Final error');
+for (const message of ['Error: WebSocket closed', 'WEBSOCKET CLOSED during handshake: code 1006', 'gateway not connected'])
+  assert.equal(friendlyError(message), '接続していません');
 for (const status of ['failed', 'uncertain', 'sent', 'sending'] as const) {
   for (const submissionId of ['local', undefined]) {
     const item: T.ThreadItem = { type: 'user', id: 'u', text: 'hello', status, submissionId };
@@ -106,7 +108,8 @@ assert.deepEqual(H.highlight('xAaAA', 'aa'), [
 ]);
 assert.equal(H.snippetAround('1234567890', '56', 2), '…345678…');
 assert.deepEqual(H.pushRecent(['x', 'Y'], ' y ', 2), ['y', 'x']);
-assert.equal(H.normalizeLiveSession({ id: 'i', last_active: 1700000000 }).lastActive, 1700000000000);
+assert.equal(H.normalizeLiveSession({ id: 'i', last_active: 1700000000, last_active_at: 1 }).lastActive, 1700000000000);
+assert.equal(H.normalizeLiveSession({ started_at: 1, last_active_at: 1700000000 }).lastActive, 1700000000000);
 let state = T.threadReducer(T.initialThread, { type: 'snapshot', snapshot: { session_id: 's' } });
 let seq = 0;
 function event(type: GatewayEvent['type'], payload: T.Wire = {}, extra: Partial<GatewayEvent> = {}) {
@@ -235,7 +238,34 @@ assert.deepEqual(
 conflicts = 2;
 await assert.rejects(A.renameSession(t, 's', 'other', { revision: 2 }));
 assert.equal(writes.filter((x) => x.m === 'session.mutate').length, 4);
-assert.equal((await A.listSessions(t, { archived: true }))[0].id, 'a');
+// #70: dev attach has only the live picker, which may not report archive status at all.
+assert.deepEqual((await A.listSessions(t, { archived: true })).map(r => r.id), ['a']);
+{
+  const sessions: T.Wire[] = [{ id: 'missing' }, { id: 'unknown', archived: null }];
+  const attach = { ...t, readRpc: async () => ({ sessions }) } as unknown as A.ChatTransport;
+  assert.deepEqual((await A.listSessions(attach)).map(r => r.id), ['missing', 'unknown']);
+  await assert.rejects(A.listSessions(attach, { archived: true }), /アーカイブ/);
+  sessions.push({ id: 'normal', archived: false });
+  assert.deepEqual((await A.listSessions(attach)).map(r => r.id), ['normal']);
+  await assert.rejects(A.listSessions(attach, { archived: true }), /アーカイブ/);
+  sessions.splice(0, 2);
+  assert.deepEqual(await A.listSessions(attach, { archived: true }), []);
+}
+// Ordinary history, archive and the settings count all exclude cron before pagination.
+{
+  const paths: string[] = [];
+  const http = { ...t, async requestJson(path: string) {
+    paths.push(path);
+    return { sessions: [] };
+  } } as unknown as A.ChatTransport;
+  await A.listSessions(http);
+  await A.listSessions(http, { archived: true });
+  for (const [path, archived, limit] of [[paths[0], 'exclude', '50'], [paths[1], 'only', '50'], [A.sessionsPath(true, 1), 'only', '1']]) {
+    const url = new URL(path, 'https://example.org');
+    assert.equal(url.pathname, '/api/sessions');
+    assert.deepEqual(Object.fromEntries(url.searchParams), { limit, archived, order: 'recent', exclude_sources: 'cron', profile: 'default' });
+  }
+}
 assert.equal((await A.searchSessions(t, 'HEL'))[0].id, 's');
 await A.deleteSession(t, 's');
 assert.equal(writes.at(-1)?.p.expected_generation, 1);

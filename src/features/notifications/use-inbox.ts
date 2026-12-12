@@ -120,7 +120,7 @@ class InboxStore {
     const writes = this.writes;
     try {
       const list = await fetchInbox(this.client, this.profiles);
-      // a failed live list keeps the cards shown; `seen` keeps every first sighting (a few ids per session)
+      // if all live lists fail, keep the cards shown; `seen` keeps every first sighting (a few ids per session)
       const fetched = await fetchApprovals(this.client, this.profiles, list).catch(() => null);
       for (const a of fetched ?? []) if (!this.seen.has(a.requestId)) this.seen.set(a.requestId, a.since);
       const approvals = fetched?.map((a) => ({ ...a, since: this.seen.get(a.requestId)! })) ?? this.snap.approvals;

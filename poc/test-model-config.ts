@@ -38,6 +38,10 @@ for (const [cfg, expected] of [[{ agent: { reasoning_effort: 'high' } }, 'high']
   assert.equal(await getProfileReasoning(client, 'new bot'), expected);
   assert.deepEqual(calls.splice(0), [['read', 'config.get', { key: 'reasoning', profile: 'new bot' }], ['json', '/api/config?profile=new%20bot']]);
 }
+rpcError = refusal('runtime_draining');
+config = { agent: { reasoning_effort: 'low' } };
+assert.equal(await getProfileReasoning(client, 'bot'), 'low');
+assert.deepEqual(calls.splice(0), [['read', 'config.get', { key: 'reasoning', profile: 'bot' }], ['json', '/api/config?profile=bot']]);
 httpError = Error('No HTTP session'); // dev attach: the RPC's own error
 await assert.rejects(getProfileReasoning(client, 'bot'), e => e === rpcError);
 httpError = Object.assign(Error('Gateway HTTP 404'), { status: 404 });
@@ -65,7 +69,7 @@ await assert.rejects(setProfileReasoning(client, 'current', 'low'), /current/);
 assert.deepEqual(calls.splice(0), []);
 await setProfileReasoning(client, 'bot', 'high', 'session');
 assert.deepEqual(calls.splice(0), [['write', 'config.set', { key: 'reasoning', profile: 'bot', scope: 'global', value: 'high', session_id: 'session' }]]);
-for (const e of [refusal('invalid_params'), refusal('profile_mismatch'), refusal('not_found'), refusal('session_not_owned', 4090), new JsonRpcGatewayError('profile unavailable', { code: 4064 })]) {
+for (const e of [refusal('invalid_params'), refusal('profile_mismatch'), refusal('not_found'), refusal('runtime_draining'), refusal('session_not_owned', 4090), new JsonRpcGatewayError('profile unavailable', { code: 4064 })]) {
   rpcError = e;
   await setProfileReasoning(client, 'bot', 'low', 'stale');
   assert.deepEqual(calls.splice(0), [['write', 'config.set', { key: 'reasoning', profile: 'bot', scope: 'global', value: 'low', session_id: 'stale' }], ...put('bot', 'low')]);

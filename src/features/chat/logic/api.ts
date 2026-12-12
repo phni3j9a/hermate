@@ -45,16 +45,23 @@ export async function liveRunning(t: ChatTransport) {
     v.sessions.flatMap((r) => [r.session_id, r.id].filter((id) => !!id).map((id) => [String(id), r.running === true] as const)),
   );
 }
+export const sessionsPath = (archived: boolean, limit: number) =>
+  `/api/sessions?limit=${limit}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${chatProfile()}`;
 export async function listSessions(t: ChatTransport, { archived = false } = {}) {
   let rows;
   try {
-    const v = await t.requestJson<{ sessions: Wire[] }>(
-      `/api/sessions?limit=50&archived=${archived ? 'only' : 'exclude'}&profile=${chatProfile()}`,
-    );
+    const v = await t.requestJson<{ sessions: Wire[] }>(sessionsPath(archived, 50));
     rows = v.sessions.map(normalizeHttpSession).filter((r) => r.id);
   } catch (e) {
     if (!noHttp(e)) throw e;
-    return (await live(t)).filter((r) => r.archived === archived);
+    const sessions = await live(t);
+    // Older live pickers omit archive status entirely; they can only serve unclassified live history.
+    const known = sessions.filter((r) => r.archived != null);
+    if (!archived && !known.length) return sessions;
+    const matches = known.filter((r) => r.archived === archived);
+    if (archived && !matches.length && (!known.length || known.length < sessions.length))
+      throw Error('この接続ではアーカイブの状態を確認できません');
+    return matches;
   }
   // the HTTP rows only know `is_active` (activity within 300 s); a failed live read shows none running
   const running = await liveRunning(t).catch(() => null);
@@ -342,7 +349,7 @@ export function configEffort(raw: unknown): ReasoningLevel | null {
 // config.get / config.set reach only a profile this socket serves (gateway/session_controls.py `_sibling_for`:
 // 4001 profile_mismatch), and config.set reasoning needs a session (session_tui_config.py: 4001 invalid_params);
 // /api/config reads and writes any profile's config.yaml. permission_denied (a managed key) is never retried there.
-const RPC_UNROUTED = new Set(['invalid_params', 'profile_mismatch', 'not_found', 'session_not_owned', 'profile_unavailable']);
+const RPC_UNROUTED = new Set(['invalid_params', 'profile_mismatch', 'not_found', 'session_not_owned', 'profile_unavailable', 'runtime_draining']);
 const unrouted = (e: unknown) => {
   const { code, data, message } = (e ?? {}) as { code?: unknown; data?: { reason?: unknown }; message?: unknown };
   return code === 4006 || code === 4064 || code === 4090 || RPC_UNROUTED.has(String(data?.reason ?? message));

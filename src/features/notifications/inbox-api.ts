@@ -18,17 +18,22 @@ export function inboxProfiles(scope: string | undefined, all: readonly string[])
   return TEST_PROFILE_ONLY ? [TEST_PROFILE] : scope ? [scope] : [...all];
 }
 
+// A draining profile must not hide the others. If none responded, let the store keep the last good data.
+async function profileLists<T>(requests: Promise<T[]>[]) {
+  const lists = await Promise.allSettled(requests);
+  const ok = lists.flatMap((l) => (l.status === 'fulfilled' ? [l.value] : []));
+  const failed = lists.find((l) => l.status === 'rejected');
+  if (!ok.length && failed) throw failed.reason;
+  return ok;
+}
+
 export async function fetchInbox(client: InboxClient, profiles: readonly string[]): Promise<InboxEntry[]> {
-  const lists = await Promise.allSettled(
+  const lists = await profileLists(
     profiles.map(async (profile) =>
       toEntries(profile, (await client.readRpc<InboxListResult>('inbox.list', { limit: LIST_LIMIT, profile })).items ?? []),
     ),
   );
-  const ok = lists.flatMap((l) => (l.status === 'fulfilled' ? [l.value] : []));
-  // one profile failing should not hide the others; all failing is an error
-  const failed = lists.find((l): l is PromiseRejectedResult => l.status === 'rejected');
-  if (!ok.length && failed) throw failed.reason;
-  return mergeEntries(ok);
+  return mergeEntries(lists);
 }
 
 export function setInboxRead(client: InboxClient, entry: Pick<InboxEntry, 'session_id' | 'profile'>, read: boolean) {
@@ -39,7 +44,7 @@ export function setInboxRead(client: InboxClient, entry: Pick<InboxEntry, 'sessi
  * Approvals a Bot is waiting on: the profile's live sessions in status `waiting` (`session.active_list`), asked for
  * their `approval.pending`. Mostly Bot chats: v0.23.6 resolves a cron run's approvals from `approvals.cron_mode`
  * without asking, and files a run into the Inbox only once it ends. A session that ends meanwhile answers not_found:
- * no card. Rejects when a live list fails. `since` is `now`; the store keeps the first time it saw each request.
+ * no card. Rejects when all live lists fail. `since` is `now`; the store keeps the first time it saw each request.
  */
 export async function fetchApprovals(
   client: InboxClient,
@@ -47,7 +52,7 @@ export async function fetchApprovals(
   entries: readonly InboxEntry[] = [],
   now = Date.now(),
 ): Promise<ApprovalCard[]> {
-  const lists = await Promise.all(
+  const lists = await profileLists(
     profiles.map(async (profile) => {
       // not a `.list` name, so readRpc's read-only gate refuses it; writeRpc still checks the profile
       const live = await client.writeRpc<SessionActiveListResult>('session.active_list', { profile });

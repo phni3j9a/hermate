@@ -407,7 +407,17 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), ['a', 'b']);
   const flaky = fake({ rpc: (m, p) => { if (p.profile === 'bad') throw Error('down'); return { items: [], unread_count: 0 }; } });
   assert.deepEqual(await fetchInbox(flaky.client, ['ok', 'bad']), []);
   await assert.rejects(fetchInbox(flaky.client, ['bad']), /down/);
-  // a run that left the gateway's memory has no card; nor does a failing live list
+  const partial = fake({ rpc: (m, p) => {
+    if (p.profile === 'bad') throw Error('runtime_draining');
+    if (p.profile === 'empty') return { sessions: [] };
+    if (m === 'session.active_list') return { sessions: [{ id: 's', status: 'waiting', title: 'Bot Chat' }] };
+    if (m === 'approval.pending') return { approvals: [{ request_id: 'ok' }] };
+  } });
+  const available = await fetchApprovals(partial.client, ['bad', 'haru']);
+  assert.deepEqual(available.map(c => [c.profile, c.requestId]), [['haru', 'ok']]);
+  assert.deepEqual(await fetchApprovals(partial.client, ['bad', 'empty']), []);
+  assert.deepEqual(await fetchApprovals(partial.client, []), []);
+  // a run that left the gateway's memory has no card
   const lost = fake({ rpc: (m) => { if (m === 'session.active_list') return { sessions: [{ id: 's2', source: 'cron', status: 'waiting', title: '', started_at: 0 }] }; throw Error('not_found'); } });
   assert.deepEqual(await fetchApprovals(lost.client, [TEST_PROFILE], items), []);
   await assert.rejects(fetchApprovals(fake({ rpc: () => { throw Error('down'); } }).client, [TEST_PROFILE]), /down/, 'the store keeps its cards');

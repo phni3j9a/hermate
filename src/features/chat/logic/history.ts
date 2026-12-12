@@ -6,7 +6,7 @@ export interface SessionSummary {
   lastActive: number;
   messageCount: number;
   pinned: boolean;
-  archived: boolean;
+  archived: boolean | null;
   running: boolean;
   model: string;
   source: string;
@@ -29,7 +29,7 @@ export function normalizeHttpSession(r: Record<string, unknown>): SessionSummary
     title: String(r.title || ''),
     preview: String(r.snippet || r.preview || ''),
     startedAt,
-    lastActive: millis(r.last_active ?? r.updated_at) || startedAt,
+    lastActive: millis(r.last_active ?? r.last_active_at ?? r.updated_at) || startedAt,
     messageCount: Number(r.message_count) || 0,
     pinned: !!r.pinned,
     archived: !!r.archived,
@@ -43,7 +43,9 @@ export function normalizeHttpSession(r: Record<string, unknown>): SessionSummary
     gitBranch: String(r.git_branch || ''),
   };
 }
-export const normalizeLiveSession = normalizeHttpSession;
+export function normalizeLiveSession(r: Record<string, unknown>): SessionSummary {
+  return { ...normalizeHttpSession(r), archived: typeof r.archived === 'boolean' ? r.archived : null };
+}
 export const sessionTitle = (r: Pick<SessionSummary, 'title' | 'preview'>) =>
   r.title.trim() || r.preview.trim() || '新しいチャット';
 export function groupSessions(rows: SessionSummary[], now = new Date()) {

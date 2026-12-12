@@ -14,6 +14,7 @@ const http: string[] = [], rpc: string[] = [], minted: string[] = [], redeemed: 
 const fresh = new Set<string>();
 let authority = '/x/profiles/hermate-test', ticketStatus = 200, logoutCookie: string | null = null;
 let closePeer = () => {}, sendEvent = () => {};
+let stallDescribe = false;
 const gateway = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(req, server) {
@@ -61,6 +62,7 @@ const gateway = Bun.serve({
     message(ws, frame) {
       const { id, method, params } = JSON.parse(String(frame));
       rpc.push(method);
+      if (stallDescribe && method === 'runtime.describe') return;
       if (method === 'profiles.list') assert.deepEqual(params, {});
       const result = method === 'runtime.describe' ? { profile_id: authority } : { profiles: [{ name: 'hermate-test' }] };
       ws.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
@@ -148,8 +150,12 @@ try {
   // profiles.* name their target in `name`; readRpc refuses anything that is not a read.
   await assert.rejects(client.writeRpc('profiles.configure', { name: 'default' }), /Test authority/);
   await assert.rejects(client.writeRpc('profiles.configure', { profile: 'hermate-test', name: 'default' }), /Test authority/);
-  await assert.rejects(client.readRpc('session.create', { profile: 'hermate-test' }), /writeRpc/);
-  assert(!rpc.includes('profiles.configure') && !rpc.includes('session.create'));
+  for (const method of ['session.create', 'groups.context', 'connectors.tools', 'connectors.list']) {
+    await assert.rejects(client.readRpc(method, { profile: 'hermate-test' }), /writeRpc/);
+    assert(!rpc.includes(method));
+  }
+  assert(!rpc.includes('profiles.configure'));
+  await client.readRpc('groups.list');
   authority = '/x/profiles/default';
   closePeer();
   await until(() => snap().state === 'reconnecting');
@@ -167,12 +173,54 @@ try {
   assert.equal(http.filter(x => x === 'POST ' + scoped).length, 4);
   assert.equal(snap().lastConnectedAt, secondConnection);
   ticketStatus = 200;
-  const reconnect = client.reconnect();
+  // Foreground after exhaustion starts one dial, even with another active event in flight or once connected.
+  const reconnect = client.reconnectOnForeground();
   assert.equal(snap().state, 'connecting');
   assert.equal(snap().lastConnectedAt, secondConnection);
-  await reconnect;
+  await Promise.all([reconnect, client.reconnectOnForeground()]);
+  await client.reconnectOnForeground();
+  assert.equal(snap().state, 'connected');
+  assert.equal(minted.length, 3);
+
+  // Foreground during backoff skips the wait. During a timed dial it reuses the socket and renews the budget.
+  options.reconnectDelaysMs[0] = 5000;
+  closePeer();
+  await until(() => snap().state === 'reconnecting');
+  await client.reconnectOnForeground();
+  assert.equal(snap().state, 'connected');
+  assert.equal(minted.length, 4);
+  options.reconnectDelaysMs[0] = 20;
+  stallDescribe = true;
+  closePeer();
+  await until(() => rpc.at(-1) === 'runtime.describe');
+  stallDescribe = false;
+  assert.equal(snap().state, 'reconnecting');
+  await client.reconnectOnForeground();
+  assert.equal(minted.length, 5);
+  assert.deepEqual(redeemed, minted);
+  const requests = () => http.filter(x => x === 'POST ' + scoped).length;
+  const beforeFailure = requests();
+  ticketStatus = 503;
+  closePeer();
+  await until(() => snap().state === 'offline');
+  assert.equal(requests() - beforeFailure, 2, 'both retries remain after foreground');
+
+  // An explicit stop stays offline until a manual retry; sign-out also rules out a foreground retry.
+  ticketStatus = 200;
+  await client.reconnect();
+  options.reconnectDelaysMs[0] = 5000;
+  closePeer();
+  await until(() => snap().state === 'reconnecting');
+  client.cancelReconnect();
+  options.reconnectDelaysMs[0] = 20;
+  await client.reconnectOnForeground();
+  assert.equal(snap().state, 'offline');
+  assert.equal(minted.length, 6);
+  await client.reconnect();
   assert.equal(snap().state, 'connected');
   await client.signOut();
+  await client.reconnectOnForeground();
+  assert.equal(minted.length, 7);
   assert(http.includes('POST /auth/logout')); assert.equal(logoutCookie, 'sid=b');
   assert.equal(clears, 1); assert.equal(stored, null); assert.equal(snap().state, 'signed_out');
   assert.equal(snap().lastConnectedAt, null);
@@ -186,6 +234,7 @@ try {
   assert.equal(snap().origin, origin); assert.equal(snap().username, auth.username);
   assert.deepEqual(saves.at(-1), { ...auth, cookies: {} });
   const before = http.length;
+  await client.reconnectOnForeground();
   assert(await restored.restoreSession()); assert.equal(restored.getSnapshot().state, 'auth_expired');
   assert.equal(http.length, before);
   assert(!JSON.stringify(saves).includes(password));

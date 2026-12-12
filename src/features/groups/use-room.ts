@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { useHermesClient } from '../../hermes/client-context';
 import type { GroupsStateResult, RoomEvent, GroupsChangedPayload } from '../../hermes/vendor/gateway-contract.generated';
+import { friendlyError } from '../chat/thread/format';
 import { useGroups } from './group-parts';
 
 export function useRoom(id: string, profile?: string) {
@@ -49,7 +50,7 @@ export function useRoom(id: string, profile?: string) {
           } while (active);
           setError('');
         } catch (e) {
-          if (active) setError(String(e));
+          if (active) setError(friendlyError(String(e)));
         } finally {
           reading = false;
           if (active) {
@@ -70,10 +71,18 @@ export function useRoom(id: string, profile?: string) {
         }
         void read();
       });
+      // Catch up from the current cursor immediately, even if groups.changed was missed while offline.
+      let connected = client.getSnapshot().state === 'connected';
+      const unsubscribe = client.subscribe(() => {
+        const now = client.getSnapshot().state === 'connected';
+        if (now && !connected) void read();
+        connected = now;
+      });
       void read();
       return () => {
         active = false;
         clearTimeout(timer);
+        unsubscribe();
         off();
       };
     }, [client, api, id]),

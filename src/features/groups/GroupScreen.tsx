@@ -22,7 +22,7 @@ import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark, UserBubble } from '../bots/chat-parts';
 import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
-import { toolTitle } from '../chat/thread/format';
+import { friendlyError, toolTitle } from '../chat/thread/format';
 import { Markdown } from '../chat/thread/Markdown';
 import { PlusButton, AttachmentStrip, AttachMenu, type PopoverAnchor } from '../chat/thread/Attachments';
 import { FlashNote, SpringAction, composerShadow, useFlash, useComposerDraft } from '../chat/thread/InputBar';
@@ -138,7 +138,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     try {
       await fn();
     } catch (e) {
-      setFailure(String(e));
+      setFailure(friendlyError(String(e)));
     } finally {
       setBusy(false);
       refresh();
