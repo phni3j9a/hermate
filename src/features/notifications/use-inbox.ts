@@ -7,14 +7,15 @@ import { setTabAttention } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
-import { answerApproval, fetchApprovals, fetchInbox, inboxProfiles, setInboxRead } from './inbox-api';
+import { liveBotSession } from '../bots/use-bot';
+import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held } from './inbox-api';
 import {
   needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
 } from './inbox-model';
 
-export interface InboxSnapshot {
+export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> {
   items: InboxEntry[];
-  approvals: ApprovalCard[];
+  refreshedAt: number;
   /** The first list has landed (or failed). */
   loaded: boolean;
   /** The last list failed; what is shown is the last good one. */
@@ -25,12 +26,16 @@ export interface InboxSnapshot {
 const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
 const POLL_MS = 30_000;
+/** An open Bot Chat keeps its subscription: the Inbox's temporary resume of the same session must not detach it. */
+export const heldByBotChat: Held = (profile, id) => liveBotSession.get(profile) === id;
 
 /** The store whose account set the Bot tab's dot, and its watch for that account leaving. */
 let dot: { owner: InboxStore; off: () => void } | null = null;
 
 class InboxStore {
-  private snap: InboxSnapshot = { items: [], approvals: [], loaded: false, error: false };
+  private snap: InboxSnapshot = {
+    items: [], approvals: [], waiting: [], checked: [], failed: [], refreshedAt: 0, loaded: false, error: false,
+  };
   private listeners = new Set<() => void>();
   /** Read states being written (session id → read); dropped once the write settles. */
   private pending = new Map<string, boolean>();
@@ -117,15 +122,18 @@ class InboxStore {
       return;
     }
     this.running = true;
+    const refreshedAt = Date.now(); // start time: a sheet opened mid-refresh must ignore this result
     const writes = this.writes;
     try {
       const list = await fetchInbox(this.client, this.profiles);
       // if all live lists fail, keep the cards shown; `seen` keeps every first sighting (a few ids per session)
-      const fetched = await fetchApprovals(this.client, this.profiles, list).catch(() => null);
-      for (const a of fetched ?? []) if (!this.seen.has(a.requestId)) this.seen.set(a.requestId, a.since);
-      const approvals = fetched?.map((a) => ({ ...a, since: this.seen.get(a.requestId)! })) ?? this.snap.approvals;
+      const fetched = await fetchWaiting(this.client, this.profiles, list).catch(() => null);
+      for (const a of fetched?.approvals ?? []) if (!this.seen.has(a.requestId)) this.seen.set(a.requestId, a.since);
+      const approvals = fetched?.approvals.map((a) => ({ ...a, since: this.seen.get(a.requestId)! })) ?? this.snap.approvals;
       if (writes !== this.writes) this.again = true; // a read write settled meanwhile: this list may predate it
-      else this.set({ items: overlayWrites(list, this.pending), approvals, loaded: true, error: false });
+      else this.set({
+        ...(fetched && { ...fetched, refreshedAt }), items: overlayWrites(list, this.pending), approvals, loaded: true, error: false,
+      });
     } catch {
       this.set({ loaded: true, error: true });
     } finally {
@@ -161,8 +169,15 @@ class InboxStore {
   };
 
   answer = async (card: ApprovalCard, choice: 'once' | 'deny') => {
-    const status = await answerApproval(this.client, card, choice);
-    this.set({ approvals: this.snap.approvals.filter((a) => a.requestId !== card.requestId) });
+    const status = await answerApproval(this.client, card, choice, heldByBotChat);
+    this.set({ approvals: this.snap.approvals.filter(a =>
+      a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });
+    this.soon();
+    return status;
+  };
+
+  answerClarify = async (card: ApprovalCard, answer: string) => {
+    const status = await answerClarify(this.client, card, answer, heldByBotChat);
     this.soon();
     return status;
   };
@@ -189,7 +204,7 @@ export function useInbox(profile?: string) {
     [client, account, profile, names],
   );
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  return { ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead, answer: store.answer };
+  return { ...snap, refresh: store.refresh, markRead: store.markRead, markAllRead: store.markAllRead, answer: store.answer, answerClarify: store.answerClarify };
 }
 
 /**

@@ -64,8 +64,25 @@ export interface PushDeps {
 const codeOf = (e: unknown): PushError => (e instanceof PushApiError ? e.code : 'gateway');
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 /** Stored credentials that belong to this Gateway and profile (dev-attach cannot tell, so it trusts them). */
-function ownOf(deps: PushDeps, creds: PushCredentials | null, origin = deps.origin()): PushCredentials | null {
+function ownOf(deps: Pick<PushDeps, 'origin' | 'profile'>, creds: PushCredentials | null, origin = deps.origin()): PushCredentials | null {
   return creds && creds.profile === deps.profile && (origin === null || creds.origin === origin) ? creds : null;
+}
+
+export interface MutedProfilesNative {
+  setMutedProfiles(installId: string, profiles: string[]): Promise<void>;
+  clearMutedProfiles(): Promise<void>;
+}
+
+export function mutedBotsOf(notify: Record<string, boolean>): string[] {
+  return Object.keys(notify).filter((p) => notify[p] === false && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(p)).sort();
+}
+
+export async function syncMutedBots(
+  deps: Pick<PushDeps, 'store' | 'origin' | 'profile'> & { native: MutedProfilesNative }, muted: string[],
+): Promise<void> {
+  const creds = ownOf(deps, await deps.store.load());
+  if (creds) await deps.native.setMutedProfiles(creds.installId, muted);
+  else await deps.native.clearMutedProfiles();
 }
 
 /** The state D-Push opens in. Local credentials win when the Gateway cannot be asked (offline, dev-attach). */

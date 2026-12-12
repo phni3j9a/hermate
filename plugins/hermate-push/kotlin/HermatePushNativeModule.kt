@@ -4,6 +4,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
 
 class HermatePushNativeModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   private val store = HermatePushStore(context)
@@ -24,6 +25,14 @@ class HermatePushNativeModule(context: ReactApplicationContext) : ReactContextBa
 
   @ReactMethod
   fun setPreviewEnabled(enabled: Boolean, promise: Promise) = update(promise) { store.setEnabled(enabled) }
+
+  @ReactMethod
+  fun setMutedProfiles(installId: String, profiles: ReadableArray, promise: Promise) = update(promise) {
+    store.setMuted(installId, List(profiles.size()) { requireNotNull(profiles.getString(it)) })
+  }
+
+  @ReactMethod
+  fun clearMutedProfiles(promise: Promise) = update(promise) { store.clearMuted() }
 
   @ReactMethod
   fun clearConfig(promise: Promise) = update(promise) { store.clear() }

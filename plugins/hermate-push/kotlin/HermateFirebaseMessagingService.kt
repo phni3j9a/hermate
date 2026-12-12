@@ -29,11 +29,9 @@ class HermateFirebaseMessagingService : ExpoFirebaseMessagingService() {
     val idPattern = Regex("[A-Za-z0-9._:-]{1,256}")
   }
 
-  private fun preview(data: Map<String, String>): JSONObject? {
+  private fun decrypt(data: Map<String, String>, config: HermatePushStore.Config): JSONObject? {
     val sealed = data["sealed_data"]?.takeIf { it.isNotEmpty() } ?: return null
     return try {
-      val config = HermatePushStore(this).enabledConfig() ?: return null
-      if (data["install_id"]?.let { it != config.installId } == true) return null
       val bytes = Base64.decode(sealed, Base64.DEFAULT)
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(config.key, "AES"), GCMParameterSpec(128, bytes, 0, 12))
@@ -49,15 +47,21 @@ class HermateFirebaseMessagingService : ExpoFirebaseMessagingService() {
     if (data["hermate_v"] != "1") return super.onMessageReceived(remoteMessage)
     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
 
-    val message = preview(data)
+    val store = HermatePushStore(this)
+    val config = store.config()?.takeIf { data["install_id"] == it.installId }
+    val message = config?.let { decrypt(data, it) }
     val hermes = message?.optJSONObject("hermes")
     val kind = hermes.text("kind")?.takeIf(kindPattern::matches) ?: data["kind"]?.takeIf(kindPattern::matches)
     val urgent = kind in urgentKinds
-    val title = message.text("title") ?: "Hermate"
-    val body = message.text("body") ?: if (kind == "test") "テスト通知が届きました" else "新しい動きがあります"
+    val profile = hermes.text("profile")?.takeIf(profilePattern::matches)
+    if (!urgent && config != null && profile != null && profile in store.muted(config.installId)) return
+
+    val preview = message?.takeIf { profile != null && store.previewEnabled() }
+    val title = preview.text("title") ?: "Hermate"
+    val body = preview.text("body") ?: if (kind == "test") "テスト通知が届きました" else "新しい動きがあります"
     val uri = Uri.Builder().scheme("hermate").authority("push-open").apply {
       kind?.let { appendQueryParameter("kind", it) }
-      hermes.text("profile")?.takeIf(profilePattern::matches)?.let { appendQueryParameter("profile", it) }
+      profile?.let { appendQueryParameter("profile", it) }
       (hermes.text("session_id")?.takeIf(idPattern::matches) ?: data["session_id"]?.takeIf(idPattern::matches))
         ?.let { appendQueryParameter("session_id", it) }
       hermes.text("request_id")?.takeIf(idPattern::matches)?.let { appendQueryParameter("request_id", it) }
@@ -78,7 +82,7 @@ class HermateFirebaseMessagingService : ExpoFirebaseMessagingService() {
     val icon = resources.getIdentifier("notification_icon", "drawable", packageName)
     val notification = NotificationCompat.Builder(this, channel).setSmallIcon(if (icon == 0) applicationInfo.icon else icon)
       .setColor(0xFF0184BC.toInt())
-      .setContentTitle(title).setContentText(body).setSubText(message.text("subtitle"))
+      .setContentTitle(title).setContentText(body).setSubText(preview.text("subtitle"))
       .setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true)
       .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).build()
     try {

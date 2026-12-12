@@ -8,9 +8,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AppState, Linking } from 'react-native';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { defaultRelayUrl, normalizeRelayUrl } from '../../hermes/push/api';
-import { parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
+import { inboxOpenOf, parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
 import {
-  checkPush, disablePush, enablePush, sendTestPush, syncRelayDevice, type Permission, type PushDeps, type PushStatus,
+  checkPush, disablePush, enablePush, mutedBotsOf, sendTestPush, syncMutedBots, syncRelayDevice,
+  type Permission, type PushDeps, type PushStatus,
 } from '../../hermes/push/service';
 import { pushNative, pushStore } from '../../hermes/push/store';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../../hermes/transport/client';
 import type { RootStackParamList } from '../../navigation/types';
 import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
+import { loadBotsLocal } from '../bots/bots-store';
 
 export const PUSH_PROFILE = TEST_PROFILE_ONLY ? TEST_PROFILE : 'default';
 export const deviceLabel = () => Device.modelName ?? Device.deviceName ?? 'Android';
@@ -76,6 +78,17 @@ export function syncPushPrefs(client: HermesClient, token?: string): void {
   void syncRelayDevice(pushDeps(client), token).then((t) => { lastToken = t; }, () => {}); // the next sync retries
 }
 
+// Keep sign-out clears behind any in-flight sync, and ahead of the next sign-in.
+let muteSync = Promise.resolve();
+export function syncBotMutes(client: HermesClient): void {
+  const { origin, devAttach } = client.getSnapshot();
+  if (!origin && !devAttach) return;
+  muteSync = muteSync.then(async () => {
+    const state = await loadBotsLocal();
+    await syncMutedBots({ origin: () => origin, profile: PUSH_PROFILE, store: pushStore, native: pushNative }, mutedBotsOf(state.notify));
+  }).catch(() => {});
+}
+
 // ---- D-Push ----
 
 export function usePush() {
@@ -94,9 +107,10 @@ export function usePush() {
       .then((next) => {
         // Settings' summary from the store itself: also after leaving mid-request, and never from a stale answer.
         refreshPushSummary();
+        if (next.phase === 'ok') syncBotMutes(client);
         if (mounted.current) setStatus(next);
       });
-  }, []);
+  }, [client]);
 
   const recheck = useCallback(() => run(() => checkPush(deps)), [deps, run]);
   const phase = useRef(status.phase);
@@ -159,7 +173,10 @@ const canGo = (p: PushOpenParams, rows: ProfileRow[], state: ConnectionState) =>
 function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
   const target = resolvePushTarget(params, profiles);
   switch (target.screen) {
-    case 'Inbox': return nav.navigate('Inbox', target.params);
+    case 'Inbox': {
+      const open = inboxOpenOf(params);
+      return nav.navigate('Inbox', open ? { ...target.params, open } : target.params);
+    }
     case 'BotChat': return nav.navigate('BotChat', target.params);
     case 'ChatThread': return nav.navigate('ChatThread', target.params);
     case 'Push': return nav.navigate('Push');
@@ -211,9 +228,18 @@ export function usePushLinks(nav: Nav, ready: boolean) {
   // Once per launch, and when FCM rotates the token: re-register so the relay has the current token and prefs.
   useEffect(() => {
     syncPushPrefs(client);
+    syncBotMutes(client);
+    let previous = client.getSnapshot().state;
+    const unsubscribe = client.subscribe(() => {
+      const next = client.getSnapshot().state;
+      if (next === previous) return;
+      previous = next;
+      if (next === 'connected') syncBotMutes(client);
+      if (next === 'signed_out') muteSync = muteSync.then(() => pushNative.clearMutedProfiles()).catch(() => {});
+    });
     const sub = Notifications.addPushTokenListener((t) => {
       if (typeof t.data === 'string' && t.data) syncPushPrefs(client, t.data);
     });
-    return () => sub.remove();
+    return () => { unsubscribe(); sub.remove(); };
   }, [client]);
 }
