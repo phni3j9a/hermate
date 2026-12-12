@@ -21,10 +21,22 @@ export function AssistantText({ text, complete, profile, sessionId }: {
   </View>;
 }
 
+const OpenArtifact = React.createContext<((item: ArtifactRef) => void) | null>(null);
+
+// The selected file outlives virtualized rows and live turns replaced by transcript rows.
+export function ArtifactHost({ children }: React.PropsWithChildren) {
+  const [selected, setSelected] = useState<ArtifactRef | null>(null);
+  return <OpenArtifact.Provider value={setSelected}>
+    {children}
+    {selected && <ArtifactSheet item={selected} onClose={() => setSelected(null)} />}
+  </OpenArtifact.Provider>;
+}
+
 export function ArtifactChips({ items }: { items: ArtifactRef[] }) {
   const { theme } = useTheme();
   const { devAttach } = useAuthState();
-  const [selected, setSelected] = useState<ArtifactRef | null>(null);
+  const open = React.useContext(OpenArtifact);
+  if (!open) throw Error('ArtifactChips requires ArtifactHost');
   const first = items[0];
   const notice = first?.kind !== 'gateway-file' ? '' : devAttach ? new ArtifactError('no-http').message
     : !first.profile || !first.sessionId ? 'セッションを確認できないためファイルを取得できません' : '';
@@ -34,13 +46,12 @@ export function ArtifactChips({ items }: { items: ArtifactRef[] }) {
         kind: item.mime.startsWith('image/') ? 'image' : 'file', size: 'size' in item ? item.size : null };
       return <Tap key={item.kind === 'gateway-file' ? item.path : item.attachmentId}
         accessibilityLabel={`${item.name}、${describe(pill)}、${notice || 'ファイル操作を表示'}`}
-        disabled={!!notice} accessibilityState={{ disabled: !!notice }} onPress={() => setSelected(item)}
+        disabled={!!notice} accessibilityState={{ disabled: !!notice }} onPress={() => open(item)}
         style={{ alignSelf: 'flex-start', opacity: notice ? 0.6 : 1 }}>
         <FilePill item={pill} />
       </Tap>;
     })}
     {!!notice && <Text style={{ ...fontStyle(), color: theme.fg2, fontSize: 13 }}>{notice}</Text>}
-    {selected && <ArtifactSheet item={selected} onClose={() => setSelected(null)} />}
   </View>;
 }
 

@@ -20,7 +20,7 @@ import { uuid } from '../chat/logic/api';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark, UserBubble } from '../bots/chat-parts';
-import { ArtifactChips } from '../artifacts/Artifacts';
+import { ArtifactChips, ArtifactHost } from '../artifacts/Artifacts';
 import { safeName } from '../../hermes/artifacts/refs';
 import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
@@ -240,7 +240,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     );
   }
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
@@ -510,6 +510,6 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           setDiscard(null);
         }}
       />
-    </View>
+    </View></ArtifactHost>
   );
 }

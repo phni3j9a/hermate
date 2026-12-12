@@ -10,6 +10,7 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ChatStackScreenProps } from '../../navigation/types';
 import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
+import { ArtifactHost } from '../artifacts/Artifacts';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
 import { ProjectGreeting, ProjectLabel, ProjectSheet, choiceTag } from './ProjectPicker';
@@ -303,7 +304,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
         ref={list}
         inverted
@@ -427,6 +428,6 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       {/* the project is the new chat's until its first send creates the session */}
       <ProjectSheet visible={projectSheet && empty} onClose={() => setProjectSheet(false)} value={project}
         onChange={(c) => empty && setProject(c)} onNotice={showFlash} projects={projects} />
-    </View>
+    </View></ArtifactHost>
   );
 }
