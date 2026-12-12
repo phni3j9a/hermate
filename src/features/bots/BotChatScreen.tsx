@@ -505,6 +505,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     try {
       const r = await compressSession(client, id, focus, { ...fence.current }, profile);
       if (!alive.current) return false;
+      // `--preview`: a read-only report, nothing changed
+      if (r.status === 'preview') {
+        note((Array.isArray(r.lines) && r.lines.join('\n')) || '（出力はありません）', 'ok');
+        return true;
+      }
       const done = compactNote(r);
       note(done.text, done.ok ? 'ok' : 'error');
       if (r.status !== 'noop') await openRef.current();
@@ -651,8 +656,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // transcript keeps the earlier reply. A prompt whose attachments are only on the server is not offered again.
   const regenAttachments = useMemo(() => resendable(regenFrom?.attachments), [regenFrom]);
   const regen = useCallback(() => {
-    if (regenFrom) void send(regenFrom.text, false, regenAttachments, undefined, regenFrom.wire);
-  }, [regenFrom, regenAttachments, send]);
+    // a skill turn read back from the transcript shows its invocation (`/work …`): run it again, never send it as is
+    if (regenFrom?.skill && regenFrom.wire == null) void runSlash(regenFrom.text);
+    else if (regenFrom) void send(regenFrom.text, false, regenAttachments, undefined, regenFrom.wire);
+  }, [regenFrom, regenAttachments, send, runSlash]);
   const canRegen = canWrite && online && !own && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
     && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);

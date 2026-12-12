@@ -42,7 +42,7 @@ export function parseRoutineDelivery(text: string): RoutineDelivery | null {
 export interface ToolItem { key: string; name: string; label: string; done: boolean; failed?: boolean }
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
-  | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[] }
+  | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[]; /** shown as its invocation (`/work …`) */ skill?: true }
   // `thinking`: the reasoning the turn stored or streamed (S-7), only what arrived; `thinkingDone` false while it streams
   | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools: ToolItem[]; live?: boolean; thinking?: string; thinkingDone?: boolean }
   | { kind: 'notice'; key: string; text: string; ts?: number };
@@ -94,7 +94,8 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
     } else if (kind === 'user') {
       bot = undefined; tools = [];
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names
-      items.push({ kind, key, ts, text: v.text, ...(v.attachments.length && { attachments: v.attachments }) });
+      items.push({ kind, key, ts, text: v.text, ...(v.attachments.length && { attachments: v.attachments }),
+        ...(r.display_kind === 'skill_invocation' && { skill: true as const }) });
     } else {
       bot = undefined; tools = []; items.push({ kind, key, ts, text });
     }

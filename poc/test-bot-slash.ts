@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/api';
 import { botCompletions, chatOnly, directiveStep, routeSlash } from '../src/features/chat/logic/slash';
 import { settleTail, tailKey, type Mine, type Tail } from '../src/features/bots/chat-tail';
+import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
 
 const profile = 'work-bot', session_id = 'canonical-1';
@@ -75,4 +76,10 @@ assert.deepEqual(settleTail([command, { ...mine, wire: undefined, text: 'BODY', 
 const repeated = settleTail([mine, command, { ...mine, key: 's2' }], [...page, { ...page[0], row_id: 8 }], new Set(), false);
 assert.deepEqual(repeated, [anchored[1], { ...command, before: '8' }, { ...anchored[1], key: '8' }]);
 assert.deepEqual(settleTail(repeated, page, new Set(), true), repeated);
+// Before the second of two identical prompts is stored, it does not take the first one's row.
+const second: Mine = { ...mine, key: 's2' };
+assert.deepEqual(settleTail([mine, command, second], page, new Set(), false), [anchored[1], command, second]);
+// A stored skill turn shown as its invocation is marked, so regenerate runs the command instead of sending it as is.
+const stored = buildChatItems([{ role: 'user', text: '/work x', row_id: 9, display_kind: 'skill_invocation' }, { role: 'user', text: 'hi', row_id: 10 }] as never, new Date());
+assert.deepEqual(stored.filter((r) => r.kind === 'user').map((r) => r.kind === 'user' && r.skill), [true, undefined]);
 console.log('bot slash command tests passed');
