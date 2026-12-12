@@ -13,7 +13,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
-import { chatProfile, shortModelName } from '../chat/logic/api';
+import { sessionsPath, shortModelName } from '../chat/logic/api';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { connectionStatus, displayHost, displayUser } from '../connection';
 import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
@@ -57,7 +57,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
     if (snap.state === 'connected') {
       void loadProviders(client).then(({ providers }) => live && setProviderCount(providers.filter(p => p.connected).length), () => {});
       // the total, not a page (a server without the HTTP list shows no count)
-      void client.requestJson<{ total?: number }>(`/api/sessions?limit=1&archived=only&profile=${chatProfile()}`)
+      void client.requestJson<{ total?: number }>(sessionsPath(true, 1))
         .then(r => live && typeof r.total === 'number' && setArchiveCount(r.total), () => {});
     }
     return () => { live = false; };

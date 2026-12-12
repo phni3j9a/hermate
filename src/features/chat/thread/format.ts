@@ -105,7 +105,7 @@ const japanese = /[\u3040-\u30ff\u3400-\u9fff]/;
 export function friendlyError(raw: string): string {
   const msg = raw.replace(/^\s*(?:[A-Za-z]*Error|Exception):\s*/, '').trim();
   if (/test authority required/i.test(msg)) return 'テスト用のプロファイル以外には書き込めません';
-  if (/not connected/i.test(msg)) return '接続していません';
+  if (/not connected|websocket closed/i.test(msg)) return '接続していません';
   if (/timed? ?out/i.test(msg)) return 'サーバーから時間内に応答がありませんでした';
   if (/revision[ _]conflict/i.test(msg)) return 'ほかの端末で会話が更新されました。もう一度試してください';
   if (/rate.?limit|\b429\b/i.test(msg)) return 'モデルの利用上限に達しました。少し待ってからもう一度試してください';
