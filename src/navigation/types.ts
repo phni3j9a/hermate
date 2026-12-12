@@ -4,6 +4,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
+import type { InboxOpen } from '../hermes/push/deep-link';
 import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
 export type ChatStackParamList = {
@@ -50,7 +51,7 @@ export type RootStackParamList = {
   Routines: { profile?: string } | undefined;
   RoutineNew: { profile?: string; jobId?: string } | undefined;
   RoutineRuns: { jobId: string };
-  Inbox: { profile?: string } | undefined;
+  Inbox: { profile?: string; open?: InboxOpen } | undefined;
   // Settings
   Settings: undefined;
   Server: undefined;
