@@ -27,6 +27,7 @@ npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
+bun poc/test-reconnect-events.ts # フォアグラウンド復帰、グループと実行履歴の再読込・購読解除（疑似イベント）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
 bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py と一致し、Light / Dark の fill / fill2 タイル上で 3:1 以上か、別名解決、Bot 顔の既定プール
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認

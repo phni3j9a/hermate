@@ -1,0 +1,113 @@
+// bun poc/test-reconnect-events.ts — drive the real provider and focus effects without a native renderer.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mock, spyOn } from 'bun:test';
+import { HermesClient } from '../src/hermes/transport/client';
+
+const events = new EventEmitter();
+function listen(name: string, fn: (...args: any[]) => void) {
+  events.on(name, fn);
+  return () => { events.off(name, fn); };
+}
+let connected = true;
+const paths: string[] = [];
+const client = {
+  getSnapshot: () => ({ state: connected ? 'connected' : 'reconnecting' }),
+  subscribe: (fn: () => void) => listen('state', fn),
+  onEvent: (fn: () => void) => listen('event', fn),
+  on: listen,
+  requestJson: async (path: string) => { paths.push(path); return []; },
+};
+const noop = () => {};
+type Effect = () => void | (() => void);
+let unmount: () => void, focus: Effect;
+// Preserve callback identities across a connected-state rerender, as useFocusEffect relies on them.
+const callbacks: { fn: Function; deps: unknown[] }[] = [];
+let slot = 0;
+function useCallback(fn: Function, deps: unknown[]) {
+  const i = slot++;
+  const previous = callbacks[i];
+  if (!previous || deps.some((d, j) => !Object.is(d, previous.deps[j]))) callbacks[i] = { fn, deps };
+  return callbacks[i].fn;
+}
+const react = await import('react');
+mock.module('react', () => ({
+  ...react, useContext: () => client, useEffect: (fn: Effect) => { unmount = fn() || noop; },
+  useState: (v: unknown) => [typeof v === 'function' ? v() : v, noop], useRef: (current: unknown) => ({ current }),
+  useCallback, useMemo: (fn: Function) => fn(),
+}));
+mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: Effect) => { focus = fn; } }));
+mock.module('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: (name: string, fn: () => void) => ({ remove: listen(name, fn) }) },
+  Linking: { addEventListener: () => ({ remove: noop }), getInitialURL: async () => null },
+  RefreshControl: noop, ScrollView: noop, Text: noop, View: noop,
+}));
+mock.module('../src/storage/auth-store', () => ({ authStore: { load: async () => null } }));
+mock.module('../src/hermes/transport/ticket', () => ({ devTicket: noop }));
+const { HermesClientProvider } = await import('../src/hermes/client-context');
+const reconnect = spyOn(HermesClient.prototype, 'reconnectOnForeground').mockResolvedValue(undefined);
+HermesClientProvider({ children: null });
+for (const s of ['active', 'inactive', 'background', 'active', 'active']) events.emit('change', s);
+assert.equal(reconnect.mock.calls.length, 1);
+unmount!();
+assert.equal(events.listenerCount('change'), 0);
+reconnect.mockRestore();
+
+// A missed groups.changed is caught up immediately from the previous cursor, not on the 30 s poll.
+const cursors: number[] = [];
+mock.module('../src/features/groups/group-parts', () => ({ useGroups: () => ({
+  capabilities: async () => ({ max_log_limit: 100 }), state: async () => ({ change_events: true }),
+  log: async (_: string, cursor: number) => ({ events: [], cursor: cursors.push(cursor) }),
+}) }));
+const { useRoom } = await import('../src/features/groups/use-room');
+useRoom('room');
+const leave = focus!() || noop;
+await Bun.sleep(0);
+assert.deepEqual(cursors, [0]);
+connected = false; events.emit('state');
+connected = true; events.emit('state'); events.emit('state');
+await Bun.sleep(0);
+assert.deepEqual(cursors, [0, 1]);
+leave();
+assert.equal(events.listenerCount('state') + events.listenerCount('event'), 0);
+
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+mock.module('../src/components', () => ({
+  AppIcon: noop, BottomSheet: noop, Card: noop, EmptyState: noop, HeaderBack: noop, PressableRow: noop,
+  PrimaryButton: noop, ScreenHeader: noop, SectionLabel: noop, Spinner: noop, useHeaderPad: () => 0,
+}));
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop, TABULAR_NUMS: {} }));
+mock.module('../src/features/routines/parts', () => ({
+  AlertLine: noop, Line: noop, Loading: noop, nextText: noop, ResultMark: noop, ScheduleChip: noop, TextBox: noop,
+  useBotName: () => noop, WideButton: noop,
+}));
+mock.module('../src/features/routines/use-routines', () => ({ useRoutines: () => ({ connected }) }));
+const { RoutineRunsScreen } = await import('../src/features/routines/RoutineRunsScreen');
+callbacks.length = 0;
+let blur = noop;
+function renderRuns(online: boolean) {
+  connected = online;
+  slot = 0;
+  const before = focus;
+  RoutineRunsScreen({ route: { params: { jobId: 'job' } } } as never);
+  if (focus !== before) {
+    blur();
+    blur = focus() || noop;
+  }
+}
+renderRuns(false);
+assert.deepEqual(paths, []);
+renderRuns(true);
+renderRuns(true); // no change
+events.emit('cron.changed');
+blur();
+events.emit('cron.changed');
+assert.equal(paths.length, 2);
+blur = focus!() || noop; // refocus
+renderRuns(false);
+assert.equal(events.listenerCount('cron.changed'), 0);
+renderRuns(true); // reconnect while focused
+assert.deepEqual(paths, Array(4).fill('/api/cron/jobs/job/runs?limit=30'));
+blur();
+assert.equal(events.listenerCount('cron.changed'), 0);
+console.log('AppState, group and routine reconnect events passed');
