@@ -11,7 +11,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { useSessions } from './hooks/useSessions';
 import { sessionTitle, type SessionSummary } from './logic/history';
-import { ChatIcon, DialogAction, DialogBody, EmptyMark, NoteCard, dayLabel, joinName, useSettled } from './parts';
+import { ChatIcon, DialogAction, DialogBody, EmptyMark, HistoryFooter, NoteCard, dayLabel, joinName, useSettled } from './parts';
 import { InlineNotice } from './thread/ChatBanner';
 import { friendlyError } from './thread/format';
 
@@ -117,11 +117,12 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
         }
         renderItem={({ item }) => <ArchivedRow row={item} onOpen={() => show(item)} onRestore={() => restore(item)} />}
         ListFooterComponent={
-          rows.length ? (
-            <NoteCard icon="archive" style={{ marginTop: 12, marginHorizontal: 16 }}>
+          <>
+            {s.hasMore ? <HistoryFooter {...s} /> : null}
+            {rows.length ? <NoteCard icon="archive" style={{ marginTop: 12, marginHorizontal: 16 }}>
               {'アーカイブしたチャットは、履歴には出ません。\n消えてはいないので、いつでも戻せます。'}
-            </NoteCard>
-          ) : undefined
+            </NoteCard> : null}
+          </>
         }
         ListEmptyComponent={empty}
       />

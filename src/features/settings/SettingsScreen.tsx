@@ -16,6 +16,7 @@ import { loadProviders } from '../../hermes/vault/providers-api';
 import { sessionsPath, shortModelName } from '../chat/logic/api';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { connectionStatus, displayHost, displayUser } from '../connection';
+import { LockSettingsSection } from '../lock/LockSettingsSection';
 import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
 import { ServerRow } from './ServerRow';
@@ -110,6 +111,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <ListRow label="プッシュ通知" value={pushPaired ? 'この端末: オン' : '未設定'}
             onPress={() => navigation.navigate('Push')} />
         </Card>
+
+        <LockSettingsSection />
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>表示</SectionLabel>
         <Card>

@@ -18,6 +18,7 @@ import {
 import { fontStyle, useTheme } from '../../theme';
 import { Icon as ConnectorIcon, type ConnectorIconName } from '../connectors/icons';
 import { Field } from '../connectors/parts';
+import { useLockCovered } from '../lock/lock-store';
 
 const MORE = {
   'app-window': AppWindow, cpu: Cpu, 'credit-card': CreditCard, globe: Globe, 'lock-open': LockOpen, 'map-pin': MapPin,
@@ -89,10 +90,11 @@ export function KeyboardSheet({ visible, onClose, title, icon, children }: {
   const { theme } = useTheme();
   const bottom = useSafeAreaInsets().bottom;
   const keyboard = useKeyboardHeight();
+  const hidden = useLockCovered();
   const { mounted, progress } = usePresence(visible, 200);
   if (!mounted) return null;
   return (
-    <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Modal transparent visible={!hidden} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="閉じる" onPress={onClose}
           style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim }]} />

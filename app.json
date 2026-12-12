@@ -16,6 +16,10 @@
     },
     "plugins": [
       "expo-secure-store",
+      [
+        "expo-local-authentication",
+        { "faceIDPermission": "アプリロックの設定と解除に Face ID を使います。" }
+      ],
       "expo-status-bar",
       "expo-font",
       "expo-system-ui",

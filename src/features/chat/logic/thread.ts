@@ -206,7 +206,7 @@ function pendingUsers(items: ThreadItem[], pending: unknown) {
   }
   return next;
 }
-function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
+export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
   const items: ThreadItem[] = [];
   for (const [i, r] of rows.entries()) {
     const id = r.row_id != null ? 'row:' + r.row_id : `${key}:${i}`,
