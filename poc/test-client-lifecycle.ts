@@ -248,6 +248,23 @@ try {
   await prod.writeRpc('session.create', { profile: 'default' });
   await prod.requestJson('/api/write', { method: 'POST' });
   await prod.signOut();
+  // No URL rewriting or mocked network: the normal release path probes, signs in and restores over HTTP + WS.
+  Object.assign(globalThis, { __DEV__: false });
+  const usb = new HermesClient({ storage: options.storage });
+  try {
+    assert.equal(normalizeOrigin('http://localhost:9120/'), 'http://localhost:9120');
+    await assert.rejects(usb.probeServer('http://gw.example.test'), /Invalid gateway origin/);
+    await usb.probeServer(local);
+    await usb.signIn(local, auth.username, password);
+    assert.equal(usb.getSnapshot().state, 'connected');
+    usb.dispose();
+    assert(await usb.restoreSession());
+    assert.equal(usb.getSnapshot().origin, local);
+    assert.equal(usb.getSnapshot().state, 'connected');
+    await usb.signOut();
+  } finally {
+    usb.dispose();
+  }
   console.log('test-client-lifecycle: all assertions passed');
 } finally {
   client.dispose(); restored.dispose(); prod.dispose(); gateway.stop(true);

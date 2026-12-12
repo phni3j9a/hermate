@@ -31,6 +31,8 @@ npm run typecheck
 npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
+bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
+bun poc/test-offline-screens.ts # Bot 一覧と履歴検索の未接続・取得失敗・0 件の表示と再試行
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
 bun poc/test-app-lock.ts  # アプリロックの設定保存・復帰時の猶予・通知タップの保留
 bun poc/test-reconnect-events.ts # フォアグラウンド復帰、グループと実行履歴の再読込・購読解除（疑似イベント）
@@ -65,6 +67,7 @@ npx expo export --platform android --output-dir /tmp/hermate-export-check && rm 
 bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレー用の 9125）+ `hermate-test` 限定のチケットで接続（チケットはログに出さない）
 ```
 
+- USB 経由で通常のサインインを試すには、PC で `adb reverse tcp:9120 tcp:9120` を実行し、アプリのサーバー欄に `http://127.0.0.1:9120` または `http://localhost:9120` を入力する。Android の Debug・Release ともに、Gateway への平文 HTTP はこの 2 ホストだけに許可する。LAN 内の IP アドレスを含むほかの接続先には HTTPS が必要。スキームを省略すると HTTPS になる。`dev-attach` は引き続き開発ビルド専用。
 - `assets/` はモックの `inv` タイル＋`face-fill` から作ったアプリアイコン（adaptive・Android 13 のテーマアイコン用 monochrome）、通知の small icon（白一色）、スプラッシュ（Light `#FAFAFA` / Dark `#282C34`、テーマの bg と同じ）と Geist フォント。ダーク時は `expo-system-ui` で下地を、`Appearance.setColorScheme` でシステムのダイアログ・キーボードをアプリのテーマに合わせる。
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
 - `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みがブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。

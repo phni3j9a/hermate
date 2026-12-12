@@ -120,8 +120,17 @@ Object.assign(globalThis, { __DEV__: false });
   assert.equal(seen[3].cookie, '__Host-at=t2; __Host-rt=r1');
   assert.equal(seen[5].url, 'https://gw.example.ts.net:8444/auth/logout');
 
-  // Rejects non-HTTPS outside __DEV__ and invalid paths
-  assert.throws(() => new GatewaySession('http://127.0.0.1:9120'), /Invalid gateway origin/);
+  // Release permits adb reverse for exactly the two hosts declared in Android's network security config.
+  for (const base of ['http://127.0.0.1:9120', 'http://localhost:9120']) {
+    const local = await loginSession(base, 'admin', 'pw', { fetchImpl: fakeFetch });
+    assert.equal(seen.at(-1)?.url, base + '/auth/password-login');
+    assert.equal((await local.mintWsTicket()).url, base.replace('http:', 'ws:') + '/api/ws');
+  }
+  for (const base of [
+    'http://gw.example', 'http://192.168.1.1:9120', 'http://10.0.2.2', 'http://127.0.0.2', 'http://[::1]',
+    'http://sub.localhost', 'http://localhost.example', 'http://127.0.0.1.example', 'http://localhost@evil.example',
+    'http://user:pw@localhost', 'http://localhost/path', 'http://localhost?q=1', 'http://localhost#x', 'ftp://localhost',
+  ]) assert.throws(() => new GatewaySession(base), /Invalid gateway origin/, base);
   await assert.rejects(session.request('//evil.example/x'), /Invalid gateway path/);
 }
 

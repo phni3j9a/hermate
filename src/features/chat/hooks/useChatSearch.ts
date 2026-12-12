@@ -26,6 +26,8 @@ function recentTask(transform?: (old: string[]) => string[]) {
 export function useChatSearch() {
   const client = useHermesClient(),
     auth = useAuthState();
+  const connected = auth.state === 'connected';
+  const [attempt, setAttempt] = useState(0);
   const [query, update] = useState(''),
     [results, setResults] = useState<SessionSummary[]>([]),
     [recent, setRecent] = useState<string[]>([]),
@@ -53,8 +55,8 @@ export function useChatSearch() {
     const n = ++seq.current;
     setResults([]);
     setError(null);
-    setLoading(!!query.trim());
-    if (!query.trim()) return;
+    setLoading(connected && !!query.trim());
+    if (!connected || !query.trim()) return;
     const timer = setTimeout(() => {
       void searchSessions(client, query)
         .then(
@@ -73,8 +75,13 @@ export function useChatSearch() {
       ++seq.current;
       clearTimeout(timer);
     };
-  }, [client, query, auth.origin, auth.username, auth.state]);
+  }, [client, query, auth.origin, auth.username, connected, attempt]);
   return {
+    connected,
+    retry: () => {
+      if (connected) setAttempt(n => n + 1);
+      else void client.reconnect().catch(() => {});
+    },
     query,
     setQuery: (q: string) => {
       if (q !== query) {

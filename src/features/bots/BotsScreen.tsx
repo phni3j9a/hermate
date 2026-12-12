@@ -7,10 +7,10 @@ import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
+  SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PillButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
   TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight, useReducedMotion, type FloatingPopoverProps,
 } from '../../components';
-import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
@@ -169,7 +169,7 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
 export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const { theme } = useTheme();
   const client = useHermesClient();
-  const rows = useProfiles();
+  const { state, profiles: rows } = useAuthState();
   const local = useBotsLocal();
   const chats = useRosterStatus(rows);
   // 1D's Inbox store: approvals a Bot waits on (any waiting session of its profile) and routine runs in progress.
@@ -198,8 +198,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const now = new Date();
 
   const api = useGroups();
-  const { state } = useAuthState();
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomStatus, setRoomStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  // A successful profiles.list (including on reconnect) replaces the snapshot and clears its failed refresh.
+  const [failedProfiles, setFailedProfiles] = useState<typeof rows | null>(null);
   const [previews, setPreviews] = useState<Record<string, RoomPreview>>({});
   const attention = roster.counts.attention + rooms.filter((r) => previews[r.room_id]?.attention).length;
   const running = roster.counts.running + inbox.items.filter((i) => i.running).length;
@@ -213,12 +215,18 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   useFocusEffect(useCallback(() => {
+    if (state !== 'connected') {
+      setRoomStatus('loading');
+      return;
+    }
     let active = true, generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
     // A failed read keeps the last list (a transient error must not hide the groups); the previews follow quietly.
     const load = loadRooms.current = async () => {
       const n = ++generation;
       const list = await api.list().catch(() => null);
-      if (!active || !list || n !== generation) return;
+      if (!active || n !== generation) return;
+      if (!list) return setRoomStatus('error');
+      setRoomStatus('ready');
       setRooms(list);
       const read = await Promise.all(list.map((r) => readPreview(api, r).catch((): RoomPreview => ({}))));
       if (active && n === generation) setPreviews(Object.fromEntries(list.map((r, i) => [r.room_id, read[i]])));
@@ -232,8 +240,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     return () => { active = false; clearTimeout(timer); loadRooms.current = async () => {}; off(); };
   }, [api, client, state]));
   const refresh = () => {
+    if (state !== 'connected') {
+      void client.reconnect().catch(() => {});
+      return;
+    }
+    if (refreshing) return;
     setRefreshing(true);
-    Promise.all([Promise.resolve().then(() => client.refreshProfiles()).catch(() => {}), loadRooms.current()])
+    Promise.all([client.refreshProfiles().catch(() => setFailedProfiles(rows)), loadRooms.current()])
       .finally(() => setRefreshing(false));
   };
 
@@ -263,19 +276,33 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   );
 
   if (!rows.length && !rooms.length) {
+    const connected = state === 'connected';
+    const failed = failedProfiles === rows || roomStatus === 'error';
+    const empty = connected && !failed && roomStatus === 'ready' && !refreshing;
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }} showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
-          <EmptyState
+          {!connected || failed ? (
+            <EmptyState icon={connected ? 'circle-alert' : 'cloud-off'}
+              title={connected ? 'Bot 一覧を読み込めませんでした' : 'Bot 一覧を表示できません'}
+              body={connected ? '接続を確認して、もう一度試してください。' : 'サーバーにつながると、ここに並びます。'}>
+              <PillButton label={connected ? '再読み込み' : '再接続'} icon="refresh-cw" onPress={refresh}
+                disabled={refreshing || state === 'connecting'} style={{ marginTop: 8 }} />
+            </EmptyState>
+          ) : !empty ? (
+            <View accessible accessibilityLabel="Bot 一覧を読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              <Spinner size={20} />
+            </View>
+          ) : <EmptyState
             mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotFace name="haru" size={96} /></View>}
             title="Bot はまだありません"
             body={'名前と役割を決めるだけで作れます。\n記憶とスキルは Bot ごとに分かれます。'}>
             <PrimaryButton label="Bot を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
-          </EmptyState>
+          </EmptyState>}
         </ScrollView>
-        <ScreenHeader right={plus} />{createMenu}
+        {empty ? <><ScreenHeader right={plus} />{createMenu}</> : null}
       </View>
     );
   }

@@ -4,7 +4,7 @@
 import React, { useRef } from 'react';
 import { AccessibilityInfo, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, HeaderBack, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
+import { EmptyState, HeaderBack, PillButton, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
 import type { RootScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { SEARCH_LIMIT } from './logic/api';
@@ -120,9 +120,12 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
     </View>
   );
 
-  const state = !q ? undefined : search.error ? (
-    <EmptyState icon="circle-alert" title="検索できませんでした" body={`${friendlyError(search.error)}\n言葉を変えて、もう一度試してください。`}
-      style={{ paddingBottom: 120 }} />
+  const state = !q ? undefined : !search.connected || search.error ? (
+    <EmptyState icon={search.connected ? 'circle-alert' : 'cloud-off'} title="検索できませんでした"
+      body={search.connected && search.error ? friendlyError(search.error) : 'サーバーにつながると、自動で検索します。'}
+      style={{ paddingBottom: 120 }}>
+      <PillButton label={search.connected ? '再試行' : '再接続'} icon="refresh-cw" onPress={search.retry} style={{ marginTop: 8 }} />
+    </EmptyState>
   ) : search.loading ? (
     <View accessible accessibilityLabel="検索しています" style={{ height: 88, alignItems: 'center', justifyContent: 'center' }}>
       <Spinner size={20} />
