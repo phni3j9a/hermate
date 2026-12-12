@@ -92,7 +92,8 @@ const refused: [string, () => Promise<unknown>][] = [
   ['oauth', () => runMcpOauth(guarded, 'x', { profile: 'default', openUrl: async () => {} })],
 ];
 for (const [what, run] of refused) await assert.rejects(run(), /Test authority required/, what);
-assert.equal(calls.length, 0, 'nothing reached the gateway');
+// a refused connect only read the accounts it reads beside the start (reads are never guarded)
+assert.deepEqual(calls.map((c) => c.method), ['connectors.accounts'], 'no write reached the gateway');
 // and without the test authority (connected to another profile) even the test profile is refused
 (guarded as unknown as { snap: { writable: boolean } }).snap.writable = false;
 await assert.rejects(removeMcpServer(guarded, 'x', TEST_PROFILE), /Test authority required/);
@@ -244,7 +245,7 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   reset(() => ({ ...op('connected'), settled: true }));
   assert.equal((await runConnectFlow(client, 'gmail', { address: { alias: '仕事' }, openUrl: async () => assert.fail('no browser when already settled') })).ok, true);
   assert.equal(calls[0].params.alias, '仕事');
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls.map((c) => c.method), ['connectors.connect', 'connectors.accounts']);
 }
 {
   // cancel: stops polling and gives the operation up; accounts are never removed behind the user's back

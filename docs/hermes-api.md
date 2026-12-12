@@ -300,7 +300,7 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 
 | 領域 | 主なメソッド | 要点 |
 |---|---|---|
-| Connectors | `connectors.catalog/list/connect/tools/accounts(.rename/.remove)/policy.get/set/operation.status/wake`, `connection.respond`。イベント `connection.update` | 未確認: OAuth の戻り先、Nous 契約の要否 |
+| Connectors | `connectors.catalog/list/connect/tools/accounts(.rename/.remove)/policy.get/set/operation.status/wake`, `connection.respond`。イベント `connection.update` | `operation.status` は未決着の操作にだけ答え、決着後は 4004 `UNKNOWN_OPERATION`。決着はグローバルイベント `connection.update`（アカウント所有の操作では `connect_url` / `connection_id` を除く）。未確認: OAuth の戻り先、Nous 契約の要否 |
 | MCP | `mcp.catalog`, `mcp.servers.list/status/add/set_api_key/test/remove/oauth.start/poll/cancel/callback` | 下の補足を参照 |
 | Vault | `vault.list/sources/source.set/unlock/lock/add/remove/preview.fill`。サーバー要求 `vault.code/save_login/unlock_prompt` | `list` はメタデータのみ。`unlock` と `add` は秘密値を**入力として**受け取る。`preview.fill` はクライアント側ブラウザへの `preview.act` を前提にしている |
 | Computer Use | `display.status/start/stop/thumbnail/observe/lease.acquire/release`。イベント `display.status`, `display.lease` | 下の補足を参照 |
