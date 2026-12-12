@@ -1,4 +1,5 @@
-// D-RoutineRuns: one routine's runs by week, newest first; a run's sheet shows its result and what it said.
+// D-RoutineRuns: one routine's runs by week, newest first; a run's sheet shows its result and what it said. While a
+// run is in flight, 今回の実行を中止 stops only that run (the schedule stays).
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -14,7 +15,7 @@ import {
 import { fetchRunOutput, fetchRuns, routineScope, RunsUnavailable } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { AlertLine, Line, Loading, nextText, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
+import { AlertLine, Line, Loading, nextText, NoticeLine, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
 import { useRoutines } from './use-routines';
 
 export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'RoutineRuns'>) {
@@ -23,8 +24,9 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const top = useHeaderPad();
   const client = useHermesClient();
   const { jobId } = route.params;
-  const scope = routineScope(undefined);
-  const { jobs, connected } = useRoutines(scope);
+  // the owner's list: an id copied into two profiles would otherwise resolve to the default profile's copy
+  const scope = routineScope(route.params.profile);
+  const { jobs, connected, reload, stopRun, isStopping, notice } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
   // the first chat the result goes to (`bot-chat:<profile>` names another Bot; bare `bot-chat` is the job's own)
@@ -76,6 +78,8 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
 
   const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const next = job ? nextText(job) : '';
+  // a script-only run has no session row, so the job's own live execution counts too
+  const live = !!job && (job.live || !!rows?.some((r) => r.status === 'running'));
   let body: React.ReactNode;
   if (!rows && failure === 'unavailable') {
     body = <Text style={[note, { marginTop: 16, paddingHorizontal: 20 }]}>{'この接続では実行履歴を読み込めません。\nサインインして接続すると表示できます。'}</Text>;
@@ -130,7 +134,8 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
           <RefreshControl refreshing={refreshing} progressViewOffset={top} colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2}
             onRefresh={() => {
               setRefreshing(true);
-              void load().finally(() => setRefreshing(false));
+              // the job too: a script-only run shows only in its live execution
+              void Promise.all([load(), reload()]).finally(() => setRefreshing(false));
             }} />
         }
       >
@@ -144,6 +149,11 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
               </View>
             </View>
           </Card>
+        ) : null}
+        {notice ? <View style={{ marginTop: 12, paddingHorizontal: 16 }}><NoticeLine notice={notice} /></View> : null}
+        {live && job ? (
+          <WideButton label="今回の実行を中止" icon="square" busy={isStopping(job.id)} style={{ marginTop: 12, marginHorizontal: 16 }}
+            onPress={() => void stopRun(job).then(load)} />
         ) : null}
         {body}
       </ScrollView>

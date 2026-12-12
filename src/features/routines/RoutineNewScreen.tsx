@@ -1,25 +1,50 @@
 // D-RoutineNew: a new routine for one Bot — name, instruction, when it runs (8 kinds, each with only the rows it
 // needs; times and counts are picked from chip sheets), where the result goes and whether it reads its last output.
-import React, { useRef, useState } from 'react';
+// With `jobId` it edits that job instead (HTTP only): the same form filled from the server, delivery as a check list
+// that keeps targets it does not know, and 詳細設定 (failure delivery, zone, missed runs, grace, model, provider).
+// Only changed fields are saved, after checking the job is still in its profile's list unchanged.
+import React, { useCallback, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppSwitch, BottomSheet, Card, HeaderCircleButton, ListRow, PressableRow, ScreenHeader, Separator, Tap, TextField,
-  useHeaderPad,
+  AppSwitch, BottomSheet, Card, EmptyState, HeaderCircleButton, ListRow, PressableRow, PrimaryButton, ScreenHeader, Separator,
+  Tap, TextField, useHeaderPad,
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import {
-  composeSchedule, defaultDraft, deliverValue, draftSummary, FREQS, hm, REPEAT_OPTIONS, repeatableFreq, repeatOptionLabel,
-  timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type DeliverChoice, type ScheduleDraft, type Unit,
+  composeSchedule, defaultDraft, deliverValue, draftFromSchedule, draftSummary, FREQS, hm, REPEAT_OPTIONS, repeatableFreq,
+  repeatOptionLabel, timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type DeliverChoice, type Freq, type ScheduleDraft, type Unit,
 } from '../../hermes/routines/routine-format';
-import { CronRefused, createRoutine, routineScope } from '../../hermes/routines/routines-api';
+import {
+  CronRefused, createRoutine, editedKind, HttpRequired, RoutineBusy, RoutineChanged, RoutineGone, RoutinePartlySaved, routineScope,
+  updateRoutine, type Routine,
+} from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Fill } from '../chat/thread/Fill';
-import { AlertLine, Code, useBotName } from './parts';
+import { CheckRow, deliverParts, InputRow, partLabel } from './edit-parts';
+import { AlertLine, Code, Loading, nextText, useBotName, WideButton } from './parts';
+import { useRoutineEdit } from './use-routine-edit';
 
-type SheetKind = 'time' | 'dom' | 'once' | 'every' | 'repeat';
-const SHEET_TITLE: Record<SheetKind, string> = { time: '時刻', dom: '日付', once: '実行まで', every: '間隔', repeat: '回数の上限' };
+type SheetKind = 'time' | 'dom' | 'once' | 'every' | 'repeat' | 'failure' | 'catchup';
+const SHEET_TITLE: Record<SheetKind, string> = {
+  time: '時刻', dom: '日付', once: '実行まで', every: '間隔', repeat: '回数の上限', failure: '失敗時の送信先', catchup: '取りこぼした実行',
+};
+const CATCH_UP: [boolean | null, string][] = [[null, '既定'], [true, '1 回だけ実行'], [false, '実行しない']];
+const catchUpLabel = (v: boolean | null) => CATCH_UP.find(([x]) => x === v)?.[1] ?? '既定';
+/** 詳細設定 of an edit: kept as typed until saved. */
+interface Extra {
+  deliver: string;
+  failureDeliver: string | null;
+  timezone: string;
+  catchUp: boolean | null;
+  grace: string;
+  model: string;
+  provider: string;
+}
+const NO_EXTRA: Extra = { deliver: '', failureDeliver: null, timezone: '', catchUp: null, grace: '', model: '', provider: '' };
+const graceOf = (s: string) => (s.trim() ? Number(s.trim()) : null);
+const graceOk = (s: string) => !s.trim() || (/^\d+$/.test(s.trim()) && Number(s.trim()) <= 1440);
 const ONCE: [number, Unit][] = [[10, 'm'], [30, 'm'], [1, 'h'], [2, 'h'], [6, 'h'], [12, 'h'], [1, 'd'], [3, 'd']];
 const EVERY: [number, Unit][] = [[15, 'm'], [30, 'm'], [1, 'h'], [2, 'h'], [3, 'h'], [6, 'h'], [12, 'h'], [1, 'd']];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
@@ -30,6 +55,15 @@ function failureText(e: unknown): string {
   if (!(e instanceof CronRefused)) return '作成できませんでした。接続を確かめてください';
   return e.message.trim() ? `作成できませんでした: ${e.message.trim()}` : '作成できませんでした';
 }
+function saveFailureText(e: unknown): string {
+  if (e instanceof RoutineChanged) return 'ほかの場所で変更されています。再読込してから編集し直してください';
+  if (e instanceof RoutineGone) return 'このルーティンは見つかりません。削除されたか、完了しています';
+  if (e instanceof RoutinePartlySaved) return '回数の上限のほかは保存しました。回数の上限は保存できませんでした。再読込して確かめてください';
+  if (e instanceof CronRefused) return '保存できませんでした。スケジュール・タイムゾーン・猶予などの入力を確かめてください';
+  if (e instanceof RoutineBusy) return '保存できませんでした。このプロファイルはほかの場所で動いています';
+  if (e instanceof HttpRequired) return 'この接続では編集できません';
+  return '保存できませんでした。接続を確かめてください';
+}
 
 export function RoutineNewScreen({ navigation, route }: RootScreenProps<'RoutineNew'>) {
   const { theme } = useTheme();
@@ -37,7 +71,10 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const top = useHeaderPad();
   const client = useHermesClient();
   const profile = routineScope(route.params?.profile);
-  const bot = useBotName()(profile);
+  const jobId = route.params?.jobId;
+  const nameOf = useBotName();
+  const bot = nameOf(profile);
+
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
   const [draft, setDraft] = useState<ScheduleDraft>(defaultDraft);
@@ -47,22 +84,72 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const [sheet, setSheet] = useState<{ kind: SheetKind; open: boolean }>({ kind: 'time', open: false });
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [extra, setExtra] = useState<Extra>(NO_EXTRA);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const fill = useCallback((job: Routine) => {
+    setName(job.title);
+    setPrompt(job.prompt);
+    setDraft(draftFromSchedule(job.schedule));
+    setRepeat(job.repeat?.times ?? null);
+    setContinuity(job.continuity);
+    setExtra({
+      deliver: job.deliver ?? '', failureDeliver: job.failureDeliver, timezone: job.timezone ?? '', catchUp: job.catchUp,
+      grace: job.graceMinutes === null ? '' : String(job.graceMinutes), model: job.model ?? '', provider: job.provider ?? '',
+    });
+    setFailure(null);
+  }, []);
+  const { base, load, stale, setStale, targets, reload } = useRoutineEdit(jobId, profile, fill);
+  const editing = !!jobId;
+  const more = (patch: Partial<Extra>) => setExtra((x) => ({ ...x, ...patch }));
 
   const set = (patch: Partial<ScheduleDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  const pickFreq = (freq: Freq) => {
+    set({ freq });
+    // leaving a one-off's own limit of 1 for a recurring schedule: no limit (Hermes re-derives it the same way)
+    if (base?.kind === 'once' && !repeatableFreq(f) && repeat === 1 && repeatableFreq(freq)) setRepeat(null);
+  };
   const open = (kind: SheetKind) => setSheet({ kind, open: true });
   const close = () => setSheet((s) => ({ ...s, open: false }));
   const f = draft.freq;
   const time = hm(draft.hour, draft.minute);
   const schedule = composeSchedule(draft);
-  const canSave = !!profile && !!name.trim() && !!prompt.trim() && !!schedule && !saving;
+  // Hermes takes a grace only for a cron schedule (a wall clock that can be missed)
+  const graceShown = !!base && editedKind(base, schedule) === 'cron';
+  // an existing job may run a script or skill with no instruction: an edit keeps that empty instruction
+  const canSave = !!profile && !!name.trim() && (!!prompt.trim() || (editing && !!base && !base.prompt)) && !!schedule && !saving
+    && (!editing || (!!base && load === 'ready' && stale !== 'gone' && (!graceShown || graceOk(extra.grace))));
   const lab = { paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 } as const;
   const sub = { ...fontStyle(), fontSize: 12.5, lineHeight: 18, color: theme.fg2 };
+  const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
 
+  const failed = (text: string) => {
+    setSaving(false);
+    setFailure(text);
+    scroll.current?.scrollTo({ y: 0, animated: true });
+  };
   const save = () => {
     if (!profile || !canSave) return;
     setSaving(true);
     setFailure(null);
+    if (editing) {
+      if (!base) return;
+      updateRoutine(client, base, {
+        title: name, prompt, schedule,
+        // the 回数の上限 row is hidden for a one-off and 詳細: Hermes keeps or re-derives the limit
+        repeat: repeatableFreq(f) ? repeat : undefined,
+        deliver: extra.deliver, failureDeliver: extra.failureDeliver, continuity, timezone: extra.timezone,
+        catchUp: extra.catchUp, graceMinutes: graceOf(extra.grace), model: extra.model, provider: extra.provider,
+      }).then(
+        () => navigation.goBack(),
+        (e: unknown) => {
+          if (e instanceof RoutineChanged) setStale('changed');
+          if (e instanceof RoutinePartlySaved) setStale('partial');
+          if (e instanceof RoutineGone) setStale('gone');
+          failed(saveFailureText(e));
+        },
+      );
+      return;
+    }
     createRoutine(client, {
       profile, title: name, prompt, schedule,
       repeat: repeatableFreq(f) ? repeat : null,
@@ -70,11 +157,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       continuity,
     }).then(
       () => navigation.goBack(),
-      (e: unknown) => {
-        setSaving(false);
-        setFailure(failureText(e));
-        scroll.current?.scrollTo({ y: 0, animated: true });
-      },
+      (e: unknown) => failed(failureText(e)),
     );
   };
 
@@ -109,15 +192,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   if (f === 'once') rows.push(<ListRow key="once" label="実行まで" value={`${draft.onceN} ${UNIT_WORD[draft.onceUnit]}後`} onPress={() => open('once')} />);
   if (f === 'interval') rows.push(<ListRow key="every" label="間隔" value={`${draft.intervalN} ${UNIT_WORD[draft.intervalUnit]}ごと`} onPress={() => open('every')} />);
   if (f === 'advanced') {
-    rows.push(
-      <View key="raw" style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Text style={{ ...fontStyle(), fontSize: 16, lineHeight: 22, color: theme.fg }}>式</Text>
-        <TextInput value={draft.raw} onChangeText={(raw) => set({ raw })} accessibilityLabel="スケジュールの式"
-          placeholder="every 2h · 0 9 * * *" placeholderTextColor={theme.fg2} autoCapitalize="none" autoCorrect={false}
-          cursorColor={theme.fg} selectionColor={theme.badge}
-          style={{ flex: 1, height: 52, padding: 0, textAlign: 'right', ...fontStyle('400', true), fontSize: 14, color: theme.fg }} />
-      </View>,
-    );
+    rows.push(<InputRow key="raw" label="式" value={draft.raw} onChangeText={(raw) => set({ raw })} placeholder="every 2h · 0 9 * * *" mono a11y="スケジュールの式" />);
   }
   if (repeatableFreq(f)) rows.push(<ListRow key="repeat" label="回数の上限" value={repeatOptionLabel(repeat)} onPress={() => open('repeat')} />);
 
@@ -144,12 +219,47 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
         return <Choices label="間隔" columns={4}
           items={EVERY.map(([n, u]) => ({ key: n + u, text: `${n} ${UNIT_WORD[u]}ごと`, on: draft.intervalN === n && draft.intervalUnit === u, pick: pickThen(() => set({ intervalN: n, intervalUnit: u })) }))} />;
       case 'repeat':
+        // an edited job's own limit stays pickable when it is none of the presets
         return <Choices label="回数の上限" columns={3}
-          items={REPEAT_OPTIONS.map((n) => ({ key: String(n), text: repeatOptionLabel(n), on: repeat === n, pick: pickThen(() => setRepeat(n)) }))} />;
+          items={[...REPEAT_OPTIONS, ...(repeat && !REPEAT_OPTIONS.includes(repeat) ? [repeat] : [])]
+            .map((n) => ({ key: String(n), text: repeatOptionLabel(n), on: repeat === n, pick: pickThen(() => setRepeat(n)) }))} />;
+      case 'failure':
+        return <Choices label="失敗時の送信先" columns={2}
+          items={failureOptions.map((v) => ({ key: v ?? '', text: v ? deliverText(v) : '成功時と同じ', on: extra.failureDeliver === v, pick: pickThen(() => more({ failureDeliver: v })) }))} />;
+      case 'catchup':
+        return <Choices label="取りこぼした実行" columns={3}
+          items={CATCH_UP.map(([v, text]) => ({ key: String(v), text, on: extra.catchUp === v, pick: pickThen(() => more({ catchUp: v })) }))} />;
     }
   };
 
-  const targets: [DeliverChoice, string, string][] = [
+  // edit: delivery as a check list (Bot chat, inbox, the profile's platforms, and any other target the job already has)
+  const platforms = (targets ?? []).filter((t) => !t.id.startsWith('bot-chat'));
+  const known = ['bot-chat', 'inbox', ...platforms.map((t) => t.id)];
+  const extras = deliverParts(base?.deliver).filter((p) => !known.includes(p));
+  const picked = deliverParts(extra.deliver);
+  const external = picked.some((p) => p !== 'inbox' && !p.startsWith('bot-chat'));
+  const label = (p: string) => partLabel(p, bot, nameOf, targets ?? []);
+  function deliverText(v: string | null) {
+    return deliverParts(v).map(label).join('・') || '実行履歴のみ';
+  }
+  const togglePart = (p: string) => more({ deliver: (picked.includes(p) ? picked.filter((q) => q !== p) : [...picked, p]).join(',') });
+  const checks: { part: string; title: string; note: string; disabled?: boolean }[] = [
+    { part: 'bot-chat', title: `${bot}のチャット`, note: `${bot}がメッセージで知らせます` },
+    { part: 'inbox', title: '受信トレイ', note: 'あとから受信トレイで確認します' },
+    // listed is not the same as deliverable: a platform without a home channel cannot be picked
+    ...platforms.map((t) => ({
+      part: t.id, title: t.name, note: t.ready ? 'ホームチャンネルに結果を送ります' : 'ホームチャンネルが未設定です',
+      disabled: !t.ready && !picked.includes(t.id),
+    })),
+    ...extras.map((p) => ({ part: p, title: label(p), note: 'いま設定されている送信先です' })),
+  ];
+  const ready = platforms.filter((t) => t.ready).map((t) => t.id);
+  // `local`: report a failure nowhere but the run history
+  const failureOptions: (string | null)[] = [null, 'bot-chat', 'inbox', ...ready, 'local'];
+  if (extra.failureDeliver && !failureOptions.includes(extra.failureDeliver)) failureOptions.push(extra.failureDeliver);
+  if (base?.failureDeliver && !failureOptions.includes(base.failureDeliver)) failureOptions.push(base.failureDeliver);
+
+  const choices: [DeliverChoice, string, string][] = [
     ['bot-chat', `${bot}のチャットに届ける`, `${bot}がメッセージで知らせます`],
     ['inbox', '受信トレイに届ける', 'あとから受信トレイで確認します'],
     ['both', '両方に届ける', 'チャットと受信トレイの両方に届きます'],
@@ -158,8 +268,27 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false} ref={scroll} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
+        {editing && load !== 'ready' ? (
+          load === 'loading' ? <Loading /> : (
+            <EmptyState icon="cloud-off" style={{ paddingHorizontal: 24, paddingBottom: 40 }}
+              title={load === 'nohttp' ? 'この接続では編集できません' : load === 'gone' ? 'ルーティンが見つかりません' : '読み込めませんでした'}
+              body={load === 'nohttp' ? 'サインインして接続すると編集できます。' : load === 'gone' ? '削除されたか、完了しています。' : undefined}>
+              {load === 'error' ? (
+                <PrimaryButton label="もう一度試す" icon="refresh-cw" onPress={() => void reload()} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+              ) : null}
+            </EmptyState>
+          )
+        ) : <>
         {failure ? <View style={{ marginBottom: 12 }}><AlertLine>{failure}</AlertLine></View> : null}
+        {stale ? (
+          <View style={{ marginBottom: 12, gap: 8 }}>
+            {stale === 'partial' ? null : (
+              <AlertLine>{stale === 'gone' ? 'このルーティンは見つかりません。削除されたか、完了しています' : 'ほかの場所で変更されました。再読込すると、編集中の内容は破棄されます'}</AlertLine>
+            )}
+            {stale === 'gone' ? null : <WideButton label="再読込" icon="refresh-cw" onPress={() => void reload()} />}
+          </View>
+        ) : null}
 
         <TextField label="名前" value={name} onChangeText={setName} placeholder="例: 日次サマリー" />
 
@@ -176,19 +305,42 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
         <View style={{ marginTop: 20, gap: 8 }}>
           <Text accessibilityRole="header" style={lab}>実行するタイミング</Text>
           <Choices label="実行するタイミング" columns={4} raised
-            items={FREQS.map((x) => ({ key: x.value, text: x.label, on: f === x.value, pick: () => set({ freq: x.value }) }))} />
+            items={FREQS.map((x) => ({ key: x.value, text: x.label, on: f === x.value, pick: () => pickFreq(x.value) }))} />
           <Card>{rows.flatMap((r, i) => (i ? [<Separator key={`s${i}`} />, r] : [r]))}</Card>
           <View style={{ paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
             <Text style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{draftSummary(draft, repeat)}</Text>
             <Code>{schedule || '—'}</Code>
           </View>
+          {base ? (
+            <Text style={[note, { paddingHorizontal: 4 }]}>
+              {`${nextText(base) || '次回の予定はありません'}（この端末の時刻）。保存すると、スケジュールとタイムゾーンから計算し直します。`}
+            </Text>
+          ) : null}
         </View>
 
+        {editing ? (
+          <View style={{ marginTop: 20, gap: 8 }}>
+            <Text accessibilityRole="header" style={lab}>結果の送信先</Text>
+            <Card>
+              {checks.map((c, i) => (
+                <React.Fragment key={c.part}>
+                  {i ? <Separator left={50} /> : null}
+                  <CheckRow title={c.title} note={c.note} on={picked.includes(c.part)} disabled={c.disabled} onPress={() => togglePart(c.part)} />
+                </React.Fragment>
+              ))}
+            </Card>
+            {external || !picked.length ? (
+              <Text style={[note, { paddingHorizontal: 4 }]}>
+                {external ? '外部のサービスには、結果をそのまま送ります。送信先の設定を確かめてから選んでください。' : '選ばないときは、実行履歴にだけ残ります。'}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
         <View style={{ marginTop: 20, gap: 8 }}>
           <Text accessibilityRole="header" style={lab}>結果の送信先</Text>
           <Card>
             <View accessibilityRole="radiogroup" accessibilityLabel="結果の送信先">
-              {targets.map(([value, title, note], i) => {
+              {choices.map(([value, title, note], i) => {
                 const on = choice === value;
                 return (
                   <React.Fragment key={value}>
@@ -210,6 +362,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
             </View>
           </Card>
         </View>
+        )}
 
         <Card style={{ marginTop: 16 }}>
           <View style={{ minHeight: 64, paddingLeft: 16, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -220,16 +373,39 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
             <AppSwitch label="前回の続きから実行" value={continuity} onValueChange={setContinuity} />
           </View>
         </Card>
+
+        {editing ? (
+          <View style={{ marginTop: 20, gap: 8 }}>
+            <Text accessibilityRole="header" style={lab}>詳細設定</Text>
+            <Card>
+              {[
+                <ListRow key="failure" label="失敗時の送信先" value={extra.failureDeliver ? deliverText(extra.failureDeliver) : '成功時と同じ'} onPress={() => open('failure')} />,
+                <InputRow key="tz" label="タイムゾーン" value={extra.timezone} onChangeText={(timezone) => more({ timezone })} placeholder="プロファイルの設定" />,
+                <ListRow key="catchup" label="取りこぼした実行" value={catchUpLabel(extra.catchUp)} onPress={() => open('catchup')} />,
+                ...(graceShown
+                  ? [<InputRow key="grace" label="猶予（分）" value={extra.grace} onChangeText={(grace) => more({ grace })} placeholder="自動" keyboardType="number-pad" />]
+                  : []),
+                <InputRow key="model" label="モデル" value={extra.model} onChangeText={(model) => more({ model })} placeholder="プロファイルの設定" />,
+                <InputRow key="provider" label="プロバイダー" value={extra.provider} onChangeText={(provider) => more({ provider })} placeholder="プロファイルの設定" />,
+              ].flatMap((r, i) => (i ? [<Separator key={`s${i}`} />, r] : [r]))}
+            </Card>
+            {!graceShown || graceOk(extra.grace) ? null : <AlertLine>猶予は 0〜1440 分の整数で入力してください</AlertLine>}
+            <Text style={[note, { paddingHorizontal: 4 }]}>
+              {'実行する時刻は、このタイムゾーン（空欄ならプロファイルの設定）で読みます。猶予は、止まっていて逃した実行をどれだけ遅れても行うかです。空欄は Hermes の既定に従います。'}
+            </Text>
+          </View>
+        ) : null}
+        </>}
       </ScrollView>
 
       <ScreenHeader
-        title="新しいルーティン"
-        left={<HeaderCircleButton icon="x" label="作成をやめる" onPress={() => navigation.goBack()} />}
+        title={editing ? 'ルーティンを編集' : '新しいルーティン'}
+        left={<HeaderCircleButton icon="x" label={editing ? '編集をやめる' : '作成をやめる'} onPress={() => navigation.goBack()} />}
         right={
-          <Tap haptic="light" accessibilityLabel="作成" accessibilityState={{ disabled: !canSave, busy: saving }} disabled={!canSave} onPress={save}
+          <Tap haptic="light" accessibilityLabel={editing ? '保存' : '作成'} accessibilityState={{ disabled: !canSave, busy: saving }} disabled={!canSave} onPress={save}
             style={{ height: 44, paddingHorizontal: 18, borderRadius: 22, justifyContent: 'center', backgroundColor: theme.fill, boxShadow: canSave ? theme.elev : undefined }}>
             {canSave ? <Fill radius={22} color={theme.inv} /> : null}
-            <Text style={{ fontSize: 15, ...fontStyle('600'), color: canSave ? theme.invfg : theme.fg2 }}>作成</Text>
+            <Text style={{ fontSize: 15, ...fontStyle('600'), color: canSave ? theme.invfg : theme.fg2 }}>{editing ? '保存' : '作成'}</Text>
           </Tap>
         }
       />

@@ -1,12 +1,19 @@
 // The routine list of one scope for the routine screens: loads on focus (back from RoutineNew too), on connect and on
-// `cron.changed`, keeps the last good list per scope (so RoutineRuns and a revisit start filled), and shows a
-// switch's new value until the gateway confirms it.
+// `cron.changed`, keeps the last good list per scope (so RoutineRuns and a revisit start filled), shows a
+// switch's new value until the gateway confirms it, and runs a job now / stops its live run (one request per job at
+// a time, never retried: a lost answer does not say whether the run started).
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { accountKey, fetchRoutines, removeRoutine, setRoutineEnabled, type Routine } from '../../hermes/routines/routines-api';
+import {
+  accountKey, cancelRoutineRun, fetchRoutines, removeRoutine, runFailureNotice, runNowNotice, setRoutineEnabled, singleFlight,
+  stopNotice, triggerRoutine, type Routine, type RunNotice,
+} from '../../hermes/routines/routines-api';
 
 const cache = new Map<string, Routine[]>();
+// Hermes answers a run-now when the run ends. shortcut: a run longer than this reads as a lost answer; raise it if
+// routines that long are common.
+const RUN_WAIT_MS = 15 * 60_000;
 
 export function useRoutines(scope?: string) {
   const client = useHermesClient();
@@ -23,6 +30,10 @@ export function useRoutines(scope?: string) {
     setJobs(cache.get(key) ?? null);
   }
   const seq = useRef(0);
+  // `run\n<id>` / `stop\n<id>` while that request is out
+  const [pending, setPending] = useState<Record<string, true>>({});
+  // the last run-now / stop result, with the job it is about
+  const [notice, setNotice] = useState<(RunNotice & { jobId: string }) | null>(null);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -75,6 +86,43 @@ export function useRoutines(scope?: string) {
     [client, load],
   );
 
+  const flight = useRef(singleFlight()).current;
+  const once = useCallback((job: Routine, kind: 'run' | 'stop', act: () => Promise<RunNotice>) => {
+    const key = `${kind}\n${job.id}`;
+    return flight(key, async () => {
+      setPending((p) => ({ ...p, [key]: true }));
+      setNotice(null);
+      try {
+        setNotice({ ...(await act()), jobId: job.id });
+      } catch (e) {
+        setNotice({ ...runFailureNotice(e, job, kind), jobId: job.id });
+      } finally {
+        setPending(({ [key]: _, ...rest }) => rest);
+        void load();
+      }
+    });
+  }, [flight, load]);
+
+  /** Runs the job now (a paused one is resumed too: confirm that first). Resolves when the run ends. */
+  const runNow = useCallback((job: Routine) => once(job, 'run', async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), RUN_WAIT_MS);
+    try {
+      return runNowNotice(job, await triggerRoutine(client, job, controller.signal));
+    } finally {
+      clearTimeout(timer);
+    }
+  }), [client, once]);
+
+  /** Stops only the run in flight; the schedule stays. */
+  const stopRun = useCallback((job: Routine) => once(job, 'stop', async () => stopNotice(job, await cancelRoutineRun(client, job))),
+    [client, once]);
+
   const shown = jobs?.map((j) => (j.id in switching ? { ...j, enabled: switching[j.id] } : j)) ?? null;
-  return { jobs: shown, error, refreshing, refresh, reload: load, toggle, remove, connected };
+  return {
+    jobs: shown, error, refreshing, refresh, reload: load, toggle, remove, connected, runNow, stopRun, notice,
+    isRunning: (id: string) => !!pending[`run\n${id}`],
+    isStopping: (id: string) => !!pending[`stop\n${id}`],
+    clearNotice: useCallback(() => setNotice(null), []),
+  };
 }
