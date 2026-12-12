@@ -47,6 +47,8 @@ export interface Routine {
   graceMinutes: number | null;
   model: string | null;
   provider: string | null;
+  /** A run is in flight under a live owner (`live_execution` of the HTTP list): it can be stopped. */
+  live: boolean;
 }
 
 /**
@@ -67,6 +69,9 @@ const ms = (v: unknown) => {
   return Number.isFinite(t) ? t : null;
 };
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+// Hermes also keeps a list form of deliver (`_normalize_deliver_value`); read it as its comma form
+const targetsText = (v: unknown) =>
+  Array.isArray(v) ? v.flatMap((p) => (typeof p === 'string' && p.trim() ? [p.trim()] : [])).join(',') || null : text(v);
 
 /** The schedule string of an HTTP job (`schedule: {kind, expr, minutes, run_at, display}`) or a listed row. */
 function scheduleOf(job: Record<string, unknown>): { schedule: string; runAt: number | null } {
@@ -101,18 +106,19 @@ export function toRoutine(job: Record<string, unknown>, scope?: string): Routine
     lastRunAt: ms(job.last_run_at),
     lastStatus: text(job.last_status),
     issue: text(job.last_fire_error) ?? text(job.last_delivery_error) ?? text(job.last_error) ?? text(job.paused_reason),
-    deliver: text(job.deliver),
+    deliver: targetsText(job.deliver),
     repeat: parseRepeat(job.repeat),
     // `continuity: true` is the job reading its own last output (context_from "self" / its id)
     continuity: job.continuity === true || refs.some((r) => r === 'self' || r === id),
     kind: text(sched?.kind),
     contextFrom: refs,
-    failureDeliver: text(job.failure_deliver),
+    failureDeliver: targetsText(job.failure_deliver),
     timezone: text(job.timezone),
     catchUp: typeof job.catch_up === 'boolean' ? job.catch_up : null,
     graceMinutes: typeof job.grace_minutes === 'number' ? job.grace_minutes : null,
     model: text(job.model),
     provider: text(job.provider),
+    live: !!job.live_execution,
   };
 }
 
@@ -230,6 +236,17 @@ const rows = (raw: unknown, profile: string) =>
   (Array.isArray(raw) ? raw : []).flatMap((j) => (j && typeof j === 'object' ? [toRoutine(j as Record<string, unknown>, profile)] : []));
 
 /**
+ * The job as its own profile's list has it, else RoutineGone. Hermes takes `?profile=` as a hint and acts on any
+ * store holding the id, so every write checks first (a check, not a server lock).
+ */
+async function owned(client: RoutineClient, r: Routine): Promise<Routine> {
+  const profile = ownerOf(r);
+  const fresh = rows(await http<unknown>(client, `/api/cron/jobs${q(profile)}`), profile).find((x) => x?.id === r.id);
+  if (!fresh) throw new RoutineGone();
+  return fresh;
+}
+
+/**
  * One job, fresh from `profile`'s store. Hermes takes `?profile=` as a hint and answers from any store holding the
  * id, so an answer owned by another profile counts as gone.
  */
@@ -244,8 +261,9 @@ export interface RoutineEdit {
   title: string;
   prompt: string;
   schedule: string;
-  /** Run limit; the completed count stays on the server. */
-  repeat: number | null;
+  /** Run limit; the completed count stays on the server. undefined: the form does not show it (Hermes re-derives it
+   * when the schedule kind flips). */
+  repeat?: number | null;
   deliver: string;
   failureDeliver: string | null;
   continuity: boolean;
@@ -265,9 +283,14 @@ export function editOf(r: Routine): RoutineEdit {
 }
 
 const parts = (v: string | null) => (v ?? '').split(',').map((p) => p.trim()).filter((p) => p && p !== 'local').sort().join(',');
+// a failure target of `local` (report nowhere) is not the same as none (report like a success)
+const failParts = (v: string | null) => (v ?? '').split(',').map((p) => p.trim()).filter(Boolean).sort().join(',');
 const opt = (v: string) => v.trim() || null;
-/** A 5-field cron expression: the only kind `grace_minutes` applies to (Hermes 400s it on interval / once). */
-export const isCronSchedule = (s: string) => s.trim().split(/\s+/).length === 5;
+/** A cron expression as Hermes' parse_schedule reads one: the only kind `grace_minutes` applies to (400 otherwise). */
+export function isCronSchedule(s: string): boolean {
+  const f = s.trim().split(/\s+/);
+  return f.length >= 5 && !/^(every|in|once)$/i.test(f[0]) && f.slice(0, 5).every((x) => /^[A-Za-z\d*\-,/]+$/.test(x));
+}
 
 /**
  * The `updates` of `PUT /api/cron/jobs/{id}`: only the fields the form changed, in the stored shape. The name keeps
@@ -280,17 +303,20 @@ export function routineUpdates(base: Routine, e: RoutineEdit): Record<string, un
   if (title && title !== base.title) u.name = base.bot ? routineName(base.bot, title) : title;
   if (e.prompt.trim() && e.prompt.trim() !== base.prompt) u.prompt = e.prompt.trim();
   if (e.schedule.trim() && !sameSchedule(e.schedule, base.schedule)) u.schedule = e.schedule.trim();
-  if (e.repeat !== (base.repeat?.times ?? null)) u.repeat = e.repeat;
+  // a new schedule names the shown limit too: Hermes would otherwise re-derive it when the kind flips
+  if (e.repeat !== undefined && (u.schedule !== undefined || e.repeat !== (base.repeat?.times ?? null))) u.repeat = e.repeat;
   // `local` (the run history only) is what Hermes stores for an empty deliver
   if (parts(e.deliver) !== parts(base.deliver)) u.deliver = e.deliver.trim() || 'local';
-  if (parts(e.failureDeliver) !== parts(base.failureDeliver)) u.failure_deliver = opt(e.failureDeliver ?? '');
+  if (failParts(e.failureDeliver) !== failParts(base.failureDeliver)) u.failure_deliver = opt(e.failureDeliver ?? '');
   if (e.continuity !== base.continuity) {
     const others = base.contextFrom.filter((r) => r !== 'self' && r !== base.id);
     u.context_from = e.continuity ? [...others, 'self'] : others;
   }
   if (opt(e.timezone) !== base.timezone) u.timezone = opt(e.timezone);
   if (e.catchUp !== base.catchUp) u.catch_up = e.catchUp;
-  if (e.graceMinutes !== base.graceMinutes && isCronSchedule(e.schedule)) u.grace_minutes = e.graceMinutes;
+  // off a cron expression a stored grace is dropped: Hermes keeps it and 400s the next zone edit
+  const grace = isCronSchedule(e.schedule) ? e.graceMinutes : null;
+  if (grace !== base.graceMinutes) u.grace_minutes = grace;
   if (opt(e.model) !== base.model) u.model = opt(e.model);
   if (opt(e.provider) !== base.provider) u.provider = opt(e.provider);
   return u;
@@ -298,7 +324,7 @@ export function routineUpdates(base: Routine, e: RoutineEdit): Record<string, un
 
 /** The settings an edit could overwrite (not run bookkeeping such as next / last run or the completed count). */
 const editKey = (r: Routine) =>
-  JSON.stringify([r.bot, r.title, r.prompt, r.schedule, r.runAt, parts(r.deliver), parts(r.failureDeliver), r.repeat?.times ?? null,
+  JSON.stringify([r.bot, r.title, r.prompt, r.schedule, r.runAt, parts(r.deliver), failParts(r.failureDeliver), r.repeat?.times ?? null,
     r.contextFrom, r.timezone, r.catchUp, r.graceMinutes, r.model, r.provider]);
 
 /** Whether two reads of a job have the same settings (an edit form's base is still current). */
@@ -310,8 +336,7 @@ export const sameSettings = (a: Routine, b: Routine) => editKey(a) === editKey(b
  */
 export async function updateRoutine(client: RoutineClient, base: Routine, edit: RoutineEdit): Promise<Routine> {
   const profile = ownerOf(base);
-  const fresh = rows(await http<unknown>(client, `/api/cron/jobs${q(profile)}`), profile).find((r) => r?.id === base.id);
-  if (!fresh) throw new RoutineGone();
+  const fresh = await owned(client, base);
   if (!sameSettings(fresh, base)) throw new RoutineChanged();
   const updates = routineUpdates(base, edit);
   if (!Object.keys(updates).length) return fresh;
@@ -329,12 +354,14 @@ export async function updateRoutine(client: RoutineClient, base: Routine, edit: 
  */
 export async function triggerRoutine(client: RoutineClient, r: Routine, signal?: AbortSignal): Promise<Routine> {
   const profile = ownerOf(r);
+  await owned(client, r);
   const job = await http<unknown>(client, jobPath(r.id, profile, '/trigger'), { method: 'POST', signal });
   return rows([job], profile)[0] ?? { ...r, enabled: false, state: 'completed' };
 }
 
 /** Stops only the run in flight (`POST …/cancel`); the schedule stays. False when nothing was running. */
 export async function cancelRoutineRun(client: RoutineClient, r: Routine): Promise<boolean> {
+  await owned(client, r);
   const res = await http<{ cancelled?: unknown } | null>(client, jobPath(r.id, ownerOf(r), '/cancel'), { method: 'POST' });
   return res?.cancelled === true;
 }
@@ -400,12 +427,17 @@ export function singleFlight() {
   };
 }
 
-/** A run now that answered: the job after the run. */
+/**
+ * A run now that answered: `job` before, `after` the job after the run. A one-off that left the store comes back as
+ * its old record marked completed, so an unchanged last run says nothing about this run's result.
+ */
 export function runNowNotice(job: Routine, after: Routine): RunNotice {
-  if (after.state === 'completed') return { text: `「${job.title}」を実行しました。1 回だけのルーティンは完了しました`, alert: false };
+  const done = after.state === 'completed' ? '。予定していた実行はすべて終わりました' : '';
+  if (after.lastRunAt === job.lastRunAt) return { text: `「${job.title}」を実行しました${done}。結果は実行履歴で確かめてください`, alert: false };
+  if (after.lastStatus === 'cancelled') return { text: `「${job.title}」の実行は中止されました${done}`, alert: false };
   const last = lastResult(after.lastStatus, after.lastRunAt);
-  if (last === 'error' || last === 'half') return { text: `「${job.title}」を実行しました: ${STATUS_WORD[last]}`, alert: true };
-  return { text: `「${job.title}」を実行しました`, alert: false };
+  const bad = last === 'error' || last === 'half';
+  return { text: `「${job.title}」を実行しました${bad ? `: ${STATUS_WORD[last]}` : ''}${done}`, alert: bad };
 }
 
 export function stopNotice(job: Routine, cancelled: boolean): RunNotice {

@@ -13,7 +13,7 @@ import {
 import { useHermesClient } from '../../hermes/client-context';
 import {
   composeSchedule, defaultDraft, deliverValue, draftFromSchedule, draftSummary, FREQS, hm, REPEAT_OPTIONS, repeatableFreq,
-  repeatOptionLabel, timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type DeliverChoice, type ScheduleDraft, type Unit,
+  repeatOptionLabel, timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type DeliverChoice, type Freq, type ScheduleDraft, type Unit,
 } from '../../hermes/routines/routine-format';
 import {
   CronRefused, createRoutine, HttpRequired, isCronSchedule, RoutineBusy, RoutineChanged, RoutineGone, routineScope,
@@ -102,12 +102,18 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const more = (patch: Partial<Extra>) => setExtra((x) => ({ ...x, ...patch }));
 
   const set = (patch: Partial<ScheduleDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  const pickFreq = (freq: Freq) => {
+    set({ freq });
+    // a one-off's limit of 1 is no limit for a recurring schedule (Hermes re-derives it the same way)
+    if (base?.kind === 'once' && repeat === 1 && repeatableFreq(freq)) setRepeat(null);
+  };
   const open = (kind: SheetKind) => setSheet({ kind, open: true });
   const close = () => setSheet((s) => ({ ...s, open: false }));
   const f = draft.freq;
   const time = hm(draft.hour, draft.minute);
   const schedule = composeSchedule(draft);
-  const canSave = !!profile && !!name.trim() && !!prompt.trim() && !!schedule && !saving
+  // an existing job may run a script or skill with no instruction: an edit keeps that empty instruction
+  const canSave = !!profile && !!name.trim() && (!!prompt.trim() || (editing && !!base && !base.prompt)) && !!schedule && !saving
     && (!editing || (!!base && load === 'ready' && stale !== 'gone' && graceOk(extra.grace)));
   const lab = { paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 } as const;
   const sub = { ...fontStyle(), fontSize: 12.5, lineHeight: 18, color: theme.fg2 };
@@ -126,8 +132,8 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       if (!base) return;
       updateRoutine(client, base, {
         title: name, prompt, schedule,
-        // the 回数の上限 row is hidden for a one-off and 詳細: the limit stays as it was
-        repeat: repeatableFreq(f) ? repeat : base.repeat?.times ?? null,
+        // the 回数の上限 row is hidden for a one-off and 詳細: Hermes keeps or re-derives the limit
+        repeat: repeatableFreq(f) ? repeat : undefined,
         deliver: extra.deliver, failureDeliver: extra.failureDeliver, continuity, timezone: extra.timezone,
         catchUp: extra.catchUp, graceMinutes: graceOf(extra.grace), model: extra.model, provider: extra.provider,
       }).then(
@@ -244,7 +250,8 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
     ...extras.map((p) => ({ part: p, title: label(p), note: 'いま設定されている送信先です' })),
   ];
   const ready = platforms.filter((t) => t.ready).map((t) => t.id);
-  const failureOptions: (string | null)[] = [null, 'bot-chat', 'inbox', ...ready];
+  // `local`: report a failure nowhere but the run history
+  const failureOptions: (string | null)[] = [null, 'bot-chat', 'inbox', ...ready, 'local'];
   if (extra.failureDeliver && !failureOptions.includes(extra.failureDeliver)) failureOptions.push(extra.failureDeliver);
   if (base?.failureDeliver && !failureOptions.includes(base.failureDeliver)) failureOptions.push(base.failureDeliver);
 
@@ -292,7 +299,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
         <View style={{ marginTop: 20, gap: 8 }}>
           <Text accessibilityRole="header" style={lab}>実行するタイミング</Text>
           <Choices label="実行するタイミング" columns={4} raised
-            items={FREQS.map((x) => ({ key: x.value, text: x.label, on: f === x.value, pick: () => set({ freq: x.value }) }))} />
+            items={FREQS.map((x) => ({ key: x.value, text: x.label, on: f === x.value, pick: () => pickFreq(x.value) }))} />
           <Card>{rows.flatMap((r, i) => (i ? [<Separator key={`s${i}`} />, r] : [r]))}</Card>
           <View style={{ paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
             <Text style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{draftSummary(draft, repeat)}</Text>

@@ -24,7 +24,8 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const top = useHeaderPad();
   const client = useHermesClient();
   const { jobId } = route.params;
-  const scope = routineScope(undefined);
+  // the owner's list: an id copied into two profiles would otherwise resolve to the default profile's copy
+  const scope = routineScope(route.params.profile);
   const { jobs, connected, stopRun, isStopping, notice } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
@@ -77,7 +78,8 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
 
   const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const next = job ? nextText(job) : '';
-  const live = !!job && !!rows?.some((r) => r.status === 'running');
+  // a script-only run has no session row, so the job's own live execution counts too
+  const live = !!job && (job.live || !!rows?.some((r) => r.status === 'running'));
   let body: React.ReactNode;
   if (!rows && failure === 'unavailable') {
     body = <Text style={[note, { marginTop: 16, paddingHorizontal: 20 }]}>{'この接続では実行履歴を読み込めません。\nサインインして接続すると表示できます。'}</Text>;

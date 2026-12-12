@@ -2,7 +2,7 @@
 // which edits the routine, runs it now (and stops that run), leads to the run history or deletes the routine.
 // Edit / run now / stop are HTTP only, so a dev-attach connection does not offer them.
 import React, { useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PrimaryButton,
@@ -99,7 +99,6 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
     body = (
       <>
         {alert ? <AlertLine>{alert}</AlertLine> : null}
-        {notice ? <NoticeLine notice={notice} /> : null}
         {jobs.map(card)}
         <View style={{ marginTop: 4, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
           <View style={{ height: 20, justifyContent: 'center' }}>
@@ -120,6 +119,8 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
         }
       >
+        {/* above any body: a one-off that finished may have left the list empty */}
+        {notice ? <NoticeLine notice={notice} /> : null}
         {body}
       </ScrollView>
 
@@ -145,6 +146,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
             http={http}
             running={isRunning(job.id)}
             stopping={isStopping(job.id)}
+            notice={notice?.jobId === job.id ? notice : null}
             onEdit={() => {
               setShown(false);
               navigation.navigate('RoutineNew', { profile: job.profile ?? scope, jobId: job.id });
@@ -153,7 +155,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
             onStop={() => void stopRun(job)}
             onRuns={() => {
               setShown(false);
-              navigation.navigate('RoutineRuns', { jobId: job.id });
+              navigation.navigate('RoutineRuns', { jobId: job.id, profile: job.profile ?? scope });
             }}
             onRemove={() => setAsk(true)}
           />
@@ -196,21 +198,23 @@ function runNowBody(job: Routine, to: string): string {
     job.enabled ? `「${job.title}」を今すぐ 1 回実行します。\n次回の予定は変わりません。` : `「${job.title}」の一時停止を解除して、今すぐ実行します。\nこのあとも予定どおり実行されます。`,
     `結果は${to}に届きます。`,
   ];
-  if (job.repeat?.times) lines.push('この実行も回数の上限に数えます。');
   return lines.join('\n');
 }
 
-function RoutineDetail({ job, bot, http, running, stopping, onEdit, onRun, onStop, onRuns, onRemove }: {
-  job: Routine; bot: string; http: boolean; running: boolean; stopping: boolean;
+function RoutineDetail({ job, bot, http, running, stopping, notice, onEdit, onRun, onStop, onRuns, onRemove }: {
+  job: Routine; bot: string; http: boolean; running: boolean; stopping: boolean; notice: { text: string; alert: boolean } | null;
   onEdit: () => void; onRun: () => void; onStop: () => void; onRuns: () => void; onRemove: () => void;
 }) {
   const { theme } = useTheme();
+  const height = useWindowDimensions().height;
+  const live = running || job.live;
   const nameOf = useBotName();
   const last = lastResult(job.lastStatus, job.lastRunAt);
   return (
-    <>
+    <ScrollView style={{ maxHeight: height * 0.72 }} showsVerticalScrollIndicator={false}>
+      {notice ? <View style={{ marginTop: 4 }}><NoticeLine notice={notice} /></View> : null}
       <View style={{ marginTop: 4, paddingHorizontal: 4 }}>
-        <Line label="状態">{job.state === 'completed' ? '完了' : job.enabled ? '有効' : '一時停止中'}</Line>
+        <Line label="状態">{job.state === 'completed' ? '完了' : live ? '実行中' : job.enabled ? '有効' : '一時停止中'}</Line>
         <Line label="スケジュール">
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text numberOfLines={1} style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg }}>{scheduleLabel(job.schedule, job.runAt)}</Text>
@@ -239,7 +243,7 @@ function RoutineDetail({ job, bot, http, running, stopping, onEdit, onRun, onSto
           <WideButton label="編集" icon="square-pen" onPress={onEdit} style={{ marginTop: 16 }} />
           <WideButton label={running ? '実行中…' : job.enabled ? '今すぐ実行' : '再開して今すぐ実行'} icon="play" busy={running} onPress={onRun}
             style={{ marginTop: 8 }} />
-          {running ? <WideButton label="今回の実行を中止" icon="square" busy={stopping} onPress={onStop} style={{ marginTop: 8 }} /> : null}
+          {live ? <WideButton label="今回の実行を中止" icon="square" busy={stopping} onPress={onStop} style={{ marginTop: 8 }} /> : null}
         </>
       ) : null}
       <WideButton label="実行履歴" icon="history" onPress={onRuns} style={{ marginTop: http && job.state !== 'completed' ? 8 : 16 }} />
@@ -249,6 +253,6 @@ function RoutineDetail({ job, bot, http, running, stopping, onEdit, onRun, onSto
           この接続では編集と今すぐ実行はできません。
         </Text>
       )}
-    </>
+    </ScrollView>
   );
 }

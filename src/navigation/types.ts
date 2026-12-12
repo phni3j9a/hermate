@@ -49,7 +49,7 @@ export type RootStackParamList = {
   // 1D Routines & Inbox. Routines without a profile lists every Bot's routines.
   Routines: { profile?: string } | undefined;
   RoutineNew: { profile?: string; jobId?: string } | undefined;
-  RoutineRuns: { jobId: string };
+  RoutineRuns: { jobId: string; profile?: string };
   Inbox: { profile?: string } | undefined;
   // Settings
   Settings: undefined;

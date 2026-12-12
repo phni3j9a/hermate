@@ -32,6 +32,12 @@ const bare = toRoutine({ id: 'b', name: 'バックアップ', schedule: { kind: 
 assert.deepEqual([bare.kind, bare.catchUp, bare.graceMinutes, bare.timezone, bare.failureDeliver, bare.model], ['interval', null, null, null, null, null]);
 assert.deepEqual(bare.contextFrom, ['self']);
 assert.equal(toRoutine({ id: 'c', schedule: 'every 2h' })!.kind, null, '`cron.manage list` rows have no kind');
+// Hermes also stores a list form of deliver; it reads as the comma form, so an edit keeps those targets
+assert.equal(toRoutine({ id: 'd', deliver: ['telegram:123', ' discord ', 3, ''], failure_deliver: ['inbox'] })!.deliver, 'telegram:123,discord');
+assert.equal(toRoutine({ id: 'd', failure_deliver: ['inbox'] })!.failureDeliver, 'inbox');
+assert.equal(toRoutine({ id: 'd', deliver: [] })!.deliver, null);
+assert.equal(base.live, false);
+assert.equal(toRoutine({ ...job, live_execution: { id: 'x1', status: 'running' } })!.live, true);
 
 // ---------------------------------------------------------------- the picker for an existing schedule
 assert(sameSchedule('every 2h', 'every 120m'));
@@ -54,7 +60,8 @@ assert.deepEqual([draftFromSchedule('every 120m').intervalN, draftFromSchedule('
 assert.deepEqual([draftFromSchedule('every 2880m').intervalN, draftFromSchedule('every 2880m').intervalUnit], [2, 'd']);
 assert.deepEqual(draftFromSchedule('0 9 * * 1,3,5').weekdays, [1, 3, 5]);
 assert.equal(draftFromSchedule(' 0 9 * * 6,0 ').raw, '0 9 * * 6,0', 'unsorted days keep the string');
-assert(isCronSchedule('0 9 * * *') && !isCronSchedule('every 2h') && !isCronSchedule('in 30m'));
+assert(isCronSchedule('0 9 * * *') && isCronSchedule('0 8 * * * 0') && isCronSchedule('0 9 * * MON-FRI'));
+for (const x of ['every 2h', 'in 30m', 'once at 2026-12-10 09:00', '2026-12-10T09:00', 'every 2 h x y z']) assert(!isCronSchedule(x), x);
 
 // ---------------------------------------------------------------- PUT updates: only what changed
 const form = editOf(base);
@@ -65,7 +72,10 @@ assert.deepEqual(routineUpdates(base, { ...form, title: '  ' }), {}, 'a blank na
 assert.deepEqual(routineUpdates(base, { ...form, prompt: ' 今日の予定を。 ' }), {}, 'whitespace only is no change');
 assert.deepEqual(routineUpdates(base, { ...form, prompt: '明日の予定を。' }), { prompt: '明日の予定を。' });
 assert.deepEqual(routineUpdates(bare, { ...editOf(bare), schedule: 'every 2h' }), {}, 'the same interval in other units');
-assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *' }), { schedule: '30 6 * * *' });
+// a new schedule names the shown limit too (else Hermes re-derives it on a kind flip); a hidden limit is left to Hermes
+assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *' }), { schedule: '30 6 * * *', repeat: 10 });
+assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *', repeat: undefined }), { schedule: '30 6 * * *' });
+assert.deepEqual(routineUpdates(base, { ...form, repeat: undefined }), {});
 // repeat: the limit only; Hermes keeps the completed count (`_normalize_job_updates`)
 assert.deepEqual(routineUpdates(base, { ...form, repeat: 30 }), { repeat: 30 });
 assert.deepEqual(routineUpdates(base, { ...form, repeat: null }), { repeat: null });
@@ -76,6 +86,10 @@ assert.deepEqual(routineUpdates(base, { ...form, deliver: '' }), { deliver: 'loc
 assert.deepEqual(routineUpdates({ ...base, deliver: 'local' }, { ...form, deliver: '' }), {});
 assert.deepEqual(routineUpdates(base, { ...form, failureDeliver: null }), { failure_deliver: null }, 'clears to the success targets');
 assert.deepEqual(routineUpdates(base, { ...form, failureDeliver: 'telegram' }), { failure_deliver: 'telegram' });
+// a failure target of `local` (report nowhere) is not the same as none (report like a success)
+assert.deepEqual(routineUpdates({ ...base, failureDeliver: 'local' }, { ...form, failureDeliver: null }), { failure_deliver: null });
+assert.deepEqual(routineUpdates(base, { ...form, failureDeliver: 'local' }), { failure_deliver: 'local' });
+assert(!sameSettings(base, { ...base, failureDeliver: 'local' }));
 // continuity edits context_from and keeps its other jobs; `continuity` is create-only and never sent
 assert.deepEqual(routineUpdates(base, { ...form, continuity: false }), { context_from: ['f00d'] });
 assert.deepEqual(routineUpdates({ ...base, contextFrom: ['abc123'] }, { ...form, continuity: false }), { context_from: [] });
@@ -88,7 +102,10 @@ assert.deepEqual(routineUpdates(base, { ...form, catchUp: true }), { catch_up: t
 assert.deepEqual(routineUpdates(base, { ...form, catchUp: null }), { catch_up: null });
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30 }), { grace_minutes: 30 });
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: null }), { grace_minutes: null });
-assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: 'every 2h' }), { schedule: 'every 2h' });
+// off a cron expression the stored grace goes too (Hermes keeps it and 400s the next zone edit)
+assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: 'every 2h', repeat: undefined }), { schedule: 'every 2h', grace_minutes: null });
+assert.deepEqual(routineUpdates({ ...base, graceMinutes: null }, { ...form, graceMinutes: 30, schedule: 'every 2h', repeat: undefined }), { schedule: 'every 2h' });
+assert.deepEqual(routineUpdates(bare, { ...editOf(bare), graceMinutes: 5 }), {}, 'no grace on an interval');
 assert.deepEqual(routineUpdates(base, { ...form, model: '', provider: ' anthropic ' }), { model: null, provider: 'anthropic' });
 for (const e of [form, { ...form, title: 'x', continuity: false, deliver: '', model: 'm' }]) {
   const keys = Object.keys(routineUpdates(base, e));
@@ -188,34 +205,46 @@ const TRIGGER = 'POST /api/cron/jobs/abc123/trigger?profile=hermate-test';
 const CANCEL = 'POST /api/cron/jobs/abc123/cancel?profile=hermate-test';
 {
   const signal = new AbortController().signal;
-  const { client, calls } = fake({ [TRIGGER]: { ...job, last_run_at: '2026-12-09T12:00:00+09:00', last_status: 'ok', repeat: { times: 10, completed: 4 } } });
+  const { client, calls } = fake({ [LIST]: [job], [TRIGGER]: { ...job, last_run_at: '2026-12-09T12:00:00+09:00', last_status: 'ok', repeat: { times: 10, completed: 4 } } });
   const after = await triggerRoutine(client, base, signal);
-  assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [TRIGGER]);
-  assert.equal(calls[0][2]?.signal, signal, 'the caller\'s long deadline replaces the 10 s default');
-  assert.equal(calls[0][2]?.body, undefined);
+  assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [LIST, TRIGGER], 'the owner\'s list first: Hermes would fire another store\'s copy');
+  assert.equal(calls[1][2]?.signal, signal, 'the caller\'s long deadline replaces the 10 s default');
+  assert.equal(calls[1][2]?.body, undefined);
   assert.deepEqual(after.repeat, { times: 10, completed: 4 });
   assert.deepEqual(runNowNotice(base, after), { text: '「朝のブリーフィング」を実行しました', alert: false });
   assert.deepEqual(runNowNotice(base, { ...after, lastStatus: 'error' }), { text: '「朝のブリーフィング」を実行しました: 失敗', alert: true });
   assert.deepEqual(runNowNotice(base, { ...after, lastStatus: 'delivery_failed' }).alert, true);
+  assert.deepEqual(runNowNotice(base, { ...after, lastStatus: 'cancelled' }), { text: '「朝のブリーフィング」の実行は中止されました', alert: false });
+  // the last run of a limited job: its result, then that the schedule is done
+  assert.deepEqual(runNowNotice(base, { ...after, lastStatus: 'error', state: 'completed', enabled: false }),
+    { text: '「朝のブリーフィング」を実行しました: 失敗。予定していた実行はすべて終わりました', alert: true });
+  // not in the owner's list: nothing fired
+  const gone = fake({ [LIST]: [{ ...job, id: 'other' }], [TRIGGER]: job, [CANCEL]: { cancelled: true } });
+  await assert.rejects(triggerRoutine(gone.client, base), RoutineGone);
+  await assert.rejects(cancelRoutineRun(gone.client, base), RoutineGone);
+  assert.deepEqual(gone.calls.map((c) => c[0]), ['GET', 'GET']);
 }
 {
   // a one-off that retired itself after the run: Hermes answers the old record as completed
   const once = { ...job, schedule: { kind: 'once', run_at: '2026-12-09T13:00:00+09:00', display: 'once in 1h' }, repeat: { times: 1, completed: 0 } };
-  const after = await triggerRoutine(fake({ [TRIGGER]: { ...once, enabled: false, state: 'completed' } }).client, toRoutine(once)!);
+  const before = toRoutine(once)!;
+  const after = await triggerRoutine(fake({ [LIST]: [once], [TRIGGER]: { ...once, enabled: false, state: 'completed' } }).client, before);
   assert.equal(after.state, 'completed');
-  assert.deepEqual(runNowNotice(base, after), { text: '「朝のブリーフィング」を実行しました。1 回だけのルーティンは完了しました', alert: false });
-  assert.equal((await triggerRoutine(fake({ [TRIGGER]: null }).client, base)).state, 'completed', 'an empty answer is no crash');
+  // the old record says nothing about this run's result
+  assert.deepEqual(runNowNotice(before, after),
+    { text: '「朝のブリーフィング」を実行しました。予定していた実行はすべて終わりました。結果は実行履歴で確かめてください', alert: false });
+  assert.equal((await triggerRoutine(fake({ [LIST]: [job], [TRIGGER]: null }).client, base)).state, 'completed', 'an empty answer is no crash');
 }
 {
   // 409 (running / claimed, or a provider that cannot force a paused job), 404, and a lost answer: told apart, one request each
-  const failing = (e: Error) => fake({ [TRIGGER]: () => { throw e; }, [CANCEL]: () => { throw e; } });
+  const failing = (e: Error) => fake({ [LIST]: [job], [TRIGGER]: () => { throw e; }, [CANCEL]: () => { throw e; } });
   const busy = failing(httpError(409));
   await assert.rejects(triggerRoutine(busy.client, base), RoutineBusy);
   await assert.rejects(triggerRoutine(failing(httpError(404)).client, base), RoutineGone);
   const lost = failing(TypeError('Network request failed'));
   const err = await triggerRoutine(lost.client, base).catch((e: unknown) => e);
   assert(err instanceof TypeError);
-  assert.equal(lost.calls.length, 1, 'never retried');
+  assert.deepEqual(lost.calls.map((c) => c[0]), ['GET', 'POST'], 'never retried');
   const paused = { ...base, enabled: false, state: 'paused' };
   assert.equal(runFailureNotice(new RoutineBusy(), base, 'run').text, 'すでに実行中か、ほかのスケジューラーが実行しています');
   assert.equal(runFailureNotice(new RoutineBusy(), paused, 'run').text, 'このサーバーでは一時停止中のまま実行できないか、すでに実行中です');
@@ -228,10 +257,10 @@ const CANCEL = 'POST /api/cron/jobs/abc123/cancel?profile=hermate-test';
   await assert.rejects(cancelRoutineRun(busy.client, base), RoutineBusy);
 }
 {
-  const { client, calls } = fake({ [CANCEL]: { success: true, cancelled: true, execution_id: 'x1', job_id: 'abc123' } });
+  const { client, calls } = fake({ [LIST]: [job], [CANCEL]: { success: true, cancelled: true, execution_id: 'x1', job_id: 'abc123' } });
   assert.equal(await cancelRoutineRun(client, base), true);
-  assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [CANCEL]);
-  assert.equal(await cancelRoutineRun(fake({ [CANCEL]: { success: true, cancelled: false, execution_id: null } }).client, base), false);
+  assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [LIST, CANCEL]);
+  assert.equal(await cancelRoutineRun(fake({ [LIST]: [job], [CANCEL]: { success: true, cancelled: false, execution_id: null } }).client, base), false);
   assert.equal(stopNotice(base, false).text, '実行中の処理はありませんでした');
   assert.match(stopNotice(base, true).text, /今回の実行を中止しました。次回は予定どおり/);
 }
@@ -307,7 +336,7 @@ assert.equal(cronJobOfWrite('/api/config?profile=hermate-test'), null);
 {
   // HermesClient under the guard: Hermes takes ?profile= as a hint, so the test store must hold the id before a write
   const sent: string[] = [];
-  const store = [{ id: 'abc123', profile: 'hermate-test' }];
+  const store = [job];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const line = `${init?.method ?? 'GET'} ${url.pathname}${url.search}`;
@@ -336,13 +365,14 @@ assert.equal(cronJobOfWrite('/api/config?profile=hermate-test'), null);
   await assert.rejects(guarded.requestHttp('/api/cron/jobs/abc123/pause?profile=hermate-test', { method: 'POST' }), /Test authority required/);
   assert.deepEqual(sent, ['GET /api/cron/jobs?profile=hermate-test'], 'only the ownership read went out');
   sent.length = 0;
-  // the routines API drives the guarded client end to end
+  // the routines API drives the guarded client end to end: its own list check, then the guard's
   assert.equal(await cancelRoutineRun(guarded, base), false);
-  await assert.rejects(cancelRoutineRun(guarded, { ...base, id: 'beef01' }), /Test authority required/);
-  // unlocked production sends as asked (the routines API does its own list check before an edit)
+  assert.deepEqual(sent, ['GET /api/cron/jobs?profile=hermate-test', 'GET /api/cron/jobs?profile=hermate-test', 'POST /api/cron/jobs/abc123/cancel?profile=hermate-test']);
+  await assert.rejects(cancelRoutineRun(guarded, { ...base, id: 'beef01' }), RoutineGone);
+  // unlocked production sends as asked (the routines API checks the owner's list before each write)
+  const count = sent.length;
   await withSession(false).requestJson('/api/cron/jobs/beef01/trigger?profile=default', { method: 'POST' });
-  assert.equal(sent.at(-1), 'POST /api/cron/jobs/beef01/trigger?profile=default');
-  assert.equal(sent.filter((l) => l.startsWith('GET')).length, 2, 'no ownership read when unlocked');
+  assert.deepEqual(sent.slice(count), ['POST /api/cron/jobs/beef01/trigger?profile=default'], 'no ownership read in the transport when unlocked');
 }
 
 console.log('routines management: ok');

@@ -74,7 +74,7 @@ export function Line({ label, children }: { label: string; children: React.React
 export function TextBox({ children, maxHeight = 180 }: { children: React.ReactNode; maxHeight?: number }) {
   const { theme } = useTheme();
   return (
-    <ScrollView showsVerticalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 6, maxHeight, borderRadius: 16, backgroundColor: theme.fill2 }}
+    <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 6, maxHeight, borderRadius: 16, backgroundColor: theme.fill2 }}
       contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 14 }}>
       {typeof children === 'string' ? <Text selectable style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg }}>{children}</Text> : children}
     </ScrollView>

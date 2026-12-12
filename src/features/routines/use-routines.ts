@@ -32,7 +32,8 @@ export function useRoutines(scope?: string) {
   const seq = useRef(0);
   // `run\n<id>` / `stop\n<id>` while that request is out
   const [pending, setPending] = useState<Record<string, true>>({});
-  const [notice, setNotice] = useState<RunNotice | null>(null);
+  // the last run-now / stop result, with the job it is about
+  const [notice, setNotice] = useState<(RunNotice & { jobId: string }) | null>(null);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -92,9 +93,9 @@ export function useRoutines(scope?: string) {
       setPending((p) => ({ ...p, [key]: true }));
       setNotice(null);
       try {
-        setNotice(await act());
+        setNotice({ ...(await act()), jobId: job.id });
       } catch (e) {
-        setNotice(runFailureNotice(e, job, kind));
+        setNotice({ ...runFailureNotice(e, job, kind), jobId: job.id });
       } finally {
         setPending(({ [key]: _, ...rest }) => rest);
         void load();
