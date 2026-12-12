@@ -153,6 +153,14 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     const problem = checkGroupAttachments(draft.items);
     if (problem) return flash(problem);
     return run(async () => {
+      // In flight, it is no longer a draft: a reopened room must not offer it for a second send.
+      entry.update({ text: undefined });
+      try { await post(room); } catch (e) {
+        setText((v) => v); // still in the box after a failure: keep it as the draft again
+        throw e;
+      }
+    });
+    async function post(room: NonNullable<typeof state>['room']) {
       const words = (to ? `@${to} ` : '') + text.trim();
       const key = JSON.stringify([words, draft.items.map((a) => a.id)]);
       // An unchanged retry reuses the event and upload ids (idempotent); an edited one gets new ids, since an upload
@@ -170,7 +178,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       draft.clear();
       draft.items.forEach((a) => discardFile(a.uri));
       setText('');
-    });
+    }
   }
   function actionCard(a: Action, index: number) {
     const member = 'attempt' in a && room?.members.find((m) => m.member_id === a.attempt.member_id);

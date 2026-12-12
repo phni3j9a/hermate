@@ -10,7 +10,9 @@ type Entry = ReturnType<typeof drafts.open>;
 
 export function useDraft(conversation: string, initialPrompt?: string) {
   const { origin, username } = useAuthState();
-  const id = draftKey({ origin, username }, conversation);
+  // A new chat opened with its own prompt (Home's send, an A-3 edit) keeps what is typed next on screen until it
+  // gets its ID, so the new-conversation draft that Home shares stays untouched.
+  const id = conversation === 'new' && initialPrompt !== undefined ? null : draftKey({ origin, username }, conversation);
   const entry = useMemo(() => drafts.open(id), [id]);
   const [text, display] = useState(() => composerText(entry.read()?.text, initialPrompt));
   const valueRef = useRef(text);
@@ -45,10 +47,10 @@ export function useDraft(conversation: string, initialPrompt?: string) {
     show(next);
   }, [show]);
   useFocusEffect(useCallback(() => {
-    // Home and a blank thread share the new-conversation composer.
-    if (conversation === 'new' && initialPrompt === undefined) show(entry.read()?.text ?? '');
+    // Home and a blank thread share the new-conversation composer (no key, as in dev-attach: keep the box as is).
+    if (id && conversation === 'new') show(entry.read()?.text ?? '');
     return () => { void drafts.flush(); };
-  }, [entry, conversation, initialPrompt, show]));
+  }, [id, entry, conversation, show]));
   return { text, setText, entry };
 }
 
@@ -71,8 +73,10 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
     pending.current = restoring.current = false;
     clearTimeout(retry.current);
   }
+  useEffect(() => stop, []);
+  // Not stopped when rows arrive: an older page loaded by the estimated jump must not cancel the measured one.
   useEffect(() => {
-    if (!ready) { pending.current = true; dragged.current = false; return; }
+    if (!ready) { stop(); pending.current = true; dragged.current = false; return; }
     if (searching) { stop(); return; }
     if (!pending.current || !rows.length) return;
     pending.current = false;
@@ -94,7 +98,6 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
       } else stop();
     };
     retry.current = setTimeout(jump, 0);
-    return stop;
   }, [entry, ready, searching, rows.length, list]);
 
   function record({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
