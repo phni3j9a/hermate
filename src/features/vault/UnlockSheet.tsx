@@ -54,7 +54,7 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
         if (n !== run.current) return;
         setPassword('');
         setBusy(false);
-        setError(describeError(e, '解除できませんでした。マスターパスワードを確かめてください'));
+        setError(describeError(e, '解除できませんでした'));
       },
     );
   };

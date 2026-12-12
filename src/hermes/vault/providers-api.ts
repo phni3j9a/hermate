@@ -319,7 +319,7 @@ export async function saveProviderKey(c: ProvidersClient, slug: string, apiKey: 
   const problem = secretValueProblem(apiKey);
   if (problem) throw Error(problem);
   return guardSecrets(
-    c.writeRpc<ModelSaveKeyResult>('model.save_key', { slug, api_key: apiKey.trim() } satisfies ModelSaveKeyParams), [apiKey]);
+    c.writeRpc<ModelSaveKeyResult>('model.save_key', { slug, api_key: apiKey.trim() } satisfies ModelSaveKeyParams), [apiKey], 'model.save_key');
 }
 /** model.disconnect: removes the provider's env keys and its auth-store logins in the connection's profile. */
 export const disconnectProvider = (c: ProvidersClient, slug: string) =>
@@ -399,22 +399,37 @@ export async function runProviderOauth(c: ProvidersClient, id: string, o: OauthF
   const stop = () => inner.abort();
   o.signal?.addEventListener('abort', stop);
   let openFailed = false;
+  let sessionGone = false;
   try {
     if (o.signal?.aborted) throw new FlowCancelled();
     o.onStarted?.(start);
     o.openUrl(start.url).catch(() => { openFailed = true; inner.abort(); });
     const result = await pollUntil(async () => {
-      const r = await pollProviderOauth(c, id, start.sessionId, o.profile);
-      return r.status === 'pending' ? null : r;
+      try {
+        const r = await pollProviderOauth(c, id, start.sessionId, o.profile);
+        return r.status === 'pending' ? null : r;
+      } catch (e) {
+        const { status, message } = (e ?? {}) as { status?: number; message?: string };
+        // A missing session or a change of connection leaves nothing we can safely cancel.
+        if (status === 404) return { gone: Error(FAILED.expired) };
+        if (status === 401 || message === 'Cancelled' || isHttpUnavailable(e)) return { gone: e };
+        // The browser may be in front for minutes. Keep polling until the device code expires.
+        if (status == null || (status >= 500 && status < 600)) return null;
+        throw e;
+      }
     }, {
       signal: inner.signal, sleep: o.sleep, now: o.now,
       intervalMs: o.intervalMs ?? Math.max(2, start.pollInterval) * 1000,
       timeoutMs: o.timeoutMs ?? Math.min(start.expiresIn, 900) * 1000,
     });
+    if ('gone' in result) {
+      sessionGone = true;
+      throw result.gone;
+    }
     if (result.status !== 'approved') throw Error(FAILED[result.status] ?? 'サインインできませんでした');
     return { account: result.account };
   } catch (e) {
-    await cancelProviderOauth(c, start.sessionId, o.profile).catch(() => {});
+    if (!sessionGone) await cancelProviderOauth(c, start.sessionId, o.profile).catch(() => {});
     if (openFailed) throw Error('ブラウザを開けませんでした');
     throw e;
   } finally {
