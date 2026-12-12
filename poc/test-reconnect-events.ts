@@ -78,7 +78,7 @@ mock.module('../src/components', () => ({
 }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop, TABULAR_NUMS: {} }));
 mock.module('../src/features/routines/parts', () => ({
-  AlertLine: noop, Line: noop, Loading: noop, nextText: noop, ResultMark: noop, ScheduleChip: noop, TextBox: noop,
+  AlertLine: noop, Line: noop, Loading: noop, nextText: noop, NoticeLine: noop, ResultMark: noop, ScheduleChip: noop, TextBox: noop,
   useBotName: () => noop, WideButton: noop,
 }));
 mock.module('../src/features/routines/use-routines', () => ({ useRoutines: () => ({ connected }) }));
