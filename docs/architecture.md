@@ -61,8 +61,10 @@ flowchart LR
 - **Android の非暗号化 Cookie ストアを使わない**: RN Android の `fetch(..., { credentials: 'include' })` は WebView 共有の非暗号化 SQLite（`app_webview/Default/Cookies`）に `HttpOnly` Cookie を書き込む。これを避けるため、**すべての HTTP 通信で `credentials: 'omit'` を徹底**する（`NetworkingModule.kt` で `CookieJar.NO_COOKIES` になる）。
 - **Cookie の保存・再利用・透過更新**: レスポンスの `Set-Cookie`（Android ではカンマ連結されるため `src/hermes/transport/cookies.ts` の `splitSetCookieHeader` で分割）をアプリ内の `CookieJar` で管理し、永続化には **OS の暗号化領域（`expo-secure-store`）のみ**を使う。保存した Cookie は HTTP API（`GET /api/sessions` 等）と WS チケット取得の両方で `Cookie` ヘッダーに付与して再利用し、レスポンスでローテーションされた `Set-Cookie` や削除指示（`Max-Age=0`）を都度反映する。
 - **HTTP 書き込みの `Origin`**: 非ブラウザのネイティブクライアントとして HTTP の Cookie 付き書き込みには `Origin` ヘッダーを付けない（Hermes の `cookie_origin_is_allowed()` は `Origin`・Fetch Metadata なしのネイティブ書き込みを許可し、異オリジンのブラウザ書き込みを 403 で拒否する）。
-- **サインアウト時の破棄**: `POST /auth/logout`（`redirect: 'manual'`、サーバー側でセッション ID を即失効）を呼んだ上で、通信成否にかかわらずローカルの `CookieJar` と `expo-secure-store` を必ず消去する。
+- **サインアウト時の破棄**: `POST /auth/logout`（`redirect: 'manual'`、サーバー側でセッション ID を即失効）を呼んだ上で、通信成否にかかわらずローカルの `CookieJar` と `expo-secure-store` のサインイン情報を必ず消去する。
 - **機密の非出力**: パスワード・Cookie・チケットはログ・通知・クラッシュレポートに一切出力しない。
+
+**アプリロック（任意・既定オフ）**: 有効化・起動時とバックグラウンドからの復帰時（すぐ／1分／5分経過後）に OS の生体認証または端末認証を使う。設定は `expo-secure-store` の端末別キー `hermate.lock.v1` に保存し、サインアウト後も維持する。解除まで画面と通知タップによる遷移を保留する。通知本文の表示設定とは独立し、Android では有効中に履歴プレビューを隠す（API 33 以降は `setRecentsScreenshotEnabled(false)`、旧版は `FLAG_SECURE` で画面キャプチャも制限）。端末の画面ロックが削除された場合は解除時に通知してオフにする。
 
 **WS の接続手順と Profile スコープ**:
 

@@ -1,5 +1,7 @@
 package __APP_PACKAGE__.push
 
+import android.os.Build
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -33,6 +35,22 @@ class HermatePushNativeModule(context: ReactApplicationContext) : ReactContextBa
 
   @ReactMethod
   fun clearMutedProfiles(promise: Promise) = update(promise) { store.clearMuted() }
+
+  // On Android 13+ protect Recents without disabling intentional screenshots.
+  @ReactMethod
+  fun protectRecents(enabled: Boolean, promise: Promise) {
+    reactApplicationContext.runOnUiQueueThread {
+      try {
+        val activity = requireNotNull(reactApplicationContext.currentActivity)
+        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!enabled)
+        else if (enabled) activity.window.addFlags(FLAG_SECURE)
+        else activity.window.clearFlags(FLAG_SECURE)
+        promise.resolve(null)
+      } catch (_: Exception) {
+        promise.reject("E_RECENTS", "Unable to update Recents protection")
+      }
+    }
+  }
 
   @ReactMethod
   fun clearConfig(promise: Promise) = update(promise) { store.clear() }
