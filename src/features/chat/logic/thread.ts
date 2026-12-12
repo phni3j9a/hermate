@@ -216,7 +216,7 @@ function pendingUsers(items: ThreadItem[], pending: Wire[]) {
   return next;
 }
 /** The owner stamps stored user rows with the submission id, including when the submit reply was lost. */
-function storedSubmission(r: TranscriptMessage) {
+export function storedSubmission(r: TranscriptMessage) {
   let meta = r.display_metadata;
   if (typeof meta === 'string') {
     try { meta = JSON.parse(meta); } catch { return undefined; }

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { pendingTail, settleTail, type Mine, type Tail } from '../src/features/bots/chat-tail';
+import { newLive } from '../src/features/bots/live-turn';
 import { cancelPrompt, chatProfile, replaceQueued, steerQueued, steerSession } from '../src/features/chat/logic/api';
 import { busyControl, queueRows, type BusyAction } from '../src/features/chat/logic/queue';
 import { confirmSubmission, submitPayload, type Ledger } from '../src/features/chat/logic/submission';
@@ -73,6 +75,32 @@ reply = Error('timeout');
 await assert.rejects(busyControl(client, 's', replace, profile, retryLedger), /timeout/);
 assert.equal(retryLedger.get('new')?.payload.text, '修正');
 assert.deepEqual(calls.splice(0).map(([m]) => m), ['prompt.replace_queued', 'prompt.replace_queued']);
+// Bot: an uncertain reservation confirmed via pending is not another user turn until it starts.
+const botPending = { input_id: 'input', admission_id: 'a', status: 'queued', text: payload.text } as const;
+const local: Mine = { t: 'mine', key: 'input', text: payload.text, after: 1, done: false, problem: 'uncertain',
+  attachments: [{ id: 'img', kind: 'image', uri: 'file:///a.png', name: 'a.png', mime: 'image/png', size: 42 }] };
+const parked = pendingTail([local], [botPending], []);
+assert.ok(parked[0].t === 'mine' && parked[0].reserved && !parked[0].problem);
+assert.deepEqual(pendingTail(parked, [], []), []); // cancelled
+const botStarted = { ...botPending, status: 'started', execution_generation: 8 } as const;
+const live: Tail = { ...newLive('a', 10), t: 'live' };
+const claimed = pendingTail([live, ...parked], [botStarted], []);
+assert.ok(claimed[0].t === 'mine' && !claimed[0].reserved && claimed[1] === live);
+assert.deepEqual(claimed[0].attachments, local.attachments);
+assert.deepEqual(pendingTail(claimed, [botStarted], []), claimed); // repeated session.info
+assert.deepEqual(pendingTail([live], [{ ...botStarted, steering: true }], []), [live]);
+const replacement = { ...botStarted, input_id: 'new', admission_id: 'b', text: ledger.get('new')!.payload.text };
+assert.deepEqual(pendingTail(parked, [replacement], []).map((x) => x.t === 'mine' && [x.key, x.text]), [['new', '修正']]);
+const botStored = { role: 'user', row_id: 2, text: local.text, display_metadata: { submission_id: 'input' } } as const;
+assert.deepEqual(settleTail(parked, [{ ...botStored, display_metadata: null }], new Set(), false), parked);
+assert.deepEqual(settleTail(claimed, [{ ...botStored, display_metadata: { submission_id: 'other' } }], new Set(), false), claimed);
+for (const display_metadata of [botStored.display_metadata, JSON.stringify(botStored.display_metadata)]) {
+  const page = [{ ...botStored, display_metadata }];
+  const restored = settleTail([local], page, new Set(), true);
+  assert.equal(restored[0].t, 'sent'); // a lost reply, now proven by submission id
+  assert.deepEqual(pendingTail(restored, [botStarted], page), restored);
+  assert.deepEqual(pendingTail([], [botStarted], page), []);
+}
 const started = { ...pending, status: 'started', execution_generation: 7 };
 reply = started;
 assert.ok((await control(promote)).ok);

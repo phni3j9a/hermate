@@ -16,12 +16,16 @@ import { buildChatItems, openCanonicalChat, type ChatItem } from '../../hermes/b
 import { markSeen } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import type { StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
+import type { CanonicalPendingAdmission, StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
+import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { compressSession, runCommand, uuid } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
+import { useBusyQueue } from '../chat/hooks/useBusyQueue';
+import { refusal } from '../chat/logic/queue';
+import { BusyQueue } from '../chat/thread/BusyQueue';
 import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
 import { botCompletions, chatOnly, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
@@ -36,7 +40,7 @@ import { SlashCompletions } from '../chat/thread/SlashCompletions';
 import type { CommandItem, ToolPart } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
-import { settleTail, tailKey, type Mine, type Tail } from './chat-tail';
+import { pendingTail, settleTail, tailKey, type Mine, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -89,7 +93,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // S-7: the context window's fill, a turn the server reports running (any surface's), a compaction in flight,
   // and the lines a compaction leaves in the list (local, like the normal chat's command rows)
   const [usage, setUsage] = useState<ContextUsage | null>(null);
-  const [busy, setBusyState] = useState(false);
+  const [{ busy, generation }, setBusyState] = useState<{ busy: boolean; generation: number | null }>({ busy: false, generation: null });
+  const [pending, setPending] = useState<CanonicalPendingAdmission[]>([]);
+  const [sending, setSending] = useState(false);
+  const sendLock = useRef(false);
   const [compacting, setCompacting] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
@@ -110,7 +117,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const ledger = useRef<Ledger>(new Map());
   // the newest frame sequence seen per session (and its replay epoch: a restarted gateway counts from zero again).
   // A resume snapshot older than it does not undo what those frames told.
-  const marks = useRef(new Map<string, { epoch?: string; seq: number }>());
+  const marks = useRef(new Map<string, { epoch?: string; seq: number; pending?: CanonicalPendingAdmission[]; pendingSeq?: number; running?: boolean; generation?: number }>());
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
@@ -120,9 +127,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
-  const setBusy = useCallback((v: boolean) => { busyRef.current = v; setBusyState(v); }, []);
+  const setBusy = useCallback((v: boolean) => {
+    busyRef.current = v;
+    setBusyState({ busy: v, generation: v ? fence.current.generation : null });
+  }, []);
   const markMine = useCallback((key: string, problem: Mine['problem']) =>
-    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === key ? { ...x, problem, held: false } : x))), []);
+    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === key ? { ...x, problem, held: false, reserved: false } : x))), []);
   const detach = useCallback((s: { sid: string; id: string }) => {
     void client.writeRpc('session.detach', { session_id: s.sid, subscription_id: s.id, profile }).catch(() => {});
   }, [client, profile]);
@@ -173,6 +183,35 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     } catch { /* reaching the top again retries */ } finally { setOlder(false); }
   }, [client, profile, cursor, older, history.sessionId]);
 
+  // A reservation never owns the stop button. Only a started input in this session's ledger can take it.
+  const publishPending = useCallback((session: string, list: CanonicalPendingAdmission[], running: boolean) => {
+    setPending(list);
+    const stored = rowsRef.current;
+    setTail((t) => pendingTail(t, list, stored));
+    for (const p of list) {
+      const key = p?.input_id;
+      if (typeof key !== 'string') continue;
+      const entry = ledger.current.get(key);
+      if (entry?.session !== session) continue;
+      const admission = p.admission_id;
+      if (admission) entry.admission = admission;
+      const cur = ownRef.current;
+      if (admission && p.status === 'unknown') {
+        stuck.current.add(admission);
+        if (cur?.submission === key) {
+          setOwn(null);
+          setTail((t) => t.map((x) => x.t === 'live' && x.id === admission ? { ...x, done: true } : x));
+        }
+        markMine(key, 'uncertain');
+      } else if (p.status === 'queued' || p.steering) {
+        if (cur?.submission === key) setOwn(null);
+      } else if (running && p.status === 'started' && admission && !ended.current.has(admission) && !stuck.current.has(admission)) {
+        setOwn({ ...(cur?.submission === key && cur), submission: key, text: entry.payload.text, admission,
+          gen: p.execution_generation ?? gens.current.get(admission) });
+      }
+    }
+  }, [markMine, setOwn]);
+
   const open = useCallback(async () => {
     const g = ++openSeq.current;
     // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
@@ -212,9 +251,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         storedId = snap.stored_session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
-        if (!newer) {
-          fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
-          setBusy(!!snap.running);
+        if (!newer || sid.current !== id) {
+          fence.current = { revision: snap.revision ?? null, generation: (newer ? mark.generation : undefined) ?? snap.execution_generation ?? null };
+          setBusy((newer ? mark.running : undefined) ?? !!snap.running);
         }
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
@@ -226,7 +265,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           if (x.t === 'live') return idle ? [] : [x];
           const c = checked.get(x.key);
           if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
-          if (c?.outcome === 'sent') return [{ ...x, problem: undefined, held: false, done: idle && !pendingFor(snap.pending, x.key) }];
+          if (c?.outcome === 'sent' && !pendingFor(snap.pending, x.key)) return [{ ...x, problem: undefined, held: false, done: idle }];
+          if (c?.outcome === 'sent') return [x]; // publishPending will position it or keep it reserved
           if (c && idle) return [{ ...x, problem: 'uncertain', held: false }];
           return x.problem || !idle ? [x] : [{ ...x, done: true }];
         }));
@@ -242,10 +282,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           else if (admission !== cur.admission || gen !== cur.gen) setOwn({ ...cur, admission, gen: typeof gen === 'number' ? gen : undefined });
         } else {
           // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
-          const mine = [...checked].find(([, c]) => c.outcome === 'sent' && c.result?.status !== 'terminal' && !over(c.admission));
+          const mine = [...checked].find(([, c]) => c.result?.status === 'started' && !c.result.steering && !over(c.admission));
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
           if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
         }
+        const list = newer && mark.pendingSeq != null && mark.pendingSeq > snap.last_sequence ? mark.pending : snap.pending;
+        publishPending(id, list ?? [], busyRef.current);
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
         if (g !== openSeq.current) return;
@@ -266,7 +308,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (g !== openSeq.current || !alive.current) return;
       if (phaseRef.current === 'ready') toast('Bot Chat を開けませんでした'); else setPhase('error');
     }
-  }, [canWrite, client, profile, detach, load, setOwn, setBusy, finish, toast]);
+  }, [canWrite, client, profile, detach, load, setOwn, setBusy, finish, toast, publishPending]);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -308,16 +350,26 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }), []);
 
   useEffect(() => client.onEvent((e) => {
-    // marked before the session check: the first open's frames may beat the answer that names its session
+    if (e.profile && e.profile !== profile) return;
+    const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
+    // Frames can beat the resume that names this session. A later delta must not erase a pending snapshot.
     if (e.session_id && typeof e.seq === 'number') {
       const m = marks.current.get(e.session_id);
-      if (!m || m.epoch !== e.replay_epoch || e.seq > m.seq) marks.current.set(e.session_id, { epoch: e.replay_epoch, seq: e.seq });
+      if (!m || m.epoch !== e.replay_epoch || e.seq > m.seq) marks.current.set(e.session_id, {
+        ...(m?.epoch === e.replay_epoch && m), epoch: e.replay_epoch, seq: e.seq,
+        ...(Array.isArray(p.pending) && { pending: p.pending, pendingSeq: e.seq }),
+        ...(typeof p.running === 'boolean' && { running: p.running }),
+        ...(type === 'message.start' && { running: true }), ...(type === 'message.complete' && { running: false }),
+        generation: p.execution_generation ?? e.execution_generation ?? (m?.epoch === e.replay_epoch ? m?.generation : undefined),
+      });
     }
     if (!sid.current || e.session_id !== sid.current) return;
-    const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
-      fence.current.generation = e.execution_generation;
+      if (fence.current.generation !== e.execution_generation) {
+        fence.current.generation = e.execution_generation;
+        if (busyRef.current) setBusy(true);
+      }
       if (o?.admission === id && o.gen !== e.execution_generation) setOwn({ ...o, gen: e.execution_generation });
     }
     // a turn's late (replayed) complete must not put back what a newer reading replaced
@@ -329,39 +381,14 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (typeof p.execution_generation === 'number') fence.current.generation = p.execution_generation;
       // an unsequenced (stale) info cannot start a turn again
       if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
-      // S-6: the server's pending[] names our prompts by input_id, even before (or instead of) the submit answer:
-      // their admission is kept for prompt.receipt, and an uncertain one is confirmed
-      const pending = p.pending;
-      const rows = !Array.isArray(pending) ? [] : tailRef.current.flatMap((x) => {
-        const c = x.t === 'mine' ? pendingFor(pending, x.key) : null;
-        return x.t === 'mine' && c ? [{ x, c }] : [];
-      });
-      for (const { x, c } of rows) {
-        const entry = ledger.current.get(x.key);
-        if (entry && c.admission && entry.session === e.session_id) entry.admission = c.admission;
-        if (c.admission && c.outcome === 'uncertain') stuck.current.add(c.admission);
-      }
-      // a turn of ours whose settlement could not be saved is published `unknown` and gets no message.complete
-      const lost = o?.admission && rows.find(({ x, c }) => x.key === o.submission && c.admission === o.admission && c.outcome === 'uncertain');
-      if (lost && o) {
-        setOwn(null);
-        live(o.admission!, (l) => ({ ...l, done: true }), false);
-        markMine(o.submission, 'uncertain');
-      }
-      const found = rows.filter(({ x, c }) => x.problem === 'uncertain' && c.outcome === 'sent');
-      if (found.length) {
-        const keys = new Set(found.map(({ x }) => x.key));
-        setTail((t) => t.map((x) => (x.t === 'mine' && keys.has(x.key) ? { ...x, problem: undefined, held: false } : x)));
-        // the one the server holds is our turn again (stop, and its message.complete settles it)
-        const { x, c } = found[0];
-        if (!ownRef.current && e.seq !== undefined && !(c.admission && (ended.current.has(c.admission) || stuck.current.has(c.admission))))
-          setOwn({ submission: x.key, text: x.text, admission: c.admission, gen: c.generation ?? undefined });
-      }
+      else if (busyRef.current && typeof p.execution_generation === 'number') setBusy(true);
+      if (Array.isArray(p.pending)) publishPending(sid.current, p.pending, e.seq !== undefined && p.running !== false);
     }
     switch (e.type) {
       case 'message.start': case 'message.delta': case 'reasoning.delta':
       case 'tool.start': case 'tool.progress': case 'tool.complete':
         if (id && (!e.type.startsWith('tool.') || p.tool_id)) {
+          if (e.type === 'message.start' && !ended.current.has(id)) setBusy(true);
           const at = Date.now(), type = e.type;
           live(id, (l) => liveFrame(l, type, p, at));
         }
@@ -391,7 +418,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         void openRef.current();
         break;
     }
-  }), [client, live, finish, load, setOwn, setBusy, markMine, toast]);
+  }), [client, profile, live, finish, load, setOwn, setBusy, publishPending, toast]);
 
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
@@ -399,17 +426,20 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], retry?: { key: string; same: boolean }, wire?: string) => {
     const id = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
     const again = retry?.same ? retry.key : undefined;
-    if (!(value || attachments.length) || !id || current() || compactingRef.current
+    const reserve = !!current() || busyRef.current || tailRef.current.some((x) => x.t === 'live' && !x.done);
+    if (!canWrite || !(value || attachments.length) || !id || sendLock.current || (current() && !fromInput) || compactingRef.current
       || (again && !(ledger.current.has(again) && replayable(ledger.current, again, id)))) return;
     const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
-    setOwn(o);
-    if (again) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === again ? { ...x, problem: undefined, held: true } : x)));
+    sendLock.current = true;
+    setSending(true);
+    if (!reserve) setOwn(o);
+    if (again) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === again ? { ...x, problem: undefined, held: true, reserved: reserve } : x)));
     else {
       // a refused bubble sent again is a new prompt: it moves to the end, after what was sent meanwhile
       const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
       setTail((t) => [...(retry ? t.filter((x) => !(x.t === 'mine' && x.key === retry.key)) : t),
-        { t: 'mine', key: submission, text: value, wire, done: false, after, held: true, ...(attachments.length && { attachments }) }]);
+        { t: 'mine', key: submission, text: value, wire, done: false, after, held: true, reserved: reserve, ...(attachments.length && { attachments }) }]);
     }
     if (fromInput) { setText(''); draft.clear(); }
     try {
@@ -419,17 +449,26 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         return { text: promptText(wire ?? value, staged), attachments: staged.attachments };
       });
       const r = await submitPayload(client, id, submission, payload, ledger.current, profile);
+      // A pending update may have already confirmed this submission (or even started a queued turn).
+      if (r.outcome === 'uncertain' && !r.admission && current()?.submission === submission && current()?.admission) return;
       // uncertain: the answer was lost and it may have been admitted, so it is never sent again by itself.
       // A replay the server answers as refused leaves the bubble failed (retried as a new prompt).
       if (r.outcome === 'uncertain' || (r.outcome === 'failed' && again)) {
         if (current()?.submission === submission) setOwn(null);
-        markMine(submission, r.outcome);
+        const problem = r.outcome;
+        setTail((t) => t.map((x) => x.t === 'mine' && x.key === submission && x.held
+          ? { ...x, problem, held: false, reserved: false } : x));
         return;
       }
       if (r.outcome === 'failed') throw Error('送信できませんでした');
       // admitted: from now on its stored row may settle it
-      setTail((t) => t.map((x) => (x.t === 'mine' && x.key === submission ? { ...x, held: false } : x)));
-      if (current()?.submission !== submission) return; // a re-open settled it meanwhile
+      const queued = r.result.status === 'queued';
+      setTail((t) => t.map((x) => (x.t === 'mine' && x.key === submission && x.held ? { ...x, held: false, reserved: queued } : x)));
+      if (queued) {
+        if (current()?.submission === submission && !current()?.admission) setOwn(null);
+        return;
+      }
+      if (sid.current !== id || (current()?.submission !== submission && (!reserve || current()))) return;
       const admission = r.admission;
       const next: Own = { ...o, admission, gen: r.generation ?? (admission ? gens.current.get(admission) : undefined) };
       // a replay of a turn that already ended answers terminal: its rows are stored, no frame will come
@@ -442,15 +481,21 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       } else setOwn(next);
     } catch (e) {
       if (current()?.submission === submission) setOwn(null);
-      toast(sendError(e));
+      const reason = jsonRpcErrorReason(e);
+      const problem = reserve && typeof reason === 'string' ? refusal(reason) : null;
+      toast(problem?.message ?? sendError(e));
+      if (problem?.stale) void openRef.current();
       // Keep retries and command prompts (the input cannot restore a skill body) on their bubbles.
       if (retry || wire != null) return markMine(submission, again ? 'uncertain' : 'failed');
       ledger.current.delete(submission);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
       // the failed words and attachments go back together, and only into an untouched box
       if (fromInput && !textRef.current.trim() && !draftItems.current.length && !draftPicking.current) { setText(value); draft.restore(attachments); }
+    } finally {
+      sendLock.current = false;
+      setSending(false);
     }
-  }, [client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore]);
+  }, [canWrite, client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore]);
   /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
    *  attachments staged again). */
   const retryMine = useCallback((key: string) => {
@@ -491,12 +536,17 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
+  const queue = useBusyQueue({
+    transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
+    runningGeneration: running ? generation ?? own?.gen ?? null : null,
+    disabled: !canWrite || !online || phase !== 'ready' || compacting, refresh: () => void openRef.current(),
+  });
   /** S-7: session.mutate compress against the session's revision and generation (no retry: the paid summary ran
    *  before a conflict is found), as the context sheet's button. The conversation goes on in a new stored segment,
    *  so the canonical session, its transcript and the unread mark (its message count) are read again after it. */
   const compact = useCallback(async (focus = '', report?: (text: string, tone: CommandItem['tone']) => void): Promise<boolean> => {
     const id = sid.current;
-    if (!id || !canWrite || compactingRef.current || ownRef.current || busyRef.current
+    if (!id || !canWrite || compactingRef.current || sendLock.current || ownRef.current || busyRef.current
       || tailRef.current.some((x) => x.t === 'live' && !x.done)) {
       report?.('応答または圧縮の実行中は圧縮できません', 'error');
       return false;
@@ -562,8 +612,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         if (depth >= 4) throw Error('コマンドの別名が循環しています');
         return run(step.line, depth + 1, id);
       }
-      // send() takes ownRef before its first await, including while staging attachments.
-      if (step.kind === 'send' && (ownRef.current || compactingRef.current)) {
+      if (step.kind === 'send' && (sendLock.current || ownRef.current || busyRef.current || compactingRef.current)) {
         note('応答または圧縮の実行中は送れません。終わってからもう一度送ってください', 'error');
         return setText((v) => v || line);
       }
@@ -583,7 +632,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     held.current = undefined;
     const ready = phase === 'ready' && sid.current && canWrite && online;
     if (ready && routeSlash(value.trimStart())) void runSlash(value.trim());
-    else if (ready && !ownRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
+    else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
     else setText((v) => v ? `${value}\n${v}` : value);
   }, [phase, canWrite, online, send, runSlash]);
 
@@ -592,6 +641,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     const list: Row[] = [...base];
     let olderCommands = 0;
     for (const x of tail) {
+      if (x.t === 'mine' && x.reserved) continue;
       if (x.t === 'sent') {
         const i = list.findIndex((v) => v.kind === 'user' && v.key === x.key);
         const row = list[i];
@@ -662,10 +712,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (regenFrom?.skill && regenFrom.wire == null) void runSlash(regenFrom.text);
     else if (regenFrom) void send(regenFrom.text, false, regenAttachments, undefined, regenFrom.wire);
   }, [regenFrom, regenAttachments, send, runSlash]);
-  const canRegen = canWrite && online && !own && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
+  const canRegen = canWrite && online && !running && !sending && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
     && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);
-  const canResend = canWrite && online && phase === 'ready' && !own && !compacting;
+  const canResend = canWrite && online && phase === 'ready' && !own && !sending && !compacting;
 
   const renderItem = useCallback(({ item }: { item: Row }) => {
     switch (item.kind) {
@@ -700,7 +750,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const slash = useSlashCompletions(canWrite && sid.current ? text : '', sid.current, profile);
   const completions = botCompletions(slash.items, slash.replaceFrom);
   const canSend = online && phase === 'ready' && !!sid.current && canWrite
-    && (!!slashLine || ((typed || draft.items.length > 0) && !draft.preparing && !compacting));
+    && (!!slashLine || ((typed || draft.items.length > 0) && !draft.preparing && !compacting && !sending));
+  const submit = () => { if (canSend) void send(text.trim(), true, draft.items); };
   const stoppable = online && own?.gen != null && !own.stopping;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
   const retry = () => {
@@ -754,15 +805,18 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
+        {canWrite && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
+          onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {canWrite ? (
           <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
             placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
             onSend={() => {
               hapticLight();
               if (slashLine) { setText(''); void runSlash(slashLine); }
-              else void send(text.trim(), true, draft.items);
-            }} canSend={canSend}
-            running={!!own && !slashLine} canStop={stoppable} onStop={() => void stop()} />
+              else if (running) queue.choose();
+              else submit();
+            }} canSend={canSend} busySend
+            running={running && !slashLine} canStop={stoppable} onStop={() => void stop()} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
