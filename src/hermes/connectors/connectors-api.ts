@@ -311,9 +311,33 @@ export interface ConnectFlowOptions extends BrowserFlowOptions {
   onStarted?: (opId: string) => void;
 }
 
-/** Shown when the operation ended out of sight and the accounts could not be read to tell how. */
+/** Shown when the operation ended out of sight and the accounts could not tell how. */
 export const CONNECT_UNSURE = '接続できたか確かめられませんでした。一覧で状態を確認してください';
 const GONE = Symbol('gone');
+const UNSURE = Symbol('unsure');
+
+/**
+ * The account a sign-in that settled out of sight left behind (its status says whether it connected), null when none
+ * did, UNSURE when the accounts cannot tell. `id` / `alias` name the account the operation worked on; `prior` is the
+ * list from before the sign-in (null: unread).
+ */
+function settledAccount(
+  after: ConnectorAccountRow[], prior: ConnectorAccountRow[] | null, id: string | null | undefined, alias: string | undefined,
+  reconnect: boolean,
+): ConnectorAccountRow | null | typeof UNSURE {
+  // live accounts active now that were not active before (null: no before-picture to compare with)
+  const fresh = prior && after.filter((a) => !a.disabled && a.status === 'active'
+    && !prior.some((p) => p.connection_id === a.connection_id && p.status === 'active'));
+  const only = (rows: ConnectorAccountRow[] | null) => (!rows || rows.length > 1 ? UNSURE : rows[0] ?? null);
+  if (id) {
+    const row = after.find((a) => a.connection_id === id);
+    // a reconnect may retire the repaired account and carry on as a new one
+    return row?.disabled ? only(fresh && fresh.filter((a) => a.connection_id !== id)) : row ?? null;
+  }
+  if (alias) return after.find((a) => !a.disabled && a.alias === alias) ?? null;
+  // a plain connect makes an unnamed account; another device's named one must not pass for it
+  return only(fresh && (reconnect ? fresh : fresh.filter((a) => !a.alias)));
+}
 
 /**
  * connectors.connect → open the target's connect_url → poll connectors.operation.status (and listen for its
@@ -323,23 +347,26 @@ const GONE = Symbol('gone');
  */
 export async function runConnectFlow(c: ConnectorClient, slug: string, o: ConnectFlowOptions): Promise<ConnectOutcome> {
   const { profile } = o;
-  const start = await startConnect(c, slug, profile, o.reconnect ?? false, o.address);
+  // The accounts before the sign-in, read beside the start (so before the browser opens): they tell what a sign-in
+  // that settled out of sight did when no status named its account.
+  const [start, prior] = await Promise.all([
+    startConnect(c, slug, profile, o.reconnect ?? false, o.address),
+    connectorAccounts(c, profile, slug).then((r) => r.accounts, () => null),
+  ]);
   o.onStarted?.(start.op_id);
   const targetOf = (s: ConnectionOperationStatus) => s.targets.find((t) => t.name === slug) ?? s.targets[0] ?? null;
   const done = (s: ConnectionOperationStatus) => {
     const t = targetOf(s);
     return s.settled || (t !== null && RESOLVED.includes(t.state));
   };
-  if (done(start)) return { ok: targetOf(start)?.state === 'connected', target: targetOf(start), status: start };
-  // Before the user can sign in (the request goes out before the browser opens): which accounts were already active.
-  // Only needed when no status named the account (connection.update never does).
-  const before = connectorAccounts(c, profile, slug).then((r) => r.accounts, () => null);
   let last: ConnectionOperationStatus = start;
+  // connection.update carries no connection_id; the last status's is kept
   const outcome = (s: ConnectionOperationStatus): ConnectOutcome => {
     const t = targetOf(s);
     const id = t?.connection_id ?? targetOf(last)?.connection_id;
     return { ok: t?.state === 'connected', target: t && id ? { ...t, connection_id: id } : t, status: s };
   };
+  if (done(start)) return outcome(start);
   const step = async (): Promise<ConnectionOperationStatus | typeof GONE | null> => {
     try {
       last = await operationStatus(c, start.op_id, profile);
@@ -350,6 +377,26 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
     }
     return done(last) ? last : null;
   };
+  const fromAccounts = async (signal: AbortSignal): Promise<ConnectOutcome> => {
+    const rows = await pollUntil(async () => {
+      try {
+        return (await connectorAccounts(c, profile, slug)).accounts;
+      } catch (e) {
+        if (isTransient(e)) return null;
+        throw e;
+      }
+    }, { ...o, signal, timeoutMs: 30_000 }).catch((e: unknown) => {
+      throw e instanceof FlowCancelled ? e : Error(CONNECT_UNSURE);
+    });
+    const t = targetOf(last);
+    const id = t?.connection_id ?? (o.reconnect ? o.address?.connectionId : undefined);
+    const row = settledAccount(rows.filter((a) => a.connector === slug), prior, id, o.address?.alias, !!o.reconnect);
+    if (row === UNSURE) throw Error(CONNECT_UNSURE);
+    const ok = row?.status === 'active' && !row.disabled;
+    const state: ConnectionTargetState = ok ? 'connected' : 'not_connected';
+    return { ok, target: t ? { ...t, state, connection_id: row?.connection_id ?? t.connection_id } : null, status: { ...last, settled: true } };
+  };
+
   let heard: (s: ConnectionOperationStatus) => void = () => {};
   const update = new Promise<ConnectionOperationStatus>((resolve) => { heard = resolve; });
   const off = c.on?.('connection.update', ({ payload }) => {
@@ -357,47 +404,34 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
   });
   // a slow prepare answers without the link; a later status carries it
   const urlOf = () => last.targets.find((t) => t.connect_url)?.connect_url;
-  let end: ConnectionOperationStatus | typeof GONE;
   try {
-    end = await pollWithBrowser(o, step, urlOf, () => void wakeOperation(c, start.op_id, profile).catch(() => {}), update);
-  } catch (e) {
-    // Only the wait ends. A pending account it may have made is left for the user to remove: no RPC removes it only
-    // while still pending, and a sign-in that finishes meanwhile must not lose its account.
-    await giveUpOperation(c, start.op_id, profile).catch(() => {});
-    throw e;
+    let end: ConnectionOperationStatus | typeof GONE;
+    try {
+      end = await pollWithBrowser(o, step, urlOf, () => void wakeOperation(c, start.op_id, profile).catch(() => {}), update);
+    } catch (e) {
+      // Only the wait ends. A pending account it may have made is left for the user to remove: no RPC removes it only
+      // while still pending, and a sign-in that finishes meanwhile must not lose its account.
+      await giveUpOperation(c, start.op_id, profile).catch(() => {});
+      throw e;
+    }
+    if (end !== GONE) return outcome(end);
+    // Settled while no poll could see it (the app was behind the browser); nothing is left to give up. Its
+    // connection.update may still be on the way: whichever of it and the accounts answers first decides.
+    const reading = new AbortController();
+    const stop = () => reading.abort();
+    o.signal?.addEventListener('abort', stop);
+    if (o.signal?.aborted) stop();
+    try {
+      const fallback = fromAccounts(reading.signal);
+      fallback.catch(() => {});
+      return await Promise.race([fallback, update.then(outcome)]);
+    } finally {
+      o.signal?.removeEventListener('abort', stop);
+      reading.abort();
+    }
   } finally {
     off?.();
   }
-  if (end !== GONE) return outcome(end);
-
-  // Settled while no poll could see it (the app was behind the browser). Nothing is left to give up.
-  const rows = await pollUntil(async () => {
-    try {
-      return (await connectorAccounts(c, profile, slug)).accounts;
-    } catch (e) {
-      if (isTransient(e)) return null;
-      throw e;
-    }
-  }, { ...o, timeoutMs: 30_000 }).catch((e: unknown) => {
-    throw e instanceof FlowCancelled ? e : Error(CONNECT_UNSURE);
-  });
-  const mine = rows.filter((a) => a.connector === slug);
-  const t = targetOf(last);
-  const id = t?.connection_id ?? (o.reconnect ? o.address?.connectionId : undefined);
-  const alias = o.address?.alias;
-  let row: ConnectorAccountRow | undefined;
-  if (id) row = mine.find((a) => a.connection_id === id);
-  else if (alias) row = mine.find((a) => a.alias === alias);
-  else {
-    const prior = await before;
-    if (!prior) throw Error(CONNECT_UNSURE);
-    const wasActive = new Set(prior.filter((a) => a.status === 'active').map((a) => a.connection_id));
-    row = mine.find((a) => a.status === 'active' && !wasActive.has(a.connection_id));
-  }
-  const ok = row?.status === 'active';
-  const state: ConnectionTargetState = ok ? 'connected' : 'not_connected';
-  const target = t ? { ...t, state, connection_id: row?.connection_id ?? t.connection_id } : null;
-  return { ok, target, status: { ...last, settled: true } };
 }
 
 // ---------------------------------------------------------------- MCP OAuth (browser sign-in)

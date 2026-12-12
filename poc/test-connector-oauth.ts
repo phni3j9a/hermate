@@ -129,6 +129,22 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   // without a status naming it, the address does
   reset(gateway([], [acct('c7', 'expired')], [acct('c7', 'active')], op('initiated', { connection_id: undefined })));
   assert.equal((await runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll })).ok, true);
+  // the repaired account was retired and replaced by a new one: that one counts
+  reset(gateway([op('initiated', { connection_id: 'c7' })], [acct('c7', 'expired'), acct('c1', 'active', '仕事')],
+    [{ ...acct('c7', 'expired'), disabled: true }, acct('c1', 'active', '仕事'), acct('c8', 'active')]));
+  const replaced = await runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll });
+  assert.equal(replaced.ok, true);
+  assert.equal(replaced.target?.connection_id, 'c8');
+  // …retired with no before-picture: cannot tell
+  let reads = 0;
+  reset((m) => {
+    if (m === 'connectors.connect') return op('initiated', { connection_id: 'c7' });
+    if (m === 'connectors.operation.status') throw unknownOp();
+    if (m === 'connectors.accounts' && reads++ === 0) throw wsDown();
+    return { accounts: [{ ...acct('c7', 'expired'), disabled: true }, acct('c8', 'active')] };
+  });
+  await assert.rejects(runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll }),
+    (e: Error) => e.message === CONNECT_UNSURE);
   // still expired (the user closed the page): not connected, said plainly
   reset(gateway([], [acct('c7', 'expired')], [acct('c7', 'expired')], op('initiated', { connection_id: 'c7' })));
   const still = await runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll });
@@ -142,6 +158,12 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   const r = await runConnectFlow(watched, 'gmail', { openUrl: async () => {}, ...fastPoll });
   assert.equal(r.ok, true);
   assert.equal(r.target?.connection_id, 'cX');
+  // a named account another device connected meanwhile is not this sign-in's
+  reset(gateway([], [], [acct('w1', 'active', 'work')], op('initiated', { connection_id: undefined })));
+  assert.equal((await runConnectFlow(watched, 'gmail', { openUrl: async () => {}, ...fastPoll })).ok, false);
+  // two unnamed accounts became active: cannot tell which
+  reset(gateway([], [], [acct('cA', 'active'), acct('cB', 'active')], op('initiated', { connection_id: undefined })));
+  await assert.rejects(runConnectFlow(watched, 'gmail', { openUrl: async () => {}, ...fastPoll }), (e: Error) => e.message === CONNECT_UNSURE);
   // nothing new is active → not connected
   reset(gateway([], [acct('c1', 'active')], [acct('c1', 'active')], op('initiated', { connection_id: undefined })));
   assert.equal((await runConnectFlow(watched, 'gmail', { openUrl: async () => {}, ...fastPoll })).ok, false);
@@ -191,6 +213,21 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
 
 // ---------------------------------------------------------------- connection.update ends the wait at once
 {
+  // status already answers 4004 but the settlement is still being broadcast: it decides while the accounts cannot
+  reset((m) => {
+    if (m === 'connectors.connect') return op('initiated', { connection_id: undefined });
+    if (m === 'connectors.operation.status') throw unknownOp();
+    if (m === 'connectors.accounts') { if (calls.filter((c) => c.method === m).length > 1) setTimeout(() => emit({ ...op('connected'), settled: true }), 5); throw wsDown(); }
+    return { status: 'ok' };
+  });
+  const r = await runConnectFlow(watched, 'gmail', { openUrl: async () => {}, intervalMs: 50 });
+  assert.equal(r.ok, true);
+  assert.equal(listening, 0);
+  const reads = count('connectors.accounts');
+  await new Promise((res) => setTimeout(res, 120));
+  assert.equal(count('connectors.accounts'), reads, 'the accounts are no longer read');
+}
+{
   reset((m) => (m === 'connectors.connect' || m === 'connectors.operation.status' ? op('initiated') : { status: 'ok' }));
   const t0 = Date.now();
   const run = runConnectFlow(watched, 'gmail', { openUrl: async () => {}, intervalMs: 60_000 });
@@ -227,10 +264,10 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   reset((m) => (m === 'connectors.connect' ? op('initiated') : m === 'connectors.operation.status' ? { ...op('connected'), settled: true } : { status: 'ok' }));
   const plain: ConnectorClient = { readRpc: client.readRpc.bind(client), writeRpc: client.writeRpc.bind(client) };
   assert.equal((await runConnectFlow(plain, 'gmail', { openUrl: async () => {}, ...fastPoll })).ok, true);
-  // already settled at the start: no listener, no accounts read
+  // already settled at the start: no listener, no polling
   reset(() => ({ ...op('connected'), settled: true }));
   assert.equal((await runConnectFlow(watched, 'gmail', { openUrl: async () => assert.fail('no browser') })).ok, true);
-  assert.deepEqual(calls.map((c) => c.method), ['connectors.connect']);
+  assert.deepEqual(calls.map((c) => c.method), ['connectors.connect', 'connectors.accounts']);
   assert.equal(listening, 0);
 }
 
