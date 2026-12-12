@@ -16,7 +16,7 @@ import {
   repeatOptionLabel, timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type DeliverChoice, type Freq, type ScheduleDraft, type Unit,
 } from '../../hermes/routines/routine-format';
 import {
-  CronRefused, createRoutine, editedKind, HttpRequired, RoutineBusy, RoutineChanged, RoutineGone, routineScope,
+  CronRefused, createRoutine, editedKind, HttpRequired, RoutineBusy, RoutineChanged, RoutineGone, RoutinePartlySaved, routineScope,
   updateRoutine, type Routine,
 } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
@@ -58,6 +58,7 @@ function failureText(e: unknown): string {
 function saveFailureText(e: unknown): string {
   if (e instanceof RoutineChanged) return 'ほかの場所で変更されています。再読込してから編集し直してください';
   if (e instanceof RoutineGone) return 'このルーティンは見つかりません。削除されたか、完了しています';
+  if (e instanceof RoutinePartlySaved) return '回数の上限のほかは保存しました。回数の上限は保存できませんでした。再読込して確かめてください';
   if (e instanceof CronRefused) return '保存できませんでした。スケジュール・タイムゾーン・猶予などの入力を確かめてください';
   if (e instanceof RoutineBusy) return '保存できませんでした。このプロファイルはほかの場所で動いています';
   if (e instanceof HttpRequired) return 'この接続では編集できません';
@@ -141,7 +142,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       }).then(
         () => navigation.goBack(),
         (e: unknown) => {
-          if (e instanceof RoutineChanged) setStale('changed');
+          if (e instanceof RoutineChanged || e instanceof RoutinePartlySaved) setStale('changed');
           if (e instanceof RoutineGone) setStale('gone');
           failed(saveFailureText(e));
         },

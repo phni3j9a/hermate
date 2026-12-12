@@ -205,6 +205,8 @@ export class RunsUnavailable extends HttpRequired {}
 export class RoutineGone extends Error {}
 /** The job's settings changed on the server after the form loaded them: reload before saving. */
 export class RoutineChanged extends Error {}
+/** A split save (see updateRoutine) wrote everything but the run limit. */
+export class RoutinePartlySaved extends Error {}
 /** 409: a run is in flight or another scheduler claimed it, the provider cannot force a paused job, or the profile runs elsewhere. */
 export class RoutineBusy extends Error {}
 
@@ -301,7 +303,8 @@ export function editedKind(base: Pick<Routine, 'schedule' | 'kind'>, schedule: s
   const t = schedule.trim();
   if (base.kind && sameSchedule(t, base.schedule)) return base.kind;
   if (isCronSchedule(t)) return 'cron';
-  if (/^(every\s+)?\d+\s*[mhd]$/i.test(t)) return 'interval';
+  // parse_duration's units; a bare unit is 1 (`every hour`)
+  if (/^(every\s+\d*|\d+)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/i.test(t)) return 'interval';
   if (/^(in|once)\s/i.test(t) || /^\d{4}-\d{2}-\d{2}/.test(t)) return 'once';
   return null;
 }
@@ -317,8 +320,9 @@ export function routineUpdates(base: Routine, e: RoutineEdit): Record<string, un
   if (title && title !== base.title) u.name = base.bot ? routineName(base.bot, title) : title;
   if (e.prompt.trim() && e.prompt.trim() !== base.prompt) u.prompt = e.prompt.trim();
   if (e.schedule.trim() && !sameSchedule(e.schedule, base.schedule)) u.schedule = e.schedule.trim();
-  // a new schedule names the shown limit too: Hermes would otherwise re-derive it when the kind flips
-  if (e.repeat !== undefined && (u.schedule !== undefined || e.repeat !== (base.repeat?.times ?? null))) u.repeat = e.repeat;
+  const kind = editedKind(base, e.schedule);
+  // with a new schedule, the limit is sent unless it is what Hermes would re-derive anyway
+  if (e.repeat !== undefined && e.repeat !== (u.schedule !== undefined ? derivedLimit(base, kind) : base.repeat?.times ?? null)) u.repeat = e.repeat;
   // `local` (the run history only) is what Hermes stores for an empty deliver
   if (parts(e.deliver) !== parts(base.deliver)) u.deliver = e.deliver.trim() || 'local';
   if (failParts(e.failureDeliver) !== failParts(base.failureDeliver)) u.failure_deliver = opt(e.failureDeliver ?? '');
@@ -330,11 +334,19 @@ export function routineUpdates(base: Routine, e: RoutineEdit): Record<string, un
   if (e.catchUp !== base.catchUp) u.catch_up = e.catchUp;
   // grace is for cron only; off it a stored grace is dropped (Hermes keeps it and 400s the next zone edit), and a
   // schedule of unknown kind leaves it as it is
-  const kind = editedKind(base, e.schedule);
   if (kind === 'cron' ? e.graceMinutes !== base.graceMinutes : kind && base.graceMinutes !== null) u.grace_minutes = kind === 'cron' ? e.graceMinutes : null;
   if (opt(e.model) !== base.model) u.model = opt(e.model);
   if (opt(e.provider) !== base.provider) u.provider = opt(e.provider);
   return u;
+}
+
+/** The limit Hermes' `_rederive_repeat_for_schedule_change` leaves for a new schedule of `kind`; undefined: unknown. */
+function derivedLimit(base: Routine, kind: string | null): number | null | undefined {
+  const times = base.repeat?.times ?? null;
+  if (!kind || !base.kind) return undefined;
+  if (kind === base.kind) return times;
+  if (kind === 'once' && times === null) return 1;
+  return kind !== 'once' && base.kind === 'once' && times === 1 ? null : times;
 }
 
 /** The settings an edit could overwrite (not run bookkeeping such as next / last run or the completed count). */
@@ -359,11 +371,12 @@ export async function updateRoutine(client: RoutineClient, base: Routine, edit: 
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: u }),
   });
   // Hermes v0.23.6 leaves a schedule string sent with `repeat` unparsed, then fails on it (500) when the same update
-  // names a zone or grace (update_job → validate_schedule_knobs), so the limit follows in a second write
-  const split = 'schedule' in updates && 'repeat' in updates && ('timezone' in updates || 'grace_minutes' in updates);
+  // names a zone or grace and a grace is in effect (update_job → validate_schedule_knobs): the limit goes second
+  const grace = 'grace_minutes' in updates ? updates.grace_minutes : base.graceMinutes;
+  const split = 'schedule' in updates && 'repeat' in updates && ('timezone' in updates || 'grace_minutes' in updates) && grace != null;
   const { repeat, ...rest } = updates;
   let job = await put(split ? rest : updates);
-  if (split) job = await put({ repeat });
+  if (split) job = await put({ repeat }).catch(() => { throw new RoutinePartlySaved(); });
   return rows([job], profile)[0] ?? fresh;
 }
 

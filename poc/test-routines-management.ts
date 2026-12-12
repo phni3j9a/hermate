@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { composeSchedule, draftFromSchedule, sameSchedule } from '../src/hermes/routines/routine-format';
 import {
   cancelRoutineRun, CronRefused, editedKind, editOf, fetchDeliveryTargets, fetchRoutine, HttpRequired, isCronSchedule, RoutineBusy,
-  RoutineChanged, RoutineGone, routineUpdates, runFailureNotice, runNowNotice, RunsUnavailable, sameSettings, singleFlight,
+  RoutineChanged, RoutineGone, RoutinePartlySaved, routineUpdates, runFailureNotice, runNowNotice, RunsUnavailable, sameSettings, singleFlight,
   stopNotice, toRoutine, triggerRoutine, updateRoutine, type Routine, type RoutineClient,
 } from '../src/hermes/routines/routines-api';
 import { cronJobOfWrite, HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
@@ -63,7 +63,8 @@ assert.equal(draftFromSchedule(' 0 9 * * 6,0 ').raw, '0 9 * * 6,0', 'unsorted da
 assert(isCronSchedule('0 9 * * *') && isCronSchedule('0 8 * * * 0') && isCronSchedule('0 9 * * MON-FRI'));
 for (const x of ['every 2h', 'in 30m', 'once at 2026-12-10 09:00', '2026-12-10T09:00', 'every 2 h x y z']) assert(!isCronSchedule(x), x);
 for (const [schedule, kind] of [
-  ['0 8 * * *', 'cron'], ['every 2h', 'interval'], ['30m', 'interval'], ['in 30m', 'once'], ['once in 1h', 'once'], ['2026-12-10T09:00', 'once'],
+  ['0 8 * * *', 'cron'], ['every 2h', 'interval'], ['30m', 'interval'], ['every hour', 'interval'], ['every 30 minutes', 'interval'],
+  ['Every 2 Hours', 'interval'], ['every day', 'interval'], ['hour', null], ['in 30m', 'once'], ['once in 1h', 'once'], ['2026-12-10T09:00', 'once'],
   // natural phrases are cron to Hermes; unknown here, so a stored grace is left alone
   ['every monday 9am', null], ['weekdays at 9am', null], ['0 7 * * *', 'cron'],
 ] as const) assert.equal(editedKind(base, schedule), kind, schedule);
@@ -78,9 +79,14 @@ assert.deepEqual(routineUpdates(base, { ...form, title: '  ' }), {}, 'a blank na
 assert.deepEqual(routineUpdates(base, { ...form, prompt: ' 今日の予定を。 ' }), {}, 'whitespace only is no change');
 assert.deepEqual(routineUpdates(base, { ...form, prompt: '明日の予定を。' }), { prompt: '明日の予定を。' });
 assert.deepEqual(routineUpdates(bare, { ...editOf(bare), schedule: 'every 2h' }), {}, 'the same interval in other units');
-// a new schedule names the shown limit too (else Hermes re-derives it on a kind flip); a hidden limit is left to Hermes
-assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *' }), { schedule: '30 6 * * *', repeat: 10 });
+// with a new schedule the limit is sent only when it differs from what Hermes re-derives; a hidden limit is left to Hermes
+assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *' }), { schedule: '30 6 * * *' }, 'same kind keeps the limit');
+assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *', repeat: 3 }), { schedule: '30 6 * * *', repeat: 3 });
 assert.deepEqual(routineUpdates(base, { ...form, schedule: '30 6 * * *', repeat: undefined }), { schedule: '30 6 * * *' });
+const oneOff = toRoutine({ id: 'o1', schedule: { kind: 'once', run_at: '2026-12-10T09:00:00+09:00', display: 'once in 1h' }, repeat: { times: 1, completed: 0 } })!;
+assert.deepEqual(routineUpdates(oneOff, { ...editOf(oneOff), schedule: '0 9 * * *', repeat: null }), { schedule: '0 9 * * *' }, 'once → cron: Hermes lifts the 1');
+assert.deepEqual(routineUpdates(oneOff, { ...editOf(oneOff), schedule: '0 9 * * *', repeat: 1 }), { schedule: '0 9 * * *', repeat: 1 }, 'a 1 kept on purpose');
+assert.deepEqual(routineUpdates(oneOff, { ...editOf(oneOff), schedule: 'every monday 9am', repeat: null }), { schedule: 'every monday 9am', repeat: null }, 'unknown kind: said explicitly');
 assert.deepEqual(routineUpdates(base, { ...form, repeat: undefined }), {});
 // repeat: the limit only; Hermes keeps the completed count (`_normalize_job_updates`)
 assert.deepEqual(routineUpdates(base, { ...form, repeat: 30 }), { repeat: 30 });
@@ -111,7 +117,8 @@ assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: null }), { grace_
 // off a cron expression the stored grace goes too (Hermes keeps it and 400s the next zone edit); an unknown kind keeps it
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: 'every 2h', repeat: undefined }), { schedule: 'every 2h', grace_minutes: null });
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: 'every monday 9am', repeat: undefined }), { schedule: 'every monday 9am' });
-assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: '0 8 * * 1' }), { schedule: '0 8 * * 1', repeat: 10, grace_minutes: 30 });
+assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: '0 8 * * 1' }), { schedule: '0 8 * * 1', grace_minutes: 30 });
+assert.deepEqual(routineUpdates(base, { ...form, schedule: 'every 30 minutes', repeat: undefined }), { schedule: 'every 30 minutes', grace_minutes: null });
 assert.deepEqual(routineUpdates({ ...base, graceMinutes: null }, { ...form, graceMinutes: 30, schedule: 'every 2h', repeat: undefined }), { schedule: 'every 2h' });
 assert.deepEqual(routineUpdates(bare, { ...editOf(bare), graceMinutes: 5 }), {}, 'no grace on an interval');
 assert.deepEqual(routineUpdates(base, { ...form, model: '', provider: ' anthropic ' }), { model: null, provider: 'anthropic' });
@@ -166,6 +173,15 @@ const put = (calls: Call[]) => calls.filter((c) => c[0] === 'PUT');
   const one = fake({ [LIST]: [job], [PUT]: job });
   await updateRoutine(one.client, base, { ...form, schedule: '0 8 * * *', repeat: 5 });
   assert.deepEqual(put(one.calls).map((c) => JSON.parse(String(c[2]?.body))), [{ updates: { schedule: '0 8 * * *', repeat: 5 } }], 'one write otherwise');
+  // no grace in effect: Hermes returns before reading the schedule, so one write
+  const noGrace = { ...job, grace_minutes: undefined };
+  const free = fake({ [LIST]: [noGrace], [PUT]: noGrace });
+  await updateRoutine(free.client, toRoutine(noGrace)!, { ...editOf(toRoutine(noGrace)!), schedule: '0 8 * * *', repeat: 5, timezone: 'Europe/Paris' });
+  assert.equal(put(free.calls).length, 1);
+  // the second write lost: told apart from a plain failure (the rest is saved; reload)
+  let n = 0;
+  const half = fake({ [LIST]: [job], [PUT]: () => { if (n++) throw TypeError('Network request failed'); return job; } });
+  await assert.rejects(updateRoutine(half.client, base, { ...form, schedule: '0 8 * * *', repeat: 5, timezone: 'Europe/Paris' }), RoutinePartlySaved);
 }
 {
   // nothing changed: no PUT
