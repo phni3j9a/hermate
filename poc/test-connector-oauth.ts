@@ -263,6 +263,15 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(count('connectors.operation.status'), polled, 'polling stopped');
   assert.equal(gaveUp(), false);
+  // a late update older than the last status (the operation was retried under the same op_id) does not end it
+  reset((m) => (m === 'connectors.connect' ? { ...op('initiated'), seq: 8 } : m === 'connectors.operation.status' ? { ...op('initiated'), seq: 8 } : { status: 'ok' }));
+  const retried = runConnectFlow(watched, 'gmail', { openUrl: async () => {}, intervalMs: 60_000 });
+  await new Promise((r) => setTimeout(r, 10));
+  emit({ ...op('expired'), seq: 7, target: 'gmail', from: 'initiated', to: 'expired' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(listening, 1, 'the stale expiry is ignored');
+  emit({ ...op('connected'), seq: 9, settled: true });
+  assert.equal((await retried).ok, true);
   // a failed target in the update ends it as not ok
   reset((m) => (m === 'connectors.connect' || m === 'connectors.operation.status' ? op('initiated') : { status: 'ok' }));
   const failing = runConnectFlow(watched, 'gmail', { openUrl: async () => {}, intervalMs: 60_000 });
@@ -312,6 +321,22 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   emit({ ...op('connected'), settled: true });
   assert.equal((await reused).ok, true);
   assert.equal(listening, 0);
+  // once they are in, the known link opens at once, even while the first status is stuck
+  {
+    const stuck = new AbortController();
+    const links: string[] = [];
+    reset((m) => {
+      if (m === 'connectors.connect') return op('initiated');
+      if (m === 'connectors.operation.status') return new Promise(() => {});
+      if (m === 'connectors.accounts') return { accounts: [] };
+      return { status: 'ok' };
+    });
+    const waiting = runConnectFlow(watched, 'gmail', { signal: stuck.signal, openUrl: async (u) => { links.push(u); }, intervalMs: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(links, ['https://portal.example/auth']);
+    stuck.abort();
+    await assert.rejects(waiting, FlowCancelled);
+  }
   // once they are in, the browser opens
   const opened: string[] = [];
   reset((m) => {

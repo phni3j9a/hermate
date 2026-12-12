@@ -375,10 +375,18 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
   let heard: (s: ConnectionOperationStatus) => void = () => {};
   const update = new Promise<ConnectionOperationStatus>((resolve) => { heard = resolve; });
   const off = c.on?.('connection.update', ({ payload }) => {
-    if (payload?.op_id === start.op_id && done(payload)) heard(payload);
+    // a late update older than what a status showed (a retried operation keeps its op_id) is not the end
+    if (payload?.op_id === start.op_id && payload.seq >= last.seq && done(payload)) heard(payload);
   });
+  let waited = false;
   const step = async (): Promise<ConnectionOperationStatus | typeof GONE | null> => {
-    await before; // raced against cancel and connection.update like any poll
+    if (!waited) {
+      // the first round only waits for the accounts (raced against cancel and connection.update like any poll); its
+      // null opens the known link at once, and polling follows
+      await before;
+      waited = true;
+      return null;
+    }
     try {
       last = await operationStatus(c, start.op_id, profile);
     } catch (e) {
