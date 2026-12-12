@@ -226,6 +226,15 @@ export async function detachChat(t: ChatTransport, id: string, sub: string, prof
   map?.delete(sub);
   await t.writeRpc('session.detach', routed({ session_id: id, subscription_id: sub }, profile));
 }
+/** Read the stored rows without replacing the screen's subscription or its display transcript. */
+export async function readChatSnapshot(t: ChatTransport, id: string, profile = chatProfile()) {
+  const s = await resumeChat(t, id, profile);
+  try {
+    return s;
+  } finally {
+    if (s.subscription_id) await detachChat(t, s.session_id, s.subscription_id, profile);
+  }
+}
 export type Fence = { revision?: number | null; generation?: number | null };
 async function counters(t: ChatTransport, id: string, profile = chatProfile()): Promise<Fence> {
   try {
@@ -238,49 +247,68 @@ async function counters(t: ChatTransport, id: string, profile = chatProfile()): 
     };
   } catch (e) {
     if (!noHttp(e)) throw e;
-    const s = await resumeChat(t, id, profile);
-    try {
-      return { revision: s.revision, generation: s.execution_generation };
-    } finally {
-      if (s.subscription_id) await detachChat(t, id, s.subscription_id, profile);
-    }
+    const s = await readChatSnapshot(t, id, profile);
+    return { revision: s.revision, generation: s.execution_generation };
   }
 }
+// A lost reply may hide a committed child. Replay its exact receipt key and fences before reading new counters.
+const pendingBranches = new Map<string, Wire>();
+// storage_unavailable can follow the commit (result projection, the child's auto-resume)
+const unknownOutcome = (e: unknown) => {
+  const reason = (e as { data?: Wire })?.data?.reason;
+  return !reason || reason === 'storage_unavailable';
+};
 export async function mutateSession(
   t: ChatTransport,
   id: string,
-  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress',
+  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress' | 'branch',
   payload: Wire,
   f: Fence = {},
   timeoutMs?: number,
   profile = chatProfile(),
 ) {
-  const fenced = ['delete', 'model', 'reasoning', 'compress'].includes(operation);
+  const fenced = ['delete', 'model', 'reasoning', 'compress', 'branch'].includes(operation);
+  const key = operation === 'branch' ? JSON.stringify([profile, id, operation, payload]) : '';
+  const replay = key && pendingBranches.get(key);
+  if (replay) {
+    try {
+      const result = await t.writeRpc<Wire>('session.mutate', replay, timeoutMs);
+      pendingBranches.delete(key);
+      return result;
+    } catch (e) {
+      if (unknownOutcome(e)) throw e;
+      const reason = (e as { data?: Wire })?.data?.reason;
+      pendingBranches.delete(key);
+      if (reason !== 'revision_conflict' && reason !== 'stale_generation') throw e;
+      f = { generation: f.generation };
+    }
+  }
   let original = f.generation;
   for (let attempt = 0; ; attempt++) {
     if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id, profile);
     if (f.revision == null || (fenced && f.generation == null)) throw Error('セッション情報を取得できません');
     original ??= f.generation;
     if (fenced && original != null && f.generation !== original) throw Error('セッションが更新されました');
+    const params = routed({
+      session_id: id,
+      request_id: uuid(),
+      expected_revision: f.revision,
+      ...(fenced && { expected_generation: f.generation }),
+      operation,
+      payload,
+    }, profile);
     try {
-      const result = await t.writeRpc<Wire>(
-        'session.mutate',
-        routed({
-          session_id: id,
-          request_id: uuid(),
-          expected_revision: f.revision,
-          ...(fenced && { expected_generation: f.generation }),
-          operation,
-          payload,
-        }, profile),
-        timeoutMs,
-      );
+      const result = await t.writeRpc<Wire>('session.mutate', params, timeoutMs);
       if (result.confirm_required || result.status === 'confirmation_required')
         throw Error(
           typeof result.confirm_message === 'string' ? result.confirm_message : 'モデルの変更には確認が必要です',
         );
       return result;
     } catch (e) {
+      if (key && unknownOutcome(e)) {
+        pendingBranches.set(key, params);
+        throw e;
+      }
       // compress is not retried: its paid summary ran before the commit found the conflict
       if (
         attempt || operation === 'compress' ||
@@ -291,6 +319,12 @@ export async function mutateSession(
     }
   }
 }
+export const branchSession = async (t: ChatTransport, id: string, throughMessageId: number, f?: Fence) => {
+  if (!Number.isSafeInteger(throughMessageId) || throughMessageId <= 0) throw Error('invalid_params');
+  const { branched_session_id: child } = await mutateSession(t, id, 'branch', { through_message_id: throughMessageId }, f);
+  if (typeof child !== 'string' || !child.trim() || child.trim() === id) throw Error('分岐先の会話を取得できません');
+  return child.trim();
+};
 export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence) =>
   mutateSession(t, id, 'rename', { title }, f);
 export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence) =>

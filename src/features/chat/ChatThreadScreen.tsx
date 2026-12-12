@@ -4,8 +4,9 @@
 // first send a new chat can still pick its project (the greeting); after that the project is a quiet line on top.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Text, View, type ListRenderItem } from 'react-native';
+import { StackActions } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { HeaderCircleButton, ScreenHeader, Spinner, TAB_ROW, useDockFoot } from '../../components';
+import { AppIcon, BottomSheet, HeaderCircleButton, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ChatStackScreenProps } from '../../navigation/types';
 import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
@@ -21,6 +22,7 @@ import { setSessionModelSwitch } from './session-model-handoff';
 import { useModelOptions } from './hooks/useModelOptions';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
 import { chatProfile, modelOptions, shortModelName, type ApprovalChoice } from './logic/api';
+import { branchError, type BranchTarget } from './logic/branch';
 import { takeHandoff } from './logic/attachments';
 import { baseName, sessionProject, type ProjectChoice } from './logic/projects';
 import { findModel, routeSlash } from './logic/slash';
@@ -30,12 +32,12 @@ import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
-import { useKeyboardHeight } from './thread/hooks';
+import { useCopy, useKeyboardHeight } from './thread/hooks';
 import { Icon } from './thread/Icon';
 import { useComposerDraft, useFlash } from './thread/InputBar';
 import { CommandRow, SystemLine, Turn, UserBubble } from './thread/Messages';
 import { ApprovalCard, ClarifyCard } from './thread/PromptCards';
-import { buildRows, makeAnchor, type NoteAnchor, type Row } from './thread/rows';
+import { buildRows, makeAnchor, type NoteAnchor, type Row, type UserItem } from './thread/rows';
 import { SlashCompletions } from './thread/SlashCompletions';
 import { ThreadSearch, useThreadSearch } from './thread/ThreadSearch';
 import { ToolDetailSheet } from './thread/ToolDetailSheet';
@@ -46,13 +48,16 @@ import { WaitingRow } from './thread/TurnParts';
 /** The mock's room between the status bar and the first message (padding-top 72 under a 28 px status bar). */
 const TOP_ROOM = 72;
 
+type Selection = { item: UserItem; generation: number | null; session: string | null; target?: BranchTarget; reason?: string };
+
 export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'ChatThread'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const storedSessionId = route.params?.storedSessionId;
   const initialPrompt = route.params?.initialPrompt;
   // what Home picked to go with its first prompt (attachments.ts handoff; route params stay plain)
-  const [initialAttachments] = useState(() => takeHandoff(initialPrompt));
+  const edited = route.params?.edited;
+  const [initialAttachments] = useState(() => edited ? [] : takeHandoff(initialPrompt));
   // the project the chat starts in (Home's pick, else プロジェクトなし); read when the session is created
   const [project, setProject] = useState<ProjectChoice>(() => {
     const cwd = route.params?.cwd;
@@ -62,7 +67,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const projects = useProjects();
   // a slash command typed on Home arrives as the initial prompt; what it leaves to this screen comes back here
   const slashUi = useRef<(r: SlashUi) => void>(() => {});
-  const chat = useChatThread({ storedSessionId, initialPrompt, initialAttachments, cwd: project?.cwd, onSlash: (r) => slashUi.current(r) });
+  const chat = useChatThread({ storedSessionId, initialPrompt, edited, initialAttachments, cwd: project?.cwd, onSlash: (r) => slashUi.current(r) });
   const { state } = chat;
   // the hook's functions are new on every render; rows get stable wrappers that call the latest ones
   const live = useRef(chat);
@@ -82,6 +87,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const [picked, setPicked] = useState<{ model: string; provider: string } | null>(null);
   const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelOf(prefs));
   const [text, setText] = useState('');
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [edit, setEdit] = useState<(Selection & { draft: string }) | null>(null);
+  const [branching, setBranching] = useState(false);
+  const branchLock = useRef(false);
+  const { copy } = useCopy();
   const [dock, setDock] = useState(66);
   const [older, setOlder] = useState(false);
   const [toolKey, setToolKey] = useState<string | null>(null);
@@ -130,17 +140,18 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const toolRunning = !!streamingRow?.parts.some(({ part }) => part.type === 'tool' && part.status === 'running');
   const pulse = shown && quiet && !toolRunning && !(tail?.type === 'thinking' && !tail.done);
   const away = state.running && !!state.banner;
-  const canAct = connected && !state.banner && !state.running && !sending;
-  const canRetry = connected && !state.banner && !sending;
+  const canAct = connected && !state.banner && !state.running && !sending && !branching;
+  const canRetry = connected && !state.banner && !sending && !branching && !edit;
+  const blocked = !connected || state.banner ? '接続していません' : !canAct || chat.compacting ? '実行中' : null;
   // regenerate re-sends the last prompt: not one whose attachments are only on the server (no local copy to stage)
   const lastUser = state.items.findLast((i) => i.type === 'user');
   const regenOk = !(lastUser?.type === 'user' && lastUser.attachments?.some((a) => !/^file:/.test(a.uri)));
   const typed = text.trim();
   // a `/command` runs instead of being sent: also during a reply (/stop, /status), and it leaves the attachments be
-  const slashLine = routeSlash(text.trimStart()) ? typed : null;
-  const slash = useSlashCompletions(text, state.sessionId);
-  const canSend = slashLine
-    ? connected && !state.banner && !sending
+  const slashLine = !edit && routeSlash(text.trimStart()) ? typed : null;
+  const slash = useSlashCompletions(edit ? '' : text, state.sessionId);
+  const canSend = edit ? !blocked && !!typed : slashLine
+    ? canRetry
     : canAct && (typed !== '' || draft.items.length > 0) && !draft.preparing;
 
   // "再接続しました" for a moment after an outage ends
@@ -191,8 +202,43 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     }
   };
   slashUi.current = (r) => void onSlashUi(r);
+  const onLongPress = useCallback((item: UserItem) => {
+    const { generation, sessionId } = live.current.state;
+    const selected = { item, generation, session: sessionId };
+    setSelection(selected);
+    void live.current.targetFor(item).then((result) => {
+      setSelection((s) => s === selected ? { ...selected, ...result } : s);
+    }, (e) => setSelection((s) => s === selected ? { ...selected, reason: branchError(e) } : s));
+  }, []);
+  const disabled = blocked || (edit ? '入力を修正中' : selection?.reason || (!selection?.target ? '履歴を確認中…' : null));
+  const fork = async (selected: Selection, initialPrompt?: string) => {
+    if (blocked || branchLock.current || !selected.target) return;
+    const { target, generation, session } = selected;
+    setSelection(null);
+    if (!session || session !== state.sessionId || generation !== state.generation || !state.items.some((i) => i.id === selected.item.id))
+      return showFlash(branchError('stale_generation'));
+    branchLock.current = true;
+    const through = initialPrompt ? target.editThrough : target.branchThrough;
+    if (through == null) {
+      navigation.replace('ChatThread', { initialPrompt, edited: true, cwd: state.cwd || project?.cwd, projectName: where?.name });
+      return;
+    }
+    setBranching(true);
+    const child = await chat.branch(through, target.generation);
+    if (child) {
+      // Another route may have been pushed while the branch was in flight.
+      navigation.dispatch({
+        ...StackActions.replace('ChatThread', { storedSessionId: child, ...(initialPrompt && { initialPrompt, edited: true }) }),
+        source: route.key, target: navigation.getState().key,
+      });
+      return;
+    }
+    branchLock.current = false;
+    setBranching(false);
+  };
   const onSend = () => {
     if (!canSend) return;
+    if (edit) return void fork(edit, typed);
     setText('');
     if (slashLine) {
       void chat.runSlash(slashLine).then((r) => slashUi.current(r));
@@ -251,14 +297,14 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       item.key === search.active && { backgroundColor: theme.blue_t, borderRadius: 16 },
     ]}>
       {item.kind === 'user' ? (
-        <UserBubble item={item.item} canRetry={canRetry} onRetry={onRetry} onDelete={onDelete} />
+        <UserBubble item={item.item} onLongPress={onLongPress} canRetry={canRetry} onRetry={onRetry} onDelete={onDelete} />
       ) : item.kind === 'turn' ? (
         <Turn
           row={item}
           profile={chatProfile()}
           sessionId={state.storedSessionId}
           pulse={pulse && item.key === streamingRow?.key}
-          canAct={canAct}
+          canAct={canAct && !edit}
           canRegen={regenOk}
           onOpenTool={onOpenTool}
           onRegenerate={onRegenerate}
@@ -368,7 +414,9 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       <Composer
         draft={draft}
         profile={chatProfile()}
-        flash={flash}
+        flash={branching ? '会話を分岐しています…' : flash}
+        textOnly={!!edit}
+        locked={branching}
         value={text}
         onChangeText={setText}
         onSend={onSend}
@@ -379,7 +427,20 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         offline={!connected || !!state.banner}
         bottom={bottom}
         onHeight={setDock}
-        notice={notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
+        notice={<>
+          {notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
+          {edit ? (
+            <View style={{ marginHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
+                元の会話は残したまま、新しい会話として送信します。添付は引き継ぎません。
+              </Text>
+              <Tap accessibilityLabel="入力の修正をキャンセル" disabled={branching} onPress={() => { draft.endDictation(); setText(edit.draft); setEdit(null); }}
+                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="x" size={16} color={theme.fg2} />
+              </Tap>
+            </View>
+          ) : null}
+        </>}
       />
 
       {/* over the input bar, outside the composer: Android takes no touch past a parent's bounds */}
@@ -445,7 +506,31 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         }}
       />
 
-      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={bottom + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+      <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
+        {selection && ([
+          { title: '入力を修正して別案を試す', icon: 'square-pen',
+            reason: disabled || (selection.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null),
+            run: () => {
+              if (selection.target?.editText == null) return;
+              setEdit({ ...selection, draft: text }); setText(selection.target.editText); setSelection(null);
+            } },
+          { title: 'この回答までで分岐', icon: 'message-circle',
+            reason: disabled, run: () => void fork(selection) },
+          { title: 'コピー', icon: 'copy', reason: !selection.item.text ? '本文がありません' : null,
+            run: () => { void copy(selection.item.text); setSelection(null); } },
+        ] as const).map(({ title, icon, reason, run }) => (
+          <PressableRow key={title} accessibilityLabel={title} accessibilityHint={reason ?? undefined} accessibilityState={{ disabled: !!reason }}
+            disabled={!!reason} onPress={run} style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <AppIcon name={icon} size={19} color={reason ? theme.fg2 : theme.fg} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: reason ? theme.fg2 : theme.fg }}>{title}</Text>
+              {reason ? <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{reason}</Text> : null}
+            </View>
+          </PressableRow>
+        ))}
+      </BottomSheet>
+
+      <AttachMenu anchor={draft.anchor} visible={!edit && draft.menu} bottom={bottom + dock - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
 

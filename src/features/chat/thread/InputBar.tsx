@@ -150,6 +150,8 @@ export interface InputBarProps {
   onChangeText: (v: string) => void;
   placeholder: string;
   inputLabel?: string;
+  textOnly?: boolean;
+  locked?: boolean;
   onSend: () => void;
   canSend: boolean;
   /** A reply is running: the stop button replaces send. */
@@ -158,13 +160,14 @@ export interface InputBarProps {
   onStop?: () => void;
 }
 
-export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, onSend, canSend, running, canStop, onStop }: InputBarProps) {
+export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, canStop, onStop }: InputBarProps) {
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
-  const hasDraft = value.trim() !== '' || draft.items.length > 0;
+  const hasDraft = value.trim() !== '' || (!textOnly && draft.items.length > 0);
   const showCenteredPlaceholder = !value && !focused;
   return (
     <View
+      pointerEvents={locked ? 'none' : 'auto'}
       style={{
         marginTop: 6,
         marginHorizontal: 14,
@@ -176,15 +179,16 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
         boxShadow: composerShadow(theme.dark),
       }}
     >
-      <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={draft.remove} />
+      {!textOnly && <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={draft.remove} />}
       <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'flex-end' }}>
         {draft.dictating ? (
           <DictateBar onPhase={draft.setDictation} profile={profile} onText={(t) => onChangeText(insertTranscript(value, t))} onClose={draft.endDictation} />
         ) : (
           <>
-            <PlusButton open={draft.menu} onPress={draft.toggleMenu} />
+            <PlusButton disabled={textOnly} open={!textOnly && draft.menu} onPress={draft.toggleMenu} />
             <View style={{ flex: 1, justifyContent: 'center' }}>
               <TextInput
+                editable={!locked}
                 value={value}
                 onChangeText={onChangeText}
                 onFocus={() => setFocused(true)}

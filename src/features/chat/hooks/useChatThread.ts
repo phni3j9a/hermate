@@ -4,6 +4,7 @@ import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
+import { branchError, branchTarget } from '../logic/branch';
 import { compactNote } from '../logic/context';
 import { directiveStep, routeSlash, slashErrorText, type NativeAction } from '../logic/slash';
 import { confirmSubmission, payloadFor, submitPayload, type Ledger } from '../logic/submission';
@@ -11,6 +12,7 @@ import {
   canStop,
   initialThread,
   threadReducer,
+  type ThreadItem,
   type ChatSnapshot,
   type CommandTone,
   type PendingPrompt,
@@ -39,12 +41,14 @@ const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.
 export function useChatThread({
   storedSessionId,
   initialPrompt,
+  edited,
   initialAttachments,
   cwd,
   onSlash,
 }: {
   storedSessionId?: string;
   initialPrompt?: string;
+  edited?: boolean;
   initialAttachments?: Attachment[];
   cwd?: string | null;
   /** What an initial prompt that is a slash command (typed on Home) leaves the screen to do. */
@@ -194,7 +198,7 @@ export function useChatThread({
         if ((prompt.current || firstAttachments.current.length) && !initialSent.current) {
           initialSent.current = true;
           const first = prompt.current ?? '';
-          if (routeSlash(first) && !firstAttachments.current.length) void runSlash(first.trim()).then((r) => slashDone.current?.(r));
+          if (!edited && routeSlash(first) && !firstAttachments.current.length) void runSlash(first.trim()).then((r) => slashDone.current?.(r));
           else void send(first, undefined, firstAttachments.current);
         } else if (storedSessionId) void open(s).catch((e) => fail(s, e));
       } else if (s.dirty && !s.opening && (s.snap || storedSessionId)) {
@@ -254,6 +258,32 @@ export function useChatThread({
     } catch (e) {
       fail(s, e);
       return false;
+    }
+  }
+  async function targetFor(item: Extract<ThreadItem, { type: 'user' }>) {
+    const s = scope.current;
+    if (item.skill || wires.current.has(item.id)) return { reason: 'この発言は分岐できません' };
+    if (item.status !== 'sent' || (!item.id.startsWith('row:') && !item.submissionId)) return { reason: '未保存の発言' };
+    if (!s?.active || !s.snap || s.opening || s.sendLock || latest.current.running || latest.current.banner)
+      return { reason: '履歴を確認できません' };
+    const snap = s.snap;
+    const fresh = await api.readChatSnapshot(client, snap.session_id);
+    if (!s.active || s.snap !== snap) throw Error('セッションが更新されました');
+    return branchTarget(latest.current.items, item.id, fresh, wires.current);
+  }
+  async function branch(through: number, generation: number) {
+    const s = scope.current;
+    if (!s?.active || !s.snap || s.sendLock || s.opening || s.compacting || latest.current.running || latest.current.banner) return;
+    s.sendLock = true;
+    setError(null);
+    try {
+      const child = await api.branchSession(client, s.snap.session_id, through, { generation });
+      if (child === s.snap.stored_session_id) throw Error('分岐先の会話を取得できません');
+      if (s.active) return child;
+    } catch (e) {
+      fail(s, branchError(e));
+    } finally {
+      s.sendLock = false;
     }
   }
   const stop = () =>
@@ -406,6 +436,8 @@ export function useChatThread({
   }
   return {
     state,
+    targetFor,
+    branch,
     send,
     runSlash,
     compact,

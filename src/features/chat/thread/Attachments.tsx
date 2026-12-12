@@ -116,7 +116,7 @@ export function AttachmentStrip({ items, preparing, onRemove }: { items: Attachm
 }
 
 /** The attachments of a sent message, right-aligned over its bubble: image thumbnails, then file pills. */
-export function MessageAttachments({ items, at }: { items: Attachment[]; at?: number }) {
+export function MessageAttachments({ items, at, onLongPress }: { items: Attachment[]; at?: number; onLongPress?: () => void }) {
   const { theme } = useTheme();
   const [open, setOpen] = useState<Attachment | null>(null);
   if (!items.length) return null;
@@ -124,7 +124,7 @@ export function MessageAttachments({ items, at }: { items: Attachment[]; at?: nu
     <View style={{ alignItems: 'flex-end', gap: 6 }}>
       {items.map((a) =>
         a.kind === 'image' && a.uri ? (
-          <Tap key={a.id} accessibilityLabel="添付した画像を開く" onPress={() => setOpen(a)}>
+          <Tap key={a.id} accessibilityLabel="添付した画像を開く" onPress={() => setOpen(a)} onLongPress={onLongPress}>
             <Image source={{ uri: a.uri }} accessibilityIgnoresInvertColors resizeMode="cover"
               style={{ width: 156, height: 104, borderRadius: 20, backgroundColor: theme.fill2 }} />
           </Tap>

@@ -199,7 +199,8 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 - ピン留め: `session.mutate operation:"sidebar"`
 - タイトル変更: `operation:"rename"`
 - 削除: `operation:"delete"`
-- 未確認: 各 `operation` の `payload` の形式。
+- 分岐（A-3・通常 Chat の発言長押し）: `operation:"branch"`, `payload:{through_message_id}`, `expected_generation` 必須 → `{branched_session_id}`。through は**その行を含む**保存行 ID で、物理ターゲット上の有効行のみ（それ以外は `invalid_params`、実行中・キュー中は `session_busy`）。子は cwd・model を引き継ぎ、親は revision が進むだけで履歴は変わらない。境界は表示用の `session.transcript`（tool 行に `row_id` が無い）ではなく、その場で取った `session.resume` の `messages`（保存行）から決め、revision は HTTP `GET /api/sessions/{id}/mutation-snapshot?profile=` の `runtime_revision` を使い `runtime_generation` を resume 時の値と照合する。「入力を修正して別案を試す」は対象発言の直前の保存行まで分岐し（先頭発言なら同じ cwd で新規会話）、編集本文を送信。応答不明（タイムアウト・`storage_unavailable`）の再試行は同じ `request_id`・期待値を再送して二重作成を防ぐ（`persistence/authority/runtime.py` の受領キー）。破壊的な `rewind` は使わない。ソース確認（`persistence/sqlite/authority/_mutation_publish.py`）
+- 未確認: その他の `operation` の `payload` の形式。
 
 #### プロジェクトと作業フォルダ（#53、ソース確認: vendor コミット `a6d60ed`）
 
