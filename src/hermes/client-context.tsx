@@ -1,6 +1,6 @@
 // One HermesClient for the app, wired to the secure auth store. Screens read it through these hooks.
 import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
-import { Linking } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import { authStore } from '../storage/auth-store';
 import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/client';
 import { devTicket } from './transport/ticket';
@@ -24,6 +24,11 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       return true;
     };
     const sub = Linking.addEventListener('url', (e) => attach(e.url));
+    let wasActive = AppState.currentState === 'active';
+    const appState = AppState.addEventListener('change', (state) => {
+      if (!wasActive && state === 'active') void client.reconnectOnForeground().catch(() => {});
+      wasActive = state === 'active';
+    });
     void Linking.getInitialURL()
       .then((url) => mounted && (attach(url) || client.restoreSession()))
       .catch(() => false)
@@ -31,6 +36,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     return () => {
       mounted = false;
       sub.remove();
+      appState.remove();
       client.dispose();
     };
   }, [client]);

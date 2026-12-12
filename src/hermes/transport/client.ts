@@ -90,8 +90,9 @@ const withTimeout = (f: typeof fetch): typeof fetch => (input, init) => {
   return f(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
 };
 // Under TEST_PROFILE_ONLY, readRpc sends only methods that cannot change anything; the rest must use writeRpc.
+// groups.context updates the room; connectors.tools/list can create an identity or mark apps seen.
 const READ_ONLY =
-  /\.(list|describe|info|get|get_asset|status|search|transcript|since|stats|catalog|receipt|options|capabilities|pending|show|accounts|tools|sources|state|log|context|replica_state|thumbnail|download)$/;
+  /^(?!(?:groups\.context|connectors\.(?:tools|list))$).+\.(list|describe|info|get|get_asset|status|search|transcript|since|stats|catalog|receipt|options|capabilities|pending|show|accounts|tools|sources|state|log|context|replica_state|thumbnail|download)$/;
 /** The push pairing route (hermes-mobile-app-connector). Its target profile is only in `?profile=`. */
 export const PUSH_PAIR_PATH = '/api/plugins/hermes-mobile-app-connector/pair';
 /** Phase 2B chat file staging & voice dictation transcription routes (profile-scoped via `?profile=`). */
@@ -139,7 +140,8 @@ export class HermesClient {
   private endpoint?: SocketTicket;
   private generation = 0;
   private identity = 0;
-  private timer?: ReturnType<typeof setTimeout>;
+  // Retained after exhaustion for foreground recovery, cleared on success or explicit cancellation.
+  private retry?: { next: number; timer?: ReturnType<typeof setTimeout> };
   private storageTail = Promise.resolve();
   private readonly fetchImpl: typeof fetch;
   constructor(private options: HermesClientOptions) {
@@ -164,7 +166,8 @@ export class HermesClient {
   // A redial invalidates attempts but retains the identity, cookie callback and replay cursors.
   private stop() {
     this.generation++;
-    clearTimeout(this.timer);
+    clearTimeout(this.retry?.timer);
+    this.retry = undefined;
     this.endpoint = undefined;
     this.rpc?.close();
   }
@@ -219,7 +222,7 @@ export class HermesClient {
     rpc.onAny(e => { if (this.rpc === rpc) this.hub.dispatch(e); });
     rpc.onState(state => {
       if (this.rpc === rpc && this.snap.state === 'connected' && (state === 'error' || state === 'closed')) {
-        this.retryLater(this.generation, 0);
+        this.retryLater(this.generation);
       }
     });
   }
@@ -233,7 +236,7 @@ export class HermesClient {
       await rpc.connect(endpoint.url);
     } catch (e) {
       // A socket factory that threw leaves the vendor client 'connecting' with no socket; it would never dial again.
-      if (rpc.connectionState === 'connecting' && this.rpc === rpc) this.createRpc();
+      if (g === this.generation && rpc.connectionState === 'connecting' && this.rpc === rpc) this.createRpc();
       throw e;
     }
     this.check(g);
@@ -242,6 +245,7 @@ export class HermesClient {
     const { profiles } = await rpc.request<{ profiles: ProfileRow[] }>('profiles.list', {});
     this.check(g);
     if (rpc.connectionState !== 'open') throw Error('Disconnected');
+    this.retry = undefined;
     this.update({ state: 'connected', lastConnectedAt: Date.now(), runtime, profiles, error: null,
       writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
   }
@@ -301,7 +305,7 @@ export class HermesClient {
     this.session = new GatewaySession(origin, { ...this.sessionOptions(origin, username), cookies });
     this.createRpc();
     void this.probeServer(origin).catch(() => {});
-    await this.attempt(g, 0);
+    await this.attempt(g);
     return true;
   }
   private async expire() {
@@ -311,22 +315,25 @@ export class HermesClient {
     this.update({ ...initial(), origin, username, lastConnectedAt: this.snap.lastConnectedAt, state: 'auth_expired', error: 'Session expired' });
     await saved;
   }
-  private async attempt(g: number, i: number) {
+  private async attempt(g: number) {
     try { await this.establish(g); }
     catch (e) {
       if (g !== this.generation) return;
       if (statusOf(e) === 401) await this.expire();
-      else this.retryLater(g, i);
+      else this.retryLater(g);
     }
   }
-  private retryLater(g: number, i: number) {
-    const delay = (this.options.reconnectDelaysMs ?? [1000, 2000, 5000, 10000])[i];
-    const retry = !!this.session && delay !== undefined;
-    this.update({ state: retry ? 'reconnecting' : 'offline', writable: false,
+  private retryLater(g: number) {
+    const retry = this.retry ??= { next: 0 };
+    const delay = (this.options.reconnectDelaysMs ?? [1000, 2000, 5000, 10000])[retry.next++];
+    const scheduled = !!this.session && delay !== undefined;
+    if (scheduled) retry.timer = setTimeout(() => {
+      retry.timer = undefined;
+      void this.attempt(g).catch(() => {});
+    }, delay);
+    this.update({ state: scheduled ? 'reconnecting' : 'offline', writable: false,
       error: this.snap.devAttach ? 'Re-run dev-attach' : 'Connection lost' });
-    if (g !== this.generation) return;
-    this.rpc?.close();
-    if (retry) this.timer = setTimeout(() => { void this.attempt(g, i + 1).catch(() => {}); }, delay);
+    if (g === this.generation) this.rpc?.close();
   }
   async connectDevAttach(ticket: SocketTicket): Promise<void> {
     if (typeof __DEV__ === 'undefined' || !__DEV__) throw Error('Dev attach unavailable');
@@ -336,16 +343,25 @@ export class HermesClient {
     try { await this.establish(g, { ...ticket, nativeAttach: true }); }
     catch {
       this.check(g);
-      this.retryLater(g, 0);
+      this.retryLater(g);
       throw Error('Re-run dev-attach');
     }
   }
+  async reconnectOnForeground(): Promise<void> {
+    if (!this.session || !this.retry) return;
+    if (this.snap.state === 'offline' || this.snap.state === 'reconnecting') await this.reconnect();
+  }
   async reconnect(): Promise<void> {
-    if (!this.session && !this.snap.devAttach) return;
+    if (this.snap.state === 'connecting' || (!this.session && !this.snap.devAttach)) return;
+    // A timed redial stays 'reconnecting' through the ticket request and WS handshake. Reuse it.
+    if (this.snap.state === 'reconnecting' && this.retry && this.retry.timer === undefined) {
+      this.retry.next = 0;
+      return;
+    }
     this.update({ state: 'connecting', writable: false, error: null });
     this.stop();
-    if (this.snap.devAttach) this.retryLater(this.generation, 0);
-    else await this.attempt(this.generation, 0);
+    if (this.snap.devAttach) this.retryLater(this.generation);
+    else await this.attempt(this.generation);
   }
   cancelReconnect(): void {
     this.update({ state: 'offline', writable: false });
