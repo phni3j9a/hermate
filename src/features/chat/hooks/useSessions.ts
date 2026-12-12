@@ -3,6 +3,8 @@ import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import { fetchApprovals } from '../../notifications/inbox-api';
 import * as api from '../logic/api';
 import { groupSessions, mergeSessions, type SessionSummary } from '../logic/history';
+type Paging = { offset: number; editing: number; busy: Promise<void> | null; again: boolean };
+const freshPaging = (): Paging => ({ offset: 0, editing: 0, busy: null, again: false });
 export function useSessions({ archived = false, approvals = false } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
@@ -23,43 +25,47 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     epoch = useRef(0);
   const [hasMore, setHasMore] = useState(false),
     [loadingMore, setLoadingMore] = useState(false);
-  // one read at a time: a refresh asked for meanwhile (an event, an edit) runs once afterwards over the range the
-  // running read settles, so an event neither drops a page being added nor keeps cancelling a long re-read
-  const paging = useRef({ offset: 0, editing: 0, busy: false, again: false });
-  const read = useCallback(async (more: boolean): Promise<void> => {
+  // one read at a time: a refresh asked for meanwhile (an event, an edit) is answered by the one re-read the running
+  // read starts when it ends, over the range it settled, so an event neither drops a page being added nor keeps
+  // cancelling a long re-read; the caller waits for that re-read, not for later events
+  const paging = useRef(freshPaging());
+  const read = useCallback((more: boolean): Promise<void> => {
     const page = paging.current;
-    if (page.editing || page.busy) {
-      if (!more) page.again = true;
-      return;
-    }
-    page.busy = true;
+    if (!more && (page.editing || page.busy)) page.again = true;
+    if (page.editing) return Promise.resolve();
+    if (page.busy) return more ? page.busy : page.busy.then(() => page.busy ?? undefined);
     page.again = false;
-    const n = ++seq.current;
-    setLoading(!more);
-    setLoadingMore(more);
-    setError(null);
-    try {
-      const offset = more ? page.offset : 0;
-      const size = !more && page.offset ? page.offset : undefined;
-      const result = await api.listSessions(client, { archived, offset, size });
-      if (n !== seq.current) return;
-      page.offset = offset + result.count;
-      setHasMore(result.hasMore);
-      setRows((old) => mergeSessions(old, result.rows, more));
-    } catch (e) {
-      if (n === seq.current) setError(String(e));
-    } finally {
-      page.busy = false;
-      if (n === seq.current) {
-        setLoading(false);
-        setLoadingMore(false);
+    return (page.busy = (async () => {
+      const n = ++seq.current;
+      setLoading(!more);
+      setLoadingMore(more);
+      setError(null);
+      try {
+        const offset = more ? page.offset : 0;
+        const size = !more && page.offset ? page.offset : undefined;
+        const result = await api.listSessions(client, { archived, offset, size });
+        if (n !== seq.current) return;
+        page.offset = offset + result.count;
+        setHasMore(result.hasMore);
+        setRows((old) => mergeSessions(old, result.rows, more));
+      } catch (e) {
+        if (n !== seq.current) return;
+        setError(String(e));
+        // a row deleted meanwhile shifts the range a failed re-read left unsure: refresh before reading on
+        if (!more) setHasMore(false);
+      } finally {
+        if (n === seq.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+        page.busy = null;
+        if (page.again && !page.editing && paging.current === page) void read(false);
       }
-      if (page.again && !page.editing && paging.current === page) void read(false);
-    }
+    })());
   }, [client, archived]);
   const refresh = useCallback(() => read(false), [read]);
   useEffect(() => {
-    paging.current = { offset: 0, editing: 0, busy: false, again: false };
+    paging.current = freshPaging();
     setHasMore(false);
     setLoadingMore(false);
     setError(null);
@@ -77,6 +83,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     return () => {
       seq.current++;
       epoch.current++;
+      paging.current = freshPaging(); // a refresh still queued must not run after unmount
       off();
     };
   }, [client, auth.state, auth.origin, auth.username, auth.runtime?.instance_id, refresh]);
@@ -140,8 +147,10 @@ export function useSessions({ archived = false, approvals = false } = {}) {
       const page = paging.current;
       page.editing--;
       setRows((list) => [...list.filter((r) => r.id !== id), before]);
-      // a refresh an event asked for during the edit runs now; it clears the error first, so set it after
-      if (page.again && !page.editing) void refresh();
+      // a re-read now would clear this error: the rows wait for the next change, as before paging, and no page is
+      // read on from a range that dropped re-read left unsure
+      if (page.again) setHasMore(false);
+      page.again = false;
       setError(String(e));
     }
   }
