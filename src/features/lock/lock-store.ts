@@ -1,8 +1,8 @@
 import * as Auth from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { useSyncExternalStore } from 'react';
-import { Alert, AppState, NativeModules, Platform, type AppStateStatus } from 'react-native';
-import { lockOnResume, parseLock, type LockSettings } from './lock-logic';
+import { Alert, AppState, NativeModules, Platform } from 'react-native';
+import { covered, lockOnResume, parseLock, type LockSettings } from './lock-logic';
 
 // Device-wide, independent of hermate.auth.v1 and its sign-out lifecycle.
 const KEY = 'hermate.lock.v1';
@@ -18,6 +18,7 @@ const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
 export const getLock = () => state;
 export const useLock = () => useSyncExternalStore(subscribe, getLock);
+export const useLockCovered = () => covered(useLock());
 function update(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const l of listeners) l();
@@ -32,7 +33,7 @@ export async function loadLock() {
   update({ busy: true, error: '' });
   try {
     const settings = parseLock(await SecureStore.getItemAsync(KEY));
-    if (settings.enabled) await protect(true);
+    if (settings.enabled) void protect(true).catch(() => {});
     update({ settings, locked: settings.enabled });
   } catch {
     // An unreadable setting is not the same as a first install.
@@ -42,10 +43,20 @@ export async function loadLock() {
   }
 }
 
+export function mountLock() {
+  const sub = AppState.addEventListener('change', onLockAppState);
+  onLockAppState(AppState.currentState, true);
+  void loadLock();
+  return () => sub.remove();
+}
+
 let authenticating = false;
-export function onLockAppState(status: AppStateStatus) {
+export function onLockAppState(status: typeof AppState.currentState, mounting = false) {
+  if (!state.settings?.enabled) return;
+  // A recreated Activity has a new Window even when the JS store survives.
+  if (mounting || status === 'active') void protect(true).catch(() => {});
   // Android device credentials run in a separate Activity, including when enabling the lock.
-  if (authenticating || !state.settings?.enabled) return;
+  if (authenticating) return;
   if (status === 'background' && state.since === null) update({ since: Date.now() });
   if (status === 'active') {
     const locked = state.locked || lockOnResume(state.settings, state.since, Date.now());
@@ -55,8 +66,10 @@ export function onLockAppState(status: AppStateStatus) {
 
 // A settings change or, with no argument, an unlock. Serialize both through the same prompt guard.
 export async function changeLock(next?: LockSettings) {
-  const { settings, locked, busy } = state;
-  if (!settings || busy || AppState.currentState !== 'active') return;
+  if (state.busy || AppState.currentState !== 'active') return;
+  if (state.since !== null) onLockAppState('active');
+  const { settings, locked } = state;
+  if (!settings) return;
   if (next ? locked : !locked) return;
   const enabling = !settings.enabled && !!next?.enabled;
   authenticating = locked || enabling;
@@ -64,7 +77,10 @@ export async function changeLock(next?: LockSettings) {
   let removed = false;
   try {
     if (authenticating) {
-      if (await Auth.getEnrolledLevelAsync() === Auth.SecurityLevel.NONE) {
+      const level = await Auth.getEnrolledLevelAsync();
+      // Android may drop a prompt if the Activity stops between this check and native dispatch.
+      if (AppState.currentState !== 'active') return;
+      if (level === Auth.SecurityLevel.NONE) {
         if (enabling) return update({ error: '先に端末の設定で画面ロック（PIN・パターンなど）を設定してください。' });
         removed = true;
         next = { ...settings, enabled: false };

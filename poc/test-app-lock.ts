@@ -18,6 +18,10 @@ for (const grace of ['0', '1', '5'] as const) {
 let stored = JSON.stringify({ enabled: true, grace: '0' });
 let enrolled = true, success = false, secure = false, prompts = 0, notices = 0;
 const noop = () => {};
+let activityReady = false;
+const appState = { currentState: 'active', addEventListener: () => ({ remove: noop }) };
+const react = { ...require('react'), useSyncExternalStore: (_subscribe: Function, snapshot: Function) => snapshot() };
+mock.module('react', () => react);
 mock.module('expo-secure-store', () => ({
   getItemAsync: async (key: string) => { assert.equal(key, 'hermate.lock.v1'); return stored; },
   setItemAsync: async (key: string, value: string) => { assert.equal(key, 'hermate.lock.v1'); stored = value; },
@@ -34,20 +38,42 @@ mock.module('expo-local-authentication', () => ({
   },
 }));
 mock.module('react-native', () => ({
-  NativeModules: { HermatePushNative: { protectRecents: async (enabled: boolean) => { secure = enabled; } } },
-  Alert: { alert: () => notices++ }, Platform: { OS: 'android' }, AppState: { currentState: 'active' },
+  NativeModules: { HermatePushNative: { protectRecents: async (enabled: boolean) => {
+    if (!activityReady) throw Error('No Activity');
+    secure = enabled;
+  } } },
+  Alert: { alert: () => notices++ }, Platform: { OS: 'android' }, AppState: appState,
   Linking: { getInitialURL: async () => 'hermate://push-open?kind=test', addEventListener: noop },
 }));
-const { getLock, loadLock, changeLock, onLockAppState } = await import('../src/features/lock/lock-store');
-assert.ok(covered(getLock()));
+const { getLock, loadLock, mountLock, changeLock, onLockAppState, useLockCovered } = await import('../src/features/lock/lock-store');
+const sheetVisible = () => !useLockCovered();
+assert.ok(!sheetVisible());
 await loadLock();
-assert.ok(getLock().locked && secure);
+assert.ok(getLock().locked && !getLock().error && !secure);
+activityReady = true;
+onLockAppState('active');
+assert.ok(secure && !sheetVisible());
+
+async function backgroundDuringEnrollment(next?: typeof enable) {
+  const before = prompts;
+  const pending = changeLock(next);
+  assert.ok(getLock().busy);
+  appState.currentState = 'background';
+  onLockAppState('background');
+  await pending;
+  assert.equal(prompts, before);
+  assert.ok(!getLock().busy && !getLock().error);
+  appState.currentState = 'active';
+  onLockAppState('active');
+}
+await backgroundDuringEnrollment();
+assert.ok(getLock().locked);
 
 // Retain the real usePushLinks refs between renders. Run its launch and pending effects, not FCM sync.
 const refs: unknown[] = [];
 let slot = 0, effect = 0, mounted = false;
 mock.module('react', () => ({
-  ...require('react'), useRef: (current: unknown) => refs[slot++] ??= { current }, useCallback: (fn: Function) => fn,
+  ...react, useRef: (current: unknown) => refs[slot++] ??= { current }, useCallback: (fn: Function) => fn,
   useEffect: (fn: Function) => { if (++effect === 2 || (effect === 1 && !mounted)) fn(); },
 }));
 mock.module('expo-crypto', () => ({}));
@@ -78,10 +104,14 @@ render();
 render();
 assert.deepEqual(routes, ['Push']);
 
+assert.ok(sheetVisible());
 onLockAppState('background');
-assert.ok(covered(getLock()));
-onLockAppState('active');
-assert.ok(getLock().locked);
+assert.ok(!sheetVisible() && !getLock().locked);
+secure = false; // New Window; active event missed before the new listener subscribed.
+const unmount = mountLock();
+assert.ok(secure && getLock().locked && !sheetVisible());
+assert.equal(getLock().since, null);
+unmount();
 enrolled = false;
 await changeLock();
 assert.equal(notices, 1);
@@ -91,6 +121,8 @@ await changeLock(enable);
 assert.ok(getLock().error && !parseLock(stored).enabled);
 assert.equal(prompts, 2);
 enrolled = true;
+await backgroundDuringEnrollment(enable);
+assert.ok(!parseLock(stored).enabled && !secure);
 success = false;
 await changeLock(enable);
 assert.ok(!parseLock(stored).enabled);
@@ -99,9 +131,12 @@ await changeLock(enable);
 assert.deepEqual(parseLock(stored), enable);
 assert.ok(!covered(getLock()) && secure);
 onLockAppState('background');
-assert.ok(covered(getLock()));
-onLockAppState('active');
-assert.ok(!covered(getLock()));
+assert.ok(!sheetVisible());
+mountLock()(); // Within grace the sheet returns without a prompt.
+assert.ok(sheetVisible());
+onLockAppState('background');
+await changeLock(); // Explicit retry can also reconcile a missed active event.
+assert.ok(sheetVisible());
 await changeLock({ enabled: false, grace: '5' });
 assert.ok(!parseLock(stored).enabled && !secure);
 assert.equal(prompts, 4);

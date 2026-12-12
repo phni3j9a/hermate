@@ -3,17 +3,13 @@ import { AppState, Modal, Text, View } from 'react-native';
 import { AppIcon, FieldNote, PrimaryButton } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { covered } from './lock-logic';
-import { changeLock, loadLock, onLockAppState, useLock } from './lock-store';
+import { changeLock, loadLock, mountLock, useLock } from './lock-store';
 
 export function AppLock({ children }: React.PropsWithChildren) {
   const { theme } = useTheme();
   const lock = useLock();
   const hidden = covered(lock);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', onLockAppState);
-    void loadLock();
-    return () => sub.remove();
-  }, []);
+  useEffect(mountLock, []);
   useEffect(() => {
     // Cancellation leaves an error until an explicit retry, even on return from the PIN Activity.
     if (lock.locked && !lock.error && !lock.busy && AppState.currentState === 'active') void changeLock();
