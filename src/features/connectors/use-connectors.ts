@@ -3,6 +3,7 @@
 import { useFocusEffect } from '@react-navigation/native';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import {
   connectorAccounts, connectorCatalog, connectorProfile, describeError, FlowCancelled, listConnectors, listMcpServers,
   mcpStatus, runConnectFlow, type ConnectAddress, type ConnectOutcome, type ConnectorClient,
@@ -35,11 +36,13 @@ export function useRemote<T>(name: string, profile: string, load: (c: ConnectorC
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [shownKey, setShownKey] = useState(key);
+  const seq = useRef(0);
   if (shownKey !== key) {
+    seq.current++; // drop an old load even if offline or unfocused, when no new reload will supersede it
     setShownKey(key);
     setData((cache.get(key) as T | undefined) ?? null);
+    setError(null);
   }
-  const seq = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
 
@@ -139,7 +142,10 @@ export function useConnectFlow(profile: string | undefined, onSettled?: () => vo
     const ac = new AbortController();
     run.current = ac;
     setState({ slug, step: 'waiting', reconnect: !!o.reconnect, error: null, outcome: null });
-    runConnectFlow(client, slug, { profile: connectorProfile(profile), openUrl: openInBrowser, signal: ac.signal, reconnect: o.reconnect, address: o.address })
+    runConnectFlow(client, slug, {
+      profile: connectorProfile(profile), openUrl: openInBrowser, appState: AppState?.isAvailable ? AppState : undefined,
+      signal: ac.signal, reconnect: o.reconnect, address: o.address,
+    })
       .then(
         (outcome) => {
           if (run.current !== ac) return;

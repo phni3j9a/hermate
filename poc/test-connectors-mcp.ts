@@ -329,8 +329,56 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.ok(!calls.some((c) => c.method === 'mcp.servers.oauth.cancel'));
 }
 {
-  reset((m) => (m === 'mcp.servers.oauth.start' ? { ok: true, session_id: 's2', auth_url: 'https://a', flow: 'pkce' } : m === 'mcp.servers.oauth.poll' ? { ok: true, status: 'error', error_message: 'access_denied' } : { ok: true }));
-  await assert.rejects(runMcpOauth(client, 'linear', { openUrl: async () => {}, ...fastPoll }), /access_denied/);
+  const start = { ok: true, session_id: 's2', auth_url: 'https://a', flow: 'pkce' };
+  const options = { openUrl: async () => ({ type: 'opened' }), ...fastPoll };
+  const failures = [
+    Error('gateway not connected'), Error('WebSocket closed'), Error('Not connected'),
+    new JsonRpcGatewayError('busy', { code: 5032 }), Error('request timed out'),
+  ];
+  reset((m) => {
+    if (m === 'mcp.servers.oauth.start') return start;
+    const error = failures.shift();
+    if (error) throw error;
+    return { ok: true, status: 'approved', tools: [{ name: 'search' }] };
+  });
+  assert.deepEqual(await runMcpOauth(client, 'linear', options), [{ name: 'search' }]);
+  assert.equal(calls.filter((c) => c.method === 'mcp.servers.oauth.poll').length, 6);
+  assert.ok(!calls.some((c) => c.method === 'mcp.servers.oauth.cancel'));
+
+  // A coded refusal is still bounded by maxErrors, unlike losing the socket while authorizing.
+  reset((m) => {
+    if (m === 'mcp.servers.oauth.start') return start;
+    if (m === 'mcp.servers.oauth.poll') throw new JsonRpcGatewayError('forbidden', { code: 4003 });
+    return { ok: true };
+  });
+  await assert.rejects(runMcpOauth(client, 'linear', options), /forbidden/);
+  assert.equal(calls.filter((c) => c.method === 'mcp.servers.oauth.poll').length, 4);
+  assert.equal(last().method, 'mcp.servers.oauth.cancel');
+
+  for (const [message, expected] of [
+    ['OAuth session not found or expired', /有効期限が切れ/],
+    ['Timed out waiting for MCP OAuth callback', /時間内/],
+    ['OAuth cancelled by user', /キャンセル/],
+    ['OAuth authorization failed: invalid_grant', /認可コードが無効/],
+    ['access_denied', /拒否/],
+    ['internal error: 非公開', /^サインインできませんでした$/],
+  ] as const) {
+    reset((m) => m === 'mcp.servers.oauth.start' ? start : { ok: true, status: 'error', error_message: message });
+    const error = await runMcpOauth(client, 'linear', options).catch((e) => e);
+    assert.match(describeError(error, '失敗'), expected, message);
+    assert.equal(last().method, 'mcp.servers.oauth.poll', 'a terminal status is not cancelled');
+  }
+  for (const [message, expected] of [
+    ["MCP OAuth for 'linear' is already in progress", /手続き中.*しばらく待って/],
+    ['Timed out waiting for MCP authorization URL', /時間内/],
+  ] as const) {
+    reset(() => { throw new JsonRpcGatewayError(message, { code: 5024 }); });
+    const error = await runMcpOauth(client, 'linear', options).catch((e) => e);
+    assert.match(describeError(error), expected);
+    assert.deepEqual(calls.map((c) => c.method), ['mcp.servers.oauth.start'], 'never cancel an existing sign-in');
+  }
+}
+{
   const ac = new AbortController();
   reset((m) => (m === 'mcp.servers.oauth.start' ? { ok: true, session_id: 's3', auth_url: 'https://a', flow: 'pkce' } : m === 'mcp.servers.oauth.poll' ? { ok: true, status: 'pending' } : { ok: true }));
   const run = runMcpOauth(client, 'linear', { signal: ac.signal, openUrl: async () => {}, intervalMs: 60_000 });
@@ -364,7 +412,9 @@ const op = (state: string, extra: Record<string, unknown> = {}) => ({
   assert.deepEqual(last(), { method: 'mcp.servers.oauth.callback', params: { name: 'linear', session_id: 's1', code: 'c', state: 'st', error: undefined, iss: undefined, profile: DEFAULT_PROFILE } });
   await assert.rejects(relayMcpRedirect(client, 'linear', 's1', 'nope'), /認可コード/);
   reset(() => ({ ok: false, error_message: 'state mismatch' }));
-  await assert.rejects(relayMcpRedirect(client, 'linear', 's1', 'http://127.0.0.1:9/cb?code=c&state=bad'), /state mismatch/);
+  await assert.rejects(relayMcpRedirect(client, 'linear', 's1', 'http://127.0.0.1:9/cb?code=c&state=bad'), /対応するアドレス/);
+  reset(() => ({ ok: false, error_message: 'OAuth session not found or expired' }));
+  await assert.rejects(relayMcpRedirect(client, 'linear', 's1', 'http://127.0.0.1:9/cb?code=c&state=st'), /有効期限が切れ/);
 }
 
 // ---------------------------------------------------------------- catalog: categories, search, join
