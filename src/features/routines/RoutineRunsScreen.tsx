@@ -1,5 +1,6 @@
 // D-RoutineRuns: one routine's runs by week, newest first; a run's sheet shows its result and what it said.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -23,7 +24,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const client = useHermesClient();
   const { jobId } = route.params;
   const scope = routineScope(undefined);
-  const { jobs } = useRoutines(scope);
+  const { jobs, connected } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
   // the first chat the result goes to (`bot-chat:<profile>` names another Bot; bare `bot-chat` is the job's own)
@@ -39,6 +40,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const seq = useRef(0);
 
   const load = useCallback(async () => {
+    if (!connected) return;
     const n = ++seq.current;
     try {
       const data = await fetchRuns(client, jobId, profile);
@@ -48,12 +50,17 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
     } catch (e) {
       if (n === seq.current) setFailure(e instanceof RunsUnavailable ? 'unavailable' : 'error');
     }
-  }, [client, jobId, profile]);
+  }, [client, connected, jobId, profile]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    if (!connected) return;
     void load();
-    return client.on('cron.changed', () => void load());
-  }, [client, load]);
+    const off = client.on('cron.changed', () => void load());
+    return () => {
+      seq.current++;
+      off();
+    };
+  }, [client, connected, load]));
 
   const lastStatus = job?.lastStatus;
   const rows = useMemo(() => (raw ? normalizeRuns(raw.data, { lastStatus }) : null), [raw, lastStatus]);

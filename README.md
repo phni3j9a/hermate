@@ -119,8 +119,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 - 一覧は HTTP `GET /api/cron/jobs?profile=`（dev-attach で HTTP が無いときは `cron.manage list`）。作成・一時停止・再開・削除は `cron.manage`。一時停止・再開・削除はジョブ ID を `name` に入れる（v0.23.6 の実装）。
 - 「1 回」は `in 30m` の形で作る。v0.23.6 は `30m` だけだと繰り返しの間隔として扱う。
-- 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。実行の出力は `session.transcript` の最後の応答。
-- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
+- 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。接続後、画面への復帰時・再接続時と `cron.changed` で読み直す。実行の出力は `session.transcript` の最後の応答。
+- 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。一部の Profile が停止中でも、取得できた Profile の承認は表示する。回答は `session.resume`（メッセージなし）→ `approval.respond` → `session.detach`。
 - テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
 - Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使い、Bot タブは起動時から読み込む（`lazy: false`。通知から `BotChat` を開くため）ので常に更新される。
 
@@ -196,7 +196,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | 場所 | 中身 |
 | --- | --- |
 | `src/hermes/groups/` | React Native に依存しないロジック。`groups-api.ts`（`groups.*` の呼び出しと、テスト中のメンバー構成ガード）、`group-format.ts`（`groups.log` のイベントから会話の行を作る、対応待ち（承認・続行・やり直し・破棄）の解釈、リーダー・宛先の表示） |
-| `src/features/groups/` | `GroupScreen`（D-Group）、`GroupNewScreen`（D-GroupNew）、`GroupDetailScreen`（D-GroupDetail）、`use-room.ts`（`groups.state` / `groups.log` の差分読み込み、`groups.changed` とポーリングでの更新）、`group-parts.tsx` |
+| `src/features/groups/` | `GroupScreen`（D-Group）、`GroupNewScreen`（D-GroupNew）、`GroupDetailScreen`（D-GroupDetail）、`use-room.ts`（`groups.state` / `groups.log` の差分読み込み、再接続・`groups.changed`・ポーリングでの更新）、`group-parts.tsx` |
 | `src/hermes/computer/` | `display-api.ts`（`display.*` の呼び出し、中継 URL、切断コードの分類、操作権の判定）、`rfb-html.ts`（WebView に入れる自己完結の RFB 3.8 クライアント。外部への読み込みなし） |
 | `src/features/computer/` | `ComputerScreen`（D-Computer）。Bot 詳細の「コンピューター」から開く |
 
