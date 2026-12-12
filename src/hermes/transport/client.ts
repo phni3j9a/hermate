@@ -59,6 +59,7 @@ export interface HermesSnapshot {
 
 export interface HermesClientOptions {
   storage: AuthStorage;
+  onSignOut?: () => Promise<void>;
   fetchImpl?: typeof fetch;
   /** Defaults to the global WebSocket; nativeAttach is the __DEV__ dev-attach path (see chat.ts). */
   createSocket?: (url: string, protocols: string[], nativeAttach: boolean) => WebSocket;
@@ -391,7 +392,7 @@ export class HermesClient {
     try {
       await this.store(async () => {
         await session?.logout().catch(() => {});
-        await this.options.storage.clear();
+        try { await this.options.onSignOut?.(); } finally { await this.options.storage.clear(); }
       });
     } finally { if (g === this.generation) this.update(initial()); }
   }

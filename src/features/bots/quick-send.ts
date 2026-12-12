@@ -7,6 +7,8 @@ export function queueQuickSend(profile: string, text: string): void {
   pending.set(profile, text);
 }
 
+export function pendingQuickSend(profile: string) { return pending.get(profile); }
+
 /** The words left for `profile`, once: taking them clears them. */
 export function takeQuickSend(profile: string): string | undefined {
   const text = pending.get(profile);

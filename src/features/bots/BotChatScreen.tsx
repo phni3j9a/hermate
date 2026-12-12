@@ -19,6 +19,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { CanonicalPendingAdmission, StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { compressSession, runCommand, uuid } from '../chat/logic/api';
@@ -41,7 +42,7 @@ import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
-import { takeQuickSend } from './quick-send';
+import { pendingQuickSend, takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
@@ -100,7 +101,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [compacting, setCompacting] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
-  const [text, setText] = useState('');
+  const { text, setText, entry } = useDraft(`bot:${profile}`, pendingQuickSend(profile));
   const [dockH, setDockH] = useState(72);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
@@ -613,8 +614,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (!value || (canWrite && phase === 'loading')) return;
     held.current = undefined;
     const ready = phase === 'ready' && sid.current && canWrite && online;
-    if (ready && routeSlash(value.trimStart())) void runSlash(value.trim());
-    else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
+    if (ready && routeSlash(value.trimStart())) {
+      if (!textRef.current) setText('');
+      void runSlash(value.trim());
+    } else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
     else setText((v) => v ? `${value}\n${v}` : value);
   }, [phase, canWrite, online, send, runSlash]);
 
@@ -658,6 +661,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   useEffect(() => { if (detail || !toolKey) lastDetail.current = detail; }, [detail, toolKey]);
   const list = useRef<FlatList<Row>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  const reading = useReading(entry, list, data, phase === 'ready', search);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
@@ -747,7 +751,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       {phase === 'ready' && data.length ? (
         <FlatList
           ref={list} inverted showsVerticalScrollIndicator={false}
+          {...reading.props}
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
+            if (reading.onFailed({ index: missed, averageItemLength })) return;
             if (missed !== index || retries.current++ >= 4) return;
             list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
             clearTimeout(retryScroll.current);
@@ -757,7 +763,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           keyExtractor={(x) => x.key}
           renderItem={renderItem}
           ItemSeparatorComponent={Gap}
-          onEndReached={() => void loadOlder()}
+          onEndReached={() => { if (!reading.restoring.current) void loadOlder(); }}
           onEndReachedThreshold={0.6}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

@@ -11,6 +11,7 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { ChatStackScreenProps } from '../../navigation/types';
+import { useDraft } from '../../storage/use-drafts';
 import { reasoningLevelOf, type ReasoningLevel, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { HistoryDrawer } from './HistoryDrawer';
@@ -41,7 +42,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const options = useModelOptions();
   const [drawer, setDrawer] = useState(false);
   const menu = useModelMenu();
-  const [text, setText] = useState('');
+  const { text, setText } = useDraft('new');
   const [bar, setBar] = useState(60);
   const { note, flash } = useFlash();
   const draft = useComposerDraft(flash);

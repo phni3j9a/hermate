@@ -1,0 +1,116 @@
+import { gcm } from '@noble/ciphers/aes.js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getRandomBytesAsync } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+import { fromBase64, toBase64, utf8Decode, utf8Encode } from '../hermes/push/crypto';
+import { prune, TTL, type Draft } from './drafts-logic';
+
+const BLOB = 'hermate.drafts.v1';
+const KEY = 'hermate.drafts.key.v1';
+
+export function createDraftStore() {
+  let entries = new Map<string, Draft>();
+  let key: Uint8Array | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let loaded: Promise<void> | undefined;
+  let writes = Promise.resolve();
+  let generation = 0;
+  let memoryOnly = false;
+
+  async function load() {
+    const current = generation;
+    try {
+      const blob = await AsyncStorage.getItem(BLOB);
+      if (!blob) return;
+      const secret = await SecureStore.getItemAsync(KEY);
+      if (current !== generation) return;
+      try {
+        const wire = fromBase64(blob);
+        const bytes = fromBase64(secret ?? '');
+        if (bytes.length !== 32) throw Error('Invalid draft key');
+        const plain = gcm(bytes, wire.subarray(0, 12)).decrypt(wire.subarray(12));
+        const saved = new Map<string, Draft>(JSON.parse(utf8Decode(plain)));
+        const size = saved.size;
+        prune(saved, Date.now());
+        entries = saved;
+        key = bytes;
+        if (size !== saved.size) schedule();
+      } catch {
+        await AsyncStorage.removeItem(BLOB);
+      }
+    } catch {
+      // A transient native read failure must not overwrite previously saved drafts.
+      memoryOnly = true;
+    }
+  }
+
+  async function persist() {
+    if (memoryOnly) return;
+    prune(entries, Date.now());
+    if (!entries.size) return AsyncStorage.removeItem(BLOB);
+    if (!key) {
+      const bytes = await getRandomBytesAsync(32);
+      await SecureStore.setItemAsync(KEY, toBase64(bytes));
+      key = bytes;
+    }
+    const nonce = await getRandomBytesAsync(12);
+    const sealed = gcm(key, nonce).encrypt(utf8Encode(JSON.stringify([...entries])));
+    const wire = new Uint8Array(12 + sealed.length);
+    wire.set(nonce);
+    wire.set(sealed, 12);
+    await AsyncStorage.setItem(BLOB, toBase64(wire));
+  }
+
+  function flush() {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      writes = writes.then(persist).catch(() => {});
+    }
+    return writes;
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(flush, 400);
+  }
+
+  return {
+    load: () => loaded ??= load(),
+    flush,
+    // A late send failure or scroll callback from a signed-out screen cannot repopulate the store.
+    open(id: string | null) {
+      const current = generation;
+      function read() {
+        const entry = id && current === generation ? entries.get(id) : undefined;
+        return entry && Date.now() - entry.updatedAt < TTL ? entry : undefined;
+      }
+      function update(patch: Partial<Pick<Draft, 'text' | 'reading'>>) {
+        if (!id || current !== generation) return;
+        const old = read();
+        const entry = { ...old, ...patch, updatedAt: Date.now() };
+        if (entry.text === old?.text && entry.reading === old?.reading) return;
+        entries.delete(id);
+        if (entry.text || entry.reading) entries.set(id, entry);
+        prune(entries, entry.updatedAt);
+        schedule();
+      }
+      return { read, update };
+    },
+    clear() {
+      generation++;
+      memoryOnly = false;
+      entries.clear();
+      clearTimeout(timer);
+      timer = undefined;
+      // Serialize deletion after any in-flight write, and try both erasures independently.
+      writes = writes.then(async () => {
+        key = undefined;
+        try { await SecureStore.deleteItemAsync(KEY); } catch {}
+        try { await AsyncStorage.removeItem(BLOB); } catch {}
+      });
+      return writes;
+    },
+  };
+}
+
+export const drafts = createDraftStore();

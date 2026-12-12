@@ -9,6 +9,7 @@ export function useRoom(id: string, profile?: string) {
   const client = useHermesClient(),
     api = useGroups(profile);
   const [state, setState] = useState<GroupsStateResult>(),
+    [loaded, setLoaded] = useState(false),
     [events, setEvents] = useState<RoomEvent[]>([]),
     [error, setError] = useState('');
   const refresh = useRef<() => void>(() => {});
@@ -24,6 +25,7 @@ export function useRoom(id: string, profile?: string) {
       const broadcasts = new Set<string>();
       setState(undefined);
       setEvents([]);
+      setLoaded(false);
       setError('');
       async function read() {
         if (!active) return;
@@ -48,6 +50,7 @@ export function useRoom(id: string, profile?: string) {
             cursor = page.cursor;
             if (!page.has_more) break;
           } while (active);
+          setLoaded(true);
           setError('');
         } catch (e) {
           if (active) setError(friendlyError(String(e)));
@@ -87,5 +90,5 @@ export function useRoom(id: string, profile?: string) {
       };
     }, [client, api, id]),
   );
-  return { api, state, events, error, refresh: () => refresh.current() };
+  return { api, state, events, loaded, error, refresh: () => refresh.current() };
 }

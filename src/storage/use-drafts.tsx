@@ -1,0 +1,111 @@
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { View, type FlatList, type LayoutRectangle, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import type { CellRendererProps } from '@react-native/virtualized-lists';
+import { useAuthState } from '../hermes/client-context';
+import { composerText, draftKey, FOLLOW_LATEST, readingAt, restoreIndex } from './drafts-logic';
+import { drafts } from './drafts-store';
+
+type Entry = ReturnType<typeof drafts.open>;
+
+export function useDraft(conversation: string, initialPrompt?: string) {
+  const { origin, username } = useAuthState();
+  const id = draftKey({ origin, username }, conversation);
+  const entry = useMemo(() => drafts.open(id), [id]);
+  const [text, display] = useState(() => composerText(entry.read()?.text, initialPrompt));
+  const valueRef = useRef(text);
+  const show = useCallback((value: string) => {
+    valueRef.current = value;
+    display(value);
+  }, []);
+  const previous = useRef({ entry, conversation, origin, username });
+  useLayoutEffect(() => {
+    const old = previous.current;
+    if (entry === old.entry) return;
+    previous.current = { entry, conversation, origin, username };
+    // A new chat acquires its stored ID asynchronously, possibly after the next message was started.
+    if (origin === old.origin && username === old.username && old.conversation === 'new' && conversation.startsWith('chat:')) {
+      if (valueRef.current) {
+        if (old.entry.read()?.text === valueRef.current) old.entry.update({ text: undefined });
+        entry.update({ text: valueRef.current });
+      }
+    } else show(composerText(entry.read()?.text, initialPrompt));
+  }, [entry, conversation, origin, username, initialPrompt, show]);
+  const setText = useCallback((value: React.SetStateAction<string>) => {
+    const next = typeof value === 'function' ? value(valueRef.current) : value;
+    previous.current.entry.update({ text: next || undefined });
+    show(next);
+  }, [show]);
+  useFocusEffect(useCallback(() => {
+    // Home and a blank thread share the new-conversation composer.
+    if (conversation === 'new' && initialPrompt === undefined) show(entry.read()?.text ?? '');
+    return () => { void drafts.flush(); };
+  }, [entry, conversation, initialPrompt, show]));
+  return { text, setText, entry };
+}
+
+// The three timelines are inverted FlatLists with variable-height cells. Keep the native cell's
+// inversion, focus handler and layout reporting, and remember only mounted cells' content coordinates.
+export function useReading<T extends { key: string }>(entry: Entry, list: React.RefObject<FlatList<T> | null>,
+  rows: readonly T[], ready: boolean, searching: boolean) {
+  const cells = useRef(new Map<string, LayoutRectangle>());
+  const CellRendererComponent = useCallback(function Cell({ cellKey, onLayout, children, style, onFocusCapture }: CellRendererProps<T>) {
+    useLayoutEffect(() => () => { cells.current.delete(cellKey); }, [cellKey]);
+    return <View style={style} onFocusCapture={onFocusCapture} onLayout={(event) => {
+      cells.current.set(cellKey, event.nativeEvent.layout);
+      onLayout?.(event);
+    }}>{children}</View>;
+  }, []);
+
+  const pending = useRef(true), restoring = useRef(false), dragged = useRef(false);
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+  function stop() {
+    pending.current = restoring.current = false;
+    clearTimeout(retry.current);
+  }
+  useEffect(() => {
+    if (!ready) { pending.current = true; dragged.current = false; return; }
+    if (searching) { stop(); return; }
+    if (!pending.current || !rows.length) return;
+    pending.current = false;
+    const reading = entry.read()?.reading;
+    const index = restoreIndex(rows, reading, searching);
+    if (!reading || index < 0) return;
+    restoring.current = true;
+    let attempts = 0;
+    const jump = () => {
+      const cell = cells.current.get(reading.id);
+      if (cell) {
+        list.current?.scrollToOffset({ offset: Math.max(0, cell.y + reading.offset), animated: false });
+        // Do not let this programmatic scroll request another history page.
+        retry.current = setTimeout(stop, 300);
+      } else if (++attempts <= 4) {
+        // Render the estimated neighbourhood first, then use the measured offset.
+        list.current?.scrollToIndex({ index, animated: false });
+        retry.current = setTimeout(jump, 150);
+      } else stop();
+    };
+    retry.current = setTimeout(jump, 0);
+    return stop;
+  }, [entry, ready, searching, rows.length, list]);
+
+  function record({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (!dragged.current || searching) return;
+    const y = nativeEvent.contentOffset.y;
+    const reading = readingAt(y, cells.current);
+    if (reading || y <= FOLLOW_LATEST) entry.update({ reading });
+  }
+  return {
+    restoring,
+    onFailed({ index, averageItemLength }: { index: number; averageItemLength: number }) {
+      if (!restoring.current) return false;
+      list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+      return true;
+    },
+    props: {
+      CellRendererComponent,
+      onScrollBeginDrag: () => { stop(); dragged.current = true; },
+      onScroll: record, onScrollEndDrag: record, onMomentumScrollEnd: record, scrollEventThrottle: 100,
+    },
+  };
+}

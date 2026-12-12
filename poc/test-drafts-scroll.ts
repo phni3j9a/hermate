@@ -1,0 +1,103 @@
+// bun poc/test-drafts-scroll.ts — real AES-GCM and sign-out, in-memory native storage.
+import assert from 'node:assert/strict';
+import { mock, spyOn } from 'bun:test';
+import { HermesClient } from '../src/hermes/transport/client';
+import { composerText, draftKey, MAX_DRAFTS, readingAt, restoreIndex, TTL } from '../src/storage/drafts-logic';
+
+const secure = new Map<string, string>(), disk = new Map<string, string>();
+let unavailable = false;
+function storage(map: Map<string, string>) {
+  return {
+    getItem: async (k: string) => { if (unavailable) throw Error(); return map.get(k) ?? null; },
+    setItem: async (k: string, v: string) => { if (unavailable) throw Error(); map.set(k, v); },
+    removeItem: async (k: string) => { map.delete(k); },
+  };
+}
+const keys = storage(secure);
+mock.module('expo-secure-store', () => ({ getItemAsync: keys.getItem, setItemAsync: keys.setItem, deleteItemAsync: keys.removeItem }));
+mock.module('@react-native-async-storage/async-storage', () => ({ default: storage(disk) }));
+mock.module('expo-crypto', () => ({ getRandomBytesAsync: async (n: number) => crypto.getRandomValues(new Uint8Array(n)) }));
+const { createDraftStore } = await import('../src/storage/drafts-store');
+const scope = { origin: 'https://one.example', username: 'alice' };
+const id = draftKey(scope, 'chat:abc')!;
+const text = '書きかけのメッセージ';
+const reading = { id: 'row:9', offset: 230 };
+const store = createDraftStore();
+await store.load();
+store.open(id).update({ text, reading });
+for (const key of [draftKey({ ...scope, username: 'bob' }, 'chat:abc'), draftKey({ ...scope, origin: 'https://two.example' }, 'chat:abc'),
+  draftKey(scope, 'bot:abc'), draftKey(scope, 'group:abc'), draftKey(scope, 'new')]) assert.equal(store.open(key).read(), undefined);
+await store.flush();
+assert.equal(disk.size, 1);
+assert.equal(Buffer.from([...secure.values()][0], 'base64').length, 32);
+const [[blob, wire]] = disk;
+for (const s of [scope.origin, scope.username, text, reading.id]) {
+  assert.ok(!blob.includes(s) && !wire.includes(s) && !Buffer.from(wire, 'base64').includes(s));
+}
+const reload = createDraftStore();
+await reload.load();
+const entry = reload.open(id);
+assert.equal(entry.read()?.text, text);
+assert.deepEqual(entry.read()?.reading, reading);
+entry.update({ text: undefined }); // sent / emptied: keep independent scroll position
+assert.equal(entry.read()?.text, undefined);
+assert.deepEqual(entry.read()?.reading, reading);
+entry.update({ reading: undefined });
+assert.equal(entry.read(), undefined);
+await reload.flush();
+assert.equal(disk.size, 0);
+
+const clock = spyOn(Date, 'now').mockReturnValue(1000);
+for (let n = 0; n <= MAX_DRAFTS; n++) reload.open(String(n)).update({ text });
+assert.equal(reload.open('0').read(), undefined);
+assert.equal(reload.open('1').read()?.text, text);
+await reload.flush();
+clock.mockReturnValue(1000 + TTL);
+const expired = createDraftStore();
+await expired.load();
+assert.equal(expired.open('1').read(), undefined);
+await expired.flush();
+assert.equal(disk.size, 0);
+clock.mockRestore();
+
+// Sign-out races an in-flight save and a stale screen callback.
+entry.update({ text });
+void reload.flush();
+const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, onSignOut: reload.clear });
+await client.signOut();
+entry.update({ text });
+await reload.flush();
+assert.equal(reload.open(id).read(), undefined);
+assert.equal(disk.size + secure.size, 0);
+
+disk.set(blob, wire);
+secure.set('hermate.drafts.key.v1', Buffer.alloc(32).toString('base64'));
+const corrupt = createDraftStore();
+await corrupt.load();
+assert.equal(corrupt.open(id).read(), undefined);
+assert.equal(disk.size, 0);
+unavailable = true;
+const noKey = createDraftStore();
+noKey.open(id).update({ text });
+await noKey.flush();
+assert.equal(noKey.open(id).read()?.text, text);
+assert.equal(disk.size, 0);
+const memory = createDraftStore();
+await memory.load();
+memory.open(id).update({ text });
+await memory.flush();
+assert.equal(memory.open(id).read()?.text, text);
+assert.equal(disk.size, 0);
+
+assert.equal(composerText(text), text);
+assert.equal(composerText(text, 'quick'), '');
+assert.equal(composerText(text, undefined, '編集'), '編集');
+assert.equal(composerText(text, undefined, ''), '');
+const cells = new Map([['new', { y: 0, height: 300 }], [reading.id, { y: 300, height: 700 }]]);
+assert.deepEqual(readingAt(530, cells), reading);
+const rows = [{ key: 'new' }, { key: reading.id }];
+assert.equal(restoreIndex(rows, reading, false), 1);
+assert.equal(restoreIndex(rows, readingAt(80, cells), false), -1);
+assert.equal(restoreIndex(rows.slice(0, 1), reading, false), -1);
+assert.equal(restoreIndex(rows, reading, true), -1);
+console.log('drafts and reading positions: ok');

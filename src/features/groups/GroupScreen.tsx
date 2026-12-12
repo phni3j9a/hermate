@@ -18,6 +18,7 @@ import { memberName, isLead, pausedActions, pendingAction, timeline, type Action
 import { attachmentKind, checkGroupAttachments, type ManifestEntry, rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import { uuid } from '../chat/logic/api';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import { useDraft, useReading } from '../../storage/use-drafts';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark, UserBubble } from '../bots/chat-parts';
 import { ArtifactChips, ArtifactHost } from '../artifacts/Artifacts';
@@ -39,12 +40,12 @@ const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent
 export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
   const windowHeight = useWindowDimensions().height;
   const { groupId, profile } = route.params,
-    { state, events, error, api, refresh } = useRoom(groupId, profile);
+    { state, events, error, api, refresh, loaded } = useRoom(groupId, profile);
   const room = state?.room,
     driver = state?.driver_status,
     { theme } = useTheme();
-  const [text, setText] = useState(''),
-    [focused, setFocused] = useState(false),
+  const { text, setText, entry } = useDraft(`group:${groupId}`);
+  const [focused, setFocused] = useState(false),
     [to, setTo] = useState(''),
     [anchor, setAnchor] = useState<PopoverAnchor>(),
     [picker, setPicker] = useState(false),
@@ -70,6 +71,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   useEffect(() => { if (detail) lastDetail.current = detail; }, [detail]);
   const list = useRef<FlatList<(typeof items)[number]>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  const reading = useReading(entry, list, items, loaded, search);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? items.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.body.toLowerCase().includes(q) ? [i] : []) : [];
@@ -243,7 +245,9 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        {...reading.props}
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
+            if (reading.onFailed({ index: missed, averageItemLength })) return;
             if (missed !== index || retries.current++ >= 4) return;
             list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
             clearTimeout(retryScroll.current);

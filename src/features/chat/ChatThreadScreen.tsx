@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, HeaderCircleButton, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ChatStackScreenProps } from '../../navigation/types';
+import { composerText, FOLLOW_LATEST } from '../../storage/drafts-logic';
+import { useDraft, useReading } from '../../storage/use-drafts';
 import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { ArtifactHost } from '../artifacts/Artifacts';
@@ -87,9 +89,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const menu = useModelMenu();
   const [picked, setPicked] = useState<{ model: string; provider: string } | null>(null);
   const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelOf(prefs));
-  const [text, setText] = useState('');
+  const savedId = state.storedSessionId || storedSessionId;
+  const { text: normal, setText, entry } = useDraft(savedId ? `chat:${savedId}` : 'new', initialPrompt);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [edit, setEdit] = useState<(Selection & { draft: string }) | null>(null);
+  const [edit, setEdit] = useState<(Selection & { text: string }) | null>(null);
+  const text = composerText(normal, undefined, edit?.text);
   const [branching, setBranching] = useState(false);
   const branchLock = useRef(false);
   const { copy } = useCopy();
@@ -116,7 +120,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     navigation.setParams({ searchQuery: undefined });
   }, [searchQuery, changeSearch, navigation]);
   const searching = search.query !== null;
-  const savedId = state.storedSessionId || storedSessionId;
+  const reading = useReading(entry, list, data, !chat.resuming, searching || searchQuery !== undefined || !!edit);
 
   const tool = useMemo<ToolPart | null>(() => {
     if (!toolKey) return null;
@@ -189,7 +193,10 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     : project ? sessionProject({ cwd: project.cwd }, projects.projects) ?? choiceTag(project) : null;
 
   // --- actions ---
-  const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
+  const toBottom = useCallback(() => {
+    entry.update({ reading: undefined });
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [entry]);
   const onSlashUi = async (r: SlashUi) => {
     if (r.prefill !== undefined) setText((t) => t || r.prefill!); // never over something typed meanwhile
     if (r.ui === 'new') newChat();
@@ -260,8 +267,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const onRetry = useCallback((id: string) => void live.current.retry(id), []);
   const onRegenerate = useCallback(() => {
     void live.current.regenerate();
-    list.current?.scrollToOffset({ offset: 0, animated: true });
-  }, []);
+    toBottom();
+  }, [toBottom]);
   const onOpenTool = useCallback((key: string) => setToolKey(key), []);
   const onApproval = useCallback(
     async (p: PendingPrompt, choice: ApprovalChoice) => {
@@ -380,7 +387,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       <FlatList
         ref={list}
         style={searching ? { flex: 1, marginBottom: bottom + dock } : undefined}
-        onScrollToIndexFailed={search.onFailed}
+        {...reading.props}
+        onScrollToIndexFailed={(info) => { if (!reading.onFailed(info)) search.onFailed(info); }}
         inverted
         data={data}
         keyExtractor={(r) => r.key}
@@ -390,8 +398,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         // a short conversation starts under the header, as the mock's column does
         contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16 }}
         // keep the newest line in view while it grows; leave the reader alone once scrolled up
-        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 80 }}
-        onEndReached={onOlder}
+        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: FOLLOW_LATEST }}
+        onEndReached={() => { if (!reading.restoring.current) onOlder(); }}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -425,7 +433,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         textOnly={!!edit}
         locked={branching}
         value={text}
-        onChangeText={setText}
+        onChangeText={edit ? (value) => setEdit({ ...edit, text: value }) : setText}
         onSend={onSend}
         onStop={() => void chat.stop()}
         canSend={canSend}
@@ -444,7 +452,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
               <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
                 元の会話は残したまま、新しい会話として送信します。添付は引き継ぎません。
               </Text>
-              <Tap accessibilityLabel="入力の修正をキャンセル" disabled={branching} onPress={() => { draft.endDictation(); setText(edit.draft); setEdit(null); }}
+              <Tap accessibilityLabel="入力の修正をキャンセル" disabled={branching} onPress={() => { draft.endDictation(); setEdit(null); }}
                 style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="x" size={16} color={theme.fg2} />
               </Tap>
@@ -522,7 +530,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
             reason: disabled || (selection.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null),
             run: () => {
               if (selection.target?.editText == null) return;
-              setEdit({ ...selection, draft: text }); setText(selection.target.editText); setSelection(null);
+              setEdit({ ...selection, text: selection.target.editText }); setSelection(null);
             } },
           { title: 'この回答までで分岐', icon: 'message-circle',
             reason: disabled, run: () => void fork(selection) },
