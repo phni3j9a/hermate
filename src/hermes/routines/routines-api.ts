@@ -293,6 +293,20 @@ export function isCronSchedule(s: string): boolean {
 }
 
 /**
+ * The kind Hermes' parse_schedule gives a schedule string, as far as it shows without parsing: a cron expression,
+ * `every 2h` / `2h` (interval), `in …` / `once …` / a date (once); null for anything else (`every monday 9am` is
+ * cron to Hermes). While the schedule is unchanged it is the job's own kind.
+ */
+export function editedKind(base: Pick<Routine, 'schedule' | 'kind'>, schedule: string): string | null {
+  const t = schedule.trim();
+  if (base.kind && sameSchedule(t, base.schedule)) return base.kind;
+  if (isCronSchedule(t)) return 'cron';
+  if (/^(every\s+)?\d+\s*[mhd]$/i.test(t)) return 'interval';
+  if (/^(in|once)\s/i.test(t) || /^\d{4}-\d{2}-\d{2}/.test(t)) return 'once';
+  return null;
+}
+
+/**
  * The `updates` of `PUT /api/cron/jobs/{id}`: only the fields the form changed, in the stored shape. The name keeps
  * its `[bot:<profile>]` tag, `repeat` only its limit (Hermes keeps the completed count), continuity edits
  * `context_from` and keeps its other jobs; `continuity` itself is a create-only field.
@@ -314,9 +328,10 @@ export function routineUpdates(base: Routine, e: RoutineEdit): Record<string, un
   }
   if (opt(e.timezone) !== base.timezone) u.timezone = opt(e.timezone);
   if (e.catchUp !== base.catchUp) u.catch_up = e.catchUp;
-  // off a cron expression a stored grace is dropped: Hermes keeps it and 400s the next zone edit
-  const grace = isCronSchedule(e.schedule) ? e.graceMinutes : null;
-  if (grace !== base.graceMinutes) u.grace_minutes = grace;
+  // grace is for cron only; off it a stored grace is dropped (Hermes keeps it and 400s the next zone edit), and a
+  // schedule of unknown kind leaves it as it is
+  const kind = editedKind(base, e.schedule);
+  if (kind === 'cron' ? e.graceMinutes !== base.graceMinutes : kind && base.graceMinutes !== null) u.grace_minutes = kind === 'cron' ? e.graceMinutes : null;
   if (opt(e.model) !== base.model) u.model = opt(e.model);
   if (opt(e.provider) !== base.provider) u.provider = opt(e.provider);
   return u;
@@ -340,9 +355,15 @@ export async function updateRoutine(client: RoutineClient, base: Routine, edit: 
   if (!sameSettings(fresh, base)) throw new RoutineChanged();
   const updates = routineUpdates(base, edit);
   if (!Object.keys(updates).length) return fresh;
-  const job = await http<unknown>(client, jobPath(base.id, profile), {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates }),
+  const put = (u: Record<string, unknown>) => http<unknown>(client, jobPath(base.id, profile), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: u }),
   });
+  // Hermes v0.23.6 leaves a schedule string sent with `repeat` unparsed, then fails on it (500) when the same update
+  // names a zone or grace (update_job → validate_schedule_knobs), so the limit follows in a second write
+  const split = 'schedule' in updates && 'repeat' in updates && ('timezone' in updates || 'grace_minutes' in updates);
+  const { repeat, ...rest } = updates;
+  let job = await put(split ? rest : updates);
+  if (split) job = await put({ repeat });
   return rows([job], profile)[0] ?? fresh;
 }
 
@@ -354,7 +375,8 @@ export async function updateRoutine(client: RoutineClient, base: Routine, edit: 
  */
 export async function triggerRoutine(client: RoutineClient, r: Routine, signal?: AbortSignal): Promise<Routine> {
   const profile = ownerOf(r);
-  await owned(client, r);
+  // a job paused or resumed elsewhere since the person confirmed: Hermes would resume a paused one, unasked
+  if ((await owned(client, r)).enabled !== r.enabled) throw new RoutineChanged();
   const job = await http<unknown>(client, jobPath(r.id, profile, '/trigger'), { method: 'POST', signal });
   return rows([job], profile)[0] ?? { ...r, enabled: false, state: 'completed' };
 }
@@ -440,9 +462,10 @@ export function runNowNotice(job: Routine, after: Routine): RunNotice {
   return { text: `「${job.title}」を実行しました${bad ? `: ${STATUS_WORD[last]}` : ''}${done}`, alert: bad };
 }
 
+/** Hermes records the stop and the run ends at its next check, so this is a request, not the end of the run. */
 export function stopNotice(job: Routine, cancelled: boolean): RunNotice {
   return cancelled
-    ? { text: `「${job.title}」の今回の実行を中止しました。次回は予定どおり実行します`, alert: false }
+    ? { text: `「${job.title}」の今回の実行に中止を求めました。止まるまで少しかかることがあります`, alert: false }
     : { text: '実行中の処理はありませんでした', alert: false };
 }
 
@@ -451,6 +474,7 @@ export function runFailureNotice(e: unknown, job: Routine, what: 'run' | 'stop')
   const text =
     e instanceof HttpRequired ? 'この接続ではできません。サインインして接続してください'
     : e instanceof RoutineGone ? `「${job.title}」が見つかりませんでした。削除されたか、完了しています`
+    : e instanceof RoutineChanged ? `「${job.title}」がほかの場所で一時停止または再開されました。確かめてから、もう一度実行してください`
     : e instanceof RoutineBusy
       ? what === 'stop' ? '中止できませんでした。このプロファイルはほかの場所で動いています'
       : job.enabled ? 'すでに実行中か、ほかのスケジューラーが実行しています'

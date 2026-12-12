@@ -26,7 +26,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const { jobId } = route.params;
   // the owner's list: an id copied into two profiles would otherwise resolve to the default profile's copy
   const scope = routineScope(route.params.profile);
-  const { jobs, connected, stopRun, isStopping, notice } = useRoutines(scope);
+  const { jobs, connected, reload, stopRun, isStopping, notice } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
   // the first chat the result goes to (`bot-chat:<profile>` names another Bot; bare `bot-chat` is the job's own)
@@ -134,7 +134,8 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
           <RefreshControl refreshing={refreshing} progressViewOffset={top} colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2}
             onRefresh={() => {
               setRefreshing(true);
-              void load().finally(() => setRefreshing(false));
+              // the job too: a script-only run shows only in its live execution
+              void Promise.all([load(), reload()]).finally(() => setRefreshing(false));
             }} />
         }
       >

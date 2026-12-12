@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { composeSchedule, draftFromSchedule, sameSchedule } from '../src/hermes/routines/routine-format';
 import {
-  cancelRoutineRun, CronRefused, editOf, fetchDeliveryTargets, fetchRoutine, HttpRequired, isCronSchedule, RoutineBusy,
+  cancelRoutineRun, CronRefused, editedKind, editOf, fetchDeliveryTargets, fetchRoutine, HttpRequired, isCronSchedule, RoutineBusy,
   RoutineChanged, RoutineGone, routineUpdates, runFailureNotice, runNowNotice, RunsUnavailable, sameSettings, singleFlight,
   stopNotice, toRoutine, triggerRoutine, updateRoutine, type Routine, type RoutineClient,
 } from '../src/hermes/routines/routines-api';
@@ -62,6 +62,12 @@ assert.deepEqual(draftFromSchedule('0 9 * * 1,3,5').weekdays, [1, 3, 5]);
 assert.equal(draftFromSchedule(' 0 9 * * 6,0 ').raw, '0 9 * * 6,0', 'unsorted days keep the string');
 assert(isCronSchedule('0 9 * * *') && isCronSchedule('0 8 * * * 0') && isCronSchedule('0 9 * * MON-FRI'));
 for (const x of ['every 2h', 'in 30m', 'once at 2026-12-10 09:00', '2026-12-10T09:00', 'every 2 h x y z']) assert(!isCronSchedule(x), x);
+for (const [schedule, kind] of [
+  ['0 8 * * *', 'cron'], ['every 2h', 'interval'], ['30m', 'interval'], ['in 30m', 'once'], ['once in 1h', 'once'], ['2026-12-10T09:00', 'once'],
+  // natural phrases are cron to Hermes; unknown here, so a stored grace is left alone
+  ['every monday 9am', null], ['weekdays at 9am', null], ['0 7 * * *', 'cron'],
+] as const) assert.equal(editedKind(base, schedule), kind, schedule);
+assert.equal(editedKind({ schedule: 'every monday 9am', kind: 'cron' }, ' every  monday 9am'), 'cron', 'unchanged: the job\'s own kind');
 
 // ---------------------------------------------------------------- PUT updates: only what changed
 const form = editOf(base);
@@ -102,8 +108,10 @@ assert.deepEqual(routineUpdates(base, { ...form, catchUp: true }), { catch_up: t
 assert.deepEqual(routineUpdates(base, { ...form, catchUp: null }), { catch_up: null });
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30 }), { grace_minutes: 30 });
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: null }), { grace_minutes: null });
-// off a cron expression the stored grace goes too (Hermes keeps it and 400s the next zone edit)
+// off a cron expression the stored grace goes too (Hermes keeps it and 400s the next zone edit); an unknown kind keeps it
 assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: 'every 2h', repeat: undefined }), { schedule: 'every 2h', grace_minutes: null });
+assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: 'every monday 9am', repeat: undefined }), { schedule: 'every monday 9am' });
+assert.deepEqual(routineUpdates(base, { ...form, graceMinutes: 30, schedule: '0 8 * * 1' }), { schedule: '0 8 * * 1', repeat: 10, grace_minutes: 30 });
 assert.deepEqual(routineUpdates({ ...base, graceMinutes: null }, { ...form, graceMinutes: 30, schedule: 'every 2h', repeat: undefined }), { schedule: 'every 2h' });
 assert.deepEqual(routineUpdates(bare, { ...editOf(bare), graceMinutes: 5 }), {}, 'no grace on an interval');
 assert.deepEqual(routineUpdates(base, { ...form, model: '', provider: ' anthropic ' }), { model: null, provider: 'anthropic' });
@@ -147,6 +155,17 @@ const put = (calls: Call[]) => calls.filter((c) => c[0] === 'PUT');
   assert.equal(new Headers(calls[1][2]?.headers).get('content-type'), 'application/json');
   assert.equal(r.title, '朝の予定');
   assert.equal(r.nextRunAt, Date.parse('2026-12-10T15:00:00+09:00'), 'the next run Hermes recomputed');
+}
+{
+  // a schedule string with `repeat` and a zone / grace would 500 on v0.23.6 (unparsed schedule): the limit goes second
+  const { client, calls } = fake({ [LIST]: [job], [PUT]: (_p: string, init?: RequestInit) => ({ ...job, ...JSON.parse(String(init?.body)).updates, schedule: job.schedule }) });
+  await updateRoutine(client, base, { ...form, schedule: '0 8 * * *', repeat: 5, timezone: 'Europe/Paris' });
+  assert.deepEqual(put(calls).map((c) => JSON.parse(String(c[2]?.body))), [
+    { updates: { schedule: '0 8 * * *', timezone: 'Europe/Paris' } }, { updates: { repeat: 5 } },
+  ]);
+  const one = fake({ [LIST]: [job], [PUT]: job });
+  await updateRoutine(one.client, base, { ...form, schedule: '0 8 * * *', repeat: 5 });
+  assert.deepEqual(put(one.calls).map((c) => JSON.parse(String(c[2]?.body))), [{ updates: { schedule: '0 8 * * *', repeat: 5 } }], 'one write otherwise');
 }
 {
   // nothing changed: no PUT
@@ -223,6 +242,13 @@ const CANCEL = 'POST /api/cron/jobs/abc123/cancel?profile=hermate-test';
   await assert.rejects(triggerRoutine(gone.client, base), RoutineGone);
   await assert.rejects(cancelRoutineRun(gone.client, base), RoutineGone);
   assert.deepEqual(gone.calls.map((c) => c[0]), ['GET', 'GET']);
+  // paused (or resumed) elsewhere after the person confirmed: Hermes would resume a paused job, so nothing fires
+  const paused = fake({ [LIST]: [{ ...job, enabled: false, state: 'paused' }], [TRIGGER]: job });
+  await assert.rejects(triggerRoutine(paused.client, base), RoutineChanged);
+  assert.deepEqual(paused.calls.map((c) => c[0]), ['GET']);
+  assert.match(runFailureNotice(new RoutineChanged(), base, 'run').text, /ほかの場所で一時停止または再開されました/);
+  const resumed = fake({ [LIST]: [job], [TRIGGER]: job });
+  await assert.rejects(triggerRoutine(resumed.client, { ...base, enabled: false, state: 'paused' }), RoutineChanged);
 }
 {
   // a one-off that retired itself after the run: Hermes answers the old record as completed
@@ -262,7 +288,7 @@ const CANCEL = 'POST /api/cron/jobs/abc123/cancel?profile=hermate-test';
   assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [LIST, CANCEL]);
   assert.equal(await cancelRoutineRun(fake({ [LIST]: [job], [CANCEL]: { success: true, cancelled: false, execution_id: null } }).client, base), false);
   assert.equal(stopNotice(base, false).text, '実行中の処理はありませんでした');
-  assert.match(stopNotice(base, true).text, /今回の実行を中止しました。次回は予定どおり/);
+  assert.equal(stopNotice(base, true).text, '「朝のブリーフィング」の今回の実行に中止を求めました。止まるまで少しかかることがあります');
 }
 {
   // a second tap while the first request is out does nothing; after it settles (even failing) the next one runs

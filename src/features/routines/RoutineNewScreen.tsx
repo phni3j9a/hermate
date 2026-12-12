@@ -16,7 +16,7 @@ import {
   repeatOptionLabel, timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type DeliverChoice, type Freq, type ScheduleDraft, type Unit,
 } from '../../hermes/routines/routine-format';
 import {
-  CronRefused, createRoutine, HttpRequired, isCronSchedule, RoutineBusy, RoutineChanged, RoutineGone, routineScope,
+  CronRefused, createRoutine, editedKind, HttpRequired, RoutineBusy, RoutineChanged, RoutineGone, routineScope,
   updateRoutine, type Routine,
 } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
@@ -104,17 +104,19 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const set = (patch: Partial<ScheduleDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const pickFreq = (freq: Freq) => {
     set({ freq });
-    // a one-off's limit of 1 is no limit for a recurring schedule (Hermes re-derives it the same way)
-    if (base?.kind === 'once' && repeat === 1 && repeatableFreq(freq)) setRepeat(null);
+    // leaving a one-off's own limit of 1 for a recurring schedule: no limit (Hermes re-derives it the same way)
+    if (base?.kind === 'once' && !repeatableFreq(f) && repeat === 1 && repeatableFreq(freq)) setRepeat(null);
   };
   const open = (kind: SheetKind) => setSheet({ kind, open: true });
   const close = () => setSheet((s) => ({ ...s, open: false }));
   const f = draft.freq;
   const time = hm(draft.hour, draft.minute);
   const schedule = composeSchedule(draft);
+  // Hermes takes a grace only for a cron schedule (a wall clock that can be missed)
+  const graceShown = !!base && editedKind(base, schedule) === 'cron';
   // an existing job may run a script or skill with no instruction: an edit keeps that empty instruction
   const canSave = !!profile && !!name.trim() && (!!prompt.trim() || (editing && !!base && !base.prompt)) && !!schedule && !saving
-    && (!editing || (!!base && load === 'ready' && stale !== 'gone' && graceOk(extra.grace)));
+    && (!editing || (!!base && load === 'ready' && stale !== 'gone' && (!graceShown || graceOk(extra.grace))));
   const lab = { paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 } as const;
   const sub = { ...fontStyle(), fontSize: 12.5, lineHeight: 18, color: theme.fg2 };
   const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
@@ -376,15 +378,14 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
                 <ListRow key="failure" label="失敗時の送信先" value={extra.failureDeliver ? deliverText(extra.failureDeliver) : '成功時と同じ'} onPress={() => open('failure')} />,
                 <InputRow key="tz" label="タイムゾーン" value={extra.timezone} onChangeText={(timezone) => more({ timezone })} placeholder="プロファイルの設定" />,
                 <ListRow key="catchup" label="取りこぼした実行" value={catchUpLabel(extra.catchUp)} onPress={() => open('catchup')} />,
-                // Hermes takes a grace only for a cron expression (a wall clock that can be missed)
-                ...(isCronSchedule(schedule)
+                ...(graceShown
                   ? [<InputRow key="grace" label="猶予（分）" value={extra.grace} onChangeText={(grace) => more({ grace })} placeholder="自動" keyboardType="number-pad" />]
                   : []),
                 <InputRow key="model" label="モデル" value={extra.model} onChangeText={(model) => more({ model })} placeholder="プロファイルの設定" />,
                 <InputRow key="provider" label="プロバイダー" value={extra.provider} onChangeText={(provider) => more({ provider })} placeholder="プロファイルの設定" />,
               ].flatMap((r, i) => (i ? [<Separator key={`s${i}`} />, r] : [r]))}
             </Card>
-            {graceOk(extra.grace) ? null : <AlertLine>猶予は 0〜1440 分の整数で入力してください</AlertLine>}
+            {!graceShown || graceOk(extra.grace) ? null : <AlertLine>猶予は 0〜1440 分の整数で入力してください</AlertLine>}
             <Text style={[note, { paddingHorizontal: 4 }]}>
               {'実行する時刻は、このタイムゾーン（空欄ならプロファイルの設定）で読みます。猶予は、止まっていて逃した実行をどれだけ遅れても行うかです。空欄は Hermes の既定に従います。'}
             </Text>
