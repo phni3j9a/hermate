@@ -152,11 +152,13 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     if (!room || !sendable) return;
     const problem = checkGroupAttachments(draft.items);
     if (problem) return flash(problem);
+    const typed = text;
     return run(async () => {
       // In flight, it is no longer a draft: a reopened room must not offer it for a second send.
       entry.update({ text: undefined });
       try { await post(room); } catch (e) {
-        setText((v) => v); // still in the box after a failure: keep it as the draft again
+        // Unsent: the draft again (also after the room was left), unless other words were typed since.
+        if (!entry.read()?.text) entry.update({ text: typed });
         throw e;
       }
     });

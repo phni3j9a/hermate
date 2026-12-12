@@ -68,6 +68,8 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
   }, []);
 
   const pending = useRef(true), restoring = useRef(false), dragged = useRef(false);
+  const latest = useRef(rows);
+  latest.current = rows;
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
   function stop() {
     pending.current = restoring.current = false;
@@ -81,8 +83,7 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
     if (!pending.current || !rows.length) return;
     pending.current = false;
     const reading = entry.read()?.reading;
-    const index = restoreIndex(rows, reading, searching);
-    if (!reading || index < 0) return;
+    if (!reading || restoreIndex(rows, reading, searching) < 0) return;
     restoring.current = true;
     let attempts = 0;
     const jump = () => {
@@ -92,6 +93,9 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
         // Leave time for the list's own scroll-to-index retries to be told apart from a search jump's.
         retry.current = setTimeout(stop, 300);
       } else if (++attempts <= 4) {
+        // Pages may arrive or be replaced meanwhile: find the row again, and give up if it is gone.
+        const index = restoreIndex(latest.current, reading, false);
+        if (index < 0) return stop();
         // Render the estimated neighbourhood first, then use the measured offset.
         list.current?.scrollToIndex({ index, animated: false });
         retry.current = setTimeout(jump, 150);
