@@ -46,7 +46,8 @@ const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent
 const PAGE = 50;
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
  *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
-type Mine = { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed' };
+type Mine = { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed';
+  /** a retry in flight: still unconfirmed, so no lookalike row settles it */ held?: boolean };
 /** A turn streaming in (ours or another surface's, keyed by its admission_id), or a bubble of ours. */
 type Tail = ({ t: 'live' } & Live) | Mine;
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
@@ -104,8 +105,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const fence = useRef<{ revision: number | null; generation: number | null }>({ revision: null, generation: null });
   // S-6: each submission id's exact payload (a retry replays it) and the admission it got
   const ledger = useRef<Ledger>(new Map());
-  // the newest frame sequence seen on the session: a resume snapshot older than it does not undo what it told
-  const lastSeq = useRef({ sid: '', seq: -1 });
+  // the newest frame sequence seen per session (and its replay epoch: a restarted gateway counts from zero again).
+  // A resume snapshot older than it does not undo what those frames told.
+  const marks = useRef(new Map<string, { epoch?: string; seq: number }>());
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
@@ -116,7 +118,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
   const setBusy = useCallback((v: boolean) => { busyRef.current = v; setBusyState(v); }, []);
   const markMine = useCallback((key: string, problem: Mine['problem']) =>
-    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === key ? { ...x, problem } : x))), []);
+    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === key ? { ...x, problem, held: false } : x))), []);
   const detach = useCallback((s: { sid: string; id: string }) => {
     void client.writeRpc('session.detach', { session_id: s.sid, subscription_id: s.id, profile }).catch(() => {});
   }, [client, profile]);
@@ -144,7 +146,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     else { setRows(page); setCursor(res.next_cursor); }
     // A bubble of ours also goes once its row is stored (another turn's reload can bring it before ours ends).
     // S-6: an unsent one (uncertain / failed) is settled by its submission id only, never by a lookalike row
-    const stored = (x: Tail) => x.t === 'mine' && !x.problem && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
+    const stored = (x: Tail) => x.t === 'mine' && !x.problem && !x.held && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
     setTail((t) => t.filter((x) => (fresh ? !x.done : !settled.has(tailKey(x))) && !stored(x)));
     // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
     if (navigation.isFocused()) markRead();
@@ -198,7 +200,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         }
         // The gateway streams the session before it answers the resume: frames newer than the snapshot
         // (last_sequence) already told what ran or ended since, so its running / pending do not undo them.
-        const newer = lastSeq.current.sid === snap.session_id && lastSeq.current.seq > snap.last_sequence;
+        const mark = marks.current.get(snap.session_id);
+        const newer = !!mark && mark.epoch === snap.replay_epoch && mark.seq > snap.last_sequence;
         const idle = !snap.running && !newer;
         const over = (admission?: string) => !!admission && ended.current.has(admission);
         id = snap.session_id;
@@ -217,9 +220,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           if (!seen.has(tailKey(x))) return [x];
           if (x.t === 'live') return idle ? [] : [x];
           const c = checked.get(x.key);
-          if (c?.outcome === 'failed') return [{ ...x, problem: 'failed' }];
-          if (c?.outcome === 'sent') return !idle || pendingFor(snap.pending, x.key) ? [{ ...x, problem: undefined }] : [];
-          if (c && idle) return [{ ...x, problem: 'uncertain' }];
+          if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
+          if (c?.outcome === 'sent') return !idle || pendingFor(snap.pending, x.key) ? [{ ...x, problem: undefined, held: false }] : [];
+          if (c && idle) return [{ ...x, problem: 'uncertain', held: false }];
           return x.problem || !idle ? [x] : [];
         }));
         const cur = ownRef.current;
@@ -232,7 +235,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           if (c?.outcome === 'failed') setOwn(null);
           else if (over(admission) || c?.result?.status === 'terminal') finish({ ...cur, admission });
           else if (admission !== cur.admission || gen !== cur.gen) setOwn({ ...cur, admission, gen: typeof gen === 'number' ? gen : undefined });
-        } else if (!newer) {
+        } else {
           // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
           const mine = [...checked].find(([, c]) => c.outcome === 'sent' && c.result?.status !== 'terminal' && !over(c.admission));
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
@@ -292,9 +295,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }), []);
 
   useEffect(() => client.onEvent((e) => {
+    // marked before the session check: the first open's frames may beat the answer that names its session
+    if (e.session_id && typeof e.seq === 'number') {
+      const m = marks.current.get(e.session_id);
+      if (!m || m.epoch !== e.replay_epoch || e.seq > m.seq) marks.current.set(e.session_id, { epoch: e.replay_epoch, seq: e.seq });
+    }
     if (!sid.current || e.session_id !== sid.current) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
-    if (typeof e.seq === 'number' && (lastSeq.current.sid !== e.session_id || e.seq > lastSeq.current.seq)) lastSeq.current = { sid: e.session_id, seq: e.seq };
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
       fence.current.generation = e.execution_generation;
@@ -309,19 +316,28 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (typeof p.execution_generation === 'number') fence.current.generation = p.execution_generation;
       // an unsequenced (stale) info cannot start a turn again
       if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
-      // S-6: a prompt of ours left uncertain that the server holds shows up in pending[] by its input_id
+      // S-6: the server's pending[] names our prompts by input_id, even before (or instead of) the submit answer:
+      // their admission is kept for prompt.receipt, and an uncertain one is confirmed
       const pending = p.pending;
-      const found = !Array.isArray(pending) ? [] : tailRef.current.flatMap((x) => {
-        const c = x.t === 'mine' && x.problem === 'uncertain' ? pendingFor(pending, x.key) : null;
-        return x.t === 'mine' && c?.outcome === 'sent' ? [{ x, c }] : [];
+      const rows = !Array.isArray(pending) ? [] : tailRef.current.flatMap((x) => {
+        const c = x.t === 'mine' ? pendingFor(pending, x.key) : null;
+        return x.t === 'mine' && c ? [{ x, c }] : [];
       });
+      for (const { x, c } of rows) {
+        const entry = ledger.current.get(x.key);
+        if (entry && c.admission && entry.session === e.session_id) entry.admission = c.admission;
+      }
+      // a turn of ours whose settlement could not be saved is published `unknown` and gets no message.complete
+      const lost = o?.admission && rows.find(({ x, c }) => x.key === o.submission && c.admission === o.admission && c.outcome === 'uncertain');
+      if (lost && o) {
+        setOwn(null);
+        live(o.admission!, (l) => ({ ...l, done: true }), false);
+        markMine(o.submission, 'uncertain');
+      }
+      const found = rows.filter(({ x, c }) => x.problem === 'uncertain' && c.outcome === 'sent');
       if (found.length) {
-        for (const { x, c } of found) {
-          const entry = ledger.current.get(x.key);
-          if (entry && c.admission && entry.session === e.session_id) entry.admission = c.admission;
-        }
         const keys = new Set(found.map(({ x }) => x.key));
-        setTail((t) => t.map((x) => (x.t === 'mine' && keys.has(x.key) ? { ...x, problem: undefined } : x)));
+        setTail((t) => t.map((x) => (x.t === 'mine' && keys.has(x.key) ? { ...x, problem: undefined, held: false } : x)));
         // the one the server holds is our turn again (stop, and its message.complete settles it)
         const { x, c } = found[0];
         if (!ownRef.current && e.seq !== undefined && !(c.admission && ended.current.has(c.admission)))
@@ -361,7 +377,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         void openRef.current();
         break;
     }
-  }), [client, live, finish, load, setOwn, setBusy, toast]);
+  }), [client, live, finish, load, setOwn, setBusy, markMine, toast]);
 
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
@@ -374,7 +390,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     setOwn(o);
-    if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === retry.key ? { ...x, key: submission, problem: undefined } : x)));
+    if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === retry.key ? { ...x, key: submission, problem: undefined, held: true } : x)));
     else {
       const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
       setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, ...(attachments.length && { attachments }) }]);
@@ -395,6 +411,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         return;
       }
       if (r.outcome === 'failed') throw Error('送信できませんでした');
+      if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === submission ? { ...x, held: false } : x)));
       if (current()?.submission !== submission) return; // a re-open settled it meanwhile
       const admission = r.admission;
       const next: Own = { ...o, admission, gen: r.generation ?? (admission ? gens.current.get(admission) : undefined) };
@@ -486,9 +503,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       markRead();
       return done.ok;
     } catch (e) {
-      // a refused compaction (another surface moved the session) reads the fences afresh next time
-      fence.current = { revision: null, generation: null };
-      if (alive.current) note(slashErrorText(e));
+      if (alive.current) {
+        note(slashErrorText(e));
+        // a refused compaction (another surface moved the session) takes the resume's fresh fences
+        void openRef.current();
+      }
       return false;
     } finally {
       compactingRef.current = false;
