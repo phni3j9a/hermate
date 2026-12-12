@@ -142,7 +142,8 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       }).then(
         () => navigation.goBack(),
         (e: unknown) => {
-          if (e instanceof RoutineChanged || e instanceof RoutinePartlySaved) setStale('changed');
+          if (e instanceof RoutineChanged) setStale('changed');
+          if (e instanceof RoutinePartlySaved) setStale('partial');
           if (e instanceof RoutineGone) setStale('gone');
           failed(saveFailureText(e));
         },
@@ -282,8 +283,10 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
         {failure ? <View style={{ marginBottom: 12 }}><AlertLine>{failure}</AlertLine></View> : null}
         {stale ? (
           <View style={{ marginBottom: 12, gap: 8 }}>
-            <AlertLine>{stale === 'gone' ? 'このルーティンは見つかりません。削除されたか、完了しています' : 'ほかの場所で変更されました。再読込すると、編集中の内容は破棄されます'}</AlertLine>
-            {stale === 'changed' ? <WideButton label="再読込" icon="refresh-cw" onPress={() => void reload()} /> : null}
+            {stale === 'partial' ? null : (
+              <AlertLine>{stale === 'gone' ? 'このルーティンは見つかりません。削除されたか、完了しています' : 'ほかの場所で変更されました。再読込すると、編集中の内容は破棄されます'}</AlertLine>
+            )}
+            {stale === 'gone' ? null : <WideButton label="再読込" icon="refresh-cw" onPress={() => void reload()} />}
           </View>
         ) : null}
 

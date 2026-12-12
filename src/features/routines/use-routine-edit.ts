@@ -15,8 +15,8 @@ export function useRoutineEdit(jobId: string | undefined, profile: string | unde
   const [base, setBase] = useState<Routine | null>(null);
   // a job with no owning profile cannot be edited (Hermes would pick a store for it)
   const [load, setLoad] = useState<EditLoad>(!jobId ? 'ready' : profile ? 'loading' : 'gone');
-  /** The server's copy moved on after the form loaded it. */
-  const [stale, setStale] = useState<'changed' | 'gone' | null>(null);
+  /** The server's copy moved on after the form loaded it (`partial`: by this form's own half-finished save). */
+  const [stale, setStale] = useState<'changed' | 'partial' | 'gone' | null>(null);
   const [targets, setTargets] = useState<DeliveryTarget[] | null>(null);
   const seq = useRef(0);
   const fillRef = useRef(fill);
@@ -47,7 +47,7 @@ export function useRoutineEdit(jobId: string | undefined, profile: string | unde
     const n = seq.current;
     try {
       const now = await fetchRoutine(client, jobId, profile);
-      if (n === seq.current) setStale(sameSettings(now, was) ? null : 'changed');
+      if (n === seq.current) setStale((s) => (s === 'partial' ? s : sameSettings(now, was) ? null : 'changed'));
     } catch (e) {
       if (n === seq.current && e instanceof RoutineGone) setStale('gone');
     }
