@@ -18,6 +18,7 @@ import { memberName, isLead, pausedActions, pendingAction, timeline, type Action
 import { attachmentKind, checkGroupAttachments, type ManifestEntry, rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import { uuid } from '../chat/logic/api';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import { useDraft, useReading } from '../../storage/use-drafts';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { DayMark, UserBubble } from '../bots/chat-parts';
 import { ArtifactChips, ArtifactHost } from '../artifacts/Artifacts';
@@ -39,12 +40,12 @@ const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent
 export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
   const windowHeight = useWindowDimensions().height;
   const { groupId, profile } = route.params,
-    { state, events, error, api, refresh } = useRoom(groupId, profile);
+    { state, events, error, api, refresh, loaded } = useRoom(groupId, profile);
   const room = state?.room,
     driver = state?.driver_status,
     { theme } = useTheme();
-  const [text, setText] = useState(''),
-    [focused, setFocused] = useState(false),
+  const { text, setText, entry } = useDraft(`group:${groupId}`);
+  const [focused, setFocused] = useState(false),
     [to, setTo] = useState(''),
     [anchor, setAnchor] = useState<PopoverAnchor>(),
     [picker, setPicker] = useState(false),
@@ -70,6 +71,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   useEffect(() => { if (detail) lastDetail.current = detail; }, [detail]);
   const list = useRef<FlatList<(typeof items)[number]>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  const reading = useReading(entry, list, items, loaded, search);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? items.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.body.toLowerCase().includes(q) ? [i] : []) : [];
@@ -150,7 +152,17 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     if (!room || !sendable) return;
     const problem = checkGroupAttachments(draft.items);
     if (problem) return flash(problem);
+    const typed = text;
     return run(async () => {
+      // In flight, it is no longer a draft: a reopened room must not offer it for a second send.
+      entry.update({ text: undefined });
+      try { await post(room); } catch (e) {
+        // Unsent: the draft again (also after the room was left), unless other words were typed since.
+        if (!entry.read()?.text) entry.update({ text: typed });
+        throw e;
+      }
+    });
+    async function post(room: NonNullable<typeof state>['room']) {
       const words = (to ? `@${to} ` : '') + text.trim();
       const key = JSON.stringify([words, draft.items.map((a) => a.id)]);
       // An unchanged retry reuses the event and upload ids (idempotent); an edited one gets new ids, since an upload
@@ -168,7 +180,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       draft.clear();
       draft.items.forEach((a) => discardFile(a.uri));
       setText('');
-    });
+    }
   }
   function actionCard(a: Action, index: number) {
     const member = 'attempt' in a && room?.members.find((m) => m.member_id === a.attempt.member_id);
@@ -243,7 +255,9 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        {...reading.props}
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
+            if (reading.onFailed({ index: missed, averageItemLength })) return;
             if (missed !== index || retries.current++ >= 4) return;
             list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
             clearTimeout(retryScroll.current);

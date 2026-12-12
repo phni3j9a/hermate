@@ -469,6 +469,7 @@ export function useChatThread({
   return {
     state,
     queue,
+    resuming,
     sending,
     targetFor,
     branch,

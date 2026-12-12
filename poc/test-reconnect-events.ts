@@ -42,6 +42,7 @@ mock.module('react-native', () => ({
   Linking: { addEventListener: () => ({ remove: noop }), getInitialURL: async () => null },
   RefreshControl: noop, ScrollView: noop, Text: noop, View: noop,
 }));
+mock.module('../src/storage/drafts-store', () => ({ drafts: { load: noop, flush: noop } }));
 mock.module('../src/storage/auth-store', () => ({ authStore: { load: async () => null } }));
 mock.module('../src/hermes/transport/ticket', () => ({ devTicket: noop }));
 const { HermesClientProvider } = await import('../src/hermes/client-context');

@@ -64,6 +64,8 @@ flowchart LR
 - **サインアウト時の破棄**: `POST /auth/logout`（`redirect: 'manual'`、サーバー側でセッション ID を即失効）を呼んだ上で、通信成否にかかわらずローカルの `CookieJar` と `expo-secure-store` のサインイン情報を必ず消去する。
 - **機密の非出力**: パスワード・Cookie・チケットはログ・通知・クラッシュレポートに一切出力しない。
 
+**下書きと読書位置（A-5）**: `src/storage/drafts-store.ts` が接続先・ユーザー・会話ごとに入力本文と読書位置を管理し、まとめて AES-256-GCM で暗号化して AsyncStorage に保存する（鍵は `expo-secure-store`）。明示的なサインアウトで消去する。
+
 **アプリロック（任意・既定オフ）**: 有効化・起動時とバックグラウンドからの復帰時（すぐ／1分／5分経過後）に OS の生体認証または端末認証を使う。設定は `expo-secure-store` の端末別キー `hermate.lock.v1` に保存し、サインアウト後も維持する。解除まで画面と通知タップによる遷移を保留する。通知本文の表示設定とは独立し、Android では有効中に履歴プレビューを隠す（API 33 以降は `setRecentsScreenshotEnabled(false)`、旧版は `FLAG_SECURE` で画面キャプチャも制限）。端末の画面ロックが削除された場合は解除時に通知してオフにする。
 
 **WS の接続手順と Profile スコープ**:
@@ -82,7 +84,7 @@ flowchart LR
   - 実行中の ID は `session_id`（送信・購読に使う）。
   - この 2 つを別の型にして混同を防ぐ。
 - **排他・冪等性**: `revision`（`session.mutate`）、`execution_generation`（interrupt・approval・clarify）、`admission_id` と `submission_id`（送信）を保持する。
-- **送信の成否が分からないとき**: `prompt.receipt` で確認する。**自動で再送しない**。
+- **送信の成否が分からないとき**: 再接続時に `pending[].input_id` を照合し、見つからず `admission_id` が分かる場合は `prompt.receipt` で確認する。**自動で再送しない**。
 - **再接続**: `JsonRpcGatewayClient` に任せる。
   - 内部で `gateway.ready.replay_epoch` と `session.events.since` を使う。
   - 差分で追いつけない場合（`snapshot_required` / `truncated`）は `session.resume` で状態を取り直す。
@@ -96,7 +98,7 @@ flowchart LR
 |---|---|---|
 | 通常 Chat | 履歴は HTTP `GET /api/sessions`（Desktop と同じ）。会話は `session.create`（タイトルなし）/ `resume` / `transcript` / `mutate`、`prompt.submit`、イベントの反映 | 表示とローカルの表示状態だけ |
 | Bot 一覧・Bot Chat | `profiles.list`。`canonical_session` があれば `session.resume`、無ければタイトル付き `session.create`（サーバー側で既存を返すか作成する。実機で確認済み）。`ui_meta["hermes-bots"]`。スラッシュコマンド・スキルは Bot の `profile` と正規 `session_id` を付けた `complete.slash`（失敗時 `commands.catalog`）/ `slash.exec`（→ `command.dispatch`）。`/new` `/clear` `/reset` は Bot Chat では実行しない | 空セクションと並び順の扱い（Desktop ではローカル保存。同期方法は未定。OPEN-07） |
-| ルーティン | `cron.manage`、`[bot:<profile>]` の命名規約、`deliver: bot-chat / inbox` | 無し。編集・即時実行は RPC が見当たらない（OPEN） |
+| ルーティン | `cron.manage`、`[bot:<profile>]` の命名規約、`deliver: bot-chat / inbox`。編集・詳細設定は HTTP `PUT /api/cron/jobs/{id}` と `GET /api/cron/delivery-targets`、今すぐ実行・今回の中止は `POST …/{id}/trigger` / `…/{id}/cancel` | — |
 | 未読・お知らせ | `inbox.list/read`（既読はクライアント間で共有）、`sessions.changed` / `cron.changed` | Bot Chat の未読の判定方法（未確認） |
 | 通知（Push） | 下の補足を参照 | — |
 | Computer Use | `display.observe` → `/api/display/ws`（RFB）、`display.lease.*` | RFB ビューア（WebView + noVNC 案）。Phase 2 |
@@ -119,7 +121,7 @@ flowchart LR
 - **受信（アプリ終了中も）**: Config Plugin（`plugins/withHermatePush.js`）が prebuild で `HermateFirebaseMessagingService`（Expo の `ExpoFirebaseMessagingService` を継承し、Expo のサービス宣言は manifest から外す）を入れる。`hermate_v == "1"` の data-only メッセージだけを自分で扱い、それ以外は Expo に渡す。`sealed_data` を AES-256-GCM（AAD `hermes-preview-v1:<install_id>`）で復号して通知を出す。鍵が無い・内容を隠す設定・復号失敗のときは「Hermate / 新しい動きがあります」とだけ出す（リレーが付ける英語の平文は使わない）。チャンネルは `hermate_default` と `hermate_urgent`（承認・質問・テスト）。
 - **リレーとの data 契約**（Issue #17）: `hermate_v`, `kind`, `title`, `body`, `install_id`, `sealed_v`, `sealed_data`, `session_id`, `event_id`, `thread_id`（すべて文字列）。`prefs` は `{reply, approval, routine}`（アプリの「返信 / 承認や質問 / ルーティン」に対応し、切り替えるたびに再登録する）。
 - **タップ**: 通知は `hermate://push-open?kind=&profile=&session_id=&request_id=` を開く。`src/hermes/push/deep-link.ts` が値を検証してから遷移先を決める（承認・質問 → 受信トレイ、テスト → D-Push、Bot のルーティン配信や正規 Bot Chat のセッション → Bot Chat、その他のセッション → Chat、それ以外 → 受信トレイ）。
-- **書き込みガード**: `TEST_PROFILE_ONLY` の間に通る HTTP の書き込みは、`/api/plugins/hermes-mobile-app-connector/pair?profile=hermate-test` への `POST` / `DELETE` だけ（`isTestHttpWrite`、パスとクエリを文字どおり比較）。
+- **書き込みガード**: `TEST_PROFILE_ONLY` の間に通る HTTP の書き込みは、`?profile=hermate-test` を付けた `/api/plugins/hermes-mobile-app-connector/pair` の `POST` / `DELETE`、`/api/chat/file-upload` と `/api/audio/transcribe` の `POST`、`PUT /api/config`（本文に `profile` なし）、`PUT /api/cron/jobs/{id}`（本文は `{"updates":{…}}` のみ）とその `/trigger`・`/cancel` の `POST`（本文なし）。`isTestHttpWrite` でパスとクエリを文字どおり比較し、cron は `requestHttp` でテスト用ジョブ一覧に ID があることも確かめる。
 
 ## 6. RN 技術スタック
 

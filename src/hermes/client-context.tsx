@@ -1,6 +1,7 @@
 // One HermesClient for the app, wired to the secure auth store. Screens read it through these hooks.
 import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking } from 'react-native';
+import { drafts } from '../storage/drafts-store';
 import { authStore } from '../storage/auth-store';
 import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/client';
 import { devTicket } from './transport/ticket';
@@ -11,7 +12,7 @@ const Ctx = createContext<HermesClient | null>(null);
 const Boot = createContext(true);
 
 export function HermesClientProvider({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new HermesClient({ storage: authStore }));
+  const [client] = useState(() => new HermesClient({ storage: authStore, onSignOut: drafts.clear }));
   const [booting, setBooting] = useState(true);
   useEffect(() => {
     let mounted = true;
@@ -27,10 +28,11 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     let wasActive = AppState.currentState === 'active';
     const appState = AppState.addEventListener('change', (state) => {
       if (!wasActive && state === 'active') void client.reconnectOnForeground().catch(() => {});
+      if (state !== 'active') void drafts.flush();
       wasActive = state === 'active';
     });
-    void Linking.getInitialURL()
-      .then((url) => mounted && (attach(url) || client.restoreSession()))
+    void Promise.all([Linking.getInitialURL().catch(() => null), drafts.load()])
+      .then(([url]) => mounted && (attach(url) || client.restoreSession()))
       .catch(() => false)
       .finally(() => mounted && setBooting(false));
     return () => {
