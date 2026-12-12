@@ -42,7 +42,7 @@ import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
-import { pendingQuickSend, takeQuickSend } from './quick-send';
+import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
@@ -101,7 +101,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [compacting, setCompacting] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
-  const { text, setText, entry } = useDraft(`bot:${profile}`, pendingQuickSend(profile));
+  const { text, setText, entry } = useDraft(`bot:${profile}`);
   const [dockH, setDockH] = useState(72);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
@@ -614,10 +614,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (!value || (canWrite && phase === 'loading')) return;
     held.current = undefined;
     const ready = phase === 'ready' && sid.current && canWrite && online;
-    if (ready && routeSlash(value.trimStart())) {
-      if (!textRef.current) setText('');
-      void runSlash(value.trim());
-    } else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
+    // A restored draft counts as typed words: the quick send goes in front of it instead of clearing it.
+    if (ready && routeSlash(value.trimStart())) void runSlash(value.trim());
+    else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
     else setText((v) => v ? `${value}\n${v}` : value);
   }, [phase, canWrite, online, send, runSlash]);
 
@@ -763,7 +762,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           keyExtractor={(x) => x.key}
           renderItem={renderItem}
           ItemSeparatorComponent={Gap}
-          onEndReached={() => { if (!reading.restoring.current) void loadOlder(); }}
+          onEndReached={() => void loadOlder()}
           onEndReachedThreshold={0.6}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

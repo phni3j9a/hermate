@@ -88,6 +88,19 @@ memory.open(id).update({ text });
 await memory.flush();
 assert.equal(memory.open(id).read()?.text, text);
 assert.equal(disk.size, 0);
+// A failed write stays due: the next flush saves it.
+unavailable = false;
+const retrying = createDraftStore();
+await retrying.load();
+unavailable = true;
+retrying.open(id).update({ text });
+await retrying.flush();
+assert.equal(disk.size, 0);
+unavailable = false;
+await retrying.flush();
+assert.equal(disk.size, 1);
+await retrying.clear();
+assert.equal(disk.size + secure.size, 0);
 
 assert.equal(composerText(text), text);
 assert.equal(composerText(text, 'quick'), '');

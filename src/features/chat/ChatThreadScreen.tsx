@@ -399,7 +399,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16 }}
         // keep the newest line in view while it grows; leave the reader alone once scrolled up
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: FOLLOW_LATEST }}
-        onEndReached={() => { if (!reading.restoring.current) onOlder(); }}
+        onEndReached={onOlder}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"

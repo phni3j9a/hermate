@@ -19,12 +19,18 @@ export function useDraft(conversation: string, initialPrompt?: string) {
     display(value);
   }, []);
   const previous = useRef({ entry, conversation, origin, username });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useLayoutEffect(() => {
     const old = previous.current;
     if (entry === old.entry) return;
     previous.current = { entry, conversation, origin, username };
-    // A new chat acquires its stored ID asynchronously, possibly after the next message was started.
-    if (origin === old.origin && username === old.username && old.conversation === 'new' && conversation.startsWith('chat:')) {
+    // A mounted screen changes conversation only when the same chat gets a new stored ID (its first send, or
+    // compaction's target_session_id): the words being typed move with it. Other switches remount the screen.
+    if (origin === old.origin && username === old.username) {
       if (valueRef.current) {
         if (old.entry.read()?.text === valueRef.current) old.entry.update({ text: undefined });
         entry.update({ text: valueRef.current });
@@ -33,7 +39,9 @@ export function useDraft(conversation: string, initialPrompt?: string) {
   }, [entry, conversation, origin, username, initialPrompt, show]);
   const setText = useCallback((value: React.SetStateAction<string>) => {
     const next = typeof value === 'function' ? value(valueRef.current) : value;
-    previous.current.entry.update({ text: next || undefined });
+    const entry = previous.current.entry;
+    // A late send callback from a closed screen must not overwrite what a reopened screen typed since.
+    if (mounted.current || (entry.read()?.text ?? '') === valueRef.current) entry.update({ text: next || undefined });
     show(next);
   }, [show]);
   useFocusEffect(useCallback(() => {
@@ -77,7 +85,7 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
       const cell = cells.current.get(reading.id);
       if (cell) {
         list.current?.scrollToOffset({ offset: Math.max(0, cell.y + reading.offset), animated: false });
-        // Do not let this programmatic scroll request another history page.
+        // Leave time for the list's own scroll-to-index retries to be told apart from a search jump's.
         retry.current = setTimeout(stop, 300);
       } else if (++attempts <= 4) {
         // Render the estimated neighbourhood first, then use the measured offset.
@@ -96,7 +104,6 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
     if (reading || y <= FOLLOW_LATEST) entry.update({ reading });
   }
   return {
-    restoring,
     onFailed({ index, averageItemLength }: { index: number; averageItemLength: number }) {
       if (!restoring.current) return false;
       list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });

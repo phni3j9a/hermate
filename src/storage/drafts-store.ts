@@ -16,6 +16,7 @@ export function createDraftStore() {
   let writes = Promise.resolve();
   let generation = 0;
   let memoryOnly = false;
+  let dirty = false;
 
   async function load() {
     const current = generation;
@@ -62,14 +63,18 @@ export function createDraftStore() {
   }
 
   function flush() {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      writes = writes.then(persist).catch(() => {});
+    clearTimeout(timer);
+    timer = undefined;
+    if (dirty) {
+      dirty = false;
+      const current = generation;
+      // A failed write stays due, so the next flush (leaving a screen, going to background) tries again.
+      writes = writes.then(persist).catch(() => { if (current === generation) dirty = true; });
     }
     return writes;
   }
   function schedule() {
+    dirty = true;
     clearTimeout(timer);
     timer = setTimeout(flush, 400);
   }
@@ -99,6 +104,7 @@ export function createDraftStore() {
     clear() {
       generation++;
       memoryOnly = false;
+      dirty = false;
       entries.clear();
       clearTimeout(timer);
       timer = undefined;
