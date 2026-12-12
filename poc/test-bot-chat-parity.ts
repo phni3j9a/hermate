@@ -101,6 +101,9 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   assert.equal(receipts(g).length, 0, 'a pending row needs no receipt');
   assert.deepEqual(S.pendingFor(pending, 'other'), null);
   assert.equal(S.pendingFor([{ input_id: 'x', status: 'terminal', outcome: 'rejected' }], 'x')?.outcome, 'failed');
+  // an admission whose run is unknown (its FIFO waits on it) stays uncertain, as its receipt would
+  const held = S.pendingFor([{ input_id: 'x', admission_id: 'ad-x', status: 'unknown' }], 'x');
+  assert.deepEqual([held?.outcome, held?.admission], ['uncertain', 'ad-x']);
   // not pending and no admission: unknown (a finished input leaves pending too), so it stays uncertain
   const unknown = await S.confirmSubmission(g.t, 's1', 'sub-1', undefined, [], BOT);
   assert.equal(unknown.outcome, 'uncertain');
@@ -116,6 +119,11 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   const [a, b] = g.calls.filter((x) => x.m === 'prompt.submit').map((x) => x.p);
   assert.deepEqual(a, b, 'both submits carry the same id, text, attachments and profile');
   assert.equal(ledger.get('sub-1')?.admission, 'ad-1', 'the admission is remembered for prompt.receipt');
+  // the server dedupes per session: a replay into another session (the canonical chat was recreated) is refused
+  assert.equal(ledger.get('sub-1')?.session, 's1');
+  assert(S.replayable(ledger, 'sub-1', 's1') && !S.replayable(ledger, 'sub-1', 's2') && S.replayable(ledger, 'new', 's2'));
+  await assert.rejects(S.submitPayload(g.t, 's2', 'sub-1', again, ledger, BOT), /同じ送信としてはやり直せません/);
+  assert.equal(submits(g), 2, 'nothing reached the other session');
 }
 
 // --- S-6: an admission known, asked with prompt.receipt(session_id, admission_id) ---
@@ -188,6 +196,9 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   assert(bot?.kind === 'bot');
   assert.equal(bot.thinking, '計画\n\n確認');
   assert.equal(bot.text, 'できた\n\nok');
+  // a row of reasoning alone (the projection keeps no tool_calls) is not dropped
+  const alone = buildChatItems([{ row_id: 1, role: 'assistant', text: '', reasoning: '考え中', timestamp: 100 }] as unknown as TranscriptMessage[], new Date(100_000));
+  assert.deepEqual(alone.flatMap((x) => (x.kind === 'bot' ? [x.thinking] : [])), ['考え中']);
   // the normal chat's reducer agrees: the spinner line is not folded
   let st = T.threadReducer(T.initialThread, { type: 'snapshot', snapshot: { session_id: 's', running: true } });
   const ev = (type: string, payload: Params) => (st = T.threadReducer(st, { type: 'event', event: { type, session_id: 's', payload } as never }));

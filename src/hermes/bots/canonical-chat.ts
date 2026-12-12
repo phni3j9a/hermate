@@ -50,6 +50,8 @@ function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
     ? r.content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '');
 }
+/** An assistant row's stored reasoning sidecar (session.transcript), as the normal chat reads it. */
+const rowReasoning = (r: TranscriptMessage) => r.reasoning || (typeof r.reasoning_content === 'string' ? r.reasoning_content : '');
 export function classifyRow(r: TranscriptMessage): 'user' | 'assistant' | 'tool' | 'routine' | 'notice' | 'skip' {
   if (r.row_kind === 'compaction') return 'skip';
   if (r.role === 'user') {
@@ -57,7 +59,8 @@ export function classifyRow(r: TranscriptMessage): 'user' | 'assistant' | 'tool'
     if (r.display_kind === 'cron' || r.source === 'cron' || (meta && typeof meta === 'object' && 'source' in meta && meta.source === 'cron') || parseRoutineDelivery(rowText(r))) return 'routine';
     return MACHINERY_KINDS.has(r.display_kind ?? '') ? 'notice' : 'user';
   }
-  if (r.role === 'assistant') return rowText(r).trim() || (Array.isArray(r.tool_calls) && r.tool_calls.length) ? 'assistant' : 'skip';
+  // a row of reasoning alone (before a tool call: the projection keeps no tool_calls) still shows its fold
+  if (r.role === 'assistant') return rowText(r).trim() || (Array.isArray(r.tool_calls) && r.tool_calls.length) || rowReasoning(r) ? 'assistant' : 'skip';
   return r.role === 'tool' ? 'tool' : 'skip';
 }
 export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[] {
@@ -85,8 +88,7 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
       if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
       else {
         if (text) bot.text += (bot.text ? '\n\n' : '') + text;
-        // the assistant rows' stored reasoning sidecar (session.transcript), as the normal chat reads it
-        const reasoning = r.reasoning || (typeof r.reasoning_content === 'string' ? r.reasoning_content : '');
+        const reasoning = rowReasoning(r);
         if (reasoning) bot.thinking = (bot.thinking ? bot.thinking + '\n\n' : '') + reasoning;
       }
     } else if (kind === 'user') {

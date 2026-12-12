@@ -9,8 +9,9 @@ import { receiptOutcome, type Wire } from './thread';
 /** The exact wire payload: an explicit retry must be byte-identical (file.attach would name a new copy). */
 export type SentPayload = { text: string; attachments: { path: string; mime: string }[] };
 export type Outcome = 'sent' | 'failed' | 'uncertain';
-/** Submission id → what it was sent with and the admission its answer (or a pending row) named. */
-export type Ledger = Map<string, { payload: SentPayload; admission?: string }>;
+/** Submission id → what it was sent with, the session it went to and the admission its answer (or a pending row)
+ *  named. The server dedupes by (principal, session, submission id): a replay into another session would run twice. */
+export type Ledger = Map<string, { payload: SentPayload; session?: string; admission?: string }>;
 export interface Confirmation { outcome: Outcome; admission?: string; generation?: number | null; result?: Wire }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
@@ -24,21 +25,30 @@ export async function payloadFor(ledger: Ledger, id: string, make: () => Promise
   return payload;
 }
 
-/** prompt.submit of a ledger entry; the admission its answer names is remembered for prompt.receipt. */
+/** True when submission `id` may be sent into `sessionId`: never sent, or sent there (a replay stays in its session). */
+export const replayable = (ledger: Ledger, id: string, sessionId: string) => {
+  const s = ledger.get(id)?.session;
+  return !s || s === sessionId;
+};
+
+/** prompt.submit of a ledger entry; the session and the admission its answer names are remembered. */
 export async function submitPayload(t: ChatTransport, sessionId: string, id: string, payload: SentPayload, ledger: Ledger, profile?: string) {
+  if (!replayable(ledger, id, sessionId)) throw Error('会話が切り替わったため、同じ送信としてはやり直せません');
+  ledger.set(id, { ...ledger.get(id), payload, session: sessionId });
   const r = await submitPrompt(t, sessionId, payload.text, id, payload.attachments, profile);
   const admission = typeof r.result.admission_id === 'string' && r.result.admission_id ? r.result.admission_id : undefined;
-  if (admission) ledger.set(id, { payload, admission });
+  if (admission) ledger.set(id, { payload, session: sessionId, admission });
   return { ...r, admission, generation: num(r.result.execution_generation) };
 }
 
-/** The pending row (session.resume / session.info `pending[]`) the server keeps for submission `id`. */
+/** The pending row (session.resume / session.info `pending[]`) the server keeps for submission `id`, read as a
+ *  receipt: queued / started are sent, an admission whose run is `unknown` stays uncertain (its FIFO waits on it). */
 export function pendingFor(pending: unknown, id: string): Confirmation | null {
   if (!Array.isArray(pending)) return null;
   const row = pending.find((p) => !!p && typeof p === 'object' && (p as Wire).input_id === id) as Wire | undefined;
   if (!row) return null;
   return {
-    outcome: receiptOutcome(row) === 'failed' ? 'failed' : 'sent',
+    outcome: receiptOutcome(row),
     admission: typeof row.admission_id === 'string' ? row.admission_id : undefined,
     generation: num(row.execution_generation),
     result: row,

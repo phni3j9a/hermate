@@ -23,7 +23,7 @@ import { promptText, splitAttachments, stageAttachments, type Attachment } from 
 import { compressSession } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { slashErrorText } from '../chat/logic/slash';
-import { confirmSubmission, payloadFor, pendingFor, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
+import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
@@ -104,6 +104,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const fence = useRef<{ revision: number | null; generation: number | null }>({ revision: null, generation: null });
   // S-6: each submission id's exact payload (a retry replays it) and the admission it got
   const ledger = useRef<Ledger>(new Map());
+  // the newest frame sequence seen on the session: a resume snapshot older than it does not undo what it told
+  const lastSeq = useRef({ sid: '', seq: -1 });
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
@@ -125,6 +127,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }).catch(() => {});
   }, [client, profile]);
 
+  const finish = useCallback((o: Own) => {
+    setOwn(null);
+    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === o.submission ? { ...x, done: true } : x)));
+  }, [setOwn]);
   /** The newest page. An open replaces the list; a reload merges it over the loaded rows (or replaces them when
    *  they no longer meet) and drops the live turns that had ended before the read: their rows are in it now. */
   const load = useCallback(async (id: string, fresh: boolean) => {
@@ -137,7 +143,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (meets) setRows((old) => [...old.filter((r) => r.row_id != null && r.row_id < first), ...page]);
     else { setRows(page); setCursor(res.next_cursor); }
     // A bubble of ours also goes once its row is stored (another turn's reload can bring it before ours ends).
-    const stored = (x: Tail) => x.t === 'mine' && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
+    // S-6: an unsent one (uncertain / failed) is settled by its submission id only, never by a lookalike row
+    const stored = (x: Tail) => x.t === 'mine' && !x.problem && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
     setTail((t) => t.filter((x) => (fresh ? !x.done : !settled.has(tailKey(x))) && !stored(x)));
     // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
     if (navigation.isFocused()) markRead();
@@ -162,6 +169,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   const open = useCallback(async () => {
     const g = ++openSeq.current;
+    // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
+    const seen = new Set(tailRef.current.map(tailKey)), o = ownRef.current;
     try {
       let id: string | undefined;
       if (canWrite) {
@@ -177,8 +186,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         if (g !== openSeq.current) return;
         // S-6: prompts of ours whose answer was lost, and our own turn when it had no answer yet or ended while we
         // were away, are matched by pending[].input_id, else asked about by admission (prompt.receipt). Never resent.
-        const o = ownRef.current;
-        const ask = tailRef.current.filter((x): x is Mine => x.t === 'mine'
+        const ask = tailRef.current.filter((x): x is Mine => x.t === 'mine' && seen.has(tailKey(x))
           && (x.problem === 'uncertain' || (x.key === o?.submission && (!snap.running || !o.admission))));
         const checked = new Map<string, Confirmation>(await Promise.all(ask.map(async (x) => [x.key, await confirmSubmission(client,
           snap.session_id, x.key, ledger.current.get(x.key)?.admission ?? (x.key === o?.submission ? o.admission : undefined),
@@ -186,34 +194,47 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         if (g !== openSeq.current) return;
         for (const [key, c] of checked) {
           const entry = ledger.current.get(key);
-          if (entry && c.admission) entry.admission = c.admission;
+          if (entry && c.admission && entry.session === snap.session_id) entry.admission = c.admission;
         }
+        // The gateway streams the session before it answers the resume: frames newer than the snapshot
+        // (last_sequence) already told what ran or ended since, so its running / pending do not undo them.
+        const newer = lastSeq.current.sid === snap.session_id && lastSeq.current.seq > snap.last_sequence;
+        const idle = !snap.running && !newer;
+        const over = (admission?: string) => !!admission && ended.current.has(admission);
         id = snap.session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
-        fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
-        setBusy(!!snap.running);
+        if (!newer) {
+          fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
+          setBusy(!!snap.running);
+        }
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
         // whatever streamed has ended when the server is idle: its rows come with the reload. Ours stay while
         // they are unconfirmed (uncertain), refused (failed) or still pending.
         setTail((t) => t.flatMap((x): Tail[] => {
-          if (x.t === 'live') return snap.running ? [x] : [];
+          if (!seen.has(tailKey(x))) return [x];
+          if (x.t === 'live') return idle ? [] : [x];
           const c = checked.get(x.key);
           if (c?.outcome === 'failed') return [{ ...x, problem: 'failed' }];
-          if (c?.outcome === 'sent') return snap.running || pendingFor(snap.pending, x.key) ? [{ ...x, problem: undefined }] : [];
-          if (c && !snap.running) return [{ ...x, problem: 'uncertain' }];
-          return x.problem || snap.running ? [x] : [];
+          if (c?.outcome === 'sent') return !idle || pendingFor(snap.pending, x.key) ? [{ ...x, problem: undefined }] : [];
+          if (c && idle) return [{ ...x, problem: 'uncertain' }];
+          return x.problem || !idle ? [x] : [];
         }));
-        if (!snap.running) setOwn(null);
-        else if (o) {
-          const c = checked.get(o.submission), admission = o.admission ?? c?.admission;
-          const gen = o.gen ?? c?.generation ?? snap.pending?.find((a) => a.admission_id === admission)?.execution_generation;
-          if (admission !== o.admission || gen !== o.gen) setOwn({ ...o, admission, gen: typeof gen === 'number' ? gen : undefined });
-        } else {
+        const cur = ownRef.current;
+        if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
+        else if (idle) setOwn(null);
+        else if (cur) {
+          const c = checked.get(cur.submission), admission = cur.admission ?? c?.admission;
+          const gen = cur.gen ?? c?.generation ?? snap.pending?.find((a) => a.admission_id === admission)?.execution_generation;
+          // its message.complete came before we knew its admission
+          if (c?.outcome === 'failed') setOwn(null);
+          else if (over(admission) || c?.result?.status === 'terminal') finish({ ...cur, admission });
+          else if (admission !== cur.admission || gen !== cur.gen) setOwn({ ...cur, admission, gen: typeof gen === 'number' ? gen : undefined });
+        } else if (!newer) {
           // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
-          const mine = [...checked].find(([, c]) => c.outcome === 'sent' && c.result?.status !== 'terminal');
+          const mine = [...checked].find(([, c]) => c.outcome === 'sent' && c.result?.status !== 'terminal' && !over(c.admission));
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
           if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
         }
@@ -229,7 +250,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (g !== openSeq.current || !alive.current) return;
       if (phaseRef.current === 'ready') toast('Bot Chat を開けませんでした'); else setPhase('error');
     }
-  }, [canWrite, client, profile, detach, load, setOwn, toast]);
+  }, [canWrite, client, profile, detach, load, setOwn, setBusy, finish, toast]);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -269,14 +290,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     next[i] = { ...fn(t[i] as Live), t: 'live' };
     return next;
   }), []);
-  const finish = useCallback((o: Own) => {
-    setOwn(null);
-    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === o.submission ? { ...x, done: true } : x)));
-  }, [setOwn]);
 
   useEffect(() => client.onEvent((e) => {
     if (!sid.current || e.session_id !== sid.current) return;
-    const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current;
+    const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
+    if (typeof e.seq === 'number' && (lastSeq.current.sid !== e.session_id || e.seq > lastSeq.current.seq)) lastSeq.current = { sid: e.session_id, seq: e.seq };
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
       fence.current.generation = e.execution_generation;
@@ -285,6 +303,31 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     // a turn's late (replayed) complete must not put back what a newer reading replaced
     const u = e.type === 'message.complete' && id && ended.current.has(id) ? undefined : eventUsage(e.type, p);
     if (u !== undefined) setUsage(u);
+    // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
+    if (type === 'session.info' || type === 'session.updated') {
+      if (typeof p.revision === 'number') fence.current.revision = p.revision;
+      if (typeof p.execution_generation === 'number') fence.current.generation = p.execution_generation;
+      // an unsequenced (stale) info cannot start a turn again
+      if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
+      // S-6: a prompt of ours left uncertain that the server holds shows up in pending[] by its input_id
+      const pending = p.pending;
+      const found = !Array.isArray(pending) ? [] : tailRef.current.flatMap((x) => {
+        const c = x.t === 'mine' && x.problem === 'uncertain' ? pendingFor(pending, x.key) : null;
+        return x.t === 'mine' && c?.outcome === 'sent' ? [{ x, c }] : [];
+      });
+      if (found.length) {
+        for (const { x, c } of found) {
+          const entry = ledger.current.get(x.key);
+          if (entry && c.admission && entry.session === e.session_id) entry.admission = c.admission;
+        }
+        const keys = new Set(found.map(({ x }) => x.key));
+        setTail((t) => t.map((x) => (x.t === 'mine' && keys.has(x.key) ? { ...x, problem: undefined } : x)));
+        // the one the server holds is our turn again (stop, and its message.complete settles it)
+        const { x, c } = found[0];
+        if (!ownRef.current && e.seq !== undefined && !(c.admission && ended.current.has(c.admission)))
+          setOwn({ submission: x.key, text: x.text, admission: c.admission, gen: c.generation ?? undefined });
+      }
+    }
     switch (e.type) {
       case 'message.start': case 'message.delta': case 'reasoning.delta':
       case 'tool.start': case 'tool.progress': case 'tool.complete':
@@ -293,17 +336,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           live(id, (l) => liveFrame(l, type, p, at));
         }
         break;
-      case 'session.info': {
-        if (typeof p.revision === 'number') fence.current.revision = p.revision;
-        if (typeof p.execution_generation === 'number') fence.current.generation = p.execution_generation;
-        // an unsequenced (stale) info cannot start a turn again
-        if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
-        // S-6: a prompt of ours left uncertain that the server holds shows up in pending[] by its input_id
-        const pending = p.pending;
-        if (Array.isArray(pending) && tailRef.current.some((x) => x.t === 'mine' && x.problem === 'uncertain' && pendingFor(pending, x.key)))
-          setTail((t) => t.map((x) => (x.t === 'mine' && x.problem === 'uncertain' && pendingFor(pending, x.key) ? { ...x, problem: undefined } : x)));
-        break;
-      }
       case 'message.complete':
         setBusy(false);
         if (id) { ended.current.add(id); live(id, (l) => liveFrame(l, 'message.complete', p, 0), false); }
@@ -331,15 +363,18 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }), [client, live, finish, load, setOwn, setBusy, toast]);
 
-  /** `again`: an uncertain bubble's submission id, replayed with exactly what it was sent with (S-6: the server
-   *  dedupes it to the admission it may already have; nothing is staged or uploaded again). */
-  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], again?: string) => {
+  /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
+   *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
+   *  is staged or uploaded again). Otherwise (failed) the bubble goes as a new submission. */
+  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], retry?: { key: string; same: boolean }) => {
     const id = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
-    if (!(value || attachments.length) || !id || current() || compactingRef.current || (again && !ledger.current.has(again))) return;
+    const again = retry?.same ? retry.key : undefined;
+    if (!(value || attachments.length) || !id || current() || compactingRef.current
+      || (again && !(ledger.current.has(again) && replayable(ledger.current, again, id)))) return;
     const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     setOwn(o);
-    if (again) markMine(again, undefined);
+    if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === retry.key ? { ...x, key: submission, problem: undefined } : x)));
     else {
       const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
       setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, ...(attachments.length && { attachments }) }]);
@@ -374,8 +409,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     } catch (e) {
       if (current()?.submission === submission) setOwn(null);
       toast(sendError(e));
-      // a replay keeps its bubble and payload: whether the first one arrived is still unknown
-      if (again) return markMine(again, 'uncertain');
+      // a retried bubble stays to be retried again: a replay is still uncertain, a new one failed
+      if (retry) return markMine(submission, again ? 'uncertain' : 'failed');
       ledger.current.delete(submission);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
       // the failed words and attachments go back together, and only into an untouched box
@@ -386,12 +421,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
    *  attachments staged again). */
   const retryMine = useCallback((key: string) => {
     const x = tailRef.current.find((v): v is Mine => v.t === 'mine' && v.key === key);
-    if (ownRef.current || compactingRef.current || !sid.current) return;
-    if (x?.problem === 'uncertain') void send(x.text, false, x.attachments ?? [], key);
-    else if (x?.problem === 'failed') {
-      setTail((t) => t.filter((v) => v !== x));
+    if (!x?.problem || ownRef.current || compactingRef.current || !sid.current) return;
+    if (x.problem === 'uncertain') void send(x.text, false, x.attachments ?? [], { key, same: true });
+    else {
       ledger.current.delete(key);
-      void send(x.text, false, resendable(x.attachments));
+      void send(x.text, false, resendable(x.attachments), { key, same: false });
     }
   }, [send]);
   const dropMine = useCallback((key: string) => {
@@ -452,6 +486,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       markRead();
       return done.ok;
     } catch (e) {
+      // a refused compaction (another surface moved the session) reads the fences afresh next time
+      fence.current = { revision: null, generation: null };
       if (alive.current) note(slashErrorText(e));
       return false;
     } finally {
@@ -531,10 +567,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       case 'user': {
         const sub = item.sub, problem = item.problem;
         if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} />;
-        const canRetry = canResend && (problem === 'uncertain' ? ledger.current.has(sub)
-          : resendable(item.attachments).length === (item.attachments?.length ?? 0));
+        // an uncertain one is replayed only into the session it went to; after a switch it can only be dismissed
+        const here = ledger.current.has(sub) && !!sid.current && replayable(ledger.current, sub, sid.current);
+        const canRetry = canResend && (problem === 'uncertain' ? here : resendable(item.attachments).length === (item.attachments?.length ?? 0));
         return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
-          canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' ? () => dropMine(sub) : undefined} />;
+          canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
       case 'notice': return <Notice text={item.text} />;
       case 'card': return item.card.kind === 'approval'
