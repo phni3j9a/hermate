@@ -32,8 +32,16 @@ const mime: Record<string, string> = {
 export function safeName(value: string): string {
   const name = value.replace(/[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ').trim().replace(/^[. ]+/, '') || 'file';
+  if (name.length * 3 <= 200) return name; // At most three UTF-8 bytes per UTF-16 code unit.
   const suffix = /\.[^.]{1,16}$/.exec(name)?.[0] ?? '';
-  return name.length <= 120 ? name : name.slice(0, 120 - suffix.length).replace(/[\ud800-\udbff]$/, '') + suffix;
+  let bytes = new TextEncoder().encode(suffix).length, end = 0;
+  for (const char of name) {
+    const cp = char.codePointAt(0)!;
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (bytes > 200 || end + char.length > Math.min(name.length, 120) - suffix.length) break;
+    end += char.length;
+  }
+  return name.slice(0, end) + suffix;
 }
 
 export const rasterImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
@@ -43,8 +51,9 @@ export function saveOnly(file: { name: string; mime: string }) {
 }
 
 // Like Desktop, allow spaces in unquoted absolute paths, but never cross a newline or another MEDIA: tag.
-const anchored = `(?:~/|/|[A-Za-z]:[/\\\\])(?:(?!MEDIA:)[^\r\n\x60"])+?\\.(?:${Object.keys(mime).join('|')})(?=[\\s\x60"'*_,;:。、「」)\\]}]|[.!?](?:\\s|$)|MEDIA:|$)`;
-const tag = new RegExp(`([\x60"']?)\\bMEDIA:[ \\t]*(?:\x60([^\x60]+)\x60|"([^"]+)"|'([^']+)'|(${anchored}|[^\\s\x60"]+))\\1`, 'gi');
+const boundary = `[\\s\x60"',;:。、「」)\\]}]|[.!?](?:\\s|$)|$`;
+const anchored = `(?:~/|/|[A-Za-z]:[/\\\\])(?:(?!MEDIA:)[^\r\n\x60"])+?\\.(?:${Object.keys(mime).join('|')})(?=[*_]*(?:${boundary})|MEDIA:)`;
+const tag = new RegExp(`([\x60"']?\\b|\\b_{1,2}|\\*{1,2})MEDIA:[ \\t]*(?:\x60([^\x60]+)\x60|"([^"]+)"|'([^']+)'|(${anchored}|[^\\s\x60"]+))\\1`, 'gi');
 
 export function parseMediaRefs(text: string, { complete }: { complete: boolean }) {
   const refs: Omit<GatewayFileRef, 'sessionId' | 'profile'>[] = [];

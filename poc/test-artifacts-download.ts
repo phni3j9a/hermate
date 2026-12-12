@@ -5,6 +5,7 @@ import { parseMediaRefs, safeName, saveOnly, type GatewayFileRef, type GroupAtta
 import { ArtifactError, ARTIFACT_MAX_BYTES, fetchGatewayFile, fetchGroupAttachment } from '../src/hermes/artifacts/download';
 import { timeline } from '../src/hermes/groups/group-format';
 import { HermesClient } from '../src/hermes/transport/client';
+import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 import { GatewaySession } from '../src/hermes/transport/session';
 
 const parse = (text: string, complete = true) => parseMediaRefs(text, { complete });
@@ -16,6 +17,17 @@ assert.deepEqual(parsed.refs.map(r => r.path), ['/tmp/a b.jpg', 'files/a.pdf', '
 assert.equal(parse('open MEDIA:/tmp/a.pdf.').refs[0].path, '/tmp/a.pdf');
 assert.deepEqual(parse('MEDIA:a.pdf\nMEDIA:b.jpg', false).refs.map(r => r.path), ['a.pdf']);
 assert.equal(parse('MEDIA:b.jpg', false).text, 'MEDIA:b.jpg');
+for (const text of ['**MEDIA:/a.pdf**', '_MEDIA:/a.pdf_']) {
+  assert.equal(parse(text).refs[0].path, '/a.pdf');
+  assert.equal(parse(text).text, '');
+}
+assert.equal(parse('MEDIA:/tmp/final.pdf_v2.pdf').refs[0].path, '/tmp/final.pdf_v2.pdf');
+assert.deepEqual(parse('MEDIA:/tmp/final.pdf_bak.exe').refs, []);
+for (const char of ['あ', '😀']) {
+  const name = safeName(char.repeat(90) + '.pdf');
+  assert(Buffer.byteLength(name) <= 200 && name.endsWith('.pdf'));
+  assert.equal(Buffer.from(name).toString(), name);
+}
 assert.equal(safeName(' .../a:*?"<>|\\\x00  b    c.pdf '), 'a b c.pdf');
 assert.equal(safeName('...'), 'file');
 assert.equal(safeName('a'.repeat(150) + '.docx'), 'a'.repeat(115) + '.docx');
@@ -23,12 +35,14 @@ assert(saveOnly({ name: 'setup.APK', mime: 'application/octet-stream' }));
 assert(saveOnly({ name: 'setup.jpg', mime: 'application/vnd.android.package-archive' }));
 
 const seen: string[] = [];
-let respond: (signal: AbortSignal) => Response | Promise<Response> = () => new Response('abc');
+let respond: (signal: AbortSignal) => Response | Promise<Response> = () => new Response('abc', { headers: { 'Content-Type': 'application/pdf' } });
+let requestSignal: AbortSignal;
 const fetchImpl: typeof fetch = async (input, init) => {
   seen.push(String(input));
   assert.equal(init?.redirect, 'error');
   assert.equal(new Headers(init?.headers).get('Cookie'), 'session=mock');
   assert(init?.signal);
+  requestSignal = init.signal;
   return respond(init.signal);
 };
 const origin = 'https://gw.example.test';
@@ -50,12 +64,23 @@ const media = origin + '/api/media?path=%2Ftmp%2Fa%20b.jpg';
 assert.deepEqual(await fetchGatewayFile(client, image), { name: 'a b.jpg', mime: 'image/jpeg', size: 3, bytes: new Uint8Array([97,98,99]) });
 assert.equal(seen[1], media);
 for (const status of [403, 415]) {
-  respond = () => seen.at(-1) === media ? new Response(null, { status }) : new Response('abc');
+  respond = () => seen.at(-1) === media ? new Response(null, { status }) : new Response(new Uint8Array(3));
   assert.equal((await fetchGatewayFile(client, image)).size, 3);
   assert.deepEqual(seen.slice(-2), [media, origin + '/api/fs/download?path=%2Ftmp%2Fa%20b.jpg&profile=bot%20%2B&session_id=s%3F1']);
 }
-respond = () => Response.json({ data_url: 'data:text/html;base64,YWJj' });
-await assert.rejects(fetchGatewayFile(client, image), error('bad-response'));
+for (const mime of ['text/html', 'image/svg+xml', 'image/png']) {
+  respond = () => Response.json({ data_url: `data:${mime};base64,YWJj` });
+  await assert.rejects(fetchGatewayFile(client, image), error('bad-response'));
+}
+for (const mime of ['application/vnd.android.package-archive', 'image/png', 'application/x-executable']) {
+  respond = () => new Response('abc', { headers: { 'Content-Type': mime } });
+  await assert.rejects(fetchGatewayFile(client, pdf), error('bad-response'));
+}
+for (const [ext, mime] of [['wav','audio/x-wav'], ['bmp','image/x-ms-bmp'], ['md','text/x-markdown'], ['yaml','application/x-yaml'],
+  ['m4a','audio/x-m4a'], ['xml','text/xml'], ['pdf','application/octet-stream']]) {
+  respond = () => seen.at(-1)?.includes('/api/media?') ? new Response(null, { status: 415 }) : new Response('abc', { headers: { 'Content-Type': mime } });
+  assert.equal((await fetchGatewayFile(client, gateway('a.' + ext))).size, 3);
+}
 for (const [status, code] of [[403,'forbidden'], [404,'not-found'], [409,'busy'], [413,'too-large'], [401,'unauthorized']] as const) {
   respond = () => new Response(null, { status });
   const before = seen.length;
@@ -65,8 +90,22 @@ for (const [status, code] of [[403,'forbidden'], [404,'not-found'], [409,'busy']
 connect();
 respond = () => new Response('small', { headers: { 'Content-Length': String(ARTIFACT_MAX_BYTES + 1) } });
 await assert.rejects(fetchGatewayFile(client, pdf), error('too-large'));
-respond = () => new Response(new Uint8Array(ARTIFACT_MAX_BYTES + 1));
+assert(requestSignal!.aborted);
+respond = () => new Response(new ReadableStream({ start(stream) {
+  stream.enqueue(new Uint8Array(ARTIFACT_MAX_BYTES));
+  stream.enqueue(new Uint8Array(1)); // Do not close: must stop immediately, before EOF.
+} }));
+await assert.rejects(fetchGatewayFile(client, pdf, { timeoutMs: 1000 }), error('too-large'));
+assert(requestSignal!.aborted);
+const legacy = (size: number) => Object.defineProperty(new Response(new Uint8Array(size)), 'body', { value: undefined });
+respond = () => legacy(3);
+assert.equal((await fetchGatewayFile(client, pdf)).size, 3);
+respond = () => legacy(ARTIFACT_MAX_BYTES + 1);
 await assert.rejects(fetchGatewayFile(client, pdf), error('too-large'));
+assert(requestSignal!.aborted);
+respond = () => new Response(null, { headers: { 'Content-Length': String(ARTIFACT_MAX_BYTES * 2) } });
+await assert.rejects(fetchGatewayFile(client, image), error('too-large'));
+assert(requestSignal!.aborted);
 respond = () => new Response('login', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 await assert.rejects(fetchGatewayFile(client, pdf), error('bad-response'));
 assert.equal((await fetchGatewayFile(client, gateway('page.htm'))).mime, 'text/html');
@@ -105,4 +144,8 @@ for (const patch of [{ event_id: 'x' }, { attachment_id: 'x' }, { size: 1 }, { d
   await assert.rejects(fetchGroupAttachment(client, group, { sha256 }), error('integrity'));
 }
 await assert.rejects(fetchGroupAttachment(client, { ...group, size: 15_000_001 }, { sha256 }), error('too-large'));
+for (const [reason, code] of [['permission_denied','forbidden'], ['attachment_not_found','not-found'], ['expired','not-found'], ['refused','unavailable']] as const) {
+  Object.assign(client, { send: async () => { throw new JsonRpcGatewayError('refused', { data: { reason } }); } });
+  await assert.rejects(fetchGroupAttachment(client, group, { sha256 }), error(code));
+}
 console.log('artifact downloads: ok');

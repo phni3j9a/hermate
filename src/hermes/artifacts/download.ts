@@ -1,6 +1,7 @@
 import { groupsApi } from '../groups/groups-api';
 import type { HermesClient } from '../transport/client';
-import { rasterImage, safeName, type GatewayFileRef, type GroupAttachmentRef } from './refs';
+import { JsonRpcGatewayError, jsonRpcErrorReason } from '../vendor/json-rpc-channel';
+import { rasterImage, safeName, saveOnly, type GatewayFileRef, type GroupAttachmentRef } from './refs';
 
 export const ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 const GROUP_MAX = Math.min(15_000_000, ARTIFACT_MAX_BYTES);
@@ -11,6 +12,7 @@ const messages = {
   'too-large': 'ファイルが大きすぎます', busy: '使用中のファイルは取得できません',
   unauthorized: '再ログインが必要です', network: '通信に失敗しました。接続を確認してください',
   aborted: 'ダウンロードをキャンセルしました', timeout: 'ダウンロードがタイムアウトしました',
+  unavailable: 'このファイルは取得できません',
   'bad-response': 'ファイルを取得できませんでした', integrity: 'ファイルが破損しているか、一致しません',
 };
 export class ArtifactError extends Error {
@@ -21,6 +23,12 @@ const statuses: Record<number, ArtifactError['code']> = {
 };
 function mapped(error: unknown) {
   if (error instanceof ArtifactError) return error;
+  if (error instanceof JsonRpcGatewayError) {
+    const reason = String(jsonRpcErrorReason(error)).toLowerCase();
+    if (reason === 'permission_denied') return new ArtifactError('forbidden');
+    if (/(^|_)(not_found|missing|expired|gone)$/.test(reason) || error.code === 4004) return new ArtifactError('not-found');
+    return new ArtifactError('unavailable');
+  }
   const e = error as { status?: number; message?: string; name?: string } | null;
   if (e?.status) return new ArtifactError(statuses[e.status] ?? 'bad-response');
   if (e?.message === 'No HTTP session') return new ArtifactError('no-http');
@@ -49,6 +57,45 @@ function decode(data: string, limit: number, failure: 'integrity' | 'bad-respons
   return bytes;
 }
 
+async function boundedBody(response: Response, limit: number, expectedMime?: string) {
+  if (Number(response.headers.get('content-length')) > limit) throw new ArtifactError('too-large');
+  const mime = canonicalMime(response.headers.get('content-type') ?? '');
+  if (mime && mime !== 'application/octet-stream' && (saveOnly({ name: '', mime })
+    || (mime === 'text/html' && expectedMime !== mime) || (expectedMime && mime.split('/')[0] !== expectedMime.split('/')[0])))
+    throw new ArtifactError('bad-response');
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    // shortcut: legacy RN fetch buffers before returning; prefer Expo's streaming global fetch.
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > limit) throw new ArtifactError('too-large');
+    return bytes;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new ArtifactError('too-large');
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+
+const aliases: Record<string, string> = {
+  'image/jpg': 'image/jpeg', 'image/x-ms-bmp': 'image/bmp', 'image/x-png': 'image/png',
+  'text/xml': 'application/xml', 'text/yaml': 'application/yaml', 'text/x-yaml': 'application/yaml', 'text/rtf': 'application/rtf',
+};
+function canonicalMime(type: string) {
+  const mime = type.split(';', 1)[0].trim().toLowerCase();
+  return Object.hasOwn(aliases, mime) ? aliases[mime] : mime;
+}
+
 async function gatewayBytes(client: Pick<HermesClient, 'requestHttp'>, ref: GatewayFileRef, signal: AbortSignal) {
   const path = encodeURIComponent(ref.path);
   if (rasterImage(ref.path)) {
@@ -59,25 +106,17 @@ async function gatewayBytes(client: Pick<HermesClient, 'requestHttp'>, ref: Gate
       if (status !== 403 && status !== 415) throw err;
     }
     if (media) {
-      if (/^text\/html\b/i.test(media.headers.get('content-type') ?? '')) throw new ArtifactError('bad-response');
       // JSON includes base64 expansion and the data URL envelope, not just the file bytes.
-      if (Number(media.headers.get('content-length')) > Math.ceil(ARTIFACT_MAX_BYTES / 3) * 4 + 128)
-        throw new ArtifactError('too-large');
-      const url = (await media.json())?.data_url;
-      const prefix = typeof url === 'string' && /^data:image\/[\w.+-]+;base64,/.exec(url);
-      if (!prefix) throw new ArtifactError('bad-response');
+      const json = await boundedBody(media, Math.ceil(ARTIFACT_MAX_BYTES / 3) * 4 + 128);
+      const url = JSON.parse(new TextDecoder().decode(json))?.data_url;
+      const prefix = typeof url === 'string' && /^data:(image\/[\w.+-]+);base64,/i.exec(url);
+      if (!prefix || canonicalMime(prefix[1]) !== ref.mime) throw new ArtifactError('bad-response');
       return decode(url.slice(prefix[0].length), ARTIFACT_MAX_BYTES, 'bad-response');
     }
   }
   const query = `path=${path}&profile=${encodeURIComponent(ref.profile)}&session_id=${encodeURIComponent(ref.sessionId)}`;
   const response = await client.requestHttp(`/api/fs/download?${query}`, { signal });
-  if (Number(response.headers.get('content-length')) > ARTIFACT_MAX_BYTES) throw new ArtifactError('too-large');
-  if (/^text\/html\b/i.test(response.headers.get('content-type') ?? '') && !/\.html?$/i.test(ref.path))
-    throw new ArtifactError('bad-response');
-  // shortcut: RN fetch cannot stream; without Content-Length we must read before enforcing the cap.
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > ARTIFACT_MAX_BYTES) throw new ArtifactError('too-large');
-  return bytes;
+  return boundedBody(response, ARTIFACT_MAX_BYTES, ref.mime);
 }
 
 export async function fetchGatewayFile(client: Pick<HermesClient, 'requestHttp' | 'getSnapshot'>, ref: GatewayFileRef,
@@ -95,6 +134,8 @@ export async function fetchGatewayFile(client: Pick<HermesClient, 'requestHttp' 
     return { bytes, name: ref.name, mime: ref.mime, size: bytes.byteLength };
   } catch (err) {
     if (controller.signal.aborted) throw new ArtifactError(signal?.aborted ? 'aborted' : 'timeout');
+    // Stop native buffering on rejected headers as well as on a mid-stream overflow.
+    controller.abort();
     throw mapped(err);
   } finally {
     clearTimeout(timer);
