@@ -38,7 +38,7 @@ D-5 の実施状況:
 | OPEN-03 | Nous コネクタ | RPC は存在する。OAuth の戻り先、契約、無料枠は未確認 | テスト Profile で `connectors.catalog/list` を読み取り確認 |
 | OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える。**Phase 2A 完了**: Firebase プロジェクト（Spark）と `app.hermate` を確定し、自前リレー（#17・Mac mini `systemd --user` + `tailscale serve :8445` 常駐化）とアプリ側（#18）を実装。Pixel 3 実機で実 FCM 送信・アプリ終了中の AES-256-GCM 復号・`hermate://push-open` 遷移を検証済み。Issue #31 で `TEST_PROFILE_ONLY = false` を解禁 | Pixel 3 に Tailscale 導入後、USB なし直接 HTTPS（`:8444` / `:8445`）での実運用を確認 |
 | OPEN-05 | Vault / Computer Use | Vault の秘密値は入力専用。`preview.fill` はクライアント側ブラウザが前提。画面中継は RFB over WS（30 秒チケット、lease 制） | display のリモート到達性と、noVNC が WebView で動くかを確認 |
-| OPEN-06 | ライブラリ・成果物 | 添付は base64 / data URL で送れる。成果物のダウンロード経路は未特定 | `hermes_cli/web_routers/files.py` / `transfer.py` を調査 |
+| OPEN-06 | ライブラリ・成果物 | 添付は base64 / data URL で送れる。**Issue #80**: 会話の `MEDIA:` 参照は `/api/media` → `/api/fs/download`、グループ添付は `groups.attachment.download` で取得し、閲覧・保存（SAF）・他のアプリで開く（`File.preview`）を実装（hermes-api.md §4.4） | 実機で SAF 保存・外部ビューアを確認。Android の共有シート（ACTION_SEND）は `expo-sharing` 追加が必要。横断ライブラリは対象外 |
 | OPEN-07 | Desktop 互換 | Bot Chat、BotMeta、Inbox の既読はサーバーで共有される。**空セクションと並び順は Desktop のローカル保存** | **Phase 1C で決定**: フォルダの所属は BotMeta（`sectionId` / `sectionName`）で共有し、空のフォルダと並び順は Desktop と同じく端末に保存する（一覧には中身のあるフォルダだけを出す）。Bot Chat の未読は端末だけで、開いた時点の `canonical_session.message_count` との差で数える（初めて見た Bot は既読から始める） |
 | OPEN-08 | API バージョン | `runtime.describe.capabilities` と `/api/status.auth_flows` で機能を検出できる | 対応する capability の一覧を実装側で定義する |
 | OPEN-09 | RN 構成 | **解決**: Expo 58.1.1 / RN 0.88.1 の開発ビルドで、公式クライアントが無改造のまま Pixel 3 上で動いた（hermes-api.md §5） | — |
