@@ -57,6 +57,8 @@ export function groupsApi(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, pr
     state: (room_id: string) => read('groups.state', { room_id }),
     log: (room_id: string, since_seq: number, maxLimit: number) =>
       read('groups.log', { room_id, since_seq, limit: Math.min(100, maxLimit) }),
+    attachmentDownload: (room_id: string, event_id: string, attachment_id: string) =>
+      read('groups.attachment.download', { room_id, event_id, attachment_id }),
     async create(name: string, members: RoomMember[], room_id = uuid()) {
       checkRoster(members);
       return write('groups.create', { room_id, name: name.trim(), members });
