@@ -45,6 +45,7 @@ export function safeName(value: string): string {
 }
 
 export const rasterImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
+export const rasterMime = (name: string) => rasterImage(name) ? mime[extOf(name)] : undefined;
 export function saveOnly(file: { name: string; mime: string }) {
   return /\.(apk|apks|xapk|aab|ipa|exe|msi|com|bat|cmd|sh|ps1|jar|dll|dmg|pkg|deb|rpm|bin|js|vbs|scr|dex|so|appimage|py|pl|rb)$/i.test(file.name)
     || /android\.package-archive|executable|msdownload|java-archive|javascript|shellscript|x-sh\b|x-msdos-program/i.test(file.mime);
@@ -52,7 +53,8 @@ export function saveOnly(file: { name: string; mime: string }) {
 
 // Like Desktop, allow spaces in unquoted absolute paths, but never cross a newline or another MEDIA: tag.
 const boundary = `[\\s\x60"',;:。、「」)\\]}]|[.!?](?:\\s|$)|$`;
-const anchored = `(?:~/|/|[A-Za-z]:[/\\\\])(?:(?!MEDIA:)[^\r\n\x60"])+?\\.(?:${Object.keys(mime).join('|')})(?=[*_]*(?:${boundary})|MEDIA:)`;
+// Backreference 1 is the opening wrapper (empty for bare MEDIA:), not arbitrary trailing * or _.
+const anchored = `(?:~/|/|[A-Za-z]:[/\\\\])(?:(?!MEDIA:)[^\r\n\x60"])+?\\.(?:${Object.keys(mime).join('|')})(?=\\1?(?:${boundary})|MEDIA:)`;
 const tag = new RegExp(`([\x60"']?\\b|\\b_{1,2}|\\*{1,2})MEDIA:[ \\t]*(?:\x60([^\x60]+)\x60|"([^"]+)"|'([^']+)'|(${anchored}|[^\\s\x60"]+))\\1`, 'gi');
 
 export function parseMediaRefs(text: string, { complete }: { complete: boolean }) {
@@ -62,10 +64,11 @@ export function parseMediaRefs(text: string, { complete }: { complete: boolean }
   const lines = text.split('\n');
   const cleaned = lines.flatMap((line, i) => {
     if (!complete && i === lines.length - 1) return [line];
-    const rest = line.replace(tag, (match, _wrapper, tick, double, single, bare) => {
+    const rest = line.replace(tag, (match, wrapper, tick, double, single, bare, offset) => {
+      if (wrapper.startsWith('*') && line[offset - 1] === '*') return match;
       const path: string = tick ?? double ?? single ?? bare.replace(/[.,;:!?。、「」)'\]}]+$/, '');
       const ext = extOf(path);
-      if (!match.startsWith('MEDIA:', _wrapper.length) || !Object.hasOwn(mime, ext) || !/[^/\\]+\.[a-z0-9]+$/i.test(path)
+      if (!match.startsWith('MEDIA:', wrapper.length) || !Object.hasOwn(mime, ext) || !/[^/\\]+\.[a-z0-9]+$/i.test(path)
         || /^(?![a-z]:[\\/])[a-z][\w+.-]*:|^\/\/|[\x00-\x1f]/i.test(path)) return match;
       if (!seen.has(path)) refs.push({ kind: 'gateway-file', path, name: safeName(baseName(path)), mime: mime[ext] });
       seen.add(path);

@@ -24,7 +24,7 @@ export async function cacheDownload(cache: Directory, data: Download) {
   try {
     const file = dir.createFile(data.name, data.mime);
     await file.write(data.bytes);
-    return { dir, file, uri: file.uri, name: data.name, mime: data.mime };
+    return { dir, file, uri: file.uri, name: data.name, mime: data.mime, saveOnly: data.saveOnly };
   } catch (err) {
     removeTemp(dir);
     throw err;

@@ -21,6 +21,10 @@ for (const text of ['**MEDIA:/a.pdf**', '_MEDIA:/a.pdf_']) {
   assert.equal(parse(text).refs[0].path, '/a.pdf');
   assert.equal(parse(text).text, '');
 }
+assert.equal(parse('MEDIA:/tmp/report.pdf_ (1).pdf').refs[0].path, '/tmp/report.pdf_ (1).pdf');
+for (const text of ['MEDIA:/tmp/report.pdf_', 'MEDIA:/tmp/report.pdf*', '**MEDIA:/a.pdf*', '_MEDIA:/a.pdf__']) {
+  assert.deepEqual(parse(text), { text, refs: [] });
+}
 assert.equal(parse('MEDIA:/tmp/final.pdf_v2.pdf').refs[0].path, '/tmp/final.pdf_v2.pdf');
 assert.deepEqual(parse('MEDIA:/tmp/final.pdf_bak.exe').refs, []);
 for (const char of ['あ', '😀']) {
@@ -61,25 +65,32 @@ assert.equal((await fetchGatewayFile(client, pdf)).size, 3);
 assert.equal(seen[0], origin + '/api/fs/download?path=%2F%E5%87%BA%20%E5%8A%9B%2Fa%26b.pdf&profile=bot%20%2B&session_id=s%3F1');
 respond = () => Response.json({ data_url: 'data:image/jpeg;base64,YWJj' });
 const media = origin + '/api/media?path=%2Ftmp%2Fa%20b.jpg';
-assert.deepEqual(await fetchGatewayFile(client, image), { name: 'a b.jpg', mime: 'image/jpeg', size: 3, bytes: new Uint8Array([97,98,99]) });
+assert.deepEqual(await fetchGatewayFile(client, image), { name: 'a b.jpg', mime: 'image/jpeg', size: 3, saveOnly: false, bytes: new Uint8Array([97,98,99]) });
 assert.equal(seen[1], media);
 for (const status of [403, 415]) {
   respond = () => seen.at(-1) === media ? new Response(null, { status }) : new Response(new Uint8Array(3));
   assert.equal((await fetchGatewayFile(client, image)).size, 3);
   assert.deepEqual(seen.slice(-2), [media, origin + '/api/fs/download?path=%2Ftmp%2Fa%20b.jpg&profile=bot%20%2B&session_id=s%3F1']);
 }
-for (const mime of ['text/html', 'image/svg+xml', 'image/png']) {
+respond = () => Response.json({ data_url: 'data:text/html;base64,YWJj' });
+await assert.rejects(fetchGatewayFile(client, image), error('bad-response'));
+for (const mime of ['image/svg+xml', 'image/png']) {
   respond = () => Response.json({ data_url: `data:${mime};base64,YWJj` });
-  await assert.rejects(fetchGatewayFile(client, image), error('bad-response'));
+  assert.equal((await fetchGatewayFile(client, image)).saveOnly, true);
 }
-for (const mime of ['application/vnd.android.package-archive', 'image/png', 'application/x-executable']) {
-  respond = () => new Response('abc', { headers: { 'Content-Type': mime } });
-  await assert.rejects(fetchGatewayFile(client, pdf), error('bad-response'));
+for (const [ref, mime] of [[gateway('app.apk'), 'application/vnd.android.package-archive'], [pdf, 'application/zip'],
+  [pdf, 'application/vnd.android.package-archive'], [pdf, 'image/png'], [pdf, 'application/x-executable'], [image, 'image/svg+xml']] as const) {
+  respond = () => seen.at(-1) === media ? new Response(null, { status: 403 }) : new Response('abc', { headers: { 'Content-Type': mime } });
+  const data = await fetchGatewayFile(client, ref);
+  assert.equal(data.size, 3);
+  assert.equal(data.saveOnly, true, mime);
 }
 for (const [ext, mime] of [['wav','audio/x-wav'], ['bmp','image/x-ms-bmp'], ['md','text/x-markdown'], ['yaml','application/x-yaml'],
-  ['m4a','audio/x-m4a'], ['xml','text/xml'], ['pdf','application/octet-stream']]) {
+  ['csv.gz','text/csv'], ['3gp','audio/3gpp'], ['zip','application/x-zip-compressed'], ['m4a','audio/x-m4a'], ['xml','text/xml'], ['pdf','application/octet-stream']]) {
   respond = () => seen.at(-1)?.includes('/api/media?') ? new Response(null, { status: 415 }) : new Response('abc', { headers: { 'Content-Type': mime } });
-  assert.equal((await fetchGatewayFile(client, gateway('a.' + ext))).size, 3);
+  const data = await fetchGatewayFile(client, gateway('a.' + ext));
+  assert.equal(data.size, 3);
+  assert.equal(data.saveOnly, false, mime);
 }
 for (const [status, code] of [[403,'forbidden'], [404,'not-found'], [409,'busy'], [413,'too-large'], [401,'unauthorized']] as const) {
   respond = () => new Response(null, { status });
@@ -137,7 +148,15 @@ Object.assign(client as object, { send: async (method: string, params: unknown) 
   assert.deepEqual(params, { room_id: 'r', event_id: 'e', attachment_id: 'a', profile: 'p' });
   return result;
 } });
-assert.deepEqual(await fetchGroupAttachment(client, group, { sha256 }), { name: 'new.pdf', mime: good.mime, size: 2, bytes });
+assert.deepEqual(await fetchGroupAttachment(client, group, { sha256 }), { name: 'new.pdf', mime: good.mime, size: 2, bytes, saveOnly: true });
+for (const [name, mime, restricted] of [['old', 'text/plain', false], ['renamed', 'text/plain', true], ['old', 'text/html', true]] as const) {
+  result = { ...good, name, mime };
+  assert.equal((await fetchGroupAttachment(client, group, { sha256 })).saveOnly, restricted);
+}
+for (const name of ['app.apk', 'a.jpg']) {
+  result = { ...good, name, mime: 'image/png' };
+  assert.equal((await fetchGroupAttachment(client, { ...group, name, mime: result.mime }, { sha256 })).saveOnly, true);
+}
 for (const patch of [{ event_id: 'x' }, { attachment_id: 'x' }, { size: 1 }, { data_base64: 'YQ==' }, { data_base64: '!WI=' },
   { data_base64: 'YWJ=' }, { data_base64: 'YWI' }, { sha256: '0'.repeat(64) }, { sha256: good.sha256.toUpperCase() }]) {
   result = { ...good, ...patch };

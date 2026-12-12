@@ -1,11 +1,11 @@
 import { groupsApi } from '../groups/groups-api';
 import type { HermesClient } from '../transport/client';
 import { JsonRpcGatewayError, jsonRpcErrorReason } from '../vendor/json-rpc-channel';
-import { rasterImage, safeName, saveOnly, type GatewayFileRef, type GroupAttachmentRef } from './refs';
+import { rasterImage, rasterMime, safeName, saveOnly, type GatewayFileRef, type GroupAttachmentRef } from './refs';
 
 export const ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 const GROUP_MAX = Math.min(15_000_000, ARTIFACT_MAX_BYTES);
-export interface Download { bytes: Uint8Array; name: string; mime: string; size: number }
+export interface Download { bytes: Uint8Array; name: string; mime: string; size: number; saveOnly: boolean }
 const messages = {
   'no-http': '開発接続では HTTP が無いためファイルを取得できません',
   forbidden: 'このファイルへのアクセスが許可されていません', 'not-found': 'ファイルが見つかりません',
@@ -57,12 +57,8 @@ function decode(data: string, limit: number, failure: 'integrity' | 'bad-respons
   return bytes;
 }
 
-async function boundedBody(response: Response, limit: number, expectedMime?: string) {
+async function boundedBody(response: Response, limit: number) {
   if (Number(response.headers.get('content-length')) > limit) throw new ArtifactError('too-large');
-  const mime = canonicalMime(response.headers.get('content-type') ?? '');
-  if (mime && mime !== 'application/octet-stream' && (saveOnly({ name: '', mime })
-    || (mime === 'text/html' && expectedMime !== mime) || (expectedMime && mime.split('/')[0] !== expectedMime.split('/')[0])))
-    throw new ArtifactError('bad-response');
   const reader = response.body?.getReader?.();
   if (!reader) {
     // shortcut: legacy RN fetch buffers before returning; prefer Expo's streaming global fetch.
@@ -89,6 +85,8 @@ async function boundedBody(response: Response, limit: number, expectedMime?: str
 
 const aliases: Record<string, string> = {
   'image/jpg': 'image/jpeg', 'image/x-ms-bmp': 'image/bmp', 'image/x-png': 'image/png',
+  'audio/x-wav': 'audio/wav', 'audio/x-m4a': 'audio/mp4', 'audio/3gpp': 'video/3gpp',
+  'text/x-markdown': 'text/markdown', 'application/x-yaml': 'application/yaml', 'application/x-zip-compressed': 'application/zip',
   'text/xml': 'application/xml', 'text/yaml': 'application/yaml', 'text/x-yaml': 'application/yaml', 'text/rtf': 'application/rtf',
 };
 function canonicalMime(type: string) {
@@ -106,17 +104,25 @@ async function gatewayBytes(client: Pick<HermesClient, 'requestHttp'>, ref: Gate
       if (status !== 403 && status !== 415) throw err;
     }
     if (media) {
+      if (canonicalMime(media.headers.get('content-type') ?? '') === 'text/html') throw new ArtifactError('bad-response');
       // JSON includes base64 expansion and the data URL envelope, not just the file bytes.
       const json = await boundedBody(media, Math.ceil(ARTIFACT_MAX_BYTES / 3) * 4 + 128);
       const url = JSON.parse(new TextDecoder().decode(json))?.data_url;
       const prefix = typeof url === 'string' && /^data:(image\/[\w.+-]+);base64,/i.exec(url);
-      if (!prefix || canonicalMime(prefix[1]) !== ref.mime) throw new ArtifactError('bad-response');
-      return decode(url.slice(prefix[0].length), ARTIFACT_MAX_BYTES, 'bad-response');
+      if (!prefix) throw new ArtifactError('bad-response');
+      const bytes = decode(url.slice(prefix[0].length), ARTIFACT_MAX_BYTES, 'bad-response');
+      return { bytes, saveOnly: saveOnly(ref) || canonicalMime(prefix[1]) !== rasterMime(ref.path) };
     }
   }
   const query = `path=${path}&profile=${encodeURIComponent(ref.profile)}&session_id=${encodeURIComponent(ref.sessionId)}`;
   const response = await client.requestHttp(`/api/fs/download?${query}`, { signal });
-  return boundedBody(response, ARTIFACT_MAX_BYTES, ref.mime);
+  const mime = canonicalMime(response.headers.get('content-type') ?? '');
+  if (mime === 'text/html' && !/\.html?$/i.test(ref.path)) throw new ArtifactError('bad-response');
+  // Python mimetypes can report the inner type for compressed files (e.g. text/csv for .csv.gz).
+  const mismatch = !!mime && mime !== 'application/octet-stream' && !/\.(gz|tgz|bz2|xz)$/i.test(ref.path)
+    && mime !== canonicalMime(ref.mime);
+  const bytes = await boundedBody(response, ARTIFACT_MAX_BYTES);
+  return { bytes, saveOnly: saveOnly(ref) || saveOnly({ name: '', mime }) || mismatch };
 }
 
 export async function fetchGatewayFile(client: Pick<HermesClient, 'requestHttp' | 'getSnapshot'>, ref: GatewayFileRef,
@@ -129,9 +135,9 @@ export async function fetchGatewayFile(client: Pick<HermesClient, 'requestHttp' 
   signal?.addEventListener('abort', abort);
   const timer = setTimeout(abort, timeoutMs);
   try {
-    const bytes = await gatewayBytes(client, ref, controller.signal);
+    const data = await gatewayBytes(client, ref, controller.signal);
     if (controller.signal.aborted) throw new ArtifactError('aborted');
-    return { bytes, name: ref.name, mime: ref.mime, size: bytes.byteLength };
+    return { ...data, name: ref.name, mime: ref.mime, size: data.bytes.byteLength };
   } catch (err) {
     if (controller.signal.aborted) throw new ArtifactError(signal?.aborted ? 'aborted' : 'timeout');
     // Stop native buffering on rejected headers as well as on a mid-stream overflow.
@@ -157,7 +163,10 @@ export async function fetchGroupAttachment(client: Pick<HermesClient, 'readRpc' 
     const bytes = decode(result.data_base64, result.size, 'integrity');
     if (bytes.length !== result.size || await sha256(bytes) !== result.sha256) throw new ArtifactError('integrity');
     const name = safeName(typeof result.name === 'string' && result.name || ref.name);
-    const mime = [result.mime, ref.mime].find(m => typeof m === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(m));
-    return { bytes, size: bytes.length, name, mime: mime?.toLowerCase() ?? 'application/octet-stream' };
+    const serverMime = typeof result.mime === 'string' ? canonicalMime(result.mime) : '';
+    const expected = canonicalMime(ref.mime);
+    const mime = [serverMime, expected].find(m => /^[\w.+-]+\/[\w.+-]+$/.test(m)) ?? 'application/octet-stream';
+    const mismatch = name !== ref.name || serverMime !== expected || (rasterImage(name) && mime !== rasterMime(name));
+    return { bytes, size: bytes.length, name, mime, saveOnly: saveOnly(ref) || saveOnly({ name, mime }) || mismatch };
   } catch (err) { throw mapped(err); }
 }

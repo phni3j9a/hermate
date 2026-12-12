@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { BottomSheet, SecondaryButton, Spinner, Tap } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { ArtifactError, fetchGatewayFile, fetchGroupAttachment } from '../../hermes/artifacts/download';
-import { parseMediaRefs, rasterImage, saveOnly, type ArtifactRef } from '../../hermes/artifacts/refs';
+import { parseMediaRefs, rasterMime, saveOnly, type ArtifactRef } from '../../hermes/artifacts/refs';
 import { fontStyle, useTheme } from '../../theme';
 import { describe, type Attachment } from '../chat/logic/attachments';
 import { FilePill, ImagePreview } from '../chat/thread/Attachments';
@@ -98,9 +98,9 @@ function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => vo
       if (action === '保存') {
         await saveLocal(file, signal);
         if (!signal.aborted) close();
-      } else if (saveOnly(file)) {
+      } else if (file.saveOnly || saveOnly(item)) {
         setError({ message: 'このファイルは保存のみ可能です' });
-      } else if (action === '開く' && rasterImage(file.name) && /^image\/(png|jpe?g|gif|webp|bmp)$/.test(file.mime)) {
+      } else if (action === '開く' && rasterMime(file.name) === file.mime) {
         setImage(file);
       } else {
         await openExternal(file, signal);
@@ -114,7 +114,7 @@ function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => vo
       if (!signal.aborted) { active.current = null; setBusy(false); }
     }
   }
-  const actions: Action[] = saveOnly(item) || (local.current && saveOnly(local.current)) ? ['保存']
+  const actions: Action[] = saveOnly(item) || local.current?.saveOnly ? ['保存']
     : ['開く', '保存', '他のアプリで開く'];
   return <BottomSheet visible title="ファイル" onClose={close}>
     <View style={{ gap: 10, paddingTop: 8 }}>
