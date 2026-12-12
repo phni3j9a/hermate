@@ -239,6 +239,12 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 
 - `submission_id` と `prompt.receipt` を使えば、成否が不明な送信を**再送せずに確認できる**（要件書「利用体験」のデータ整合性に対応）。
 
+実行中の補足と送信キュー（A-2・通常 Chat / Bot Chat 共通、`src/features/chat/logic/queue.ts`。ソース確認 `gateway/session_busy_controls.py`・`session_queued_controls.py`）:
+
+- 補足は `session.steer {session_id, execution_generation, text}`。`execution_not_ready` / `stale_generation` / `unsupported_control`、`rejected` かつ `delivered:false`、`voice_stopped:true` は本文が届いていないので、下書きを残し明示操作でのみ予約へ回す。
+- 予約は実行中の `prompt.submit`（新しい `submission_id`）。一覧は `session.resume` と `session.info` の `pending[]`（`text`・`input_id`・`admission_id`・`status`・`controls`）。`pending` を含まないイベントでは一覧を消さない。一覧と操作対象は `status:queued` のみ、`automation:true` 行は利用者の発言・操作対象にしない。
+- 編集 `prompt.replace_queued`（`controls` に `replace`、新しい `submission_id` を発行し FIFO 末尾へ）、昇格 `prompt.steer_queued`（`controls` に `steer`、世代の指定なし）、取消 `prompt.cancel`。開始済みの admission の取消は実行の中断になるため、`message.start` で開始が分かった時点で操作を拒否し、中断は既存の停止操作に限る。予約の取消・置換で届く世代なしの `message.complete` は実行中ターンの終了として扱わない。
+
 主なイベント（`x-notifications`、ソース確認）:
 
 - 本文: `message.start / delta / complete`、`reasoning.delta`, `thinking.delta`

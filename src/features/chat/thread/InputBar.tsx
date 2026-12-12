@@ -154,13 +154,14 @@ export interface InputBarProps {
   locked?: boolean;
   onSend: () => void;
   canSend: boolean;
-  /** A reply is running: the stop button replaces send. */
+  /** While running, show stop alone unless this composer offers a busy send choice. */
   running?: boolean;
+  busySend?: boolean;
   canStop?: boolean;
   onStop?: () => void;
 }
 
-export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, canStop, onStop }: InputBarProps) {
+export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, busySend, canStop, onStop }: InputBarProps) {
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
   const hasDraft = value.trim() !== '' || (!textOnly && draft.items.length > 0);
@@ -227,9 +228,10 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
                   </View>
                 </Tap>
               </SpringAction>
-            ) : hasDraft ? (
+            ) : null}
+            {hasDraft && (!running || busySend) ? (
               <>
-                <MicButton muted onPress={draft.startDictation} />
+                {!running && <MicButton muted onPress={draft.startDictation} />}
                 <SpringAction>
                   <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !canSend }} disabled={!canSend} onPress={onSend} style={HIT}>
                     <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
@@ -239,9 +241,9 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
                   </Tap>
                 </SpringAction>
               </>
-            ) : (
+            ) : !running ? (
               <MicButton onPress={draft.startDictation} />
-            )}
+            ) : null}
           </>
         )}
       </View>

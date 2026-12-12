@@ -58,7 +58,7 @@ export type Assistant = {
 };
 export type ThreadItem =
   // `skill`: a stored skill turn, shown as its invocation (`/work …`, display_kind skill_invocation), not what was sent
-  | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[]; at?: number; skill?: boolean }
+  | { type: 'user'; id: string; text: string; submissionId?: string; reserved?: boolean; status: UserStatus; attachments?: Attachment[]; at?: number; skill?: boolean }
   | Assistant
   | { type: 'system'; id: string; text: string }
   | CommandItem;
@@ -84,6 +84,7 @@ export interface ThreadState {
   running: boolean;
   items: ThreadItem[];
   prompts: PendingPrompt[];
+  pending: Wire[];
   lastSeq: number;
   replayEpoch: string | null;
   olderCursor: string | null;
@@ -108,6 +109,7 @@ export const initialThread: ThreadState = {
   running: false,
   items: [],
   prompts: [],
+  pending: [],
   lastSeq: 0,
   replayEpoch: null,
   olderCursor: null,
@@ -187,24 +189,55 @@ function tool(id: string, name: string): ToolPart {
     endedAt: null,
   };
 }
-function pendingUsers(items: ThreadItem[], pending: unknown) {
-  if (!Array.isArray(pending)) return items;
-  const next = [...items];
-  for (const row of pending) {
-    const p = obj(row),
-      id = str(p.input_id),
-      { text, attachments } = splitAttachments(str(p.text));
-    if (!id || !(text || attachments.length)) continue;
+/** _settle_cancelled publishes a completion for the reservation, not the execution ahead of it. */
+export function queueCompletion(e: GatewayEvent) {
+  if (e.type !== 'message.complete' || !e.admission_id || e.execution_generation != null) return false;
+  const outcome = obj(e.payload).outcome;
+  return outcome === 'cancelled' || outcome === 'steered';
+}
+/** message.start precedes the pending update. A queued cancel would now interrupt this turn. */
+export function claimPending<T extends { admission_id?: unknown; status?: unknown }>(pending: T[], admission?: string, generation?: number | null) {
+  if (!admission) return pending;
+  return pending.map((p) => p?.admission_id === admission && p.status === 'queued'
+    ? { ...p, status: 'started' as const, execution_generation: generation ?? null } : p);
+}
+/** Park local attachments and display text until the claim, not in the visible conversation. */
+export const visibleItems = (items: ThreadItem[]) => items.filter((i) => i.type !== 'user' || !i.reserved);
+function pendingUsers(items: ThreadItem[], pending: Wire[]) {
+  const next = items.filter((i) => i.type !== 'user' || !i.reserved || i.status !== 'sent' || pending.some((p) => p?.input_id === i.submissionId));
+  for (const p of pending) {
+    const id = str(p?.input_id);
+    if (!id || p.automation || p.display_kind === 'hidden') continue;
     const index = next.findIndex((i) => i.type === 'user' && i.submissionId === id);
-    if (index >= 0) {
-      const item = next[index];
-      if (item.type === 'user') next[index] = { ...item, status: 'sent' };
+    const local = next[index];
+    if (local?.type === 'user' && !local.reserved && local.status === 'sent') continue;
+    if (p.status === 'queued' || p.steering) {
+      if (local?.type === 'user') next[index] = { ...local, status: 'sent', reserved: true };
       continue;
     }
+    if (p.status && p.status !== 'started') continue;
+    const { text, attachments } = splitAttachments(str(p.text));
+    if (!local && !(text || attachments.length)) continue;
+    if (local) next.splice(index, 1);
+    // message.start precedes the owner's started snapshot. Insert before that assistant, even on retry.
     const turn = next.findIndex((i) => i.type === 'assistant' && i.admissionId === p.admission_id);
-    next.splice(turn < 0 ? next.length : turn, 0, { type: 'user', id, submissionId: id, text, status: 'sent', ...(attachments.length && { attachments }) });
+    next.splice(turn < 0 ? next.length : turn, 0, local?.type === 'user'
+      ? { ...local, status: 'sent', reserved: false }
+      : { type: 'user', id, submissionId: id, text, status: 'sent', ...(attachments.length && { attachments }) });
   }
   return next;
+}
+/** The owner stamps stored user rows with the submission id, including when the submit reply was lost. */
+export function storedSubmission(r: TranscriptMessage) {
+  let meta = r.display_metadata;
+  if (typeof meta === 'string') {
+    try { meta = JSON.parse(meta); } catch { return undefined; }
+  }
+  return str(obj(meta).submission_id) || undefined;
+}
+function mergeUsers(stored: ThreadItem[], local: ThreadItem[]) {
+  const ids = new Set(stored.flatMap((i) => i.type === 'user' && i.submissionId ? [i.submissionId] : []));
+  return [...stored, ...local.filter((i) => i.type !== 'user' || !i.submissionId || !ids.has(i.submissionId))];
 }
 export function transcriptText(r: TranscriptMessage): string {
   return str(r.text) || str(r.content) || (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
@@ -216,7 +249,7 @@ export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[]
       text = transcriptText(r);
     if (r.role === 'user') {
       const v = splitAttachments(text);
-      items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }), ...(r.display_kind === 'skill_invocation' && { skill: true }) });
+      items.push({ id, type: 'user', text: v.text, submissionId: storedSubmission(r), status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }), ...(r.display_kind === 'skill_invocation' && { skill: true }) });
     }
     else if (r.role === 'tool' || r.role === 'assistant') {
       const a = assistant(id);
@@ -249,6 +282,7 @@ export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[]
 }
 export type ThreadAction =
   | { type: 'snapshot'; snapshot: ChatSnapshot }
+  | { type: 'refreshPending'; snapshot: ChatSnapshot; previous: Wire[] }
   | { type: 'transcriptPage'; page: StoredTranscriptResult; cursor?: string; replace?: boolean }
   | { type: 'event'; event: GatewayEvent; at?: number }
   | { type: 'discard'; id: string }
@@ -273,6 +307,12 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
               ? { kind: 'reconnecting', message: '再接続しています…' }
               : { kind: 'offline', message: '接続していません' },
       };
+    case 'refreshPending': {
+      const v = a.snapshot;
+      if (!v.pending || v.session_id !== s.sessionId || s.pending !== a.previous) return s;
+      return { ...s, pending: v.pending, items: pendingUsers(s.items, v.pending),
+        ...(v.last_sequence != null && v.last_sequence >= s.lastSeq && { running: !!v.running, generation: v.execution_generation ?? null }) };
+    }
     case 'snapshot': {
       const v = a.snapshot,
         tail = localTail(s.items),
@@ -289,15 +329,13 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         replayEpoch: v.replay_epoch ?? null,
         title: str(v.info?.title),
         ...place(obj(v.info), initialThread),
-        items: pendingUsers(
-          [
-            ...transcript(v.display_messages ?? v.messages ?? [], 'snapshot'),
-            ...(s.sessionId === null || s.sessionId === v.session_id
-              ? s.items.filter((i, j) => (i.type === 'user' && i.status !== 'sent') || tail(i, j))
-              : []),
-          ],
-          v.pending,
-        ),
+        pending: v.pending ?? [],
+        items: pendingUsers(mergeUsers(
+          transcript(v.display_messages ?? v.messages ?? [], 'snapshot'),
+          s.sessionId === null || s.sessionId === v.session_id
+            ? s.items.filter((i, j) => (i.type === 'user' && (i.status !== 'sent' || i.reserved)) || tail(i, j))
+            : [],
+        ), v.pending ?? []),
         prompts: [...(v.prompts ?? []), ...(v.pending ?? [])].flatMap((p) => prompt(p)),
         ownAdmission: s.sessionId === v.session_id ? s.ownAdmission : null,
         settled: s.sessionId === v.session_id ? s.settled : [],
@@ -307,11 +345,12 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
     }
     case 'transcriptPage': {
       const tail = localTail(s.items);
-      const old = a.replace || a.page.reset ? s.items.filter((i, j) => (i.type === 'user' && i.submissionId) || tail(i, j)) : s.items;
+      const old = a.replace || a.page.reset ? s.items.filter((i, j) =>
+        (i.type === 'user' && i.submissionId && !i.id.startsWith('row:') && !i.id.startsWith('snapshot:')) || tail(i, j)) : s.items;
       const seen = new Set(old.map((x) => x.id));
       return {
         ...s,
-        items: [...transcript(a.page.rows, a.cursor || 'page').filter((x) => !seen.has(x.id)), ...old],
+        items: mergeUsers(transcript(a.page.rows, a.cursor || 'page').filter((x) => !seen.has(x.id)), old),
         running: a.replace && typeof a.page.running === 'boolean' ? a.page.running : s.running,
         generation: a.replace && a.page.running && !s.running ? null : s.generation,
         olderCursor: a.page.next_cursor,
@@ -335,13 +374,13 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       return s.items.some((i) => i.id === a.id)
         ? {
             ...s,
-            items: s.items.map((i) => (i.id === a.id && i.type === 'user' ? { ...i, submissionId, status: 'sending' } : i)),
+            items: s.items.map((i) => (i.id === a.id && i.type === 'user' ? { ...i, submissionId, status: 'sending', reserved: s.running } : i)),
           }
         : {
             ...s,
             items: [
               ...s.items,
-              { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending', ...(a.attachments?.length && { attachments: a.attachments }), ...(a.at && { at: a.at }) },
+              { type: 'user', id: a.id, submissionId, text: a.text, status: 'sending', reserved: s.running, ...(a.attachments?.length && { attachments: a.attachments }), ...(a.at && { at: a.at }) },
             ],
           };
     }
@@ -354,15 +393,15 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       const turn = admission ? s.items.find((i) => i.type === 'assistant' && i.admissionId === admission) : null;
       // a receipt that arrives after its turn's message.complete must not start the wait again
       const waiting =
-        status === 'sent' && !turn && r.status !== 'terminal' && !isSettled(s, admission, num(r.execution_generation));
+        r.status === 'started' && !turn && !isSettled(s, admission, num(r.execution_generation));
       return {
         ...s,
         ownAdmission: admission || s.ownAdmission,
         running: s.running || waiting,
         generation: waiting && !s.running ? num(r.execution_generation) : s.generation,
         items: s.items.map((i) =>
-          i.type === 'user' && i.submissionId === a.id
-            ? { ...i, status: status === 'uncertain' && i.status === 'sent' ? 'sent' : status }
+          i.type === 'user' && i.submissionId === a.id && i.status !== 'sent'
+            ? { ...i, status, reserved: r.status === 'queued' }
             : i,
         ),
       };
@@ -382,6 +421,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   }
   const e = a.event;
   if (e.session_id !== s.sessionId || (e.seq !== undefined && e.seq <= s.lastSeq)) return s;
+  if (queueCompletion(e)) return { ...s, lastSeq: e.seq ?? s.lastSeq };
   const p = obj(e.payload),
     type: string = e.type;
   // a turn's late (replayed) complete must not put back what a newer reading replaced
@@ -395,7 +435,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       revision: num(p.revision) ?? s.revision,
       generation: num(p.execution_generation) ?? s.generation,
       running: typeof p.running === 'boolean' && !(p.running && stale) ? p.running : s.running,
-      items: pendingUsers(s.items, p.pending),
+      ...(Array.isArray(p.pending) && { pending: p.pending, items: pendingUsers(s.items, p.pending) }),
       ...place(p, s),
     };
   }
@@ -502,6 +542,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   const done = t.status === 'streaming' ? [] : [turnKey(t.admissionId), turnKey(null, t.generation)].filter((k) => k !== null);
   return {
     ...next,
+    pending: type === 'message.start' ? claimPending(s.pending, ad, g) : s.pending,
     items,
     generation: t.generation,
     running: t.status === 'streaming',
