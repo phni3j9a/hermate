@@ -86,18 +86,25 @@ export function AlertLine({ children }: { children: string }) {
   return <FieldNote alert icon={<Icon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>{children}</FieldNote>;
 }
 
-/** The mock's secondary / red_t pill at full width, with any icon (history, trash-2). */
-export function WideButton({ label, icon, danger, onPress, style }: {
-  label: string; icon: FeatureIconName; danger?: boolean; onPress: () => void; style?: StyleProp<ViewStyle>;
+/** The mock's secondary / red_t pill at full width, with any icon (history, trash-2); `busy` shows a spinner and disables it. */
+export function WideButton({ label, icon, danger, busy, onPress, style }: {
+  label: string; icon: FeatureIconName; danger?: boolean; busy?: boolean; onPress: () => void; style?: StyleProp<ViewStyle>;
 }) {
   const { theme } = useTheme();
   return (
-    <Tap accessibilityLabel={label} onPress={onPress}
+    <Tap accessibilityLabel={label} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={onPress}
       style={[{ height: 48, borderRadius: 24, backgroundColor: danger ? theme.red_t : theme.fill2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }, style]}>
-      <Icon name={icon} size={17} strokeWidth={2.2} color={danger ? theme.red : theme.fg} />
-      <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
+      {busy ? <Spinner size={16} /> : <Icon name={icon} size={17} strokeWidth={2.2} color={danger ? theme.red : theme.fg} />}
+      <Text style={{ fontSize: 15, ...fontStyle('600'), color: busy ? theme.fg2 : theme.fg }}>{label}</Text>
     </Tap>
   );
+}
+
+/** A run-now / stop result above the list: red when it went wrong, else a plain note. */
+export function NoticeLine({ notice }: { notice: { text: string; alert: boolean } }) {
+  const { theme } = useTheme();
+  return notice.alert ? <AlertLine>{notice.text}</AlertLine>
+    : <FieldNote icon={<Icon name="info" size={15} strokeWidth={2.2} color={theme.fg2} />}>{notice.text}</FieldNote>;
 }
 
 /** A centred spinner TalkBack can name. */

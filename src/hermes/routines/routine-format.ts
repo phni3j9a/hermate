@@ -156,6 +156,40 @@ export function draftSummary(d: ScheduleDraft, repeat: number | null = null): st
 const INT = /^\d+$/;
 const DURATION = /^(\d+)\s*([mhd])$/i;
 
+/** Whether two schedule strings mean the same to Hermes as far as words go: `every 2h` = `every 120m`. */
+export function sameSchedule(a: string, b: string): boolean {
+  const norm = (x: string) => {
+    const t = x.trim().toLowerCase().replace(/\s+/g, ' ');
+    const every = /^every (\d+) ?([mhd])$/.exec(t);
+    return every ? `every ${toMinutes(Number(every[1]), every[2])}m` : t;
+  };
+  return norm(a) === norm(b);
+}
+
+/**
+ * The picker's state for an existing job's schedule: one of the picker's shapes when it composes back to the same
+ * schedule, else 詳細 with the string as written. So an untouched picker never changes the schedule.
+ */
+export function draftFromSchedule(schedule: string): ScheduleDraft {
+  const s = schedule.trim();
+  const base = defaultDraft();
+  const tries: ScheduleDraft[] = [];
+  const [m, h, dom, , dow] = s.split(/\s+/);
+  if (INT.test(m ?? '') && INT.test(h ?? '')) {
+    const t = { ...base, minute: Number(m), hour: Number(h) };
+    tries.push({ ...t, freq: 'daily' }, { ...t, freq: 'weekdays' });
+    if (/^[0-6](,[0-6])*$/.test(dow ?? '')) tries.push({ ...t, freq: 'weekly', weekdays: dow.split(',').map(Number) });
+    if (INT.test(dom ?? '')) tries.push({ ...t, freq: 'monthly', monthday: Number(dom) });
+  }
+  const every = /^every\s+(\d+)\s*([mhd])$/i.exec(s);
+  if (every) {
+    const min = toMinutes(Number(every[1]), every[2]);
+    const [n, unit]: [number, Unit] = min % 1440 === 0 ? [min / 1440, 'd'] : min % 60 === 0 ? [min / 60, 'h'] : [min, 'm'];
+    tries.push({ ...base, freq: 'hourly' }, { ...base, freq: 'interval', intervalN: n, intervalUnit: unit });
+  }
+  return tries.find((d) => sameSchedule(composeSchedule(d), s)) ?? { ...base, freq: 'advanced', raw: s };
+}
+
 function everyLabel(minutes: number): string {
   if (minutes === 60) return '毎時';
   if (minutes % 1440 === 0) return minutes === 1440 ? '毎日' : `${minutes / 1440} 日ごと`;

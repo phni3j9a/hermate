@@ -107,11 +107,26 @@ const bodyNamesNoProfile = (body: unknown) => {
     return !!v && typeof v === 'object' && !Array.isArray(v) && !('profile' in v);
   } catch { return false; }
 };
+// A cron job's edit (PUT) or its run-now / stop (POST); Hermes job ids are hex, so the id is one plain segment
+const CRON_JOB_WRITE = /^\/api\/cron\/jobs\/([A-Za-z0-9_-]+)(\/trigger|\/cancel)?$/;
+const isUpdatesBody = (body: unknown) => {
+  try {
+    const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
+    const u = (v as { updates?: unknown } | null)?.updates;
+    return !!v && typeof v === 'object' && Object.keys(v).length === 1 && !!u && typeof u === 'object' && !Array.isArray(u);
+  } catch { return false; }
+};
+/** The job id of a cron job write (isTestHttpWrite's PUT / trigger / cancel), else null. */
+export function cronJobOfWrite(path: string): string | null {
+  return CRON_JOB_WRITE.exec(path.split('?')[0])?.[1] ?? null;
+}
 /**
  * The HTTP writes TEST_PROFILE_ONLY lets through:
  * - POST / DELETE of `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`
  * - POST of `CHAT_UPLOAD_PATH?profile=<TEST_PROFILE>` and `AUDIO_TRANSCRIBE_PATH?profile=<TEST_PROFILE>`
  * - PUT of `CONFIG_PATH?profile=<TEST_PROFILE>` with a JSON object body that names no `profile`
+ * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
+ *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
  */
 export function isTestHttpWrite(path: string, method: string, body?: unknown): boolean {
@@ -121,6 +136,8 @@ export function isTestHttpWrite(path: string, method: string, body?: unknown): b
   if (route === PUSH_PAIR_PATH) return m === 'POST' || m === 'DELETE';
   if (route === CHAT_UPLOAD_PATH || route === AUDIO_TRANSCRIBE_PATH) return m === 'POST';
   if (route === CONFIG_PATH) return m === 'PUT' && bodyNamesNoProfile(body);
+  const cron = CRON_JOB_WRITE.exec(route);
+  if (cron) return cron[2] ? m === 'POST' && body == null : m === 'PUT' && isUpdatesBody(body);
   return false;
 }
 const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, protocols, nativeAttach) => {
@@ -388,8 +405,14 @@ export class HermesClient {
     // HTTP writes are not covered by the WS ticket's profile lock and a query string cannot prove their target
     // (e.g. /api/profiles/<name>), so only routes whose whole target is checked here are sent (isTestHttpWrite).
     const method = init?.method ?? 'GET';
-    if (this.guard && !['GET', 'HEAD'].includes(method.toUpperCase()) && !isTestHttpWrite(path, method, init?.body))
-      throw Error('Test authority required');
+    if (this.guard && !['GET', 'HEAD'].includes(method.toUpperCase())) {
+      if (!isTestHttpWrite(path, method, init?.body)) throw Error('Test authority required');
+      // Hermes acts on whichever store holds the id when the named one does not, so the test store must hold it
+      const job = cronJobOfWrite(path);
+      const held = job && await this.requestJson<unknown>(`/api/cron/jobs?profile=${TEST_PROFILE}`);
+      if (job && !(Array.isArray(held) && held.some((j) => (j as { id?: unknown } | null)?.id === job)))
+        throw Error('Test authority required');
+    }
     try {
       const response = await session.request(path, init);
       if (session !== this.session) throw Error('Cancelled');

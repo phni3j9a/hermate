@@ -1,5 +1,6 @@
 // D-Routines / D-RoutinesEmpty: a Bot's routines as cards with an on / off switch; a card opens its detail sheet,
-// which leads to the run history or deletes the routine.
+// which edits the routine, runs it now (and stops that run), leads to the run history or deletes the routine.
+// Edit / run now / stop are HTTP only, so a dev-attach connection does not offer them.
 import React, { useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,10 +14,10 @@ import {
 import { routineScope, type Routine } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { useProfiles } from '../../hermes/client-context';
+import { useAuthState, useProfiles } from '../../hermes/client-context';
 import { BotAvatar } from '../bots/BotAvatar';
 import { Icon } from './icons';
-import { AlertLine, Code, Line, Loading, nextText, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
+import { AlertLine, Code, Line, Loading, nextText, NoticeLine, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
 import { useRoutines } from './use-routines';
 
 export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'>) {
@@ -28,11 +29,13 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
   const profiles = useProfiles();
   const bot = nameOf(scope);
   const title = scope ? `${bot}のルーティン` : 'ルーティン';
-  const { jobs, error, refreshing, refresh, reload, toggle, remove } = useRoutines(scope);
+  const { jobs, error, refreshing, refresh, reload, toggle, remove, runNow, stopRun, isRunning, isStopping, notice, clearNotice } = useRoutines(scope);
+  const http = !useAuthState().devAttach;
   // the sheet keeps the last job while it fades out (and after the job is gone)
   const [sel, setSel] = useState<Routine | null>(null);
   const [shown, setShown] = useState(false);
   const [ask, setAsk] = useState(false);
+  const [askRun, setAskRun] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const job = sel && (jobs?.find((j) => j.id === sel.id) ?? sel);
   const create = () => navigation.navigate('RoutineNew', { profile: scope });
@@ -96,6 +99,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
     body = (
       <>
         {alert ? <AlertLine>{alert}</AlertLine> : null}
+        {notice ? <NoticeLine notice={notice} /> : null}
         {jobs.map(card)}
         <View style={{ marginTop: 4, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
           <View style={{ height: 20, justifyContent: 'center' }}>
@@ -112,7 +116,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
       <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, gap: 12, paddingTop: top, paddingBottom: 16 + insets.bottom }}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => { setFailed(null); void refresh(); }} progressViewOffset={top}
+          <RefreshControl refreshing={refreshing} onRefresh={() => { setFailed(null); clearNotice(); void refresh(); }} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
         }
       >
@@ -138,6 +142,15 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
           <RoutineDetail
             job={job}
             bot={nameOf(job.bot ?? job.profile ?? scope)}
+            http={http}
+            running={isRunning(job.id)}
+            stopping={isStopping(job.id)}
+            onEdit={() => {
+              setShown(false);
+              navigation.navigate('RoutineNew', { profile: job.profile ?? scope, jobId: job.id });
+            }}
+            onRun={() => setAskRun(true)}
+            onStop={() => void stopRun(job)}
             onRuns={() => {
               setShown(false);
               navigation.navigate('RoutineRuns', { jobId: job.id });
@@ -146,6 +159,19 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
           />
         ) : null}
       </BottomSheet>
+
+      <ConfirmDialog
+        visible={askRun}
+        title={job?.enabled ? '今すぐ実行しますか？' : '再開して今すぐ実行しますか？'}
+        body={job ? runNowBody(job, deliverLabel(job.deliver, nameOf(job.bot ?? job.profile ?? scope), nameOf)) : ''}
+        confirmLabel={job?.enabled ? '実行' : '再開して実行'}
+        confirmIcon="play"
+        onCancel={() => setAskRun(false)}
+        onConfirm={() => {
+          setAskRun(false);
+          if (job) void runNow(job);
+        }}
+      />
 
       <ConfirmDialog
         visible={ask}
@@ -164,7 +190,20 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
   );
 }
 
-function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: string; onRuns: () => void; onRemove: () => void }) {
+/** What a run now does: it delivers and counts like a scheduled run, and a paused routine stays resumed. */
+function runNowBody(job: Routine, to: string): string {
+  const lines = [
+    job.enabled ? `「${job.title}」を今すぐ 1 回実行します。\n次回の予定は変わりません。` : `「${job.title}」の一時停止を解除して、今すぐ実行します。\nこのあとも予定どおり実行されます。`,
+    `結果は${to}に届きます。`,
+  ];
+  if (job.repeat?.times) lines.push('この実行も回数の上限に数えます。');
+  return lines.join('\n');
+}
+
+function RoutineDetail({ job, bot, http, running, stopping, onEdit, onRun, onStop, onRuns, onRemove }: {
+  job: Routine; bot: string; http: boolean; running: boolean; stopping: boolean;
+  onEdit: () => void; onRun: () => void; onStop: () => void; onRuns: () => void; onRemove: () => void;
+}) {
   const { theme } = useTheme();
   const nameOf = useBotName();
   const last = lastResult(job.lastStatus, job.lastRunAt);
@@ -181,6 +220,8 @@ function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: stri
         <Line label="次回">{job.enabled && job.nextRunAt ? nextWhen(job.nextRunAt) : '—'}</Line>
         <Line label="前回">{job.lastRunAt && last !== 'none' ? `${runWhen(job.lastRunAt)} · ${STATUS_WORD[last]}` : 'まだ実行していません'}</Line>
         <Line label="結果の送信先">{deliverLabel(job.deliver, bot, nameOf)}</Line>
+        {job.failureDeliver ? <Line label="失敗時の送信先">{deliverLabel(job.failureDeliver, bot, nameOf)}</Line> : null}
+        {job.timezone ? <Line label="タイムゾーン">{job.timezone}</Line> : null}
         {job.repeat?.times ? <Line label="回数の上限">{repeatLabel(job.repeat)}</Line> : null}
       </View>
       {job.issue ? (
@@ -193,9 +234,21 @@ function RoutineDetail({ job, bot, onRuns, onRemove }: { job: Routine; bot: stri
       ) : null}
       <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>指示</Text>
       <TextBox>{job.prompt || '—'}</TextBox>
-      <WideButton label="実行履歴" icon="history" onPress={onRuns} style={{ marginTop: 16 }} />
+      {http && job.state !== 'completed' ? (
+        <>
+          <WideButton label="編集" icon="square-pen" onPress={onEdit} style={{ marginTop: 16 }} />
+          <WideButton label={running ? '実行中…' : job.enabled ? '今すぐ実行' : '再開して今すぐ実行'} icon="play" busy={running} onPress={onRun}
+            style={{ marginTop: 8 }} />
+          {running ? <WideButton label="今回の実行を中止" icon="square" busy={stopping} onPress={onStop} style={{ marginTop: 8 }} /> : null}
+        </>
+      ) : null}
+      <WideButton label="実行履歴" icon="history" onPress={onRuns} style={{ marginTop: http && job.state !== 'completed' ? 8 : 16 }} />
       <WideButton label="このルーティンを削除" icon="trash-2" danger onPress={onRemove} style={{ marginTop: 8 }} />
-      <Text style={{ marginTop: 10, textAlign: 'center', ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>内容を変えるときは、削除して作り直します。</Text>
+      {http ? null : (
+        <Text style={{ marginTop: 10, textAlign: 'center', ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
+          この接続では編集と今すぐ実行はできません。
+        </Text>
+      )}
     </>
   );
 }

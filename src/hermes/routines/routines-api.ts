@@ -1,10 +1,11 @@
 // Routines on the gateway: list (HTTP `GET /api/cron/jobs`, or `cron.manage list` when dev-attach has no HTTP
-// session), add / pause / resume / remove (`cron.manage`), run history (`GET /api/cron/jobs/{id}/runs`) and a run's
-// output (`session.transcript`). Pure TS over the HermesClient methods, so the bun test drives it with a fake.
+// session), add / pause / resume / remove (`cron.manage`), and over HTTP only: edit (`PUT /api/cron/jobs/{id}`),
+// run now / stop the live run (`POST …/trigger`, `…/cancel`), delivery targets, run history (`GET …/runs`) and a
+// run's output (`session.transcript`). Pure TS over the HermesClient methods, so the bun tests drive it with a fake.
 import type { HermesClient, HermesSnapshot } from '../transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../transport/client';
 import type { CronJobRow, CronManageResult, StoredTranscriptResult } from '../vendor/gateway-contract.generated';
-import { parseRepeat, parseRoutineName, routineName, type RepeatInfo } from './routine-format';
+import { lastResult, parseRepeat, parseRoutineName, routineName, sameSchedule, STATUS_WORD, type RepeatInfo } from './routine-format';
 
 export type RoutineClient = Pick<HermesClient, 'getSnapshot' | 'readRpc' | 'writeRpc' | 'requestJson'>;
 
@@ -32,6 +33,20 @@ export interface Routine {
   deliver: string | null;
   repeat: RepeatInfo | null;
   continuity: boolean;
+  /** `cron` / `interval` / `once` over HTTP; null from `cron.manage list`. */
+  kind: string | null;
+  /** Jobs whose last output this one reads (`self` or its own id is continuity). */
+  contextFrom: string[];
+  /** Where a failed run's report goes; null = the same as `deliver`. */
+  failureDeliver: string | null;
+  /** IANA zone the schedule is read in; null = the profile's. */
+  timezone: string | null;
+  /** Missed runs: true runs one catch-up, false skips them, null = Hermes' default. */
+  catchUp: boolean | null;
+  /** How late a missed cron slot may still run (minutes); null = computed. */
+  graceMinutes: number | null;
+  model: string | null;
+  provider: string | null;
 }
 
 /**
@@ -71,7 +86,8 @@ export function toRoutine(job: Record<string, unknown>, scope?: string): Routine
   if (!id) return null;
   const { bot, title } = parseRoutineName(text(job.name));
   const state = text(job.state);
-  const refs = Array.isArray(job.context_from) ? job.context_from : typeof job.context_from === 'string' ? [job.context_from] : [];
+  const refs = (Array.isArray(job.context_from) ? job.context_from : [job.context_from]).filter((r): r is string => typeof r === 'string');
+  const sched = job.schedule && typeof job.schedule === 'object' ? (job.schedule as { kind?: unknown }) : null;
   return {
     id,
     bot,
@@ -89,6 +105,14 @@ export function toRoutine(job: Record<string, unknown>, scope?: string): Routine
     repeat: parseRepeat(job.repeat),
     // `continuity: true` is the job reading its own last output (context_from "self" / its id)
     continuity: job.continuity === true || refs.some((r) => r === 'self' || r === id),
+    kind: text(sched?.kind),
+    contextFrom: refs,
+    failureDeliver: text(job.failure_deliver),
+    timezone: text(job.timezone),
+    catchUp: typeof job.catch_up === 'boolean' ? job.catch_up : null,
+    graceMinutes: typeof job.grace_minutes === 'number' ? job.grace_minutes : null,
+    model: text(job.model),
+    provider: text(job.provider),
   };
 }
 
@@ -164,11 +188,171 @@ export function removeRoutine(client: RoutineClient, r: Routine): Promise<CronMa
   return manage(client, { action: 'remove', ...target(r) });
 }
 
-/** Thrown when the connection has no HTTP session (dev-attach): the run history is HTTP only. */
-export class RunsUnavailable extends Error {
+/** Thrown when the connection has no HTTP session (dev-attach): edit, run now, stop and the run history are HTTP only. */
+export class HttpRequired extends Error {
   constructor() {
-    super('Run history needs an HTTP session');
+    super('Needs an HTTP session');
   }
+}
+export class RunsUnavailable extends HttpRequired {}
+/** 404, or the job is missing from its profile's list: removed, a one-off that finished, or never this profile's. */
+export class RoutineGone extends Error {}
+/** The job's settings changed on the server after the form loaded them: reload before saving. */
+export class RoutineChanged extends Error {}
+/** 409: a run is in flight or another scheduler claimed it, the provider cannot force a paused job, or the profile runs elsewhere. */
+export class RoutineBusy extends Error {}
+
+const statusOf = (e: unknown) => (e as { status?: number } | null)?.status;
+
+/** An HTTP call with the gateway's answers as the errors above; a transport failure (no status) is rethrown as is. */
+async function http<T>(client: RoutineClient, path: string, init?: RequestInit): Promise<T> {
+  if (client.getSnapshot().devAttach) throw new HttpRequired();
+  try {
+    return await client.requestJson<T>(path, init);
+  } catch (e) {
+    if (noHttp(e)) throw new HttpRequired();
+    const status = statusOf(e);
+    if (status === 404) throw new RoutineGone();
+    if (status === 409) throw new RoutineBusy();
+    // the session drops the body, so the server's own words (an invalid schedule or zone) are not at hand
+    if (status === 400 || status === 422) throw new CronRefused('');
+    throw e;
+  }
+}
+
+const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`;
+const jobPath = (id: string, profile: string, action = '') => `/api/cron/jobs/${encodeURIComponent(id)}${action}${q(profile)}`;
+const ownerOf = (r: Routine) => {
+  if (!r.profile) throw new RoutineGone();
+  return r.profile;
+};
+const rows = (raw: unknown, profile: string) =>
+  (Array.isArray(raw) ? raw : []).flatMap((j) => (j && typeof j === 'object' ? [toRoutine(j as Record<string, unknown>, profile)] : []));
+
+/**
+ * One job, fresh from `profile`'s store. Hermes takes `?profile=` as a hint and answers from any store holding the
+ * id, so an answer owned by another profile counts as gone.
+ */
+export async function fetchRoutine(client: RoutineClient, id: string, profile: string): Promise<Routine> {
+  const r = rows([await http<unknown>(client, jobPath(id, profile))], profile)[0];
+  if (r?.id !== id || r.profile !== profile) throw new RoutineGone();
+  return r;
+}
+
+/** The edit form's values (RoutineNew in edit mode). */
+export interface RoutineEdit {
+  title: string;
+  prompt: string;
+  schedule: string;
+  /** Run limit; the completed count stays on the server. */
+  repeat: number | null;
+  deliver: string;
+  failureDeliver: string | null;
+  continuity: boolean;
+  timezone: string;
+  catchUp: boolean | null;
+  graceMinutes: number | null;
+  model: string;
+  provider: string;
+}
+
+export function editOf(r: Routine): RoutineEdit {
+  return {
+    title: r.title, prompt: r.prompt, schedule: r.schedule, repeat: r.repeat?.times ?? null, deliver: r.deliver ?? '',
+    failureDeliver: r.failureDeliver, continuity: r.continuity, timezone: r.timezone ?? '', catchUp: r.catchUp,
+    graceMinutes: r.graceMinutes, model: r.model ?? '', provider: r.provider ?? '',
+  };
+}
+
+const parts = (v: string | null) => (v ?? '').split(',').map((p) => p.trim()).filter((p) => p && p !== 'local').sort().join(',');
+const opt = (v: string) => v.trim() || null;
+/** A 5-field cron expression: the only kind `grace_minutes` applies to (Hermes 400s it on interval / once). */
+export const isCronSchedule = (s: string) => s.trim().split(/\s+/).length === 5;
+
+/**
+ * The `updates` of `PUT /api/cron/jobs/{id}`: only the fields the form changed, in the stored shape. The name keeps
+ * its `[bot:<profile>]` tag, `repeat` only its limit (Hermes keeps the completed count), continuity edits
+ * `context_from` and keeps its other jobs; `continuity` itself is a create-only field.
+ */
+export function routineUpdates(base: Routine, e: RoutineEdit): Record<string, unknown> {
+  const u: Record<string, unknown> = {};
+  const title = e.title.trim();
+  if (title && title !== base.title) u.name = base.bot ? routineName(base.bot, title) : title;
+  if (e.prompt.trim() && e.prompt.trim() !== base.prompt) u.prompt = e.prompt.trim();
+  if (e.schedule.trim() && !sameSchedule(e.schedule, base.schedule)) u.schedule = e.schedule.trim();
+  if (e.repeat !== (base.repeat?.times ?? null)) u.repeat = e.repeat;
+  // `local` (the run history only) is what Hermes stores for an empty deliver
+  if (parts(e.deliver) !== parts(base.deliver)) u.deliver = e.deliver.trim() || 'local';
+  if (parts(e.failureDeliver) !== parts(base.failureDeliver)) u.failure_deliver = opt(e.failureDeliver ?? '');
+  if (e.continuity !== base.continuity) {
+    const others = base.contextFrom.filter((r) => r !== 'self' && r !== base.id);
+    u.context_from = e.continuity ? [...others, 'self'] : others;
+  }
+  if (opt(e.timezone) !== base.timezone) u.timezone = opt(e.timezone);
+  if (e.catchUp !== base.catchUp) u.catch_up = e.catchUp;
+  if (e.graceMinutes !== base.graceMinutes && isCronSchedule(e.schedule)) u.grace_minutes = e.graceMinutes;
+  if (opt(e.model) !== base.model) u.model = opt(e.model);
+  if (opt(e.provider) !== base.provider) u.provider = opt(e.provider);
+  return u;
+}
+
+/** The settings an edit could overwrite (not run bookkeeping such as next / last run or the completed count). */
+const editKey = (r: Routine) =>
+  JSON.stringify([r.bot, r.title, r.prompt, r.schedule, r.runAt, parts(r.deliver), parts(r.failureDeliver), r.repeat?.times ?? null,
+    r.contextFrom, r.timezone, r.catchUp, r.graceMinutes, r.model, r.provider]);
+
+/** Whether two reads of a job have the same settings (an edit form's base is still current). */
+export const sameSettings = (a: Routine, b: Routine) => editKey(a) === editKey(b);
+
+/**
+ * Saves an edit of `base` (as the form loaded it). The job must still be in its profile's list with the same
+ * settings, else RoutineGone / RoutineChanged and the caller reloads: a check before the write, not a server lock.
+ */
+export async function updateRoutine(client: RoutineClient, base: Routine, edit: RoutineEdit): Promise<Routine> {
+  const profile = ownerOf(base);
+  const fresh = rows(await http<unknown>(client, `/api/cron/jobs${q(profile)}`), profile).find((r) => r?.id === base.id);
+  if (!fresh) throw new RoutineGone();
+  if (!sameSettings(fresh, base)) throw new RoutineChanged();
+  const updates = routineUpdates(base, edit);
+  if (!Object.keys(updates).length) return fresh;
+  const job = await http<unknown>(client, jobPath(base.id, profile), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates }),
+  });
+  return rows([job], profile)[0] ?? fresh;
+}
+
+/**
+ * Runs the job now and resolves when that run ends (Hermes answers after it). It delivers and counts like any run;
+ * a paused job is resumed first (Hermes' forced fire), so the caller confirms that. The answer is the job after the
+ * run; `state: 'completed'` when a one-off finished (and may have left the store). No retry here: a lost answer
+ * does not say whether the run started.
+ */
+export async function triggerRoutine(client: RoutineClient, r: Routine, signal?: AbortSignal): Promise<Routine> {
+  const profile = ownerOf(r);
+  const job = await http<unknown>(client, jobPath(r.id, profile, '/trigger'), { method: 'POST', signal });
+  return rows([job], profile)[0] ?? { ...r, enabled: false, state: 'completed' };
+}
+
+/** Stops only the run in flight (`POST …/cancel`); the schedule stays. False when nothing was running. */
+export async function cancelRoutineRun(client: RoutineClient, r: Routine): Promise<boolean> {
+  const res = await http<{ cancelled?: unknown } | null>(client, jobPath(r.id, ownerOf(r), '/cancel'), { method: 'POST' });
+  return res?.cancelled === true;
+}
+
+/** A place `deliver` / `failure_deliver` can name. `ready` false: the platform has no home channel set. */
+export interface DeliveryTarget {
+  id: string;
+  name: string;
+  ready: boolean;
+}
+
+/** `GET /api/cron/delivery-targets`: the profile's connected platforms and each Bot's chat, without `local`. */
+export async function fetchDeliveryTargets(client: RoutineClient, profile: string): Promise<DeliveryTarget[]> {
+  const res = await http<{ targets?: unknown } | null>(client, `/api/cron/delivery-targets${q(profile)}`);
+  return (Array.isArray(res?.targets) ? res.targets : []).flatMap((t: Record<string, unknown> | null) => {
+    const id = text(t?.id);
+    return t && id && id !== 'local' ? [{ id, name: text(t.name) ?? id, ready: t.home_target_set !== false }] : [];
+  });
 }
 
 export async function fetchRuns(client: RoutineClient, jobId: string, profile?: string | null, limit = 30): Promise<unknown> {
@@ -193,4 +377,54 @@ export async function fetchRunOutput(client: RoutineClient, sessionId: string, p
   const key = ({ row, i }: (typeof said)[number]) => row.row_id ?? row.timestamp ?? i;
   const last = said.reduce<(typeof said)[number] | null>((best, x) => (!best || key(x) > key(best) ? x : best), null);
   return last ? (last.row.text as string).trim() : null;
+}
+
+// ---------------------------------------------------------------- run now / stop in words
+
+export interface RunNotice {
+  text: string;
+  alert: boolean;
+}
+
+/** Runs `act` unless the one for `key` is still out, so a second tap does nothing (never a queued second run). */
+export function singleFlight() {
+  const out = new Set<string>();
+  return async <T>(key: string, act: () => Promise<T>): Promise<T | undefined> => {
+    if (out.has(key)) return undefined;
+    out.add(key);
+    try {
+      return await act();
+    } finally {
+      out.delete(key);
+    }
+  };
+}
+
+/** A run now that answered: the job after the run. */
+export function runNowNotice(job: Routine, after: Routine): RunNotice {
+  if (after.state === 'completed') return { text: `「${job.title}」を実行しました。1 回だけのルーティンは完了しました`, alert: false };
+  const last = lastResult(after.lastStatus, after.lastRunAt);
+  if (last === 'error' || last === 'half') return { text: `「${job.title}」を実行しました: ${STATUS_WORD[last]}`, alert: true };
+  return { text: `「${job.title}」を実行しました`, alert: false };
+}
+
+export function stopNotice(job: Routine, cancelled: boolean): RunNotice {
+  return cancelled
+    ? { text: `「${job.title}」の今回の実行を中止しました。次回は予定どおり実行します`, alert: false }
+    : { text: '実行中の処理はありませんでした', alert: false };
+}
+
+/** A run now / stop that failed; a lost answer (no status) is not a failure of the run, so it says to check. */
+export function runFailureNotice(e: unknown, job: Routine, what: 'run' | 'stop'): RunNotice {
+  const text =
+    e instanceof HttpRequired ? 'この接続ではできません。サインインして接続してください'
+    : e instanceof RoutineGone ? `「${job.title}」が見つかりませんでした。削除されたか、完了しています`
+    : e instanceof RoutineBusy
+      ? what === 'stop' ? '中止できませんでした。このプロファイルはほかの場所で動いています'
+      : job.enabled ? 'すでに実行中か、ほかのスケジューラーが実行しています'
+      : 'このサーバーでは一時停止中のまま実行できないか、すでに実行中です'
+    : e instanceof CronRefused ? (what === 'run' ? '実行できませんでした' : '中止できませんでした')
+    : what === 'run' ? '応答がありませんでした。実行が続いているかもしれません。実行履歴で確かめてください'
+    : '中止できたか確かめられませんでした。実行履歴で確かめてください';
+  return { text, alert: true };
 }
