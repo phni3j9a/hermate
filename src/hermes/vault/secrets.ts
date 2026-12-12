@@ -54,6 +54,15 @@ export function previewText(redacted: string | null | undefined): string | null 
 export const TEST_GUARD_TEXT = `テストモード中は ${TEST_PROFILE} 以外を変更できません`;
 export const NO_HTTP_TEXT = 'この接続（dev-attach）ではサーバーの設定を読み書きできません。サインインして接続してください';
 const JA = /[\u3040-\u30ff\u4e00-\u9fff]/;
+// Gateway refusals by JSON-RPC code: 4000 is rpc_dispatch's contract check (an unknown or invalid param, i.e. the app
+// and Hermes disagree), before any handler runs; 4002–4004 / 4006 are model.save_key's own.
+const CODE_TEXT: Record<number, string> = {
+  4000: 'アプリと Hermes のバージョンが合わず、サーバーが受け付けませんでした。アプリと Hermes を最新にしてください',
+  4002: 'このプロバイダーはサーバーの Hermes に登録されていないため、ここでは API キーを保存できません',
+  4003: 'このプロバイダーは API キーではつなげません。サーバーで hermes model を実行して設定してください',
+  4004: 'このプロバイダーには API キーの保存先がありません。サーバーで hermes model を実行して設定してください',
+  4006: 'このサーバーでは鍵を変更できません（管理されたインストール）',
+};
 
 /** A short Japanese message for a failed call. Gateway texts (English, may carry details) give way to `fallback`. */
 export function describeError(e: unknown, fallback = 'うまくいきませんでした'): string {
@@ -67,6 +76,6 @@ export function describeError(e: unknown, fallback = 'うまくいきません�
   if (['Not connected', 'Cancelled', 'Disconnected'].includes(message)) return 'サーバーにつながっていません';
   if (status === 401) return 'サインインし直してください';
   if (status === 403) return 'この操作は許可されていません';
-  if (code === 4006) return 'このサーバーでは鍵を変更できません（管理されたインストール）';
+  if (typeof code === 'number' && CODE_TEXT[code]) return CODE_TEXT[code];
   return JA.test(message) ? message : fallback;
 }

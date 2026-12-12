@@ -171,8 +171,6 @@ const refused: [string, () => Promise<unknown>][] = [
   ['vault.lock', () => lockSource(guarded, 'onepassword', 'default')],
   ['vault.unlock', () => unlockSource(guarded, 'onepassword', 'master-pass-1', 'default')],
   ['vault.source.set', () => setSourceEnabled(guarded, 'onepassword', true, 'default')],
-  ['model.save_key', () => saveProviderKey(guarded, 'anthropic', 'sk-ant-secret-value', 'default')],
-  ['model.disconnect', () => disconnectProvider(guarded, 'anthropic', 'default')],
 ];
 for (const [what, run] of refused) await assert.rejects(run(), /Test authority required/, what);
 assert.equal(calls.length, 0, 'nothing reached the gateway');
@@ -183,16 +181,24 @@ for (const m of ['vault.add', 'vault.remove', 'vault.lock', 'vault.unlock', 'vau
 // without the test authority (connected to another profile) even the test profile is refused when guarded
 guardedInternals.snap.writable = false;
 await assert.rejects(removeVaultItem(guarded, 'v2', TEST_PROFILE), /Test authority required/);
-await assert.rejects(saveProviderKey(guarded, 'anthropic', 'sk-ant-secret-value', TEST_PROFILE), (e: Error) => /Test authority required/.test(e.message) && !e.message.includes('sk-ant'));
+// model.save_key / model.disconnect name no profile (their contracts forbid it, 4000): they act on the connection's
+// profile, which the guarded ticket locks to the test one — so they go out only while that authority is confirmed
+await assert.rejects(saveProviderKey(guarded, 'anthropic', 'sk-ant-secret-value'), (e: Error) => /Test authority required/.test(e.message) && !e.message.includes('sk-ant'));
+await assert.rejects(disconnectProvider(guarded, 'anthropic'), /Test authority required/);
 guardedInternals.snap.writable = true;
 assert.equal(calls.length, 0);
-// production client writes go through on default profile
+reset(() => ({ ok: true }));
+await saveProviderKey(guarded, 'anthropic', 'sk-ant-secret-value');
+assert.deepEqual(last(), { method: 'model.save_key', params: { slug: 'anthropic', api_key: 'sk-ant-secret-value' } });
+await disconnectProvider(guarded, 'anthropic');
+assert.deepEqual(last(), { method: 'model.disconnect', params: { slug: 'anthropic' } });
+// production client writes carry only the contract's keys (no `profile`)
 reset(() => ({ provider: { slug: 'anthropic', name: 'Anthropic', authenticated: true } }));
 await saveProviderKey(client, 'anthropic', '  sk-ant-secret-value  ');
-assert.deepEqual(last(), { method: 'model.save_key', params: { slug: 'anthropic', api_key: 'sk-ant-secret-value', profile: DEFAULT_PROFILE } });
+assert.deepEqual(last(), { method: 'model.save_key', params: { slug: 'anthropic', api_key: 'sk-ant-secret-value' } });
 reset(() => ({ slug: 'anthropic', name: 'Anthropic', disconnected: true }));
 await disconnectProvider(client, 'anthropic');
-assert.deepEqual(last(), { method: 'model.disconnect', params: { slug: 'anthropic', profile: DEFAULT_PROFILE } });
+assert.deepEqual(last(), { method: 'model.disconnect', params: { slug: 'anthropic' } });
 
 // HTTP writes are refused by HermesClient when testProfileOnly: true before anything is sent
 reset(() => ({}), () => ({ ok: true }));
@@ -245,6 +251,14 @@ assert.equal(describeError(Error('No HTTP session')), NO_HTTP_TEXT);
 assert.equal(describeError(Error('Not connected')), 'サーバーにつながっていません');
 assert.equal(describeError(Object.assign(Error('x'), { status: 401 })), 'サインインし直してください');
 assert.equal(describeError(Object.assign(Error('x'), { code: 4006 })), 'このサーバーでは鍵を変更できません（管理されたインストール）');
+// the gateway's codes survive guardSecrets and get their own words instead of the fallback
+for (const [code, words] of [[4000, /バージョン.*最新/], [4002, /登録されていない/], [4003, /API キーではつなげません/], [4004, /保存先がありません/]] as const) {
+  reset(() => { throw new JsonRpcGatewayError(`refused sk-ant-secret-value (${code})`, { code }); });
+  const text = describeError(await saveProviderKey(client, 'anthropic', 'sk-ant-secret-value').catch((e) => e), '保存できませんでした');
+  assert.match(text, words, String(code));
+  assert.ok(!text.includes('sk-ant'));
+}
+assert.equal(describeError(Object.assign(Error('x'), { code: 4001 }), '保存できませんでした'), '保存できませんでした', 'other codes keep the fallback');
 assert.equal(describeError(Error('名前を入れてください')), '名前を入れてください');
 
 // ---------------------------------------------------------------- env keys (GET /api/env): previews only

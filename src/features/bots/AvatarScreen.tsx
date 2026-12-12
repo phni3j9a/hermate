@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { BotFace, Card, HeaderBack, ScreenHeader, SegmentedControl, Separator, Spinner, Tap, faceOf, useHeaderPad } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
-import type { ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
+import type { ImageGenerateParams, ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { getAvatarDraft, setAvatarDraft, shownFace, type AvatarDraft } from './avatar-draft';
@@ -78,7 +78,8 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
     try {
       const text = prompt.trim() || `Cute minimal robot avatar for an AI agent named "${look.who || 'Bot'}". `
         + 'Friendly simple mascot face, bold flat vector style, solid color background, centered, no text.';
-      const res = await client.writeRpc<ImageGenerateResult>('image.generate', { prompt: text, aspect_ratio: 'square', ...(profile ? { profile } : {}) });
+      // the contract has no `profile` (4000): it runs on the connection's profile, the test one under TEST_PROFILE_ONLY
+      const res = await client.writeRpc<ImageGenerateResult>('image.generate', { prompt: text, aspect_ratio: 'square' } satisfies ImageGenerateParams);
       if (res.available === false) toast.show('画像モデルが設定されていません');
       else if (res.success && res.image_data) await use(res.image_data);
       else toast.show('生成できませんでした');

@@ -1,7 +1,8 @@
 // AI providers and API keys on the gateway (D-Providers / D-ApiKeys). Pure TS over HermesClient, so
 // `bun poc/test-vault-providers.ts` drives it with a fake.
-// - RPC (Hermes v0.23.6 tui_gateway/methods_complete.py): model.options (read), model.save_key / model.disconnect (writes;
-//   profile-scoped on the server, so under TEST_PROFILE_ONLY writeRpc lets them through for the test profile only).
+// - RPC (Hermes v0.23.6 tui_gateway/methods_complete.py): model.options (read), model.save_key / model.disconnect (writes).
+//   The writes' contracts carry no `profile` (an extra key answers 4000): they act on the connection's profile, the one
+//   the WS ticket binds — under TEST_PROFILE_ONLY the test profile, which writeRpc requires as the connected authority.
 // - HTTP (hermes_cli/web_routers/config_env.py, oauth.py): GET /api/env, GET /api/providers/oauth, the OAuth poll (reads),
 //   PUT / DELETE /api/env, POST /api/providers/validate, the OAuth start / submit / sign-out (writes). Under
 //   TEST_PROFILE_ONLY HermesClient.requestHttp refuses every one of these writes (auth.json is shared with `default`);
@@ -11,7 +12,7 @@
 import type { HermesClient } from '../transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../transport/client';
 import type {
-  ModelDisconnectResult, ModelOptionProvider, ModelOptionsResult, ModelSaveKeyResult,
+  ModelDisconnectParams, ModelDisconnectResult, ModelOptionProvider, ModelOptionsResult, ModelSaveKeyParams, ModelSaveKeyResult,
 } from '../vendor/gateway-contract.generated';
 import { FlowCancelled, pollUntil, type PollOptions } from '../connectors/connectors-api';
 import { guardSecrets, isRedactedPreview, previewText } from './secrets';
@@ -311,16 +312,16 @@ export function connectsHere(e: ProviderEntry, httpWritable: boolean): boolean {
   return !e.connected && (a.saveKey || a.signIn);
 }
 
-/** model.save_key: the key goes to the profile's .env on the server; scrubbed from any error. */
-export async function saveProviderKey(c: ProvidersClient, slug: string, apiKey: string, profile?: string): Promise<ModelSaveKeyResult> {
+/** model.save_key: the key goes to the connection's profile's .env on the server; scrubbed from any error. */
+export async function saveProviderKey(c: ProvidersClient, slug: string, apiKey: string): Promise<ModelSaveKeyResult> {
   const problem = secretValueProblem(apiKey);
   if (problem) throw Error(problem);
   return guardSecrets(
-    c.writeRpc<ModelSaveKeyResult>('model.save_key', { slug, api_key: apiKey.trim(), profile: settingsProfile(profile) }), [apiKey]);
+    c.writeRpc<ModelSaveKeyResult>('model.save_key', { slug, api_key: apiKey.trim() } satisfies ModelSaveKeyParams), [apiKey]);
 }
-/** model.disconnect: removes the provider's env keys and its auth-store logins in the profile. */
-export const disconnectProvider = (c: ProvidersClient, slug: string, profile?: string) =>
-  c.writeRpc<ModelDisconnectResult>('model.disconnect', { slug, profile: settingsProfile(profile) });
+/** model.disconnect: removes the provider's env keys and its auth-store logins in the connection's profile. */
+export const disconnectProvider = (c: ProvidersClient, slug: string) =>
+  c.writeRpc<ModelDisconnectResult>('model.disconnect', { slug } satisfies ModelDisconnectParams);
 
 // ---------------------------------------------------------------- OAuth sign-in (browser)
 export interface OauthStart {
