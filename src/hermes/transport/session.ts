@@ -14,9 +14,10 @@ export interface GatewaySessionOptions {
 
 export function validateGatewayOrigin(base: string): URL {
   const url = new URL(base);
-  const dev = typeof __DEV__ !== 'undefined' && __DEV__;
+  // Match Android's network_security_config for adb reverse in both debug and release.
+  const localHttp = url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
   if (
-    (url.protocol !== 'https:' && !(dev && url.origin === 'http://127.0.0.1:9120')) ||
+    (url.protocol !== 'https:' && !localHttp) ||
     url.username ||
     url.password ||
     url.pathname !== '/' ||

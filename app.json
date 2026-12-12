@@ -49,6 +49,7 @@
         }
       ],
       "expo-web-browser",
+      "./plugins/withLoopbackHttp",
       "./plugins/withHermatePush"
     ],
     "backgroundColor": "#FAFAFA",
