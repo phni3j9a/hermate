@@ -36,6 +36,7 @@ import { CommandRow, SystemLine, Turn, UserBubble } from './thread/Messages';
 import { ApprovalCard, ClarifyCard } from './thread/PromptCards';
 import { buildRows, makeAnchor, type NoteAnchor, type Row } from './thread/rows';
 import { SlashCompletions } from './thread/SlashCompletions';
+import { ThreadSearch, useThreadSearch } from './thread/ThreadSearch';
 import { ToolDetailSheet } from './thread/ToolDetailSheet';
 import { ContextIndicator } from './thread/ContextIndicator';
 import { ContextSheet } from './thread/ContextSheet';
@@ -94,6 +95,16 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   // anchors are written before an answer goes out, so they are in place when its note item arrives
   const rows = useMemo(() => buildRows(state.items, anchors), [state.items, anchors]);
   const data = useMemo(() => [...rows].reverse(), [rows]);
+  const search = useThreadSearch(data, list);
+  const searchQuery = route.params?.searchQuery;
+  const { change: changeSearch } = search;
+  useEffect(() => {
+    if (searchQuery === undefined) return;
+    changeSearch(searchQuery);
+    navigation.setParams({ searchQuery: undefined });
+  }, [searchQuery, changeSearch, navigation]);
+  const searching = search.query !== null;
+  const savedId = state.storedSessionId || storedSessionId;
 
   const tool = useMemo<ToolPart | null>(() => {
     if (!toolKey) return null;
@@ -157,7 +168,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const modelName = model ? shortModelName(model) : '既定のモデル';
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;
   const empty = !rows.length && !initialPrompt && !initialAttachments.length && !storedSessionId;
-  const topRoom = insets.top + TOP_ROOM + (bannerKind ? BANNER_ROOM : 0);
+  const topRoom = (searching ? 12 : insets.top + TOP_ROOM) + (bannerKind ? BANNER_ROOM : 0);
   // where it runs: the session's project, else the project or folder its cwd is in, else (sent, no answer yet) the pick
   const where = empty ? null
     : state.project?.name ? { key: 'p:' + state.project.id, name: state.project.name }
@@ -234,7 +245,10 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   };
 
   const renderItem: ListRenderItem<Row> = ({ item }) => (
-    <View style={item.kind === 'system' ? { paddingTop: 12, marginBottom: -8 } : item.kind === 'command' ? { paddingTop: 16 } : { paddingTop: 20 }}>
+    <View style={[
+      item.kind === 'system' ? { paddingTop: 12, marginBottom: -8 } : item.kind === 'command' ? { paddingTop: 16 } : { paddingTop: 20 },
+      item.key === search.active && { backgroundColor: theme.blue_t, borderRadius: 16 },
+    ]}>
       {item.kind === 'user' ? (
         <UserBubble item={item.item} canRetry={canRetry} onRetry={onRetry} onDelete={onDelete} />
       ) : item.kind === 'turn' ? (
@@ -282,7 +296,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
           <ClarifyCard prompts={clarify} disabled={!connected} onAnswer={onClarify} />
         </View>
       ) : null}
-      <View style={{ height: bottom + dock + 8 + (draft.dictation ? 48 : 0) }} />
+      <View style={{ height: (searching ? 0 : bottom + dock) + 8 + (draft.dictation ? 48 : 0) }} />
     </View>
   );
   const head = (
@@ -302,8 +316,15 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      {searching ? (
+        <ThreadSearch key={`${snap.origin}|${snap.username}`} search={search}
+          sessionId={connected && !snap.devAttach ? savedId : undefined}
+          onGlobal={() => navigation.navigate('ChatSearch')} onOlder={state.olderCursor ? onOlder : undefined} older={older} />
+      ) : null}
       <FlatList
         ref={list}
+        style={searching ? { flex: 1, marginBottom: bottom + dock } : undefined}
+        onScrollToIndexFailed={search.onFailed}
         inverted
         data={data}
         keyExtractor={(r) => r.key}
@@ -367,13 +388,13 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         <ChatBanner
           kind={bannerKind}
           message={state.banner?.message}
-          top={insets.top + 60}
+          top={insets.top + (searching ? 128 : 60)}
           onReconnect={() => void chat.reconnect()}
           onDetails={() => navigation.navigate('Offline', { reason: 'down' })}
         />
       ) : null}
 
-      <ScreenHeader
+      {!searching ? <ScreenHeader
         left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}
         center={
           // the ring only once a reading names the window (none before the first turn)
@@ -382,8 +403,14 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
             {state.usage ? <ContextIndicator usage={state.usage} onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
-        right={<HeaderCircleButton icon="square-pen" label="新しいチャット" iconSize={20} onPress={newChat} />}
-      />
+        right={
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <HeaderCircleButton icon="search" label={savedId ? '会話内検索' : 'すべての会話から検索'} iconSize={20}
+              onPress={() => savedId ? search.change('') : navigation.navigate('ChatSearch')} />
+            <HeaderCircleButton icon="square-pen" label="新しいチャット" iconSize={20} onPress={newChat} />
+          </View>
+        }
+      /> : null}
 
       <ModelMenu
         visible={menu.visible}

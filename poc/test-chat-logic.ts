@@ -240,17 +240,17 @@ conflicts = 2;
 await assert.rejects(A.renameSession(t, 's', 'other', { revision: 2 }));
 assert.equal(writes.filter((x) => x.m === 'session.mutate').length, 4);
 // #70: dev attach has only the live picker, which may not report archive status at all.
-assert.deepEqual((await A.listSessions(t, { archived: true })).map(r => r.id), ['a']);
+assert.deepEqual((await A.listSessions(t, { archived: true })).rows.map(r => r.id), ['a']);
 {
   const sessions: T.Wire[] = [{ id: 'missing' }, { id: 'unknown', archived: null }];
   const attach = { ...t, readRpc: async () => ({ sessions }) } as unknown as A.ChatTransport;
-  assert.deepEqual((await A.listSessions(attach)).map(r => r.id), ['missing', 'unknown']);
+  assert.deepEqual((await A.listSessions(attach)).rows.map(r => r.id), ['missing', 'unknown']);
   await assert.rejects(A.listSessions(attach, { archived: true }), /アーカイブ/);
   sessions.push({ id: 'normal', archived: false });
-  assert.deepEqual((await A.listSessions(attach)).map(r => r.id), ['normal']);
+  assert.deepEqual((await A.listSessions(attach)).rows.map(r => r.id), ['normal']);
   await assert.rejects(A.listSessions(attach, { archived: true }), /アーカイブ/);
   sessions.splice(0, 2);
-  assert.deepEqual(await A.listSessions(attach, { archived: true }), []);
+  assert.deepEqual((await A.listSessions(attach, { archived: true })).rows, []);
 }
 // Ordinary history, archive and the settings count all exclude cron before pagination.
 {
@@ -264,7 +264,7 @@ assert.deepEqual((await A.listSessions(t, { archived: true })).map(r => r.id), [
   for (const [path, archived, limit] of [[paths[0], 'exclude', '50'], [paths[1], 'only', '50'], [A.sessionsPath(true, 1), 'only', '1']]) {
     const url = new URL(path, 'https://example.org');
     assert.equal(url.pathname, '/api/sessions');
-    assert.deepEqual(Object.fromEntries(url.searchParams), { limit, archived, order: 'recent', exclude_sources: 'cron', profile: 'default' });
+    assert.deepEqual(Object.fromEntries(url.searchParams), { limit, offset: '0', archived, order: 'recent', exclude_sources: 'cron', profile: 'default' });
   }
 }
 assert.equal((await A.searchSessions(t, 'HEL'))[0].id, 's');
@@ -320,7 +320,7 @@ assert.equal(H.normalizeHttpSession({ id: 'x', execution_state: 'running' }).run
       return { sessions: [{ session_id: 'busy', id: 'busy', running: true }, { session_id: 'done', id: 'done', running: false }] };
     },
   } as unknown as A.ChatTransport;
-  const running = async () => Object.fromEntries((await A.listSessions(http)).map((r) => [r.id, r.running]));
+  const running = async () => Object.fromEntries((await A.listSessions(http)).rows.map((r) => [r.id, r.running]));
   assert.deepEqual(await running(), { done: false, busy: true, old: false });
   liveFails = true;
   assert.deepEqual(await running(), { done: false, busy: false, old: false });

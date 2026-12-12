@@ -16,6 +16,15 @@ export interface SessionSummary {
   gitRepoRoot: string;
   gitBranch: string;
 }
+// With order=recent, activity can move a row across the offset (duplicates or gaps). First copy wins.
+export function mergeSessions(current: SessionSummary[], incoming: SessionSummary[], append: boolean) {
+  const seen = new Set<string>();
+  return (append ? [...current, ...incoming] : incoming).filter(({ id }) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
 function millis(v: unknown): number {
   if (v == null || v === '') return 0;
   const n = Number(v);
