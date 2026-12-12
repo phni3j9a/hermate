@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, PillButton, Spinner, Tap } from '../../../components';
@@ -9,11 +9,15 @@ import { moveHit, threadHits } from '../logic/thread-search';
 import { friendlyError } from './format';
 import { buildRows, type Row } from './rows';
 
-export function useThreadSearch(data: Row[], list: React.RefObject<FlatList<Row> | null>, initial?: string) {
-  const [query, setQuery] = useState<string | null>(initial ?? null);
-  const [selected, select] = useState<{ key: string } | null>(null);
+export function useThreadSearch(data: Row[], list: React.RefObject<FlatList<Row> | null>) {
+  const [query, setQuery] = useState<string | null>(null);
+  const [selected, select] = useState<{ key?: string }>({});
+  const change = useCallback((value: string | null) => {
+    setQuery(value);
+    select({}); // Re-centre even when the same global search is opened again.
+  }, []);
   const hits = useMemo(() => threadHits(data, query ?? ''), [data, query]);
-  const active = selected && hits.includes(selected.key) ? selected.key : hits[0];
+  const active = selected.key && hits.includes(selected.key) ? selected.key : hits[0];
   const index = active ? data.findIndex((r) => r.key === active) : -1;
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const attempts = useRef(0);
@@ -29,8 +33,13 @@ export function useThreadSearch(data: Row[], list: React.RefObject<FlatList<Row>
   }, [active, index, selected]);
   return {
     query, active, count: hits.length, position: hits.indexOf(active) + 1,
-    change: (value: string | null) => { setQuery(value); select(null); },
-    go: (key: string) => select({ key }),
+    change,
+    go: (rowId: number) => {
+      const key = `row:${rowId}`;
+      if (!hits.includes(key)) return false;
+      select({ key });
+      return true;
+    },
     move: (step: 1 | -1) => { if (hits.length) select({ key: moveHit(hits, active, step) }); },
     onFailed: ({ averageItemLength }: { averageItemLength: number }) => {
       // Variable-height rows: first render the estimated neighbourhood, then centre the measured row.
@@ -42,8 +51,8 @@ export function useThreadSearch(data: Row[], list: React.RefObject<FlatList<Row>
 }
 
 type Search = ReturnType<typeof useThreadSearch>;
-export function ThreadSearch({ search, data, sessionId, onGlobal, onOlder, older }: {
-  search: Search; data: Row[]; sessionId?: string; onGlobal: () => void; onOlder?: () => void; older: boolean;
+export function ThreadSearch({ search, sessionId, onGlobal, onOlder, older }: {
+  search: Search; sessionId?: string; onGlobal: () => void; onOlder?: () => void; older: boolean;
 }) {
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
@@ -73,7 +82,7 @@ export function ThreadSearch({ search, data, sessionId, onGlobal, onOlder, older
         style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
         {query.trim() && onOlder ? <PillButton label="さらに前を読み込んで探す" disabled={older} onPress={onOlder}
           leading={older ? <Spinner size={16} /> : undefined} /> : null}
-        {query.trim() && sessionId ? <PromptHistory key={sessionId} id={sessionId} query={query} data={data} go={search.go} /> : null}
+        {query.trim() && sessionId ? <PromptHistory key={sessionId} id={sessionId} query={query} go={search.go} /> : null}
         <PillButton label="すべての会話から検索" icon="search" onPress={onGlobal} />
       </ScrollView>
       {query.trim() && !search.count ? (
@@ -84,7 +93,7 @@ export function ThreadSearch({ search, data, sessionId, onGlobal, onOlder, older
 }
 
 type Results = Awaited<ReturnType<typeof searchTimeline>>;
-function PromptHistory({ id, query, data, go }: { id: string; query: string; data: Row[]; go: Search['go'] }) {
+function PromptHistory({ id, query, go }: { id: string; query: string; go: Search['go'] }) {
   const { theme } = useTheme();
   const client = useHermesClient();
   const [visible, show] = useState(false);
@@ -109,15 +118,9 @@ function PromptHistory({ id, query, data, go }: { id: string; query: string; dat
     return () => { live = false; };
   }, [client, id, query, visible, entry, results]);
   const open = (item: TimelineEntry) => {
-    const same = data.filter((r) => r.kind === 'user' && r.item.text === item.preview);
-    const row = same.find((r) => r.key === `row:${item.row_id}`) ?? same[0];
-    if (!row) {
-      setAround(null);
-      setEntry(item);
-      return;
-    }
-    show(false);
-    go(row.key);
+    if (go(item.row_id)) return show(false);
+    setAround(null);
+    setEntry(item);
   };
   const hint = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2, marginVertical: 8 };
   const body = { ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg };

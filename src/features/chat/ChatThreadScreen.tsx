@@ -95,7 +95,14 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   // anchors are written before an answer goes out, so they are in place when its note item arrives
   const rows = useMemo(() => buildRows(state.items, anchors), [state.items, anchors]);
   const data = useMemo(() => [...rows].reverse(), [rows]);
-  const search = useThreadSearch(data, list, route.params?.searchQuery);
+  const search = useThreadSearch(data, list);
+  const searchQuery = route.params?.searchQuery;
+  const { change: changeSearch } = search;
+  useEffect(() => {
+    if (searchQuery === undefined) return;
+    changeSearch(searchQuery);
+    navigation.setParams({ searchQuery: undefined });
+  }, [searchQuery, changeSearch, navigation]);
   const searching = search.query !== null;
   const savedId = state.storedSessionId || storedSessionId;
 
@@ -310,7 +317,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       {searching ? (
-        <ThreadSearch key={`${snap.origin}|${snap.username}`} search={search} data={data}
+        <ThreadSearch key={`${snap.origin}|${snap.username}`} search={search}
           sessionId={connected && !snap.devAttach ? savedId : undefined}
           onGlobal={() => navigation.navigate('ChatSearch')} onOlder={state.olderCursor ? onOlder : undefined} older={older} />
       ) : null}

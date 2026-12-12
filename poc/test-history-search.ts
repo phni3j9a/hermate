@@ -6,9 +6,9 @@ import { buildRows } from '../src/features/chat/thread/rows';
 
 const session = (id: string, title = id) => normalizeHttpSession({ id, title });
 const head = [session('a'), session('b')];
-const merged = mergeSessions(head, [session('b', 'old'), session('c'), session('c')]);
+const merged = mergeSessions(head, [session('b', 'old'), session('c'), session('c')], true);
 assert.deepEqual(merged, [...head, session('c')]);
-assert.deepEqual(mergeSessions([session('b', 'updated'), session('a')], merged), [session('b', 'updated'), session('a'), session('c')]);
+assert.deepEqual(mergeSessions(merged, [session('b', 'updated'), session('a')], false), [session('b', 'updated'), session('a')]);
 
 const paths: URL[] = [];
 function fake(reply: (url: URL) => unknown, live = [{ id: '0', running: true }]) {
@@ -46,6 +46,29 @@ assert.equal(dirty.rows.length, 49);
 assert.equal(dirty.count, 50);
 assert.equal(dirty.hasMore, true);
 
+// Refresh the full raw window after a deletion on another device, including a duplicate across pages.
+const history = Array.from({ length: 150 }, (_, i) => session(String(i)));
+const remaining = history.filter((r) => r.id !== '120');
+remaining[100] = remaining[99];
+const calls: number[][] = [];
+const server = fake((url) => {
+  const start = Number(url.searchParams.get('offset')), limit = Number(url.searchParams.get('limit'));
+  calls.push([start, limit]);
+  return { sessions: remaining.slice(start, start + limit), total: remaining.length };
+});
+const refreshed = await A.listSessions(server, { size: history.length });
+assert.deepEqual(calls, [[0, 100], [100, 50]]);
+const replaced = mergeSessions(history, refreshed.rows, false);
+assert.equal(replaced.some((r) => r.id === '120'), false);
+assert.equal(replaced.length, 148);
+assert.equal(refreshed.count, 149);
+assert.equal(refreshed.hasMore, false);
+remaining.push(session('150'));
+const grown = await A.listSessions(server, { size: refreshed.count });
+assert.deepEqual(calls.slice(-2), [[0, 100], [100, 49]]);
+assert.equal(grown.hasMore, true);
+assert.deepEqual((await A.listSessions(server, { offset: grown.count })).rows.map((r) => r.id), ['150']);
+
 await A.searchSessions(fake(() => ({ results: [] })), ' A&B ');
 const search = paths.at(-1)!;
 assert.equal(search.pathname, '/api/sessions/search');
@@ -75,10 +98,12 @@ const around = await A.messagesAround(fake((url) => {
   assert.equal(url.pathname, '/api/sessions/s/messages/around');
   assert.equal(url.searchParams.get('row_id'), '17');
   return { messages: [
-    { role: 'user', row_id: 17, content: entry.preview },
-    { role: 'assistant', row_id: 18, content: [{ text: 'Abc abc' }], reasoning: 'hidden' },
-    { role: 'tool', row_id: 19, content: 'hidden' },
-    { role: 'system', row_id: 20, content: 'hidden' },
+    { role: 'user', id: 17, content: 'hidden model frame', display_content: entry.preview },
+    { role: 'assistant', id: 18, content: [{ text: 'Abc abc' }], reasoning: 'hidden' },
+    { role: 'tool', id: 19, content: 'hidden' },
+    { role: 'system', id: 20, content: 'hidden' },
+    { role: 'user', id: 21, display_kind: 'hidden', content: 'hidden scaffold' },
+    { role: 'assistant', id: 22, display_kind: 'hidden', content: 'hidden summary' },
   ] };
 }), 's', entry);
 const data = buildRows(around, new Map()).reverse();

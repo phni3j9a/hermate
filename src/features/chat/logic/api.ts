@@ -51,12 +51,20 @@ const PAGE_SIZE = 50;
 export const SEARCH_LIMIT = 100;
 export const sessionsPath = (archived: boolean, limit: number, offset = 0) =>
   `/api/sessions?limit=${limit}&offset=${offset}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${chatProfile()}`;
-export async function listSessions(t: ChatTransport, { archived = false, offset = 0 } = {}) {
-  let raw: Wire[], total: number | undefined;
+export async function listSessions(t: ChatTransport, { archived = false, offset = 0, size = PAGE_SIZE } = {}) {
+  const raw: Wire[] = [];
+  let count = 0, hasMore = false;
   try {
-    const v = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, PAGE_SIZE, offset));
-    raw = v.sessions;
-    total = v.total;
+    while (count < size) {
+      const limit = Math.min(100, size - count);
+      const start = offset + count;
+      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, limit, start));
+      raw.push(...sessions);
+      // Hermes can append pins from outside the requested window. Display them, but don't skip ahead.
+      count += Math.min(sessions.length, limit);
+      hasMore = sessions.length >= limit && (typeof total !== 'number' || start + limit < total);
+      if (!hasMore) break;
+    }
   } catch (e) {
     if (!noHttp(e)) throw e;
     const sessions = await live(t);
@@ -72,10 +80,8 @@ export async function listSessions(t: ChatTransport, { archived = false, offset 
   const running = await liveRunning(t).catch(() => null);
   return {
     rows: running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? false })) : rows,
-    // Hermes can append pins from outside the requested window. Display them, but don't skip ahead.
-    count: Math.min(raw.length, PAGE_SIZE),
-    total,
-    hasMore: raw.length >= PAGE_SIZE && (typeof total !== 'number' || offset + PAGE_SIZE < total),
+    count,
+    hasMore,
   };
 }
 export async function searchSessions(t: ChatTransport, q: string) {
@@ -120,8 +126,12 @@ export async function searchTimeline(t: ChatTransport, id: string, query: string
 }
 export async function messagesAround(t: ChatTransport, id: string, entry: TimelineEntry) {
   if (!Number.isSafeInteger(entry.row_id) || entry.row_id <= 0) throw Error('依頼の位置を確認できません');
-  const page = await historyRead<{ messages: TranscriptMessage[] }>(t, id, `messages/around?limit=120&row_id=${entry.row_id}`);
-  return transcript(page.messages, 'around');
+  type StoredRow = TranscriptMessage & { id: number; display_content?: unknown };
+  const page = await historyRead<{ messages: StoredRow[] }>(t, id, `messages/around?limit=120&row_id=${entry.row_id}`);
+  const visible = page.messages.filter((r) => r.display_kind !== 'hidden').map((r) => ({
+    ...r, row_id: r.id, content: r.display_content ?? r.content,
+  }));
+  return transcript(visible, 'around');
 }
 // Hermes reuses a subscription on the same socket; temporary counter reads must not detach a pane.
 const leases = new WeakMap<ChatTransport, Map<string, number>>();

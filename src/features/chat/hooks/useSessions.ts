@@ -23,7 +23,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     epoch = useRef(0);
   const [hasMore, setHasMore] = useState(false),
     [loadingMore, setLoadingMore] = useState(false);
-  const paging = useRef({ offset: 0, appended: false, editing: 0 });
+  const paging = useRef({ offset: 0, editing: 0 });
   const read = useCallback(async (more: boolean) => {
     const page = paging.current;
     if (page.editing) return;
@@ -32,18 +32,13 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     setLoadingMore(more);
     setError(null);
     try {
-      const result = await api.listSessions(client, { archived, offset: more ? page.offset : 0 });
+      const offset = more ? page.offset : 0;
+      const size = !more && page.offset ? page.offset : undefined;
+      const result = await api.listSessions(client, { archived, offset, size });
       if (n !== seq.current) return;
-      // A refresh updates the head without resetting how far we read (including duplicates).
-      const retain = page.appended && result.hasMore;
-      if (more || !retain) {
-        page.offset = (more ? page.offset : 0) + result.count;
-        page.appended = more;
-        setHasMore(result.hasMore);
-      } else if (typeof result.total === 'number') {
-        setHasMore(page.offset < result.total);
-      }
-      setRows((old) => more ? mergeSessions(old, result.rows) : mergeSessions(result.rows, retain ? old : []));
+      page.offset = offset + result.count;
+      setHasMore(result.hasMore);
+      setRows((old) => mergeSessions(old, result.rows, more));
     } catch (e) {
       if (n === seq.current) setError(String(e));
     } finally {
@@ -55,7 +50,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
   }, [client, archived]);
   const refresh = useCallback(() => read(false), [read]);
   useEffect(() => {
-    paging.current = { offset: 0, appended: false, editing: 0 };
+    paging.current = { offset: 0, editing: 0 };
     setHasMore(false);
     setLoadingMore(false);
     setError(null);
