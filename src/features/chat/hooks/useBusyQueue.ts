@@ -20,8 +20,9 @@ type Dialog =
   | { kind: 'cancel'; row: QueueRow };
 
 export function useBusyQueue({ transport, sessionId, profile, pending, runningGeneration, ledger, disabled, refresh }: Options) {
-  const rows = useMemo(() => queueRows(pending, runningGeneration), [pending, runningGeneration]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const watching = dialog && dialog.kind !== 'choice' ? dialog.row.admissionId : undefined;
+  const { rows, latest } = useMemo(() => queueRows(pending, runningGeneration, watching), [pending, runningGeneration, watching]);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const lock = useRef<BusyAction | null>(null);
@@ -68,7 +69,6 @@ export function useBusyQueue({ transport, sessionId, profile, pending, runningGe
     }
   }
   const canSteer = dialog?.kind === 'choice' && !dialog.undelivered && runningGeneration !== null && dialog.generation === runningGeneration;
-  const latest = dialog && dialog.kind !== 'choice' ? rows.find((r) => r.admissionId === dialog.row.admissionId) : undefined;
   const editError = dialog?.kind === 'edit' && !latest?.canEdit
     ? latest?.status === 'started' ? 'すでに開始されたため編集できません' : '予約が変更または終了したため編集できません'
     : null;
@@ -94,8 +94,7 @@ export function useBusyQueue({ transport, sessionId, profile, pending, runningGe
       if (dialog?.kind !== 'cancel') return;
       setDialog(null);
       if (!latest || disabled) return setError(disabled ? '今は取り消せません' : '予約はすでに終了しています');
-      const { row } = dialog;
-      void run({ kind: 'cancel', row: latest, interruptGeneration: row.cancelInterrupts ? row.generation ?? undefined : undefined });
+      void run({ kind: 'cancel', row: latest });
     },
   };
 }

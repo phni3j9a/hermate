@@ -40,7 +40,7 @@ import { SlashCompletions } from '../chat/thread/SlashCompletions';
 import { queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
-import { completeTail, pendingTail, resumeTail, settleTail, tailKey, type Mine, type Tail } from './chat-tail';
+import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -117,7 +117,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const ledger = useRef<Ledger>(new Map());
   // the newest frame sequence seen per session (and its replay epoch: a restarted gateway counts from zero again).
   // A resume snapshot older than it does not undo what those frames told.
-  const marks = useRef(new Map<string, { epoch?: string; seq: number; pending?: CanonicalPendingAdmission[]; pendingSeq?: number; running?: boolean; generation?: number }>());
+  const marks = useRef(new Map<string, ResumeMark>());
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
@@ -243,24 +243,18 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         }
         // The gateway streams the session before it answers the resume: frames newer than the snapshot
         // (last_sequence) already told what ran or ended since, so its running / pending do not undo them.
-        const mark = marks.current.get(snap.session_id);
-        const newer = !!mark && mark.epoch === snap.replay_epoch && mark.seq > snap.last_sequence;
-        const idle = !snap.running && !newer;
+        const { idle, list, started, revision, generation } = resumeState(snap, marks.current.get(snap.session_id));
         const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
         id = snap.session_id;
         storedId = snap.stored_session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
-        if (!newer || sid.current !== id) {
-          fence.current = { revision: snap.revision ?? null, generation: (newer ? mark.generation : undefined) ?? snap.execution_generation ?? null };
-          setBusy((newer ? mark.running : undefined) ?? !!snap.running);
-        }
+        fence.current = { revision: revision ?? null, generation: generation ?? null };
+        setBusy(!idle);
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
-        const list = newer && mark.pendingSeq != null && mark.pendingSeq > snap.last_sequence ? mark.pending : snap.pending;
-        const started = list?.find((p) => p.status === 'started' && !p.steering);
-        setTail((t) => resumeTail(t, seen, idle, started?.admission_id).flatMap((x): Tail[] => {
+        setTail((t) => resumeTail(t, seen, idle, started).flatMap((x): Tail[] => {
           if (x.t !== 'mine' || !seen.has(tailKey(x))) return [x];
           const c = checked.get(x.key);
           if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
@@ -276,7 +270,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           const c = checked.get(cur.submission), admission = cur.admission ?? c?.admission;
           const gen = cur.gen ?? c?.generation ?? list?.find((a) => a.admission_id === admission)?.execution_generation;
           if (c?.outcome === 'failed') setOwn(null);
-          else if (over(admission) || c?.result?.status === 'terminal' || (started && admission && started.admission_id !== admission))
+          else if (over(admission) || c?.result?.status === 'terminal' || (started && admission && started !== admission))
             finish({ ...cur, admission });
           else if (admission !== cur.admission || gen !== cur.gen) setOwn({ ...cur, admission, gen: typeof gen === 'number' ? gen : undefined });
         } else {
@@ -285,7 +279,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
           if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
         }
-        publishPending(id, list ?? [], busyRef.current);
+        publishPending(id, list, !idle);
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
         if (g !== openSeq.current) return;
@@ -350,19 +344,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   useEffect(() => client.onEvent((e) => {
     if (e.profile && e.profile !== profile) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
-    const queueOnly = queueCompletion(e);
-    // Frames can beat the resume that names this session. A later delta must not erase a pending snapshot.
-    if (e.session_id && typeof e.seq === 'number') {
-      const m = marks.current.get(e.session_id);
-      if (!m || m.epoch !== e.replay_epoch || e.seq > m.seq) marks.current.set(e.session_id, {
-        ...(m?.epoch === e.replay_epoch && m), epoch: e.replay_epoch, seq: e.seq,
-        ...(Array.isArray(p.pending) && { pending: p.pending, pendingSeq: e.seq }),
-        ...(typeof p.running === 'boolean' && { running: p.running }),
-        ...(type === 'message.start' && { running: true }), ...(type === 'message.complete' && !queueOnly && { running: false }),
-        generation: p.execution_generation ?? e.execution_generation ?? (m?.epoch === e.replay_epoch ? m?.generation : undefined),
-      });
+    if (queueCompletion(e)) return;
+    // Mark before the session check: the first open's frames may beat the answer naming its session.
+    if (e.session_id) {
+      const mark = markFrame(marks.current.get(e.session_id), e);
+      if (mark) marks.current.set(e.session_id, mark);
     }
-    if (queueOnly || !sid.current || e.session_id !== sid.current) return;
+    if (!sid.current || e.session_id !== sid.current) return;
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
       if (fence.current.generation !== e.execution_generation) {

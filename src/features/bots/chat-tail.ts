@@ -1,7 +1,8 @@
-import type { CanonicalPendingAdmission, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
+import type { GatewayEvent } from '../../hermes/vendor/gateway-events';
+import type { CanonicalPendingAdmission, CanonicalSnapshot, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
-import { storedSubmission, type CommandItem } from '../chat/logic/thread';
-import { liveFrame, type Live } from './live-turn';
+import { queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
+import { liveFrame, type Live, type Loose } from './live-turn';
 
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
  *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
@@ -43,6 +44,39 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
       : { t: 'mine', key, admission, text, done: false, after: rows.at(-1)?.row_id ?? -1, ...(attachments.length && { attachments }) });
   }
   return next;
+}
+
+/** Frames can beat the resume answer. A later delta must not make an older run or pending list current. */
+type Reading<T> = { seq: number; value: T };
+export type ResumeMark = {
+  epoch?: string; seq: number; run?: Reading<boolean>; start?: Reading<string>;
+  pending?: Reading<CanonicalPendingAdmission[]>; generation?: Reading<number>; revision?: Reading<number>;
+};
+export function markFrame(previous: ResumeMark | undefined, e: GatewayEvent): ResumeMark | undefined {
+  const seq = e.seq;
+  if (seq == null || queueCompletion(e)) return previous;
+  const last = previous?.epoch === e.replay_epoch ? previous : undefined;
+  if (last && last.seq >= seq) return last;
+  const mark: ResumeMark = { ...last, epoch: e.replay_epoch, seq };
+  const p = (e.payload ?? {}) as Loose, generation = p.execution_generation ?? e.execution_generation;
+  if (Array.isArray(p.pending)) mark.pending = { seq, value: p.pending };
+  if (typeof generation === 'number') mark.generation = { seq, value: generation };
+  if (typeof p.revision === 'number') mark.revision = { seq, value: p.revision };
+  const running = e.type === 'message.start' ? true : e.type === 'message.complete' ? false : p.running;
+  if (typeof running === 'boolean') mark.run = { seq, value: running };
+  if (e.type === 'message.start' || running === false) mark.start = running && e.admission_id ? { seq, value: e.admission_id } : undefined;
+  return mark;
+}
+
+export function resumeState(snap: Pick<CanonicalSnapshot, 'replay_epoch' | 'last_sequence' | 'running' | 'pending' | 'execution_generation' | 'revision'>, mark?: ResumeMark) {
+  const newer = <T extends Reading<unknown>>(r?: T) => mark?.epoch === snap.replay_epoch && r && r.seq > snap.last_sequence ? r : undefined;
+  const claim = newer(mark?.start), pending = newer(mark?.pending);
+  const idle = !(newer(mark?.run)?.value ?? snap.running);
+  const start = claim && claim.seq > (pending?.seq ?? snap.last_sequence) ? claim.value : undefined;
+  const list = (pending?.value ?? snap.pending ?? []).filter((p) => p.status !== 'started' || (!idle && (!start || p.admission_id === start)));
+  const started = start ?? list.find((p) => p.status === 'started' && !p.steering)?.admission_id;
+  return { idle, list, started, generation: newer(mark?.generation)?.value ?? snap.execution_generation,
+    revision: newer(mark?.revision)?.value ?? snap.revision };
 }
 
 /** Another admission may already be running when we reconnect. Only judge rows seen before the read. */

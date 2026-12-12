@@ -3,39 +3,40 @@ import { isUndeliveredCorrectionRefusal, jsonRpcErrorReason } from '../../../her
 import type { Ledger } from './submission';
 import { cancelPrompt, replaceQueued, steerQueued, steerSession, type ChatTransport } from './api';
 
-/** Keep started rows so an open editor can distinguish cancellation from interruption. */
+/** Only a dialog opened before the claim may still see a started row. */
 export type QueueRow = {
-  admissionId: string; inputId: string; text: string; status: CanonicalPendingAdmission['status']; generation: number | null;
-  steering: boolean; canEdit: boolean; canPromote: boolean; canCancel: boolean; cancelInterrupts: boolean;
+  admissionId: string; inputId: string; text: string; status: CanonicalPendingAdmission['status'];
+  canEdit: boolean; canPromote: boolean; canCancel: boolean;
   runningGeneration: number | null;
 };
 
 /** A full pending snapshot in FIFO order. Pass the running generation, or null when idle/unknown. */
-export function queueRows(pending: unknown, runningGeneration: number | null): QueueRow[] {
-  if (!Array.isArray(pending)) return [];
-  return pending.flatMap((p): QueueRow[] => {
-    if (!p || typeof p.admission_id !== 'string' || !p.admission_id || p.automation || p.display_kind === 'hidden') return [];
-    const status = p.status === 'queued' || p.status === 'started' || p.status === 'terminal' ? p.status : 'unknown';
-    const generation = Number.isSafeInteger(p.execution_generation) ? p.execution_generation : null;
-    const steering = p.steering === true;
-    const queued = status === 'queued' && !steering;
+export function queueRows(pending: unknown, runningGeneration: number | null, watching?: string) {
+  const rows: QueueRow[] = [];
+  let latest: QueueRow | undefined;
+  for (const p of Array.isArray(pending) ? pending : []) {
+    if (!p || typeof p.admission_id !== 'string' || !p.admission_id || p.automation || p.display_kind === 'hidden') continue;
+    const queued = p.status === 'queued' && !p.steering;
+    if (!queued && !(p.status === 'started' && p.admission_id === watching)) continue;
     const controls = queued && Array.isArray(p.controls) ? p.controls : [];
-    const cancelInterrupts = status === 'started' && !steering;
-    return [{
+    const row: QueueRow = {
       admissionId: p.admission_id, inputId: typeof p.input_id === 'string' ? p.input_id : '',
-      text: typeof p.text === 'string' ? p.text : '', status, generation, steering, runningGeneration,
+      text: typeof p.text === 'string' ? p.text : '', status: p.status, runningGeneration,
       canEdit: controls.includes('replace'), canPromote: controls.includes('steer') && Number.isSafeInteger(runningGeneration),
-      canCancel: queued || (cancelInterrupts && generation !== null && generation === runningGeneration), cancelInterrupts,
-    }];
-  });
+      canCancel: queued,
+    };
+    if (row.admissionId === watching) latest = row;
+    if (queued) rows.push(row);
+  }
+  return { rows, latest };
 }
 
-/** Use the latest row by admissionId; only supply interruptGeneration after explicit confirmation. */
+/** Use the latest row by admissionId. Interrupts belong to the screen's stop control. */
 export type BusyAction =
   | { kind: 'steer'; generation: number; text: string }
   | { kind: 'replace'; row: QueueRow; submissionId: string; text: string }
   | { kind: 'promote'; row: QueueRow; generation: number }
-  | { kind: 'cancel'; row: QueueRow; interruptGeneration?: number };
+  | { kind: 'cancel'; row: QueueRow };
 
 /** Only undelivered direct corrections may be offered as a new prompt. */
 export type BusyResult =
@@ -57,10 +58,11 @@ const messages = new Map([
   ['permission_denied', 'この操作の権限がありません'],
   ['invalid_params', '入力内容を確認してください'],
   ['rejected', '補足の受け取りを確認できませんでした'],
+  ['voice_stopped', '音声チャットを終了しました。補足は送信されていません'],
 ]);
 export function refusal(reason: string, undelivered = false) {
   return { ok: false as const, reason, message: messages.get(reason) ?? '操作が拒否されました',
-    stale: !['invalid_params', 'queue_full', 'permission_denied'].includes(reason), undelivered };
+    stale: !['invalid_params', 'queue_full', 'permission_denied', 'voice_stopped'].includes(reason), undelivered };
 }
 
 /** Send one control, never replay it. Transport failures throw; use submission.submitPayload for a new reservation. */
@@ -68,14 +70,13 @@ export async function busyControl(t: ChatTransport, id: string, action: BusyActi
   try {
     if (action.kind === 'steer') {
       const result = await steerSession(t, id, action.generation, action.text, profile);
-      if ('status' in result && result.status === 'rejected') return refusal('rejected', result.delivered === false);
+      if ('voice_stopped' in result) return refusal('voice_stopped');
+      if (result.status === 'rejected') return refusal('rejected', result.delivered === false);
       return { ok: true, result };
     }
     const { row } = action;
+    if (row.status !== 'queued') return refusal('admission_started');
     if (action.kind === 'cancel') {
-      if (row.cancelInterrupts && action.interruptGeneration === undefined) return refusal('admission_started');
-      if (action.interruptGeneration !== (row.cancelInterrupts ? row.generation : undefined)
-        || (row.cancelInterrupts && !row.canCancel)) return refusal('stale_generation');
       if (!row.canCancel) return refusal('unsupported_control');
       const result = await cancelPrompt(t, id, row.admissionId, profile);
       // A row that finished before the cancel returns its original terminal receipt unchanged.
@@ -83,7 +84,6 @@ export async function busyControl(t: ChatTransport, id: string, action: BusyActi
         return refusal('admission_started');
       return { ok: true, result };
     }
-    if (row.status !== 'queued') return refusal('admission_started');
     if (action.kind === 'replace') {
       if (!row.canEdit) return refusal('unsupported_control');
       const { submissionId, text } = action;

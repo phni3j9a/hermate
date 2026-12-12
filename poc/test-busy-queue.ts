@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { completeTail, pendingTail, resumeTail, settleTail, tailKey, type Mine, type Tail } from '../src/features/bots/chat-tail';
+import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type Tail } from '../src/features/bots/chat-tail';
 import { newLive } from '../src/features/bots/live-turn';
 import { cancelPrompt, chatProfile, replaceQueued, steerQueued, steerSession } from '../src/features/chat/logic/api';
 import { busyControl, queueRows, type BusyAction } from '../src/features/chat/logic/queue';
@@ -39,6 +39,10 @@ for (const delivered of [false, undefined]) {
   const r = await control(steer);
   assert.ok(!r.ok && r.undelivered === (delivered === false));
 }
+reply = { voice_stopped: true };
+const voice = await control(steer);
+assert.ok(!voice.ok && !voice.stale && voice.reason === 'voice_stopped' && voice.message.includes('補足は送信されていません'));
+assert.equal(calls.pop()?.[0], 'session.steer');
 reply = Error('timeout');
 await assert.rejects(control(steer), /timeout/);
 assert.deepEqual(calls.splice(0).map(([m]) => m), Array(7).fill('session.steer')); // no automatic re-admission
@@ -55,8 +59,8 @@ const confirmation = await confirmSubmission(client, 's', 'input', undefined, [p
 assert.equal(confirmation.admission, 'a');
 assert.equal(confirmation.outcome, 'sent');
 assert.equal(calls.length, 0);
-const [row] = queueRows([null, {}, { ...pending, display_kind: 'hidden' }, pending], 7);
-assert.ok(row.canEdit && row.canPromote && row.canCancel && !row.cancelInterrupts);
+const [row] = queueRows([null, {}, { ...pending, display_kind: 'hidden' }, pending], 7).rows;
+assert.ok(row.canEdit && row.canPromote && row.canCancel);
 assert.equal(row.inputId, 'input');
 assert.equal(row.text, payload.text);
 const replace = { kind: 'replace', row, submissionId: 'new', text: '修正' } as const;
@@ -113,13 +117,35 @@ assert.deepEqual(resumeTail(claimed, seen, false, 'a'), claimed);
 const resumed = pendingTail(resumeTail([...claimed, other], seen, false, 'b'), [replacement], []);
 assert.deepEqual(resumed.map(tailKey), ['mine:new', 'l:b']);
 assert.deepEqual(settleTail(resumed, [{ role: 'assistant', text: 'stored A' }], new Set(), true), resumed);
+// B finishes between the resume snapshot and its answer. Its complete cannot directly settle A's live.
+const resumeSnap = { replay_epoch: 'r', last_sequence: 20, running: true, execution_generation: 8, revision: 2,
+  pending: [{ ...replacement, ref: { session_id: 's', profile_id: profile }, sequence: 1, authority_epoch: 1, outcome: null }] };
+const frame = { replay_epoch: 'r', session_id: 's', admission_id: 'b', execution_generation: 8 };
+const completed = markFrame(undefined, { ...frame, seq: 21, type: 'message.complete' });
+const idleMark = markFrame(completed, { ...frame, seq: 22, type: 'session.info', payload: { running: false, pending: [] } } as never);
+for (const mark of [completed, idleMark]) {
+  const { idle, list, started } = resumeState(resumeSnap, mark);
+  assert.ok(idle && !started && !list.length);
+  const afterFrames = pendingTail(completeTail(claimed, 'b'), [], []);
+  const afterResume = pendingTail(resumeTail(afterFrames, seen, idle, started), list, []);
+  const reloaded = settleTail(afterResume, [{ role: 'assistant', text: 'stored B' }], new Set(), true);
+  assert.ok(!reloaded.some((x) => x.t === 'live' && !x.done));
+}
+const nextStart = markFrame(idleMark, { ...frame, seq: 23, type: 'message.start', admission_id: 'c', execution_generation: 9 });
+const nextRun = resumeState(resumeSnap, markFrame(nextStart, { ...frame, seq: 24, type: 'session.info',
+  execution_generation: 9, payload: { running: true } } as never));
+assert.ok(!nextRun.idle && nextRun.started === 'c' && nextRun.generation === 9);
+// A later unrelated frame cannot promote an old idle reading past a newer snapshot.
+const delta = markFrame(idleMark, { ...frame, seq: 24, type: 'message.delta' });
+assert.equal(resumeState({ ...resumeSnap, last_sequence: 23 }, delta).started, 'b');
+assert.equal(resumeState({ ...resumeSnap, replay_epoch: 'new' }, idleMark).started, 'b');
 // B was submitted elsewhere (no ledger/own). The user row is already outside the latest page.
 const done = completeTail(resumed, 'b');
 assert.ok(done.every((x) => 'done' in x && x.done));
 const latest = Array.from({ length: 50 }, (_, i) => ({ role: 'assistant' as const, row_id: i + 10, text: 'B' }));
 assert.deepEqual(settleTail(done, latest, new Set(done.map(tailKey)), false), []);
 const automation = { ...botStarted, automation: true, text: '[Cronjob "daily" output — scheduled job, not the user.]' };
-assert.deepEqual(queueRows([{ ...automation, status: 'queued', controls: [] }, automation], 8), []);
+assert.deepEqual(queueRows([{ ...automation, status: 'queued', controls: [] }, automation], 8).rows, []);
 assert.deepEqual(pendingTail([live], [automation], []), [live]);
 const botStored = { role: 'user', row_id: 2, text: local.text, display_metadata: { submission_id: 'input' } } as const;
 assert.deepEqual(settleTail(parked, [{ ...botStored, display_metadata: null }], new Set(), false), parked);
@@ -143,25 +169,31 @@ const finished = await control({ kind: 'cancel', row });
 assert.ok(!finished.ok && finished.stale);
 assert.deepEqual(calls.pop(), ['prompt.cancel', target]);
 
-const [running, transfer, lost] = queueRows([started, { ...started, steering: true }, { ...pending, status: 'unknown' }], 7);
-assert.ok(running.canCancel && running.cancelInterrupts && !running.canEdit && !running.canPromote);
-assert.ok(!transfer.canCancel && !transfer.cancelInterrupts && !lost.canCancel);
-assert.ok(!queueRows([started], 8)[0].canCancel);
-assert.ok(!queueRows([pending], null)[0].canPromote);
+// Another device's normal turn is not a reservation. A dialog opened on a queued row sees its claim, not a stop action.
+assert.deepEqual(queueRows([started], 7).rows, []);
+assert.deepEqual(queueRows([started, { ...pending, admission_id: 'b' }, { ...pending, status: 'unknown' }], 7).rows.map((r) => r.admissionId), ['b']);
+assert.deepEqual(queueRows([pending], 7, row.admissionId).latest, row);
+const { rows, latest: running } = queueRows([started], 7, row.admissionId);
+assert.deepEqual(rows, []);
+assert.ok(running && !running.canCancel && !running.canEdit && !running.canPromote);
+const transfer = queueRows([{ ...started, steering: true }], 7, row.admissionId).latest;
+assert.ok(transfer && !transfer.canCancel);
+assert.ok(!queueRows([pending], null).rows[0].canPromote);
 for (const controls of [null, undefined, [], ['replace'], ['steer'], 'steer']) {
-  const [limited] = queueRows([{ ...pending, controls }], 7);
+  const [limited] = queueRows([{ ...pending, controls }], 7).rows;
   assert.ok(limited.canCancel);
   if (!Array.isArray(controls) || !controls.includes('replace')) assert.ok(!(await control({ ...replace, row: limited })).ok);
   if (!Array.isArray(controls) || !controls.includes('steer')) assert.ok(!(await control({ ...promote, row: limited })).ok);
 }
 for (const action of [{ ...replace, row: running }, { ...promote, generation: 6 }, { kind: 'cancel', row: running },
-  { kind: 'cancel', row: running, interruptGeneration: 6 }, { kind: 'cancel', row: transfer }] as const) {
+  { ...promote, row: running }, { kind: 'cancel', row: transfer }] as const) {
   const r = await control(action);
   assert.ok(!r.ok && r.stale);
 }
 assert.equal(calls.length, 0);
+// A claim after dispatch can still be interrupted by the server; this is what the queued confirmation warns about.
 reply = { ...started, status: 'terminal', outcome: 'interrupted' };
-assert.ok((await control({ kind: 'cancel', row: running, interruptGeneration: 7 })).ok);
+assert.ok((await control({ kind: 'cancel', row })).ok);
 assert.deepEqual(calls.pop(), ['prompt.cancel', target]);
 for (const reason of ['admission_started', 'admission_conflict', 'not_found', 'queue_full', 'session_idle', 'steer_unavailable', 'unsupported_control']) {
   reply = new JsonRpcGatewayError('refused', { data: { reason } });

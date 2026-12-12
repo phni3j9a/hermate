@@ -3,10 +3,7 @@ import { Keyboard, ScrollView, Text, TextInput, View } from 'react-native';
 import { AppIcon, BottomSheet, ConfirmDialog, FieldNote, PressableRow, PrimaryButton, Spinner, TextButton } from '../../../components';
 import { fontStyle, useTheme } from '../../../theme';
 import type { BusyQueueState } from '../hooks/useBusyQueue';
-import type { QueueRow } from '../logic/queue';
 import { InlineNotice } from './ChatBanner';
-
-const status = (row: QueueRow) => row.steering ? '補足に転送中' : row.status === 'queued' ? '予約中' : row.status === 'started' ? '開始済み' : '不明';
 
 function Panel({ queue }: { queue: BusyQueueState }) {
   const { theme } = useTheme();
@@ -28,7 +25,7 @@ function Panel({ queue }: { queue: BusyQueueState }) {
           <View key={row.admissionId} style={{ paddingTop: 10, borderTopWidth: 1, borderColor: theme.line }}>
             <Text numberOfLines={2} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>{row.text || '添付ファイル'}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', minHeight: 44 }}>
-              <Text style={{ flexGrow: 1, ...fontStyle(), fontSize: 13, color: theme.fg2 }}>{status(row)}</Text>
+              <Text style={{ flexGrow: 1, ...fontStyle(), fontSize: 13, color: theme.fg2 }}>予約中</Text>
               {([
                 ['編集', row.canEdit, queue.edit], ['補足へ', row.canPromote, queue.promote], ['取消', row.canCancel, queue.cancel],
               ] as const).map(([label, enabled, run]) => enabled && (
@@ -56,7 +53,6 @@ type Props = {
 export function BusyQueue({ queue, text, hasAttachments, canSend, onReserve, onSteered }: Props) {
   const { theme } = useTheme();
   const { dialog, error, working, disabled, dismiss } = queue;
-  const interrupt = dialog?.kind === 'cancel' && dialog.row.cancelInterrupts;
   const fallback = dialog?.kind === 'choice' && dialog.undelivered;
   const blocked = disabled || !canSend;
   const reason = hasAttachments ? '添付がある場合は補足できません' : !queue.canSteer ? '対象の実行を確認できません' : null;
@@ -93,8 +89,8 @@ export function BusyQueue({ queue, text, hasAttachments, canSend, onReserve, onS
         <PrimaryButton label="保存" busy={working} disabled={disabled || !queue.canSave} onPress={queue.save} />
       </ScrollView>
     </BottomSheet>
-    <ConfirmDialog visible={dialog?.kind === 'cancel'} title={interrupt ? '実行を中断しますか？' : '予約を取り消しますか？'}
-      body={interrupt ? 'この予約はすでに開始されています。\n取り消すと現在の実行を中断します。' : '取消が届く前にこの予約が開始された場合は、その実行を中断します。'}
-      confirmLabel={interrupt ? '実行を中断' : '予約を取消'} confirmIcon="x" onConfirm={queue.confirm} onCancel={dismiss} />
+    <ConfirmDialog visible={dialog?.kind === 'cancel'} title="予約を取り消しますか？"
+      body="取消が届く前にこの予約が開始された場合は、その実行を中断します。"
+      confirmLabel="予約を取消" confirmIcon="x" onConfirm={queue.confirm} onCancel={dismiss} />
   </>;
 }
