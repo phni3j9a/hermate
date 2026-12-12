@@ -23,7 +23,7 @@ import { useProjects } from './hooks/useProjects';
 import { useSessions } from './hooks/useSessions';
 import { groupSessions, sessionTitle, type SessionSummary } from './logic/history';
 import { filterSessions, projectBadge, projectFilters, sessionProject, type ProjectTag } from './logic/projects';
-import { ChatDialog, ChatIcon, DialogAction, DialogBody, PopRow, RoundRow, useSettled } from './parts';
+import { ChatDialog, ChatIcon, DialogAction, DialogBody, HistoryFooter, PopRow, RoundRow, useSettled } from './parts';
 import { InlineNotice } from './thread/ChatBanner';
 import { friendlyError } from './thread/format';
 
@@ -221,7 +221,8 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
     if (rows.length && !shownRows.length)
       return (
         <EmptyState icon={fkey === 'none' ? 'message-circle' : 'folder'}
-          title={fkey === 'none' ? 'プロジェクトなしのチャットはありません' : 'このプロジェクトのチャットはありません'} style={{ paddingHorizontal: 24 }}>
+          title={s.hasMore ? '読み込み済みの履歴にはありません' : fkey === 'none' ? 'プロジェクトなしのチャットはありません' : 'このプロジェクトのチャットはありません'}
+          style={{ paddingHorizontal: 24 }}>
           <PillButton label="すべて表示" icon="list-filter" onPress={() => setFilter('all')} style={{ marginTop: 8 }} />
         </EmptyState>
       );
@@ -319,6 +320,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
             />
           )}
           ListEmptyComponent={empty}
+          ListFooterComponent={s.hasMore ? <HistoryFooter {...s} /> : undefined}
         />
 
         {notice ? (

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState, HeaderBack, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
 import type { RootScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
+import { SEARCH_LIMIT } from './logic/api';
 import { useChatSearch } from './hooks/useChatSearch';
 import { highlight, dayLabel, sessionTitle, type SessionSummary } from './logic/history';
 import { ChatIcon, NoteCard } from './parts';
@@ -47,7 +48,7 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
 
   const open = (r: SessionSummary) => {
     void search.addRecent(search.query);
-    navigation.navigate('ChatThread', { storedSessionId: r.id });
+    navigation.navigate('ChatThread', { storedSessionId: r.id, searchQuery: q });
   };
   const forget = (t: string) => {
     void search.removeRecent(t);
@@ -142,7 +143,7 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
         ListHeaderComponent={
           !q ? recent : hits.length ? (
             <View accessibilityLiveRegion="polite" style={{ height: 44, paddingTop: 4, paddingHorizontal: 16, justifyContent: 'center' }}>
-              <Text accessibilityRole="header" style={{ ...TABULAR_NUMS, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{`${hits.length} 件のチャット`}</Text>
+              <Text accessibilityRole="header" style={{ ...TABULAR_NUMS, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{hits.length === SEARCH_LIMIT ? `上位${SEARCH_LIMIT}件まで表示` : `${hits.length} 件のチャット`}</Text>
             </View>
           ) : undefined
         }

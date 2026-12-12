@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import { fetchApprovals } from '../../notifications/inbox-api';
 import * as api from '../logic/api';
-import { groupSessions, type SessionSummary } from '../logic/history';
+import { groupSessions, mergeSessions, type SessionSummary } from '../logic/history';
 export function useSessions({ archived = false, approvals = false } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
@@ -21,23 +21,48 @@ export function useSessions({ archived = false, approvals = false } = {}) {
   }, [approvals, auth.state, auth.origin, auth.username, client]);
   const seq = useRef(0),
     epoch = useRef(0);
-  const refresh = useCallback(async () => {
+  const [hasMore, setHasMore] = useState(false),
+    [loadingMore, setLoadingMore] = useState(false);
+  const paging = useRef({ offset: 0, appended: false, editing: 0 });
+  const read = useCallback(async (more: boolean) => {
+    const page = paging.current;
+    if (page.editing) return;
     const n = ++seq.current;
-    setLoading(true);
+    setLoading(!more);
+    setLoadingMore(more);
     setError(null);
     try {
-      const list = await api.listSessions(client, { archived });
-      if (n === seq.current) setRows(list);
+      const result = await api.listSessions(client, { archived, offset: more ? page.offset : 0 });
+      if (n !== seq.current) return;
+      // A refresh updates the head without resetting how far we read (including duplicates).
+      const retain = page.appended && result.hasMore;
+      if (more || !retain) {
+        page.offset = (more ? page.offset : 0) + result.count;
+        page.appended = more;
+        setHasMore(result.hasMore);
+      } else if (typeof result.total === 'number') {
+        setHasMore(page.offset < result.total);
+      }
+      setRows((old) => more ? mergeSessions(old, result.rows) : mergeSessions(result.rows, retain ? old : []));
     } catch (e) {
       if (n === seq.current) setError(String(e));
     } finally {
-      if (n === seq.current) setLoading(false);
+      if (n === seq.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, [client, archived]);
+  const refresh = useCallback(() => read(false), [read]);
   useEffect(() => {
+    paging.current = { offset: 0, appended: false, editing: 0 };
+    setHasMore(false);
+    setLoadingMore(false);
+    setError(null);
     setRows([]);
     setLoading(false);
-    if (auth.state === 'connected') void refresh();
+    if (auth.state !== 'connected') return;
+    void refresh();
     const off = client.onEvent((e) => {
       if (
         (!e.profile || e.profile === api.chatProfile()) &&
@@ -50,7 +75,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
       epoch.current++;
       off();
     };
-  }, [client, auth.state, auth.origin, auth.username, refresh]);
+  }, [client, auth.state, auth.origin, auth.username, auth.runtime?.instance_id, refresh]);
   // a turn ending on another device sends this socket no message.complete: re-read the running flags while a
   // row still runs. Only the flags: rows a pending edit hid or renamed stay as they are, and errors stay quiet.
   const busy = rows.some((r) => r.running);
@@ -76,7 +101,7 @@ export function useSessions({ archived = false, approvals = false } = {}) {
       gone = true;
       clearInterval(timer);
     };
-  }, [busy, auth.state, client]);
+  }, [busy, auth.state, auth.origin, auth.username, auth.runtime?.instance_id, archived, client]);
   async function edit(
     id: string,
     patch: Partial<SessionSummary> | null,
@@ -85,23 +110,30 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     const before = rows.find((r) => r.id === id);
     if (!before) return;
     const current = epoch.current;
+    const leaving = !patch || (patch.archived !== undefined && patch.archived !== archived);
     ++seq.current;
+    paging.current.editing++;
+    setLoadingMore(false);
     setLoading(false);
     setError(null);
     setRows((list) =>
       list.flatMap((r) =>
         r.id !== id
           ? [r]
-          : !patch || (patch.archived !== undefined && patch.archived !== archived)
+          : leaving
             ? []
             : [{ ...r, ...patch }],
       ),
     );
     try {
       await write(before);
-      if (current === epoch.current) await refresh();
+      if (current !== epoch.current) return;
+      if (leaving) paging.current.offset = Math.max(0, paging.current.offset - 1);
+      paging.current.editing--;
+      await refresh();
     } catch (e) {
       if (current !== epoch.current) return;
+      paging.current.editing--;
       setRows((list) => [...list.filter((r) => r.id !== id), before]);
       setError(String(e));
     }
@@ -114,6 +146,9 @@ export function useSessions({ archived = false, approvals = false } = {}) {
     loading,
     error,
     refresh,
+    hasMore,
+    loadingMore,
+    loadMore: () => { if (hasMore && !loading && !loadingMore) void read(true); },
     rename: (id: string, title: string) => edit(id, { title }, (r) => api.renameSession(client, id, title, r)),
     setPinned: (id: string, pinned: boolean) => edit(id, { pinned }, (r) => api.setPinned(client, id, pinned, r)),
     setArchived: (id: string, value: boolean) =>

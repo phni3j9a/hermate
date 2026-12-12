@@ -19,7 +19,7 @@ import PinOff from 'lucide-react-native/icons/pin-off';
 import Star from 'lucide-react-native/icons/star';
 import TextSearch from 'lucide-react-native/icons/text-search';
 import Trash2 from 'lucide-react-native/icons/trash-2';
-import { hapticSelection, Tap, usePresence } from '../../components';
+import { hapticSelection, PillButton, Spinner, Tap, usePresence } from '../../components';
 import { toggleFavoriteModel, type ModelRef } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { Fill } from './thread/Fill';
@@ -205,6 +205,15 @@ export function NoteCard({ icon, children, style }: { icon: ChatIconName; childr
         <ChatIcon name={icon} size={16} strokeWidth={2} color={theme.fg2} />
       </View>
       <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
+    </View>
+  );
+}
+
+export function HistoryFooter({ loading, loadingMore, loadMore }: { loading: boolean; loadingMore: boolean; loadMore: () => void }) {
+  return (
+    <View style={{ alignItems: 'center', paddingVertical: 12 }}>
+      <PillButton label={loadingMore ? '読み込み中' : 'もっと読み込む'} leading={loadingMore ? <Spinner size={16} /> : undefined}
+        disabled={loading || loadingMore} onPress={loadMore} />
     </View>
   );
 }

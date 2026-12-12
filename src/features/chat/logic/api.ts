@@ -1,6 +1,6 @@
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
 import type {
-  ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult,
+  ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
@@ -8,7 +8,8 @@ import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
 import { baseName, normalizePath, projectForPath, type FsEntry } from './projects';
 import { parseDirective, type Directive } from './slash';
-import { receiptOutcome, type ChatSnapshot, type Wire } from './thread';
+import { matchesQuery } from './thread-search';
+import { receiptOutcome, transcript, type ChatSnapshot, type Wire } from './thread';
 export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
 export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
 /** Every call names its profile: the normal chat's (chatProfile) unless a Bot Chat passes its Bot's. */
@@ -46,40 +47,81 @@ export async function liveRunning(t: ChatTransport) {
     v.sessions.flatMap((r) => [r.session_id, r.id].filter((id) => !!id).map((id) => [String(id), r.running === true] as const)),
   );
 }
-export const sessionsPath = (archived: boolean, limit: number) =>
-  `/api/sessions?limit=${limit}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${chatProfile()}`;
-export async function listSessions(t: ChatTransport, { archived = false } = {}) {
-  let rows;
+const PAGE_SIZE = 50;
+export const SEARCH_LIMIT = 100;
+export const sessionsPath = (archived: boolean, limit: number, offset = 0) =>
+  `/api/sessions?limit=${limit}&offset=${offset}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${chatProfile()}`;
+export async function listSessions(t: ChatTransport, { archived = false, offset = 0 } = {}) {
+  let raw: Wire[], total: number | undefined;
   try {
-    const v = await t.requestJson<{ sessions: Wire[] }>(sessionsPath(archived, 50));
-    rows = v.sessions.map(normalizeHttpSession).filter((r) => r.id);
+    const v = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, PAGE_SIZE, offset));
+    raw = v.sessions;
+    total = v.total;
   } catch (e) {
     if (!noHttp(e)) throw e;
     const sessions = await live(t);
     // Older live pickers omit archive status entirely; they can only serve unclassified live history.
     const known = sessions.filter((r) => r.archived != null);
-    if (!archived && !known.length) return sessions;
-    const matches = known.filter((r) => r.archived === archived);
+    const matches = !archived && !known.length ? sessions : known.filter((r) => r.archived === archived);
     if (archived && !matches.length && (!known.length || known.length < sessions.length))
       throw Error('この接続ではアーカイブの状態を確認できません');
-    return matches;
+    return { rows: matches, count: matches.length, hasMore: false };
   }
+  const rows = raw.map(normalizeHttpSession).filter((r) => r.id);
   // the HTTP rows only know `is_active` (activity within 300 s); a failed live read shows none running
   const running = await liveRunning(t).catch(() => null);
-  return running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? false })) : rows;
+  return {
+    rows: running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? false })) : rows,
+    // Hermes can append pins from outside the requested window. Display them, but don't skip ahead.
+    count: Math.min(raw.length, PAGE_SIZE),
+    total,
+    hasMore: raw.length >= PAGE_SIZE && (typeof total !== 'number' || offset + PAGE_SIZE < total),
+  };
 }
 export async function searchSessions(t: ChatTransport, q: string) {
   q = q.trim();
   if (!q) return [];
   try {
     const v = await t.requestJson<{ results: Wire[] }>(
-      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=30&profile=${chatProfile()}`,
+      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}&profile=${chatProfile()}`,
     );
     return v.results.map(normalizeHttpSession).filter((r) => r.id);
   } catch (e) {
     if (!noHttp(e)) throw e;
     return (await live(t)).filter((r) => (r.title + ' ' + r.preview).toLowerCase().includes(q.toLowerCase()));
   }
+}
+export type TimelineEntry = { row_id: number; preview: string; timestamp: number };
+type TimelinePage = { entries: TimelineEntry[]; pagination: { has_more: boolean; next_cursor: number | null } };
+const timelineLimit = 5;
+async function historyRead<T>(t: ChatTransport, id: string, path: string) {
+  try {
+    return await t.requestJson<T>(`/api/sessions/${encodeURIComponent(id)}/${path}&profile=${chatProfile()}`);
+  } catch (e) {
+    if (noHttp(e)) throw Error('この接続では以前の依頼を検索できません');
+    if (path.startsWith('messages/around') && ((e as { status?: number })?.status === 404 || /HTTP 404/.test(String(e))))
+      throw Error('この依頼は開けませんでした（圧縮などで位置が変わった可能性があります）');
+    throw e;
+  }
+}
+export async function searchTimeline(t: ChatTransport, id: string, query: string) {
+  const matches = matchesQuery(query);
+  const entries: TimelineEntry[] = [];
+  let cursor = 0;
+  for (let i = 0; i < timelineLimit; i++) {
+    const page = await historyRead<TimelinePage>(t, id, `timeline?limit=500&after_row_id=${cursor}`);
+    entries.push(...page.entries.filter((e) => Number.isSafeInteger(e.row_id) && e.row_id > 0 && typeof e.preview === 'string' && matches(e.preview)));
+    const next = page.pagination.next_cursor;
+    if (!page.pagination.has_more) return { entries, truncated: false };
+    if (!next || !Number.isSafeInteger(next) || next <= cursor) break;
+    cursor = next;
+  }
+  return { entries, truncated: true };
+}
+export async function messagesAround(t: ChatTransport, id: string, entry: TimelineEntry) {
+  if (!Number.isSafeInteger(entry.row_id) || entry.row_id <= 0) throw Error('依頼の位置を確認できません');
+  const page = await historyRead<{ messages: TranscriptMessage[] }>(t, id, `messages/around?limit=120&row_id=${entry.row_id}`);
+  return transcript(page.messages, 'around');
 }
 // Hermes reuses a subscription on the same socket; temporary counter reads must not detach a pane.
 const leases = new WeakMap<ChatTransport, Map<string, number>>();
