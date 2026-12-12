@@ -30,6 +30,7 @@ import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
+import { BusyQueue } from './thread/BusyQueue';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
 import { useCopy, useKeyboardHeight } from './thread/hooks';
@@ -128,7 +129,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   }, [rows, toolKey]);
 
   // --- what is going on ---
-  const sending = state.items.some((i) => i.type === 'user' && i.status === 'sending');
+  const { sending, queue } = chat;
   const lastRow = rows.at(-1);
   const streamingRow = lastRow?.kind === 'turn' && lastRow.status === 'streaming' ? lastRow : null;
   const shown = !!streamingRow?.parts.some(({ part }) => part.type !== 'note' && (part.type !== 'text' || part.text.trim() !== ''));
@@ -152,7 +153,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const slash = useSlashCompletions(edit ? '' : text, state.sessionId);
   const canSend = edit ? !blocked && !!typed : slashLine
     ? canRetry
-    : canAct && (typed !== '' || draft.items.length > 0) && !draft.preparing;
+    : canRetry && !chat.compacting && (typed !== '' || draft.items.length > 0) && !draft.preparing;
 
   // "再接続しました" for a moment after an outage ends
   const lost = useRef(false);
@@ -236,18 +237,24 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     branchLock.current = false;
     setBranching(false);
   };
+  const submit = () => {
+    if (!canSend) return;
+    setText('');
+    draft.clear();
+    void chat.send(typed, undefined, draft.items);
+    toBottom();
+  };
   const onSend = () => {
     if (!canSend) return;
     if (edit) return void fork(edit, typed);
-    setText('');
     if (slashLine) {
+      setText('');
       void chat.runSlash(slashLine).then((r) => slashUi.current(r));
       toBottom();
       return;
     }
-    draft.clear();
-    void chat.send(typed, undefined, draft.items);
-    toBottom();
+    if (state.running) return queue.choose();
+    submit();
   };
   const onDelete = useCallback((id: string) => live.current.discard(id), []);
   const onRetry = useCallback((id: string) => void live.current.retry(id), []);
@@ -423,12 +430,15 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         onStop={() => void chat.stop()}
         canSend={canSend}
         running={state.running && !slashLine}
+        busySend={!edit}
         canStop={canStop(state)}
         offline={!connected || !!state.banner}
         bottom={bottom}
         onHeight={setDock}
         notice={<>
           {notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
+          <BusyQueue queue={queue} text={typed} hasAttachments={!!draft.items.length} canSend={canSend}
+            onReserve={submit} onSteered={() => { setText(''); showFlash('実行中の依頼に補足しました'); }} />
           {edit ? (
             <View style={{ marginHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
               <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { cancelPrompt, chatProfile, replaceQueued, steerQueued, steerSession } from '../src/features/chat/logic/api';
 import { busyControl, queueRows, type BusyAction } from '../src/features/chat/logic/queue';
 import { confirmSubmission, submitPayload, type Ledger } from '../src/features/chat/logic/submission';
-import type { Wire } from '../src/features/chat/logic/thread';
+import { initialThread, threadReducer, visibleItems, type ThreadAction, type Wire } from '../src/features/chat/logic/thread';
 import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 
@@ -61,8 +61,18 @@ const replace = { kind: 'replace', row, submissionId: 'new', text: '修正' } as
 const promote = { kind: 'promote', row, generation: 7 } as const;
 const target = { ...session, admission_id: 'a' };
 reply = { ...queued, admission_id: 'b' };
-assert.deepEqual(await control(replace), { ok: true, result: reply });
+assert.deepEqual(await busyControl(client, 's', replace, profile, ledger), { ok: true, result: reply });
+assert.equal(ledger.has('input'), false);
+assert.deepEqual(ledger.get('new'), { session: 's', admission: 'b', payload: { text: '修正', attachments: [] } });
 assert.deepEqual(calls.pop(), ['prompt.replace_queued', { ...target, submission_id: 'new', text: '修正' }]);
+const retryLedger: Ledger = new Map([['input', { session: 's', admission: 'a', payload }]]);
+reply = new JsonRpcGatewayError('refused', { data: { reason: 'admission_started' } });
+assert.ok(!(await busyControl(client, 's', replace, profile, retryLedger)).ok);
+assert.deepEqual([...retryLedger.keys()], ['input']);
+reply = Error('timeout');
+await assert.rejects(busyControl(client, 's', replace, profile, retryLedger), /timeout/);
+assert.equal(retryLedger.get('new')?.payload.text, '修正');
+assert.deepEqual(calls.splice(0).map(([m]) => m), ['prompt.replace_queued', 'prompt.replace_queued']);
 const started = { ...pending, status: 'started', execution_generation: 7 };
 reply = started;
 assert.ok((await control(promote)).ok);
@@ -119,4 +129,60 @@ for (const call of [
 }
 await cancelPrompt(client, 's', 'a');
 assert.equal(calls.pop()?.[1].profile, chatProfile());
-console.log('busy queue: controls, generation, refusals, reconnect and profile guard passed');
+// A claim emits message.start, then session.info.pending. Neither a late ack nor a replay may move the prompt.
+let state = initialThread;
+const act = (a: ThreadAction) => { state = threadReducer(state, a); };
+const info = (payload: Wire) => act({ type: 'event', event: {
+  type: 'session.info', session_id: 's', seq: state.lastSeq + 1, payload,
+} as never });
+const visible = () => visibleItems(state.items).map((i) => i.type === 'user' ? i.text : i.type);
+const snap = { session_id: 's', running: true, execution_generation: 6 };
+act({ type: 'snapshot', snapshot: snap });
+act({ type: 'submitLocal', id: 'input', text: '次の依頼' });
+assert.deepEqual(visible(), []);
+info({ pending: [pending] });
+const before = state.pending;
+info({ revision: 12 });
+assert.equal(state.pending, before);
+assert.deepEqual(visible(), []);
+act({ type: 'submitUnknown', id: 'input' });
+assert.deepEqual(visible(), []);
+act({ type: 'snapshot', snapshot: { ...snap, pending: [pending] } });
+assert.deepEqual(visible(), []);
+act({ type: 'event', event: { type: 'message.start', session_id: 's', seq: 1, admission_id: 'a', execution_generation: 7 } });
+info({ pending: [started], running: true, execution_generation: 7 });
+info({ pending: [started] });
+act({ type: 'submitResult', id: 'input', result: queued });
+act({ type: 'refreshPending', previous: before, snapshot: { ...snap, pending: [] } });
+assert.equal(state.generation, 7);
+assert.equal(state.pending[0].status, 'started');
+assert.deepEqual(visible(), ['次の依頼', 'assistant']);
+const stored = { role: 'user', text: '次の依頼', row_id: 31, display_metadata: { submission_id: 'input' } };
+act({ type: 'snapshot', snapshot: { ...snap, display_messages: [stored], pending: [started] } });
+assert.deepEqual(visible(), ['次の依頼']);
+act({ type: 'transcriptPage', replace: true, page: { session_id: 's', reset: false, next_cursor: null,
+  rows: [{ ...stored, row_kind: 'message', display_metadata: JSON.stringify(stored.display_metadata) }] } });
+info({ pending: [started] });
+assert.deepEqual(visible(), ['次の依頼']);
+// A lost answer can be resolved by a stored row, or by a pending one replaced/cancelled before it started.
+act({ type: 'snapshot', snapshot: snap });
+act({ type: 'submitLocal', id: 'input', text: '次の依頼' });
+act({ type: 'submitUnknown', id: 'input' });
+assert.deepEqual(visible(), ['次の依頼']);
+act({ type: 'snapshot', snapshot: { ...snap, pending: [pending] } });
+assert.deepEqual(visible(), []);
+info({ pending: [{ ...started, steering: true }] });
+assert.deepEqual(visible(), []);
+info({ pending: [{ ...pending, admission_id: 'b', input_id: 'new', text: '修正' }] });
+assert.equal(state.items.length, 0);
+info({ pending: [{ ...started, admission_id: 'b', input_id: 'new', text: '修正' }] });
+assert.deepEqual(visible(), ['修正']);
+info({ pending: [] });
+assert.equal(state.pending.length, 0);
+act({ type: 'snapshot', snapshot: snap });
+act({ type: 'submitLocal', id: 'input', text: '次の依頼' });
+act({ type: 'submitUnknown', id: 'input' });
+act({ type: 'snapshot', snapshot: { ...snap, messages: [stored] } });
+assert.deepEqual(visible(), ['次の依頼']);
+assert.equal(state.items[0].id, 'row:31');
+console.log('busy queue: controls, ledger, transcript, generation, refusals, reconnect and profile guard passed');

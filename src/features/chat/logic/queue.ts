@@ -1,5 +1,6 @@
 import type { AdmissionStatus, CanonicalCorrectionResult, CanonicalPendingAdmission } from '../../../hermes/vendor/gateway-contract.generated';
 import { isUndeliveredCorrectionRefusal, jsonRpcErrorReason } from '../../../hermes/vendor/json-rpc-channel';
+import type { Ledger } from './submission';
 import { cancelPrompt, replaceQueued, steerQueued, steerSession, type ChatTransport } from './api';
 
 /** Keep started rows so an open editor can distinguish cancellation from interruption. */
@@ -56,13 +57,13 @@ const messages = new Map([
   ['invalid_params', '入力内容を確認してください'],
   ['rejected', '補足の受け取りを確認できませんでした'],
 ]);
-function refusal(reason: string, undelivered = false): BusyResult {
-  return { ok: false, reason, message: messages.get(reason) ?? '操作が拒否されました',
+export function refusal(reason: string, undelivered = false) {
+  return { ok: false as const, reason, message: messages.get(reason) ?? '操作が拒否されました',
     stale: !['invalid_params', 'queue_full', 'permission_denied'].includes(reason), undelivered };
 }
 
 /** Send one control, never replay it. Transport failures throw; use submission.submitPayload for a new reservation. */
-export async function busyControl(t: ChatTransport, id: string, action: BusyAction, profile?: string): Promise<BusyResult> {
+export async function busyControl(t: ChatTransport, id: string, action: BusyAction, profile?: string, ledger?: Ledger): Promise<BusyResult> {
   try {
     if (action.kind === 'steer') {
       const result = await steerSession(t, id, action.generation, action.text, profile);
@@ -84,7 +85,13 @@ export async function busyControl(t: ChatTransport, id: string, action: BusyActi
     if (row.status !== 'queued') return refusal('admission_started');
     if (action.kind === 'replace') {
       if (!row.canEdit) return refusal('unsupported_control');
-      return { ok: true, result: await replaceQueued(t, id, row.admissionId, action.submissionId, action.text, profile) };
+      const { submissionId, text } = action;
+      const entry = { session: id, payload: { text, attachments: [] } };
+      ledger?.set(submissionId, entry);
+      const result = await replaceQueued(t, id, row.admissionId, submissionId, text, profile);
+      ledger?.set(submissionId, { ...entry, admission: result.admission_id });
+      ledger?.delete(row.inputId);
+      return { ok: true, result };
     }
     // Unlike session.steer the wire has no generation fence; check the latest snapshot before dispatch.
     if (row.runningGeneration !== action.generation) return refusal('stale_generation');
@@ -93,6 +100,7 @@ export async function busyControl(t: ChatTransport, id: string, action: BusyActi
   } catch (error) {
     const reason = jsonRpcErrorReason(error);
     if (typeof reason !== 'string') throw error;
+    if (action.kind === 'replace') ledger?.delete(action.submissionId);
     return refusal(reason, action.kind === 'steer' && isUndeliveredCorrectionRefusal(error));
   }
 }

@@ -1,17 +1,20 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
+import { jsonRpcErrorReason } from '../../../hermes/vendor/json-rpc-channel';
 import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
 import { branchError, branchTarget } from '../logic/branch';
 import { compactNote } from '../logic/context';
+import { refusal } from '../logic/queue';
 import { directiveStep, routeSlash, slashErrorText, type NativeAction } from '../logic/slash';
 import { confirmSubmission, payloadFor, submitPayload, type Ledger } from '../logic/submission';
 import {
   canStop,
   initialThread,
   threadReducer,
+  visibleItems,
   type ThreadItem,
   type ChatSnapshot,
   type CommandTone,
@@ -19,6 +22,7 @@ import {
   type ThreadAction,
 } from '../logic/thread';
 import { deviceIO } from '../thread/pickers';
+import { useBusyQueue } from './useBusyQueue';
 
 type Scope = {
   active: boolean;
@@ -56,10 +60,13 @@ export function useChatThread({
 } = {}) {
   const client = useHermesClient(),
     auth = useAuthState();
-  const [state, dispatch] = useReducer(threadReducer, initialThread),
+  const [thread, dispatch] = useReducer(threadReducer, initialThread),
+    [sending, setSending] = useState(false),
     [error, setError] = useState<string | null>(null),
     // a /compact in flight (typed or the context sheet's button): the sheet shows it and offers no second one
     [compacting, setCompacting] = useState(false);
+  const items = useMemo(() => visibleItems(thread.items), [thread.items]);
+  const state = { ...thread, items };
   const scope = useRef<Scope | null>(null),
     latest = useRef(state);
   latest.current = state;
@@ -74,6 +81,19 @@ export function useChatThread({
   folder.current = cwd;
   // what each submission id was sent with (an uncertain replay must be byte-identical) and the admission it got
   const submitted = useRef<Ledger>(new Map());
+  function refreshPending() {
+    const s = scope.current;
+    if (!s?.active || !s.snap || s.opening) return;
+    const previous = latest.current.pending;
+    void api.readChatSnapshot(client, s.snap.session_id).then((snapshot) => {
+      apply(s, { type: 'refreshPending', snapshot, previous });
+    }, (e) => fail(s, e));
+  }
+  const queue = useBusyQueue({
+    transport: client, sessionId: state.sessionId, pending: state.pending, ledger: submitted.current,
+    runningGeneration: state.running ? state.generation : null, refresh: refreshPending,
+    disabled: auth.state !== 'connected' || !!state.banner || compacting,
+  });
   // a row whose bubble is not what was sent (a skill shows `/work …`, sends the skill body): its sent text, by row id
   const wires = useRef(new Map<string, string>());
   function apply(s: Scope, a: ThreadAction) {
@@ -146,7 +166,9 @@ export function useChatThread({
   async function send(text: string, row?: { id: string; submissionId: string }, attachments: Attachment[] = [], wire?: string) {
     const s = scope.current;
     if (!s?.active || s.sendLock || !(text.trim() || attachments.length)) return;
+    const busy = latest.current.running;
     s.sendLock = true;
+    setSending(true);
     setError(null);
     const id = row?.submissionId ?? api.uuid();
     if (wire !== undefined) wires.current.set(row?.id ?? id, wire);
@@ -163,10 +185,14 @@ export function useChatThread({
       const r = await submitPayload(client, v.session_id, id, payload, submitted.current);
       apply(s, { type: 'submitResult', id, result: r.result });
     } catch (e) {
-      fail(s, e);
+      const reason = jsonRpcErrorReason(e);
+      const problem = busy && typeof reason === 'string' ? refusal(reason) : null;
+      fail(s, problem?.message ?? e);
+      if (s.active && problem?.stale) refreshPending();
       apply(s, { type: 'submitResult', id, result: { status: 'terminal', outcome: 'rejected' } });
     } finally {
       s.sendLock = false;
+      if (s.active) setSending(false);
     }
   }
   useEffect(() => {
@@ -175,6 +201,7 @@ export function useChatThread({
     dispatch({ type: 'reset' });
     setError(null);
     setCompacting(false);
+    setSending(false);
     const off = client.onEvent((event) => {
       if (event.profile && event.profile !== api.chatProfile()) return;
       if (s.buffer) {
@@ -422,7 +449,7 @@ export function useChatThread({
       }
       note(s, id, line, step.notice || null);
       if (step.kind === 'prefill') return { prefill: step.text };
-      // shortcut: no next-turn queue in this app; a prompt command during a reply (or a send) goes back to the input
+      // A slash command's expanded prompt is not a plain-text reservation.
       if (latest.current.running || s.sendLock) {
         note(s, id, line, '応答の実行中は送れません。終わってからもう一度送ってください', 'error');
         return { prefill: line };
@@ -436,6 +463,8 @@ export function useChatThread({
   }
   return {
     state,
+    queue,
+    sending,
     targetFor,
     branch,
     send,
