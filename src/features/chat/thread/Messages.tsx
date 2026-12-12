@@ -12,6 +12,7 @@ import { errorDetail, turnErrorBody } from './format';
 import { useCopy, useDelayed } from './hooks';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
+import { AssistantText } from '../../artifacts/Artifacts';
 import type { Row, UserItem } from './rows';
 import { NoteLine, Pulse, ThinkingBlock, ToolRow } from './TurnParts';
 
@@ -187,6 +188,8 @@ function Stopped({ canRegen, onRegenerate }: { canRegen: boolean; onRegenerate: 
 
 export interface TurnProps {
   row: TurnRow;
+  profile: string;
+  sessionId: string | null;
   /** The breathing dot: this reply is still coming and nothing else shows progress. */
   pulse: boolean;
   /** Connected and idle: regenerate / retry may run (they only ever act on the last turn). */
@@ -200,13 +203,14 @@ export interface TurnProps {
 
 function sameTurn(a: TurnProps, b: TurnProps): boolean {
   const x = a.row, y = b.row;
-  return a.pulse === b.pulse && a.canAct === b.canAct && a.canRegen === b.canRegen && a.onOpenTool === b.onOpenTool && a.onRegenerate === b.onRegenerate
+  return a.profile === b.profile && a.sessionId === b.sessionId
+    && a.pulse === b.pulse && a.canAct === b.canAct && a.canRegen === b.canRegen && a.onOpenTool === b.onOpenTool && a.onRegenerate === b.onRegenerate
     && a.onChangeModel === b.onChangeModel && x.key === y.key && x.status === y.status && x.errorText === y.errorText
     && x.last === y.last && x.copyText === y.copyText && x.parts.length === y.parts.length
     && x.parts.every((p, i) => p.key === y.parts[i].key && p.part === y.parts[i].part);
 }
 
-export const Turn = memo(function Turn({ row, pulse, canAct, canRegen = true, onOpenTool, onRegenerate, onChangeModel }: TurnProps) {
+export const Turn = memo(function Turn({ row, profile, sessionId, pulse, canAct, canRegen = true, onOpenTool, onRegenerate, onChangeModel }: TurnProps) {
   const live = row.status === 'streaming';
   const lastAct = canAct && row.last;
   const regen = lastAct && canRegen;
@@ -215,7 +219,7 @@ export const Turn = memo(function Turn({ row, pulse, canAct, canRegen = true, on
       {row.parts.map(({ key, part }) => {
         switch (part.type) {
           case 'text':
-            return part.text.trim() ? <Markdown key={key} text={part.text} /> : null;
+            return part.text.trim() ? <AssistantText key={key} text={part.text} complete={!live} profile={profile} sessionId={sessionId} /> : null;
           case 'thinking':
             return <ThinkingBlock key={key} text={part.text} done={part.done || !live} />;
           case 'tool':

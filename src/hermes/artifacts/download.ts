@@ -59,6 +59,7 @@ async function gatewayBytes(client: Pick<HermesClient, 'requestHttp'>, ref: Gate
       if (status !== 403 && status !== 415) throw err;
     }
     if (media) {
+      if (/^text\/html\b/i.test(media.headers.get('content-type') ?? '')) throw new ArtifactError('bad-response');
       // JSON includes base64 expansion and the data URL envelope, not just the file bytes.
       if (Number(media.headers.get('content-length')) > Math.ceil(ARTIFACT_MAX_BYTES / 3) * 4 + 128)
         throw new ArtifactError('too-large');
@@ -102,7 +103,7 @@ export async function fetchGatewayFile(client: Pick<HermesClient, 'requestHttp' 
 }
 
 export async function fetchGroupAttachment(client: Pick<HermesClient, 'readRpc' | 'writeRpc'>, ref: GroupAttachmentRef,
-  { sha256, signal }: { sha256: (bytes: Uint8Array) => Promise<string> | string; signal?: AbortSignal }): Promise<Download> {
+  { sha256, signal }: { sha256: (bytes: Uint8Array<ArrayBuffer>) => Promise<string> | string; signal?: AbortSignal }): Promise<Download> {
   if (ref.size > GROUP_MAX) throw new ArtifactError('too-large');
   if (signal?.aborted) throw new ArtifactError('aborted');
   try {

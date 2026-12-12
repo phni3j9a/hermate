@@ -240,6 +240,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       ) : item.kind === 'turn' ? (
         <Turn
           row={item}
+          profile={chatProfile()}
+          sessionId={state.storedSessionId}
           pulse={pulse && item.key === streamingRow?.key}
           canAct={canAct}
           canRegen={regenOk}

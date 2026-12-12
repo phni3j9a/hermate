@@ -98,6 +98,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
+  const [artifactSessionId, setArtifactSessionId] = useState<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
   const busyRef = useRef(false), compactingRef = useRef(false);
@@ -175,7 +176,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
     const seen = new Set(tailRef.current.map(tailKey)), o = ownRef.current;
     try {
-      let id: string | undefined;
+      let id: string | undefined, storedId: string | undefined;
       if (canWrite) {
         const snap = await openCanonicalChat({ listProfiles: () => client.refreshProfiles(),
           write: <T,>(m: string, p: Record<string, unknown>) => client.writeRpc<T>(m, p) }, profile);
@@ -206,6 +207,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         const idle = !snap.running && !newer;
         const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
         id = snap.session_id;
+        storedId = snap.stored_session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
         if (!newer) {
@@ -249,7 +251,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       }
       sid.current = id;
       if (id) await load(id, true); else setRows([]);
-      if (g === openSeq.current) setPhase('ready');
+      if (g === openSeq.current) {
+        setArtifactSessionId(storedId || id || null);
+        setPhase('ready');
+      }
     } catch {
       if (g !== openSeq.current || !alive.current) return;
       if (phaseRef.current === 'ready') toast('Bot Chat を開けませんでした'); else setPhase('error');
@@ -601,10 +606,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         : <ClarifyCard card={item.card} who={who} onAnswer={(v) => respond(item.card, v)} />;
       default: {
         const actions = item.key === lastBot;
-        return <BotTurn highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        return <BotTurn profile={profile} sessionId={artifactSessionId} highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, artifactSessionId, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';

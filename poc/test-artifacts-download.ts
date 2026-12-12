@@ -8,7 +8,7 @@ import { HermesClient } from '../src/hermes/transport/client';
 import { GatewaySession } from '../src/hermes/transport/session';
 
 const parse = (text: string, complete = true) => parseMediaRefs(text, { complete });
-const invalid = 'MEDIA: nothing\nMEDIA: /tmp/hack.exe\n/tmp/a.pdf\nMEDIA: https://host/test.png\nNOTMEDIA: foo.txt';
+const invalid = 'MEDIA: nothing\nMEDIA: /tmp/hack.exe\n/tmp/a.pdf\nMEDIA: https://host/test.png\nMEDIA: /tmp/file.jpg?key=1\nNOTMEDIA: foo.txt';
 assert.deepEqual(parse(invalid), { text: invalid, refs: [] });
 const parsed = parse('資料\nMEDIA: "/tmp/a b.jpg"。\n`MEDIA:/tmp/a b.jpg`\nMEDIA: `files/a.pdf`\nMEDIA:\'x y.txt\'\nMEDIA: /tmp/a b.jpg.\n完了');
 assert.equal(parsed.text, '資料\n完了');
@@ -27,17 +27,20 @@ let respond: (signal: AbortSignal) => Response | Promise<Response> = () => new R
 const fetchImpl: typeof fetch = async (input, init) => {
   seen.push(String(input));
   assert.equal(init?.redirect, 'error');
+  assert.equal(new Headers(init?.headers).get('Cookie'), 'session=mock');
   assert(init?.signal);
   return respond(init.signal);
 };
 const origin = 'https://gw.example.test';
 const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl, testProfileOnly: true });
-const connect = () => Object.assign(client as object, { session: new GatewaySession(origin, { fetchImpl }) });
+const connect = () => Object.assign(client as object, { session: new GatewaySession(origin, { fetchImpl, cookies: { session: 'mock' } }) });
 const gateway = (path: string): GatewayFileRef => ({ ...parse(`MEDIA:"${path}"`).refs[0], profile: 'bot +', sessionId: 's?1' });
 const pdf = gateway('/出 力/a&b.pdf'), image = gateway('/tmp/a b.jpg');
 const error = (code: ArtifactError['code']) => (e: unknown) => e instanceof ArtifactError && e.code === code;
 await assert.rejects(fetchGatewayFile(client, pdf), error('no-http'));
 connect();
+await assert.rejects(fetchGatewayFile({ requestHttp: client.requestHttp.bind(client),
+  getSnapshot: () => ({ ...client.getSnapshot(), devAttach: true }) }, image), error('no-http'));
 await assert.rejects(fetchGatewayFile(client, { ...image, sessionId: '' }), error('bad-response'));
 assert.equal(seen.length, 0);
 assert.equal((await fetchGatewayFile(client, pdf)).size, 3);
@@ -82,9 +85,9 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const group: GroupAttachmentRef = { kind: 'group-attachment', roomId: 'r', eventId: 'e', attachmentId: 'a', profile: 'p', name: 'old', mime: 'text/plain', size: 2 };
 const manifest = { attachment_id: 'a', name: 'old', mime: 'text/plain', size: 2, kind: 'file' };
 for (const kind of ['message.member', 'message.user']) {
-  const event = { kind, event_id: 'e', payload: { attachments: [manifest] }, created_at: 1 };
-  assert.deepEqual(timeline([event] as any, [])[0].attachments, [manifest]);
-  assert.deepEqual(timeline([{ ...event, event_id: '' }] as any, []), []);
+  const event = { room_id: 'r', seq: 1, actor: { id: 'u', kind: 'user' }, kind, event_id: 'e', payload: { attachments: [manifest] }, created_at: 1 };
+  assert.deepEqual(timeline([event], [])[0].attachments, [manifest]);
+  assert.deepEqual(timeline([{ ...event, event_id: '' }], []), []);
 }
 const bytes = new Uint8Array([97,98]);
 const good = { ...manifest, name: 'new?.pdf', mime: 'application/pdf', event_id: 'e', data_base64: 'YWI=', sha256: sha256(bytes) };

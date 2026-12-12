@@ -2,11 +2,11 @@
 // the strip of what goes with the next message (送る前の添付), the images and file pills in a sent message, and
 // the full-screen image view a thumbnail opens.
 import React, { useRef, useState } from 'react';
-import { Alert, Image, Modal, Platform, Share, ScrollView, useWindowDimensions, Text, View } from 'react-native';
+import { Alert, Image, Modal, ScrollView, useWindowDimensions, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingPopover, Spinner, Tap, type FloatingPopoverProps } from '../../../components';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import { Directory, File } from 'expo-file-system';
+import { saveLocal } from '../../artifacts/files';
 import Download from 'lucide-react-native/icons/download';
 import { SPRING_SNAPPY } from '../../../components/motion';
 import { THEMES, TABULAR_NUMS, fontStyle, useTheme } from '../../../theme';
@@ -130,15 +130,8 @@ export function MessageAttachments({ items, at }: { items: Attachment[]; at?: nu
           </Tap>
         ) : (
           <View key={a.id} accessible accessibilityLabel={`添付${a.kind === 'image' ? '画像' : 'ファイル'} ${a.name}、${describe(a)}`}
-            style={{ maxWidth: 308, height: 60, paddingLeft: 10, paddingRight: 18, borderRadius: 20, backgroundColor: theme.fill,
-              flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={a.kind === 'image' ? 'image' : 'file-text'} size={20} strokeWidth={1.9} color={theme.fg} />
-            </View>
-            <View style={{ flexShrink: 1 }}>
-              <Text numberOfLines={1} style={{ ...fontStyle('500', true), fontSize: 14, lineHeight: 20, color: theme.fg }}>{a.name}</Text>
-              <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{describe(a)}</Text>
-            </View>
+            style={{ maxWidth: '100%' }}>
+            <FilePill item={a} />
           </View>
         ),
       )}
@@ -147,17 +140,30 @@ export function MessageAttachments({ items, at }: { items: Attachment[]; at?: nu
   );
 }
 
+export function FilePill({ item }: { item: Pick<Attachment, 'kind' | 'name' | 'size'> }) {
+  const { theme } = useTheme();
+  return (
+    <View style={{ maxWidth: 308, height: 60, paddingLeft: 10, paddingRight: 18, borderRadius: 20, backgroundColor: theme.fill,
+      flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={item.kind === 'image' ? 'image' : 'file-text'} size={20} strokeWidth={1.9} color={theme.fg} />
+      </View>
+      <View style={{ flexShrink: 1 }}>
+        <Text numberOfLines={1} style={{ ...fontStyle('500', true), fontSize: 14, lineHeight: 20, color: theme.fg }}>{item.name}</Text>
+        <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{describe(item)}</Text>
+      </View>
+    </View>
+  );
+}
+
 /** The dark full-screen view of one image (dialog 添付した画像), closed by × or back. */
-function ImagePreview({ image, at, onClose }: { at?: number; image: Attachment | null; onClose: () => void }) {
+export function ImagePreview({ image, at, onClose }: { at?: number; image: Pick<Attachment, 'uri' | 'name' | 'mime'> | null; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   if (!image) return null;
   const theme = THEMES.dark;
   const save = async () => {
     try {
-      if (Platform.OS !== 'android') { await Share.share({ url: image.uri }); return; }
-      const dir = await Directory.pickDirectoryAsync();
-      const data = image.uri.startsWith('data:') ? image.uri.slice(image.uri.indexOf(',') + 1) : await new File(image.uri).bytes();
-      await dir.createFile(image.name.replace(/[\\/]/g, '_'), /^data:([^;,]+)/.exec(image.uri)?.[1] ?? image.mime).write(data, { encoding: 'base64' });
+      await saveLocal(image);
     } catch (err) {
       if (!/cancel/i.test(String(err))) Alert.alert('画像を保存・共有できませんでした');
     }
