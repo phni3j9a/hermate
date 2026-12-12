@@ -249,13 +249,13 @@ async function counters(t: ChatTransport, id: string, profile = chatProfile()): 
 export async function mutateSession(
   t: ChatTransport,
   id: string,
-  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress',
+  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress' | 'branch',
   payload: Wire,
   f: Fence = {},
   timeoutMs?: number,
   profile = chatProfile(),
 ) {
-  const fenced = ['delete', 'model', 'reasoning', 'compress'].includes(operation);
+  const fenced = ['delete', 'model', 'reasoning', 'compress', 'branch'].includes(operation);
   let original = f.generation;
   for (let attempt = 0; ; attempt++) {
     if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id, profile);
@@ -291,6 +291,12 @@ export async function mutateSession(
     }
   }
 }
+export const branchSession = async (t: ChatTransport, id: string, throughMessageId: number, f?: Fence) => {
+  if (!Number.isSafeInteger(throughMessageId) || throughMessageId <= 0) throw Error('invalid_params');
+  const { branched_session_id: child } = await mutateSession(t, id, 'branch', { through_message_id: throughMessageId }, f);
+  if (typeof child !== 'string' || !child.trim() || child.trim() === id) throw Error('分岐先の会話を取得できません');
+  return child.trim();
+};
 export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence) =>
   mutateSession(t, id, 'rename', { title }, f);
 export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence) =>

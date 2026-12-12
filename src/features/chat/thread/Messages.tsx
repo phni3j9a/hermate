@@ -49,8 +49,9 @@ export function SendProblem({ uncertain, canRetry, onRetry, onDelete }: {
   );
 }
 
-export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, onDelete }: {
+export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, onDelete, onLongPress }: {
   item: UserItem;
+  onLongPress?: (item: UserItem) => void;
   canRetry: boolean;
   onRetry: (id: string) => void;
   /** Drops a failed local message (削除 beside 再送信). */
@@ -61,18 +62,28 @@ export const UserBubble = memo(function UserBubble({ item, canRetry, onRetry, on
   const slow = useDelayed(sending, 700);
   const uncertain = item.status === 'uncertain';
   const problem = item.status === 'failed' || uncertain;
-  return (
-    <View style={{ alignSelf: 'flex-end', maxWidth: '85%', alignItems: 'flex-end' }}>
+  const longPress = onLongPress ? () => onLongPress(item) : undefined;
+  const content = (
+    <>
       {item.attachments?.length ? (
         <View style={{ marginBottom: item.text.trim() ? 6 : 0, opacity: sending ? 0.7 : 1 }}>
-          <MessageAttachments items={item.attachments} at={item.at} />
+          <MessageAttachments items={item.attachments} at={item.at} onLongPress={longPress} />
         </View>
       ) : null}
       {item.text.trim() ? (
         <View style={{ paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill, opacity: sending ? 0.7 : 1 }}>
-          <Text selectable style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
+          <Text selectable={!onLongPress} style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{item.text}</Text>
         </View>
       ) : null}
+    </>
+  );
+  return (
+    <View style={{ alignSelf: 'flex-end', maxWidth: '85%', alignItems: 'flex-end' }}>
+      {onLongPress ? (
+        <Tap accessibilityHint="長押しで発言の操作を開く" onLongPress={longPress} style={{ alignItems: 'flex-end' }}>
+          {content}
+        </Tap>
+      ) : content}
       {slow ? (
         <View accessible accessibilityLiveRegion="polite" accessibilityLabel="送信しています"
           style={{ height: 44, marginBottom: -10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
