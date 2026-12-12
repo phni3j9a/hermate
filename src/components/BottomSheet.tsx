@@ -7,6 +7,7 @@ import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-na
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
+import { useLockCovered } from '../features/lock/lock-store';
 import { fontStyle, useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
 import { DangerButton, SecondaryButton } from './Buttons';
@@ -25,8 +26,9 @@ function Shade({ onPress, label = '閉じる' }: { onPress: () => void; label?: 
 
 /** A Modal is a separate native root on Android, so it carries its own gesture root. */
 function Overlay({ shade, onClose, children }: { shade: AnimatedViewStyle; onClose: () => void; children: React.ReactNode }) {
+  const hidden = useLockCovered();
   return (
-    <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Modal transparent visible={!hidden} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Animated.View style={[StyleSheet.absoluteFill, shade]}>
           <Shade onPress={onClose} />

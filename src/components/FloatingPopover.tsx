@@ -5,6 +5,7 @@ import { Modal, Pressable, StyleSheet, useWindowDimensions } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLockCovered } from '../features/lock/lock-store';
 import { useTheme } from '../theme';
 import { SPRING_POPOVER, useSpringPresence } from './motion';
 
@@ -39,6 +40,7 @@ function place(anchor: Box | undefined, align: 'left' | 'right', w: number, h: n
 
 export function FloatingPopover({ visible, onClose, anchor, align = 'left', width = 272, children, accessibilityLabel }: FloatingPopoverProps) {
   const { theme } = useTheme();
+  const hidden = useLockCovered();
   const win = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // the panel's height, 0 until laid out: it waits there, unseen, so the spring starts from its real place
@@ -60,7 +62,7 @@ export function FloatingPopover({ visible, onClose, anchor, align = 'left', widt
 
   if (!visible && !mounted) return null;
   return (
-    <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Modal transparent visible={!hidden} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="閉じる" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View

@@ -33,6 +33,8 @@ import { McpDetailScreen } from '../features/connectors/McpDetailScreen';
 import { GroupDetailScreen } from '../features/groups/GroupDetailScreen';
 import { GroupNewScreen } from '../features/groups/GroupNewScreen';
 import { GroupScreen } from '../features/groups/GroupScreen';
+import { covered } from '../features/lock/lock-logic';
+import { useLock } from '../features/lock/lock-store';
 import { InboxScreen } from '../features/notifications/InboxScreen';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
@@ -148,8 +150,10 @@ export function AppNavigator() {
     if (nav.getCurrentRoute()?.name !== 'Offline') nav.navigate('Offline', { reason: 'down' });
   }, [gate, snap.state, ready, nav]);
 
-  // Notification taps (hermate://push-open?…) open their screen once the app gate is up.
-  usePushLinks(nav, ready && gate === 'app');
+  // Listen even on a locked cold start, but don't mount the stack or drain pending taps yet.
+  const hidden = covered(useLock());
+  usePushLinks(nav, ready && gate === 'app' && !hidden);
+  if (hidden && !ready) return null;
 
   // Still looking for a stored session: a plain page in the theme, not a flash of the sign-in screen.
   if (snap.booting && snap.state === 'signed_out') return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
