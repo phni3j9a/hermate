@@ -1,5 +1,6 @@
 import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../hermes/transport/client';
 import type {
+  AdmissionStatus, CanonicalCorrectionResult,
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
@@ -363,6 +364,18 @@ export async function submitPrompt(
  *  Only by admission_id: a submission whose answer was lost has none to ask with. */
 export const promptReceipt = (t: ChatTransport, id: string, admissionId: string, profile?: string) =>
   t.readRpc<PromptReceiptResult>('prompt.receipt', routed({ session_id: id, admission_id: admissionId }, profile));
+/** A correction targets exactly one running generation; unlike prompt.submit it has no submission id. */
+export const steerSession = (t: ChatTransport, id: string, generation: number, text: string, profile?: string) =>
+  t.writeRpc<CanonicalCorrectionResult>('session.steer', routed({ session_id: id, execution_generation: generation, text }, profile));
+/** Retire the old admission and append the edit under a fresh submission id. */
+export const replaceQueued = (t: ChatTransport, id: string, admissionId: string, submissionId: string, text: string, profile?: string) =>
+  t.writeRpc<AdmissionStatus>('prompt.replace_queued', routed({ session_id: id, admission_id: admissionId, submission_id: submissionId, text }, profile));
+/** Transfer a queued admission to the turn running when the owner handles the request. */
+export const steerQueued = (t: ChatTransport, id: string, admissionId: string, profile?: string) =>
+  t.writeRpc<AdmissionStatus>('prompt.steer_queued', routed({ session_id: id, admission_id: admissionId }, profile));
+/** A cancel racing a claim can interrupt that admission even if the viewer still sees it queued. */
+export const cancelPrompt = (t: ChatTransport, id: string, admissionId: string, profile?: string) =>
+  t.writeRpc<AdmissionStatus>('prompt.cancel', routed({ session_id: id, admission_id: admissionId }, profile));
 // --- slash commands (gateway/session_commands.py, session_discovery.py): every value a string, closed key sets.
 // Under the test guard readRpc sends only *.catalog of these; the rest name the test profile through writeRpc.
 export const completeSlash = (t: ChatTransport, text: string, sessionId?: string | null, profile?: string) =>
