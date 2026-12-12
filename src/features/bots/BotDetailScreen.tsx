@@ -60,7 +60,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         if (live) setConnectors(active + mcp.servers.filter((s) => s.enabled).length);
       }).catch(() => {});
     const n = effortSeq.current;
-    getProfileReasoning(client, profile).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
+    getProfileReasoning(client, profile, liveBotSession.get(profile)).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
     displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
     // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
     if (routineScope(profile) !== profile) setRoutines(null);

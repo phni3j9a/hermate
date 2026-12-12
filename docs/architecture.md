@@ -95,7 +95,7 @@ flowchart LR
 | 機能 | 使う Hermes の機能 | hermate 独自に作るもの |
 |---|---|---|
 | 通常 Chat | 履歴は HTTP `GET /api/sessions`（Desktop と同じ）。会話は `session.create`（タイトルなし）/ `resume` / `transcript` / `mutate`、`prompt.submit`、イベントの反映 | 表示とローカルの表示状態だけ |
-| Bot 一覧・Bot Chat | `profiles.list`。`canonical_session` があれば `session.resume`、無ければタイトル付き `session.create`（サーバー側で既存を返すか作成する。実機で確認済み）。`ui_meta["hermes-bots"]` | 空セクションと並び順の扱い（Desktop ではローカル保存。同期方法は未定。OPEN-07） |
+| Bot 一覧・Bot Chat | `profiles.list`。`canonical_session` があれば `session.resume`、無ければタイトル付き `session.create`（サーバー側で既存を返すか作成する。実機で確認済み）。`ui_meta["hermes-bots"]`。スラッシュコマンド・スキルは Bot の `profile` と正規 `session_id` を付けた `complete.slash`（失敗時 `commands.catalog`）/ `slash.exec`（→ `command.dispatch`）。`/new` `/clear` `/reset` は Bot Chat では実行しない | 空セクションと並び順の扱い（Desktop ではローカル保存。同期方法は未定。OPEN-07） |
 | ルーティン | `cron.manage`、`[bot:<profile>]` の命名規約、`deliver: bot-chat / inbox` | 無し。編集・即時実行は RPC が見当たらない（OPEN） |
 | 未読・お知らせ | `inbox.list/read`（既読はクライアント間で共有）、`sessions.changed` / `cron.changed` | Bot Chat の未読の判定方法（未確認） |
 | 通知（Push） | 下の補足を参照 | — |

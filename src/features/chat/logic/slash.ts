@@ -41,6 +41,12 @@ export function routeSlash(line: string): SlashRoute | null {
   return { kind: 'server', name, arg };
 }
 
+/** A Bot has one canonical conversation. Hide reset commands, but keep e.g. `new` as an argument. */
+export const chatOnly = (route: SlashRoute | null) => route?.kind === 'native' && route.action === 'new';
+export function botCompletions(items: CompletionItem[], replaceFrom?: number | null) {
+  return (replaceFrom ?? 1) > 1 ? items : items.filter((item) => !chatOnly(routeSlash(applyCompletion('', item))));
+}
+
 export type Directive =
   | { type: 'exec'; output: string }
   | { type: 'plugin'; output: string }

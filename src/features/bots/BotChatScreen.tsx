@@ -19,10 +19,11 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { promptText, splitAttachments, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { compressSession } from '../chat/logic/api';
+import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
+import { compressSession, runCommand, uuid } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
-import { slashErrorText } from '../chat/logic/slash';
+import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
+import { botCompletions, chatOnly, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
@@ -30,9 +31,12 @@ import { ContextSheet } from '../chat/thread/ContextSheet';
 import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
-import type { ToolPart } from '../chat/logic/thread';
+import { CommandRow } from '../chat/thread/Messages';
+import { SlashCompletions } from '../chat/thread/SlashCompletions';
+import type { CommandItem, ToolPart } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
+import { settleTail, tailKey, type Mine, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -45,18 +49,12 @@ import { liveFrame, newLive, type DetailTool, type Live, type Loose } from './li
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
-/** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
- *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
-type Mine = { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed';
-  /** sent but not yet admitted (a first send or a retry): no lookalike row settles it */ held?: boolean };
-/** A turn streaming in (ours or another surface's, keyed by its admission_id), or a bubble of ours. */
-type Tail = ({ t: 'live' } & Live) | Mine;
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
 interface Own { submission: string; text: string; admission?: string; gen?: number; stopping?: boolean }
-type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string };
-type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | { kind: 'card'; key: string; card: Prompt };
+type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string; wire?: string };
+type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | { kind: 'card'; key: string; card: Prompt }
+  | { kind: 'command'; key: string; item: CommandItem };
 
-const tailKey = (x: Tail) => (x.t === 'mine' ? 'm:' + x.key : 'l:' + x.id);
 const Gap = () => <View style={{ height: 20 }} />;
 const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
@@ -83,7 +81,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
   }>({ rows: [], cursor: null, sessionId: null });
   const { rows, cursor } = history;
-  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
+  const [liveStoredId, setLiveStoredId] = useState<string | null>(null);
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
   const [cards, setCards] = useState<Prompt[]>([]);
@@ -143,7 +141,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
    *  they no longer meet) and drops the live turns that had ended before the read: their rows are in it now. */
   const load = useCallback(async (id: string, fresh: boolean) => {
     const owner = storedSid.current;
-    const settled = new Set(tailRef.current.filter((x) => x.done).map(tailKey));
+    const settled = new Set(tailRef.current.filter((x) => 'done' in x && x.done).map(tailKey));
     const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, limit: PAGE, order: 'latest', profile });
     if (id !== sid.current || owner !== storedSid.current) return;
     const page = res.rows as TranscriptMessage[];
@@ -153,10 +151,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page] };
       return { rows: page, cursor: res.next_cursor, sessionId: owner };
     });
-    // A bubble of ours also goes once its row is stored (another turn's reload can bring it before ours ends).
-    // S-6: an unsent one (uncertain / failed) is settled by its submission id only, never by a lookalike row
-    const stored = (x: Tail) => x.t === 'mine' && !x.problem && !x.held && page.some((r) => r.role === 'user' && splitAttachments(r.text ?? '').text === x.text && (r.row_id ?? -1) > x.after);
-    setTail((t) => t.filter((x) => (fresh ? !x.done : !settled.has(tailKey(x))) && !stored(x)));
+    setTail((t) => settleTail(t, page, settled, fresh));
     // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
     if (navigation.isFocused()) markRead();
   }, [client, profile, markRead, navigation]);
@@ -227,13 +222,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // whatever streamed has ended when the server is idle: its rows come with the reload. Ours stay while
         // they are unconfirmed (uncertain), refused (failed) or still pending.
         setTail((t) => t.flatMap((x): Tail[] => {
-          if (!seen.has(tailKey(x))) return [x];
+          if (x.t === 'command' || x.t === 'sent' || !seen.has(tailKey(x))) return [x];
           if (x.t === 'live') return idle ? [] : [x];
           const c = checked.get(x.key);
           if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
-          if (c?.outcome === 'sent') return !idle || pendingFor(snap.pending, x.key) ? [{ ...x, problem: undefined, held: false }] : [];
+          if (c?.outcome === 'sent') return [{ ...x, problem: undefined, held: false, done: idle && !pendingFor(snap.pending, x.key) }];
           if (c && idle) return [{ ...x, problem: 'uncertain', held: false }];
-          return x.problem || !idle ? [x] : [];
+          return x.problem || !idle ? [x] : [{ ...x, done: true }];
         }));
         const cur = ownRef.current;
         if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
@@ -262,8 +257,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         sid.current = id;
         storedSid.current = owner;
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
-        setLiveSessionId(owner);
-        setTail((t) => t.filter((x) => x.t !== 'live'));
+        setLiveStoredId(owner);
+        setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
       }
       if (id) await load(id, true);
       if (g === openSeq.current) setPhase('ready');
@@ -401,7 +396,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
    *  is staged or uploaded again). Otherwise (failed) the bubble goes as a new submission. */
-  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], retry?: { key: string; same: boolean }) => {
+  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], retry?: { key: string; same: boolean }, wire?: string) => {
     const id = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
     const again = retry?.same ? retry.key : undefined;
     if (!(value || attachments.length) || !id || current() || compactingRef.current
@@ -409,17 +404,19 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     setOwn(o);
-    if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === retry.key ? { ...x, key: submission, problem: undefined, held: true } : x)));
+    if (again) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === again ? { ...x, problem: undefined, held: true } : x)));
     else {
+      // a refused bubble sent again is a new prompt: it moves to the end, after what was sent meanwhile
       const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
-      setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, held: true, ...(attachments.length && { attachments }) }]);
+      setTail((t) => [...(retry ? t.filter((x) => !(x.t === 'mine' && x.key === retry.key)) : t),
+        { t: 'mine', key: submission, text: value, wire, done: false, after, held: true, ...(attachments.length && { attachments }) }]);
     }
     if (fromInput) { setText(''); draft.clear(); }
     try {
       // D-ChatRich: staged on the canonical session first (image.attach_bytes / file-upload + file.attach)
       const payload = await payloadFor(ledger.current, submission, async () => {
         const staged = await stageAttachments(client, profile, id, attachments, deviceIO);
-        return { text: promptText(value, staged), attachments: staged.attachments };
+        return { text: promptText(wire ?? value, staged), attachments: staged.attachments };
       });
       const r = await submitPayload(client, id, submission, payload, ledger.current, profile);
       // uncertain: the answer was lost and it may have been admitted, so it is never sent again by itself.
@@ -446,8 +443,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     } catch (e) {
       if (current()?.submission === submission) setOwn(null);
       toast(sendError(e));
-      // a retried bubble stays to be retried again: a replay is still uncertain, a new one failed
-      if (retry) return markMine(submission, again ? 'uncertain' : 'failed');
+      // Keep retries and command prompts (the input cannot restore a skill body) on their bubbles.
+      if (retry || wire != null) return markMine(submission, again ? 'uncertain' : 'failed');
       ledger.current.delete(submission);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
       // the failed words and attachments go back together, and only into an untouched box
@@ -462,23 +459,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (x.problem === 'uncertain') void send(x.text, false, x.attachments ?? [], { key, same: true });
     else {
       ledger.current.delete(key);
-      void send(x.text, false, resendable(x.attachments), { key, same: false });
+      void send(x.text, false, resendable(x.attachments), { key, same: false }, x.wire);
     }
   }, [send]);
   const dropMine = useCallback((key: string) => {
     ledger.current.delete(key);
     setTail((t) => t.filter((v) => !(v.t === 'mine' && v.key === key)));
   }, []);
-
-  const held = useRef<string | undefined>(undefined);
-  useEffect(() => { held.current ??= takeQuickSend(profile); }, [profile]);
-  useEffect(() => {
-    const value = held.current;
-    if (!value || (canWrite && phase === 'loading')) return;
-    held.current = undefined;
-    if (phase === 'ready' && sid.current && canWrite && !ownRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
-    else setText((v) => v ? `${value}\n${v}` : value);
-  }, [phase, canWrite, send]);
 
   const stop = useCallback(async () => {
     const o = ownRef.current, id = sid.current;
@@ -507,24 +494,32 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   /** S-7: session.mutate compress against the session's revision and generation (no retry: the paid summary ran
    *  before a conflict is found), as the context sheet's button. The conversation goes on in a new stored segment,
    *  so the canonical session, its transcript and the unread mark (its message count) are read again after it. */
-  const compact = useCallback(async (): Promise<boolean> => {
+  const compact = useCallback(async (focus = '', report?: (text: string, tone: CommandItem['tone']) => void): Promise<boolean> => {
     const id = sid.current;
     if (!id || !canWrite || compactingRef.current || ownRef.current || busyRef.current
-      || tailRef.current.some((x) => x.t === 'live' && !x.done)) return false;
+      || tailRef.current.some((x) => x.t === 'live' && !x.done)) {
+      report?.('応答または圧縮の実行中は圧縮できません', 'error');
+      return false;
+    }
     compactingRef.current = true;
     setCompacting(true);
-    const note = (text: string) => setNotes((n) => [...n, { key: 'note:' + Date.now().toString(36) + n.length, text }]);
+    const note = report ?? ((text: string) => setNotes((n) => [...n, { key: 'note:' + Date.now().toString(36) + n.length, text }]));
     try {
-      const r = await compressSession(client, id, '', { ...fence.current }, profile);
+      const r = await compressSession(client, id, focus, { ...fence.current }, profile);
       if (!alive.current) return false;
+      // `--preview`: a read-only report, nothing changed
+      if (r.status === 'preview') {
+        note((Array.isArray(r.lines) && r.lines.join('\n')) || '（出力はありません）', 'ok');
+        return true;
+      }
       const done = compactNote(r);
-      note(done.text);
+      note(done.text, done.ok ? 'ok' : 'error');
       if (r.status !== 'noop') await openRef.current();
       markRead();
       return done.ok;
     } catch (e) {
       if (alive.current) {
-        note(slashErrorText(e));
+        note(slashErrorText(e), 'error');
         // a refused compaction (another surface moved the session) takes the resume's fresh fences
         void openRef.current();
       }
@@ -535,11 +530,81 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }, [client, profile, canWrite, markRead]);
 
+  const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
+  const runSlash = useCallback(async function run(line: string, depth = 0, id = 'cmd:' + uuid()): Promise<void> {
+    const session = sid.current, route = routeSlash(line);
+    if (!canWrite || !session || !route) return dismissCommand(id);
+    const note = (text: string, tone: CommandItem['tone'] = 'ok') => {
+      const item: CommandItem = { type: 'command', id, command: line, text, tone };
+      setTail((t) => t.some((x) => x.t === 'command' && x.item.id === id)
+        ? t.map((x) => x.t === 'command' && x.item.id === id ? { ...x, item } : x)
+        : [...t, { t: 'command', item }]);
+    };
+    if (chatOnly(route)) return note('Bot Chat では新しい会話を始められません', 'error');
+    if (route.kind === 'native') {
+      if (route.action === 'compact') {
+        note('実行しています…', 'pending');
+        await compact(route.arg, note);
+        return;
+      }
+      if (route.action === 'stop' && !ownRef.current) return note('止める応答はありません');
+      if (depth) dismissCommand(id);
+      if (route.action === 'model') navigation.navigate('ModelPicker', { scope: 'bot', profile });
+      else if (route.action === 'stop') await stop();
+      return;
+    }
+    note('実行しています…', 'pending');
+    try {
+      const step = directiveStep(await runCommand(client, session, route.name, route.arg, profile), line, route.arg);
+      if (!alive.current || sid.current !== session) return dismissCommand(id);
+      if (step.kind === 'show') return note(step.text, step.tone);
+      if (step.kind === 'alias') {
+        if (depth >= 4) throw Error('コマンドの別名が循環しています');
+        return run(step.line, depth + 1, id);
+      }
+      // send() takes ownRef before its first await, including while staging attachments.
+      if (step.kind === 'send' && (ownRef.current || compactingRef.current)) {
+        note('応答または圧縮の実行中は送れません。終わってからもう一度送ってください', 'error');
+        return setText((v) => v || line);
+      }
+      if (step.notice) note(step.notice); else dismissCommand(id);
+      if (step.kind === 'prefill') setText((v) => v || step.text);
+      else await send(step.display, false, [], undefined, step.message);
+    } catch (e) {
+      note(slashErrorText(e), 'error');
+    }
+  }, [canWrite, client, profile, navigation, compact, stop, send, dismissCommand]);
+
+  const held = useRef<string | undefined>(undefined);
+  useEffect(() => { held.current ??= takeQuickSend(profile); }, [profile]);
+  useEffect(() => {
+    const value = held.current;
+    if (!value || (canWrite && phase === 'loading')) return;
+    held.current = undefined;
+    const ready = phase === 'ready' && sid.current && canWrite && online;
+    if (ready && routeSlash(value.trimStart())) void runSlash(value.trim());
+    else if (ready && !ownRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
+    else setText((v) => v ? `${value}\n${v}` : value);
+  }, [phase, canWrite, online, send, runSlash]);
+
   const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
   const data = useMemo(() => {
     const list: Row[] = [...base];
+    let olderCommands = 0;
     for (const x of tail) {
-      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) }
+      if (x.t === 'sent') {
+        const i = list.findIndex((v) => v.kind === 'user' && v.key === x.key);
+        const row = list[i];
+        if (row?.kind === 'user' && x.wire != null) list[i] = { ...row, text: x.text, wire: x.wire };
+        continue;
+      }
+      if (x.t === 'command') {
+        // An anchor outside the newest page (or before compaction) predates the visible transcript.
+        const i = x.before ? list.findIndex((v) => v.key === x.before) : list.length;
+        list.splice(i < 0 ? olderCommands++ : i, 0, { kind: 'command', key: x.item.id, item: x.item });
+        continue;
+      }
+      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, wire: x.wire, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) }
         : { kind: 'bot', key: 'live:' + x.id, ts: x.ts, text: x.started ? x.text : '', tools: x.tools, live: !x.done,
           thinking: x.thinking, thinkingDone: x.thinkingDone || x.done });
     }
@@ -593,8 +658,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // transcript keeps the earlier reply. A prompt whose attachments are only on the server is not offered again.
   const regenAttachments = useMemo(() => resendable(regenFrom?.attachments), [regenFrom]);
   const regen = useCallback(() => {
-    if (regenFrom) void send(regenFrom.text, false, regenAttachments);
-  }, [regenFrom, regenAttachments, send]);
+    // a skill turn read back from the transcript shows its invocation (`/work …`): run it again, never send it as is
+    if (regenFrom?.skill && regenFrom.wire == null) void runSlash(regenFrom.text);
+    else if (regenFrom) void send(regenFrom.text, false, regenAttachments, undefined, regenFrom.wire);
+  }, [regenFrom, regenAttachments, send, runSlash]);
   const canRegen = canWrite && online && !own && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
     && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);
@@ -613,21 +680,27 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
       case 'notice': return <Notice text={item.text} />;
+      case 'command': return <CommandRow item={item.item} onDismiss={dismissCommand} />;
       case 'card': return item.card.kind === 'approval'
         ? <ApprovalCard card={item.card} onAnswer={(v) => respond(item.card, v)} />
         : <ClarifyCard card={item.card} who={who} onAnswer={(v) => respond(item.card, v)} />;
       default: {
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
-        const sessionId = item.live !== undefined ? liveSessionId : history.sessionId;
+        const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
         return <BotTurn profile={profile} sessionId={sessionId} highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveSessionId, history.sessionId, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';
-  const canSend = (typed || draft.items.length > 0) && !draft.preparing && online && phase === 'ready' && !!sid.current && canWrite && !compacting;
+  const slashLine = routeSlash(text.trimStart()) ? text.trim() : null;
+  // Completion uses the canonical live session, not its current stored transcript segment.
+  const slash = useSlashCompletions(canWrite && sid.current ? text : '', sid.current, profile);
+  const completions = botCompletions(slash.items, slash.replaceFrom);
+  const canSend = online && phase === 'ready' && !!sid.current && canWrite
+    && (!!slashLine || ((typed || draft.items.length > 0) && !draft.preparing && !compacting));
   const stoppable = online && own?.gen != null && !own.stopping;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
   const retry = () => {
@@ -684,8 +757,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         {canWrite ? (
           <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
             placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
-            onSend={() => { hapticLight(); void send(text.trim(), true, draft.items); }} canSend={canSend}
-            running={!!own} canStop={stoppable} onStop={() => void stop()} />
+            onSend={() => {
+              hapticLight();
+              if (slashLine) { setText(''); void runSlash(slashLine); }
+              else void send(text.trim(), true, draft.items);
+            }} canSend={canSend}
+            running={!!own && !slashLine} canStop={stoppable} onStop={() => void stop()} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -698,6 +775,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           </View>
         )}
       </View>
+
+      {canWrite && completions.length > 0 ? (
+        <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
+      ) : null}
 
       {phase !== 'error' && !online && !search ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 4, top: top + 60, left: 0, right: 0, alignItems: 'center' }}>
@@ -742,7 +823,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
       {canWrite ? (
         <ContextSheet visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage} sessionId={phase === 'ready' ? sid.current ?? null : null}
-          running={running} offline={!online} compacting={compacting} onCompact={compact} profile={profile} />
+          running={running} offline={!online} compacting={compacting} onCompact={() => compact()} profile={profile} />
       ) : null}
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
