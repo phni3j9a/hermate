@@ -1,11 +1,11 @@
 import type { CanonicalPendingAdmission, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import { storedSubmission, type CommandItem } from '../chat/logic/thread';
-import type { Live } from './live-turn';
+import { liveFrame, type Live } from './live-turn';
 
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
  *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
-export type Mine = { t: 'mine'; key: string; text: string; wire?: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed';
+export type Mine = { t: 'mine'; key: string; admission?: string; text: string; wire?: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed';
   /** Park local attachments outside the visible list until the owner starts this input. */ reserved?: boolean;
   /** sent but not yet admitted (a first send or a retry): no lookalike row settles it */ held?: boolean };
 export type Tail = ({ t: 'live' } & Live) | Mine
@@ -20,24 +20,46 @@ export function pendingTail(tail: Tail[], pending: Partial<CanonicalPendingAdmis
   const next = tail.filter((x) => x.t !== 'mine' || !x.reserved || x.held || pending.some((p) => p?.input_id === x.key));
   for (const p of pending) {
     const key = p?.input_id;
-    if (typeof key !== 'string' || !key || p.display_kind === 'hidden') continue;
+    if (typeof key !== 'string' || !key || p.automation || p.display_kind === 'hidden') continue;
     const i = next.findIndex((x) => x.t === 'mine' && x.key === key);
     const local = next[i];
     if (p.status === 'queued' || p.steering) {
       if (local?.t === 'mine') next[i] = { ...local, problem: undefined, held: false, reserved: true };
       continue;
     }
-    if (p.status !== 'started' || (local?.t === 'mine' && !local.held && !local.problem && !local.reserved)) continue;
+    if (p.status !== 'started') continue;
+    const admission = p.admission_id;
+    if (local?.t === 'mine' && !local.held && !local.problem && !local.reserved) {
+      if (admission && !local.admission) next[i] = { ...local, admission };
+      continue;
+    }
     const { text, attachments } = splitAttachments(typeof p.text === 'string' ? p.text : '');
     if (local?.t === 'mine') next.splice(i, 1);
     else if ((!text && !attachments.length) || next.some((x) => x.t === 'sent' && x.submission === key)
       || rows.some((r) => r.role === 'user' && storedSubmission(r) === key)) continue;
     const turn = next.findIndex((x) => x.t === 'live' && x.id === p.admission_id);
     next.splice(turn < 0 ? next.length : turn, 0, local?.t === 'mine'
-      ? { ...local, problem: undefined, held: false, reserved: false, done: false }
-      : { t: 'mine', key, text, done: false, after: rows.at(-1)?.row_id ?? -1, ...(attachments.length && { attachments }) });
+      ? { ...local, admission, problem: undefined, held: false, reserved: false, done: false }
+      : { t: 'mine', key, admission, text, done: false, after: rows.at(-1)?.row_id ?? -1, ...(attachments.length && { attachments }) });
   }
   return next;
+}
+
+/** Another admission may already be running when we reconnect. Only judge rows seen before the read. */
+export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, started?: string): Tail[] {
+  return tail.filter((x) => {
+    if (!seen.has(tailKey(x))) return true;
+    if (x.t === 'live') return !idle && (!started || x.id === started);
+    return x.t !== 'mine' || x.held || x.problem || !x.admission || !started || x.admission === started;
+  });
+}
+
+/** A provisional prompt belongs to its answer even when a different device owns the stop button. */
+export function completeTail(tail: Tail[], admission: string): Tail[] {
+  return tail.map((x) => {
+    if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', {}, 0), t: 'live' };
+    return x.t === 'mine' && x.admission === admission ? { ...x, done: true } : x;
+  });
 }
 
 /** When a prompt moves into history, pin the local command results before it to its stored row. Each stored row

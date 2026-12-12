@@ -189,13 +189,19 @@ function tool(id: string, name: string): ToolPart {
     endedAt: null,
   };
 }
+/** _settle_cancelled publishes a completion for the reservation, not the execution ahead of it. */
+export function queueCompletion(e: GatewayEvent) {
+  if (e.type !== 'message.complete' || !e.admission_id || e.execution_generation != null) return false;
+  const outcome = obj(e.payload).outcome;
+  return outcome === 'cancelled' || outcome === 'steered';
+}
 /** Park local attachments and display text until the claim, not in the visible conversation. */
 export const visibleItems = (items: ThreadItem[]) => items.filter((i) => i.type !== 'user' || !i.reserved);
 function pendingUsers(items: ThreadItem[], pending: Wire[]) {
   const next = items.filter((i) => i.type !== 'user' || !i.reserved || i.status !== 'sent' || pending.some((p) => p?.input_id === i.submissionId));
   for (const p of pending) {
     const id = str(p?.input_id);
-    if (!id || p.display_kind === 'hidden') continue;
+    if (!id || p.automation || p.display_kind === 'hidden') continue;
     const index = next.findIndex((i) => i.type === 'user' && i.submissionId === id);
     const local = next[index];
     if (local?.type === 'user' && !local.reserved && local.status === 'sent') continue;
@@ -409,6 +415,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   }
   const e = a.event;
   if (e.session_id !== s.sessionId || (e.seq !== undefined && e.seq <= s.lastSeq)) return s;
+  if (queueCompletion(e)) return { ...s, lastSeq: e.seq ?? s.lastSeq };
   const p = obj(e.payload),
     type: string = e.type;
   // a turn's late (replayed) complete must not put back what a newer reading replaced

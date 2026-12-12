@@ -14,7 +14,7 @@ export type QueueRow = {
 export function queueRows(pending: unknown, runningGeneration: number | null): QueueRow[] {
   if (!Array.isArray(pending)) return [];
   return pending.flatMap((p): QueueRow[] => {
-    if (!p || typeof p.admission_id !== 'string' || !p.admission_id || p.display_kind === 'hidden') return [];
+    if (!p || typeof p.admission_id !== 'string' || !p.admission_id || p.automation || p.display_kind === 'hidden') return [];
     const status = p.status === 'queued' || p.status === 'started' || p.status === 'terminal' ? p.status : 'unknown';
     const generation = Number.isSafeInteger(p.execution_generation) ? p.execution_generation : null;
     const steering = p.steering === true;
@@ -43,6 +43,7 @@ export type BusyResult =
   | { ok: false; reason: string; message: string; stale: boolean; undelivered: boolean };
 
 const messages = new Map([
+  ['storage_unavailable', '操作結果が不明です。会話と予約の状態を確認してください'],
   ['admission_started', '予約はすでに開始または終了しています'],
   ['admission_conflict', '送信IDが別の予約に使われています'],
   ['not_found', '予約または会話が見つかりません'],
@@ -100,7 +101,10 @@ export async function busyControl(t: ChatTransport, id: string, action: BusyActi
   } catch (error) {
     const reason = jsonRpcErrorReason(error);
     if (typeof reason !== 'string') throw error;
-    if (action.kind === 'replace') ledger?.delete(action.submissionId);
+    // Storage can fail after commit (old admission settlement/media release). Keep the id for pending/receipt.
+    if (action.kind === 'replace' && !ledger?.get(action.submissionId)?.admission &&
+      ['admission_started', 'admission_conflict', 'unsupported_control', 'not_found', 'invalid_params', 'permission_denied', 'queue_full'].includes(reason))
+      ledger?.delete(action.submissionId);
     return refusal(reason, action.kind === 'steer' && isUndeliveredCorrectionRefusal(error));
   }
 }

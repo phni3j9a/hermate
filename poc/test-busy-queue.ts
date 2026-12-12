@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { pendingTail, settleTail, type Mine, type Tail } from '../src/features/bots/chat-tail';
+import { completeTail, pendingTail, resumeTail, settleTail, tailKey, type Mine, type Tail } from '../src/features/bots/chat-tail';
 import { newLive } from '../src/features/bots/live-turn';
 import { cancelPrompt, chatProfile, replaceQueued, steerQueued, steerSession } from '../src/features/chat/logic/api';
 import { busyControl, queueRows, type BusyAction } from '../src/features/chat/logic/queue';
 import { confirmSubmission, submitPayload, type Ledger } from '../src/features/chat/logic/submission';
-import { initialThread, threadReducer, visibleItems, type ThreadAction, type Wire } from '../src/features/chat/logic/thread';
+import { canStop, initialThread, queueCompletion, threadReducer, visibleItems, type ThreadAction, type Wire } from '../src/features/chat/logic/thread';
 import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 
@@ -75,6 +75,21 @@ reply = Error('timeout');
 await assert.rejects(busyControl(client, 's', replace, profile, retryLedger), /timeout/);
 assert.equal(retryLedger.get('new')?.payload.text, '修正');
 assert.deepEqual(calls.splice(0).map(([m]) => m), ['prompt.replace_queued', 'prompt.replace_queued']);
+// The old admission's retirement can fail after the edit commits, before or after pending confirms it.
+for (const early of [false, true]) {
+  const entries: Ledger = new Map();
+  reply = new JsonRpcGatewayError('storage', { data: { reason: 'storage_unavailable' } });
+  const result = busyControl(client, 's', replace, profile, entries);
+  if (early) entries.get('new')!.admission = 'b'; // Bot publishPending while replace is in flight
+  const error = await result;
+  assert.ok(!error.ok && error.stale);
+  assert.equal(entries.get('new')?.payload.text, replace.text);
+  assert.equal(entries.get('new')?.admission, early ? 'b' : undefined);
+  const c = await confirmSubmission(client, 's', 'new', entries.get('new')?.admission,
+    [{ ...pending, admission_id: 'b', input_id: 'new', status: 'started', text: replace.text }], profile);
+  assert.equal(c.admission, 'b');
+  assert.deepEqual(calls.splice(0).map(([m]) => m), ['prompt.replace_queued']);
+}
 // Bot: an uncertain reservation confirmed via pending is not another user turn until it starts.
 const botPending = { input_id: 'input', admission_id: 'a', status: 'queued', text: payload.text } as const;
 const local: Mine = { t: 'mine', key: 'input', text: payload.text, after: 1, done: false, problem: 'uncertain',
@@ -91,6 +106,21 @@ assert.deepEqual(pendingTail(claimed, [botStarted], []), claimed); // repeated s
 assert.deepEqual(pendingTail([live], [{ ...botStarted, steering: true }], []), [live]);
 const replacement = { ...botStarted, input_id: 'new', admission_id: 'b', text: ledger.get('new')!.payload.text };
 assert.deepEqual(pendingTail(parked, [replacement], []).map((x) => x.t === 'mine' && [x.key, x.text]), [['new', '修正']]);
+// A streamed before disconnect. B already owns the session on resume, even if its start beat the snapshot.
+const other: Tail = { ...newLive('b', 11), t: 'live' };
+const seen = new Set(claimed.map(tailKey));
+assert.deepEqual(resumeTail(claimed, seen, false, 'a'), claimed);
+const resumed = pendingTail(resumeTail([...claimed, other], seen, false, 'b'), [replacement], []);
+assert.deepEqual(resumed.map(tailKey), ['mine:new', 'l:b']);
+assert.deepEqual(settleTail(resumed, [{ role: 'assistant', text: 'stored A' }], new Set(), true), resumed);
+// B was submitted elsewhere (no ledger/own). The user row is already outside the latest page.
+const done = completeTail(resumed, 'b');
+assert.ok(done.every((x) => 'done' in x && x.done));
+const latest = Array.from({ length: 50 }, (_, i) => ({ role: 'assistant' as const, row_id: i + 10, text: 'B' }));
+assert.deepEqual(settleTail(done, latest, new Set(done.map(tailKey)), false), []);
+const automation = { ...botStarted, automation: true, text: '[Cronjob "daily" output — scheduled job, not the user.]' };
+assert.deepEqual(queueRows([{ ...automation, status: 'queued', controls: [] }, automation], 8), []);
+assert.deepEqual(pendingTail([live], [automation], []), [live]);
 const botStored = { role: 'user', row_id: 2, text: local.text, display_metadata: { submission_id: 'input' } } as const;
 assert.deepEqual(settleTail(parked, [{ ...botStored, display_metadata: null }], new Set(), false), parked);
 assert.deepEqual(settleTail(claimed, [{ ...botStored, display_metadata: { submission_id: 'other' } }], new Set(), false), claimed);
@@ -185,6 +215,24 @@ act({ type: 'refreshPending', previous: before, snapshot: { ...snap, pending: []
 assert.equal(state.generation, 7);
 assert.equal(state.pending[0].status, 'started');
 assert.deepEqual(visible(), ['次の依頼', 'assistant']);
+// Cancel/replace B: the pending list changes before B's generation-less completion. A still runs.
+for (const outcome of ['cancelled', 'steered']) {
+  info({ pending: [started, { ...pending, admission_id: 'b', input_id: 'new' }] });
+  info({ pending: [started], running: true, execution_generation: 7 });
+  const event = { type: 'message.complete', session_id: 's', seq: state.lastSeq + 1, admission_id: 'b', payload: { text: '', outcome } } as const;
+  assert.ok(queueCompletion(event)); // same gate for Bot resume marks and busy state
+  act({ type: 'event', event });
+  assert.equal(state.lastSeq, event.seq);
+  assert.ok(canStop(state) && state.running && state.generation === 7);
+  assert.deepEqual(visible(), ['次の依頼', 'assistant']);
+  assert.ok(!queueCompletion({ ...event, admission_id: 'a', execution_generation: 7 }));
+}
+act({ type: 'event', event: { type: 'message.complete', session_id: 's', seq: state.lastSeq + 1,
+  admission_id: 'a', execution_generation: 7, payload: { status: 'complete' } } });
+assert.ok(!state.running && !canStop(state));
+act({ type: 'snapshot', snapshot: { ...snap, pending: [automation] } });
+info({ pending: [automation] });
+assert.deepEqual(visible(), []);
 const stored = { role: 'user', text: '次の依頼', row_id: 31, display_metadata: { submission_id: 'input' } };
 act({ type: 'snapshot', snapshot: { ...snap, display_messages: [stored], pending: [started] } });
 assert.deepEqual(visible(), ['次の依頼']);

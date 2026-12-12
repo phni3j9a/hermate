@@ -37,10 +37,10 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
-import type { CommandItem, ToolPart } from '../chat/logic/thread';
+import { queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
-import { pendingTail, settleTail, tailKey, type Mine, type Tail } from './chat-tail';
+import { completeTail, pendingTail, resumeTail, settleTail, tailKey, type Mine, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -190,7 +190,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setTail((t) => pendingTail(t, list, stored));
     for (const p of list) {
       const key = p?.input_id;
-      if (typeof key !== 'string') continue;
+      if (typeof key !== 'string' || p.automation) continue;
       const entry = ledger.current.get(key);
       if (entry?.session !== session) continue;
       const admission = p.admission_id;
@@ -258,14 +258,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
-        // whatever streamed has ended when the server is idle: its rows come with the reload. Ours stay while
-        // they are unconfirmed (uncertain), refused (failed) or still pending.
-        setTail((t) => t.flatMap((x): Tail[] => {
-          if (x.t === 'command' || x.t === 'sent' || !seen.has(tailKey(x))) return [x];
-          if (x.t === 'live') return idle ? [] : [x];
+        const list = newer && mark.pendingSeq != null && mark.pendingSeq > snap.last_sequence ? mark.pending : snap.pending;
+        const started = list?.find((p) => p.status === 'started' && !p.steering);
+        setTail((t) => resumeTail(t, seen, idle, started?.admission_id).flatMap((x): Tail[] => {
+          if (x.t !== 'mine' || !seen.has(tailKey(x))) return [x];
           const c = checked.get(x.key);
           if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
-          if (c?.outcome === 'sent' && !pendingFor(snap.pending, x.key)) return [{ ...x, problem: undefined, held: false, done: idle }];
+          if (c?.outcome === 'sent' && !pendingFor(list, x.key)) return [{ ...x, problem: undefined, held: false, done: idle }];
           if (c?.outcome === 'sent') return [x]; // publishPending will position it or keep it reserved
           if (c && idle) return [{ ...x, problem: 'uncertain', held: false }];
           return x.problem || !idle ? [x] : [{ ...x, done: true }];
@@ -275,10 +274,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         else if (idle) setOwn(null);
         else if (cur) {
           const c = checked.get(cur.submission), admission = cur.admission ?? c?.admission;
-          const gen = cur.gen ?? c?.generation ?? snap.pending?.find((a) => a.admission_id === admission)?.execution_generation;
-          // its message.complete came before we knew its admission
+          const gen = cur.gen ?? c?.generation ?? list?.find((a) => a.admission_id === admission)?.execution_generation;
           if (c?.outcome === 'failed') setOwn(null);
-          else if (over(admission) || c?.result?.status === 'terminal') finish({ ...cur, admission });
+          else if (over(admission) || c?.result?.status === 'terminal' || (started && admission && started.admission_id !== admission))
+            finish({ ...cur, admission });
           else if (admission !== cur.admission || gen !== cur.gen) setOwn({ ...cur, admission, gen: typeof gen === 'number' ? gen : undefined });
         } else {
           // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
@@ -286,7 +285,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
           if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
         }
-        const list = newer && mark.pendingSeq != null && mark.pendingSeq > snap.last_sequence ? mark.pending : snap.pending;
         publishPending(id, list ?? [], busyRef.current);
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
@@ -341,9 +339,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }, [cards, profile]);
 
-  const live = useCallback((id: string, fn: (l: Live) => Live, create = true) => setTail((t) => {
+  const live = useCallback((id: string, fn: (l: Live) => Live) => setTail((t) => {
     const i = t.findIndex((x) => x.t === 'live' && x.id === id);
-    if (i < 0) return create ? [...t, { ...fn(newLive(id, Date.now() / 1000)), t: 'live' }] : t;
+    if (i < 0) return [...t, { ...fn(newLive(id, Date.now() / 1000)), t: 'live' }];
     const next = t.slice();
     next[i] = { ...fn(t[i] as Live), t: 'live' };
     return next;
@@ -352,6 +350,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   useEffect(() => client.onEvent((e) => {
     if (e.profile && e.profile !== profile) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
+    const queueOnly = queueCompletion(e);
     // Frames can beat the resume that names this session. A later delta must not erase a pending snapshot.
     if (e.session_id && typeof e.seq === 'number') {
       const m = marks.current.get(e.session_id);
@@ -359,11 +358,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         ...(m?.epoch === e.replay_epoch && m), epoch: e.replay_epoch, seq: e.seq,
         ...(Array.isArray(p.pending) && { pending: p.pending, pendingSeq: e.seq }),
         ...(typeof p.running === 'boolean' && { running: p.running }),
-        ...(type === 'message.start' && { running: true }), ...(type === 'message.complete' && { running: false }),
+        ...(type === 'message.start' && { running: true }), ...(type === 'message.complete' && !queueOnly && { running: false }),
         generation: p.execution_generation ?? e.execution_generation ?? (m?.epoch === e.replay_epoch ? m?.generation : undefined),
       });
     }
-    if (!sid.current || e.session_id !== sid.current) return;
+    if (queueOnly || !sid.current || e.session_id !== sid.current) return;
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
       if (fence.current.generation !== e.execution_generation) {
@@ -395,7 +394,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         break;
       case 'message.complete':
         setBusy(false);
-        if (id) { ended.current.add(id); live(id, (l) => liveFrame(l, 'message.complete', p, 0), false); }
+        if (id) { ended.current.add(id); setTail((t) => completeTail(t, id)); }
         if (o && (!id || o.admission === id)) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');
