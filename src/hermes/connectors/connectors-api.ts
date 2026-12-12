@@ -325,18 +325,22 @@ function settledAccount(
   after: ConnectorAccountRow[], prior: ConnectorAccountRow[] | null, id: string | null | undefined, alias: string | undefined,
   reconnect: boolean,
 ): ConnectorAccountRow | null | typeof UNSURE {
-  // live accounts active now that were not active before (null: no before-picture to compare with)
-  const fresh = prior && after.filter((a) => !a.disabled && a.status === 'active'
-    && !prior.some((p) => p.connection_id === a.connection_id && p.status === 'active'));
-  const only = (rows: ConnectorAccountRow[] | null) => (!rows || rows.length > 1 ? UNSURE : rows[0] ?? null);
+  const live = after.filter((a) => !a.disabled);
+  const was = (a: ConnectorAccountRow) => prior?.find((p) => p.connection_id === a.connection_id);
+  // live accounts active now that were not before (only with a before-picture)
+  const fresh = prior ? live.filter((a) => a.status === 'active' && was(a)?.status !== 'active') : null;
+  const one = (rows: ConnectorAccountRow[] | null | undefined) => (rows?.length === 1 ? rows[0] : UNSURE);
   if (id) {
     const row = after.find((a) => a.connection_id === id);
-    // a reconnect may retire the repaired account and carry on as a new one
-    return row?.disabled ? only(fresh && fresh.filter((a) => a.connection_id !== id)) : row ?? null;
+    // a reconnect may retire the repaired account and go on as a new one under the same name
+    return row?.disabled ? one(fresh?.filter((a) => (a.alias ?? null) === (row.alias ?? null))) : row ?? null;
   }
-  if (alias) return after.find((a) => !a.disabled && a.alias === alias) ?? null;
-  // a plain connect makes an unnamed account; another device's named one must not pass for it
-  return only(fresh && (reconnect ? fresh : fresh.filter((a) => !a.alias)));
+  if (alias) return live.find((a) => a.alias === alias) ?? null;
+  if (!fresh) return UNSURE;
+  // a reconnect repairs an account that was there before; a plain connect makes an unnamed one
+  if (reconnect) return one(fresh.filter(was));
+  const unnamed = fresh.filter((a) => !a.alias);
+  return unnamed.length > 1 ? UNSURE : unnamed[0] ?? null;
 }
 
 /**
@@ -347,12 +351,12 @@ function settledAccount(
  */
 export async function runConnectFlow(c: ConnectorClient, slug: string, o: ConnectFlowOptions): Promise<ConnectOutcome> {
   const { profile } = o;
-  // The accounts before the sign-in, read beside the start (so before the browser opens): they tell what a sign-in
-  // that settled out of sight did when no status named its account.
-  const [start, prior] = await Promise.all([
-    startConnect(c, slug, profile, o.reconnect ?? false, o.address),
-    connectorAccounts(c, profile, slug).then((r) => r.accounts, () => null),
-  ]);
+  const starting = startConnect(c, slug, profile, o.reconnect ?? false, o.address);
+  // The accounts before the sign-in, read beside the start; the browser opens only once they are in (or failed), so
+  // they predate it. They tell what a sign-in that settled out of sight did when no status named its account.
+  let prior: ConnectorAccountRow[] | null | undefined; // undefined: still reading
+  const before = connectorAccounts(c, profile, slug).then((r) => r.accounts ?? null, () => null).then((rows) => { prior = rows; });
+  const start = await starting;
   o.onStarted?.(start.op_id);
   const targetOf = (s: ConnectionOperationStatus) => s.targets.find((t) => t.name === slug) ?? s.targets[0] ?? null;
   const done = (s: ConnectionOperationStatus) => {
@@ -367,7 +371,14 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
     return { ok: t?.state === 'connected', target: t && id ? { ...t, connection_id: id } : t, status: s };
   };
   if (done(start)) return outcome(start);
+  // listening from the start: an operation reused from another device may settle while the accounts are still read
+  let heard: (s: ConnectionOperationStatus) => void = () => {};
+  const update = new Promise<ConnectionOperationStatus>((resolve) => { heard = resolve; });
+  const off = c.on?.('connection.update', ({ payload }) => {
+    if (payload?.op_id === start.op_id && done(payload)) heard(payload);
+  });
   const step = async (): Promise<ConnectionOperationStatus | typeof GONE | null> => {
+    await before; // raced against cancel and connection.update like any poll
     try {
       last = await operationStatus(c, start.op_id, profile);
     } catch (e) {
@@ -390,20 +401,15 @@ export async function runConnectFlow(c: ConnectorClient, slug: string, o: Connec
     });
     const t = targetOf(last);
     const id = t?.connection_id ?? (o.reconnect ? o.address?.connectionId : undefined);
-    const row = settledAccount(rows.filter((a) => a.connector === slug), prior, id, o.address?.alias, !!o.reconnect);
+    const row = settledAccount(rows.filter((a) => a.connector === slug), prior ?? null, id, o.address?.alias, !!o.reconnect);
     if (row === UNSURE) throw Error(CONNECT_UNSURE);
     const ok = row?.status === 'active' && !row.disabled;
     const state: ConnectionTargetState = ok ? 'connected' : 'not_connected';
     return { ok, target: t ? { ...t, state, connection_id: row?.connection_id ?? t.connection_id } : null, status: { ...last, settled: true } };
   };
 
-  let heard: (s: ConnectionOperationStatus) => void = () => {};
-  const update = new Promise<ConnectionOperationStatus>((resolve) => { heard = resolve; });
-  const off = c.on?.('connection.update', ({ payload }) => {
-    if (payload?.op_id === start.op_id && done(payload)) heard(payload);
-  });
   // a slow prepare answers without the link; a later status carries it
-  const urlOf = () => last.targets.find((t) => t.connect_url)?.connect_url;
+  const urlOf = () => (prior === undefined ? null : last.targets.find((t) => t.connect_url)?.connect_url);
   try {
     let end: ConnectionOperationStatus | typeof GONE;
     try {

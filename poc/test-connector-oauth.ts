@@ -145,6 +145,18 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   });
   await assert.rejects(runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll }),
     (e: Error) => e.message === CONNECT_UNSURE);
+  // …retired with no replacement under its name: cannot tell (not "failed")
+  reset(gateway([op('initiated', { connection_id: 'c7' })], [acct('c7', 'expired')], [{ ...acct('c7', 'expired'), disabled: true }, acct('w1', 'active', 'work')]));
+  await assert.rejects(runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll }),
+    (e: Error) => e.message === CONNECT_UNSURE);
+  // reconnect from the list (no address) and no status naming the account: the account that was there and is active again
+  reset(gateway([], [acct('c7', 'expired'), acct('c1', 'active')], [acct('c7', 'active'), acct('c1', 'active')], op('initiated', { connection_id: undefined })));
+  const fromList = await runConnectFlow(watched, 'gmail', { reconnect: true, openUrl: async () => {}, ...fastPoll });
+  assert.equal(fromList.ok, true);
+  assert.equal(fromList.target?.connection_id, 'c7');
+  // …while another device adds `work` and c7 stays expired: not taken for the repair
+  reset(gateway([], [acct('c7', 'expired')], [acct('c7', 'expired'), acct('w1', 'active', 'work')], op('initiated', { connection_id: undefined })));
+  await assert.rejects(runConnectFlow(watched, 'gmail', { reconnect: true, openUrl: async () => {}, ...fastPoll }), (e: Error) => e.message === CONNECT_UNSURE);
   // still expired (the user closed the page): not connected, said plainly
   reset(gateway([], [acct('c7', 'expired')], [acct('c7', 'expired')], op('initiated', { connection_id: 'c7' })));
   const still = await runConnectFlow(watched, 'gmail', { reconnect: true, address: { connectionId: 'c7' }, openUrl: async () => {}, ...fastPoll });
@@ -269,6 +281,47 @@ assert.equal(describeError(unknownOp()), 'この接続の手続きはもう終�
   assert.equal((await runConnectFlow(watched, 'gmail', { openUrl: async () => assert.fail('no browser') })).ok, true);
   assert.deepEqual(calls.map((c) => c.method), ['connectors.connect', 'connectors.accounts']);
   assert.equal(listening, 0);
+}
+
+// ---------------------------------------------------------------- the before-picture is read before the browser opens
+{
+  // the browser waits for it; cancel while it is still out ends the flow at once and gives the operation up
+  const ac = new AbortController();
+  let release = () => {};
+  reset((m) => {
+    if (m === 'connectors.connect' || m === 'connectors.operation.status') return op('initiated');
+    if (m === 'connectors.accounts') return new Promise((res) => { release = () => res({ accounts: [] }); });
+    return { status: 'ok' };
+  });
+  const run = runConnectFlow(watched, 'gmail', { signal: ac.signal, openUrl: async () => assert.fail('opened before the accounts were in'), ...fastPoll });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(count('connectors.operation.status'), 0, 'no poll before the accounts are in');
+  ac.abort();
+  await assert.rejects(run, FlowCancelled);
+  assert.equal(gaveUp(), true, 'given up without waiting for the accounts');
+  assert.equal(listening, 0);
+  release();
+  // a settlement heard meanwhile (an operation reused from another device) ends it without the browser
+  reset((m) => {
+    if (m === 'connectors.connect' || m === 'connectors.operation.status') return op('initiated');
+    if (m === 'connectors.accounts') return new Promise(() => {});
+    return { status: 'ok' };
+  });
+  const reused = runConnectFlow(watched, 'gmail', { openUrl: async () => assert.fail('no browser for a settled operation'), ...fastPoll });
+  await new Promise((r) => setTimeout(r, 10));
+  emit({ ...op('connected'), settled: true });
+  assert.equal((await reused).ok, true);
+  assert.equal(listening, 0);
+  // once they are in, the browser opens
+  const opened: string[] = [];
+  reset((m) => {
+    if (m === 'connectors.connect') return op('initiated');
+    if (m === 'connectors.operation.status') return opened.length ? { ...op('connected'), settled: true } : op('initiated');
+    if (m === 'connectors.accounts') return new Promise((res) => setTimeout(() => res({ accounts: [] }), 20));
+    return { status: 'ok' };
+  });
+  assert.equal((await runConnectFlow(watched, 'gmail', { openUrl: async (u) => { opened.push(u); }, ...fastPoll })).ok, true);
+  assert.deepEqual(opened, ['https://portal.example/auth']);
 }
 
 // ---------------------------------------------------------------- refusals and cancel still end the flow
