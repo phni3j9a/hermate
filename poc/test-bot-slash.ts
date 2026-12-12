@@ -71,23 +71,28 @@ assert.deepEqual(settleTail([mine, command], page, new Set([tailKey(mine)]), fal
 for (const x of [{ ...mine, held: true }, { ...mine, problem: 'uncertain' as const }, { ...mine, problem: 'failed' as const }, { ...mine, after: 6 }])
   assert.deepEqual(settleTail([command, x], page, new Set(), false), [command, x]);
 assert.deepEqual(settleTail([mine], [{ ...page[0], text: mine.text }], new Set(), false), [mine]);
-assert.deepEqual(settleTail([command, { ...mine, wire: undefined, text: 'BODY', done: true }], page, new Set(), true), [anchored[0]]);
+const plain = (x: Mine): Mine => ({ ...x, wire: undefined, text: 'BODY' });
+assert.deepEqual(settleTail([command, { ...plain(mine), done: true }], page, new Set(), true), [anchored[0], { t: 'sent', key: '6', text: 'BODY' }]);
 // Two matching invocations before a refresh must not share the same stored row.
 const repeated = settleTail([mine, command, { ...mine, key: 's2' }], [...page, { ...page[0], row_id: 8 }], new Set(), false);
 assert.deepEqual(repeated, [anchored[1], { ...command, before: '8' }, { ...anchored[1], key: '8' }]);
 assert.deepEqual(settleTail(repeated, page, new Set(), true), repeated);
-// Before the second of two identical prompts is stored, it does not take the first one's row.
-const second: Mine = { ...mine, key: 's2' };
-const first = settleTail([mine, command, { ...second, held: true }], page, new Set(), false);
-assert.deepEqual(first, [anchored[1], command, { ...second, held: true, after: 6 }]);
-// ...nor in the next read, once it is admitted and stored (plain prompts, which leave no `sent` entry, too)
+// A row settled in one read stays taken in the next (plain prompts too): a later identical prompt waits for its own.
 const later = [...page, { ...page[0], row_id: 8 }];
-assert.deepEqual(settleTail(first.map((x) => x.t === 'mine' ? { ...x, held: false } : x), later, new Set(), false),
-  [anchored[1], { ...command, before: '8' }, { ...anchored[1], key: '8' }]);
-const plain = (x: Mine): Mine => ({ ...x, wire: undefined, text: 'BODY' });
-const next = settleTail([plain(mine), command, { ...plain(second), held: true }], page, new Set(), false);
-assert.deepEqual(next, [command, { ...plain(second), held: true, after: 6 }]);
-assert.deepEqual(settleTail(next.map((x) => x.t === 'mine' ? { ...x, held: false } : x), later, new Set(), false), [{ ...command, before: '8' }]);
+const admitted = (list: Tail[]) => list.map((x) => (x.t === 'mine' ? { ...x, held: false, problem: undefined } : x));
+for (const m of [mine, plain(mine)]) {
+  const second: Mine = { ...m, key: 's2', held: true };
+  const first = settleTail([m, command, second], page, new Set(), false);
+  const sent = (key: string) => ({ t: 'sent', key, text: m.text, ...(m.wire != null && { wire: m.wire }) });
+  assert.deepEqual(first, [sent('6'), command, second]);
+  assert.deepEqual(settleTail(admitted(first), later, new Set(), false), [sent('6'), { ...command, before: '8' }, sent('8')]);
+}
+// Uncertain replays may be stored out of order: B (row 6) is confirmed after A, replayed later, took row 8.
+const a: Mine = { ...plain(mine), key: 'a', text: 'a', problem: 'uncertain' }, b: Mine = { ...mine, key: 'b', problem: 'uncertain' };
+const replayed = settleTail(admitted([a, command]).concat(b), [...page, { role: 'user', text: 'a', row_id: 8 }], new Set(), false);
+assert.deepEqual(replayed, [{ t: 'sent', key: '8', text: 'a' }, command, b]);
+assert.deepEqual(settleTail(admitted(replayed), [...page, { role: 'user', text: 'a', row_id: 8 }], new Set(), false),
+  [{ t: 'sent', key: '8', text: 'a' }, { ...command, before: '6' }, { t: 'sent', key: '6', text: mine.text, wire: mine.wire }]);
 // A stored skill turn shown as its invocation is marked, so regenerate runs the command instead of sending it as is.
 const stored = buildChatItems([{ role: 'user', text: '/work x', row_id: 9, display_kind: 'skill_invocation' }, { role: 'user', text: 'hi', row_id: 10 }] as never, new Date());
 assert.deepEqual(stored.filter((r) => r.kind === 'user').map((r) => r.kind === 'user' && r.skill), [true, undefined]);

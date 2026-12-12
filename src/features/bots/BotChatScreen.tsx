@@ -595,7 +595,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (x.t === 'sent') {
         const i = list.findIndex((v) => v.kind === 'user' && v.key === x.key);
         const row = list[i];
-        if (row?.kind === 'user') list[i] = { ...row, text: x.text, wire: x.wire };
+        if (row?.kind === 'user' && x.wire != null) list[i] = { ...row, text: x.text, wire: x.wire };
         continue;
       }
       if (x.t === 'command') {
