@@ -43,7 +43,8 @@ export interface ToolItem { key: string; name: string; label: string; done: bool
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[] }
-  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools: ToolItem[]; live?: boolean }
+  // `thinking`: the reasoning the turn stored or streamed (S-7), only what arrived; `thinkingDone` false while it streams
+  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools: ToolItem[]; live?: boolean; thinking?: string; thinkingDone?: boolean }
   | { kind: 'notice'; key: string; text: string; ts?: number };
 function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
@@ -82,7 +83,12 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
         bot = { kind: 'bot', key, ts, text: '', tools }; tools = []; items.push(bot);
       }
       if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
-      else if (text) bot.text += (bot.text ? '\n\n' : '') + text;
+      else {
+        if (text) bot.text += (bot.text ? '\n\n' : '') + text;
+        // the assistant rows' stored reasoning sidecar (session.transcript), as the normal chat reads it
+        const reasoning = r.reasoning || (typeof r.reasoning_content === 'string' ? r.reasoning_content : '');
+        if (reasoning) bot.thinking = (bot.thinking ? bot.thinking + '\n\n' : '') + reasoning;
+      }
     } else if (kind === 'user') {
       bot = undefined; tools = [];
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names

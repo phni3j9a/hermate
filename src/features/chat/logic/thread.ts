@@ -140,6 +140,10 @@ const isSettled = (s: ThreadState, ad?: string | null, g?: number | null) => {
   return !!key && s.settled.includes(key);
 };
 export const planCatchUp = (v: Wire) => (v.truncated || v.snapshot_required ? 'resume' : 'apply');
+/** The model's reasoning as delivered, folded under a turn. `thinking.delta` is not: it carries the quiet-mode
+ *  spinner line ("(•‿•) pondering...", "" to clear) and provider-wait notices (agent/turn_iteration_prep.py,
+ *  tui_gateway/agent_callbacks.py), which Desktop shows as a passing status, never in the transcript. */
+export const isReasoningDelta = (type: string) => type === 'reasoning.delta';
 export function receiptOutcome(r: Wire): 'failed' | 'sent' | 'uncertain' {
   if (r.status === 'terminal')
     return ['failed', 'rejected', 'cancelled'].includes(str(r.outcome)) ? 'failed' : 'sent';
@@ -440,7 +444,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
     last = parts.at(-1);
   if (last?.type === 'thinking' && !['reasoning.delta', 'thinking.delta'].includes(type))
     parts[parts.length - 1] = { ...last, done: true };
-  if (type.endsWith('.delta')) {
+  if (type === 'message.delta' || isReasoningDelta(type)) {
     const thinking = type !== 'message.delta';
     if ((thinking && last?.type === 'thinking') || (!thinking && last?.type === 'text'))
       parts[parts.length - 1] = { ...last, text: last.text + str(p.text) };

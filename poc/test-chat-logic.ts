@@ -132,7 +132,8 @@ assert(T.canStop(state));
 event('message.delta', { text: 'hello' });
 event('message.delta', { text: 'oops' }, { seq });
 assert.equal(T.lastAssistantText(state), 'hello');
-assert.deepEqual(turn().parts[0], { type: 'thinking', text: 'ab', done: true });
+// S-7: only reasoning.delta is folded; thinking.delta is the spinner / wait line, not reasoning
+assert.deepEqual(turn().parts[0], { type: 'thinking', text: 'b', done: true });
 event('tool.start', { tool_id: 't', name: 'terminal', args: { cmd: 'x' } });
 event('tool.progress', { tool_id: 't', message: 'progress' });
 event('tool.complete', { tool_id: 't', result: { exit_code: 3 }, result_text: 'err' });

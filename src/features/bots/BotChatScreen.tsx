@@ -3,13 +3,16 @@
 // swapped for the stored rows once message.complete says they are persisted, which is also how other surfaces'
 // turns (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
 // The + attaches photos and files (D-ChatRich) and the mic dictates into the box (D-ChatDictate, no voice chat).
+// S-6: a prompt whose answer was lost stays on screen as uncertain and is only ever retried by hand, as the same
+// submission (logic/submission.ts, shared with the normal chat). S-7: the reasoning as delivered folds under its
+// turn, and the header's context ring opens the normal chat's context sheet (breakdown, compaction).
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, type ChatItem, type ToolItem } from '../../hermes/bots/canonical-chat';
+import { buildChatItems, openCanonicalChat, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { markSeen } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -17,7 +20,13 @@ import type { StoredTranscriptResult, TranscriptMessage } from '../../hermes/ven
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { promptText, splitAttachments, stageAttachments, type Attachment } from '../chat/logic/attachments';
+import { compressSession } from '../chat/logic/api';
+import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
+import { slashErrorText } from '../chat/logic/slash';
+import { confirmSubmission, payloadFor, pendingFor, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
+import { ContextIndicator } from '../chat/thread/ContextIndicator';
+import { ContextSheet } from '../chat/thread/ContextSheet';
 import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
@@ -31,47 +40,25 @@ import { reportAttention, updateBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
 import { liveBotSession, useBot } from './use-bot';
+import { liveFrame, newLive, type DetailTool, type Live, type Loose } from './live-turn';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
-/** A turn streaming in (ours or another surface's), keyed by its admission_id. */
-type DetailTool = ToolItem & Partial<Pick<ToolPart, 'args' | 'output' | 'progress' | 'startedAt' | 'endedAt'>>;
-interface Live { id: string; text: string; tools: DetailTool[]; started: boolean; done: boolean; ts: number }
-/** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. */
-type Tail = ({ t: 'live' } & Live) | { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[] };
+/** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
+ *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
+type Mine = { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed' };
+/** A turn streaming in (ours or another surface's, keyed by its admission_id), or a bubble of ours. */
+type Tail = ({ t: 'live' } & Live) | Mine;
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
 interface Own { submission: string; text: string; admission?: string; gen?: number; stopping?: boolean }
-type Row = ChatItem | { kind: 'card'; key: string; card: Prompt };
-/** The event payload fields this screen reads (the union of the turn / tool / prompt payloads). */
-interface Loose {
-  text?: unknown; tool_id?: string; name?: string; context?: string | null; labels?: { text?: string }[] | null; status?: string | null;
-  args?: unknown; input?: unknown; preview?: string; args_text?: string; result_text?: string; summary?: string; result?: unknown; output?: unknown;
-  message?: string; percent?: number; progress?: number; error?: string;
-  prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
-}
+type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string };
+type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | { kind: 'card'; key: string; card: Prompt };
 
 const tailKey = (x: Tail) => (x.t === 'mine' ? 'm:' + x.key : 'l:' + x.id);
 const Gap = () => <View style={{ height: 20 }} />;
 const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
-
-function upsertTool(tools: DetailTool[], p: Loose, type: string, at: number): DetailTool[] {
-  const key = p.tool_id!, i = tools.findIndex((t) => t.key === key), prev = tools[i];
-  const name = p.name || prev?.name || 'tool';
-  const next: DetailTool = { ...prev, key, name, label: p.labels?.[0]?.text || p.context || p.preview || p.args_text || prev?.label || name,
-    args: p.args ?? p.input ?? p.args_text ?? prev?.args, done: !!prev?.done };
-  if (type === 'tool.start') next.startedAt = at;
-  if (type === 'tool.progress') next.progress = p.message || String(p.percent ?? p.progress ?? '');
-  if (type === 'tool.complete') {
-    const result = p.result as { error?: unknown; status?: string } | null;
-    const output = p.output ?? p.result;
-    next.done = true; next.endedAt = at;
-    next.failed = !!(p.error || result?.error) || ['error', 'failed', 'failure', 'timeout'].includes(result?.status ?? p.status ?? '');
-    next.output = p.result_text || p.summary || (typeof output === 'string' ? output : output != null ? JSON.stringify(output, null, 2) : '') || p.error || '';
-  }
-  return i < 0 ? [...tools, next] : tools.map((t, j) => j === i ? next : t);
-}
 
 export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotChat'>) {
   const { profile } = route.params;
@@ -96,6 +83,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [tail, setTail] = useState<Tail[]>([]);
   const [cards, setCards] = useState<Prompt[]>([]);
   const [own, setOwnState] = useState<Own | null>(null);
+  // S-7: the context window's fill, a turn the server reports running (any surface's), a compaction in flight,
+  // and the lines a compaction leaves in the list (local, like the normal chat's command rows)
+  const [usage, setUsage] = useState<ContextUsage | null>(null);
+  const [busy, setBusyState] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
   const [text, setText] = useState('');
   const [dockH, setDockH] = useState(72);
   const draft = useComposerDraft(toast);
@@ -105,6 +99,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const sid = useRef<string | undefined>(undefined);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
+  const busyRef = useRef(false), compactingRef = useRef(false);
+  // the session's CAS fences a compaction presents (snapshot, then session.info and the turns' frames)
+  const fence = useRef<{ revision: number | null; generation: number | null }>({ revision: null, generation: null });
+  // S-6: each submission id's exact payload (a retry replays it) and the admission it got
+  const ledger = useRef<Ledger>(new Map());
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
@@ -113,6 +112,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
+  const setBusy = useCallback((v: boolean) => { busyRef.current = v; setBusyState(v); }, []);
+  const markMine = useCallback((key: string, problem: Mine['problem']) =>
+    setTail((t) => t.map((x) => (x.t === 'mine' && x.key === key ? { ...x, problem } : x))), []);
   const detach = useCallback((s: { sid: string; id: string }) => {
     void client.writeRpc('session.detach', { session_id: s.sid, subscription_id: s.id, profile }).catch(() => {});
   }, [client, profile]);
@@ -173,14 +175,47 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         sub.current = next;
         liveBotSession.set(profile, next.sid);
         if (g !== openSeq.current) return;
+        // S-6: prompts of ours whose answer was lost, and our own turn when it had no answer yet or ended while we
+        // were away, are matched by pending[].input_id, else asked about by admission (prompt.receipt). Never resent.
+        const o = ownRef.current;
+        const ask = tailRef.current.filter((x): x is Mine => x.t === 'mine'
+          && (x.problem === 'uncertain' || (x.key === o?.submission && (!snap.running || !o.admission))));
+        const checked = new Map<string, Confirmation>(await Promise.all(ask.map(async (x) => [x.key, await confirmSubmission(client,
+          snap.session_id, x.key, ledger.current.get(x.key)?.admission ?? (x.key === o?.submission ? o.admission : undefined),
+          snap.pending, profile)] as const)));
+        if (g !== openSeq.current) return;
+        for (const [key, c] of checked) {
+          const entry = ledger.current.get(key);
+          if (entry && c.admission) entry.admission = c.admission;
+        }
         id = snap.session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
-        const o = ownRef.current;
-        if (!snap.running) { setOwn(null); setTail([]); } // whatever streamed has ended while we were away
-        else if (o?.admission && o.gen == null) {
-          const gen = snap.pending?.find((a) => a.admission_id === o.admission)?.execution_generation;
-          if (typeof gen === 'number') setOwn({ ...o, gen });
+        fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
+        setBusy(!!snap.running);
+        // a resume without usage keeps this session's last reading; another session's never carries over
+        const carried = carriedUsage(snap.info?.usage);
+        if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
+        // whatever streamed has ended when the server is idle: its rows come with the reload. Ours stay while
+        // they are unconfirmed (uncertain), refused (failed) or still pending.
+        setTail((t) => t.flatMap((x): Tail[] => {
+          if (x.t === 'live') return snap.running ? [x] : [];
+          const c = checked.get(x.key);
+          if (c?.outcome === 'failed') return [{ ...x, problem: 'failed' }];
+          if (c?.outcome === 'sent') return snap.running || pendingFor(snap.pending, x.key) ? [{ ...x, problem: undefined }] : [];
+          if (c && !snap.running) return [{ ...x, problem: 'uncertain' }];
+          return x.problem || snap.running ? [x] : [];
+        }));
+        if (!snap.running) setOwn(null);
+        else if (o) {
+          const c = checked.get(o.submission), admission = o.admission ?? c?.admission;
+          const gen = o.gen ?? c?.generation ?? snap.pending?.find((a) => a.admission_id === admission)?.execution_generation;
+          if (admission !== o.admission || gen !== o.gen) setOwn({ ...o, admission, gen: typeof gen === 'number' ? gen : undefined });
+        } else {
+          // a prompt of ours confirmed pending is our turn again (stop, and its message.complete settles it)
+          const mine = [...checked].find(([, c]) => c.outcome === 'sent' && c.result?.status !== 'terminal');
+          const x = mine && tailRef.current.find((v) => v.t === 'mine' && v.key === mine[0]);
+          if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
         }
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
@@ -229,7 +264,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   const live = useCallback((id: string, fn: (l: Live) => Live, create = true) => setTail((t) => {
     const i = t.findIndex((x) => x.t === 'live' && x.id === id);
-    if (i < 0) return create ? [...t, { ...fn({ id, text: '', tools: [], started: false, done: false, ts: Date.now() / 1000 }), t: 'live' }] : t;
+    if (i < 0) return create ? [...t, { ...fn(newLive(id, Date.now() / 1000)), t: 'live' }] : t;
     const next = t.slice();
     next[i] = { ...fn(t[i] as Live), t: 'live' };
     return next;
@@ -244,23 +279,34 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current;
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
+      fence.current.generation = e.execution_generation;
       if (o?.admission === id && o.gen !== e.execution_generation) setOwn({ ...o, gen: e.execution_generation });
     }
+    // a turn's late (replayed) complete must not put back what a newer reading replaced
+    const u = e.type === 'message.complete' && id && ended.current.has(id) ? undefined : eventUsage(e.type, p);
+    if (u !== undefined) setUsage(u);
     switch (e.type) {
-      case 'message.start': // a turn may stream in segments: keep a paragraph break between them
-        if (id) live(id, (l) => ({ ...l, started: true, text: l.text && !l.text.endsWith('\n\n') ? l.text + '\n\n' : l.text }));
-        break;
-      case 'message.delta': // a turn joined midway (no start seen) shows only its pulse and tools: no half sentence
-        if (id && typeof p.text === 'string') { const d = p.text; live(id, (l) => (l.started ? { ...l, text: l.text + d } : l)); }
-        break;
+      case 'message.start': case 'message.delta': case 'reasoning.delta':
       case 'tool.start': case 'tool.progress': case 'tool.complete':
-        if (id && p.tool_id) {
-          const at = Date.now();
-          live(id, (l) => ({ ...l, tools: upsertTool(l.tools, p, e.type, at) }));
+        if (id && (!e.type.startsWith('tool.') || p.tool_id)) {
+          const at = Date.now(), type = e.type;
+          live(id, (l) => liveFrame(l, type, p, at));
         }
         break;
+      case 'session.info': {
+        if (typeof p.revision === 'number') fence.current.revision = p.revision;
+        if (typeof p.execution_generation === 'number') fence.current.generation = p.execution_generation;
+        // an unsequenced (stale) info cannot start a turn again
+        if (typeof p.running === 'boolean' && !(p.running && e.seq === undefined)) setBusy(p.running);
+        // S-6: a prompt of ours left uncertain that the server holds shows up in pending[] by its input_id
+        const pending = p.pending;
+        if (Array.isArray(pending) && tailRef.current.some((x) => x.t === 'mine' && x.problem === 'uncertain' && pendingFor(pending, x.key)))
+          setTail((t) => t.map((x) => (x.t === 'mine' && x.problem === 'uncertain' && pendingFor(pending, x.key) ? { ...x, problem: undefined } : x)));
+        break;
+      }
       case 'message.complete':
-        if (id) { ended.current.add(id); live(id, (l) => ({ ...l, done: true }), false); }
+        setBusy(false);
+        if (id) { ended.current.add(id); live(id, (l) => liveFrame(l, 'message.complete', p, 0), false); }
         if (o && (!id || o.admission === id)) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');
@@ -283,35 +329,75 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         void openRef.current();
         break;
     }
-  }), [client, live, finish, load, setOwn, toast]);
+  }), [client, live, finish, load, setOwn, setBusy, toast]);
 
-  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = []) => {
+  /** `again`: an uncertain bubble's submission id, replayed with exactly what it was sent with (S-6: the server
+   *  dedupes it to the admission it may already have; nothing is staged or uploaded again). */
+  const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], again?: string) => {
     const id = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
-    if (!(value || attachments.length) || !id || current()) return;
-    const submission = `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    if (!(value || attachments.length) || !id || current() || compactingRef.current || (again && !ledger.current.has(again))) return;
+    const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     setOwn(o);
-    const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
-    setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, ...(attachments.length && { attachments }) }]);
+    if (again) markMine(again, undefined);
+    else {
+      const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
+      setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, ...(attachments.length && { attachments }) }]);
+    }
     if (fromInput) { setText(''); draft.clear(); }
     try {
       // D-ChatRich: staged on the canonical session first (image.attach_bytes / file-upload + file.attach)
-      const staged = await stageAttachments(client, profile, id, attachments, deviceIO);
-      const r = await client.writeRpc<{ admission_id?: string; execution_generation?: number | null }>('prompt.submit',
-        { session_id: id, profile, text: promptText(value, staged), submission_id: submission,
-          ...(staged.attachments.length && { attachments: staged.attachments }) });
+      const payload = await payloadFor(ledger.current, submission, async () => {
+        const staged = await stageAttachments(client, profile, id, attachments, deviceIO);
+        return { text: promptText(value, staged), attachments: staged.attachments };
+      });
+      const r = await submitPayload(client, id, submission, payload, ledger.current, profile);
+      // uncertain: the answer was lost and it may have been admitted, so it is never sent again by itself.
+      // A replay the server answers as refused leaves the bubble failed (retried as a new prompt).
+      if (r.outcome === 'uncertain' || (r.outcome === 'failed' && again)) {
+        if (current()?.submission === submission) setOwn(null);
+        markMine(submission, r.outcome);
+        return;
+      }
+      if (r.outcome === 'failed') throw Error('送信できませんでした');
       if (current()?.submission !== submission) return; // a re-open settled it meanwhile
-      const admission = r.admission_id;
-      const next: Own = { ...o, admission, gen: typeof r.execution_generation === 'number' ? r.execution_generation : admission ? gens.current.get(admission) : undefined };
-      if (!admission || ended.current.has(admission)) finish(next); else setOwn(next);
+      const admission = r.admission;
+      const next: Own = { ...o, admission, gen: r.generation ?? (admission ? gens.current.get(admission) : undefined) };
+      // a replay of a turn that already ended answers terminal: its rows are stored, no frame will come
+      if (!admission || ended.current.has(admission) || r.result.status === 'terminal') {
+        finish(next);
+        if (r.result.status === 'terminal') {
+          clearTimeout(reloadTimer.current);
+          reloadTimer.current = setTimeout(() => { if (sid.current) load(sid.current, false).catch(() => {}); }, 150);
+        }
+      } else setOwn(next);
     } catch (e) {
       if (current()?.submission === submission) setOwn(null);
+      toast(sendError(e));
+      // a replay keeps its bubble and payload: whether the first one arrived is still unknown
+      if (again) return markMine(again, 'uncertain');
+      ledger.current.delete(submission);
       setTail((t) => t.filter((x) => !(x.t === 'mine' && x.key === submission)));
       // the failed words and attachments go back together, and only into an untouched box
       if (fromInput && !textRef.current.trim() && !draftItems.current.length && !draftPicking.current) { setText(value); draft.restore(attachments); }
-      toast(sendError(e));
     }
-  }, [client, profile, finish, setOwn, toast, draft.clear, draft.restore]);
+  }, [client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore]);
+  /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
+   *  attachments staged again). */
+  const retryMine = useCallback((key: string) => {
+    const x = tailRef.current.find((v): v is Mine => v.t === 'mine' && v.key === key);
+    if (ownRef.current || compactingRef.current || !sid.current) return;
+    if (x?.problem === 'uncertain') void send(x.text, false, x.attachments ?? [], key);
+    else if (x?.problem === 'failed') {
+      setTail((t) => t.filter((v) => v !== x));
+      ledger.current.delete(key);
+      void send(x.text, false, resendable(x.attachments));
+    }
+  }, [send]);
+  const dropMine = useCallback((key: string) => {
+    ledger.current.delete(key);
+    setTail((t) => t.filter((v) => !(v.t === 'mine' && v.key === key)));
+  }, []);
 
   const held = useRef<string | undefined>(undefined);
   useEffect(() => { held.current ??= takeQuickSend(profile); }, [profile]);
@@ -345,16 +431,47 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     } catch (e) { toast(sendError(e)); }
   }, [client, profile, toast]);
 
+  // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
+  const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
+  /** S-7: session.mutate compress against the session's revision and generation (no retry: the paid summary ran
+   *  before a conflict is found), as the context sheet's button. The conversation goes on in a new stored segment,
+   *  so the canonical session, its transcript and the unread mark (its message count) are read again after it. */
+  const compact = useCallback(async (): Promise<boolean> => {
+    const id = sid.current;
+    if (!id || !canWrite || compactingRef.current || ownRef.current || busyRef.current
+      || tailRef.current.some((x) => x.t === 'live' && !x.done)) return false;
+    compactingRef.current = true;
+    setCompacting(true);
+    const note = (text: string) => setNotes((n) => [...n, { key: 'note:' + Date.now().toString(36) + n.length, text }]);
+    try {
+      const r = await compressSession(client, id, '', { ...fence.current }, profile);
+      if (!alive.current) return false;
+      const done = compactNote(r);
+      note(done.text);
+      if (r.status !== 'noop') await openRef.current();
+      markRead();
+      return done.ok;
+    } catch (e) {
+      if (alive.current) note(slashErrorText(e));
+      return false;
+    } finally {
+      compactingRef.current = false;
+      if (alive.current) setCompacting(false);
+    }
+  }, [client, profile, canWrite, markRead]);
+
   const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
   const data = useMemo(() => {
     const list: Row[] = [...base];
     for (const x of tail) {
-      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, attachments: x.attachments }
-        : { kind: 'bot', key: 'live:' + x.id, ts: x.ts, text: x.started ? x.text : '', tools: x.tools, live: !x.done });
+      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) }
+        : { kind: 'bot', key: 'live:' + x.id, ts: x.ts, text: x.started ? x.text : '', tools: x.tools, live: !x.done,
+          thinking: x.thinking, thinkingDone: x.thinkingDone || x.done });
     }
+    for (const n of notes) list.push({ kind: 'notice', key: n.key, text: n.text });
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
     return list.reverse(); // newest first for the inverted list
-  }, [base, tail, cards]);
+  }, [base, tail, notes, cards]);
   const [toolKey, setToolKey] = useState<string | null>(null);
   const detail = useMemo((): ToolPart | null => {
     if (toolKey) for (const row of data) {
@@ -406,11 +523,19 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const canRegen = canWrite && online && !own && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
     && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);
+  const canResend = canWrite && online && phase === 'ready' && !own && !compacting;
 
   const renderItem = useCallback(({ item }: { item: Row }) => {
     switch (item.kind) {
       case 'day': return <DayMark label={item.label} />;
-      case 'user': return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} />;
+      case 'user': {
+        const sub = item.sub, problem = item.problem;
+        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} />;
+        const canRetry = canResend && (problem === 'uncertain' ? ledger.current.has(sub)
+          : resendable(item.attachments).length === (item.attachments?.length ?? 0));
+        return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
+          canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' ? () => dropMine(sub) : undefined} />;
+      }
       case 'notice': return <Notice text={item.text} />;
       case 'card': return item.card.kind === 'approval'
         ? <ApprovalCard card={item.card} onAnswer={(v) => respond(item.card, v)} />
@@ -420,11 +545,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         return <BotTurn highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, lastBot, canRegen, regen, openRoutines, respond, highlight]);
+  }, [who, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';
-  const canSend = (typed || draft.items.length > 0) && !draft.preparing && online && phase === 'ready' && !!sid.current && canWrite;
+  const canSend = (typed || draft.items.length > 0) && !draft.preparing && online && phase === 'ready' && !!sid.current && canWrite && !compacting;
   const stoppable = online && own?.gen != null && !own.stopping;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
   const retry = () => {
@@ -510,13 +635,17 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <ScreenHeader
         left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Bot の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
-          <Tap accessibilityLabel={`${bot.name}の詳細を開く`} onPress={() => navigation.navigate('BotDetail', { profile })}
-            style={{ flexShrink: 1, marginHorizontal: 8, height: 44, paddingLeft: 7, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
-              boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
-            <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
-          </Tap>
+          // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
+          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>
+            <Tap accessibilityLabel={`${bot.name}の詳細を開く`} onPress={() => navigation.navigate('BotDetail', { profile })}
+              style={{ flexShrink: 1, height: 44, paddingLeft: 7, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
+                boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
+              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
+              <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
+            </Tap>
+            {canWrite && usage && !search ? <ContextIndicator usage={usage} onPress={() => setContextOpen(true)} /> : null}
+          </View>
         }
         right={<HeaderCircleButton icon="search" label="この会話を検索" iconSize={21} onPress={() => search ? closeSearch() : setSearch(true)} />}
       />
@@ -533,6 +662,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
+      {canWrite ? (
+        <ContextSheet visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage} sessionId={phase === 'ready' ? sid.current ?? null : null}
+          running={running} offline={!online} compacting={compacting} onCompact={compact} profile={profile} />
+      ) : null}
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View>
