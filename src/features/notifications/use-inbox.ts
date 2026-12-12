@@ -7,7 +7,8 @@ import { setTabAttention } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
-import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead } from './inbox-api';
+import { liveBotSession } from '../bots/use-bot';
+import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held } from './inbox-api';
 import {
   needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
 } from './inbox-model';
@@ -25,6 +26,8 @@ export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> 
 const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
 const POLL_MS = 30_000;
+/** An open Bot Chat keeps its subscription: the Inbox's temporary resume of the same session must not detach it. */
+export const heldByBotChat: Held = (profile, id) => liveBotSession.get(profile) === id;
 
 /** The store whose account set the Bot tab's dot, and its watch for that account leaving. */
 let dot: { owner: InboxStore; off: () => void } | null = null;
@@ -166,7 +169,7 @@ class InboxStore {
   };
 
   answer = async (card: ApprovalCard, choice: 'once' | 'deny') => {
-    const status = await answerApproval(this.client, card, choice);
+    const status = await answerApproval(this.client, card, choice, heldByBotChat);
     this.set({ approvals: this.snap.approvals.filter(a =>
       a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });
     this.soon();
@@ -174,7 +177,7 @@ class InboxStore {
   };
 
   answerClarify = async (card: ApprovalCard, answer: string) => {
-    const status = await answerClarify(this.client, card, answer);
+    const status = await answerClarify(this.client, card, answer, heldByBotChat);
     this.soon();
     return status;
   };

@@ -69,7 +69,8 @@ internal class HermatePushStore(context: Context) {
   } ?: emptySet()
 
   fun clearMuted() = check(prefs.edit().remove("muted").commit())
-  fun previewEnabled() = prefs.getBoolean("previewEnabled", true)
+  // set() always writes it: absent means cleared (or mid-clear), so never show a preview then
+  fun previewEnabled() = prefs.getBoolean("previewEnabled", false)
   fun setEnabled(enabled: Boolean) = check(prefs.edit().putBoolean("previewEnabled", enabled).commit())
   fun clear() = check(prefs.edit().clear().commit())
 }

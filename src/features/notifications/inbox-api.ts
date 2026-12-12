@@ -1,6 +1,7 @@
 // The Inbox on the gateway: `inbox.list` / `inbox.read` (the read watermark other clients share) and the approvals
 // a running routine waits on. Pure TS over the HermesClient methods, so the bun test drives it with a fake.
 import type { InboxOpen } from '../../hermes/push/deep-link';
+import { chatProfile, detachChat, resumeChat, type ChatTransport } from '../chat/logic/api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { parseRoutineName } from '../../hermes/routines/routine-format';
@@ -96,66 +97,96 @@ export async function fetchApprovals(
   return (await fetchWaiting(client, profiles, entries, now)).approvals;
 }
 
-/** Resume subscribes this connection. Only do it on demand and release even on a stale or failed answer. */
+/** Sessions another screen holds (an open Bot Chat): the gateway reuses one subscription per connection, so the
+ *  Inbox must not detach them. */
+export type Held = (profile: string, sessionId: string) => boolean;
+const NONE: Held = () => false;
+
+/**
+ * Resume subscribes this connection, so only on demand, and always released. An open chat of the chat profile
+ * shares the chat module's lease (its own temporary reads do the same), and a held Bot Chat is never detached.
+ * shortcut: HermesClient registers no server-request handler, so `open_requests` on a resume are answered -32601
+ * (declined) by the channel; never resume for a known server request, fix in transport/client.ts.
+ */
 async function withSession<T>(
-  client: InboxClient, profile: string, sessionId: string, run: (snap: CanonicalSnapshot) => T | Promise<T>,
+  client: InboxClient, profile: string, sessionId: string, run: (snap: CanonicalSnapshot) => T | Promise<T>, held = NONE,
 ): Promise<T> {
-  const snap = await client.writeRpc<CanonicalSnapshot>('session.resume', { session_id: sessionId, omit_messages: true, profile });
+  const chat = profile === chatProfile();
+  const transport = client as unknown as ChatTransport; // resumeChat / detachChat only call writeRpc
+  const snap = chat
+    ? await resumeChat(transport, sessionId) as unknown as CanonicalSnapshot
+    : await client.writeRpc<CanonicalSnapshot>('session.resume', { session_id: sessionId, omit_messages: true, profile });
   try {
     return await run(snap);
   } finally {
-    await client.writeRpc('session.detach', { session_id: snap.session_id, subscription_id: snap.subscription_id, profile }).catch(() => {});
+    if (!held(profile, snap.session_id)) {
+      await (chat
+        ? detachChat(transport, snap.session_id, snap.subscription_id)
+        : client.writeRpc('session.detach', { session_id: snap.session_id, subscription_id: snap.subscription_id, profile })
+      ).catch(() => {});
+    }
   }
 }
 
-type Located =
+export type Located =
   | { status: 'found'; card: ApprovalCard }
   | { status: 'other'; sessionId: string; profile: string }
   | { status: 'gone' } | { status: 'unknown' };
+const UNKNOWN: Located = { status: 'unknown' };
+const GONE: Located = { status: 'gone' };
 
+/**
+ * The one prompt a notification points at. Approvals are matched in `approval.pending` (no subscription); a
+ * question needs the session's `prompts`, so only the named session is resumed. Server requests (sudo, secret,
+ * vault, a batch of questions: `srq-` ids) are never resumed nor answered here. Ambiguity or failure → the list.
+ */
 export async function locatePrompt(
-  client: InboxClient, open: InboxOpen & { profile?: string }, profiles: readonly string[],
+  client: InboxClient, open: InboxOpen & { profile?: string }, profiles: readonly string[], held = NONE,
 ): Promise<Located> {
   const { kind, request_id, session_id } = open;
   const names = inboxProfiles(open.profile, profiles);
-  if (!names.length || (open.profile && !names.includes(open.profile))) return { status: 'unknown' };
-  let attempts = 0;
+  if (!names.length || (open.profile && !names.includes(open.profile))) return UNKNOWN;
   try {
-    for (const profile of names) {
-      const candidates = session_id && open.profile ? [{ id: session_id, row: undefined }]
-        : (await active(client, profile)).filter(s => session_id ? s.id === session_id : s.status === 'waiting')
-          .map(row => ({ id: row.id, row }));
-      for (const { id, row } of candidates) {
-        if (++attempts > 8) return { status: 'unknown' };
-        const match = await withSession<Located | undefined>(client, profile, id, snap => {
-          const sessionId = snap.session_id;
-          const requests = snap.open_requests ?? [];
-          const other = { status: 'other', sessionId, profile } as const;
-          if (request_id && requests.some(r => r.id === request_id)) return other;
-          // sudo / secret / vault: answered in the chat, never by clarify.respond; nothing open means resolved
-          if (kind !== 'approval' && kind !== 'clarify') return !request_id && requests.length ? other : undefined;
-          const prompts = (snap.prompts ?? []).filter(p => request_id ? p.prompt_id === request_id : p.kind === kind);
-          if (!prompts.length) return !request_id && requests.length ? other : undefined;
-          const p = prompts[0];
-          if (prompts.length !== 1 || p.kind !== kind) return { status: 'unknown' };
-          return { status: 'found', card: {
-            ...context(profile, row), kind, sessionId, requestId: p.prompt_id, generation: p.execution_generation,
-            command: p.command ?? '', description: p.description ?? '', choices: p.choices ?? [],
-            question: p.question ?? '', multiSelect: !!p.multi_select, since: Date.now(),
-          } };
-        });
-        if (match) return match;
-      }
+    if (kind === 'approval') {
+      const live = await fetchWaiting(client, names);
+      // a prompt id is unique; a session id may be a stored id the live list names differently
+      const hits = live.approvals.filter(a => request_id ? a.requestId === request_id : a.sessionId === session_id);
+      if (hits.length === 1) return { status: 'found', card: hits[0] };
+      return !hits.length && request_id && !live.failed.length && live.checked.length === names.length ? GONE : UNKNOWN;
     }
-    return { status: session_id || request_id ? 'gone' : 'unknown' };
+    if (!session_id) return UNKNOWN; // never resume sessions just to search them
+    const rows = (await profileLists(names.map(async profile =>
+      (await active(client, profile)).filter(s => s.id === session_id).map(row => ({ profile, row }))))).flat();
+    const row = rows[0]?.row;
+    const profile = rows[0]?.profile ?? open.profile;
+    if (row && row.status !== 'waiting') return GONE;
+    const request = kind !== 'clarify' || !!request_id?.startsWith('srq-');
+    if (request) return row ? { status: 'other', sessionId: row.id, profile: rows[0].profile } : UNKNOWN;
+    if (!profile) return UNKNOWN;
+    return await withSession<Located>(client, profile, session_id, snap => {
+      const other = { status: 'other', sessionId: snap.session_id, profile } as const;
+      const requests = snap.open_requests ?? [];
+      if (request_id && requests.some(r => r.id === request_id)) return other;
+      const prompts = (snap.prompts ?? []).filter(p => request_id ? p.prompt_id === request_id : p.kind === 'clarify');
+      if (!prompts.length) return !request_id && requests.length ? other : GONE;
+      const p = prompts[0];
+      if (prompts.length !== 1 || p.kind !== 'clarify') return UNKNOWN;
+      return { status: 'found', card: {
+        ...context(profile, row), kind: 'clarify', sessionId: snap.session_id, requestId: p.prompt_id,
+        generation: p.execution_generation, command: p.command ?? '', description: p.description ?? '', choices: p.choices ?? [],
+        question: p.question ?? '', multiSelect: !!p.multi_select, since: Date.now(),
+      } };
+    }, held);
   } catch {
-    return { status: 'unknown' };
+    return UNKNOWN;
   }
 }
 
 type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation'>;
 
-function respond(client: InboxClient, card: AnswerCard, response: { choice: 'once' | 'deny' } | { answer: string }) {
+function respond(
+  client: InboxClient, card: AnswerCard, response: { choice: 'once' | 'deny' } | { answer: string }, held = NONE,
+) {
   const { profile } = card;
   const kind = 'choice' in response ? 'approval' : 'clarify';
   return withSession<PromptResponseResult['status']>(client, profile, card.sessionId, async snap => {
@@ -165,13 +196,13 @@ function respond(client: InboxClient, card: AnswerCard, response: { choice: 'onc
       session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id, ...response, profile,
     });
     return res.status;
-  });
+  }, held);
 }
 
-export function answerApproval(client: InboxClient, card: AnswerCard, choice: 'once' | 'deny') {
-  return respond(client, card, { choice });
+export function answerApproval(client: InboxClient, card: AnswerCard, choice: 'once' | 'deny', held = NONE) {
+  return respond(client, card, { choice }, held);
 }
 
-export function answerClarify(client: InboxClient, card: AnswerCard, answer: string) {
-  return respond(client, card, { answer });
+export function answerClarify(client: InboxClient, card: AnswerCard, answer: string, held = NONE) {
+  return respond(client, card, { answer }, held);
 }

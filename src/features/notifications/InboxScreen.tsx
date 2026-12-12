@@ -7,7 +7,7 @@ import {
   SectionLabel, SegmentedControl, Spinner, Tap, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { resolvePushTarget } from '../../hermes/push/deep-link';
+import { canonicalIds } from '../../hermes/bots/roster';
 import { clock, dayDiff, runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
@@ -21,7 +21,7 @@ import { inboxProfiles, locatePrompt, resolvedElsewhere } from './inbox-api';
 import {
   approvalWhere, INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter,
 } from './inbox-model';
-import { useInbox } from './use-inbox';
+import { heldByBotChat, useInbox } from './use-inbox';
 
 type Note = { text: string; ok: boolean };
 
@@ -91,8 +91,11 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     let live = true;
     setOpen(null);
     setNote(null);
-    const lookup = tap ? locatePrompt(client, { ...tap, profile: scope }, client.getSnapshot().profiles.map(p => p.name))
-      : locatePrompt(client, { kind: 'clarify' }, [roster!]);
+    // a roster question is the Bot's own chat's (bots-store); without its id nothing is resumed and BotChat opens
+    const rows = client.getSnapshot().profiles;
+    const own = roster ? canonicalIds(rows.find(p => p.name === roster) ?? { name: roster, path: '' })[0] : undefined;
+    const lookup = tap ? locatePrompt(client, { ...tap, profile: scope }, rows.map(p => p.name), heldByBotChat)
+      : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own }, [roster!], heldByBotChat);
     void lookup.then(result => {
       if (!live) return;
       if (tap) navigation.setParams({ open: undefined });
@@ -327,16 +330,11 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
       />
 
       {other ? (
-        <BottomSheet visible={open === 'other'} onClose={() => setOpen(null)} title="チャットで回答してください">
+        <BottomSheet visible={open === 'other'} onClose={() => setOpen(null)} title="この端末では回答できません">
           <Text style={[{ ...fontStyle(), fontSize: 15, lineHeight: 24 }, fg2]}>
-            パスワードや秘密値の入力、複数の質問への回答は、受信トレイではできません。
+            {`${botOf({ bot: null, profile: other.profile })}は、パスワードや秘密の値の入力、またはまとめての回答を待っています。デスクトップなど、この依頼に回答できる端末で対応してください。チャット欄には入力しないでください。`}
           </Text>
-          <PrimaryButton label="チャットを開く" icon="message-circle" style={{ marginTop: 16 }} onPress={() => {
-            setOpen(null);
-            const target = resolvePushTarget({ kind: 'reply', profile: other.profile, session_id: other.sessionId }, profiles);
-            if (target.screen === 'BotChat') navigation.navigate('BotChat', target.params);
-            if (target.screen === 'ChatThread') navigation.navigate('ChatThread', target.params);
-          }} />
+          <SecondaryButton label="閉じる" onPress={() => setOpen(null)} style={{ flex: 0, marginTop: 16, height: 52, borderRadius: 26 }} />
         </BottomSheet>
       ) : null}
 
