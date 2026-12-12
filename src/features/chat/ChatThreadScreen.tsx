@@ -4,6 +4,7 @@
 // first send a new chat can still pick its project (the greeting); after that the project is a quiet line on top.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Text, View, type ListRenderItem } from 'react-native';
+import { StackActions } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, HeaderCircleButton, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -225,8 +226,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     setBranching(true);
     const child = await chat.branch(through, target.generation);
     if (child) {
-      // The hook only returns a child while mounted. Switching tabs must not discard it.
-      navigation.replace('ChatThread', { storedSessionId: child, ...(initialPrompt && { initialPrompt, edited: true }) });
+      // Another route may have been pushed while the branch was in flight.
+      navigation.dispatch({
+        ...StackActions.replace('ChatThread', { storedSessionId: child, ...(initialPrompt && { initialPrompt, edited: true }) }),
+        source: route.key, target: navigation.getState().key,
+      });
       return;
     }
     branchLock.current = false;
@@ -505,8 +509,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
         {selection && ([
           { title: '入力を修正して別案を試す', icon: 'square-pen',
-            reason: disabled || (draft.dictating ? '音声入力中' : null),
-            run: () => { setEdit({ ...selection, draft: text }); setText(selection.item.text); setSelection(null); } },
+            reason: disabled || (selection.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null),
+            run: () => {
+              if (selection.target?.editText == null) return;
+              setEdit({ ...selection, draft: text }); setText(selection.target.editText); setSelection(null);
+            } },
           { title: 'この回答までで分岐', icon: 'message-circle',
             reason: disabled, run: () => void fork(selection) },
           { title: 'コピー', icon: 'copy', reason: !selection.item.text ? '本文がありません' : null,

@@ -251,6 +251,8 @@ async function counters(t: ChatTransport, id: string, profile = chatProfile()): 
     return { revision: s.revision, generation: s.execution_generation };
   }
 }
+// A lost reply may hide a committed child. Replay its exact receipt key and fences before reading new counters.
+const pendingBranches = new Map<string, Wire>();
 export async function mutateSession(
   t: ChatTransport,
   id: string,
@@ -261,31 +263,47 @@ export async function mutateSession(
   profile = chatProfile(),
 ) {
   const fenced = ['delete', 'model', 'reasoning', 'compress', 'branch'].includes(operation);
+  const key = operation === 'branch' ? JSON.stringify([profile, id, operation, payload]) : '';
+  const replay = key && pendingBranches.get(key);
+  if (replay) {
+    try {
+      const result = await t.writeRpc<Wire>('session.mutate', replay, timeoutMs);
+      pendingBranches.delete(key);
+      return result;
+    } catch (e) {
+      const reason = (e as { data?: Wire })?.data?.reason;
+      if (!reason) throw e;
+      pendingBranches.delete(key);
+      if (reason !== 'revision_conflict' && reason !== 'stale_generation') throw e;
+      f = { generation: f.generation };
+    }
+  }
   let original = f.generation;
   for (let attempt = 0; ; attempt++) {
     if (f.revision == null || (fenced && f.generation == null)) f = await counters(t, id, profile);
     if (f.revision == null || (fenced && f.generation == null)) throw Error('セッション情報を取得できません');
     original ??= f.generation;
     if (fenced && original != null && f.generation !== original) throw Error('セッションが更新されました');
+    const params = routed({
+      session_id: id,
+      request_id: uuid(),
+      expected_revision: f.revision,
+      ...(fenced && { expected_generation: f.generation }),
+      operation,
+      payload,
+    }, profile);
     try {
-      const result = await t.writeRpc<Wire>(
-        'session.mutate',
-        routed({
-          session_id: id,
-          request_id: uuid(),
-          expected_revision: f.revision,
-          ...(fenced && { expected_generation: f.generation }),
-          operation,
-          payload,
-        }, profile),
-        timeoutMs,
-      );
+      const result = await t.writeRpc<Wire>('session.mutate', params, timeoutMs);
       if (result.confirm_required || result.status === 'confirmation_required')
         throw Error(
           typeof result.confirm_message === 'string' ? result.confirm_message : 'モデルの変更には確認が必要です',
         );
       return result;
     } catch (e) {
+      if (key && !(e as { data?: Wire })?.data?.reason) {
+        pendingBranches.set(key, params);
+        throw e;
+      }
       // compress is not retried: its paid summary ran before the commit found the conflict
       if (
         attempt || operation === 'compress' ||

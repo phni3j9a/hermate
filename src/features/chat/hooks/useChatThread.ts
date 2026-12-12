@@ -269,7 +269,7 @@ export function useChatThread({
     const snap = s.snap;
     const fresh = await api.readChatSnapshot(client, snap.session_id);
     if (!s.active || s.snap !== snap) throw Error('セッションが更新されました');
-    return branchTarget(latest.current.items, item.id, fresh);
+    return branchTarget(latest.current.items, item.id, fresh, wires.current);
   }
   async function branch(through: number, generation: number) {
     const s = scope.current;

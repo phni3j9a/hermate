@@ -12,18 +12,18 @@ const fresh: ChatSnapshot = { session_id: 'parent', execution_generation: 5, mes
   { role: 'user', content: '完了', display_kind: 'async_delegation_complete', row_id: 7 },
   { role: 'user', content: '同じ入力\n[image]', row_id: 8 },
   { role: 'tool', content: '中断', row_id: 13 },
-  { role: 'user', content: [{ type: 'text', text: '同じ入力' }], row_id: 14 },
+  { role: 'user', content: [{ type: 'text', text: '次の入力' }], row_id: 14 },
 ] };
 const target = (id: string, items: ThreadItem[] = []) => branchTarget(items, id, fresh).target;
-assert.deepEqual(target('row:2'), { rowId: 2, editThrough: undefined, branchThrough: 5, generation: 5 });
-assert.deepEqual(target('row:8'), { rowId: 8, editThrough: 7, branchThrough: 13, generation: 5 });
-assert.deepEqual(target('row:14'), { rowId: 14, editThrough: 13, branchThrough: 14, generation: 5 });
+assert.deepEqual(target('row:2'), { rowId: 2, editText: '最初', editThrough: undefined, branchThrough: 5, generation: 5 });
+assert.deepEqual(target('row:8'), { rowId: 8, editText: '同じ入力', editThrough: 7, branchThrough: 13, generation: 5 });
+assert.deepEqual(target('row:14'), { rowId: 14, editText: '次の入力', editThrough: 13, branchThrough: 14, generation: 5 });
 assert.equal(target('row:7'), undefined);
 for (const id of ['row:1', 'row:99']) {
   assert.equal(target(id), undefined);
   assert.match(branchTarget([], id, fresh).reason!, /圧縮済み/);
 }
-const live: ThreadItem[] = ['a', 'b'].map((id) => ({ type: 'user', id, submissionId: id, status: 'sent', text: '同じ入力' }));
+const live: ThreadItem[] = ['a', 'b'].map((id) => ({ type: 'user', id, submissionId: id, status: 'sent', text: id === 'a' ? '同じ入力' : '次の入力' }));
 const edge = transcript([{ role: 'user', row_id: 7, text: '完了' }], 'page');
 assert.deepEqual(target('a', [...edge, ...live]), target('row:8'));
 assert.deepEqual(target('b', [...edge, ...live]), target('row:14'));
@@ -32,6 +32,30 @@ assert.equal(target('b', [...edge, { type: 'user', id: 'a', text: '違う', stat
 assert.equal(target('b', [{ ...edge[0], id: 'row:99' }, ...live]), undefined);
 assert.equal(branchTarget(live, 'a', { ...fresh, messages: fresh.messages!.slice(-3) }).target?.branchThrough, 13);
 assert.equal(branchTarget([], 'row:2', { ...fresh, messages: fresh.messages!.slice(0, 3) }).target?.branchThrough, 3);
+
+{
+  const repeated = { ...fresh, messages: [fresh.messages![6], { role: 'user', row_id: 14, content: '同じ入力' }] };
+  const duplicate = branchTarget([live[0], { ...live[0], id: 'b' }], 'b', repeated);
+  assert.equal(duplicate.target, undefined);
+  assert.match(duplicate.reason!, /会話を開き直して/);
+  const skill = { type: 'user', id: 's', status: 'sent', text: '/work 問題' } as const;
+  const snapshot = { ...fresh, messages: [
+    { role: 'user', row_id: 2, content: '[IMPORTANT: The user has invoked the "work" skill. ...]' },
+    ...fresh.messages!.slice(5),
+  ] };
+  const wires = new Map([['s', 'expanded']]);
+  assert.deepEqual(branchTarget([skill, ...live], 'a', snapshot, wires).target, target('row:8'));
+  assert.equal(branchTarget([skill, ...live], 's', snapshot, wires).target, undefined);
+  assert.equal(branchTarget([], 'row:2', snapshot).target, undefined);
+  assert.equal(target('row:2', [{ ...skill, id: 'row:2', skill: true }]), undefined);
+  const full = '長い本文'.repeat(5000);
+  const display = transcript([{ role: 'user', row_id: 2, text: '長い…', truncated: true }], 'page');
+  const stored = (content: unknown) => branchTarget(display, 'row:2', { ...fresh, messages: [{ role: 'user', row_id: 2, content }] }).target;
+  assert.equal(stored(full)?.editText, full);
+  const media = stored([{ type: 'text', text: '一部' }, { type: 'image_url', image_url: 'img' }]);
+  assert.equal(media?.branchThrough, 2);
+  assert.equal(media?.editText, undefined);
+}
 
 const refusal = (reason: string) => Object.assign(Error('refused'), { data: { reason } });
 function fake({ errors = [], generation = 5, response = { branched_session_id: 'child' }, dev = false, missing = false, resumeGeneration = 5 }:
@@ -56,6 +80,7 @@ function fake({ errors = [], generation = 5, response = { branched_session_id: '
       assert.equal(method, 'session.mutate');
       mutations.push(p);
       const reason = errors.shift();
+      if (reason === 'timeout') throw Error(reason);
       if (reason) throw refusal(reason);
       return response;
     },
@@ -93,6 +118,24 @@ const read = ['session.resume', 'session.detach'];
   const changed = fake({ errors: ['revision_conflict'], generation: 6 });
   await assert.rejects(changed.run(), /セッションが更新されました/);
   assert.equal(changed.mutations.length, 1);
+}
+{
+  const { run, mutations, calls } = fake({ errors: ['timeout'] });
+  await assert.rejects(run(), /timeout/);
+  assert.equal(await run(), 'child');
+  assert.deepEqual(mutations[1], mutations[0]);
+  assert.equal(calls.filter((c) => c === 'snapshot').length, 1);
+  await run();
+  assert.notEqual(mutations[2].request_id, mutations[0].request_id);
+}
+for (const reason of ['session_busy', 'revision_conflict', 'stale_generation']) {
+  const { run, mutations } = fake({ errors: ['timeout', reason] });
+  await assert.rejects(run(), /timeout/);
+  if (reason === 'session_busy') await assert.rejects(run(), refusal(reason));
+  assert.equal(await run(), 'child');
+  assert.deepEqual(mutations[1], mutations[0]);
+  assert.notEqual(mutations[2].request_id, mutations[0].request_id);
+  assert.equal(mutations[2].expected_revision, 11);
 }
 for (const reason of ['stale_generation', 'session_busy', 'invalid_params']) {
   const { run, calls } = fake({ errors: [reason] });

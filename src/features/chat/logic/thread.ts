@@ -206,14 +206,14 @@ function pendingUsers(items: ThreadItem[], pending: unknown) {
   }
   return next;
 }
+export function transcriptText(r: TranscriptMessage): string {
+  return str(r.text) || str(r.content) || (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
+}
 export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
   const items: ThreadItem[] = [];
   for (const [i, r] of rows.entries()) {
     const id = r.row_id != null ? 'row:' + r.row_id : `${key}:${i}`,
-      text =
-        str(r.text) ||
-        str(r.content) ||
-        (Array.isArray(r.content) ? r.content.map((c) => str(obj(c).text)).join('') : '');
+      text = transcriptText(r);
     if (r.role === 'user') {
       const v = splitAttachments(text);
       items.push({ id, type: 'user', text: v.text, status: 'sent', ...(v.attachments.length && { attachments: v.attachments }), ...(r.timestamp && { at: r.timestamp * 1000 }), ...(r.display_kind === 'skill_invocation' && { skill: true }) });
