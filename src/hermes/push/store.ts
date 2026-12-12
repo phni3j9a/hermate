@@ -3,7 +3,7 @@
 // (plugins/withHermatePush.js). Non-secret push prefs (preview on/off, relay URL) live in prefs-store.
 import * as SecureStore from 'expo-secure-store';
 import { NativeModules } from 'react-native';
-import type { PushCredentials, PushDeps } from './service';
+import type { MutedProfilesNative, PushCredentials, PushDeps } from './service';
 
 const KEY = 'hermate.push.v1';
 const FIELDS = ['installKey', 'installId', 'previewKey', 'relayUrl', 'deviceId', 'registeredAt', 'profile', 'origin'] as const;
@@ -24,19 +24,19 @@ export const pushStore: PushDeps['store'] = {
   clear: () => SecureStore.deleteItemAsync(KEY),
 };
 
-interface HermatePushNativeModule {
-  setConfig(previewKeyB64: string, installId: string, previewEnabled: boolean): Promise<void>;
+type HermatePushNativeModule = PushDeps['native'] & MutedProfilesNative & {
   setPreviewEnabled(enabled: boolean): Promise<void>;
-  clearConfig(): Promise<void>;
-}
+};
 
 // Absent without the config plugin's native code (e.g. a build from before it): push still pairs, but a killed app
 // shows only the generic text.
 const native = NativeModules.HermatePushNative as HermatePushNativeModule | undefined;
 
-export const pushNative: PushDeps['native'] & { available: boolean; setPreviewEnabled(enabled: boolean): Promise<void> } = {
+export const pushNative: HermatePushNativeModule & { available: boolean } = {
   available: !!native,
   setConfig: async (previewKey, installId, previewEnabled) => { await native?.setConfig(previewKey, installId, previewEnabled); },
   setPreviewEnabled: async (enabled) => { await native?.setPreviewEnabled(enabled); },
+  setMutedProfiles: async (installId, profiles) => { await native?.setMutedProfiles?.(installId, profiles); },
+  clearMutedProfiles: async () => { await native?.clearMutedProfiles?.(); },
   clearConfig: async () => { await native?.clearConfig(); },
 };

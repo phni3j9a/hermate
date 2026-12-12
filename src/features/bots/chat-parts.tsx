@@ -9,6 +9,8 @@ import type { Attachment } from '../chat/logic/attachments';
 import { Fill } from '../chat/thread/Fill';
 import { Markdown } from '../chat/thread/Markdown';
 import { MessageAttachments } from '../chat/thread/Attachments';
+import { SendProblem } from '../chat/thread/Messages';
+import { ThinkingBlock } from '../chat/thread/TurnParts';
 import type { BotMeta } from '../../hermes/bots/bot-meta';
 import type { ChatItem, ToolItem } from '../../hermes/bots/canonical-chat';
 import { timeLabel } from '../../hermes/bots/roster';
@@ -27,7 +29,11 @@ export function DayMark({ label }: { label: string }) {
   return <Text style={{ ...fontStyle(), ...TABULAR_NUMS, alignSelf: 'center', fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{label}</Text>;
 }
 
-export const UserBubble = memo(function UserBubble({ text, attachments, highlighted }: { text: string; highlighted?: boolean; attachments?: Attachment[] }) {
+/** `problem`: S-6's unsent line under it (uncertain: retried as the same submission; failed: as a new one). */
+export const UserBubble = memo(function UserBubble({ text, attachments, highlighted, problem, canRetry, onRetry, onDelete }: {
+  text: string; highlighted?: boolean; attachments?: Attachment[];
+  problem?: 'uncertain' | 'failed'; canRetry?: boolean; onRetry?: () => void; onDelete?: () => void;
+}) {
   const { theme } = useTheme();
   const bubble = text.trim() ? (
     <View style={{ alignSelf: 'flex-end', maxWidth: 308, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill }}>
@@ -35,11 +41,17 @@ export const UserBubble = memo(function UserBubble({ text, attachments, highligh
       <Text selectable style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{text}</Text>
     </View>
   ) : null;
-  if (!attachments?.length) return bubble;
-  return (
+  const body = !attachments?.length ? bubble : (
     <View style={{ alignSelf: 'flex-end', maxWidth: 308, alignItems: 'flex-end', gap: 6 }}>
       <MessageAttachments items={attachments} />
       {bubble}
+    </View>
+  );
+  if (!problem) return body;
+  return (
+    <View style={{ alignSelf: 'flex-end', alignItems: 'flex-end' }}>
+      {body}
+      <SendProblem uncertain={problem === 'uncertain'} canRetry={!!canRetry && !!onRetry} onRetry={() => onRetry?.()} onDelete={onDelete} />
     </View>
   );
 });
@@ -123,6 +135,7 @@ export const BotTurn = memo(function BotTurn({ item, who, actions, highlighted, 
           </View>
         </Tap>
       ) : null}
+      {item.thinking ? <ThinkingBlock text={item.thinking} done={!item.live || item.thinkingDone !== false} /> : null}
       {item.tools.map((t) => <ToolRow key={t.key} tool={t} onOpen={onTool} />)}
       {item.text ? <View>
         {highlighted && <Fill radius={8} color={theme.blue_t} />}

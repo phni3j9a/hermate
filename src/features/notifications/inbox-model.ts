@@ -10,8 +10,12 @@ export interface InboxEntry extends InboxItem {
   title: string;
 }
 
-/** One approval a Bot is waiting on (`approval.pending` of a waiting session). */
+/** One pending approval or a question located on demand. */
 export interface ApprovalCard {
+  kind: 'approval' | 'clarify';
+  generation?: number;
+  question?: string;
+  multiSelect?: boolean;
   sessionId: string;
   profile: string;
   /** The approval's prompt id (`request_id` in `approval.pending`, `prompt_id` in the snapshot). */

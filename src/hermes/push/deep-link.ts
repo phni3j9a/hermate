@@ -22,6 +22,16 @@ export type PushTarget =
 /** Kinds that wait on the user (answered from the Inbox). */
 export const ASK_KINDS = ['approval', 'clarify', 'input', 'sudo', 'secret'] as const;
 
+type AskKind = typeof ASK_KINDS[number];
+export type InboxOpen = { kind: AskKind; session_id?: string; request_id?: string };
+
+export function inboxOpenOf(params: PushOpenParams): InboxOpen | undefined {
+  const { kind, session_id, request_id } = clean(params);
+  const ask = ASK_KINDS.find(k => k === kind);
+  if (!ask) return;
+  return { kind: ask, ...(session_id && { session_id }), ...(request_id && { request_id }) };
+}
+
 const VALID: Record<keyof PushOpenParams, RegExp> = {
   kind: /^[a-z_]{1,32}$/,
   profile: /^[a-z0-9][a-z0-9_-]{0,63}$/, // Hermes' profile id rule (plugin pair_api.py)

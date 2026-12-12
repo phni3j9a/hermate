@@ -6,20 +6,22 @@ import {
   BottomSheet, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, SecondaryButton,
   SectionLabel, SegmentedControl, Spinner, Tap, useHeaderPad,
 } from '../../components';
-import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { canonicalIds } from '../../hermes/bots/roster';
 import { clock, dayDiff, runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
 import { useRosterStatus } from '../bots/bots-store';
+import { ClarifyCard } from '../chat/thread/PromptCards';
 import { Markdown } from '../chat/thread/Markdown';
 import { Icon } from '../routines/icons';
-import { inboxProfiles } from './inbox-api';
+import { inboxProfiles, locatePrompt, resolvedElsewhere } from './inbox-api';
 import {
   approvalWhere, INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter,
 } from './inbox-model';
-import { useInbox } from './use-inbox';
+import { heldByBotChat, useInbox } from './use-inbox';
 
 type Note = { text: string; ok: boolean };
 
@@ -29,7 +31,9 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   const top = useHeaderPad(58);
   const { height } = useWindowDimensions();
   const client = useHermesClient();
-  const profiles = useProfiles();
+  const { profiles, state } = useAuthState();
+  const connected = state === 'connected';
+  const tap = route.params?.open;
   const scope = route.params?.profile;
   const inbox = useInbox(scope);
   const rows = useMemo(() => {
@@ -43,10 +47,13 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   // the sheets keep their last card / entry so they can fade out with their content
-  const [open, setOpen] = useState<'ask' | 'result' | null>(null);
+  const [open, setOpen] = useState<'ask' | 'result' | 'other' | null>(null);
   const [card, setCard] = useState<ApprovalCard | null>(null);
+  const [openedAt, setOpenedAt] = useState(0);
+  const [other, setOther] = useState<{ profile: string; sessionId: string } | null>(null);
+  const [roster, setRoster] = useState<string>();
   const [entry, setEntry] = useState<InboxEntry | null>(null);
-  const [answering, setAnswering] = useState<'once' | 'deny' | null>(null);
+  const [answering, setAnswering] = useState<'once' | 'deny' | 'clarify' | null>(null);
   const [output, setOutput] = useState<{ id: string; text: string } | null>(null);
 
   useEffect(() => {
@@ -73,6 +80,42 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   };
   const say = (text: string, ok = true) => setNote({ text, ok });
 
+  const showPrompt = (prompt: ApprovalCard) => {
+    setOpenedAt(Date.now());
+    setCard(prompt);
+    setOpen('ask');
+  };
+
+  useEffect(() => {
+    if ((!tap && !roster) || answering || (tap && !connected)) return;
+    let live = true;
+    setOpen(null);
+    setNote(null);
+    // a roster question is the Bot's own chat's (bots-store); without its id nothing is resumed and BotChat opens
+    const rows = client.getSnapshot().profiles;
+    const own = roster ? canonicalIds(rows.find(p => p.name === roster) ?? { name: roster, path: '' })[0] : undefined;
+    const lookup = tap ? locatePrompt(client, { ...tap, profile: scope }, rows.map(p => p.name), heldByBotChat)
+      : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own, prompted: true }, [roster!], heldByBotChat);
+    void lookup.then(result => {
+      if (!live) return;
+      if (tap) navigation.setParams({ open: undefined });
+      setRoster(undefined);
+      if (result.status === 'found') showPrompt(result.card);
+      else if (!tap && roster) navigation.navigate('BotChat', { profile: roster });
+      else if (result.status === 'other') {
+        setOther(result);
+        setOpen('other');
+      } else if (result.status === 'gone') say('この依頼は、すでに対応済みでした');
+    });
+    return () => { live = false; };
+  }, [client, connected, tap, scope, roster, answering, navigation]);
+
+  useEffect(() => {
+    if (open !== 'ask' || !card || answering || !resolvedElsewhere(card, openedAt, inbox)) return;
+    setOpen(null);
+    say('ほかの端末で対応済みになりました');
+  }, [open, card, answering, openedAt, inbox]);
+
   const pull = () => {
     setRefreshing(true);
     void inbox.refresh().finally(() => setRefreshing(false));
@@ -89,10 +132,15 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     inbox.markRead(e).catch(() => say('既読にできませんでした', false));
   };
 
-  const respond = async (choice: 'once' | 'deny') => {
-    if (!card) return;
+  const respond = async (choice: 'once' | 'deny' | 'clarify', answer = '') => {
+    if (!card || answering) return;
     setAnswering(choice);
     try {
+      if (choice === 'clarify') {
+        const status = await inbox.answerClarify(card, answer);
+        say(status === 'already_resolved' ? 'この質問は、すでに対応済みでした' : '回答しました');
+        return;
+      }
       const status = await inbox.answer(card, choice);
       say(status === 'already_resolved' ? 'この依頼は、すでに対応済みでした' : `${botOf(card)}の依頼を${choice === 'once' ? '許可' : '拒否'}しました`);
     } catch {
@@ -112,7 +160,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   const visibleQuestions = filter === 'unread' ? [] : questions;
   const waitingCount = view.waiting.length + visibleQuestions.length;
   let body: React.ReactNode;
-  if (!inbox.loaded) {
+  if (!inbox.loaded || roster || (tap && connected)) {
     body = (
       <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <Spinner size={24} />
@@ -156,21 +204,12 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
             }} />
         </View>
 
-        <View accessibilityLiveRegion="polite">
-          {note ? (
-            <View style={{ marginTop: 12, marginHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Icon name={note.ok ? 'check' : 'circle-alert'} size={15} strokeWidth={note.ok ? 2.6 : 2.2} color={note.ok ? theme.green : theme.red} />
-              <Text style={[{ flexShrink: 1, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>{note.text}</Text>
-            </View>
-          ) : null}
-        </View>
-
         {waitingCount ? <SectionLabel style={{ marginTop: 4 }}>対応待ち</SectionLabel> : null}
         {visibleQuestions.map(p => {
           const label = `${p.display_name || p.name}からの質問`;
           const question = status[p.name].attentionText || 'チャットで質問を確認してください。';
           return (
-            <PressableRow key={p.name} accessibilityLabel={`${label}、${question}`} onPress={() => navigation.navigate('BotChat', { profile: p.name })}
+            <PressableRow key={p.name} accessibilityLabel={`${label}、${question}`} onPress={() => setRoster(p.name)}
               style={{ minHeight: 68, paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <BotAvatar row={p} size={54} box={48} />
               <View style={{ flex: 1, gap: 2 }}>
@@ -188,10 +227,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           const what = c.description || c.command;
           return (
             <PressableRow key={c.requestId} accessibilityLabel={`${bot}、承認待ち、${what}`}
-              onPress={() => {
-                setCard(c);
-                setOpen('ask');
-              }}
+              onPress={() => showPrompt(c)}
               style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <BotAvatar row={rowOf(c.bot ?? c.profile)} size={54} box={48} />
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -268,6 +304,15 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
         }
       >
+        <View accessibilityLiveRegion="polite">
+          {note ? (
+            <View style={{ marginTop: 12, marginHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name={note.ok ? 'check' : 'circle-alert'} size={15} strokeWidth={note.ok ? 2.6 : 2.2} color={note.ok ? theme.green : theme.red} />
+              <Text style={[{ flexShrink: 1, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>{note.text}</Text>
+            </View>
+          ) : null}
+        </View>
+
         {body}
       </ScrollView>
 
@@ -284,7 +329,25 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
         }
       />
 
-      {card ? (
+      {other ? (
+        <BottomSheet visible={open === 'other'} onClose={() => setOpen(null)} title="この端末では回答できません">
+          <Text style={[{ ...fontStyle(), fontSize: 15, lineHeight: 24 }, fg2]}>
+            {`${botOf({ bot: null, profile: other.profile })}は、パスワードや秘密の値の入力、またはまとめての回答を待っています。デスクトップなど、この依頼に回答できる端末で対応してください。チャット欄には入力しないでください。`}
+          </Text>
+          <SecondaryButton label="閉じる" onPress={() => setOpen(null)} style={{ flex: 0, marginTop: 16, height: 52, borderRadius: 26 }} />
+        </BottomSheet>
+      ) : null}
+
+      {card?.kind === 'clarify' ? (
+        <BottomSheet visible={open === 'ask'} onClose={() => setOpen(null)} title={`${botOf(card)}からの質問`}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: height * 0.6 }}>
+            <ClarifyCard key={`${card.sessionId}:${card.requestId}:${card.generation}`} disabled={!connected || !!answering}
+              prompt={{ ...card, kind: 'clarify', prompt_id: card.requestId, execution_generation: card.generation!,
+                question: card.question ?? '', multiSelect: !!card.multiSelect }}
+              onAnswer={(_, answer) => respond('clarify', answer)} />
+          </ScrollView>
+        </BottomSheet>
+      ) : card ? (
         <BottomSheet visible={open === 'ask'} onClose={() => setOpen(null)} title={`${botOf(card)}が承認を待っています`}>
           <View style={{ marginTop: 8, borderRadius: 18, backgroundColor: theme.fill2, paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>

@@ -1,10 +1,12 @@
 // The Inbox on the gateway: `inbox.list` / `inbox.read` (the read watermark other clients share) and the approvals
 // a running routine waits on. Pure TS over the HermesClient methods, so the bun test drives it with a fake.
+import type { InboxOpen } from '../../hermes/push/deep-link';
+import { chatProfile, detachChat, resumeChat, type ChatTransport } from '../chat/logic/api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type {
-  ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult, SessionActiveListResult,
+  ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult, SessionActiveItem, SessionActiveListResult,
 } from '../../hermes/vendor/gateway-contract.generated';
 import { mergeEntries, toEntries, type ApprovalCard, type InboxEntry } from './inbox-model';
 
@@ -40,75 +42,175 @@ export function setInboxRead(client: InboxClient, entry: Pick<InboxEntry, 'sessi
   return client.writeRpc<InboxReadResult>('inbox.read', { session_id: entry.session_id, read, profile: entry.profile });
 }
 
-/**
- * Approvals a Bot is waiting on: the profile's live sessions in status `waiting` (`session.active_list`), asked for
- * their `approval.pending`. Mostly Bot chats: v0.23.6 resolves a cron run's approvals from `approvals.cron_mode`
- * without asking, and files a run into the Inbox only once it ends. A session that ends meanwhile answers not_found:
- * no card. Rejects when all live lists fail. `since` is `now`; the store keeps the first time it saw each request.
- */
-export async function fetchApprovals(
-  client: InboxClient,
-  profiles: readonly string[],
-  entries: readonly InboxEntry[] = [],
-  now = Date.now(),
-): Promise<ApprovalCard[]> {
-  const lists = await profileLists(
-    profiles.map(async (profile) => {
-      // not a `.list` name, so readRpc's read-only gate refuses it; writeRpc still checks the profile
-      const live = await client.writeRpc<SessionActiveListResult>('session.active_list', { profile });
-      const waiting = (live.sessions ?? []).filter((s) => s.status === 'waiting');
-      const cards = await Promise.all(
-        waiting.map((s) =>
-          client
-            .readRpc<ApprovalPendingResult>('approval.pending', { session_id: s.id, profile })
-            .then((r) => {
-              const routine = s.source === 'cron';
-              const named = entries.find((e) => e.session_id === s.id) ?? parseRoutineName(s.title);
-              const chat = s.title.trim();
-              return (r.approvals ?? []).flatMap((a): ApprovalCard[] =>
-                a.request_id
-                  ? [{
-                      sessionId: s.id, profile, requestId: a.request_id,
-                      command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'],
-                      routine, bot: (routine && named.bot) || profile,
-                      // a Bot's own chat is titled "Bot Chat" (docs/hermes-api.md): just チャット
-                      title: routine ? named.title : chat && chat !== 'Bot Chat' ? chat : 'チャット',
-                      since: now,
-                    }]
-                  : [],
-              );
-            })
-            .catch(() => []),
-        ),
-      );
-      return cards.flat();
-    }),
-  );
-  return lists.flat();
+function context(profile: string, row?: SessionActiveItem, entries: readonly InboxEntry[] = []) {
+  const routine = row?.source === 'cron';
+  const named = entries.find(e => e.session_id === row?.id) ?? parseRoutineName(row?.title);
+  const chat = row?.title?.trim();
+  return {
+    profile, routine, bot: (routine && named.bot) || profile,
+    title: routine ? named.title : chat && chat !== 'Bot Chat' ? chat : 'チャット',
+  };
 }
 
+// Not a `.list` name, so readRpc's read-only gate refuses it; writeRpc still checks the profile.
+async function active(client: InboxClient, profile: string) {
+  return (await client.writeRpc<SessionActiveListResult>('session.active_list', { profile })).sessions ?? [];
+}
+
+/** Poll without resuming. A partial list must not dismiss an open sheet for a failed profile/session. */
+export async function fetchWaiting(
+  client: InboxClient, profiles: readonly string[], entries: readonly InboxEntry[] = [], now = Date.now(),
+) {
+  const lists = await profileLists(profiles.map(async profile => {
+    const sessions = (await active(client, profile)).filter(s => s.status === 'waiting');
+    const waiting = sessions.map(s => ({ id: s.id, profile }));
+    const cards = await Promise.all(sessions.map(async s => {
+      const pending = await client.readRpc<ApprovalPendingResult>('approval.pending', { session_id: s.id, profile }).catch(() => null);
+      if (!pending) return null;
+      return (pending.approvals ?? []).flatMap((a): ApprovalCard[] => a.request_id ? [{
+        ...context(profile, s, entries), kind: 'approval', sessionId: s.id, requestId: a.request_id,
+        command: a.command ?? '', description: a.description ?? '', choices: a.choices ?? ['once', 'deny'], since: now,
+      }] : []);
+    }));
+    return [{ profile, waiting, approvals: cards.flatMap(c => c ?? []), failed: waiting.filter((_, i) => !cards[i]) }];
+  }));
+  const results = lists.flat();
+  return {
+    approvals: results.flatMap(r => r.approvals), waiting: results.flatMap(r => r.waiting),
+    checked: results.map(r => r.profile), failed: results.flatMap(r => r.failed),
+  };
+}
+
+export function resolvedElsewhere(
+  card: ApprovalCard, openedAt: number, live: Awaited<ReturnType<typeof fetchWaiting>> & { refreshedAt: number },
+) {
+  if (live.refreshedAt <= openedAt || !live.checked.includes(card.profile)) return false;
+  const same = (s: { profile: string; id: string }) => s.profile === card.profile && s.id === card.sessionId;
+  if (card.kind === 'clarify') return !live.waiting.some(same);
+  return !live.failed.some(same) && !live.approvals.some(a =>
+    a.profile === card.profile && a.sessionId === card.sessionId && a.requestId === card.requestId);
+}
+
+export async function fetchApprovals(
+  client: InboxClient, profiles: readonly string[], entries: readonly InboxEntry[] = [], now = Date.now(),
+): Promise<ApprovalCard[]> {
+  return (await fetchWaiting(client, profiles, entries, now)).approvals;
+}
+
+/** Sessions another screen holds (an open Bot Chat): the gateway reuses one subscription per connection, so the
+ *  Inbox must not detach them. */
+export type Held = (profile: string, sessionId: string) => boolean;
+const NONE: Held = () => false;
+
 /**
- * Answer one approval. `approval.respond` takes the prompt's execution generation and only from a subscriber of
- * the session (gateway/session_authority.py respond), so the run is resumed without its messages, answered, and
- * detached again.
+ * Resume subscribes this connection, so only on demand, and always released. An open chat of the chat profile
+ * shares the chat module's lease (its own temporary reads do the same), and a held Bot Chat is never detached.
+ * shortcut: HermesClient registers no server-request handler, so `open_requests` on a resume are answered -32601
+ * (declined) by the channel; never resume for a known server request, fix in transport/client.ts.
  */
-export async function answerApproval(
-  client: InboxClient,
-  card: Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId'>,
-  choice: 'once' | 'deny',
-): Promise<PromptResponseResult['status']> {
-  const profile = card.profile;
-  const snap = await client.writeRpc<CanonicalSnapshot>('session.resume', { session_id: card.sessionId, omit_messages: true, profile });
+async function withSession<T>(
+  client: InboxClient, profile: string, sessionId: string, run: (snap: CanonicalSnapshot) => T | Promise<T>, held = NONE,
+): Promise<T> {
+  // shortcut: resumeChat takes no omit_messages, so a chat-profile prompt costs a transcript read; add it in chat/logic.
+  // A session a Bot Chat holds skips the lease: it is never detached here, so no count may be left behind.
+  const chat = profile === chatProfile() && !held(profile, sessionId);
+  const transport = client as unknown as ChatTransport; // resumeChat / detachChat only call writeRpc
+  const snap = chat
+    ? await resumeChat(transport, sessionId) as unknown as CanonicalSnapshot
+    : await client.writeRpc<CanonicalSnapshot>('session.resume', { session_id: sessionId, omit_messages: true, profile });
   try {
-    const prompt = snap.prompts?.find((p) => p.kind === 'approval' && p.prompt_id === card.requestId);
-    if (!prompt) return 'already_resolved';
-    const res = await client.writeRpc<PromptResponseResult>('approval.respond', {
-      session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id, choice, profile,
+    return await run(snap);
+  } finally {
+    if (!held(profile, snap.session_id)) {
+      await (chat
+        ? detachChat(transport, snap.session_id, snap.subscription_id)
+        : client.writeRpc('session.detach', { session_id: snap.session_id, subscription_id: snap.subscription_id, profile })
+      ).catch(() => {});
+    }
+  }
+}
+
+export type Located =
+  | { status: 'found'; card: ApprovalCard }
+  | { status: 'other'; sessionId: string; profile: string }
+  | { status: 'gone' } | { status: 'unknown' };
+const UNKNOWN: Located = { status: 'unknown' };
+const GONE: Located = { status: 'gone' };
+
+/**
+ * The one prompt a notification points at. Approvals are matched in `approval.pending` (no subscription); a
+ * question needs the session's `prompts`, so only the named session is resumed. Server requests (sudo, secret,
+ * vault, a batch of questions: `srq-` ids) are never resumed nor answered here. Ambiguity or failure → the list.
+ */
+export async function locatePrompt(
+  client: InboxClient,
+  /** `prompted`: the caller saw this session's `clarify.request` (a prompt), so it may be resumed without an id. */
+  open: InboxOpen & { profile?: string; prompted?: boolean },
+  profiles: readonly string[],
+  held = NONE,
+): Promise<Located> {
+  const { kind, request_id, session_id } = open;
+  const names = inboxProfiles(open.profile, profiles);
+  if (!names.length || (open.profile && !names.includes(open.profile))) return UNKNOWN;
+  try {
+    if (kind === 'approval') {
+      const live = await fetchWaiting(client, names);
+      // a prompt id is unique; a session id may be a stored id the live list names differently
+      const hits = live.approvals.filter(a => request_id ? a.requestId === request_id : a.sessionId === session_id);
+      if (hits.length === 1) return { status: 'found', card: hits[0] };
+      return !hits.length && request_id && !live.failed.length && live.checked.length === names.length ? GONE : UNKNOWN;
+    }
+    if (!session_id) return UNKNOWN; // never resume sessions just to search them
+    const rows = (await profileLists(names.map(async profile =>
+      (await active(client, profile)).filter(s => s.id === session_id).map(row => ({ profile, row }))))).flat();
+    if (rows.length > 1) return UNKNOWN; // session ids are unique per profile only
+    const row = rows[0]?.row;
+    const profile = rows[0]?.profile ?? open.profile;
+    if (row && row.status !== 'waiting') return GONE;
+    const request = kind !== 'clarify' || !!request_id?.startsWith('srq-');
+    if (request) return row ? { status: 'other', sessionId: row.id, profile: rows[0].profile } : UNKNOWN;
+    // without an id it may be a batch of questions (a server request): a resume would decline it
+    if (!profile || (!request_id && !open.prompted)) return UNKNOWN;
+    return await withSession<Located>(client, profile, session_id, snap => {
+      const other = { status: 'other', sessionId: snap.session_id, profile } as const;
+      const requests = snap.open_requests ?? [];
+      if (request_id && requests.some(r => r.id === request_id)) return other;
+      const prompts = (snap.prompts ?? []).filter(p => request_id ? p.prompt_id === request_id : p.kind === 'clarify');
+      if (!prompts.length) return !request_id && requests.length ? other : GONE;
+      const p = prompts[0];
+      if (prompts.length !== 1 || p.kind !== 'clarify') return UNKNOWN;
+      return { status: 'found', card: {
+        ...context(profile, row), kind: 'clarify', sessionId: snap.session_id, requestId: p.prompt_id,
+        generation: p.execution_generation, command: p.command ?? '', description: p.description ?? '', choices: p.choices ?? [],
+        question: p.question ?? '', multiSelect: !!p.multi_select, since: Date.now(),
+      } };
+    }, held);
+  } catch {
+    return UNKNOWN;
+  }
+}
+
+type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation'>;
+
+function respond(
+  client: InboxClient, card: AnswerCard, response: { choice: 'once' | 'deny' } | { answer: string }, held = NONE,
+) {
+  const { profile } = card;
+  const kind = 'choice' in response ? 'approval' : 'clarify';
+  return withSession<PromptResponseResult['status']>(client, profile, card.sessionId, async snap => {
+    const prompt = snap.prompts?.find(p => p.kind === kind && p.prompt_id === card.requestId);
+    if (!prompt || (card.generation !== undefined && card.generation !== prompt.execution_generation)) return 'already_resolved';
+    const res = await client.writeRpc<PromptResponseResult>(`${kind}.respond`, {
+      session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id, ...response, profile,
     });
     return res.status;
-  } finally {
-    await client
-      .writeRpc('session.detach', { session_id: snap.session_id, subscription_id: snap.subscription_id, profile })
-      .catch(() => {});
-  }
+  }, held);
+}
+
+export function answerApproval(client: InboxClient, card: AnswerCard, choice: 'once' | 'deny', held = NONE) {
+  return respond(client, card, { choice }, held);
+}
+
+export function answerClarify(client: InboxClient, card: AnswerCard, answer: string, held = NONE) {
+  return respond(client, card, { answer }, held);
 }
