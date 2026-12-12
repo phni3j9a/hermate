@@ -147,7 +147,9 @@ export async function checkKey(c: ProvidersClient, envVar: string | null, value:
   try {
     const r = await guardSecrets(sendJson<{ ok?: boolean; reachable?: boolean }>(c, 'POST', '/api/providers/validate', { key: envVar, value: value.trim() }), [value]);
     return { ok: r.ok !== false || r.reachable === false, reachable: !!r.reachable };
-  } catch {
+  } catch (e) {
+    // the connection changed mid-probe: the save that follows would land on the new one, so stop it
+    if ((e as Error | null)?.message === 'Cancelled') throw e;
     return { ok: true, reachable: false };
   }
 }

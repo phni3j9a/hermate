@@ -325,6 +325,9 @@ assert.deepEqual(await checkKey(open, 'OPENAI_API_KEY', 'sk-live-1234567'), { ok
 reset(() => ({}), () => ({ ok: true, reachable: true }));
 assert.deepEqual(await checkKey(open, 'OPENAI_API_KEY', 'sk-live-1234567'), { ok: true, reachable: true });
 assert.deepEqual(await checkKey(open, null, 'sk-live-1234567'), { ok: true, reachable: false });
+// a probe cut short by a connection switch (requestHttp's 'Cancelled') stops the save instead of giving no verdict
+reset(() => ({}), () => { throw Error('Cancelled'); });
+await assert.rejects(checkKey(open, 'OPENAI_API_KEY', 'sk-live-1234567'), /Cancelled/);
 
 // ---------------------------------------------------------------- providers: model.options + OAuth cards + env
 const options: ModelOptionsResult = {
