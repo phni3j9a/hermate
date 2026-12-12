@@ -56,12 +56,12 @@ export type Assistant = {
   admissionId: string | null;
   errorText?: string;
 };
-export type ThreadItem = { branchBlocked?: boolean } & (
+export type ThreadItem =
   // `skill`: a stored skill turn, shown as its invocation (`/work …`, display_kind skill_invocation), not what was sent
   | { type: 'user'; id: string; text: string; submissionId?: string; status: UserStatus; attachments?: Attachment[]; at?: number; skill?: boolean }
   | Assistant
   | { type: 'system'; id: string; text: string }
-  | CommandItem);
+  | CommandItem;
 export type CommandTone = 'pending' | 'ok' | 'error';
 /** A slash command's own row (`/status` and what it answered): local to this screen, never in the transcript. */
 export type CommandItem = { type: 'command'; id: string; command: string; text: string; tone: CommandTone };
@@ -209,7 +209,6 @@ function pendingUsers(items: ThreadItem[], pending: unknown) {
 export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[] {
   const items: ThreadItem[] = [];
   for (const [i, r] of rows.entries()) {
-    const start = items.length;
     const id = r.row_id != null ? 'row:' + r.row_id : `${key}:${i}`,
       text =
         str(r.text) ||
@@ -245,9 +244,6 @@ export function transcript(rows: TranscriptMessage[], key: string): ThreadItem[]
       }
       if (a.parts.length) items.push(a);
     } else if (text) items.push({ type: 'system', id, text });
-    if (items.length > start && (r.archived || r.active === false || r.row_kind === 'compaction' ||
-      (r.role === 'user' && (r.truncated || r.display_kind || (typeof r.content === 'string' && r.content !== text)))))
-      items[start].branchBlocked = true;
   }
   return items;
 }

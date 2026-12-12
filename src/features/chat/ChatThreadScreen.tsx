@@ -89,6 +89,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const [selection, setSelection] = useState<Selection | null>(null);
   const [edit, setEdit] = useState<(Selection & { draft: string }) | null>(null);
   const [branching, setBranching] = useState(false);
+  const branchLock = useRef(false);
   const { copy } = useCopy();
   const [dock, setDock] = useState(66);
   const [older, setOlder] = useState(false);
@@ -204,32 +205,32 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     const { generation, sessionId } = live.current.state;
     const selected = { item, generation, session: sessionId };
     setSelection(selected);
-    void live.current.targetFor(item).then((target) => {
-      const reason = target ? undefined : item.skill || item.branchBlocked ? 'この発言は分岐できません' : '未保存の発言';
-      setSelection((s) => s === selected ? { ...selected, target, reason } : s);
+    void live.current.targetFor(item).then((result) => {
+      setSelection((s) => s === selected ? { ...selected, ...result } : s);
     }, (e) => setSelection((s) => s === selected ? { ...selected, reason: branchError(e) } : s));
   }, []);
   const disabled = blocked || (edit ? '入力を修正中' : selection?.reason || (!selection?.target ? '履歴を確認中…' : null));
   const fork = async (selected: Selection, initialPrompt?: string) => {
-    if (blocked || !selected.target) return;
+    if (blocked || branchLock.current || !selected.target) return;
     const { target, generation, session } = selected;
     setSelection(null);
     if (!session || session !== state.sessionId || generation !== state.generation || !state.items.some((i) => i.id === selected.item.id))
       return showFlash(branchError('stale_generation'));
-    if (initialPrompt && target.first) {
+    branchLock.current = true;
+    const through = initialPrompt ? target.editThrough : target.branchThrough;
+    if (through == null) {
       navigation.replace('ChatThread', { initialPrompt, edited: true, cwd: state.cwd || project?.cwd, projectName: where?.name });
       return;
     }
-    const through = initialPrompt ? target.editThrough : target.branchThrough;
-    if (!through) return;
     setBranching(true);
-    try {
-      const child = await chat.branch(through, generation);
-      if (child && navigation.isFocused())
-        navigation.replace('ChatThread', { storedSessionId: child, ...(initialPrompt && { initialPrompt, edited: true }) });
-    } finally {
-      setBranching(false);
+    const child = await chat.branch(through, target.generation);
+    if (child) {
+      // The hook only returns a child while mounted. Switching tabs must not discard it.
+      navigation.replace('ChatThread', { storedSessionId: child, ...(initialPrompt && { initialPrompt, edited: true }) });
+      return;
     }
+    branchLock.current = false;
+    setBranching(false);
   };
   const onSend = () => {
     if (!canSend) return;
@@ -411,6 +412,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         profile={chatProfile()}
         flash={branching ? '会話を分岐しています…' : flash}
         textOnly={!!edit}
+        locked={branching}
         value={text}
         onChangeText={setText}
         onSend={onSend}
@@ -503,10 +505,10 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
       <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
         {selection && ([
           { title: '入力を修正して別案を試す', icon: 'square-pen',
-            reason: disabled || (draft.dictating ? '音声入力中' : !selection.target?.first && !selection.target?.editThrough ? '前の履歴が未読込、または圧縮済みです' : null),
+            reason: disabled || (draft.dictating ? '音声入力中' : null),
             run: () => { setEdit({ ...selection, draft: text }); setText(selection.item.text); setSelection(null); } },
           { title: 'この回答までで分岐', icon: 'message-circle',
-            reason: disabled || (!selection.target?.branchThrough ? '圧縮済みの履歴です' : null), run: () => void fork(selection) },
+            reason: disabled, run: () => void fork(selection) },
           { title: 'コピー', icon: 'copy', reason: !selection.item.text ? '本文がありません' : null,
             run: () => { void copy(selection.item.text); setSelection(null); } },
         ] as const).map(({ title, icon, reason, run }) => (

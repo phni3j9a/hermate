@@ -1,45 +1,52 @@
-import type { ThreadItem } from './thread';
+import type { TranscriptMessage } from '../../../hermes/vendor/gateway-contract.generated';
+import { transcript, type ChatSnapshot, type ThreadItem } from './thread';
 
 export type BranchTarget = {
   rowId: number;
   editThrough?: number;
-  first?: boolean;
-  branchThrough?: number;
+  branchThrough: number;
+  generation: number;
 };
-
-const stored = (item: ThreadItem) => /^row:[1-9]\d*$/.test(item.id) && Number.isSafeInteger(Number(item.id.slice(4)));
-
-/** Boundaries are inclusive. A missing predecessor is not the beginning if there is another page. */
-export function branchTargets(items: ThreadItem[], hasOlder: boolean) {
-  const targets = new Map<string, BranchTarget>();
-  let previous: number | undefined, turn: BranchTarget | undefined;
-  let first = !hasOlder;
-  for (const item of items) {
-    if (item.type === 'user') turn = undefined;
-    if (!stored(item)) continue;
-    const rowId = item.branchBlocked ? undefined : Number(item.id.slice(4));
-    if (rowId && item.type === 'user' && item.status === 'sent' && !item.skill) {
-      turn = { rowId, editThrough: previous, first };
-      targets.set(item.id, turn);
-    }
-    if (turn) turn.branchThrough = rowId;
-    previous = rowId;
-    first = false;
-  }
-  return targets;
-}
 
 /** Live events have no durable ids. Match the entire run of sent prompts after the last known
  * stored row, not just the selected text (a regenerate can repeat it). Never guess on a mismatch. */
-export function liveTarget(items: ThreadItem[], id: string, fresh: ThreadItem[]) {
-  const edge = items.findLastIndex(stored);
-  const start = edge < 0 ? -1 : fresh.findIndex((i) => i.id === items[edge].id);
+function liveRow(items: ThreadItem[], id: string, rows: TranscriptMessage[]) {
+  const edge = items.findLastIndex((i) => i.id.startsWith('row:'));
+  const start = edge < 0 ? -1 : rows.findIndex((r) => `row:${r.row_id}` === items[edge].id);
   if (edge >= 0 && start < 0) return;
   const live = items.slice(edge + 1).filter((i) => i.type === 'user' && i.status === 'sent');
-  const saved = fresh.slice(start + 1).filter((i) => i.type === 'user');
+  const saved = rows.slice(start + 1).filter((r) => r.role === 'user');
   const index = live.findIndex((i) => i.id === id);
-  if (index < 0 || live.length !== saved.length || live.some((i, n) => i.type !== 'user' || i.text !== saved[n].text)) return;
-  return branchTargets(fresh, false).get(saved[index].id);
+  if (index < 0 || live.length !== saved.length) return;
+  const prompts = transcript(saved, 'saved');
+  if (prompts.some((p, n) => {
+    const item = live[n];
+    return item.type !== 'user' || p.type !== 'user' || item.text !== p.text;
+  })) return;
+  return saved[index];
+}
+
+/** Only the raw resume history includes silent tool calls and durable tool-result ids. Every
+ * stored row counts towards the inclusive boundary, even a prompt we cannot itself edit. */
+export function branchTarget(items: ThreadItem[], id: string, fresh: ChatSnapshot): { target?: BranchTarget; reason?: string } {
+  if (fresh.running) return { reason: '実行中' };
+  const generation = fresh.execution_generation;
+  if (generation == null || !fresh.messages) return { reason: 'セッション情報を取得できません' };
+  const rows = fresh.messages.filter((r) => !r.archived && r.active !== false);
+  const stored = id.startsWith('row:');
+  const row = stored ? rows.find((r) => `row:${r.row_id}` === id) : liveRow(items, id, rows);
+  if (!row) return { reason: stored ? '圧縮済み・無効な履歴です' : '未保存の発言' };
+  const rowId = row.row_id;
+  if (row.role !== 'user' || row.display_kind || row.truncated || !rowId || !Number.isSafeInteger(rowId) || rowId < 0)
+    return { reason: 'この発言は分岐できません' };
+  let through: number | undefined, target: BranchTarget | undefined;
+  for (const r of rows) {
+    if (target && r.role === 'user') break;
+    if (r === row) target = { rowId, editThrough: through, branchThrough: rowId, generation };
+    through = r.row_id ?? through;
+    if (target && through != null) target.branchThrough = through;
+  }
+  return { target };
 }
 
 export function branchError(error: unknown): string {

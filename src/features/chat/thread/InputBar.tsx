@@ -151,6 +151,7 @@ export interface InputBarProps {
   placeholder: string;
   inputLabel?: string;
   textOnly?: boolean;
+  locked?: boolean;
   onSend: () => void;
   canSend: boolean;
   /** A reply is running: the stop button replaces send. */
@@ -159,13 +160,14 @@ export interface InputBarProps {
   onStop?: () => void;
 }
 
-export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, onSend, canSend, running, canStop, onStop }: InputBarProps) {
+export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, canStop, onStop }: InputBarProps) {
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
   const hasDraft = value.trim() !== '' || (!textOnly && draft.items.length > 0);
   const showCenteredPlaceholder = !value && !focused;
   return (
     <View
+      pointerEvents={locked ? 'none' : 'auto'}
       style={{
         marginTop: 6,
         marginHorizontal: 14,
@@ -186,6 +188,7 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
             <PlusButton disabled={textOnly} open={!textOnly && draft.menu} onPress={draft.toggleMenu} />
             <View style={{ flex: 1, justifyContent: 'center' }}>
               <TextInput
+                editable={!locked}
                 value={value}
                 onChangeText={onChangeText}
                 onFocus={() => setFocused(true)}

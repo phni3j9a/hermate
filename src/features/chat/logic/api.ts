@@ -226,6 +226,15 @@ export async function detachChat(t: ChatTransport, id: string, sub: string, prof
   map?.delete(sub);
   await t.writeRpc('session.detach', routed({ session_id: id, subscription_id: sub }, profile));
 }
+/** Read the stored rows without replacing the screen's subscription or its display transcript. */
+export async function readChatSnapshot(t: ChatTransport, id: string, profile = chatProfile()) {
+  const s = await resumeChat(t, id, profile);
+  try {
+    return s;
+  } finally {
+    if (s.subscription_id) await detachChat(t, s.session_id, s.subscription_id, profile);
+  }
+}
 export type Fence = { revision?: number | null; generation?: number | null };
 async function counters(t: ChatTransport, id: string, profile = chatProfile()): Promise<Fence> {
   try {
@@ -238,12 +247,8 @@ async function counters(t: ChatTransport, id: string, profile = chatProfile()): 
     };
   } catch (e) {
     if (!noHttp(e)) throw e;
-    const s = await resumeChat(t, id, profile);
-    try {
-      return { revision: s.revision, generation: s.execution_generation };
-    } finally {
-      if (s.subscription_id) await detachChat(t, id, s.subscription_id, profile);
-    }
+    const s = await readChatSnapshot(t, id, profile);
+    return { revision: s.revision, generation: s.execution_generation };
   }
 }
 export async function mutateSession(

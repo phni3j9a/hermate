@@ -4,7 +4,7 @@ import type { GatewayEvent } from '../../../hermes/vendor/gateway-events';
 import { loadPrefs, reasoningLevelOf, type ReasoningLevel } from '../../../storage/prefs-store';
 import * as api from '../logic/api';
 import { promptText, stageAttachments, type Attachment } from '../logic/attachments';
-import { branchError, branchTargets, liveTarget } from '../logic/branch';
+import { branchError, branchTarget } from '../logic/branch';
 import { compactNote } from '../logic/context';
 import { directiveStep, routeSlash, slashErrorText, type NativeAction } from '../logic/slash';
 import { confirmSubmission, payloadFor, submitPayload, type Ledger } from '../logic/submission';
@@ -12,7 +12,6 @@ import {
   canStop,
   initialThread,
   threadReducer,
-  transcript,
   type ThreadItem,
   type ChatSnapshot,
   type CommandTone,
@@ -262,25 +261,17 @@ export function useChatThread({
     }
   }
   async function targetFor(item: Extract<ThreadItem, { type: 'user' }>) {
-    const s = scope.current, { items, hasOlder } = latest.current;
-    if (!s?.active || !s.snap || s.opening || item.status !== 'sent' || item.skill || wires.current.has(item.id)) return;
-    if (item.id.startsWith('row:')) return branchTargets(items, hasOlder).get(item.id);
-    if (!item.submissionId || s.sendLock || latest.current.running || latest.current.banner) return;
-    const snap = s.snap, edge = items.findLast((i) => i.id.startsWith('row:'));
-    // Read only on demand. Replacing the thread here would lose scrollback and local attachments.
-    const pages: ThreadItem[][] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await api.loadTranscript(client, snap.stored_session_id || snap.session_id, cursor);
-      if (!s.active || s.snap !== snap || page.running || page.reset) return;
-      const rows = transcript(page.rows, cursor || 'page');
-      pages.push(rows);
-      if (edge && rows.some((r) => r.id === edge.id)) break;
-      cursor = page.next_cursor ?? undefined;
-    } while (cursor);
-    return liveTarget(items, item.id, pages.reverse().flat());
+    const s = scope.current;
+    if (item.skill || wires.current.has(item.id)) return { reason: 'この発言は分岐できません' };
+    if (item.status !== 'sent' || (!item.id.startsWith('row:') && !item.submissionId)) return { reason: '未保存の発言' };
+    if (!s?.active || !s.snap || s.opening || s.sendLock || latest.current.running || latest.current.banner)
+      return { reason: '履歴を確認できません' };
+    const snap = s.snap;
+    const fresh = await api.readChatSnapshot(client, snap.session_id);
+    if (!s.active || s.snap !== snap) throw Error('セッションが更新されました');
+    return branchTarget(latest.current.items, item.id, fresh);
   }
-  async function branch(through: number, generation: number | null) {
+  async function branch(through: number, generation: number) {
     const s = scope.current;
     if (!s?.active || !s.snap || s.sendLock || s.opening || s.compacting || latest.current.running || latest.current.banner) return;
     s.sendLock = true;

@@ -1,47 +1,41 @@
 import assert from 'node:assert/strict';
-import { branchSession, chatProfile, type ChatTransport } from '../src/features/chat/logic/api';
-import { branchError, branchTargets, liveTarget } from '../src/features/chat/logic/branch';
-import { transcript, type ThreadItem, type Wire } from '../src/features/chat/logic/thread';
+import { branchSession, chatProfile, readChatSnapshot, type ChatTransport } from '../src/features/chat/logic/api';
+import { branchError, branchTarget } from '../src/features/chat/logic/branch';
+import { transcript, type ChatSnapshot, type ThreadItem, type Wire } from '../src/features/chat/logic/thread';
 
-const saved = transcript([
-  { role: 'user', text: '同じ入力', row_id: 1 },
-  { role: 'assistant', text: '確認します', row_id: 3 },
-  { role: 'tool', text: '結果', row_id: 4 },
-  { role: 'user', text: '同じ入力', row_id: 7 },
-  { role: 'assistant', text: '回答', row_id: 11 },
-  { role: 'assistant', text: '追記', row_id: 13 },
-], 'page');
+const fresh: ChatSnapshot = { session_id: 'parent', execution_generation: 5, messages: [
+  { role: 'user', content: '旧', row_id: 1, archived: true },
+  { role: 'user', content: '最初', row_id: 2 },
+  { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'read_file' } }], row_id: 3 },
+  { role: 'tool', content: '結果', tool_call_id: 'call', row_id: 4 },
+  { role: 'assistant', content: '回答', row_id: 5 },
+  { role: 'user', content: '完了', display_kind: 'async_delegation_complete', row_id: 7 },
+  { role: 'user', content: '同じ入力\n[image]', row_id: 8 },
+  { role: 'tool', content: '中断', row_id: 13 },
+  { role: 'user', content: [{ type: 'text', text: '同じ入力' }], row_id: 14 },
+] };
+const target = (id: string, items: ThreadItem[] = []) => branchTarget(items, id, fresh).target;
+assert.deepEqual(target('row:2'), { rowId: 2, editThrough: undefined, branchThrough: 5, generation: 5 });
+assert.deepEqual(target('row:8'), { rowId: 8, editThrough: 7, branchThrough: 13, generation: 5 });
+assert.deepEqual(target('row:14'), { rowId: 14, editThrough: 13, branchThrough: 14, generation: 5 });
+assert.equal(target('row:7'), undefined);
+for (const id of ['row:1', 'row:99']) {
+  assert.equal(target(id), undefined);
+  assert.match(branchTarget([], id, fresh).reason!, /圧縮済み/);
+}
 const live: ThreadItem[] = ['a', 'b'].map((id) => ({ type: 'user', id, submissionId: id, status: 'sent', text: '同じ入力' }));
-const targets = branchTargets([...saved, ...live,
-  { type: 'user', id: 'row:20', status: 'uncertain', text: '未保存' },
-  ...transcript([
-    { role: 'user', text: '/skill', row_id: 21, display_kind: 'skill_invocation' },
-    { role: 'user', text: '省略', row_id: 22, content: '全文' },
-    { role: 'user', text: '旧', row_id: 23, archived: true },
-  ], 'page'),
-], false);
-assert.equal(targets.size, 2);
-assert.deepEqual(targets.get('row:1'), { rowId: 1, first: true, editThrough: undefined, branchThrough: 4 });
-assert.deepEqual(targets.get('row:7'), { rowId: 7, first: false, editThrough: 4, branchThrough: 13 });
-const partial = branchTargets(saved.slice(3), true).get('row:7');
-assert.equal(partial?.first, false);
-assert.equal(partial?.editThrough, undefined);
-assert.equal(partial?.branchThrough, 13);
-assert.deepEqual(liveTarget(live, 'a', saved), targets.get('row:1'));
-assert.deepEqual(liveTarget([...saved.slice(0, 3), live[1]], 'b', saved), targets.get('row:7'));
-assert.equal(liveTarget(live.slice(1), 'b', saved), undefined);
-assert.equal(liveTarget([...saved.slice(0, 3), live[1]], 'b', saved.slice(3)), undefined);
-const blocked = branchTargets(transcript([
-  { role: 'user', text: '前', row_id: 2 }, { role: 'system', text: '要約', row_id: 3, row_kind: 'compaction' },
-  { role: 'user', text: '後', row_id: 4 },
-], 'page'), false);
-assert.equal(blocked.get('row:2')?.branchThrough, undefined);
-assert.equal(blocked.get('row:4')?.editThrough, undefined);
-assert.equal(blocked.get('row:4')?.first, false);
+const edge = transcript([{ role: 'user', row_id: 7, text: '完了' }], 'page');
+assert.deepEqual(target('a', [...edge, ...live]), target('row:8'));
+assert.deepEqual(target('b', [...edge, ...live]), target('row:14'));
+assert.equal(target('b', [...edge, live[1]]), undefined);
+assert.equal(target('b', [...edge, { type: 'user', id: 'a', text: '違う', status: 'sent' }, live[1]]), undefined);
+assert.equal(target('b', [{ ...edge[0], id: 'row:99' }, ...live]), undefined);
+assert.equal(branchTarget(live, 'a', { ...fresh, messages: fresh.messages!.slice(-3) }).target?.branchThrough, 13);
+assert.equal(branchTarget([], 'row:2', { ...fresh, messages: fresh.messages!.slice(0, 3) }).target?.branchThrough, 3);
 
 const refusal = (reason: string) => Object.assign(Error('refused'), { data: { reason } });
-function fake({ errors = [], generation = 5, response = { branched_session_id: 'child' }, dev = false, missing = false }:
-  { errors?: string[]; generation?: number; response?: Wire; dev?: boolean; missing?: boolean } = {}) {
+function fake({ errors = [], generation = 5, response = { branched_session_id: 'child' }, dev = false, missing = false, resumeGeneration = 5 }:
+  { errors?: string[]; generation?: number; response?: Wire; dev?: boolean; missing?: boolean; resumeGeneration?: number } = {}) {
   const calls: string[] = [], mutations: Wire[] = [];
   const t = {
     async requestJson(path: string) {
@@ -54,7 +48,10 @@ function fake({ errors = [], generation = 5, response = { branched_session_id: '
       calls.push(method);
       assert.equal(p.profile, chatProfile());
       assert.equal(p.session_id, 'parent');
-      if (method === 'session.resume') return { session_id: 'parent', subscription_id: 'sub', revision: 8, execution_generation: missing ? null : 2 };
+      if (method === 'session.resume') {
+        assert.deepEqual(p, { profile: chatProfile(), session_id: 'parent' });
+        return { ...fresh, subscription_id: 'sub', revision: 8, execution_generation: missing && calls.includes('snapshot') ? null : resumeGeneration };
+      }
       if (method === 'session.detach') return assert.equal(p.subscription_id, 'sub');
       assert.equal(method, 'session.mutate');
       mutations.push(p);
@@ -63,20 +60,30 @@ function fake({ errors = [], generation = 5, response = { branched_session_id: '
       return response;
     },
   } as unknown as ChatTransport;
-  return { calls, mutations, run: () => branchSession(t, 'parent', 13) };
+  async function run() {
+    const snapshot = await readChatSnapshot(t, 'parent');
+    const { target } = branchTarget([...edge, ...live], 'a', snapshot);
+    assert.ok(target);
+    return branchSession(t, 'parent', target.branchThrough, { generation: target.generation });
+  }
+  return { calls, mutations, run };
 }
+const read = ['session.resume', 'session.detach'];
 {
   const { run, calls, mutations } = fake();
   assert.equal(await run(), 'child');
-  assert.deepEqual(calls, ['snapshot', 'session.mutate']);
+  assert.deepEqual(calls, [...read, 'snapshot', 'session.mutate']);
   assert.ok(mutations[0].request_id);
   assert.deepEqual(mutations[0], { session_id: 'parent', profile: chatProfile(), operation: 'branch', payload: { through_message_id: 13 },
     expected_revision: 9, expected_generation: 5, request_id: mutations[0].request_id });
+  const stale = fake({ resumeGeneration: 4 });
+  await assert.rejects(stale.run(), /セッションが更新されました/);
+  assert.deepEqual(stale.calls, [...read, 'snapshot']);
 }
 {
   const { run, calls, mutations } = fake({ errors: ['revision_conflict'] });
   assert.equal(await run(), 'child');
-  assert.deepEqual(calls, ['snapshot', 'session.mutate', 'snapshot', 'session.mutate']);
+  assert.deepEqual(calls, [...read, 'snapshot', 'session.mutate', 'snapshot', 'session.mutate']);
   assert.notEqual(mutations[0].request_id, mutations[1].request_id);
   assert.equal(mutations[1].expected_revision, 10);
   assert.equal(mutations[1].expected_generation, 5);
@@ -90,19 +97,19 @@ function fake({ errors = [], generation = 5, response = { branched_session_id: '
 for (const reason of ['stale_generation', 'session_busy', 'invalid_params']) {
   const { run, calls } = fake({ errors: [reason] });
   await assert.rejects(run(), refusal(reason));
-  assert.deepEqual(calls, ['snapshot', 'session.mutate']);
+  assert.deepEqual(calls, [...read, 'snapshot', 'session.mutate']);
   assert.match(branchError(refusal(reason)), /読み込み直して|実行中|圧縮済み/);
 }
 for (const response of [{}, { branched_session_id: 3 }, { branched_session_id: '  ' }, { branched_session_id: 'parent' }])
   await assert.rejects(fake({ response }).run(), /分岐先/);
 {
-  const { run, calls, mutations } = fake({ dev: true });
+  const { run, calls, mutations } = fake({ dev: true, resumeGeneration: 2 });
   assert.equal(await run(), 'child');
-  assert.deepEqual(calls, ['snapshot', 'session.resume', 'session.detach', 'session.mutate']);
+  assert.deepEqual(calls, [...read, 'snapshot', ...read, 'session.mutate']);
   assert.equal(mutations[0].expected_revision, 8);
   assert.equal(mutations[0].expected_generation, 2);
   const missing = fake({ dev: true, missing: true });
   await assert.rejects(missing.run(), /セッション情報を取得できません/);
-  assert.deepEqual(missing.calls, ['snapshot', 'session.resume', 'session.detach']);
+  assert.deepEqual(missing.calls, [...read, 'snapshot', ...read]);
 }
 console.log('chat branch: ok');
