@@ -62,6 +62,7 @@ export function useChatThread({
     auth = useAuthState();
   const [thread, dispatch] = useReducer(threadReducer, initialThread),
     [sending, setSending] = useState(false),
+    [resuming, setResuming] = useState(false),
     [error, setError] = useState<string | null>(null),
     // a /compact in flight (typed or the context sheet's button): the sheet shows it and offers no second one
     [compacting, setCompacting] = useState(false);
@@ -92,7 +93,7 @@ export function useChatThread({
   const queue = useBusyQueue({
     transport: client, sessionId: state.sessionId, pending: state.pending, ledger: submitted.current,
     runningGeneration: state.running ? state.generation : null, refresh: refreshPending,
-    disabled: auth.state !== 'connected' || !!state.banner || compacting,
+    disabled: auth.state !== 'connected' || !!state.banner || compacting || resuming,
   });
   // a row whose bubble is not what was sent (a skill shows `/work …`, sends the skill body): its sent text, by row id
   const wires = useRef(new Map<string, string>());
@@ -108,6 +109,8 @@ export function useChatThread({
   function open(s: Scope, refresh = false): Promise<ChatSnapshot> {
     if (s.opening) return s.opening;
     if (s.snap && !refresh) return Promise.resolve(s.snap);
+    // A start may already be buffered while the snapshot and transcript are loading.
+    setResuming(true);
     s.buffer = [];
     const work = async () => {
       const id = s.snap?.stored_session_id || s.snap?.session_id || storedSessionId;
@@ -153,6 +156,7 @@ export function useChatThread({
           else apply(s, { type: 'event', event, at: Date.now() });
         }
       }
+      if (s.active) setResuming(false);
       if (s.active && s.snap && s.dirty && client.getSnapshot().state === 'connected') {
         s.dirty = false;
         void open(s, true).catch((e) => fail(s, e));
@@ -202,6 +206,7 @@ export function useChatThread({
     setError(null);
     setCompacting(false);
     setSending(false);
+    setResuming(false);
     const off = client.onEvent((event) => {
       if (event.profile && event.profile !== api.chatProfile()) return;
       if (s.buffer) {

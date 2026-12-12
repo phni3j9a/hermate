@@ -195,6 +195,12 @@ export function queueCompletion(e: GatewayEvent) {
   const outcome = obj(e.payload).outcome;
   return outcome === 'cancelled' || outcome === 'steered';
 }
+/** message.start precedes the pending update. A queued cancel would now interrupt this turn. */
+export function claimPending<T extends { admission_id?: unknown; status?: unknown }>(pending: T[], admission?: string, generation?: number | null) {
+  if (!admission) return pending;
+  return pending.map((p) => p?.admission_id === admission && p.status === 'queued'
+    ? { ...p, status: 'started' as const, execution_generation: generation ?? null } : p);
+}
 /** Park local attachments and display text until the claim, not in the visible conversation. */
 export const visibleItems = (items: ThreadItem[]) => items.filter((i) => i.type !== 'user' || !i.reserved);
 function pendingUsers(items: ThreadItem[], pending: Wire[]) {
@@ -536,6 +542,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   const done = t.status === 'streaming' ? [] : [turnKey(t.admissionId), turnKey(null, t.generation)].filter((k) => k !== null);
   return {
     ...next,
+    pending: type === 'message.start' ? claimPending(s.pending, ad, g) : s.pending,
     items,
     generation: t.generation,
     running: t.status === 'streaming',

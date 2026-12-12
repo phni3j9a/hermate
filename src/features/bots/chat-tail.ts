@@ -1,7 +1,8 @@
 import type { GatewayEvent } from '../../hermes/vendor/gateway-events';
 import type { CanonicalPendingAdmission, CanonicalSnapshot, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
-import { queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
+import type { Confirmation } from '../chat/logic/submission';
+import { claimPending, queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
 import { liveFrame, type Live, type Loose } from './live-turn';
 
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
@@ -73,18 +74,28 @@ export function resumeState(snap: Pick<CanonicalSnapshot, 'replay_epoch' | 'last
   const claim = newer(mark?.start), pending = newer(mark?.pending);
   const idle = !(newer(mark?.run)?.value ?? snap.running);
   const start = claim && claim.seq > (pending?.seq ?? snap.last_sequence) ? claim.value : undefined;
-  const list = (pending?.value ?? snap.pending ?? []).filter((p) => p.status !== 'started' || (!idle && (!start || p.admission_id === start)));
+  const generation = newer(mark?.generation)?.value ?? snap.execution_generation;
+  const list = claimPending(pending?.value ?? snap.pending ?? [], start, generation)
+    .filter((p) => p.status !== 'started' || (!idle && (!start || p.admission_id === start)));
   const started = start ?? list.find((p) => p.status === 'started' && !p.steering)?.admission_id;
-  return { idle, list, started, generation: newer(mark?.generation)?.value ?? snap.execution_generation,
+  return { idle, list, started, generation,
     revision: newer(mark?.revision)?.value ?? snap.revision };
 }
 
 /** Another admission may already be running when we reconnect. Only judge rows seen before the read. */
-export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, started?: string): Tail[] {
-  return tail.filter((x) => {
-    if (!seen.has(tailKey(x))) return true;
-    if (x.t === 'live') return !idle && (!started || x.id === started);
-    return x.t !== 'mine' || x.held || x.problem || !x.admission || !started || x.admission === started;
+export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, started?: string,
+  pending: CanonicalPendingAdmission[] = [], checked?: Map<string, Confirmation>): Tail[] {
+  return tail.flatMap((x): Tail[] => {
+    if (!seen.has(tailKey(x))) return [x];
+    if (x.t === 'live') return !idle && (!started || x.id === started) ? [x] : [];
+    // The run ending says nothing about a send still staging or an input the owner still holds.
+    if (x.t !== 'mine' || x.held || pending.some((p) => p.input_id === x.key)) return [x];
+    if (!x.problem && x.admission && started && x.admission !== started) return [];
+    const c = checked?.get(x.key);
+    if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
+    if (c?.outcome === 'sent') return [{ ...x, problem: undefined, held: false, done: idle }];
+    if (c && idle) return [{ ...x, problem: 'uncertain', held: false }];
+    return x.problem || !idle ? [x] : [{ ...x, done: true }];
   });
 }
 

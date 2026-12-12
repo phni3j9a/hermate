@@ -37,7 +37,7 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
-import { queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
+import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
@@ -254,15 +254,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
-        setTail((t) => resumeTail(t, seen, idle, started).flatMap((x): Tail[] => {
-          if (x.t !== 'mine' || !seen.has(tailKey(x))) return [x];
-          const c = checked.get(x.key);
-          if (c?.outcome === 'failed') return [{ ...x, problem: 'failed', held: false }];
-          if (c?.outcome === 'sent' && !pendingFor(list, x.key)) return [{ ...x, problem: undefined, held: false, done: idle }];
-          if (c?.outcome === 'sent') return [x]; // publishPending will position it or keep it reserved
-          if (c && idle) return [{ ...x, problem: 'uncertain', held: false }];
-          return x.problem || !idle ? [x] : [{ ...x, done: true }];
-        }));
+        setTail((t) => resumeTail(t, seen, idle, started, list, checked));
         const cur = ownRef.current;
         if (cur && cur.submission !== o?.submission) { /* sent during this open: its own answer settles it */ }
         else if (idle) setOwn(null);
@@ -375,7 +367,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       case 'message.start': case 'message.delta': case 'reasoning.delta':
       case 'tool.start': case 'tool.progress': case 'tool.complete':
         if (id && (!e.type.startsWith('tool.') || p.tool_id)) {
-          if (e.type === 'message.start' && !ended.current.has(id)) setBusy(true);
+          if (e.type === 'message.start' && !ended.current.has(id)) {
+            setPending((list) => claimPending(list, id, e.execution_generation));
+            setBusy(true);
+          }
           const at = Date.now(), type = e.type;
           live(id, (l) => liveFrame(l, type, p, at));
         }

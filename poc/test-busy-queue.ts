@@ -4,7 +4,7 @@ import { newLive } from '../src/features/bots/live-turn';
 import { cancelPrompt, chatProfile, replaceQueued, steerQueued, steerSession } from '../src/features/chat/logic/api';
 import { busyControl, queueRows, type BusyAction } from '../src/features/chat/logic/queue';
 import { confirmSubmission, submitPayload, type Ledger } from '../src/features/chat/logic/submission';
-import { canStop, initialThread, queueCompletion, threadReducer, visibleItems, type ThreadAction, type Wire } from '../src/features/chat/logic/thread';
+import { canStop, claimPending, initialThread, queueCompletion, threadReducer, visibleItems, type ThreadAction, type Wire } from '../src/features/chat/logic/thread';
 import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 
@@ -131,6 +131,33 @@ for (const mark of [completed, idleMark]) {
   const reloaded = settleTail(afterResume, [{ role: 'assistant', text: 'stored B' }], new Set(), true);
   assert.ok(!reloaded.some((x) => x.t === 'live' && !x.done));
 }
+// A cancel dialog opened before message.start must not interrupt the claim, even before session.info.
+async function assertClaim(list: unknown, generation: number) {
+  const { rows, latest } = queueRows(list, generation, row.admissionId);
+  assert.ok(!rows.some((r) => r.admissionId === row.admissionId));
+  assert.ok(latest?.status === 'started' && !latest.canEdit && !latest.canPromote && !latest.canCancel);
+  const refused = await control({ kind: 'cancel', row: latest });
+  assert.ok(!refused.ok && refused.reason === 'admission_started');
+  assert.equal(calls.length, 0);
+}
+const reservation = { ...resumeSnap.pending[0], ...botPending, execution_generation: null };
+const withQueue = { ...resumeSnap, pending: [...resumeSnap.pending, reservation] };
+const claim = { ...frame, seq: 22, type: 'message.start', admission_id: 'a', execution_generation: 9 } as const;
+await assertClaim(claimPending(withQueue.pending, claim.admission_id, claim.execution_generation), 9);
+const duringResume = resumeState(withQueue, markFrame(completed, claim));
+await assertClaim(duringResume.list, 9);
+assert.equal(duringResume.list[0].execution_generation, 9);
+// The old run ends before resume answers. A queued attachment and a send still staging survive a fresh page.
+const staging: Mine = { ...local, key: 'staging', held: true, reserved: true, problem: undefined };
+const beforeEnd = [...resumed, ...parked, staging];
+const idleResume = resumeState(withQueue, completed);
+assert.ok(idleResume.idle);
+const reconciled = resumeTail(completeTail(beforeEnd, 'b'), new Set(beforeEnd.map(tailKey)), idleResume.idle,
+  idleResume.started, idleResume.list, new Map());
+const kept = settleTail(pendingTail(reconciled, idleResume.list, []), [{ role: 'assistant', text: 'stored B' }], new Set(), true);
+assert.deepEqual(kept, [...parked, staging]);
+const restoredClaim = pendingTail(kept, duringResume.list, []);
+assert.ok(restoredClaim.some((x) => x.t === 'mine' && x.key === local.key && !x.reserved && x.attachments === local.attachments));
 const nextStart = markFrame(idleMark, { ...frame, seq: 23, type: 'message.start', admission_id: 'c', execution_generation: 9 });
 const nextRun = resumeState(resumeSnap, markFrame(nextStart, { ...frame, seq: 24, type: 'session.info',
   execution_generation: 9, payload: { running: true } } as never));
@@ -240,6 +267,7 @@ assert.deepEqual(visible(), []);
 act({ type: 'snapshot', snapshot: { ...snap, pending: [pending] } });
 assert.deepEqual(visible(), []);
 act({ type: 'event', event: { type: 'message.start', session_id: 's', seq: 1, admission_id: 'a', execution_generation: 7 } });
+await assertClaim(state.pending, 7);
 info({ pending: [started], running: true, execution_generation: 7 });
 info({ pending: [started] });
 act({ type: 'submitResult', id: 'input', result: queued });
@@ -293,4 +321,18 @@ act({ type: 'submitUnknown', id: 'input' });
 act({ type: 'snapshot', snapshot: { ...snap, messages: [stored] } });
 assert.deepEqual(visible(), ['次の依頼']);
 assert.equal(state.items[0].id, 'row:31');
+// Normal Chat replays the old turn's completion after snapshot + transcript reload.
+act({ type: 'snapshot', snapshot: snap });
+act({ type: 'submitLocal', id: 'input', text: payload.text, attachments: local.attachments });
+info({ pending: [pending] });
+act({ type: 'submitLocal', id: staging.key, text: staging.text, attachments: staging.attachments });
+act({ type: 'snapshot', snapshot: { ...snap, pending: [pending] } });
+act({ type: 'transcriptPage', replace: true, page: { session_id: 's', reset: false, next_cursor: null, rows: [] } });
+act({ type: 'event', event: { ...frame, type: 'message.complete', seq: 21 } });
+act({ type: 'submitUnknown', id: staging.key });
+act({ type: 'event', event: claim });
+info({ pending: [{ ...started, execution_generation: claim.execution_generation }] });
+for (const [id, status] of [['input', 'sent'], [staging.key, 'uncertain']]) {
+  assert.ok(visibleItems(state.items).some((i) => i.type === 'user' && i.submissionId === id && i.status === status && i.attachments === local.attachments));
+}
 console.log('busy queue: controls, ledger, transcript, generation, refusals, reconnect and profile guard passed');
