@@ -47,7 +47,7 @@ const PAGE = 50;
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
  *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
 type Mine = { t: 'mine'; key: string; text: string; done: boolean; after: number; attachments?: Attachment[]; problem?: 'uncertain' | 'failed';
-  /** a retry in flight: still unconfirmed, so no lookalike row settles it */ held?: boolean };
+  /** sent but not yet admitted (a first send or a retry): no lookalike row settles it */ held?: boolean };
 /** A turn streaming in (ours or another surface's, keyed by its admission_id), or a bubble of ours. */
 type Tail = ({ t: 'live' } & Live) | Mine;
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
@@ -112,6 +112,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
+  const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
   const openSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -189,7 +190,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // S-6: prompts of ours whose answer was lost, and our own turn when it had no answer yet or ended while we
         // were away, are matched by pending[].input_id, else asked about by admission (prompt.receipt). Never resent.
         const ask = tailRef.current.filter((x): x is Mine => x.t === 'mine' && seen.has(tailKey(x))
-          && (x.problem === 'uncertain' || (x.key === o?.submission && (!snap.running || !o.admission))));
+          && (x.problem === 'uncertain' || (x.key === o?.submission && (!snap.running || !o.admission || !pendingFor(snap.pending, x.key)))));
         const checked = new Map<string, Confirmation>(await Promise.all(ask.map(async (x) => [x.key, await confirmSubmission(client,
           snap.session_id, x.key, ledger.current.get(x.key)?.admission ?? (x.key === o?.submission ? o.admission : undefined),
           snap.pending, profile)] as const)));
@@ -203,7 +204,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         const mark = marks.current.get(snap.session_id);
         const newer = !!mark && mark.epoch === snap.replay_epoch && mark.seq > snap.last_sequence;
         const idle = !snap.running && !newer;
-        const over = (admission?: string) => !!admission && ended.current.has(admission);
+        const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
         id = snap.session_id;
         snapped.current = true;
         setCards(snap.prompts ?? []);
@@ -326,6 +327,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       for (const { x, c } of rows) {
         const entry = ledger.current.get(x.key);
         if (entry && c.admission && entry.session === e.session_id) entry.admission = c.admission;
+        if (c.admission && c.outcome === 'uncertain') stuck.current.add(c.admission);
       }
       // a turn of ours whose settlement could not be saved is published `unknown` and gets no message.complete
       const lost = o?.admission && rows.find(({ x, c }) => x.key === o.submission && c.admission === o.admission && c.outcome === 'uncertain');
@@ -340,7 +342,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         setTail((t) => t.map((x) => (x.t === 'mine' && keys.has(x.key) ? { ...x, problem: undefined, held: false } : x)));
         // the one the server holds is our turn again (stop, and its message.complete settles it)
         const { x, c } = found[0];
-        if (!ownRef.current && e.seq !== undefined && !(c.admission && ended.current.has(c.admission)))
+        if (!ownRef.current && e.seq !== undefined && !(c.admission && (ended.current.has(c.admission) || stuck.current.has(c.admission))))
           setOwn({ submission: x.key, text: x.text, admission: c.admission, gen: c.generation ?? undefined });
       }
     }
@@ -393,7 +395,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === retry.key ? { ...x, key: submission, problem: undefined, held: true } : x)));
     else {
       const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
-      setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, ...(attachments.length && { attachments }) }]);
+      setTail((t) => [...t, { t: 'mine', key: submission, text: value, done: false, after, held: true, ...(attachments.length && { attachments }) }]);
     }
     if (fromInput) { setText(''); draft.clear(); }
     try {
@@ -411,7 +413,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         return;
       }
       if (r.outcome === 'failed') throw Error('送信できませんでした');
-      if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === submission ? { ...x, held: false } : x)));
+      // admitted: from now on its stored row may settle it
+      setTail((t) => t.map((x) => (x.t === 'mine' && x.key === submission ? { ...x, held: false } : x)));
       if (current()?.submission !== submission) return; // a re-open settled it meanwhile
       const admission = r.admission;
       const next: Own = { ...o, admission, gen: r.generation ?? (admission ? gens.current.get(admission) : undefined) };
