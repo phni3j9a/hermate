@@ -17,7 +17,7 @@ const CLIENT_TEXTS = new Set(['Test authority required', 'No HTTP session', 'Not
 const OFFLINE = /not connected|websocket closed|disconnected/i;
 
 class GuardedError extends Error {
-  constructor(message: string, readonly method?: 'model.save_key') { super(message); }
+  constructor(message: string, readonly displayText?: string) { super(message); }
 }
 
 /**
@@ -34,8 +34,11 @@ export async function guardSecrets<T>(pending: Promise<T>, secrets: readonly (st
     const safe = short && !CLIENT_TEXTS.has(message)
       ? (OFFLINE.test(message) ? 'Not connected' : 'Request failed')
       : scrubSecrets(message, secrets);
-    const err = new GuardedError(safe, method);
     const { code, status } = (e ?? {}) as { code?: unknown; status?: unknown };
+    // Classify before masking can erase the reason; keep only fixed local text, never CLI output.
+    const displayText = code === 5095 ? vaultErrorText(message)
+      : method === 'model.save_key' && typeof code === 'number' ? SAVE_KEY_TEXT[code] : undefined;
+    const err = new GuardedError(safe, displayText);
     const reason = jsonRpcErrorReason(e);
     throw Object.assign(err,
       code !== undefined ? { code } : {},
@@ -71,7 +74,7 @@ const SAVE_KEY_TEXT: Record<number, string> = {
 };
 
 // methods_vault.py and the op/bw backends use 5095 for both validation and CLI errors. Never quote CLI stderr.
-function vaultErrorText(message: string, fallback: string): string {
+function vaultErrorText(message: string): string | undefined {
   if (/\b(invalid|wrong|incorrect) (master |account )?password\b|\bpassword (is )?(invalid|wrong|incorrect)\b/i.test(message)) return 'マスターパスワードが正しくありません';
   if (/not an enabled password manager|manager (is )?not enabled/i.test(message)) return 'このパスワード管理アプリは有効になっていません';
   if (/CLI( \(\w+\))? (is )?(not found|missing|not installed)/i.test(message)) return 'サーバーにパスワード管理アプリのコマンドが見つかりません';
@@ -83,7 +86,6 @@ function vaultErrorText(message: string, fallback: string): string {
   if (/timed out|timeout/i.test(message)) return '保管庫の操作がタイムアウトしました。もう一度お試しください';
   if (/was locked while unlocking/i.test(message)) return '解除中にロックされました。もう一度お試しください';
   if (/unknown vault source/i.test(message)) return '指定された保管庫が見つかりません';
-  return fallback;
 }
 
 /** A short Japanese message for a failed call. Gateway texts may carry details, even if they contain Japanese. */
@@ -98,10 +100,10 @@ export function describeError(e: unknown, fallback = 'うまくいきません�
   if (message === 'Cancelled' || OFFLINE.test(message)) return 'サーバーにつながっていません';
   if (status === 401) return 'サインインし直してください';
   if (status === 403) return 'この操作は許可されていません';
-  if (code === 5095) return vaultErrorText(message, fallback);
+  if (e instanceof GuardedError && e.displayText) return e.displayText;
+  if (code === 5095) return vaultErrorText(message) ?? fallback;
   if (code === 4000) return 'アプリと Hermes のバージョンが合わず、サーバーが受け付けませんでした。アプリと Hermes を最新にしてください';
   if (code === 4006) return 'このサーバーでは鍵を変更できません（管理されたインストール）';
-  if (e instanceof GuardedError && e.method === 'model.save_key' && typeof code === 'number' && SAVE_KEY_TEXT[code]) return SAVE_KEY_TEXT[code];
   if (e instanceof GuardedError || e instanceof JsonRpcGatewayError || code !== undefined || status !== undefined) return fallback;
   return JA.test(message) ? message : fallback;
 }

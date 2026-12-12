@@ -239,8 +239,14 @@ await assert.rejects(guardSecrets(Promise.reject(Object.assign(Error('HTTP 500 s
   (e: Error & { status?: number }) => e.message === 'HTTP 500 ••••' && e.status === 500);
 // a one-character secret cannot be scrubbed: the text is withheld (client refusals stay readable)
 reset(echo('wrong password: q'));
-await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) =>
-  e.message === 'Request failed' && e.code === 5095 && e.reason === undefined);
+await assert.rejects(unlockSource(client, 'onepassword', 'q'), (e: Error & { code?: number; reason?: string }) => {
+  assert.equal(e.message, 'Request failed');
+  assert.equal(e.code, 5095);
+  assert.equal(e.reason, undefined);
+  assert.ok(!JSON.stringify(e).includes('q'));
+  assert.equal(describeError(e), 'マスターパスワードが正しくありません', 'a short password hides the message but not the diagnosis');
+  return true;
+});
 await assert.rejects(unlockSource(guarded, 'onepassword', 'q', 'default'), /Test authority required/);
 // a fixed client text stays readable, but a reason that may quote the short secret is still dropped
 reset(() => { throw new JsonRpcGatewayError('Not connected', { code: 1, data: { reason: 'echo: q' } }); });
