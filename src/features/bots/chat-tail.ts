@@ -43,7 +43,8 @@ export function settleTail(tail: Tail[], page: TranscriptMessage[], settled: Set
         continue;
       }
     }
-    if (!(fresh ? x.done : settled.has(tailKey(x)))) kept.push(x);
+    // a later prompt's row comes after the one matched here, in the next read too
+    if (!(fresh ? x.done : settled.has(tailKey(x)))) kept.push(x.t === 'mine' && x.after < floor ? { ...x, after: floor } : x);
   }
   return kept;
 }

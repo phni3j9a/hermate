@@ -78,7 +78,16 @@ assert.deepEqual(repeated, [anchored[1], { ...command, before: '8' }, { ...ancho
 assert.deepEqual(settleTail(repeated, page, new Set(), true), repeated);
 // Before the second of two identical prompts is stored, it does not take the first one's row.
 const second: Mine = { ...mine, key: 's2' };
-assert.deepEqual(settleTail([mine, command, second], page, new Set(), false), [anchored[1], command, second]);
+const first = settleTail([mine, command, { ...second, held: true }], page, new Set(), false);
+assert.deepEqual(first, [anchored[1], command, { ...second, held: true, after: 6 }]);
+// ...nor in the next read, once it is admitted and stored (plain prompts, which leave no `sent` entry, too)
+const later = [...page, { ...page[0], row_id: 8 }];
+assert.deepEqual(settleTail(first.map((x) => x.t === 'mine' ? { ...x, held: false } : x), later, new Set(), false),
+  [anchored[1], { ...command, before: '8' }, { ...anchored[1], key: '8' }]);
+const plain = (x: Mine): Mine => ({ ...x, wire: undefined, text: 'BODY' });
+const next = settleTail([plain(mine), command, { ...plain(second), held: true }], page, new Set(), false);
+assert.deepEqual(next, [command, { ...plain(second), held: true, after: 6 }]);
+assert.deepEqual(settleTail(next.map((x) => x.t === 'mine' ? { ...x, held: false } : x), later, new Set(), false), [{ ...command, before: '8' }]);
 // A stored skill turn shown as its invocation is marked, so regenerate runs the command instead of sending it as is.
 const stored = buildChatItems([{ role: 'user', text: '/work x', row_id: 9, display_kind: 'skill_invocation' }, { role: 'user', text: 'hi', row_id: 10 }] as never, new Date());
 assert.deepEqual(stored.filter((r) => r.kind === 'user').map((r) => r.kind === 'user' && r.skill), [true, undefined]);

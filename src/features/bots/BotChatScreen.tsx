@@ -404,10 +404,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     setOwn(o);
-    if (retry) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === retry.key ? { ...x, key: submission, problem: undefined, held: true } : x)));
+    if (again) setTail((t) => t.map((x) => (x.t === 'mine' && x.key === again ? { ...x, problem: undefined, held: true } : x)));
     else {
+      // a refused bubble sent again is a new prompt: it moves to the end, after what was sent meanwhile
       const after = rowsRef.current.reduce((m, r) => Math.max(m, r.row_id ?? -1), -1);
-      setTail((t) => [...t, { t: 'mine', key: submission, text: value, wire, done: false, after, held: true, ...(attachments.length && { attachments }) }]);
+      setTail((t) => [...(retry ? t.filter((x) => !(x.t === 'mine' && x.key === retry.key)) : t),
+        { t: 'mine', key: submission, text: value, wire, done: false, after, held: true, ...(attachments.length && { attachments }) }]);
     }
     if (fromInput) { setText(''); draft.clear(); }
     try {
