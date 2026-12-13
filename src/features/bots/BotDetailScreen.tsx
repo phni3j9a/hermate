@@ -15,7 +15,8 @@ import type { RootScreenProps } from '../../navigation/types';
 import type { ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { getProfileReasoning, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
+import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { modelEfforts } from '../chat/logic/effort';
 import { syncBotMutes } from '../notifications/use-push';
 import { BotAvatar } from './BotAvatar';
@@ -94,9 +95,9 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         return rest;
       }));
   };
-  // a Bot without its own model answers with the one its profile resolves to (model.options for that profile)
-  const model = row.model ?? options.model ?? null;
-  const allowed = modelEfforts(options, model, row.model ? row.provider : options.provider);
+  const current = resolveBotModel(options, row);
+  const model = current.choice?.model;
+  const allowed = modelEfforts(options, model, current.choice?.provider);
   const pickEffort = (level: ReasoningLevel) => {
     const n = ++effortSeq.current, before = effort;
     setEffort(level);
@@ -124,7 +125,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         </View>
 
         <Card style={{ marginTop: 20 }}>
-          <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : undefined}
+          <CardRow icon="cpu" label="モデル" value={botModelLabel(current)} note={current.choice?.provider}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
           <Separator left={48} />
           <EffortRow model={model} allowed={allowed} value={effort} onChange={pickEffort} />

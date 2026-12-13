@@ -15,9 +15,10 @@ import type { ModelOptionProvider } from '../../hermes/vendor/gateway-contract.g
 import type { RootScreenProps } from '../../navigation/types';
 import { isFavoriteModel, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
-import { invalidateModelOptions, useModelOptions } from './hooks/useModelOptions';
+import { useModelOptions } from './hooks/useModelOptions';
 import { saveDefaultModel } from './default-model';
 import { setBotModel, shortModelName } from './logic/api';
+import { resolveBotModel } from './logic/bot-model';
 import { partitionProviderModels, sortProviders } from './logic/model-list';
 import { ChatIcon, joinName, StarToggle, useSettled } from './parts';
 import { takeSessionModelSwitch } from './session-model-handoff';
@@ -64,7 +65,8 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     // a known provider stays even when its list lacks the model (the row above shows it), never another's same id
     return { model, provider: provider || (listed.find((p) => p.models!.includes(model))?.slug ?? '') };
   };
-  const own = bot ? located(profile?.model, profile?.provider)
+  const current = bot ? resolveBotModel(o, profile) : null;
+  const own = current ? current.choice
     : session ? located(session.currentModel, session.currentProvider) : located(o.model, o.provider);
   const chosen = pending ?? own;
   // providers keep the order they had once the model in use was known: a pick made here never moves them
@@ -90,8 +92,10 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
       if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
       if ('effortFailed' in result && result.effortFailed) setFailure('モデルは変更しました。思考の設定は保存できませんでした');
-      // saved already: a failed list read must not report the pick as failed
-      await Promise.all([bot ? invalidateModelOptions() : null, client.refreshProfiles().catch(() => {})]);
+      if (bot) {
+        const reads = await Promise.allSettled([o.refreshAfterBotSave(c), client.refreshProfiles()]);
+        if (reads.some(r => r.status === 'rejected')) setFailure('モデルは保存しました。Bot の情報を再読み込みできませんでした');
+      } else await client.refreshProfiles().catch(() => {});
     } catch (e) { setFailure(friendlyError(String(e))); }
     finally { setPending(null); }
   };
@@ -99,7 +103,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const note = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
 
   const list = (() => {
-    if (listed.length) return null;
+    if (listed.length && !(bot && o.error)) return null;
     if (o.error)
       return (
         <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
@@ -127,8 +131,10 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
               {/* v0.23.6 profiles.configure cannot clear a profile's model, so this choice is shown but not offered */}
               <RadioRow
                 title="アプリの既定に合わせる"
-                hint={profile?.model ? 'このサーバーでは解除できません' : 'モデルを選ぶと、このサーバーでは戻せません'}
-                checked={!pending && !profile?.model}
+                hint={chosen ? 'このサーバーでは解除できません'
+                  : current?.state === 'unset' ? 'モデルを選ぶと、このサーバーでは戻せません'
+                  : current?.state === 'error' || snap.state !== 'connected' ? '現在のモデルを確認できません' : '現在のモデルを確認しています'}
+                checked={!pending && current?.state === 'unset'}
                 disabled
                 minHeight={64}
               />
@@ -136,7 +142,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
           ) : null}
           {chosen && !onScreen ? (
             <>
-              <GroupHeader title="使用中" />
+              <GroupHeader title="使用中" via={bot ? chosen.provider : undefined} />
               <Card style={{ marginBottom: 8 }}>
                 <RadioRow title={shortModelName(chosen.model)} checked busy={!!pending} />
               </Card>

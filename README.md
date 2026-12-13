@@ -54,6 +54,7 @@ bun poc/test-projects.ts        # プロジェクト: パス→プロジェク�
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
 bun poc/test-effort.ts  # モデルごとの思考レベルと対応範囲への丸め
 bun poc/test-model-config.ts  # 既定モデル・Bot モデル・思考の設定経路（RPC / HTTP）と拒否時の扱い
+bun poc/test-bot-model-selection.ts # Bot 詳細・編集・モデル選択の表示、同名モデルの切り替え、保存後の再取得失敗と再表示
 bun poc/test-push-relay.ts      # 自前 Push リレー（/devices/*・/notify・トークン検証・FCM HTTP v1 送信・event_id の重複排除）
 bun poc/test-push-client.ts     # Push: privacy.py と同じ暗号ベクトル・改ざん検出、push-open リンク、/pair 書き込みガード、/pair とリレー API、D-Push の流れ
 bun poc/test-push-bot-inbox.ts  # Bot 別ミュートの端末同期と通知に対応する承認/質問の特定・回答
@@ -174,6 +175,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | `src/features/bots/` | `Bots`（一覧・長押しメニュー・フォルダ・`QuickSendDock`）、`BotSearch`、`BotChat`、`BotDetail`、`BotEdit`（作成と編集）、`Avatar`、`Skills` の画面と、Bot 用の部品・フック（`bots-store.ts`、`bot-actions.ts`、`use-bot.ts` など） |
 
 - 一覧は `profiles.list`。実行中は Bot ごとの `session.list`（`include_hidden`）で正規 Bot Chat の `running` を見る。要対応は 1D の `useInbox()` の承認待ちと、Bot Chat で見た承認・質問のイベントを合わせる。ヘッダーの「実行中 / 要対応」は受信トレイを開く。
+- 作成済み Bot のモデルとプロバイダーは `model.options {profile}` を優先し、編集画面では `profiles.describe` の `model.default` と `model.provider` も参照する。Hermes v0.23.6 では接続先以外の Bot の `profiles.list` に空文字が入るため、一覧だけで「アプリの既定に合わせる」とは判定しない。保存後に再取得できないときも保存した選択を表示し、モデル選択画面から再読み込みできる。
 - フォルダの所属・お気に入り・非表示は BotMeta（`sectionId` / `sectionName` / `pinned` / `hidden`）としてサーバーに保存し、Desktop と共有する。空のフォルダと並び順は Desktop と同じく端末だけに保存する（OPEN-07）。Bot Chat の未読は端末だけで数える（開いた時点の `canonical_session.message_count` を基準にする）。
 - Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
 - 一覧の入力欄で送り先の Bot を選んでクイック送信できる。画像/ファイル添付と音声入力は Bot Chat の入力欄で使う。
