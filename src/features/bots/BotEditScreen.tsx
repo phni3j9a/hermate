@@ -14,6 +14,7 @@ import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { SheetRow } from '../groups/group-parts';
 import { getProfileReasoning, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
+import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { partitionProviderModels, sortProviders } from '../chat/logic/model-list';
 import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
@@ -89,14 +90,15 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const [asking, setAsking] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [choice, setChoice] = useState<ModelChoice | null>(null);
-  const model = profile ? bot.row?.model : choice?.model;
+  const [pin, setPin] = useState<Pick<ProfilesDescribeResult, 'name' | 'model'>>();
   const made = useRef<string | null>(null); // a created Bot whose model or picture may still need saving
   const [askModel, setAskModel] = useState<string | null>(null); // the server's question about a guarded model
   // 思考: what the profile holds (a fresh one thinks at Hermes' default, which config.get reports as medium)
   const loadedEffort = useRef<ReasoningLevel | null>(profile ? null : 'medium');
   const [effort, setEffort] = useState<ReasoningLevel | null>(loadedEffort.current);
   const options = useModelOptions(undefined, profile);
-  const own = profile ? (bot.row?.model ? { model: bot.row.model, provider: bot.row.provider } : null) : choice;
+  const current = profile ? resolveBotModel(options, bot.row, pin?.name === profile ? pin.model : undefined) : null;
+  const own = current ? current.choice : choice;
   const botModel = own?.model ?? options.model;
   const allowed = modelEfforts(options, botModel, own ? own.provider : options.provider);
 
@@ -124,6 +126,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     let live = true;
     client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }).then((res) => {
       if (!live) return;
+      setPin({ name: res.name, model: res.model });
       loadedSoul.current = res.soul ?? '';
       setSoul(loadedSoul.current);
       setSoulState('ready');
@@ -234,7 +237,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         </View>
 
         <Card style={{ marginTop: 20 }}>
-          <CardRow icon="cpu" label="モデル" value={model ? shortModelName(model) : '既定のモデル'}
+          <CardRow icon="cpu" label="モデル" note={current?.choice?.provider}
+            value={current ? botModelLabel(current) : choice ? shortModelName(choice.model) : '既定のモデル'}
             onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : () => setModelOpen(true)} />
           <Separator left={48} />
           <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />

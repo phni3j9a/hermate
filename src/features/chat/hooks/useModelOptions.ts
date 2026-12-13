@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
+import type { ModelRef } from '../../../storage/model-ref';
 import { modelOptions } from '../logic/api';
 let cache = new WeakMap<object, Map<string, ModelOptionsResult>>();
-const listeners = new Set<() => void>();
-/** Drops every cached list and reloads the mounted ones (after the default model changed); settles when they have. */
-export function invalidateModelOptions() {
+const listeners = new Set<() => Promise<void>>();
+/** Reload mounted lists. Keep a confirmed Bot selection even if the read back fails or the picker closes. */
+export function invalidateModelOptions(saved?: { client: object; key: string; options: ModelOptionsResult }) {
   cache = new WeakMap();
+  if (saved) cache.set(saved.client, new Map([[saved.key, saved.options]]));
   return Promise.all([...listeners].map((refresh) => refresh()));
 }
 export function useModelOptions(sessionId?: string, profile?: string) {
   const client = useHermesClient(),
     auth = useAuthState(),
     key = JSON.stringify([auth.origin, auth.username, sessionId, profile]);
-  const [options, set] = useState<ModelOptionsResult>({ providers: [] }),
+  const [entry, set] = useState<{ key: string; options: ModelOptionsResult } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
@@ -28,7 +30,7 @@ export function useModelOptions(sessionId?: string, profile?: string) {
       if (map.size >= 32) map.delete(map.keys().next().value!);
       map.set(key, v);
       cache.set(client, map);
-      set(v);
+      set({ key, options: v });
     } catch (e) {
       if (n === seq.current) setError(String(e));
     } finally {
@@ -36,13 +38,23 @@ export function useModelOptions(sessionId?: string, profile?: string) {
     }
   }, [client, key, sessionId, profile]);
   useEffect(() => {
-    set(cache.get(client)?.get(key) ?? { providers: [] });
+    const cached = cache.get(client)?.get(key);
+    set(cached ? { key, options: cached } : null);
     setLoading(false);
-    if (auth.state === 'connected') { listeners.add(refresh); void refresh(); }
+    const reload = () => {
+      const saved = cache.get(client)?.get(key);
+      if (saved) set({ key, options: saved });
+      return refresh();
+    };
+    if (auth.state === 'connected') { listeners.add(reload); void refresh(); }
     return () => {
-      listeners.delete(refresh);
+      listeners.delete(reload);
       ++seq.current;
     };
   }, [auth.state, key, client, refresh]);
-  return { ...options, loading, error, refresh };
+  const options = entry?.key === key ? entry.options : null;
+  const ready = auth.state === 'connected' && !!options && !loading && !error;
+  const refreshAfterBotSave = (choice: ModelRef) =>
+    invalidateModelOptions({ client, key, options: { providers: options?.providers ?? [], ...choice } });
+  return { providers: [], ...options, ready, loading, error, refresh, refreshAfterBotSave };
 }
