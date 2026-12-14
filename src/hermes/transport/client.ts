@@ -1,7 +1,7 @@
 // HermesClient: the one connection owner the app shares (sign-in, cookies, WS tickets, reconnects, RPC).
 // Pure TS: no React Native / Expo imports, so `bun poc/test-client-lifecycle.ts` runs it against a fake gateway.
 // Storage, fetch and the WebSocket constructor come in through HermesClientOptions.
-import { enterDemoAccount } from '../../storage/account-data';
+import { enterDemoAccount, pendingAccountCleanup } from '../../storage/account-data';
 import type { DemoBackend } from '../demo/backend';
 import type { GatewayEvent, GatewayEventName } from '../vendor/json-rpc-gateway';
 import type { CanonicalProfileRow, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
@@ -165,7 +165,7 @@ export class HermesClient {
   private identity = 0;
   // Retained after exhaustion for foreground recovery, cleared on success or explicit cancellation.
   private retry?: { next: number; timer?: ReturnType<typeof setTimeout> };
-  private storageTail = Promise.resolve();
+  private storageTail?: Promise<void>;
   private readonly fetchImpl: typeof fetch;
   constructor(private options: HermesClientOptions) {
     this.fetchImpl = withTimeout(options.fetchImpl ?? ((input, init) => fetch(input, init)));
@@ -173,8 +173,11 @@ export class HermesClient {
 
   getSnapshot(): HermesSnapshot { return this.snap; }
   // Only the sign-in gate can enter. Restore its exact identity (including expired auth), not a new sign-out.
-  startDemo(backend: DemoBackend) {
+  async startDemo(backend: DemoBackend) {
     if (this.demo || !['signed_out', 'auth_expired'].includes(this.snap.state)) return;
+    const cleanup = pendingAccountCleanup(), g = this.generation;
+    if (cleanup || this.storageTail) await Promise.all([cleanup, this.storageTail]);
+    if (g !== this.generation) return;
     this.reset();
     for (const probe of this.probes) probe.abort();
     this.demo = { backend, previous: this.snap, restore: enterDemoAccount() };
@@ -202,8 +205,10 @@ export class HermesClient {
   }
   // Serialize rotations, expiry and deletion even when secure storage is slow.
   private store(action: () => Promise<void>) {
-    const result = this.storageTail.then(action);
-    this.storageTail = result.catch(() => {});
+    const result = (this.storageTail ?? Promise.resolve()).then(action);
+    const tail = result.catch(() => {});
+    this.storageTail = tail;
+    void tail.then(() => { if (this.storageTail === tail) this.storageTail = undefined; });
     return result;
   }
   // A redial invalidates attempts but retains the identity, cookie callback and replay cursors.

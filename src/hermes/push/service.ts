@@ -251,6 +251,9 @@ export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<s
     prefs: relayPrefsOf(deps.prefs().notifications),
   }, { fetchImpl: deps.fetchImpl });
   if (stale()) {
+    // A trip through the demo invalidates callbacks, not the saved device's registration.
+    const owner = currentAccount();
+    if (owner.demo || (generation === stopGeneration && account.scope && account.scope === owner.scope)) return null;
     await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
     return null;
   }

@@ -73,7 +73,7 @@ await updateBotsLocal(s => pushRecent(s, 'saved bot'));
 await updatePrefs({ defaultModel: 'saved model' });
 const prefs = getPrefs(), originalDisk = new Map(disk.data), originalSecure = new Map(secure.data);
 calls.length = 0;
-client.startDemo(new DemoBackend());
+await client.startDemo(new DemoBackend());
 assert.equal(client.getSnapshot().demo, true);
 assert.equal(client.getSnapshot().state, 'connected');
 assert.deepEqual(currentAccount(), { demo: true, scope: null, epoch: owner.epoch + 1 });
@@ -164,7 +164,7 @@ assert.equal(getPrefs(), prefs);
 assert.equal(draft.read()?.text, 'saved draft');
 stale.update({ text: 'late' });
 await drafts.flush();
-client.startDemo(new DemoBackend());
+await client.startDemo(new DemoBackend());
 assert.equal((await chat.listSessions(client)).rows.length, rows.length);
 assert.deepEqual(await chat.searchSessions(client, text), []);
 assert.equal((await fetchInbox(client, profiles))[0].unread, true);
@@ -174,7 +174,7 @@ assert.deepEqual(await fetchApprovals(client, profiles), []);
 await client.signOut(); // even an unexpected sign-out must never call onSignOut
 assert.deepEqual(client.getSnapshot(), before);
 const fresh = new HermesClient({ storage: authStore });
-fresh.startDemo(new DemoBackend());
+await fresh.startDemo(new DemoBackend());
 let late = 0;
 fresh.onEvent(() => late++);
 await chat.submitPrompt(fresh, (await chat.createChat(fresh)).session_id, 'cancel on exit');
@@ -185,4 +185,19 @@ assert.equal(late, 0);
 assert.deepEqual(calls, []);
 assert.deepEqual(disk.data, originalDisk);
 assert.deepEqual(secure.data, originalSecure);
+// The form is visible before an explicit real sign-out finishes. Don't suppress or overlap its cleanup.
+let release!: () => void;
+const pending = new Promise<void>(resolve => { release = resolve; });
+const exiting = new HermesClient({ storage: authStore, onSignOut: () => switchAccount(null, {
+  storage: { ...disk, getAllKeys: async () => { await pending; return []; } }, drafts, sweepCache() {},
+}) });
+const logout = exiting.signOut();
+const enter = exiting.startDemo(new DemoBackend());
+await Bun.sleep(10);
+assert(!currentAccount().demo && !exiting.getSnapshot().demo);
+release();
+await Promise.all([logout, enter]);
+assert(!secure.data.has('hermate.auth.v1'));
+assert(exiting.getSnapshot().demo);
+exiting.stopDemo();
 console.log('demo mode: streams, history, bots, approvals, reset and zero network / storage calls OK');

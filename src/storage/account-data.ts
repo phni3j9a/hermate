@@ -38,6 +38,10 @@ export function accountTask<T>(task: () => Promise<T>) {
   return result;
 }
 
+// Sign-out shows the form immediately, before the previous account's native cleanup has drained.
+let cleaning: Promise<void> | undefined;
+export const pendingAccountCleanup = () => cleaning;
+
 export function switchAccount(scope: string | null, cleanup: Cleanup) {
   if (account.demo) return Promise.resolve();
   const prev = account.scope;
@@ -54,6 +58,8 @@ export function switchAccount(scope: string | null, cleanup: Cleanup) {
   const drafts = cleanup.drafts.retain(scope, prev);
   try { cleanup.sweepCache(); } catch { /* retry at the next download */ }
   const push = cleanup.clearPush?.(scope);
+  const done = Promise.allSettled([purge, drafts, push]).then(() => { if (cleaning === done) cleaning = undefined; });
+  cleaning = done;
   for (const listener of listeners) listener();
-  return Promise.allSettled([purge, drafts, push]).then(() => {});
+  return done;
 }
