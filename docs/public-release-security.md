@@ -10,7 +10,7 @@ Hermate は **セルフホスト型の Android クライアント**。各利用�
 - アプリロックと重要操作の生体認証は別の設定とし、どちらも既定 OFF。
 - 審査では実サーバーの資格情報を配らず、内蔵のオフラインデモを使う。
 
-以上は配布時の方針。**現在のソースから作る Release APK はまだ Play 用に分離していない**。
+配布用ビルドは分離済み。認証の拡張・審査用デモなどは後続の計画。
 従来の [アーキテクチャ案](architecture.md)・[Push の検証記録](open-questions.md) と公開範囲が異なる。
 
 ## 信頼境界
@@ -35,7 +35,8 @@ Hermate は **セルフホスト型の Android クライアント**。各利用�
 通信は `src/hermes/transport/` の `HermesClient` と `GatewaySession` に集めている。
 
 1. スキーム省略時は HTTPS。接続先には origin（スキーム・ホスト・ポート）だけを受け付ける。
-   HTTP の例外は `127.0.0.1` と `localhost`（`adb reverse` など）。現状は Release でも許可する。
+   両ビルドで `withLoopbackHttp` の基本設定は平文を拒否し、`127.0.0.1` と `localhost` のみ例外とする。
+   端末内で完結する loopback を Termux などの端末内 Gateway、`adb reverse` の転送口、将来の RFC 8252 PKCE リダイレクトに使えるようにする。LAN などには広げない。
 2. `GET /api/auth/providers` で最初の `supports_password` 対応プロバイダを選ぶ。
    `basic` という名前の固定指定や HTTP Basic 認証ではない。
 3. `POST /auth/password-login` にプロバイダ名・ユーザー名・パスワードを送る。
@@ -76,14 +77,15 @@ Play 向けのログイン方法や審査用デモではない。通信の検証
 重要操作のたびに生体認証を求める仕組みではない。
 端末の画面ロック（PIN など）が外されている場合、解除操作時に認証なしでアプリロックを自動で OFF にする。
 
-Android の最近使ったアプリの画面保護は `HermatePushNative.protectRecents` に依存する。
+両ビルドで Push とは独立した `HermateRecents.protectRecents` が「最近使ったアプリ」の画面を保護する。
+Android 13 以降は `setRecentsScreenshotEnabled`、それ以前は手動撮影も制限する `FLAG_SECURE` を使う。
 `poc/test-app-lock.ts` は設定保存・復帰判定・PIN 画面遷移・通知の保留などをモックで検証する。
 
 ### Push と外部送信
 
 現状の Push はソースビルドで任意に使う実験機能。利用者が Firebase と [リレー](push-relay.md) を用意する。
 
-- `app.config.js` は `HERMATE_GOOGLE_SERVICES_FILE` または既定パスの `google-services.json` があれば読み込む。
+- 通常版の `app.config.js` は `HERMATE_GOOGLE_SERVICES_FILE` または既定パスの `google-services.json` があれば読み込む。
   設定ファイルがなくても `app.json` の `expo-notifications` と `plugins/withHermatePush.js` は残る。
 - `src/hermes/push/` が Gateway とのペアリングとリレーへの端末登録を扱う。
   リレーは FCM トークンを使って配送し、通知本文の暗号文は復号せず転送する。
@@ -95,14 +97,15 @@ Android の最近使ったアプリの画面保護は `HermatePushNative.protect
 Hermate 本体に、利用統計やクラッシュ情報を開発者へ送るテレメトリは実装していない。
 これは Gateway 側の設定、外部連携、Firebase / FCM の通信や Play の診断情報とは別の話である。
 
-## 計画（後続 Issue）
-
 ### Play ビルドの分離
 
-- Firebase / FCM の依存、受信サービス、Push 設定、トークン取得・再登録、リレー呼び出しを Play ビルドから除外する。
-  `google-services.json` を置かないだけでは不十分。ビルド成果物の依存と Android Manifest でも確認する。
-- `protectRecents` を Push から切り離し、アプリロックの画面保護を維持する。
-- Gateway から直接読む受信トレイは Push 配送と区別する。`relay/` はソースビルド向けに残す。
+- `HERMATE_PLAY_RELEASE=1` では `google-services.json` を無視し、Push のネイティブ実装と `expo-notifications` の自動リンクを除外する。Firebase / FCM、受信サービス、Push 設定、トークン取得・再登録、リレー通信は使わない。Gateway から直接読む受信トレイは両版で使える。
+- [ビルド手順](../README.md#google-play-用の-aab) のとおり切り替え時は clean prebuild が必要。Play 署名は `HERMATE_UPLOAD_STORE_FILE`、`HERMATE_UPLOAD_STORE_PASSWORD`、`HERMATE_UPLOAD_KEY_ALIAS`、`HERMATE_UPLOAD_KEY_PASSWORD` を環境から取得し、不足時は停止する。デバッグ鍵にフォールバックしない。
+- 両版とも `allowBackup=false` とし SecureStore のバックアップ除外規則も維持する。重ね合わせ表示、外部ストレージ読み取り、バックグラウンド再生・録音用のサービス権限を使わない。
+  写真・ファイルはシステムの選択画面を使う。Android 9 以前のカメラ起動時だけ `expo-image-picker` が書き込み権限を要求するため `WRITE_EXTERNAL_STORAGE` は API 28 までに制限する。
+- サインイン画面と設定から[プライバシーポリシー（日英）](privacy-policy.html)を開く。公開前に GitHub Pages の `main` / `/docs` を有効にして配信を確認する。
+
+## 計画（後続 Issue）
 
 ### Google Play 審査用オフラインデモ
 

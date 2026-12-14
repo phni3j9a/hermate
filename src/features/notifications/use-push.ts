@@ -3,9 +3,10 @@
 import type { NavigationContainerRefWithCurrent } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Device from 'expo-device';
-import * as Notifications from 'expo-notifications';
+import type { NotificationPermissionsStatus } from 'expo-notifications';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking } from 'react-native';
+import { pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { defaultRelayUrl, normalizeRelayUrl } from '../../hermes/push/api';
 import { inboxOpenOf, parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
@@ -24,10 +25,16 @@ import { loadBotsLocal } from '../bots/bots-store';
 export const PUSH_PROFILE = TEST_PROFILE_ONLY ? TEST_PROFILE : 'default';
 export const deviceLabel = () => Device.modelName ?? Device.deviceName ?? 'Android';
 
-const permissionOf = (p: Notifications.NotificationPermissionsStatus): Permission =>
+function notifications(): typeof import('expo-notifications') {
+  if (!pushEnabled) throw new Error('Push is disabled in this build');
+  return require('expo-notifications');
+}
+
+const permissionOf = (p: NotificationPermissionsStatus): Permission =>
   p.granted ? 'granted' : p.status === 'denied' ? 'denied' : 'undetermined';
 
 export function pushDeps(client: HermesClient): PushDeps {
+  const Notifications = notifications();
   return {
     client,
     profile: PUSH_PROFILE,
@@ -62,7 +69,7 @@ export function refreshPushSummary(): void {
 }
 export function usePushPaired(): boolean | null {
   useEffect(() => {
-    if (paired === null) refreshPushSummary();
+    if (pushEnabled && paired === null) refreshPushSummary();
   }, []);
   return useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => paired);
 }
@@ -74,13 +81,14 @@ let lastToken: string | null = null;
  * again would make expo-notifications report it again (a register loop).
  */
 export function syncPushPrefs(client: HermesClient, token?: string): void {
-  if (token && token === lastToken) return;
+  if (!pushEnabled || (token && token === lastToken)) return;
   void syncRelayDevice(pushDeps(client), token).then((t) => { lastToken = t; }, () => {}); // the next sync retries
 }
 
 // Keep sign-out clears behind any in-flight sync, and ahead of the next sign-in.
 let muteSync = Promise.resolve();
 export function syncBotMutes(client: HermesClient): void {
+  if (!pushEnabled) return;
   const { origin, devAttach } = client.getSnapshot();
   if (!origin && !devAttach) return;
   muteSync = muteSync.then(async () => {
@@ -138,7 +146,7 @@ export function usePush() {
     start: () => run(() => enablePush(deps, relayUrl)),
     /** 通知を許可: ask again, or open the app's system settings once Android stops asking. */
     allow: async () => {
-      const p = await Notifications.requestPermissionsAsync();
+      const p = await notifications().requestPermissionsAsync();
       if (p.granted) return run(() => (status.creds ? checkPush(deps) : enablePush(deps, relayUrl)));
       if (!p.canAskAgain) await Linking.openSettings().catch(() => {});
     },
@@ -188,7 +196,9 @@ function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
  * the initial URL; running: a 'url' event); expo-notifications' tap response is a fallback for ones it posted.
  * A link that arrives before sign-in waits until `ready` (navigator mounted, app gate).
  */
-export function usePushLinks(nav: Nav, ready: boolean) {
+export const usePushLinks = pushEnabled ? useEnabledPushLinks : () => {};
+
+function useEnabledPushLinks(nav: Nav, ready: boolean) {
   const client = useHermesClient();
   const { profiles, state } = useAuthState();
   const pending = useRef<PushOpenParams | null>(null);
@@ -207,7 +217,7 @@ export function usePushLinks(nav: Nav, ready: boolean) {
   useEffect(() => {
     void Linking.getInitialURL().then((url) => open(parsePushOpenUrl(url)), () => {});
     const link = Linking.addEventListener('url', (e) => open(parsePushOpenUrl(e.url)));
-    const tap = Notifications.addNotificationResponseReceivedListener((r) => {
+    const tap = notifications().addNotificationResponseReceivedListener((r) => {
       const data = r.notification.request.content.data as Record<string, unknown> | undefined;
       const url = typeof data?.url === 'string' ? data.url : null;
       open(parsePushOpenUrl(url) ?? (data && typeof data.kind === 'string' ? (data as PushOpenParams) : null));
@@ -237,7 +247,7 @@ export function usePushLinks(nav: Nav, ready: boolean) {
       if (next === 'connected') syncBotMutes(client);
       if (next === 'signed_out') muteSync = muteSync.then(() => pushNative.clearMutedProfiles()).catch(() => {});
     });
-    const sub = Notifications.addPushTokenListener((t) => {
+    const sub = notifications().addPushTokenListener((t) => {
       if (typeof t.data === 'string' && t.data) syncPushPrefs(client, t.data);
     });
     return () => { unsubscribe(); sub.remove(); };

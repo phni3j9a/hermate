@@ -2,12 +2,13 @@
 // entry), theme, about and sign-out.
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Linking, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, Card, ConfirmDialog, HeaderBack, ListRow, ScreenHeader, SectionLabel, SegmentedControl, Separator,
   TextButton, useHeaderPad,
 } from '../../components';
+import { PRIVACY_POLICY_URL, pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs } from '../../storage/prefs-store';
@@ -33,6 +34,30 @@ const NOTIFY: [keyof Prefs['notifications'], string][] = [
   ['routine', 'ルーティンの結果'],
 ];
 
+function PushSection({ onPress }: { onPress: () => void }) {
+  const client = useHermesClient();
+  const prefs = usePrefs();
+  const pushPaired = usePushPaired();
+  return (
+    <>
+      <SectionLabel inset={4} style={{ marginTop: 8 }}>通知</SectionLabel>
+      <Card>
+        {NOTIFY.map(([key, label]) => (
+          <React.Fragment key={key}>
+            <ListRow label={label} style={{ paddingRight: 12 }}
+              accessory={
+                <AppSwitch label={label} value={prefs.notifications[key]}
+                  onValueChange={(on) => void updatePrefs({ notifications: { [key]: on } }).then(() => syncPushPrefs(client), () => {})} />
+              } />
+            <Separator />
+          </React.Fragment>
+        ))}
+        <ListRow label="プッシュ通知" value={pushPaired ? 'この端末: オン' : '未設定'} onPress={onPress} />
+      </Card>
+    </>
+  );
+}
+
 export const SIGN_OUT_COPY = {
   title: 'サインアウトしますか？',
   body: 'この端末のサインイン情報を消します。\n会話や Bot はサーバーに残ります。',
@@ -47,7 +72,6 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const prefs = usePrefs();
   const options = useModelOptions();
   const model = options.model ?? prefs.defaultModel;
-  const pushPaired = usePushPaired();
   const [askOut, setAskOut] = useState(false);
   const [providerCount, setProviderCount] = useState<number>();
   const [archiveCount, setArchiveCount] = useState<number>();
@@ -96,21 +120,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <ListRow {...countRow('アーカイブ済みのチャット', archiveCount)} onPress={() => navigation.navigate('Archive')} />
         </Card>
 
-        <SectionLabel inset={4} style={{ marginTop: 8 }}>通知</SectionLabel>
-        <Card>
-          {NOTIFY.map(([key, label]) => (
-            <React.Fragment key={key}>
-              <ListRow label={label} style={{ paddingRight: 12 }}
-                accessory={
-                  <AppSwitch label={label} value={prefs.notifications[key]}
-                    onValueChange={(on) => void updatePrefs({ notifications: { [key]: on } }).then(() => syncPushPrefs(client), () => {})} />
-                } />
-              <Separator />
-            </React.Fragment>
-          ))}
-          <ListRow label="プッシュ通知" value={pushPaired ? 'この端末: オン' : '未設定'}
-            onPress={() => navigation.navigate('Push')} />
-        </Card>
+        {pushEnabled && <PushSection onPress={() => navigation.navigate('Push')} />}
 
         <LockSettingsSection />
 
@@ -122,6 +132,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
 
         <Card style={{ marginTop: 16 }}>
           <ListRow label="このアプリについて" value={APP_VERSION} onPress={() => navigation.navigate('About')} />
+          <Separator />
+          <ListRow label="プライバシーポリシー" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})} />
         </Card>
 
         <TextButton label="サインアウト" icon="log-out" danger onPress={() => setAskOut(true)} style={{ marginTop: 8 }} />

@@ -25,7 +25,7 @@ function update(patch: Partial<State>) {
 }
 
 async function protect(enabled: boolean) {
-  if (Platform.OS === 'android') await NativeModules.HermatePushNative.protectRecents(enabled);
+  if (Platform.OS === 'android') await NativeModules.HermateRecents.protectRecents(enabled);
 }
 
 export async function loadLock() {

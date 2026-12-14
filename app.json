@@ -8,6 +8,11 @@
     "android": {
       "package": "app.hermate",
       "versionCode": 6,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon-foreground.png",
         "monochromeImage": "./assets/adaptive-icon-monochrome.png",
@@ -45,11 +50,14 @@
       [
         "expo-audio",
         {
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false,
           "microphonePermission": "音声入力でメッセージを入力するためにマイクを使います。"
         }
       ],
       "expo-web-browser",
       "./plugins/withLoopbackHttp",
+      "./plugins/withLegacyCameraPermission",
       "./plugins/withHermatePush"
     ],
     "backgroundColor": "#FAFAFA",

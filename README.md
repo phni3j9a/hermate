@@ -12,7 +12,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 ## 公開方針
 
 Hermate は各利用者が自分の Hermes Gateway に接続するセルフホスト型クライアントです。開発者はサーバーを運用しません。
-Google Play v1 では Push を見送り、Firebase / FCM とリレーへの依存を除外する予定です。現在の Release APK はまだ Play 用に分離していません。
+[Google Play 用ビルド](#google-play-用の-aab) は Firebase / FCM と Push リレーを使いません。通常のソースビルドでは任意で Push を利用できます。
 
 脆弱性の報告は [SECURITY.md](SECURITY.md) を参照してください。ライセンスは [MIT](LICENSE) です。
 
@@ -40,6 +40,7 @@ npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
+bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、最近使ったアプリの保護、Push 無効時の初期化
 bun poc/test-offline-screens.ts # Bot 一覧と履歴検索の未接続・取得失敗・0 件の表示と再試行
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
 bun poc/test-app-lock.ts  # アプリロックの設定保存・復帰時の猶予・通知タップの保留
@@ -81,6 +82,24 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 - `src/hermes/vendor/` は Hermes 公式の `apps/shared` から無改造でコピーしたもの（MIT、`VERSION` に記録したコミット）。更新するときは `scripts/sync-hermes-shared.sh` を使う。手では編集しない。
 - `src/hermes/transport/client.ts` の `TEST_PROFILE_ONLY` は現在 `false`（本番プロファイル `default` および全 Bot を解禁済み）。テスト専用ガードへ戻したい場合は `true` にすると、`hermate-test` 以外への書き込みがブロックされる。PoC の `poc/chat.ts` / `poc/lib.ts` は常に `hermate-test` 限定のまま。
   - テスト専用ガード中の HTTP 書き込みは `isTestHttpWrite` で `?profile=hermate-test` の次の経路だけを通す。`/api/plugins/hermes-mobile-app-connector/pair` の `POST` / `DELETE`、`/api/chat/file-upload` と `/api/audio/transcribe` の `POST`、`PUT /api/config`（本文に `profile` が無い場合）、`PUT /api/cron/jobs/{id}`（本文は `{"updates":{…}}` のみ）とその `/trigger`・`/cancel` の `POST`（本文なし）。cron は `requestHttp` でテスト用ジョブ一覧に ID があることも確かめる。
+
+### Google Play 用の AAB
+
+通常の Release APK は個人用です。Play 用は外部のアップロード鍵を使います。`npm ci` と Android SDK の準備後、
+`HERMATE_UPLOAD_STORE_PASSWORD`・`HERMATE_UPLOAD_KEY_ALIAS`・`HERMATE_UPLOAD_KEY_PASSWORD` を秘密管理ツールなどから環境変数に設定し、次を実行します。鍵や秘密値はリポジトリに置かないでください。
+
+```sh
+(
+  export HERMATE_PLAY_RELEASE=1
+  export HERMATE_UPLOAD_STORE_FILE="$HOME/.config/hermate/upload.jks"  # 実際の鍵の絶対パス
+  npx expo prebuild --platform android --clean &&
+    cd android && ./gradlew bundleRelease
+)
+```
+
+出力は `android/app/build/outputs/bundle/release/app-release.aab`。モードと署名用の環境変数は Gradle 実行時にも必要です。
+切り替え時は必ず `--clean` で `android/` を再生成します（通常版に戻すときは `HERMATE_PLAY_RELEASE` を未設定にして再生成）。
+公開前に GitHub Pages を `main` の `/docs` で有効にし、[プライバシーポリシー](https://phni3j9a.github.io/hermate/privacy-policy.html) がサインイン画面と設定から開けることを確認してください。
 
 ## アプリの構成（Phase 1A）
 

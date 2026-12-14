@@ -5,6 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import { Platform } from 'react-native';
 import { uuid } from '../logic/api';
 import { guessMime, type AttachIO, type Attachment } from '../logic/attachments';
 
@@ -64,10 +65,10 @@ export async function pickAttachments(source: PickSource, room: number): Promise
     });
   }
   const camera = source === 'camera';
-  const perm = camera
-    ? await ImagePicker.requestCameraPermissionsAsync()
-    : await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!perm.granted) throw Error(camera ? 'カメラを使う許可がありません' : '写真を使う許可がありません');
+  if (camera || Platform.OS !== 'android') {
+    const perm = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) throw Error(camera ? 'カメラを使う許可がありません' : '写真を使う許可がありません');
+  }
   const options: ImagePicker.ImagePickerOptions = camera
     ? { mediaTypes: ['images'], quality: 1 }
     : { mediaTypes: ['images'], quality: 1, allowsMultipleSelection: true, selectionLimit: room };
