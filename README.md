@@ -6,11 +6,19 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 
 - 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（二重送信防止・再接続時の状態復元）。
 - 通常 Chat と Bot Chat でストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力・推論表示・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
-- ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、Android Push（`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
+- ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、任意の Android Push（ソースビルドのみ・`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
 - サインイン（パスワードログイン経路 C）、アプリロック、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
+
+## 公開方針
+
+Hermate は各利用者が自分の Hermes Gateway に接続するセルフホスト型クライアントです。開発者はサーバーを運用しません。
+Google Play v1 では Push を見送り、Firebase / FCM とリレーへの依存を除外する予定です。現在の Release APK はまだ Play 用に分離していません。
+
+脆弱性の報告は [SECURITY.md](SECURITY.md) を参照してください。ライセンスは [MIT](LICENSE) です。
 
 ## ドキュメント
 
+- [docs/public-release-security.md](docs/public-release-security.md): 公開方針・信頼境界・認証と端末保護の現状と計画
 - [docs/requirements.md](docs/requirements.md): プロダクト要件
 - [docs/open-questions.md](docs/open-questions.md): 決定事項（D-1〜D-5）と未確定事項
 - [docs/hermes-api.md](docs/hermes-api.md): Hermes の API・認証・イベントの調査と実機検証の結果（対象: v0.23.6）
@@ -191,6 +199,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 対象外: Bot ライブラリ（`D-Library`）。コンピューター（`D-Computer`）とグループ（`D-Group*`）は Phase 2D（下記）。
 
 ## Push（Phase 2A-2）
+
+ソースビルド向けの実験機能です。[自前リレー](docs/push-relay.md) は loopback または tailnet 内に限定し、インターネットへ直接公開しないでください。
 
 | 場所 | 中身 |
 | --- | --- |
