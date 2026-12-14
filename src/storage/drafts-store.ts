@@ -23,9 +23,10 @@ export function createDraftStore() {
     const current = generation;
     try {
       const blob = await AsyncStorage.getItem(BLOB);
-      if (!blob) return;
-      const secret = await SecureStore.getItemAsync(KEY);
+      const secret = blob && await SecureStore.getItemAsync(KEY);
       if (current !== generation) return;
+      memoryOnly = false;
+      if (!blob) return;
       try {
         const wire = fromBase64(blob);
         const bytes = fromBase64(secret ?? '');
@@ -34,6 +35,8 @@ export function createDraftStore() {
         const saved = new Map<string, Draft>(JSON.parse(utf8Decode(plain)));
         const size = saved.size;
         prune(saved, Date.now());
+        // Edits made while storage was unavailable take precedence on retry.
+        for (const [id, entry] of entries) saved.set(id, entry);
         entries = saved;
         key = bytes;
         if (size !== saved.size) schedule();
@@ -42,7 +45,7 @@ export function createDraftStore() {
       }
     } catch {
       // A transient native read failure must not overwrite previously saved drafts.
-      memoryOnly = true;
+      if (current === generation) memoryOnly = true;
     }
   }
 
@@ -109,9 +112,14 @@ export function createDraftStore() {
     retain,
   };
 
-  function retain(scope: string | null) {
-    generation++;
+  async function retain(scope: string | null, previous: string | null = null) {
+    const current = ++generation;
     if (scope) {
+      if (memoryOnly) {
+        await load();
+        if (current !== generation) return;
+        if (entries.size) dirty = true;
+      }
       for (const id of entries.keys()) {
         try {
           const [origin, username] = JSON.parse(id);
@@ -120,20 +128,19 @@ export function createDraftStore() {
         entries.delete(id);
         dirty = true;
       }
-      if (memoryOnly || entries.size) return flush();
-    }
+      if (memoryOnly) {
+        if (!previous || previous === scope) return flush();
+      } else if (entries.size) return flush();
+    } else entries.clear();
     memoryOnly = false;
-    dirty = false;
-    entries.clear();
-    clearTimeout(timer);
-    timer = undefined;
+    dirty = entries.size > 0;
     // Serialize deletion after any in-flight write, and try both erasures independently.
     writes = writes.then(async () => {
       key = undefined;
       try { await SecureStore.deleteItemAsync(KEY); } catch {}
       try { await AsyncStorage.removeItem(BLOB); } catch {}
     });
-    return writes;
+    return flush();
   }
 }
 

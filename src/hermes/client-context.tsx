@@ -35,7 +35,9 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     const unsubscribe = client.subscribe(() => {
       const snap = client.getSnapshot();
       const scope = scopeOf(snap);
-      if ((snap.state === 'connected' || snap.devAttach || (restoring && scope)) && scope !== currentAccount().scope) void changeAccount(scope);
+      const stored = restoring && scope;
+      if (stored) restoring = false;
+      if ((snap.state === 'connected' || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
     });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {
@@ -56,8 +58,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       .then(async ([url]) => {
         if (!mounted || attach(url)) return;
         restoring = true;
-        const restored = await client.restoreSession();
-        if (mounted && !restored) void changeAccount(null);
+        await client.restoreSession();
       })
       .catch(() => {}) // Unknown owner: leave data intact until the next confirmed sign-in.
       .finally(() => {

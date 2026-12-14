@@ -79,8 +79,14 @@ appState.currentState = 'active';
 onLockAppState('active');
 assert.equal(getLock().locked, true, 'Home and cancel during step-up must lock on resume');
 error = null;
-during = () => {};
 await changeLock();
+appState.currentState = 'active';
+onLockAppState('active');
+assert.equal(getLock().locked, false, 'unlock result before active must not re-lock');
+await execute(true);
+appState.currentState = 'active';
+onLockAppState('active');
+assert.equal(getLock().locked, false, 'step-up result before active must not re-lock');
 during = () => { account.epoch++; };
 await execute(false);
 during = () => { account.scope = 'two'; };
@@ -122,14 +128,16 @@ const noop = () => {};
 const rows = ['one', 'two'].map(name => ({ name, label: name, enabled: false, on: false }));
 const writes: string[][] = [];
 const react = await import('react');
-mock.module('react', () => ({ ...react, useRef: (current: unknown) => ({ current }), useCallback: (fn: Function) => fn,
-  useState: (v: unknown) => [v === 'skills' ? 'mcp' : v === null ? { mcp: rows } : v, noop] }));
-mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: Function) => fn() }));
+const refs: unknown[] = [], tools = [{ name: 'web', on: true }];
+let slot = 0, tab = 'mcp', shown = { mcp: rows, tools }, leave: () => void;
+mock.module('react', () => ({ ...react, useRef: (current: unknown) => refs[slot++] ??= { current }, useCallback: (fn: Function) => fn,
+  useState: (v: unknown) => v === null ? [shown, (next: typeof shown) => { shown = next; }] : [v === 'skills' ? tab : v, noop] }));
+mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: Function) => { leave ??= fn(); } }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('../src/components', () => ({ useHeaderPad: noop, HeaderBack: noop, ScreenHeader: noop, Card: noop,
   EmptyState: noop, PrimaryButton: noop, SegmentedControl: noop, Separator: noop, Spinner: noop }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop, TABULAR_NUMS: {} }));
-mock.module('../src/hermes/client-context', () => ({ useHermesClient: () => ({ readRpc: async () => ({ mcp_servers: rows }) }) }));
+mock.module('../src/hermes/client-context', () => ({ useHermesClient: () => ({ readRpc: async () => ({ mcp_servers: rows, toolsets: tools }) }) }));
 mock.module('../src/features/lock/use-step-up', () => ({ useStepUp: () => (msg: string, valid: () => boolean) => stepUp(msg, () => valid() || null) }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
@@ -137,7 +145,7 @@ mock.module('../src/features/bots/bot-parts', () => ({ CardRow: noop, QuietActio
 mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({ show: noop }) }));
 mock.module('../src/features/bots/use-bot', () => ({ useBot: () => ({ name: 'bot' }) }));
 mock.module('../src/features/bots/bot-actions', () => ({ guardMessage: noop, useBotActions: () => ({
-  configure: async (_: string, params: { enabled_mcp_servers: string[] }) => { writes.push(params.enabled_mcp_servers); },
+  configure: async (_: string, params: Record<string, string[]>) => { writes.push(params.enabled_mcp_servers ?? params.enabled_toolsets); },
 }) }));
 const { SkillsScreen } = await import('../src/features/bots/SkillsScreen');
 const flips: ((on: boolean) => void)[] = [];
@@ -159,4 +167,17 @@ flips[1](true);
 account.epoch++;
 await Bun.sleep(0);
 assert.deepEqual(writes, [['one']]);
+slot = 0;
+tab = 'tools';
+visit(SkillsScreen({ route: { params: { profile: 'bot' } } } as never));
+const tool = flips[2];
+tool(false);
+flips[1](true);
+await Bun.sleep(0);
+assert.ok(shown.mcp[1].on, 'tool defaults must not overwrite a queued MCP toggle');
+tool(true);
+flips[0](false);
+leave!();
+await Bun.sleep(0);
+assert.deepEqual(writes, [['one'], [], ['one', 'two'], ['web']], 'only gated writes are dropped on blur');
 console.log('step-up authentication OK');

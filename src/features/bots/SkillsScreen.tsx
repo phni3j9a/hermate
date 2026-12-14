@@ -59,11 +59,15 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const target = useRef(0);
   const reading = useRef(false); // a refocus read is on its way: a flip now would write a list without what was just added
 
-  const load = useCallback(async (active: () => boolean = () => true) => {
+  const load = useCallback(async (active: () => boolean = () => true, tools?: Item[]) => {
     const next = listsOf(await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }));
     if (!active()) return;
-    latest.current = confirmed.current = next;
-    setListsState(next);
+    if (tools && confirmed.current && latest.current) {
+      confirmed.current = { ...confirmed.current, tools: next.tools };
+      if (latest.current.tools !== tools) return; // another tools flip is queued
+      latest.current = { ...latest.current, tools: next.tools };
+    } else latest.current = confirmed.current = next;
+    setListsState(latest.current);
   }, [client, profile]);
   useFocusEffect(useCallback(() => {
     let live = true;
@@ -87,7 +91,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
     const id = `${t}:${name}`, mine = (flips.current[id] ?? 0) + 1;
     flips.current[id] = mine;
     const { epoch } = currentAccount(), screen = target.current;
-    const valid = () => epoch === currentAccount().epoch && screen === target.current;
+    const valid = () => epoch === currentAccount().epoch && (t !== 'mcp' || screen === target.current);
     const rollback = () => {
       if (flips.current[id] === mine) apply(confirmed.current?.[t].find((i) => i.name === name)?.on ?? !on);
     };
@@ -102,7 +106,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
         await configure(profile, params);
         if (confirmed.current) confirmed.current = { ...confirmed.current, [t]: items };
         // an empty toolset list brings the server's default set back: show what it applied
-        if (t === 'tools' && !params.enabled_toolsets.length) await load().catch(() => {});
+        if (t === 'tools' && !params.enabled_toolsets.length) await load(valid, items).catch(() => {});
       } catch (e) {
         // back to what the server has, unless a later flip of this switch is on its way
         rollback();

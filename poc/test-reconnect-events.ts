@@ -55,12 +55,21 @@ const { HermesClientProvider } = await import('../src/hermes/client-context');
 const reconnect = spyOn(HermesClient.prototype, 'reconnectOnForeground').mockResolvedValue(undefined);
 (globalThis as any).__DEV__ = false;
 const fetch = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 401 }));
+const restore = HermesClient.prototype.restoreSession;
+const pending = Promise.withResolvers<void>();
+const restoring = spyOn(HermesClient.prototype, 'restoreSession').mockImplementation(async function (this: HermesClient) {
+  const result = await restore.call(this);
+  await pending.promise;
+  return result;
+});
 const provider = HermesClientProvider({ children: null });
 const { scopeOf } = await import('../src/storage/account-scope');
 await Bun.sleep(0);
 assert.deepEqual(retained, [scopeOf(auth)]); // restore's initial signed_out must not erase an expired account
 await assert.rejects(provider.props.value.signIn(auth.origin, 'bob', 'wrong'));
-assert.deepEqual(retained, [scopeOf(auth)], 'unconfirmed username must not prune Alice');
+assert.deepEqual(retained, [scopeOf(auth)], 'pending restore must not adopt a second, unconfirmed username');
+pending.resolve();
+restoring.mockRestore();
 fetch.mockRestore();
 await provider.props.value.signOut();
 assert.deepEqual(retained, [scopeOf(auth), null]);
@@ -78,7 +87,7 @@ authStore.load = async () => null;
 HermesClientProvider({ children: null });
 await Bun.sleep(0);
 unmount!();
-assert.deepEqual(retained, [scopeOf(auth), null, null]);
+assert.deepEqual(retained, [scopeOf(auth), null], 'missing auth after a failed sign-in must not trigger cleanup');
 
 // A missed groups.changed is caught up immediately from the previous cursor, not on the 30 s poll.
 const cursors: number[] = [];

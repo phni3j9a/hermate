@@ -64,20 +64,23 @@ export function onLockAppState(status: typeof AppState.currentState, mounting = 
   }
 }
 
-function finishPrompt() {
+function finishPrompt(success: boolean) {
   authenticating = false;
-  if (AppState.currentState !== 'active') onLockAppState(AppState.currentState);
+  // Android can deliver a successful credential result before the active event.
+  if (!success && AppState.currentState !== 'active') onLockAppState(AppState.currentState);
 }
 
 // Share the PIN Activity exemption only while the native prompt is on screen.
 export async function authenticateStepUp(promptMessage: string) {
   if (authenticating || state.busy || state.locked || AppState.currentState !== 'active') return false;
   authenticating = true;
+  let success = false;
   try {
     const result = await Auth.authenticateAsync({ promptMessage, cancelLabel: 'キャンセル', disableDeviceFallback: false });
-    return result.success;
+    success = result.success;
+    return success;
   } finally {
-    finishPrompt();
+    finishPrompt(success);
   }
 }
 
@@ -91,7 +94,7 @@ export async function changeLock(next?: LockSettings) {
   const enabling = !settings.enabled && !!next?.enabled;
   authenticating = locked || enabling;
   update({ busy: true, error: '' });
-  let removed = false;
+  let removed = false, success = false;
   try {
     if (authenticating) {
       const level = await Auth.getEnrolledLevelAsync();
@@ -107,6 +110,7 @@ export async function changeLock(next?: LockSettings) {
           cancelLabel: 'キャンセル', disableDeviceFallback: false,
         });
         if (!result.success) return update({ error: result.error === 'user_cancel' ? '認証をキャンセルしました。' : '認証できませんでした。' });
+        success = true;
       }
     }
     if (next) {
@@ -121,7 +125,7 @@ export async function changeLock(next?: LockSettings) {
     if (enabling) await protect(false).catch(() => {});
     update({ error: '操作を完了できませんでした。もう一度お試しください。' });
   } finally {
-    finishPrompt();
+    finishPrompt(success);
     update({ busy: false });
   }
 }

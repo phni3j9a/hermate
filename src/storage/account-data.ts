@@ -6,7 +6,7 @@ const legacy = ['hermate.chat.recentSearches.v1', 'hermate.bots.v1'];
 
 interface Cleanup {
   storage: { getAllKeys(): Promise<readonly string[]>; multiRemove(keys: string[]): Promise<void> };
-  drafts: { retain(scope: string | null): Promise<void> };
+  drafts: { retain(scope: string | null, previous: string | null): Promise<void> };
   sweepCache(): void;
   clearPush?(keep: string | null): Promise<void>;
 }
@@ -39,7 +39,7 @@ export function switchAccount(scope: string | null, cleanup: Cleanup) {
     }
     await cleanup.storage.multiRemove([...stale]);
   });
-  const drafts = cleanup.drafts.retain(scope);
+  const drafts = cleanup.drafts.retain(scope, prev);
   try { cleanup.sweepCache(); } catch { /* retry at the next download */ }
   const push = cleanup.clearPush?.(scope);
   for (const listener of listeners) listener();
