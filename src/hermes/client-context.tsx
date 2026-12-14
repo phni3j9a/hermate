@@ -30,12 +30,12 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
   const [client] = useState(() => new HermesClient({ storage: authStore, onSignOut: () => changeAccount(null) }));
   const [booting, setBooting] = useState(true);
   useEffect(() => {
-    let mounted = true;
-    // restoreSession starts with an empty snapshot; wait for the actual owner before pruning.
+    let mounted = true, restoring = false;
+    // A connecting username is trusted only when it came from secure storage.
     const unsubscribe = client.subscribe(() => {
       const snap = client.getSnapshot();
       const scope = scopeOf(snap);
-      if ((scope || snap.devAttach) && scope !== currentAccount().scope) void changeAccount(scope);
+      if ((snap.state === 'connected' || snap.devAttach || (restoring && scope)) && scope !== currentAccount().scope) void changeAccount(scope);
     });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {
@@ -53,12 +53,16 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       wasActive = state === 'active';
     });
     void Promise.all([Linking.getInitialURL().catch(() => null), drafts.load()])
-      .then(([url]) => mounted && (attach(url) || client.restoreSession()))
-      .catch(() => false)
+      .then(async ([url]) => {
+        if (!mounted || attach(url)) return;
+        restoring = true;
+        const restored = await client.restoreSession();
+        if (mounted && !restored) void changeAccount(null);
+      })
+      .catch(() => {}) // Unknown owner: leave data intact until the next confirmed sign-in.
       .finally(() => {
-        if (!mounted) return;
-        if (!scopeOf(client.getSnapshot())) void changeAccount(null);
-        setBooting(false);
+        restoring = false;
+        if (mounted) setBooting(false);
       });
     return () => {
       mounted = false;

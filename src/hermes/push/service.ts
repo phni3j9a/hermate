@@ -190,7 +190,10 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
   }
 }
 
-type DeviceCleanup = Pick<PushDeps, 'store' | 'native' | 'fetchImpl'>;
+type Registration = Pick<PushCredentials, 'relayUrl' | 'installKey' | 'deviceId' | 'origin' | 'username'>;
+type DeviceCleanup = Pick<PushDeps, 'native' | 'fetchImpl'> & {
+  store: { load(): Promise<Registration | null>; clear(): Promise<void> };
+};
 
 /** Automatic cleanup waits for local erasure only. Manual stops also report relay failures. */
 export async function stopPushDevice(deps: DeviceCleanup, automatic?: { keep: string | null }): Promise<PushStatus> {

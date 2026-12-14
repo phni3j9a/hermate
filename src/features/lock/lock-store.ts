@@ -64,6 +64,11 @@ export function onLockAppState(status: typeof AppState.currentState, mounting = 
   }
 }
 
+function finishPrompt() {
+  authenticating = false;
+  if (AppState.currentState !== 'active') onLockAppState(AppState.currentState);
+}
+
 // Share the PIN Activity exemption only while the native prompt is on screen.
 export async function authenticateStepUp(promptMessage: string) {
   if (authenticating || state.busy || state.locked || AppState.currentState !== 'active') return false;
@@ -72,7 +77,7 @@ export async function authenticateStepUp(promptMessage: string) {
     const result = await Auth.authenticateAsync({ promptMessage, cancelLabel: 'キャンセル', disableDeviceFallback: false });
     return result.success;
   } finally {
-    authenticating = false;
+    finishPrompt();
   }
 }
 
@@ -116,7 +121,7 @@ export async function changeLock(next?: LockSettings) {
     if (enabling) await protect(false).catch(() => {});
     update({ error: '操作を完了できませんでした。もう一度お試しください。' });
   } finally {
-    authenticating = false;
+    finishPrompt();
     update({ busy: false });
   }
 }

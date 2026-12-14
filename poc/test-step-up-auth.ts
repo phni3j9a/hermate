@@ -9,6 +9,7 @@ let unreadable = false, enrolled = true, confirm = false;
 let error: string | null = null;
 let account = { scope: 'one', epoch: 1 };
 let during = () => {};
+const appState = { currentState: 'active' };
 const prompts: string[] = [], dialogs: string[] = [];
 mock.module('../src/storage/account-data', () => ({ currentAccount: () => account }));
 mock.module('expo-secure-store', () => ({
@@ -25,12 +26,13 @@ mock.module('expo-local-authentication', () => ({
     prompts.push(options.promptMessage);
     onLockAppState('background');
     during();
-    onLockAppState('active');
+    if (appState.currentState === 'active') onLockAppState('active');
     return error ? { success: false, error } : { success: true };
   },
 }));
 mock.module('react-native', () => ({
-  AppState: { currentState: 'active' }, Platform: { OS: 'android' },
+  AppState: appState, Platform: { OS: 'android' },
+  KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
   NativeModules: { HermateRecents: { protectRecents: async () => {} } },
   Alert: { alert: (title: string, _: string, buttons: { text: string; onPress(): void }[]) => {
     dialogs.push(title);
@@ -70,7 +72,15 @@ error = 'user_cancel';
 await execute(false);
 assert.equal(await setStepUp(false), false);
 assert.equal(await readStepUp(), true);
+during = () => { appState.currentState = 'background'; };
+await execute(false);
+assert.notEqual(getLock().since, null);
+appState.currentState = 'active';
+onLockAppState('active');
+assert.equal(getLock().locked, true, 'Home and cancel during step-up must lock on resume');
 error = null;
+during = () => {};
+await changeLock();
 during = () => { account.epoch++; };
 await execute(false);
 during = () => { account.scope = 'two'; };
@@ -104,4 +114,49 @@ assert.equal(stored.get(lock), settings);
 onLockAppState('background');
 onLockAppState('active');
 assert.equal(getLock().locked, true, 'ordinary background still locks');
+
+// Two queued Bot switches must not share an authorization through the whole-list payload.
+await changeLock();
+await setStepUp(true);
+const noop = () => {};
+const rows = ['one', 'two'].map(name => ({ name, label: name, enabled: false, on: false }));
+const writes: string[][] = [];
+const react = await import('react');
+mock.module('react', () => ({ ...react, useRef: (current: unknown) => ({ current }), useCallback: (fn: Function) => fn,
+  useState: (v: unknown) => [v === 'skills' ? 'mcp' : v === null ? { mcp: rows } : v, noop] }));
+mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: Function) => fn() }));
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+mock.module('../src/components', () => ({ useHeaderPad: noop, HeaderBack: noop, ScreenHeader: noop, Card: noop,
+  EmptyState: noop, PrimaryButton: noop, SegmentedControl: noop, Separator: noop, Spinner: noop }));
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop, TABULAR_NUMS: {} }));
+mock.module('../src/hermes/client-context', () => ({ useHermesClient: () => ({ readRpc: async () => ({ mcp_servers: rows }) }) }));
+mock.module('../src/features/lock/use-step-up', () => ({ useStepUp: () => (msg: string, valid: () => boolean) => stepUp(msg, () => valid() || null) }));
+mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
+mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
+mock.module('../src/features/bots/bot-parts', () => ({ CardRow: noop, QuietAction: noop }));
+mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({ show: noop }) }));
+mock.module('../src/features/bots/use-bot', () => ({ useBot: () => ({ name: 'bot' }) }));
+mock.module('../src/features/bots/bot-actions', () => ({ guardMessage: noop, useBotActions: () => ({
+  configure: async (_: string, params: { enabled_mcp_servers: string[] }) => { writes.push(params.enabled_mcp_servers); },
+}) }));
+const { SkillsScreen } = await import('../src/features/bots/SkillsScreen');
+const flips: ((on: boolean) => void)[] = [];
+function visit(node: any) {
+  if (Array.isArray(node)) node.forEach(visit);
+  else if (node?.props?.toggle) flips.push(node.props.toggle.onChange);
+  else if (node?.props) visit(node.props.children);
+}
+visit(SkillsScreen({ route: { params: { profile: 'bot' } } } as never));
+await Bun.sleep(0);
+let count = 0;
+during = () => { if (++count === 2) error = 'user_cancel'; };
+flips.forEach(flip => flip(true));
+await Bun.sleep(0);
+assert.equal(count, 2);
+assert.deepEqual(writes, [['one']]);
+error = null;
+flips[1](true);
+account.epoch++;
+await Bun.sleep(0);
+assert.deepEqual(writes, [['one']]);
 console.log('step-up authentication OK');

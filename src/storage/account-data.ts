@@ -28,12 +28,16 @@ export function accountTask<T>(task: () => Promise<T>) {
 }
 
 export function switchAccount(scope: string | null, cleanup: Cleanup) {
+  const prev = account.scope;
   account = { scope, epoch: account.epoch + 1 };
   const purge = accountTask(async () => {
     const keys = await cleanup.storage.getAllKeys().catch(() => []);
-    const stale = keys.filter(key => [SEARCH_KEY, BOTS_KEY].some(base =>
-      key.startsWith(`${base}:`) && (!scope || key !== scopedKey(base, scope))));
-    await cleanup.storage.multiRemove([...legacy, ...stale]);
+    const stale = new Set(legacy);
+    for (const base of [SEARCH_KEY, BOTS_KEY]) {
+      if (prev && prev !== scope) stale.add(scopedKey(base, prev));
+      for (const key of keys) if (key.startsWith(`${base}:`) && (!scope || key !== scopedKey(base, scope))) stale.add(key);
+    }
+    await cleanup.storage.multiRemove([...stale]);
   });
   const drafts = cleanup.drafts.retain(scope);
   try { cleanup.sweepCache(); } catch { /* retry at the next download */ }

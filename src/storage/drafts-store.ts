@@ -120,7 +120,7 @@ export function createDraftStore() {
         entries.delete(id);
         dirty = true;
       }
-      if (entries.size) return flush();
+      if (memoryOnly || entries.size) return flush();
     }
     memoryOnly = false;
     dirty = false;

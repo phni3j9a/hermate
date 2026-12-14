@@ -48,15 +48,20 @@ mock.module('@react-native-async-storage/async-storage', () => ({ default: { get
 mock.module('../src/features/artifacts/files', () => ({ sweepCache: noop }));
 mock.module('../src/storage/drafts-store', () => ({ drafts: { load: noop, flush: noop, retain: async (scope: string | null) => { retained.push(scope); } } }));
 const auth = { origin: 'https://gateway', username: 'alice', cookies: {} };
-mock.module('../src/storage/auth-store', () => ({ authStore: { load: async () => auth, clear: async () => {} } }));
+const authStore = { load: async (): Promise<typeof auth | null> => auth, clear: async () => {} };
+mock.module('../src/storage/auth-store', () => ({ authStore }));
 mock.module('../src/hermes/transport/ticket', () => ({ devTicket: noop }));
 const { HermesClientProvider } = await import('../src/hermes/client-context');
 const reconnect = spyOn(HermesClient.prototype, 'reconnectOnForeground').mockResolvedValue(undefined);
 (globalThis as any).__DEV__ = false;
+const fetch = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 401 }));
 const provider = HermesClientProvider({ children: null });
 const { scopeOf } = await import('../src/storage/account-scope');
 await Bun.sleep(0);
 assert.deepEqual(retained, [scopeOf(auth)]); // restore's initial signed_out must not erase an expired account
+await assert.rejects(provider.props.value.signIn(auth.origin, 'bob', 'wrong'));
+assert.deepEqual(retained, [scopeOf(auth)], 'unconfirmed username must not prune Alice');
+fetch.mockRestore();
 await provider.props.value.signOut();
 assert.deepEqual(retained, [scopeOf(auth), null]);
 for (const s of ['active', 'inactive', 'background', 'active', 'active']) events.emit('change', s);
@@ -64,6 +69,16 @@ assert.equal(reconnect.mock.calls.length, 1);
 unmount!();
 assert.equal(events.listenerCount('change'), 0);
 reconnect.mockRestore();
+authStore.load = async () => { throw Error('SecureStore unavailable'); };
+HermesClientProvider({ children: null });
+await Bun.sleep(0);
+unmount!();
+assert.deepEqual(retained, [scopeOf(auth), null], 'unknown owner must not trigger cleanup');
+authStore.load = async () => null;
+HermesClientProvider({ children: null });
+await Bun.sleep(0);
+unmount!();
+assert.deepEqual(retained, [scopeOf(auth), null, null]);
 
 // A missed groups.changed is caught up immediately from the previous cursor, not on the 30 s poll.
 const cursors: number[] = [];

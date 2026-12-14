@@ -43,11 +43,16 @@ const mixed = createDraftStore();
 await mixed.load();
 assert.equal(mixed.open(other).read()?.text, '別の下書き');
 await mixed.retain(scopeOf(scope));
+unavailable = true;
+const unreadable = createDraftStore();
+await unreadable.load();
+await unreadable.retain(scopeOf(scope));
+unavailable = false;
 const reload = createDraftStore();
 await reload.load();
 assert.equal(reload.open(other).read(), undefined);
 const entry = reload.open(id);
-assert.equal(entry.read()?.text, text);
+assert.equal(entry.read()?.text, text, 'retaining after a transient load failure preserves the encrypted draft');
 assert.deepEqual(entry.read()?.reading, reading);
 entry.update({ text: undefined }); // sent / emptied: keep independent scroll position
 assert.equal(entry.read()?.text, undefined);

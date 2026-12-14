@@ -25,7 +25,16 @@ export const pushStore: PushDeps['store'] = {
 };
 
 export async function clearPushExcept(keep: string | null) {
-  await stopPushDevice({ store: pushStore, native: pushNative }, { keep });
+  // Only cleanup can use pre-username registrations, and they never match a kept scope.
+  const load = async () => {
+    const raw = await SecureStore.getItemAsync(KEY);
+    const creds = parse(raw);
+    if (creds || !raw) return creds;
+    const { relayUrl, installKey, deviceId, username } = JSON.parse(raw);
+    if (username != null || ![relayUrl, installKey, deviceId].every(v => typeof v === 'string' && v)) return null;
+    return { relayUrl, installKey, deviceId, origin: '', username: '' };
+  };
+  await stopPushDevice({ store: { load, clear: pushStore.clear }, native: pushNative }, { keep });
 }
 
 type HermatePushNativeModule = PushDeps['native'] & MutedProfilesNative & {
