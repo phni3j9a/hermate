@@ -13,3 +13,21 @@ __pycache__/
 # Firebase credentials stay outside the repo (~/.config/hermate/), never committed
 google-services.json
 firebase-service-account.json
+GoogleService-Info.plist
+firebase-*.json
+
+# 環境設定・署名鍵
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+
+# Push リレーの登録情報と書き込み中の一時ファイル
+relay/state*.json
+relay/state*.json.*.tmp
+relay-state*.json
+relay-state*.json.*.tmp
