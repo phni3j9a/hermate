@@ -25,7 +25,7 @@ flowchart LR
 - **接続先**: hermate は、公式 Hermes Mobile（beta）や公式 Webapp と同じく **Gateway の Webapp listener** に接続する。
   - 新しいサーバーは追加しない。
   - 外部からの到達には既存の `tailscale serve`（tailnet 限定の HTTPS）を使う。Gateway を認証なしでインターネットに公開しない。
-- **データの共有**: 公式 Desktop（この環境では SSH 経由）も同じ `HERMES_HOME` を使う。そのため Bot・会話・設定は自然に共有される（環境で確認済み: `desktop-ssh/*/backend.lock.json` の `hermesHome=/home/server/.hermes`）。
+- **データの共有**: 公式 Desktop（SSH 経由）と同じ `HERMES_HOME` を使うと、Bot・会話・設定は自然に共有される（`desktop-ssh/*/backend.lock.json` の `hermesHome` で確認済み。例: `/home/alice/.hermes`）。
 - **データの正**: 永続データの正は Hermes。端末側に持つのは、接続情報、認証トークン（OS の安全な保存領域）、削除可能な表示キャッシュだけにする。
 
 ## 2. 公式資産の再利用方針
@@ -137,7 +137,7 @@ Phase 0 で採用して実機で確認した項目と、Phase 1 での案をま�
 | 外部ブラウザ | `expo-web-browser`（OAuth・Connectors） |
 | 画面中継 | WebView + noVNC |
 | 公式コードの取り込み | **採用**: `scripts/sync-hermes-shared.sh` が v0.23.6 から 4 ファイル（`json-rpc-gateway`, `json-rpc-channel`, `gateway-events`, `gateway-contract.generated`）を、LICENSE と VERSION と一緒に `src/hermes/vendor/` へ**無改造で**コピーする。import の `./x.js` は `metro.config.js` のリゾルバーで、vendor 内に限って `.ts` に読み替える。グローバルの polyfill は不要だった |
-| 開発機 | Pixel 3（Android 11 / API 30）が adb で接続済み。`~/Android/Sdk` あり |
+| 検証端末 | Android 実機（Android 11 / API 30）を adb で接続。Android SDK は `~/Android/Sdk` に配置 |
 
 ## 7. モジュール構成（案）
 

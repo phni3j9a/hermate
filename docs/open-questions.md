@@ -26,7 +26,7 @@ D-5 の実施状況:
 
 - テスト Profile `hermate-test` を作成した。複製元なし、`auth.json` は default と共有、BotMeta は非表示。`.env` は Hermes の既定動作でミラーされる（hermes-api.md §5）。
 - 通常 Chat、停止、再接続、正規 Bot Chat の検証は完了した（hermes-api.md §5）。
-- **パスワードログイン経路（経路 C）を検証完了（Issue #4、2026-12-09）**。tailnet HTTPS と Pixel 3 実機（`adb reverse` 経由）でログイン・HTTP API・WS・Chat・`/auth/logout`・Android Cookie 非残留を確認した。Pixel 3 への Tailscale 導入後の直接 HTTPS 接続のみ残確認。
+- **パスワードログイン経路（経路 C）を検証完了（Issue #4、2026-12-09）**。tailnet HTTPS と Android 実機（`adb reverse` 経由）でログイン・HTTP API・WS・Chat・`/auth/logout`・Android Cookie 非残留を確認した。検証端末への Tailscale 導入後の直接 HTTPS 接続のみ残確認。
 - **スコープ調整（2026-12-09、ユーザー合意）**: モックのうち **Bot ライブラリ画面（`D-Library`）** と **音声会話（`D-ChatVoice`）** は Phase 1〜2 の対象外とする（`Bot 詳細` のライブラリ行と音声入力の「声で会話する」導線は省き、マイクボタンは音声入力・文字起こし専用とする）。
 
 ## 技術的な未解決事項
@@ -34,14 +34,14 @@ D-5 の実施状況:
 | ID | 論点 | Phase 0 の結果 | 次の確認 |
 |---|---|---|---|
 | OPEN-01 | 初期セットアップ | 既存 Gateway の Webapp と tailscale serve がすでに使える状態 | 不要（SSH による自動セットアップは範囲外のまま） |
-| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定（architecture.md §3） | Phase 1A で `CookieJar` の `expo-secure-store` への永続化を実装（`src/storage/auth-store.ts`、`HermesClient`）。Pixel 3 へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
+| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定（architecture.md §3） | Phase 1A で `CookieJar` の `expo-secure-store` への永続化を実装（`src/storage/auth-store.ts`、`HermesClient`）。検証端末へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
 | OPEN-03 | Nous コネクタ | RPC は存在する。OAuth の戻り先、契約、無料枠は未確認 | テスト Profile で `connectors.catalog/list` を読み取り確認 |
-| OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える。**Phase 2A 完了**: Firebase プロジェクト（Spark）と `app.hermate` を確定し、自前リレー（#17・Mac mini `systemd --user` + `tailscale serve :8445` 常駐化）とアプリ側（#18）を実装。Pixel 3 実機で実 FCM 送信・アプリ終了中の AES-256-GCM 復号・`hermate://push-open` 遷移を検証済み。Issue #31 で `TEST_PROFILE_ONLY = false` を解禁 | Pixel 3 に Tailscale 導入後、USB なし直接 HTTPS（`:8444` / `:8445`）での実運用を確認 |
+| OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える。**Phase 2A 完了**: Firebase プロジェクト（Spark）と `app.hermate` を確定し、自前リレー（#17・Hermes ホストで `systemd --user` + `tailscale serve :8445` 常駐化）とアプリ側（#18）を実装。Android 実機で実 FCM 送信・アプリ終了中の AES-256-GCM 復号・`hermate://push-open` 遷移を検証済み。Issue #31 で `TEST_PROFILE_ONLY = false` を解禁 | 検証端末に Tailscale 導入後、USB なし直接 HTTPS（`:8444` / `:8445`）での実運用を確認 |
 | OPEN-05 | Vault / Computer Use | Vault の秘密値は入力専用。`preview.fill` はクライアント側ブラウザが前提。画面中継は RFB over WS（30 秒チケット、lease 制） | display のリモート到達性と、noVNC が WebView で動くかを確認 |
 | OPEN-06 | ライブラリ・成果物 | 添付は base64 / data URL で送れる。**Issue #80**: 会話の `MEDIA:` 参照は `/api/media` → `/api/fs/download`、グループ添付は `groups.attachment.download` で取得し、閲覧・保存（SAF）・他のアプリで開く（`File.preview`）を実装（hermes-api.md §4.4） | 実機で SAF 保存・外部ビューアを確認。Android は共有シートではなく外部ビューアを使う。ほかの OS は `Share.share`。横断ライブラリは対象外 |
 | OPEN-07 | Desktop 互換 | Bot Chat、BotMeta、Inbox の既読はサーバーで共有される。**空セクションと並び順は Desktop のローカル保存** | **Phase 1C で決定**: フォルダの所属は BotMeta（`sectionId` / `sectionName`）で共有し、空のフォルダと並び順は Desktop と同じく端末に保存する（一覧には中身のあるフォルダだけを出す）。Bot Chat の未読は端末だけで、開いた時点の `canonical_session.message_count` との差で数える（初めて見た Bot は既読から始める） |
 | OPEN-08 | API バージョン | `runtime.describe.capabilities` と `/api/status.auth_flows` で機能を検出できる | 対応する capability の一覧を実装側で定義する |
-| OPEN-09 | RN 構成 | **解決**: Expo 58.1.1 / RN 0.88.1 の開発ビルドで、公式クライアントが無改造のまま Pixel 3 上で動いた（hermes-api.md §5） | — |
+| OPEN-09 | RN 構成 | **解決**: Expo 58.1.1 / RN 0.88.1 の開発ビルドで、公式クライアントが無改造のまま Android 実機上で動いた（hermes-api.md §5） | — |
 | OPEN-10 | 公式モバイルアプリ | beta が存在し、ソースは非公開。開発継続を決定（D-2） | 解決 |
 | OPEN-11 | 公開形態 | 個人利用を優先する（D-2） | ストア公開は必要になってから検討 |
 | OPEN-12 | 複数サーバー | 識別子の設計だけ用意した（接続先 ID + profile + stored ID） | Phase 3 |

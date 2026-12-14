@@ -130,8 +130,8 @@ bun run relay/src/server.ts
 ## ローカル開発（USB 接続の実機）
 
 ```sh
-bun run relay/src/server.ts            # Mac mini で起動
-adb reverse tcp:9125 tcp:9125          # 端末の 127.0.0.1:9125 → Mac mini の 127.0.0.1:9125
+bun run relay/src/server.ts            # Hermes ホストで起動
+adb reverse tcp:9125 tcp:9125          # 端末の 127.0.0.1:9125 → Hermes ホストの 127.0.0.1:9125
 curl -s http://127.0.0.1:9125/health
 ```
 

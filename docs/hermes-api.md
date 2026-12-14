@@ -68,7 +68,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 | 項目 | 内容 | 確度 |
 |---|---|---|
 | Listener | Gateway 自身の HTTP listener（uvicorn、Webapp = ブラウザ版 Desktop を配信）。`webapp.enabled/host/port/public_url` で設定（`gateway/webapp_listener.py`） | ソース確認 |
-| この環境 | `webapp: {enabled: true, host: 127.0.0.1, port: 9120, public_url: https://server-macmini.tail29f4a4.ts.net:8444}`。`tailscale serve` で `:8444`（tailnet 限定）を `127.0.0.1:9120` へ中継 | 実機確認 |
+| 構成例 | `webapp: {enabled: true, host: 127.0.0.1, port: 9120, public_url: https://hermes.example.ts.net:8444}`。`tailscale serve` で HTTPS `:8444`（tailnet 限定）を `127.0.0.1:9120` へ中継 | 実機確認 |
 | 公開状態 API | `GET /api/status`（認証不要）→ `version: "0.23.6"`, `auth_required: true`, `auth_providers: ["basic"]`, `auth_flows: ["cookie", "native_pkce"]` | 実機確認（loopback と tailnet URL の両方） |
 | JSON-RPC WS | `GET /api/ws`。Sec-WebSocket-Protocol に `hermes-gateway-v1` と `hermes-gateway-ticket.<ticket>` を指定（`?ticket=` も可） | 実機確認（attach 経路） |
 | 画面中継 WS | `/api/display/ws?display_ticket=...`（`hermes_cli/web_routers/display.py`）。profile の RFB Unix socket を WebSocket バイナリに中継する | ソース確認 |
@@ -78,10 +78,10 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 | 経路 | 手順 | 使う主体 | 確度 |
 |---|---|---|---|
 | A. ローカル同一ユーザー | `hermes gateway attach --json` → `url` と `protocols`（30 秒・1 回限りのチケット）→ WS | CLI / Ink / 本 PoC | **実機確認** |
-| B. SSH 経由 | `hermes gateway tickets --serve`（stdin/stdout）でチケットを取得し、loopback ポートを転送 | 公式 Desktop の SSH 接続。この環境の Desktop もこれを使用（`~/.hermes/desktop-ssh/*/backend.lock.json`） | ソース確認・環境確認 |
-| C. パスワードログイン | `POST /auth/password-login {provider, username, password}` → セッション Cookie（12h AT + 30d RT）→ `POST /api/auth/ws-ticket`（または Profile 固定の `POST /api/webapp/socket-ticket?socket=gateway&profile=<name>`、30 秒・1 回限り）→ WS | **公式 Hermes Mobile（Android beta）**・**hermate** | **実機確認**（tailnet HTTPS および Pixel 3 RN 実機。§5 補足 6） |
+| B. SSH 経由 | `hermes gateway tickets --serve`（stdin/stdout）でチケットを取得し、loopback ポートを転送 | 公式 Desktop の SSH 接続で使用を確認（`~/.hermes/desktop-ssh/*/backend.lock.json`） | ソース確認・環境確認 |
+| C. パスワードログイン | `POST /auth/password-login {provider, username, password}` → セッション Cookie（12h AT + 30d RT）→ `POST /api/auth/ws-ticket`（または Profile 固定の `POST /api/webapp/socket-ticket?socket=gateway&profile=<name>`、30 秒・1 回限り）→ WS | **公式 Hermes Mobile（Android beta）**・**hermate** | **実機確認**（tailnet HTTPS および Android 実機（RN）。§5 補足 6） |
 | D. RFC 8252 native PKCE | `GET /auth/native/authorize`（redirect_uri は **`http://127.0.0.1` / `[::1]` の loopback のみ**）→ ログイン → `POST /auth/native/token` → bearer access/refresh → `POST /auth/native/refresh` | 公式 Desktop のリモート OAuth モード（`apps/desktop/electron/native-oauth.ts`） | ソース確認 |
-| E. デプロイ用トークン | `HERMES_DASHBOARD_SESSION_TOKEN` を bearer または `?token=` で送る | 運用者向け | ソース確認。この環境では未設定とみられる |
+| E. デプロイ用トークン | `HERMES_DASHBOARD_SESSION_TOKEN` を bearer または `?token=` で送る | 運用者向け | ソース確認。検証時は未設定とみられる |
 
 補足:
 
@@ -141,7 +141,7 @@ RPC の正式な定義は、手書きの表ではなく **生成済みの OpenRP
 
 **正規 Bot Chat** の作り方:
 
-- **Session Authority の Gateway（この環境）では、実機で確認した手順**:
+- **Session Authority の Gateway で実機確認した手順**:
   1. `profiles.list` の `canonical_session.id` があれば、`session.resume` で開く。
   2. 無ければ `session.create {title:"Bot Chat", hidden:true, follow_profile_config:true}` を呼ぶ。サーバー側で「既存があれば返し、無ければ作成」が一度に行われるため、同時に 2 回作成しても同じ ID が返った。
   3. Bot Chat は既定の一覧に出ず、`include_hidden:true` のときだけ出る。
@@ -209,7 +209,7 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 | `projects.list` | `profile` → `{projects: Project[], active_id}` | アーカイブ済みも含む。`Project` = `{id, slug, name, description, icon, color, board_slug, primary_path, archived, created_at, folders: [{path, label, is_primary, added_at}]}`（`hermes_cli/projects_db.py`） |
 | `projects.for_cwd` | `profile, cwd`（省略時は Gateway の既定 cwd）→ `{project: Project \| null, cwd, branch}` | アーカイブ済みは対象外。読み取りだが `readRpc` の許可リストに合わないため hermate では `writeRpc` で送る |
 | `projects.create` | `profile, name, folders, primary_path, slug, description, icon, color, board_slug, use` → `{project}` | `use` は作成後に Desktop のアクティブプロジェクトを切り替えるため hermate は送らない。同名は可（slug に `-2` など）。非アーカイブの既存 primary と同じパスは `5063`。フォルダの実在チェックはない |
-| HTTP `GET /api/fs/default-cwd?profile=` | → `{cwd, branch}` | このサーバーでは `/home/server`（= プロジェクトなし） |
+| HTTP `GET /api/fs/default-cwd?profile=` | → `{cwd, branch}` | 例: `/home/alice`（= プロジェクトなし） |
 | HTTP `GET /api/fs/list?path=&profile=` | → `{entries: [{name, path, isDirectory}]}` | `~` 展開・シンボリックリンク解決済みの絶対パス。ファイルも含み、フォルダ優先・名前順。`.git` `node_modules` `.venv` などと機密パスは除外。**読めないときも 200** で `{entries: [], error: "ENOENT" \| "ENOTDIR" \| "EACCES" \| strerror \| "read-error"}`（パスなし・不正は 400、ホストの読み取り制限は別の HTTP エラー）（`hermes_cli/web_routers/files.py` `fs_list`） |
 
 - パス→プロジェクトの対応（`project_for_path`）: 非アーカイブのプロジェクトの各フォルダについて、完全一致かパス区切り境界での祖先一致を探し、最長のフォルダを採る。正規化は `expanduser` + `abspath` + 末尾区切り除去（`realpath` はしない）。
@@ -350,8 +350,8 @@ Computer Use の補足:
 | ターン中の切断と再接続 | ○ 下の補足 2 を参照 |
 | 正規 Bot Chat | ○ 下の補足 3 を参照 |
 | Desktop から同じデータが見えるか（`bun ./poc/verify-desktop-listing.ts`） | ○ 下の補足 4 を参照 |
-| RN 実機（Pixel 3、Expo 開発ビルド、`scripts/dev-attach.sh`） | ○ 下の補足 5 を参照 |
-| パスワードログイン経路（経路 C） | ○ 下の補足 6 を参照（tailnet HTTPS 経路と Pixel 3 RN 実機で検証。Pixel 3 は Tailscale 未導入のため直接 HTTPS 到達のみ未実施） |
+| RN 実機（Android、Expo 開発ビルド、`scripts/dev-attach.sh`） | ○ 下の補足 5 を参照 |
+| パスワードログイン経路（経路 C） | ○ 下の補足 6 を参照（tailnet HTTPS 経路と Android 実機（RN）で検証。実機は Tailscale 未導入のため直接 HTTPS 到達のみ未実施） |
 
 補足 1（通常 Chat）:
 
@@ -400,10 +400,10 @@ Computer Use の補足:
   - `POST /api/auth/ws-ticket` は `Origin` なし / 同一 `Origin` で 200、異 `Origin` で 403。WS も `Origin` なし / 同一 `Origin` で接続でき、異 `Origin` は拒否された。
   - `POST /api/auth/ws-ticket` 接続から `params.profile: "hermate-test"` で `session.list` / `session.resume` / `session.transcript` / `session.detach` のルーティングを確認。
   - `POST /api/webapp/socket-ticket?socket=gateway&profile=hermate-test` で `runtime.describe.profile_id` が `hermate-test` に固定されることを確認し、`src/hermes/transport/session.ts` + `Chat` で通常 Chat の送受信・履歴件数増加・`POST /auth/logout` 後の 401 失効を確認。
-- **Pixel 3 実機検証（RN 0.88.1 / Android OkHttp、`adb reverse tcp:9120` 経由の経路 C）**:
+- **Android 実機検証（RN 0.88.1 / Android OkHttp、`adb reverse tcp:9120` 経由の経路 C）**:
   - `credentials: 'omit'` + `CookieJar`（`splitSetCookieHeader` で Android のカンマ連結 `Set-Cookie` を分割）でログイン → `GET /api/sessions?profile=hermate-test` で履歴件数取得 → `POST /api/webapp/socket-ticket?socket=gateway&profile=hermate-test` → RN 標準 `WebSocket`（`Origin` ヘッダー付き）で接続 → `hermate-test` の Bot Chat 送受信（`message.complete · complete`）→ `Sign out`（`POST /auth/logout`）まで動作を確認。
   - 検証前後で Android WebView の非暗号化 `app_webview/Default/Cookies` のタイムスタンプが変化しないこと（Cookie が残留しないこと）を確認。
-  - 残事項: Pixel 3 端末に Tailscale が未導入のため、端末から直接 `https://<tailnet>:8444` へ到達する経路は端末への Tailscale 導入後に再確認する。
+  - 残事項: 検証端末に Tailscale が未導入のため、端末から直接 `https://<tailnet>:8444` へ到達する経路は端末への Tailscale 導入後に再確認する。
 
 `hermes-probe.mjs attach` で確認できたこと:
 
