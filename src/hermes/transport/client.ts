@@ -1,6 +1,8 @@
 // HermesClient: the one connection owner the app shares (sign-in, cookies, WS tickets, reconnects, RPC).
 // Pure TS: no React Native / Expo imports, so `bun poc/test-client-lifecycle.ts` runs it against a fake gateway.
 // Storage, fetch and the WebSocket constructor come in through HermesClientOptions.
+import { enterDemoAccount } from '../../storage/account-data';
+import type { DemoBackend } from '../demo/backend';
 import type { GatewayEvent, GatewayEventName } from '../vendor/json-rpc-gateway';
 import type { CanonicalProfileRow, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
 import { GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket } from './session';
@@ -53,6 +55,7 @@ export interface HermesSnapshot {
   /** True when the connected authority is TEST_PROFILE, i.e. writeRpc is allowed. */
   writable: boolean;
   devAttach: boolean;
+  demo: boolean;
   /** Short, non-secret reason for the last failure (never a password, cookie or ticket). */
   error: string | null;
 }
@@ -77,7 +80,7 @@ export function normalizeOrigin(input: string): string {
 
 const initial = (): HermesSnapshot => ({
   state: 'signed_out', lastConnectedAt: null, origin: null, username: null, server: null, runtime: null,
-  profiles: [], writable: false, devAttach: false, error: null,
+  profiles: [], writable: false, devAttach: false, demo: false, error: null,
 });
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
 const HTTP_TIMEOUT_MS = 10_000;
@@ -151,6 +154,8 @@ const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, proto
 
 export class HermesClient {
   private snap = initial();
+  private demo?: { backend: DemoBackend; previous: HermesSnapshot; restore: () => void };
+  private probes = new Set<AbortController>();
   private listeners = new Set<() => void>();
   private hub = new GatewayEventHub();
   private rpc?: JsonRpcGatewayClient;
@@ -167,6 +172,26 @@ export class HermesClient {
   }
 
   getSnapshot(): HermesSnapshot { return this.snap; }
+  // Only the sign-in gate can enter. Restore its exact identity (including expired auth), not a new sign-out.
+  startDemo(backend: DemoBackend) {
+    if (this.demo || !['signed_out', 'auth_expired'].includes(this.snap.state)) return;
+    this.reset();
+    for (const probe of this.probes) probe.abort();
+    this.demo = { backend, previous: this.snap, restore: enterDemoAccount() };
+    backend.dispatch = e => this.hub.dispatch(e);
+    this.update({ ...initial(), state: 'connected', demo: true, writable: true, lastConnectedAt: Date.now(),
+      origin: 'https://demo.hermate.invalid', username: 'demo', profiles: backend.profiles, runtime: backend.runtime,
+      server: { version: 'demo', authRequired: false, authProviders: [], authFlows: [], latencyMs: 0 } });
+  }
+  stopDemo() {
+    if (!this.demo) return;
+    const { backend, previous, restore } = this.demo;
+    backend.dispose();
+    this.reset();
+    restore();
+    this.demo = undefined;
+    this.update(previous);
+  }
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -212,9 +237,11 @@ export class HermesClient {
     } };
   }
   async probeServer(origin: string): Promise<ServerStatus> {
+    if (this.demo) return this.snap.server!;
     origin = normalizeOrigin(origin);
     const identity = this.identity;
     const controller = new AbortController();
+    this.probes.add(controller);
     const timer = setTimeout(() => controller.abort(), 8000);
     const start = Date.now();
     try {
@@ -227,7 +254,7 @@ export class HermesClient {
         authProviders: data.auth_providers ?? [], authFlows: data.auth_flows ?? [], latencyMs: Date.now() - start };
       if (identity === this.identity && origin === this.snap.origin) this.update({ server });
       return server;
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); this.probes.delete(controller); }
   }
   private createRpc() {
     const rpc = new JsonRpcGatewayClient({ socketFactory: (url) => {
@@ -268,6 +295,7 @@ export class HermesClient {
       writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
   }
   async signIn(origin: string, username: string, password: string): Promise<void> {
+    if (this.demo) return;
     origin = normalizeOrigin(origin);
     const g = this.reset();
     const lastConnectedAt = this.snap.origin === origin && this.snap.username === username ? this.snap.lastConnectedAt : null;
@@ -306,10 +334,12 @@ export class HermesClient {
     }
   }
   async restoreSession(): Promise<boolean> {
+    if (this.demo) return false;
     const previous = this.snap;
     const g = this.reset();
     this.update(initial());
     await this.storageTail;
+    this.check(g);
     const auth = await this.options.storage.load();
     this.check(g);
     if (!auth) return false;
@@ -354,6 +384,7 @@ export class HermesClient {
     if (g === this.generation) this.rpc?.close();
   }
   async connectDevAttach(ticket: SocketTicket): Promise<void> {
+    if (this.demo) return;
     if (typeof __DEV__ === 'undefined' || !__DEV__) throw Error('Dev attach unavailable');
     const g = this.reset();
     this.update({ ...initial(), state: 'connecting', devAttach: true });
@@ -382,10 +413,12 @@ export class HermesClient {
     else await this.attempt(this.generation);
   }
   cancelReconnect(): void {
+    if (this.demo) return;
     this.update({ state: 'offline', writable: false });
     this.stop();
   }
   async signOut(): Promise<void> {
+    if (this.demo) return this.stopDemo();
     const session = this.session;
     this.reset();
     this.update(initial());
@@ -398,6 +431,7 @@ export class HermesClient {
     return this.probeServer(this.snap.origin);
   }
   async requestHttp(path: string, init?: RequestInit): Promise<Response> {
+    if (this.demo) return this.demo.backend.http(path, init);
     const session = this.session;
     if (!session) throw Error('No HTTP session');
     // HTTP writes are not covered by the WS ticket's profile lock and a query string cannot prove their target
@@ -440,9 +474,10 @@ export class HermesClient {
     return this.send<T>(method, params, timeoutMs);
   }
   private get guard(): boolean {
-    return this.options.testProfileOnly ?? TEST_PROFILE_ONLY;
+    return !this.demo && (this.options.testProfileOnly ?? TEST_PROFILE_ONLY);
   }
   private send<T>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+    if (this.demo) return Promise.resolve(this.demo.backend.rpc(method, params) as T);
     if (!this.rpc) return Promise.reject(Error('Not connected'));
     return this.rpc.request<T>(method, params, timeoutMs);
   }
@@ -458,6 +493,7 @@ export class HermesClient {
     return this.hub.on(type, handler);
   }
   dispose(): void {
+    this.stopDemo();
     this.reset();
     this.update(initial());
   }

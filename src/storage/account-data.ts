@@ -11,12 +11,23 @@ interface Cleanup {
   clearPush?(keep: string | null): Promise<void>;
 }
 
-let account = { scope: null as string | null, epoch: 0 };
+let account = { scope: null as string | null, epoch: 0, demo: false };
 export const currentAccount = () => account;
 const listeners = new Set<() => void>();
 export function onAccountChange(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+
+// A demo is not an account switch. Invalidate screen work in both directions without scheduling cleanup.
+export function enterDemoAccount() {
+  const previous = account.scope;
+  const change = (demo: boolean) => {
+    account = { demo, scope: demo ? null : previous, epoch: account.epoch + 1 };
+    for (const listener of listeners) listener();
+  };
+  change(true);
+  return () => change(false);
 }
 
 // Native writes already dispatched cannot be cancelled. Purge behind them, before the next account reads.
@@ -28,8 +39,9 @@ export function accountTask<T>(task: () => Promise<T>) {
 }
 
 export function switchAccount(scope: string | null, cleanup: Cleanup) {
+  if (account.demo) return Promise.resolve();
   const prev = account.scope;
-  account = { scope, epoch: account.epoch + 1 };
+  account = { scope, epoch: account.epoch + 1, demo: false };
   const purge = accountTask(async () => {
     const keys = await cleanup.storage.getAllKeys().catch(() => []);
     const stale = new Set(legacy);

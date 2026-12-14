@@ -34,6 +34,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     // A connecting username is trusted only when it came from secure storage.
     const unsubscribe = client.subscribe(() => {
       const snap = client.getSnapshot();
+      if (snap.demo) return;
       const scope = scopeOf(snap);
       const stored = restoring && scope;
       if (stored) restoring = false;
@@ -41,7 +42,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {
-      if (!mounted || !__DEV__ || url !== 'hermate://dev-attach') return false;
+      if (!mounted || client.getSnapshot().demo || !__DEV__ || url !== 'hermate://dev-attach') return false;
       void devTicket()
         .then((t) => (mounted ? client.connectDevAttach(t) : undefined))
         .catch(() => {});
@@ -50,6 +51,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     const sub = Linking.addEventListener('url', (e) => attach(e.url));
     let wasActive = AppState.currentState === 'active';
     const appState = AppState.addEventListener('change', (state) => {
+      if (client.getSnapshot().demo) return;
       if (!wasActive && state === 'active') void client.reconnectOnForeground().catch(() => {});
       if (state !== 'active') void drafts.flush();
       wasActive = state === 'active';

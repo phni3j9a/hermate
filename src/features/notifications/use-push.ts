@@ -75,7 +75,7 @@ function setPaired(next: boolean) {
   for (const l of listeners) l();
 }
 export function refreshPushSummary(): void {
-  if (!pushEnabled) return;
+  if (!pushEnabled || currentAccount().demo) return;
   const owner = currentAccount();
   void pushBridge().pushStore.load().then(c => {
     if (owner === currentAccount()) setPaired(!!c && !!owner.scope && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE);
@@ -229,7 +229,7 @@ function useEnabledPushLinks(nav: Nav, ready: boolean) {
   live.current = { ready, profiles, state };
 
   const open = useCallback((params: PushOpenParams | null) => {
-    if (!params) return;
+    if (!params || currentAccount().demo) return;
     const { ready: up, profiles: rows, state: s } = live.current;
     pending.current = params; // the latest tap wins over an older one still waiting
     if (!up || !nav.isReady() || !canGo(params, rows, s)) return;
@@ -264,8 +264,10 @@ function useEnabledPushLinks(nav: Nav, ready: boolean) {
     syncBotMutes(client);
     let owner = currentAccount();
     const off = onAccountChange(() => {
-      if (owner.scope) pending.current = null;
+      const previous = owner;
       owner = currentAccount();
+      if (previous.demo || owner.demo) return;
+      if (previous.scope) pending.current = null;
       syncPushPrefs(client);
       syncBotMutes(client);
     });

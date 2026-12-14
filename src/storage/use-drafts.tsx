@@ -9,7 +9,7 @@ import { drafts } from './drafts-store';
 type Entry = ReturnType<typeof drafts.open>;
 
 export function useDraft(conversation: string, initialPrompt?: string) {
-  const { origin, username } = useAuthState();
+  const { origin, username, demo } = useAuthState();
   // A new chat opened with its own prompt (Home's send, an A-3 edit) keeps what is typed next on screen until it
   // gets its ID, so the new-conversation draft that Home shares stays untouched.
   const id = conversation === 'new' && initialPrompt !== undefined ? null : draftKey({ origin, username }, conversation);
@@ -49,8 +49,8 @@ export function useDraft(conversation: string, initialPrompt?: string) {
   useFocusEffect(useCallback(() => {
     // Home and a blank thread share the new-conversation composer (no key, as in dev-attach: keep the box as is).
     if (id && conversation === 'new') show(entry.read()?.text ?? '');
-    return () => { void drafts.flush(); };
-  }, [id, entry, conversation, show]));
+    if (!demo) return () => { void drafts.flush(); };
+  }, [id, entry, conversation, show, demo]));
   return { text, setText, entry };
 }
 

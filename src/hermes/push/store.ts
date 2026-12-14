@@ -1,6 +1,7 @@
 // Push credentials in the OS secure store (Android Keystore-backed expo-secure-store; never AsyncStorage), mirrored
 // into HermatePushNative: the Keystore-encrypted copy the killed-state HermateFirebaseMessagingService decrypts with
 // (plugins/withHermatePush.js). Non-secret push prefs (preview on/off, relay URL) live in prefs-store.
+import { currentAccount } from '../../storage/account-data';
 import * as SecureStore from 'expo-secure-store';
 import { NativeModules } from 'react-native';
 import { stopPushDevice, type MutedProfilesNative, type PushCredentials, type PushDeps } from './service';
@@ -19,12 +20,13 @@ function parse(raw: string | null): PushCredentials | null {
 }
 
 export const pushStore: PushDeps['store'] = {
-  load: async () => parse(await SecureStore.getItemAsync(KEY)),
-  save: (creds) => SecureStore.setItemAsync(KEY, JSON.stringify(Object.fromEntries(FIELDS.map((k) => [k, creds[k]])))),
-  clear: () => SecureStore.deleteItemAsync(KEY),
+  load: async () => currentAccount().demo ? null : parse(await SecureStore.getItemAsync(KEY)),
+  save: (creds) => currentAccount().demo ? Promise.resolve() : SecureStore.setItemAsync(KEY, JSON.stringify(Object.fromEntries(FIELDS.map((k) => [k, creds[k]])))),
+  clear: () => currentAccount().demo ? Promise.resolve() : SecureStore.deleteItemAsync(KEY),
 };
 
 export async function clearPushExcept(keep: string | null) {
+  if (currentAccount().demo) return;
   // Only cleanup can use pre-username registrations, and they never match a kept scope.
   const load = async () => {
     const raw = await SecureStore.getItemAsync(KEY);
@@ -47,9 +49,9 @@ const native = NativeModules.HermatePushNative as HermatePushNativeModule | unde
 
 export const pushNative: HermatePushNativeModule & { available: boolean } = {
   available: !!native,
-  setConfig: async (previewKey, installId, previewEnabled) => { await native?.setConfig(previewKey, installId, previewEnabled); },
-  setPreviewEnabled: async (enabled) => { await native?.setPreviewEnabled(enabled); },
-  setMutedProfiles: async (installId, profiles) => { await native?.setMutedProfiles?.(installId, profiles); },
-  clearMutedProfiles: async () => { await native?.clearMutedProfiles?.(); },
-  clearConfig: async () => { await native?.clearConfig(); },
+  setConfig: async (previewKey, installId, previewEnabled) => { if (!currentAccount().demo) await native?.setConfig(previewKey, installId, previewEnabled); },
+  setPreviewEnabled: async (enabled) => { if (!currentAccount().demo) await native?.setPreviewEnabled(enabled); },
+  setMutedProfiles: async (installId, profiles) => { if (!currentAccount().demo) await native?.setMutedProfiles?.(installId, profiles); },
+  clearMutedProfiles: async () => { if (!currentAccount().demo) await native?.clearMutedProfiles?.(); },
+  clearConfig: async () => { if (!currentAccount().demo) await native?.clearConfig(); },
 };
