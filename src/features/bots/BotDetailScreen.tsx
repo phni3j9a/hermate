@@ -18,6 +18,7 @@ import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { modelEfforts } from '../chat/logic/effort';
+import { pushEnabled } from '../../config/release';
 import { syncBotMutes } from '../notifications/use-push';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -141,14 +142,16 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', { screen: 'Connectors' })} />
           <Separator left={48} />
           <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
-            onChange: (on) => void updateBotsLocal((s) => setNotify(s, profile, on))
-              .then(() => syncBotMutes(client), () => toast.show('保存できませんでした')) }} />
+          {pushEnabled && <>
+            <Separator left={48} />
+            <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
+              onChange: (on) => void updateBotsLocal((s) => setNotify(s, profile, on))
+                .then(() => syncBotMutes(client), () => toast.show('保存できませんでした')) }} />
+          </>}
         </Card>
-        <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+        {pushEnabled && <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
           オフにすると、この Bot の返信とルーティンの結果をこの端末に表示しません。承認と質問の通知は届きます。
-        </Text>
+        </Text>}
 
         <Card style={{ marginTop: 16 }}>
           <CardRow icon="star" label="お気に入り" toggle={{ value: flag('pinned'), onChange: flip('pinned') }} />

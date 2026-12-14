@@ -59,6 +59,7 @@ assert.match(store, /fun previewEnabled\(\) = prefs\.getBoolean\("previewEnabled
 assert.match(store, /fun setMuted\(installId: String,[\s\S]*putString\("muted", encrypt\(JSONArray\(\)\.put\(installId\)/);
 assert.match(store, /fun muted\(installId: String\).*decrypt\("muted"\)[\s\S]*getString\(0\) != installId\) emptySet/);
 assert.match(store, /fun clearMuted\(\).*remove\("muted"\)/);
+assert.doesNotMatch(kotlin('HermatePushNativeModule.kt'), /protectRecents/);
 const bridge = readFileSync(new URL('../src/hermes/push/store.ts', import.meta.url), 'utf8');
 for (const method of ['setMutedProfiles', 'clearMutedProfiles']) {
   assert.match(kotlin('HermatePushNativeModule.kt'), new RegExp(`@ReactMethod\\s+fun ${method}\\(`));

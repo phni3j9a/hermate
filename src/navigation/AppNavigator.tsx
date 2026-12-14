@@ -36,6 +36,7 @@ import { GroupScreen } from '../features/groups/GroupScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
 import { InboxScreen } from '../features/notifications/InboxScreen';
+import { pushEnabled } from '../config/release';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
 import { RoutineNewScreen } from '../features/routines/RoutineNewScreen';
@@ -179,7 +180,7 @@ export function AppNavigator() {
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
-            <Stack.Screen name="Push" component={PushSettingsScreen} />
+            {pushEnabled && <Stack.Screen name="Push" component={PushSettingsScreen} />}
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
             <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />

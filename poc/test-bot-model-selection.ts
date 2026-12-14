@@ -83,6 +83,7 @@ mock.module('../src/features/chat/thread/ChatBanner', () => ({ InlineNotice: noo
 mock.module('../src/features/chat/thread/format', () => ({ friendlyError: String }));
 mock.module('../src/features/chat/default-model', () => ({ saveDefaultModel: assert.fail }));
 mock.module('../src/features/groups/group-parts', () => ({ SheetRow: noop }));
+mock.module('expo-constants', () => ({ default: { expoConfig: { extra: { pushEnabled: true } } } }));
 mock.module('../src/features/notifications/use-push', () => ({ syncBotMutes: noop }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, View } from 'react-native';
 import { AppSwitch, Card, FieldNote, ListRow, SectionLabel, SegmentedControl, Separator } from '../../components';
+import { pushEnabled } from '../../config/release';
 import { changeLock, useLock } from './lock-store';
 
 const GRACE = [
@@ -32,7 +33,7 @@ export function LockSettingsSection() {
       </Card>
       <View style={{ marginTop: 8, gap: 4 }}>
         {error ? <FieldNote alert>{error}</FieldNote> : null}
-        <FieldNote>起動時やアプリに戻ったときに、生体認証または端末の PIN・パターンなどで解除します。通知本文の表示は、プッシュ通知の「通知に内容を表示」で別に設定できます。</FieldNote>
+        <FieldNote>{`起動時やアプリに戻ったときに、生体認証または端末の PIN・パターンなどで解除します。${pushEnabled ? '通知本文の表示は、プッシュ通知の「通知に内容を表示」で別に設定できます。' : ''}`}</FieldNote>
         {Platform.OS === 'android' ? <FieldNote>オンの間は最近使ったアプリのプレビューを隠します。Android 12 以前ではスクリーンショットや画面録画も制限します。</FieldNote> : null}
       </View>
     </>

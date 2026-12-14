@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hermate プライバシーポリシー / Privacy Policy</title>
+  <style>
+    :root { color-scheme: light dark; font: 100%/1.75 system-ui, sans-serif; }
+    body { max-width: 44rem; margin: auto; padding: 1.5rem 1.25rem 4rem; }
+    h1, h2, h3 { line-height: 1.4; margin: 1.6em 0 .5em; }
+    h1, h2 { font-size: 1.6rem; }
+    h3 { font-size: 1.15rem; }
+    p { margin: .5em 0; }
+    a { text-underline-offset: .2em; }
+    section + section { margin-top: 3rem; border-top: 1px solid GrayText; }
+  </style>
+</head>
+<body>
+<main>
+  <a href="#en" lang="en">English</a>
+  <section id="ja">
+    <h1>Hermate プライバシーポリシー</h1>
+    <p>Hermate は利用者が指定した Hermes Gateway に接続するアプリです。開発者はアプリ用のサーバーを運用せず、利用者のデータを収集・保管しません。</p>
+    <h3>通信と端末内の保存</h3>
+    <p>Google Play 版は、接続確認、認証情報、メッセージ、添付ファイル、音声、操作の要求を指定した Gateway にのみ送ります。Gateway とその連携先（AI サービスなど）での処理・保存は各運用者の設定と方針に従います。外部リンクや連携の認証画面を開くと、ブラウザーはそのサイトに接続します。</p>
+    <p>アプリの保存先は端末内のみです。接続先、ユーザー名、セッション Cookie、ロック設定、暗号鍵は SecureStore に、設定、検索履歴、Bot の状態、暗号化した下書き・読書位置は AsyncStorage に保存します。サインインのパスワードは保存しません。添付ファイルや成果物などは一時的にキャッシュします。</p>
+    <h3>端末の機能</h3>
+    <p>カメラと選択した写真はチャットへの添付と Bot の画像設定に、マイクは文字起こし用の音声入力に使います。Android 9 以前では撮影にストレージへの書き込み権限も使います。任意のアプリロックでは端末の生体認証や PIN などを使います。アプリは認証結果だけを受け取り、生体情報は取得しません。</p>
+    <h3>通知・解析・広告</h3>
+    <p>Google Play 版は Firebase やプッシュ通知リレーと通信しません。利用分析、広告、トラッキングの機能はありません。受信トレイは Gateway から直接読み込みます。</p>
+    <p>ソースビルドでは Firebase を設定し、自前のリレーと Google の Firebase Cloud Messaging（FCM）でプッシュ通知を利用できます。配信には端末トークン、イベント情報、暗号化した通知本文が使われます。登録を解除するにはサインアウト前に「プッシュ通知」で「この端末への通知を止める」を選びます。</p>
+    <h3>データの削除</h3>
+    <p>設定の「サインアウト」でサーバーのログアウトと、端末の認証情報、全下書き・読書位置とその鍵の削除を試みます。通信や保存領域の障害で完了しない場合があります。設定（ロックを含む）、検索履歴、Bot の状態、成果物キャッシュ、任意のプッシュ登録は削除対象外です。</p>
+    <p>端末内のアプリデータ全体を削除するには、Android の設定でアプリのストレージを消去するか、アンインストールしてください。Gateway 上の会話・Bot などや外部サービスの記録は消えません。削除については各運用者にお問い合わせください。</p>
+    <h3>子ども・変更・お問い合わせ</h3>
+    <p>本アプリは子ども向けではありません。方針を変更した場合はこのページでお知らせします。お問い合わせは <a href="https://github.com/phni3j9a/hermate/issues">GitHub Issues</a> へ。公開の場に個人情報や認証情報を書かないでください。</p>
+  </section>
+  <section id="en" lang="en">
+    <h2>Hermate Privacy Policy</h2>
+    <p>Hermate connects to a Hermes Gateway you choose. The developer operates no application servers and does not collect or store your data.</p>
+    <h3>Connections and storage</h3>
+    <p>The Google Play build sends connection checks, credentials, messages, attachments, audio and commands only to your chosen Gateway. The Gateway and its integrations, such as AI services, process and retain data under their operators’ settings and policies. When you open external links or authorize integrations, your browser connects to those sites.</p>
+    <p>The app stores its data only on your device. SecureStore holds the Gateway address, username, session cookies, lock settings and encryption keys. AsyncStorage holds preferences, search history, local Bot state, and encrypted drafts and reading positions. The app does not save your sign-in password. It temporarily caches files such as attachments and artifacts.</p>
+    <h3>Device features</h3>
+    <p>The camera and selected photos supply chat attachments and Bot images. On Android 9 and earlier, taking photos also requires storage write access. The microphone records speech for transcription. Optional app lock uses device authentication such as biometrics or a PIN. Hermate receives only the authentication result, not biometric data.</p>
+    <h3>Notifications, analytics and ads</h3>
+    <p>The Google Play build does not contact Firebase or a push relay and has no analytics, ads or tracking. The inbox reads directly from the Gateway.</p>
+    <p>Source builds can be configured for optional push via a self-hosted relay and Google Firebase Cloud Messaging (FCM). Delivery uses device tokens, event details and encrypted notification content. To unregister, stop notifications for this device in Push settings before signing out.</p>
+    <h3>Deleting data</h3>
+    <p>Signing out in Settings attempts to end your server session and delete local credentials, all drafts and reading positions, and their key. Network or storage failures can prevent completion. Sign-out does not clear preferences (including app lock), searches, local Bot state, cached artifacts or optional push registration.</p>
+    <p>Clear app storage in Android settings or uninstall Hermate to remove all local app data. This does not erase conversations or Bots on the Gateway or records held by external services. Contact their operators for deletion.</p>
+    <h3>Children, changes and contact</h3>
+    <p>Hermate is not directed at children. Changes to this policy will be posted here. Contact us through <a href="https://github.com/phni3j9a/hermate/issues">GitHub Issues</a>. Do not post personal information or credentials in public.</p>
+    <a href="#ja" lang="ja">日本語</a>
+  </section>
+</main>
+</body>
+</html>

@@ -1,9 +1,10 @@
 // D-SignIn: the server (checked as it is typed), user name and password. The password lives only in this screen's
 // state until the submit starts; the client gets it once and nothing keeps it.
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, FieldNote, PrimaryButton, Spinner, Tap, TextField, useKeyboardHeight } from '../../components';
+import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { normalizeOrigin } from '../../hermes/transport/client';
 import { fontStyle, useTheme } from '../../theme';
@@ -191,10 +192,14 @@ export function SignInScreen() {
         <PrimaryButton label="サインイン" onPress={() => void submit()} disabled={!ready && !busy} busy={busy}
           accessibilityLabel={busy ? 'サインインしています' : 'サインイン'} style={{ marginTop: 24 }} />
 
-        <View style={{ marginTop: 'auto', paddingTop: 24, paddingBottom: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+        <View style={{ marginTop: 'auto', paddingTop: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <AppIcon name="lock" size={13} strokeWidth={2.2} color={theme.fg2} />
           <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
         </View>
+        <Tap accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
+          style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginBottom: 12 }}>
+          <Text style={{ ...fontStyle(), fontSize: 14, color: theme.blue }}>プライバシーポリシー</Text>
+        </Tap>
       </ScrollView>
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 12,
         backgroundImage: `linear-gradient(${theme.bg}, ${theme.bg0})` }} />

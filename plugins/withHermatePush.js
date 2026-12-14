@@ -1,6 +1,6 @@
-const fs = require('node:fs/promises');
+const withKotlinPackage = require('./withKotlinPackage');
 const path = require('node:path');
-const { AndroidConfig, withAndroidManifest, withAppBuildGradle, withDangerousMod, withMainApplication } = require('expo/config-plugins');
+const { AndroidConfig, withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
 
 module.exports = function withHermatePush(config) {
   const pkg = config.android?.package;
@@ -17,20 +17,6 @@ module.exports = function withHermatePush(config) {
     }] }, { $: { 'android:name': expo, 'tools:node': 'remove' } });
     return mod;
   });
-  withMainApplication(config, mod => {
-    let text = mod.modResults.contents;
-    const imp = `import ${pkg}.push.HermatePushPackage`;
-    if (!text.includes(imp)) text = text.replace(/^package [\w.]+$/m, `$&\n\n${imp}`);
-    if (!/^\s*(?:packages\.)?add\(HermatePushPackage\(\)\)/m.test(text)) {
-      const apply = /^( *)([^\n]*PackageList\(this\)\.packages\.apply *\{)/m;
-      const variable = /^( *)val packages = PackageList\(this\)\.packages *$/m;
-      if (apply.test(text)) text = text.replace(apply, '$&\n$1  add(HermatePushPackage())');
-      else if (variable.test(text)) text = text.replace(variable, '$&\n$1packages.add(HermatePushPackage())');
-      else throw new Error('withHermatePush: missing MainApplication.kt PackageList anchor');
-    }
-    mod.modResults.contents = text;
-    return mod;
-  });
   withAppBuildGradle(config, mod => {
     // Expo supplies messaging at runtime, but its implementation dependency is not on our compile classpath.
     // Compile against the version expo-notifications ships so the two never drift apart.
@@ -43,14 +29,5 @@ module.exports = function withHermatePush(config) {
     mod.modResults.contents = `${contents}\ndependencies { ${dep} }\n`;
     return mod;
   });
-  return withDangerousMod(config, ['android', async mod => {
-    const src = path.join(__dirname, 'hermate-push/kotlin');
-    const dest = path.join(mod.modRequest.platformProjectRoot, 'app/src/main/java', ...pkg.split('.'), 'push');
-    await fs.mkdir(dest, { recursive: true });
-    for (const file of (await fs.readdir(src)).filter(f => f.endsWith('.kt'))) {
-      const template = await fs.readFile(path.join(src, file), 'utf8');
-      await fs.writeFile(path.join(dest, file), template.replace('__APP_PACKAGE__', pkg));
-    }
-    return mod;
-  }]);
+  return withKotlinPackage(config, 'push', 'HermatePushPackage');
 };

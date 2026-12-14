@@ -1,7 +1,7 @@
 // D-Avatar: choose the Bot's look — a face (fixed, or following the name), a generated picture, or a photo. The choice
 // stays on this screen until 完了, which hands it to BotEdit's draft (avatar-draft.ts); BotEdit saves it.
 import React, { useState } from 'react';
-import { Image, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -92,8 +92,10 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
 
   async function pick(camera: boolean) {
     try {
-      const perm = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) return toast.show(camera ? 'カメラを使う許可がありません' : '写真を使う許可がありません');
+      if (camera || Platform.OS !== 'android') {
+        const perm = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) return toast.show(camera ? 'カメラを使う許可がありません' : '写真を使う許可がありません');
+      }
       const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1 };
       const res = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
       const asset = res.canceled ? undefined : res.assets[0];

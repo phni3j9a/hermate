@@ -38,7 +38,7 @@ mock.module('expo-local-authentication', () => ({
   },
 }));
 mock.module('react-native', () => ({
-  NativeModules: { HermatePushNative: { protectRecents: async (enabled: boolean) => {
+  NativeModules: { HermateRecents: { protectRecents: async (enabled: boolean) => {
     if (!activityReady) throw Error('No Activity');
     secure = enabled;
   } } },
@@ -76,6 +76,7 @@ mock.module('react', () => ({
   ...react, useRef: (current: unknown) => refs[slot++] ??= { current }, useCallback: (fn: Function) => fn,
   useEffect: (fn: Function) => { if (++effect === 2 || (effect === 1 && !mounted)) fn(); },
 }));
+mock.module('expo-constants', () => ({ default: { expoConfig: { extra: { pushEnabled: true } } } }));
 mock.module('expo-crypto', () => ({}));
 mock.module('expo-device', () => ({}));
 mock.module('expo-notifications', () => ({ addNotificationResponseReceivedListener: noop }));
