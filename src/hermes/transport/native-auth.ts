@@ -1,0 +1,69 @@
+import { toBase64, utf8Encode } from '../push/crypto';
+
+export interface AuthCrypto { randomBytes(length: number): Uint8Array; sha256(data: Uint8Array): Promise<Uint8Array>; }
+export interface LoopbackCallback { code?: string; state?: string; error?: string; errorDescription?: string; }
+export interface LoopbackListener { redirectUri: string; callback: Promise<LoopbackCallback>; close(): Promise<void>; }
+export interface LoopbackReceiver {
+  listen(options: { path: string; timeoutMs: number; completeUrl: string }): Promise<LoopbackListener>;
+}
+export interface AuthBrowser { open(url: string, returnUrl: string): Promise<'returned' | 'closed'>; }
+export interface NativeAuthPlatform { crypto: AuthCrypto; loopback: LoopbackReceiver; browser: AuthBrowser; }
+
+const base64url = (bytes: Uint8Array) => toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export async function createPkce(crypto: AuthCrypto) {
+  const verifier = base64url(crypto.randomBytes(32));
+  const challenge = base64url(await crypto.sha256(utf8Encode(verifier)));
+  return { verifier, challenge, state: base64url(crypto.randomBytes(24)) };
+}
+
+export function parseLoopbackCallback(callback: LoopbackCallback, state: string) {
+  if (!state || callback.state !== state) throw Error('auth');
+  if (callback.error === 'access_denied') throw Error('cancelled');
+  if (callback.error || !callback.code) throw Error('auth');
+  return callback.code;
+}
+
+const completeUrl = 'hermate://auth-complete';
+export async function authorize(origin: string, provider: string, platform: NativeAuthPlatform, signal: AbortSignal) {
+  const { verifier, challenge, state } = await createPkce(platform.crypto);
+  if (signal.aborted) throw Error('cancelled');
+  const listener = await platform.loopback.listen({ path: '/callback', timeoutMs: 300_000, completeUrl });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel!: () => void;
+  const cancelled = new Promise<never>((_, reject) => { cancel = () => reject(Error('cancelled')); });
+  signal.addEventListener('abort', cancel);
+  // Even validation or a synchronous browser failure closes (and rejects) the listener.
+  void listener.callback.catch(() => {});
+  try {
+    if (signal.aborted) throw Error('cancelled');
+    const redirect = listener.redirectUri;
+    const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/callback$/.exec(redirect)?.[1];
+    if (!port || +port > 65535) throw Error('auth');
+    const query = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256',
+      redirect_uri: redirect, state, provider });
+    // The Custom Tab may return before the native callback crosses the bridge.
+    const browser = platform.browser.open(`${origin}/auth/native/authorize?${query}`, completeUrl);
+    const first = await Promise.race([listener.callback, browser, cancelled]);
+    if (typeof first === 'string') timer = setTimeout(cancel, 2000);
+    const callback = await Promise.race([listener.callback, cancelled]);
+    return { code: parseLoopbackCallback(callback, state), code_verifier: verifier };
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    clearTimeout(timer);
+    await listener.close().catch(() => {});
+  }
+}
+
+export interface NativeTokens { accessToken: string; refreshToken: string; expiresAt: number; }
+export async function nativeTokens(fetchImpl: typeof fetch, origin: string, action: 'token' | 'refresh', body: object): Promise<NativeTokens> {
+  const response = await fetchImpl(`${origin}/auth/native/${action}`, {
+    method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => { throw Error('unreachable'); });
+  if (!response.ok) throw Object.assign(Error('unreachable'), { status: response.status });
+  const data = await response.json().catch(() => null);
+  if (typeof data?.access_token !== 'string' || !data.access_token) throw Error('auth');
+  const expiresAt = Number(data.expires_at);
+  return { accessToken: data.access_token, refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : '',
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0 };
+}

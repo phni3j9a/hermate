@@ -9,10 +9,15 @@ import { stopPushDevice, type MutedProfilesNative, type PushCredentials, type Pu
 const KEY = 'hermate.push.v1';
 const FIELDS = ['installKey', 'installId', 'previewKey', 'relayUrl', 'deviceId', 'registeredAt', 'profile', 'origin', 'username'] as const;
 
+const STORED_FIELDS = [...FIELDS, 'issuer', 'subject'] as const;
+
 function parse(raw: string | null): PushCredentials | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
+    if (v.issuer != null || v.subject != null) {
+      if (typeof v.issuer !== 'string' || !v.issuer || typeof v.subject !== 'string' || !v.subject) return null;
+    }
     return FIELDS.every((k) => typeof v[k] === 'string' && v[k]) ? (v as unknown as PushCredentials) : null;
   } catch {
     return null;
@@ -21,7 +26,7 @@ function parse(raw: string | null): PushCredentials | null {
 
 export const pushStore: PushDeps['store'] = {
   load: async () => currentAccount().demo ? null : parse(await SecureStore.getItemAsync(KEY)),
-  save: (creds) => currentAccount().demo ? Promise.resolve() : SecureStore.setItemAsync(KEY, JSON.stringify(Object.fromEntries(FIELDS.map((k) => [k, creds[k]])))),
+  save: (creds) => currentAccount().demo ? Promise.resolve() : SecureStore.setItemAsync(KEY, JSON.stringify(Object.fromEntries(STORED_FIELDS.map((k) => [k, creds[k]])))),
   clear: () => currentAccount().demo ? Promise.resolve() : SecureStore.deleteItemAsync(KEY),
 };
 

@@ -58,7 +58,7 @@ const { refreshPushSummary, syncPushPrefs, syncBotMutes } = await import('../src
 const { sweepCache, saveLocal } = await import('../src/features/artifacts/files');
 
 // Exercise the expired-credentials gate as well as a cold signed-out start. Seed real data *before* counting.
-const saved = { origin: 'https://saved.invalid', username: 'owner', cookies: {} };
+const saved = { origin: 'https://saved.invalid', username: 'owner', mode: 'cookie' as const, cookies: {} };
 const client = new HermesClient({ storage: authStore, onSignOut: async () => forbidden('purge') });
 await authStore.save(saved);
 await client.restoreSession();

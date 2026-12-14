@@ -5,7 +5,10 @@ import { enterDemoAccount, pendingAccountCleanup } from '../../storage/account-d
 import type { DemoBackend } from '../demo/backend';
 import type { GatewayEvent, GatewayEventName } from '../vendor/json-rpc-gateway';
 import type { CanonicalProfileRow, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
-import { GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket } from './session';
+import type { StoredAuth } from '../../storage/auth-record';
+export type { StoredAuth } from '../../storage/auth-record';
+import { authorize, nativeTokens, type NativeAuthPlatform } from './native-auth';
+import { type Bearer, GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket } from './session';
 import { GatewayEventHub, JsonRpcGatewayClient } from '../vendor/json-rpc-gateway';
 
 /**
@@ -17,13 +20,6 @@ export const TEST_PROFILE_ONLY = false;
 export const TEST_PROFILE = 'hermate-test';
 
 export type ConnectionState = 'signed_out' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'auth_expired';
-
-/** What auth-store keeps in the OS secure store. Never a password. */
-export interface StoredAuth {
-  origin: string;
-  username: string;
-  cookies: Record<string, string>;
-}
 
 export interface AuthStorage {
   load(): Promise<StoredAuth | null>;
@@ -40,6 +36,15 @@ export interface ServerStatus {
   latencyMs: number;
 }
 
+interface LoginProvider { name: string; displayName: string; }
+export interface LoginOptions {
+  origin: string;
+  server: ServerStatus;
+  nativePkce: boolean;
+  passwordProviders: LoginProvider[];
+  externalProviders: LoginProvider[];
+}
+
 export type ProfileRow = CanonicalProfileRow;
 
 export interface HermesSnapshot {
@@ -48,6 +53,10 @@ export interface HermesSnapshot {
   /** Kept through 'offline' and 'auth_expired' so Offline / SignIn can show and prefill them. */
   origin: string | null;
   username: string | null;
+  authMode: StoredAuth['mode'] | null;
+  provider: string | null;
+  issuer: string | null;
+  subject: string | null;
   /** Last /api/status result for `origin` (signIn, restoreSession, probeServer or ping refresh it). */
   server: ServerStatus | null;
   runtime: RuntimeDescribeResult | null;
@@ -62,6 +71,8 @@ export interface HermesSnapshot {
 
 export interface HermesClientOptions {
   storage: AuthStorage;
+  nativeAuth?: NativeAuthPlatform;
+  now?: () => number;
   onSignOut?: () => Promise<void>;
   fetchImpl?: typeof fetch;
   /** Defaults to the global WebSocket; nativeAttach is the __DEV__ dev-attach path (see chat.ts). */
@@ -80,6 +91,7 @@ export function normalizeOrigin(input: string): string {
 
 const initial = (): HermesSnapshot => ({
   state: 'signed_out', lastConnectedAt: null, origin: null, username: null, server: null, runtime: null,
+  authMode: null, provider: null, issuer: null, subject: null,
   profiles: [], writable: false, devAttach: false, demo: false, error: null,
 });
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
@@ -161,6 +173,7 @@ export class HermesClient {
   private rpc?: JsonRpcGatewayClient;
   private session?: GatewaySession;
   private endpoint?: SocketTicket;
+  private providerLogin?: AbortController;
   private generation = 0;
   private identity = 0;
   // Retained after exhaustion for foreground recovery, cleared on success or explicit cancellation.
@@ -220,6 +233,7 @@ export class HermesClient {
     this.rpc?.close();
   }
   private reset() {
+    this.cancelProviderSignIn();
     this.identity++;
     const rpc = this.rpc;
     this.rpc = undefined;
@@ -235,31 +249,53 @@ export class HermesClient {
     const identity = this.identity;
     return { fetchImpl: this.fetchImpl, onCookiesChanged: (cookies: Record<string, string>) => {
       if (identity === this.identity && this.session) {
-        void this.store(() => this.options.storage.save({ origin, username, cookies })).catch(() => {
+        void this.store(() => this.options.storage.save({ mode: 'cookie', origin, username, cookies })).catch(() => {
           if (identity === this.identity) this.update({ error: 'Cookie storage failed' });
         });
       }
     } };
   }
-  async probeServer(origin: string): Promise<ServerStatus> {
-    if (this.demo) return this.snap.server!;
-    origin = normalizeOrigin(origin);
-    const identity = this.identity;
+  private async probe(origin: string, path: '/api/status' | '/api/auth/providers') {
     const controller = new AbortController();
     this.probes.add(controller);
     const timer = setTimeout(() => controller.abort(), 8000);
-    const start = Date.now();
     try {
-      const response = await this.fetchImpl(origin + '/api/status', {
+      const response = await this.fetchImpl(origin + path, {
         credentials: 'omit', redirect: 'error', signal: controller.signal,
       });
+      if (path === '/api/auth/providers' && response.status === 503) return { providers: [] };
       if (!response.ok) throw Error(`Gateway HTTP ${response.status}`);
-      const data = await response.json();
-      const server = { version: data.version, authRequired: !!data.auth_required,
-        authProviders: data.auth_providers ?? [], authFlows: data.auth_flows ?? [], latencyMs: Date.now() - start };
-      if (identity === this.identity && origin === this.snap.origin) this.update({ server });
-      return server;
+      return await response.json();
     } finally { clearTimeout(timer); this.probes.delete(controller); }
+  }
+  async probeServer(origin: string): Promise<ServerStatus> {
+    if (this.demo) return this.snap.server!;
+    origin = normalizeOrigin(origin);
+    const identity = this.identity, start = Date.now();
+    const data = await this.probe(origin, '/api/status');
+    const server = { version: data.version, authRequired: !!data.auth_required,
+      authProviders: Array.isArray(data.auth_providers) ? data.auth_providers : [],
+      authFlows: Array.isArray(data.auth_flows) ? data.auth_flows : [], latencyMs: Date.now() - start };
+    if (identity === this.identity && origin === this.snap.origin) this.update({ server });
+    return server;
+  }
+  async getLoginOptions(origin: string): Promise<LoginOptions> {
+    try {
+      origin = normalizeOrigin(origin);
+      const identity = this.identity;
+      const server = await this.probeServer(origin);
+      const options: LoginOptions = { origin, server, nativePkce: server.authFlows.includes('native_pkce'),
+        passwordProviders: [], externalProviders: [] };
+      if (this.demo || identity !== this.identity) return options;
+      const { providers } = await this.probe(origin, '/api/auth/providers');
+      for (const p of Array.isArray(providers) ? providers : []) {
+        if (typeof p?.name !== 'string' || !p.name) continue;
+        (p.supports_password === true ? options.passwordProviders : options.externalProviders).push({
+          name: p.name, displayName: typeof p.display_name === 'string' && p.display_name || p.name,
+        });
+      }
+      return options;
+    } catch { throw Error('unreachable'); }
   }
   private createRpc() {
     const rpc = new JsonRpcGatewayClient({ socketFactory: (url) => {
@@ -299,43 +335,121 @@ export class HermesClient {
     this.update({ state: 'connected', lastConnectedAt: Date.now(), runtime, profiles, error: null,
       writable: !this.guard || runtime.profile_id.endsWith('/profiles/' + TEST_PROFILE) });
   }
-  async signIn(origin: string, username: string, password: string): Promise<void> {
+  signIn(origin: string, username: string, password: string, provider?: string): Promise<void> {
+    return this.login(origin, { mode: 'cookie', username, password, provider });
+  }
+  signInWithProvider(origin: string, provider: string): Promise<void> {
+    return this.login(origin, { mode: 'native-bearer', provider });
+  }
+  cancelProviderSignIn(): void {
+    this.providerLogin?.abort();
+    this.providerLogin = undefined;
+  }
+  signInWithSessionToken(origin: string, token: string): Promise<void> {
+    return this.login(origin, { mode: 'session-token', sessionToken: token });
+  }
+  private bearerSession(origin: string, bearer: Bearer) {
+    const identity = this.identity;
+    return new GatewaySession(origin, { now: this.options.now, bearer,
+      fetchImpl: (url, init) => identity === this.identity ? this.fetchImpl(url, init) : Promise.reject(Error('Cancelled')),
+      onRotation: async tokens => {
+        if (identity !== this.identity) throw Error('cancelled');
+        // /me can itself refresh; persist only after we know the owner.
+        if (!this.session) { Object.assign(bearer, tokens); return; }
+        const auth = this.bearerRecord({ ...bearer, ...tokens });
+        await this.store(async () => {
+          try { await this.options.storage.save(auth); }
+          catch {
+            // Never replay a spent refresh token after restart: reuse can revoke the whole session.
+            await this.options.storage.clear().catch(() => {});
+            if (identity === this.identity) this.update({ error: 'Token storage failed' });
+          }
+        });
+        if (identity !== this.identity) throw Error('cancelled');
+      } });
+  }
+  private bearerRecord(bearer: Bearer): StoredAuth {
+    const { origin, username, issuer, subject, provider } = this.snap;
+    return { ...bearer, origin: origin!, username: username!, issuer: issuer!, subject: subject!, provider: provider! };
+  }
+  private async login(origin: string, input:
+    | { mode: 'cookie'; username: string; password: string; provider?: string }
+    | { mode: 'native-bearer'; provider: string }
+    | { mode: 'session-token'; sessionToken: string }): Promise<void> {
     if (this.demo) return;
-    origin = normalizeOrigin(origin);
+    try { origin = normalizeOrigin(origin); } catch { throw Error('unreachable'); }
+    if (input.mode === 'native-bearer' && !this.options.nativeAuth) throw Error('unsupported');
     const g = this.reset();
+    const controller = input.mode === 'native-bearer' ? new AbortController() : undefined;
+    this.providerLogin = controller;
+    const check = () => {
+      this.check(g);
+      if (controller?.signal.aborted) throw Error('cancelled');
+    };
+    const username = input.mode === 'cookie' ? input.username : null;
     const lastConnectedAt = this.snap.origin === origin && this.snap.username === username ? this.snap.lastConnectedAt : null;
-    this.update({ ...initial(), state: 'connecting', origin, username, lastConnectedAt });
+    this.update({ ...initial(), state: 'connecting', origin, username, lastConnectedAt, authMode: input.mode,
+      provider: input.mode === 'native-bearer' ? input.provider : null });
     let session: GatewaySession | undefined;
     try {
-      session = await loginSession(origin, username, password, this.sessionOptions(origin, username));
-      this.check(g);
+      let auth: StoredAuth;
+      if (input.mode === 'cookie') {
+        session = await loginSession(origin, input.username, input.password, this.sessionOptions(origin, input.username), input.provider);
+        auth = { origin, mode: 'cookie', username: input.username, cookies: session.jar.snapshot() };
+      } else {
+        let bearer: Bearer;
+        if (input.mode === 'native-bearer') {
+          if (!input.provider) throw Error('auth');
+          const exchange = await authorize(origin, input.provider, this.options.nativeAuth!, controller!.signal);
+          check();
+          bearer = { ...input, ...await nativeTokens(this.fetchImpl, origin, 'token', exchange) };
+          check();
+        } else {
+          if (!input.sessionToken.trim()) throw Error('auth');
+          bearer = input;
+        }
+        session = this.bearerSession(origin, bearer);
+        const me = await (await session.request('/api/auth/me')).json();
+        check();
+        const provider = me?.provider || (input.mode === 'native-bearer' ? input.provider : 'session-token');
+        if (typeof me?.user_id !== 'string' || !me.user_id || typeof provider !== 'string') throw Error('auth');
+        const display = [me.display_name, me.email, me.user_id].find(v => typeof v === 'string' && v);
+        // /api/auth/me exposes no real issuer; namespace the stable user_id by Gateway provider.
+        this.update({ username: display, subject: me.user_id, provider, issuer: `provider:${provider}` });
+        auth = this.bearerRecord(bearer);
+      }
+      check();
       this.session = session;
-      const cookies = session.jar.snapshot();
-      await this.store(() => this.options.storage.save({ origin, username, cookies }));
-      this.check(g);
+      await this.store(() => this.options.storage.save(auth));
+      check();
       await this.probeServer(origin).catch(() => {});
-      this.check(g);
+      check();
       this.createRpc();
       await this.establish(g);
+      check();
     } catch (e) {
       if (g !== this.generation) {
-        // A newer sign-in / sign-out took over: revoke what this call obtained unless a redial adopted it.
         if (session !== this.session) void session?.logout().catch(() => {});
-        throw e;
+        throw Error('cancelled');
       }
-      const status = statusOf(e);
-      const error =
-        status === 401 || (!session && (status === 403 || (e as Error)?.message === 'No session cookie')) ? 'auth' : 'unreachable';
-      const cleanup = this.reset();
-      try {
+      const status = statusOf(e), message = (e as Error)?.message;
+      const error = controller?.signal.aborted || message === 'cancelled' ? 'cancelled'
+        : status === 401 || status === 400 || status === 403 || message === 'auth' || message === 'No session cookie' ? 'auth' : 'unreachable';
+      if (this.rpc && input.mode !== 'cookie' && error !== 'cancelled') {
+        // A validated bearer session survives a transient ticket / WS failure.
+        if (status === 401) await this.expire().catch(() => {});
+        else this.retryLater(g);
+      } else {
+        const cleanup = this.reset();
         await this.store(async () => {
           await session?.logout().catch(() => {});
           await this.options.storage.clear();
-        });
-      } finally {
+        }).catch(() => {});
         if (cleanup === this.generation) this.update({ ...initial(), origin, username, error });
       }
       throw Error(error);
+    } finally {
+      if (this.providerLogin === controller) this.providerLogin = undefined;
     }
   }
   async restoreSession(): Promise<boolean> {
@@ -348,24 +462,31 @@ export class HermesClient {
     const auth = await this.options.storage.load();
     this.check(g);
     if (!auth) return false;
-    const { origin, username, cookies } = auth;
+    const { origin, username } = auth;
     const lastConnectedAt = previous.origin === origin && previous.username === username ? previous.lastConnectedAt : null;
-    if (!Object.keys(cookies).length) {
-      this.update({ origin, username, lastConnectedAt, state: 'auth_expired' });
-      return true;
-    }
-    this.update({ origin, username, lastConnectedAt, state: 'connecting' });
-    this.session = new GatewaySession(origin, { ...this.sessionOptions(origin, username), cookies });
+    const expired = auth.mode === 'cookie' ? !Object.keys(auth.cookies).length
+      : auth.mode === 'native-bearer' ? !auth.accessToken : !auth.sessionToken;
+    const external = auth.mode === 'cookie' ? {} : { issuer: auth.issuer, subject: auth.subject, provider: auth.provider };
+    this.update({ origin, username, lastConnectedAt, authMode: auth.mode, ...external, state: expired ? 'auth_expired' : 'connecting' });
+    if (expired) return true;
+    this.session = auth.mode === 'cookie'
+      ? new GatewaySession(origin, { ...this.sessionOptions(origin, username), cookies: auth.cookies })
+      : this.bearerSession(origin, { ...auth });
     this.createRpc();
     void this.probeServer(origin).catch(() => {});
     await this.attempt(g);
     return true;
   }
   private async expire() {
-    const { origin, username } = this.snap;
+    const { origin, username, authMode, provider, issuer, subject, lastConnectedAt } = this.snap;
+    const auth: StoredAuth = authMode === 'native-bearer'
+      ? this.bearerRecord({ mode: authMode, provider: provider!, accessToken: '', refreshToken: '', expiresAt: 0 })
+      : authMode === 'session-token' ? this.bearerRecord({ mode: authMode, sessionToken: '' })
+      : { mode: 'cookie', origin: origin!, username: username!, cookies: {} };
     this.reset();
-    const saved = this.store(() => this.options.storage.save({ origin: origin!, username: username!, cookies: {} }));
-    this.update({ ...initial(), origin, username, lastConnectedAt: this.snap.lastConnectedAt, state: 'auth_expired', error: 'Session expired' });
+    const saved = this.store(() => this.options.storage.save(auth).catch(() => this.options.storage.clear()));
+    this.update({ ...initial(), origin, username, authMode, provider, issuer, subject, lastConnectedAt,
+      state: 'auth_expired', error: 'Session expired' });
     await saved;
   }
   private async attempt(g: number) {

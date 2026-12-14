@@ -1,4 +1,9 @@
 import { CookieJar } from './cookies';
+import { nativeTokens, type NativeTokens } from './native-auth';
+
+export type Bearer = ({ mode: 'native-bearer'; provider: string } & NativeTokens)
+  | { mode: 'session-token'; sessionToken: string };
+const httpError = (status: number) => Object.assign(Error(`Gateway HTTP ${status}`), { status });
 
 export interface SocketTicket {
   url: string;
@@ -7,6 +12,9 @@ export interface SocketTicket {
 }
 
 export interface GatewaySessionOptions {
+  bearer?: Bearer;
+  now?: () => number;
+  onRotation?: (tokens: NativeTokens) => Promise<void>;
   cookies?: Record<string, string>;
   onCookiesChanged?: (snapshot: Record<string, string>) => void;
   fetchImpl?: typeof fetch;
@@ -32,35 +40,58 @@ export function validateGatewayOrigin(base: string): URL {
 export class GatewaySession {
   readonly origin: string;
   readonly jar: CookieJar;
-  private readonly onCookiesChanged?: (snapshot: Record<string, string>) => void;
+  private refreshing?: Promise<void>;
+  private bearer?: Bearer;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(base: string, options: GatewaySessionOptions = {}) {
+  constructor(base: string, private options: GatewaySessionOptions = {}) {
     this.origin = validateGatewayOrigin(base).origin;
     this.jar = new CookieJar(options.cookies);
-    this.onCookiesChanged = options.onCookiesChanged;
+    this.bearer = options.bearer;
     this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  private refresh(used: Bearer): Promise<void> {
+    if (this.refreshing) return this.refreshing;
+    if (used !== this.bearer) return Promise.resolve(); // Another request already rotated this token.
+    if (used.mode !== 'native-bearer' || !used.refreshToken) throw httpError(401);
+    this.refreshing = nativeTokens(this.fetchImpl, this.origin, 'refresh', {
+      refresh_token: used.refreshToken, provider: used.provider,
+    }).then(async tokens => {
+      this.bearer = { ...used, ...tokens };
+      await this.options.onRotation?.(tokens);
+    }).finally(() => { this.refreshing = undefined; });
+    return this.refreshing;
   }
 
   async request(path: string, options?: RequestInit): Promise<Response> {
     if (!path.startsWith('/') || path.startsWith('//')) throw Error('Invalid gateway path');
-    const method = (options?.method ?? 'GET').toUpperCase();
     const headers = new Headers(options?.headers);
-    const cookie = this.jar.header();
-    if (cookie) headers.set('Cookie', cookie);
-    // Native clients omit Origin (and Fetch Metadata): Hermes's cookie_origin_is_allowed()
-    // accepts Origin-less non-browser requests while rejecting mismatched browser Origins.
-    const response = await this.fetchImpl(this.origin + path, {
-      ...options,
-      method,
-      credentials: 'omit',
-      redirect: 'error',
-      headers,
-    });
-    if (this.jar.apply(response.headers)) {
-      this.onCookiesChanged?.(this.jar.snapshot());
+    const send = (bearer?: Bearer) => {
+      if (bearer) {
+        headers.delete('Cookie');
+        headers.set('Authorization', 'Bearer ' + (bearer.mode === 'session-token' ? bearer.sessionToken : bearer.accessToken));
+      } else {
+        const cookie = this.jar.header();
+        if (cookie) headers.set('Cookie', cookie);
+      }
+      // Native requests omit Origin; keep the OS cookie manager out of both modes.
+      return this.fetchImpl(this.origin + path, { ...options, method: (options?.method ?? 'GET').toUpperCase(),
+        credentials: 'omit', redirect: 'error', headers });
+    };
+    const current = this.bearer;
+    if (current?.mode === 'native-bearer') {
+      const due = current.expiresAt > 0 ? (this.options.now ?? Date.now)() / 1000 >= current.expiresAt - 60 : !!current.refreshToken;
+      if (this.refreshing || due) await this.refresh(current);
     }
-    if (!response.ok) throw Object.assign(Error(`Gateway HTTP ${response.status}`), { status: response.status });
+    const used = this.bearer;
+    let response = await send(used);
+    if (response.status === 401 && used?.mode === 'native-bearer') {
+      await this.refresh(used);
+      response = await send(this.bearer);
+    }
+    if (!used && this.jar.apply(response.headers)) this.options.onCookiesChanged?.(this.jar.snapshot());
+    if (!response.ok) throw httpError(response.status);
     return response;
   }
 
@@ -74,6 +105,7 @@ export class GatewaySession {
   }
 
   async logout(): Promise<void> {
+    if (this.bearer) return; // The Gateway can only revoke cookies.
     try {
       const cookie = this.jar.header();
       if (cookie) {
@@ -89,7 +121,7 @@ export class GatewaySession {
       }
     } finally {
       this.jar.clear();
-      this.onCookiesChanged?.({});
+      this.options.onCookiesChanged?.({});
     }
   }
 }
@@ -99,12 +131,13 @@ export async function loginSession(
   username: string,
   password: string,
   options?: GatewaySessionOptions,
+  passwordProvider?: string,
 ): Promise<GatewaySession> {
   const session = new GatewaySession(base, options);
   // The first advertised provider may be OAuth-only: pick one that takes a password.
   const { providers } = await (await session.request('/api/auth/providers')).json();
   const provider = (providers as { name?: string; supports_password?: boolean }[] | undefined)?.find(
-    (p) => p.supports_password,
+    (p) => p.supports_password && (passwordProvider === undefined || p.name === passwordProvider),
   )?.name;
   if (typeof provider !== 'string' || !provider) throw Error('No password login provider');
   await session.request('/auth/password-login', {

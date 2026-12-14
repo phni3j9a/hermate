@@ -1,10 +1,13 @@
+import type { AccountSnapshot } from './account-scope';
+
 export type Reading = { id: string; offset: number };
 export type Draft = { text?: string; reading?: Reading; updatedAt: number };
 export const TTL = 7 * 24 * 60 * 60 * 1000;
 export const MAX_DRAFTS = 50;
 export const FOLLOW_LATEST = 80;
 
-export function draftKey({ origin, username }: { origin: string | null; username: string | null }, conversation: string) {
+export function draftKey({ origin, username, issuer, subject }: AccountSnapshot, conversation: string) {
+  if (origin && issuer && subject) return JSON.stringify([origin, subject, conversation, issuer]);
   return origin && username != null ? JSON.stringify([origin, username, conversation]) : null;
 }
 

@@ -2,6 +2,7 @@
 // session), add / pause / resume / remove (`cron.manage`), and over HTTP only: edit (`PUT /api/cron/jobs/{id}`),
 // run now / stop the live run (`POST …/trigger`, `…/cancel`), delivery targets, run history (`GET …/runs`) and a
 // run's output (`session.transcript`). Pure TS over the HermesClient methods, so the bun tests drive it with a fake.
+import { scopeOf } from '../../storage/account-scope';
 import type { HermesClient, HermesSnapshot } from '../transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../transport/client';
 import type { CronJobRow, CronManageResult, StoredTranscriptResult } from '../vendor/gateway-contract.generated';
@@ -55,7 +56,8 @@ export interface Routine {
  * Which gateway and account the client is on, to key caches by: the scope is `hermate-test` everywhere. dev-attach has
  * no origin or user, so it goes by the gateway instance.
  */
-export function accountKey(s: Pick<HermesSnapshot, 'origin' | 'username' | 'devAttach' | 'runtime'>): string {
+export function accountKey(s: Pick<HermesSnapshot, 'origin' | 'username' | 'devAttach' | 'runtime' | 'issuer' | 'subject'>): string {
+  if (s.issuer && s.subject) return scopeOf(s) ?? '';
   return s.devAttach ? `dev-attach\n${s.runtime?.instance_id ?? ''}` : `${s.origin ?? ''}\n${s.username ?? ''}`;
 }
 

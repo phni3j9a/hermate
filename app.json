@@ -57,6 +57,7 @@
       ],
       "expo-web-browser",
       "./plugins/withLoopbackHttp",
+      "./plugins/withLoopbackAuth",
       "./plugins/withLegacyCameraPermission",
       "./plugins/withHermatePush"
     ],

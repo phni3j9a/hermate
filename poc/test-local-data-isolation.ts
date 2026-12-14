@@ -130,7 +130,7 @@ assert.equal(unpairs(), 1);
 
 let cleared = false;
 const client = new HermesClient({ reconnectDelaysMs: [], fetchImpl: offline, onSignOut: () => change(null),
-  storage: { load: async () => ({ ...alice, cookies: { sid: 'offline' } }), save: async () => {}, clear: async () => { cleared = true; } },
+  storage: { load: async () => ({ ...alice, mode: 'cookie' as const, cookies: { sid: 'offline' } }), save: async () => {}, clear: async () => { cleared = true; } },
 });
 await client.restoreSession();
 assert.equal(scopeOf(client.getSnapshot()), a);

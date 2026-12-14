@@ -1,10 +1,10 @@
 // The unit that per-user local data (search history, Bot local state, drafts, caches) is keyed and wiped by:
 // normalized Gateway origin + who signed in. Gateway password sign-in has only a user name; external sign-in
-// (OAuth / OIDC, a later issue) passes its issuer and subject so two providers' "alice" never share a scope.
+// (OAuth / OIDC) passes its issuer and subject so two providers' "alice" never share a scope.
 
 export interface AccountIdentity {
   origin: string;
-  /** The stable user id: the Gateway user name today, the OIDC `sub` with external sign-in. */
+  /** The stable user id: the Gateway user name for cookies, user_id for bearer sessions. */
   subject: string;
   /** Absent for the Gateway's own password sign-in. */
   issuer?: string;
@@ -24,10 +24,14 @@ export function accountScopeKey({ origin, subject, issuer }: AccountIdentity): s
   return 'acct1|' + parts.map(encodeURIComponent).join('|');
 }
 
+export interface AccountSnapshot {
+  origin: string | null; username: string | null; issuer?: string | null; subject?: string | null;
+}
+
 /** The scope of a client snapshot, or null when nobody is signed in (or dev-attach, which has no user). */
-export function scopeOf(snap: { origin: string | null; username: string | null }): string | null {
+export function scopeOf(snap: AccountSnapshot): string | null {
   if (!snap.origin || !snap.username) return null;
-  try { return accountScopeKey({ origin: snap.origin, subject: snap.username }); }
+  try { return accountScopeKey({ origin: snap.origin, subject: snap.subject ?? snap.username, issuer: snap.issuer ?? undefined }); }
   catch { return null; } // A corrupt stored identity owns nothing.
 }
 

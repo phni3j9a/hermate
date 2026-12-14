@@ -4,15 +4,18 @@ import { View, type FlatList, type LayoutRectangle, type NativeScrollEvent, type
 import type { CellRendererProps } from '@react-native/virtualized-lists';
 import { useAuthState } from '../hermes/client-context';
 import { composerText, draftKey, FOLLOW_LATEST, readingAt, restoreIndex } from './drafts-logic';
+import { scopeOf } from './account-scope';
 import { drafts } from './drafts-store';
 
 type Entry = ReturnType<typeof drafts.open>;
 
 export function useDraft(conversation: string, initialPrompt?: string) {
-  const { origin, username, demo } = useAuthState();
+  const snap = useAuthState();
+  const { demo } = snap;
+  const scope = scopeOf(snap);
   // A new chat opened with its own prompt (Home's send, an A-3 edit) keeps what is typed next on screen until it
   // gets its ID, so the new-conversation draft that Home shares stays untouched.
-  const id = conversation === 'new' && initialPrompt !== undefined ? null : draftKey({ origin, username }, conversation);
+  const id = conversation === 'new' && initialPrompt !== undefined ? null : draftKey(snap, conversation);
   const entry = useMemo(() => drafts.open(id), [id]);
   const [text, display] = useState(() => composerText(entry.read()?.text, initialPrompt));
   const valueRef = useRef(text);
@@ -20,7 +23,7 @@ export function useDraft(conversation: string, initialPrompt?: string) {
     valueRef.current = value;
     display(value);
   }, []);
-  const previous = useRef({ entry, conversation, origin, username });
+  const previous = useRef({ entry, conversation, scope });
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -29,16 +32,16 @@ export function useDraft(conversation: string, initialPrompt?: string) {
   useLayoutEffect(() => {
     const old = previous.current;
     if (entry === old.entry) return;
-    previous.current = { entry, conversation, origin, username };
+    previous.current = { entry, conversation, scope };
     // A mounted screen changes conversation only when the same chat gets a new stored ID (its first send, or
     // compaction's target_session_id): the words being typed move with it. Other switches remount the screen.
-    if (origin === old.origin && username === old.username) {
+    if (scope === old.scope) {
       if (valueRef.current) {
         if (old.entry.read()?.text === valueRef.current) old.entry.update({ text: undefined });
         entry.update({ text: valueRef.current });
       }
     } else show(composerText(entry.read()?.text, initialPrompt));
-  }, [entry, conversation, origin, username, initialPrompt, show]);
+  }, [entry, conversation, scope, initialPrompt, show]);
   const setText = useCallback((value: React.SetStateAction<string>) => {
     const next = typeof value === 'function' ? value(valueRef.current) : value;
     const entry = previous.current.entry;

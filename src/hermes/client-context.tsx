@@ -10,6 +10,7 @@ import { drafts } from '../storage/drafts-store';
 import { authStore } from '../storage/auth-store';
 import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/client';
 import { devTicket } from './transport/ticket';
+import { nativeAuth } from './native-auth-platform';
 
 const Ctx = createContext<HermesClient | null>(null);
 
@@ -27,7 +28,7 @@ async function changeAccount(scope: string | null) {
 }
 
 export function HermesClientProvider({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new HermesClient({ storage: authStore, onSignOut: () => changeAccount(null) }));
+  const [client] = useState(() => new HermesClient({ storage: authStore, nativeAuth, onSignOut: () => changeAccount(null) }));
   const [booting, setBooting] = useState(true);
   useEffect(() => {
     let mounted = true, restoring = false;

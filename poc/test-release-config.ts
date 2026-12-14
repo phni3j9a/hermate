@@ -44,6 +44,7 @@ try {
   for (const config of [normal, play]) {
     assert(names(config).includes('./plugins/withRecentsProtection'));
     assert(names(config).includes('./plugins/withLoopbackHttp'));
+    assert(names(config).includes('./plugins/withLoopbackAuth'));
     assert(names(config).includes('./plugins/withLegacyCameraPermission'));
   }
 

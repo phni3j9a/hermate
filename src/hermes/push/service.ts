@@ -22,6 +22,8 @@ export interface PushCredentials {
   /** The Gateway origin it was paired through: an install key is never offered to another Gateway. */
   origin: string;
   username: string;
+  issuer?: string;
+  subject?: string;
 }
 
 /** D-Push's states (the mock's five, plus `signin`: dev-attach has no HTTP session to pair with). */
@@ -38,7 +40,7 @@ export interface PushStatus {
 export type Permission = 'granted' | 'denied' | 'undetermined';
 
 export interface PushDeps {
-  client: Pick<HermesClient, 'requestHttp'>;
+  client: Pick<HermesClient, 'requestHttp'> & Partial<Pick<HermesClient, 'getSnapshot'>>;
   /** The Hermes profile to pair (TEST_PROFILE while TEST_PROFILE_ONLY). */
   profile: string;
   /** The signed-in Gateway origin; null under dev-attach (no HTTP session, so nothing can be paired). */
@@ -68,9 +70,15 @@ export interface PushDeps {
 
 const codeOf = (e: unknown): PushError => (e instanceof PushApiError ? e.code : 'gateway');
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-type Owner = Pick<PushDeps, 'origin' | 'username' | 'profile'>;
+type Owner = Pick<PushDeps, 'origin' | 'username' | 'profile'> & Partial<Pick<PushDeps, 'client'>>;
+function externalIdentity(deps: Owner) {
+  const snap = deps.client?.getSnapshot?.();
+  return snap?.issuer && snap.subject ? { issuer: snap.issuer, subject: snap.subject } : {};
+}
 function ownOf(deps: Owner, creds: PushCredentials | null): PushCredentials | null {
-  const scope = scopeOf({ origin: deps.origin(), username: deps.username() });
+  // Background mute sync has no HTTP client; its caller captures the active account.
+  const scope = (!deps.client && currentAccount().scope) ||
+    scopeOf({ origin: deps.origin(), username: deps.username(), ...externalIdentity(deps) });
   return scope && creds && creds.profile === deps.profile && scopeOf(creds) === scope ? creds : null;
 }
 
@@ -171,7 +179,7 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
     }
     const creds: PushCredentials = {
       installKey: pair.installKey, installId: pair.installId, previewKey: pair.previewKey,
-      relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username,
+      relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username, ...externalIdentity(deps),
     };
     await localTask(async () => {
       if (stale()) return;
