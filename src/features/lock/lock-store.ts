@@ -51,23 +51,33 @@ export function mountLock() {
 }
 
 let authenticating = false;
+let promptSince: number | null = null;
 export function onLockAppState(status: typeof AppState.currentState, mounting = false) {
   if (!state.settings?.enabled) return;
   // A recreated Activity has a new Window even when the JS store survives.
   if (mounting || status === 'active') void protect(true).catch(() => {});
   // Android device credentials run in a separate Activity, including when enabling the lock.
-  if (authenticating) return;
-  if (status === 'background' && state.since === null) update({ since: Date.now() });
-  if (status === 'active') {
-    const locked = state.locked || lockOnResume(state.settings, state.since, Date.now());
-    update({ since: null, locked, error: locked && !state.locked ? '' : state.error });
+  if (authenticating) {
+    if (status === 'background') promptSince ??= Date.now();
+    return;
   }
+  if (status === 'background' && state.since === null) update({ since: Date.now() });
+  if (status === 'active') resume(state.settings, state.since);
+}
+
+function resume(settings: LockSettings, since: number | null) {
+  const locked = state.locked || lockOnResume(settings, since, Date.now());
+  update({ since: null, locked, error: locked && !state.locked ? '' : state.error });
 }
 
 function finishPrompt(success: boolean) {
   authenticating = false;
   // Android can deliver a successful credential result before the active event.
-  if (!success && AppState.currentState !== 'active') onLockAppState(AppState.currentState);
+  const since = promptSince;
+  promptSince = null;
+  if (success || since === null || !state.settings?.enabled) return;
+  if (AppState.currentState === 'active') resume(state.settings, since);
+  else update({ since });
 }
 
 // Share the PIN Activity exemption only while the native prompt is on screen.

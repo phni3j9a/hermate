@@ -25,7 +25,6 @@ export function createDraftStore() {
       const blob = await AsyncStorage.getItem(BLOB);
       const secret = blob && await SecureStore.getItemAsync(KEY);
       if (current !== generation) return;
-      memoryOnly = false;
       if (!blob) return;
       try {
         const wire = fromBase64(blob);
@@ -35,8 +34,6 @@ export function createDraftStore() {
         const saved = new Map<string, Draft>(JSON.parse(utf8Decode(plain)));
         const size = saved.size;
         prune(saved, Date.now());
-        // Edits made while storage was unavailable take precedence on retry.
-        for (const [id, entry] of entries) saved.set(id, entry);
         entries = saved;
         key = bytes;
         if (size !== saved.size) schedule();
@@ -112,14 +109,9 @@ export function createDraftStore() {
     retain,
   };
 
-  async function retain(scope: string | null, previous: string | null = null) {
-    const current = ++generation;
+  function retain(scope: string | null, previous: string | null = null) {
+    generation++;
     if (scope) {
-      if (memoryOnly) {
-        await load();
-        if (current !== generation) return;
-        if (entries.size) dirty = true;
-      }
       for (const id of entries.keys()) {
         try {
           const [origin, username] = JSON.parse(id);
