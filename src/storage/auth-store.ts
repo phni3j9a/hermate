@@ -1,5 +1,6 @@
 // Sign-in state in the OS secure store (Android Keystore-backed). Holds the gateway origin, the user name
 // and the session cookies only — never the password (docs/architecture.md §3).
+import { currentAccount } from './account-data';
 import * as SecureStore from 'expo-secure-store';
 import type { AuthStorage, StoredAuth } from '../hermes/transport/client';
 
@@ -20,7 +21,7 @@ function parse(raw: string | null): StoredAuth | null {
 }
 
 export const authStore: AuthStorage = {
-  load: async () => parse(await SecureStore.getItemAsync(KEY)),
-  save: (auth) => SecureStore.setItemAsync(KEY, JSON.stringify(auth)),
-  clear: () => SecureStore.deleteItemAsync(KEY),
+  load: async () => currentAccount().demo ? null : parse(await SecureStore.getItemAsync(KEY)),
+  save: (auth) => currentAccount().demo ? Promise.resolve() : SecureStore.setItemAsync(KEY, JSON.stringify(auth)),
+  clear: () => currentAccount().demo ? Promise.resolve() : SecureStore.deleteItemAsync(KEY),
 };

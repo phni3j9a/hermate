@@ -8,6 +8,7 @@ const KEY = 'hermate.stepUpAuth.v1';
 let pending = false;
 
 export async function readStepUp() {
+  if (currentAccount().demo) return false;
   // A storage error must not silently turn authentication off.
   const raw = await SecureStore.getItemAsync(KEY);
   try { return JSON.parse(raw ?? 'null')?.enabled === true; }
@@ -48,7 +49,7 @@ export async function stepUp(message: string, target: () => unknown = () => true
 }
 
 export async function setStepUp(enabled: boolean) {
-  if (pending || (!enabled && !await stepUp('重要操作の生体認証をオフにする'))) return false;
+  if (currentAccount().demo || pending || (!enabled && !await stepUp('重要操作の生体認証をオフにする'))) return false;
   pending = true;
   try {
     await SecureStore.setItemAsync(KEY, JSON.stringify({ enabled }));

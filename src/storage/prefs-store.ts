@@ -1,6 +1,7 @@
 // Light, non-secret preferences in AsyncStorage. Never put credentials here (see auth-store.ts).
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
+import { currentAccount, onAccountChange } from './account-data';
 import type { ThemeMode } from '../theme/tokens';
 import { sanitizeRefs, toggleRef, type ModelRef } from './model-ref';
 
@@ -54,6 +55,12 @@ let current: Prefs = DEFAULT_PREFS;
 let loaded: Promise<Prefs> | null = null;
 const listeners = new Set<() => void>();
 
+let demoPrefs = DEFAULT_PREFS;
+onAccountChange(() => {
+  demoPrefs = { ...DEFAULT_PREFS, themeMode: current.themeMode };
+  for (const l of listeners) l();
+});
+
 function set(next: Prefs) {
   current = next;
   for (const l of listeners) l();
@@ -61,6 +68,7 @@ function set(next: Prefs) {
 
 /** Reads the stored prefs once; later calls return the latest preferences. */
 export function loadPrefs(): Promise<Prefs> {
+  if (currentAccount().demo) return Promise.resolve(demoPrefs);
   loaded ??= AsyncStorage.getItem(KEY)
     .then((raw) => {
       let saved: Partial<Prefs> = {};
@@ -90,14 +98,21 @@ type PrefsPatch = Partial<Omit<Prefs, 'notifications'>> & { notifications?: Part
 
 /** A function patch reads the prefs as they are once loaded, so quick toggles never undo each other. */
 export async function updatePrefs(patch: PrefsPatch | ((p: Prefs) => PrefsPatch)): Promise<void> {
+  if (currentAccount().demo) {
+    const changes = typeof patch === 'function' ? patch(demoPrefs) : patch;
+    demoPrefs = { ...demoPrefs, ...changes, notifications: { ...demoPrefs.notifications, ...changes.notifications } };
+    for (const l of listeners) l();
+    return;
+  }
   await loadPrefs(); // never overwrite the stored copy with defaults
+  if (currentAccount().demo) return;
   if (typeof patch === 'function') patch = patch(current);
   set({ ...current, ...patch, notifications: { ...current.notifications, ...patch.notifications } });
   await AsyncStorage.setItem(KEY, JSON.stringify(current));
 }
 
 export function getPrefs(): Prefs {
-  return current;
+  return currentAccount().demo ? demoPrefs : current;
 }
 
 export function subscribePrefs(listener: () => void): () => void {

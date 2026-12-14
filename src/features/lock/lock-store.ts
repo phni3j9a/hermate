@@ -1,4 +1,5 @@
 import * as Auth from 'expo-local-authentication';
+import { currentAccount } from '../../storage/account-data';
 import * as SecureStore from 'expo-secure-store';
 import { useSyncExternalStore } from 'react';
 import { Alert, AppState, NativeModules, Platform } from 'react-native';
@@ -29,7 +30,7 @@ async function protect(enabled: boolean) {
 }
 
 export async function loadLock() {
-  if (state.busy || state.settings) return;
+  if (currentAccount().demo || state.busy || state.settings) return;
   update({ busy: true, error: '' });
   try {
     const settings = parseLock(await SecureStore.getItemAsync(KEY));
@@ -96,6 +97,7 @@ export async function authenticateStepUp(promptMessage: string) {
 
 // A settings change or, with no argument, an unlock. Serialize both through the same prompt guard.
 export async function changeLock(next?: LockSettings) {
+  if (next && currentAccount().demo) return;
   if (authenticating || state.busy || AppState.currentState !== 'active') return;
   if (state.since !== null) onLockAppState('active');
   const { settings, locked } = state;

@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getRandomBytesAsync } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from '../hermes/push/crypto';
+import { currentAccount } from './account-data';
 import { scopeOf } from './account-scope';
 import { prune, TTL, type Draft } from './drafts-logic';
 
@@ -23,8 +24,9 @@ export function createDraftStore() {
     const current = generation;
     try {
       const blob = await AsyncStorage.getItem(BLOB);
+      if (currentAccount().demo) return;
       const secret = blob && await SecureStore.getItemAsync(KEY);
-      if (current !== generation) return;
+      if (current !== generation || currentAccount().demo) return;
       if (!blob) return;
       try {
         const wire = fromBase64(blob);
@@ -49,16 +51,19 @@ export function createDraftStore() {
   async function persist(current: number) {
     if (current !== generation) return;
     if (memoryOnly) return;
+    if (currentAccount().demo) { dirty = true; return; }
     prune(entries, Date.now());
     if (!entries.size) return AsyncStorage.removeItem(BLOB);
     if (!key) {
       const bytes = await getRandomBytesAsync(32);
       if (current !== generation) return;
+      if (currentAccount().demo) { dirty = true; return; }
       await SecureStore.setItemAsync(KEY, toBase64(bytes));
       key = bytes;
     }
     const nonce = await getRandomBytesAsync(12);
     if (current !== generation) return;
+    if (currentAccount().demo) { dirty = true; return; }
     const sealed = gcm(key, nonce).encrypt(utf8Encode(JSON.stringify([...entries])));
     const wire = new Uint8Array(12 + sealed.length);
     wire.set(nonce);
@@ -67,6 +72,7 @@ export function createDraftStore() {
   }
 
   function flush() {
+    if (currentAccount().demo) return writes;
     clearTimeout(timer);
     timer = undefined;
     if (dirty) {
@@ -84,17 +90,18 @@ export function createDraftStore() {
   }
 
   return {
-    load: () => loaded ??= load(),
+    load: () => currentAccount().demo ? Promise.resolve() : loaded ??= load(),
     flush,
     // A late send failure or scroll callback from a signed-out screen cannot repopulate the store.
     open(id: string | null) {
+      if (currentAccount().demo) id = null;
       const current = generation;
       function read() {
-        const entry = id && current === generation ? entries.get(id) : undefined;
+        const entry = id && current === generation && !currentAccount().demo ? entries.get(id) : undefined;
         return entry && Date.now() - entry.updatedAt < TTL ? entry : undefined;
       }
       function update(patch: Partial<Pick<Draft, 'text' | 'reading'>>) {
-        if (!id || current !== generation) return;
+        if (!id || current !== generation || currentAccount().demo) return;
         const old = read();
         const entry = { ...old, ...patch, updatedAt: Date.now() };
         if (entry.text === old?.text && entry.reading === old?.reading) return;
@@ -110,6 +117,7 @@ export function createDraftStore() {
   };
 
   function retain(scope: string | null, previous: string | null = null) {
+    if (currentAccount().demo) return writes;
     generation++;
     if (scope) {
       for (const id of entries.keys()) {

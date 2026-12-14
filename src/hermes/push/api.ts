@@ -1,6 +1,7 @@
 // HTTP for push: the Gateway's pairing route (hermes-mobile-app-connector dashboard/pair_api.py) and the
 // self-hosted relay's device API (relay/, Issue #17). Pure TS so bun tests run it against fake transports.
 // Never log or put in an error message: install_key, preview_key or the FCM token.
+import { currentAccount } from '../../storage/account-data';
 import { PUSH_PAIR_PATH, type HermesClient } from '../transport/client';
 import type { Prefs } from '../../storage/prefs-store';
 
@@ -182,6 +183,7 @@ export interface RelayOptions {
 async function relayRequest(
   relayUrl: string, installKey: string, path: string, init: { method: string; body?: unknown }, options: RelayOptions = {},
 ): Promise<Record<string, unknown>> {
+  if (currentAccount().demo) throw Error('デモモードでは利用できません');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 10_000);
   let response: Response;

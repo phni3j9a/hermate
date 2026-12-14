@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { BotFace, Card, HeaderBack, ScreenHeader, SegmentedControl, Separator, Spinner, Tap, faceOf, useHeaderPad } from '../../components';
+import { DEMO_UNAVAILABLE } from '../../hermes/demo/backend';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ImageGenerateParams, ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
@@ -73,6 +74,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
   }
 
   async function generate() {
+    if (client.getSnapshot().demo) return toast.show(DEMO_UNAVAILABLE);
     if (busy) return;
     setBusy(true);
     try {
@@ -91,6 +93,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
   }
 
   async function pick(camera: boolean) {
+    if (client.getSnapshot().demo) return toast.show(DEMO_UNAVAILABLE);
     try {
       if (camera || Platform.OS !== 'android') {
         const perm = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
