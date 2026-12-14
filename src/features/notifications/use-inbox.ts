@@ -9,7 +9,7 @@ import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { liveBotSession } from '../bots/use-bot';
-import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held } from './inbox-api';
+import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held, type InboxChoice } from './inbox-api';
 import {
   needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
 } from './inbox-model';
@@ -172,7 +172,7 @@ class InboxStore {
     return done.filter((d) => d.status === 'fulfilled').length;
   };
 
-  answer = async (card: ApprovalCard, choice: 'once' | 'deny') => {
+  answer = async (card: ApprovalCard, choice: InboxChoice) => {
     const status = await answerApproval(this.client, card, choice, heldByBotChat);
     this.set({ approvals: this.snap.approvals.filter(a =>
       a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });

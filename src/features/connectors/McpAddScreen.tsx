@@ -15,6 +15,7 @@ import { useHermesClient } from '../../hermes/client-context';
 import type { McpCatalogEntry } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { Icon } from './icons';
 import { Field, HeaderAction, McpTile, Loading, Note, Notice, PlusCircleButton, Radio, SearchField } from './parts';
 import { useRemote } from './use-connectors';
@@ -68,8 +69,9 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
     const featured = templateId ? all.find((e) => e.name === templateId) : undefined;
     return featured ? [featured, ...all.filter((e) => e !== featured)] : all;
   }, [catalog.data, q, templateId]);
-  const addPreset = (entry: McpCatalogEntry) => {
-    if (adding) return;
+  const authorize = useStepUp(p, tab, rows, name, how, url, auth, key, cmd, catalog.connected);
+  const addPreset = async (entry: McpCatalogEntry) => {
+    if (adding || !await authorize('MCP サーバーを追加する')) return;
     setAdding(entry.name);
     setError(null);
     addMcpServer(client, { name: entry.name, preset: entry.name }, p).then(
@@ -83,8 +85,8 @@ export function McpAddScreen({ navigation, route }: RootScreenProps<'McpAdd'>) {
   const nameBad = !!name.trim() && !validServerName(name);
   const urlBad = !!url.trim() && !validServerUrl(url);
   const valid = validServerName(name) && (how === 'url' ? validServerUrl(url) && (auth !== 'key' || !!key.trim()) : !!parsed.command);
-  const submit = () => {
-    if (!valid || saving) return;
+  const submit = async () => {
+    if (!valid || saving || !await authorize('MCP サーバーを追加する')) return;
     const draft: McpServerDraft = how === 'url'
       ? { name, url, auth: auth === 'oauth' ? 'oauth' : undefined, apiKey: auth === 'key' ? key : undefined }
       : { name, command: parsed.command, args: parsed.args };

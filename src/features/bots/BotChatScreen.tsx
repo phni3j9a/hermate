@@ -21,6 +21,7 @@ import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { compressSession, runCommand, uuid } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
@@ -509,16 +510,19 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }, [client, profile, setOwn, toast]);
 
+  const authorize = useStepUp(profile, client);
   const respond = useCallback(async (card: Prompt, value: string) => {
     const id = sid.current;
     if (!id) return;
     const approval = card.kind === 'approval';
+    if (approval && value === 'always' && !await authorize('ツールの実行を常に許可する', () =>
+      alive.current && id === sid.current && cardsRef.current.includes(card))) return;
     try {
       await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
         execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
       setCards((cs) => cs.filter((c) => c.prompt_id !== card.prompt_id));
     } catch (e) { toast(sendError(e)); }
-  }, [client, profile, toast]);
+  }, [client, profile, toast, authorize]);
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);

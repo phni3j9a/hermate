@@ -21,6 +21,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { DisplayLease, DisplayLeasePayload, DisplayStatus } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { BotAvatar } from '../bots/BotAvatar';
 import { useBot } from '../bots/use-bot';
 
@@ -181,12 +182,16 @@ function Viewer({ route, navigation, origin }: Props & { origin: string | null }
   const title = unavailable ? 'コンピューターを利用できません' : lost ? '画面の中継が切れました' : mode === 'you' ? 'あなたが操作しています' : `${bot.name}のデスクトップ`;
   const blocker = status?.image_switch ? `デスクトップ対応のイメージ（${status.image_switch.target_image}）への切り替えが必要です。` : status?.missing.length ? `必要なソフトウェアがありません：${status.missing.join('、')}` : status?.blocker?.startsWith('Not enough free memory') ? `空きメモリが足りません（利用可能：${status.memory_available_mb} MB）。` : status?.blocker;
   const detail = unavailable ? blocker || (!status?.supported ? 'この環境には対応していません。' : 'デスクトップのセットアップが必要です。') : lost || (mode === 'you' ? `画面をタップするとクリックできます。その間、${bot.name}は画面を使えません。` : off ? `起動すると、${bot.name}の動きを見守り、必要なときに操作を引き継げます。` : '操作を引き継ぐと、画面に入力できます。');
+  const authorize = useStepUp(profile, mode, url, live, lost);
   const primaryAction = () => void action(async () => {
-    if (off) apply(await api.displayStart(client, profile));
-    else if (lost) { retries.current = 0; await refresh(); if (alive.current) reconnect(); }
+    if (off) {
+      if (await authorize('Computer Use を開始する')) apply(await api.displayStart(client, profile));
+    } else if (lost) { retries.current = 0; await refresh(); if (alive.current) reconnect(); }
     else if (mode === 'you') lease((await api.displayRelease(client, profile, viewer.current.id)).lease);
     else {
       const id = viewer.current.id, activeSession = session.current;
+      if (!await authorize('Computer Use の操作を引き継ぐ', () =>
+        alive.current && activeSession === session.current && id === viewer.current.id)) return;
       const result = await api.displayAcquire(client, profile, id);
       if (!alive.current || activeSession !== session.current) await api.displayRelease(client, profile, id);
       else lease(result.lease);

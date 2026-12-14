@@ -17,6 +17,7 @@ import { mcpAuthLabel, mcpBadge, mcpPhase, mcpTransportLabel, type Badge } from 
 import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, MONO, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { KeyboardSheet } from '../vault/parts';
 import { Icon } from './icons';
 import {
@@ -103,7 +104,9 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
   }, [phase, mcp.connected, probe.kind, probeError, runTest]);
 
   // ---------------------------------------------------------------- OAuth sign-in
-  const startSignIn = () => {
+  const authorize = useStepUp(p, name, server, mcp.connected, signIn, pasted, keyOpen, key, envVar, ask);
+  const startSignIn = async () => {
+    if (!await authorize('MCP サーバーにサインインする')) return;
     run.current?.abort();
     const ac = new AbortController();
     run.current = ac;
@@ -137,8 +140,9 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
     setSignIn(SIGNED_OUT);
     setPasted('');
   };
-  const sendRedirect = () => {
+  const sendRedirect = async () => {
     if (!signIn.sessionId || !pasted.trim() || relay.busy) return;
+    if (!await authorize('MCP サーバーの認証を完了する')) return;
     setRelay({ busy: true, sent: false, error: null });
     relayMcpRedirect(client, name, signIn.sessionId, pasted, p).then(
       () => setRelay({ busy: false, sent: true, error: null }),
@@ -151,8 +155,9 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
 
   // ---------------------------------------------------------------- API key, delete
   const closeKey = () => { setKeyOpen(false); setKey(''); setEnvVar(''); };
-  const saveKey = () => {
+  const saveKey = async () => {
     if (!mcp.connected || !key.trim() || keyState.busy || badEnv) return;
+    if (!await authorize('MCP サーバーの API キーを保存する')) return;
     setKeyState(s => ({ ...s, busy: true, error: null }));
     setMcpApiKey(client, name, key.trim(), p, server?.command ? envVar : undefined).then(
       () => {
@@ -163,7 +168,8 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
       (e: unknown) => setKeyState(s => ({ ...s, busy: false, error: describeError(e, 'キーを保存できませんでした') })),
     );
   };
-  const remove = () => {
+  const remove = async () => {
+    if (!await authorize('MCP サーバーを削除する')) return;
     setAsk(false);
     setRemoving(true);
     setFailure(null);

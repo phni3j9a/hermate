@@ -8,6 +8,7 @@ import { parseRoutineName } from '../../hermes/routines/routine-format';
 import type {
   ApprovalPendingResult, CanonicalSnapshot, InboxListResult, InboxReadResult, PromptResponseResult, SessionActiveItem, SessionActiveListResult,
 } from '../../hermes/vendor/gateway-contract.generated';
+import { currentAccount } from '../../storage/account-data';
 import { mergeEntries, toEntries, type ApprovalCard, type InboxEntry } from './inbox-model';
 
 export type InboxClient = Pick<HermesClient, 'readRpc' | 'writeRpc'>;
@@ -190,16 +191,22 @@ export async function locatePrompt(
   }
 }
 
+export type InboxChoice = 'once' | 'deny' | 'always';
 type AnswerCard = Pick<ApprovalCard, 'sessionId' | 'profile' | 'requestId' | 'generation'>;
 
 function respond(
-  client: InboxClient, card: AnswerCard, response: { choice: 'once' | 'deny' } | { answer: string }, held = NONE,
+  client: InboxClient, card: AnswerCard, response: { choice: InboxChoice } | { answer: string }, held = NONE,
 ) {
   const { profile } = card;
   const kind = 'choice' in response ? 'approval' : 'clarify';
+  const { epoch } = currentAccount();
   return withSession<PromptResponseResult['status']>(client, profile, card.sessionId, async snap => {
     const prompt = snap.prompts?.find(p => p.kind === kind && p.prompt_id === card.requestId);
     if (!prompt || (card.generation !== undefined && card.generation !== prompt.execution_generation)) return 'already_resolved';
+    if (epoch !== currentAccount().epoch) return 'already_resolved';
+    if ('choice' in response && response.choice === 'always' && prompt.choices?.length && !prompt.choices.includes('always')) {
+      return 'already_resolved';
+    }
     const res = await client.writeRpc<PromptResponseResult>(`${kind}.respond`, {
       session_id: snap.session_id, execution_generation: prompt.execution_generation, prompt_id: prompt.prompt_id, ...response, profile,
     });
@@ -207,7 +214,7 @@ function respond(
   }, held);
 }
 
-export function answerApproval(client: InboxClient, card: AnswerCard, choice: 'once' | 'deny', held = NONE) {
+export function answerApproval(client: InboxClient, card: AnswerCard, choice: InboxChoice, held = NONE) {
   return respond(client, card, { choice }, held);
 }
 

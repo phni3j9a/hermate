@@ -20,6 +20,7 @@ import { SOURCE_STATE_LABEL, vaultProfile, type VaultSourceRow } from '../../her
 import type { McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
 import type { MainTabScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
 import { UnlockSheet } from '../vault/UnlockSheet';
 import { Icon } from './icons';
@@ -64,6 +65,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
   const vaultSub = loginCount == null ? 'ログイン' : loginCount ? `ログイン ${loginCount} 件` : '空';
   const [unlock, setUnlock] = useState<VaultSourceRow | null>(null);
   const flow = useConnectFlow(undefined, () => void apps.reload());
+  const authorize = useStepUp(apps.data, apps.connected);
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<Mode>('all');
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -169,7 +171,9 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
         </TwoLine>
         {waiting ? null : action?.kind === 'reconnect' ? (
           <RowPill label={action.label} accessibilityLabel={`${item.name} を再接続`}
-            onPress={() => flow.start(item.slug, { reconnect: true })} />
+            onPress={async () => {
+              if (await authorize('コネクタを再接続する')) flow.start(item.slug, { reconnect: true });
+            }} />
         ) : (
           <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
         )}

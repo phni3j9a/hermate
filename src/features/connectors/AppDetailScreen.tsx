@@ -17,7 +17,9 @@ import {
 import { useHermesClient } from '../../hermes/client-context';
 import type { ConnectorAccountRow } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
+import { currentAccount } from '../../storage/account-data';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { Icon } from './icons';
 import {
   DangerLink, LayerPress, Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, RowPill, Section, Field, spaced, StatusLine, Waiting,
@@ -68,12 +70,14 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
     setAcct({ row, open: true });
   };
   const closeAccount = () => setAcct((s) => ({ ...s, open: false }));
-  const saveAlias = () => {
+  const authorize = useStepUp(p, slug, item, accounts.data, acct, alias, connect, newAlias, ask);
+  const saveAlias = async () => {
     const row = acct.row;
     const next = alias.trim();
     if (!row || !next || next === (row.alias ?? '') || saving) return;
     const problem = aliasProblem(next, accts, row.connection_id);
     if (problem) return setSheetError(problem);
+    if (!await authorize('コネクタの呼び名を変更する')) return;
     setSaving(true);
     setSheetError(null);
     renameAccount(client, row.connection_id, next, p).then(
@@ -93,9 +97,10 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   };
   // A further account needs its own alias (the gateway's `alias` names the account a connect adds).
   const addProblem = connect.mode.kind === 'add' ? aliasProblem(newAlias.trim(), accts) : null;
-  const go = () => {
+  const go = async () => {
     const m = connect.mode;
     if (m.kind === 'add' && addProblem) return;
+    if (!await authorize('コネクタを接続する')) return;
     flow.start(slug, m.kind === 'reconnect' ? { reconnect: true, address: { connectionId: m.account.connection_id } }
       : m.kind === 'add' ? { address: { alias: newAlias.trim() } } : {});
   };
@@ -106,11 +111,11 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
     flow.reset();
   }, [flow.step, flow.reset]);
 
-  const removeOne = () => {
+  const removeOne = async () => {
     const row = acct.row;
+    if (!row || !await authorize('コネクタのアカウントを外す')) return;
     setAsk(null);
     closeAccount();
-    if (!row) return;
     setFailure(null);
     removeAccount(client, row.connection_id, p).then(reloadLinks, (e: unknown) => {
       setFailure(describeError(e, 'アカウントを外せませんでした'));
@@ -118,11 +123,16 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
     });
   };
   const removeAll = async () => {
+    if (!await authorize('コネクタの接続をすべて解除する')) return;
+    const { epoch } = currentAccount();
     setAsk(null);
     setRemoving(true);
     setFailure(null);
     try {
-      for (const a of accts) await removeAccount(client, a.connection_id, p);
+      for (const a of accts) {
+        if (epoch !== currentAccount().epoch) return;
+        await removeAccount(client, a.connection_id, p);
+      }
       reloadLinks();
       navigation.goBack();
     } catch (e) {
@@ -148,8 +158,10 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
     setRules(v);
   }, [policy.data, slug]);
 
-  const flip = (tool: string, allow: boolean) => {
+  const flip = async (tool: string, allow: boolean) => {
     if (!rules || rules.revision == null) return;
+    if (!await authorize('コネクタの操作権限を変更する')) return;
+    const { epoch } = currentAccount();
     const next = allow ? latest.current.filter((t) => t !== tool) : [...new Set([...latest.current, tool])];
     latest.current = next;
     setRules((r) => (r ? { ...r, disabled: next } : r));
@@ -160,6 +172,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
       const want = latest.current;
       const base = confirmed.current;
       try {
+        if (epoch !== currentAccount().epoch) return;
         if (!base?.revision) throw Error('read-only');
         const r = await setDisabledTools(client, slug, want, base.revision, p);
         confirmed.current = { disabled: want, revision: r.revision };

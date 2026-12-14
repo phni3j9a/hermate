@@ -11,6 +11,7 @@ import {
 } from '../../hermes/connectors/connectors-format';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { Icon } from './icons';
 import { Loading, Logo, MainButton, Note, Notice, NOUS_NEEDED, PlusCircleButton, RowPill, SearchField, Section, spaced, StatusLine, TwoLine } from './parts';
 import { useApps, useConnectFlow } from './use-connectors';
@@ -120,6 +121,7 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
   const none = items.length > 0 && !sections.length;
   const sel = sheet.item;
   const current = sel ? items.find((i) => i.slug === sel.slug) ?? sel : null;
+  const authorize = useStepUp(profile, sheet, apps.data, apps.connected);
   const again = sel ? appAction(sel.phase)?.kind === 'reconnect' : false;
   const linkedAccount = flow.outcome?.target?.connection_id
     ? current?.accounts.find((a) => a.connection_id === flow.outcome?.target?.connection_id)?.label
@@ -202,7 +204,9 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
             <Note style={{ marginTop: 10 }}>{'許可する操作は、つないだあとで\n1 つずつ切り替えられます。'}</Note>
             {flow.step === 'failed' && flow.error ? <Notice tone="error" text={flow.error} style={{ marginTop: 10 }} /> : null}
             <MainButton label={flow.step === 'failed' ? 'もう一度試す' : 'ブラウザで続ける'} icon={flow.step === 'failed' ? 'refresh-cw' : 'external-link'}
-              disabled={!apps.connected} onPress={() => flow.start(current.slug, { reconnect: again })} style={{ marginTop: 14 }} />
+              disabled={!apps.connected} onPress={async () => {
+                if (await authorize('コネクタを接続する')) flow.start(current.slug, { reconnect: again });
+              }} style={{ marginTop: 14 }} />
           </>
         )}
       </BottomSheet>

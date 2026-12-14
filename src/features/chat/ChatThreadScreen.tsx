@@ -13,6 +13,7 @@ import { composerText, FOLLOW_LATEST } from '../../storage/drafts-logic';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { reasoningLevelOf, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ModelMenu, ModelPill, useModelMenu } from './ModelMenu';
@@ -270,13 +271,16 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     toBottom();
   }, [toBottom]);
   const onOpenTool = useCallback((key: string) => setToolKey(key), []);
+  const authorize = useStepUp(state.sessionId, state.generation, connected);
   const onApproval = useCallback(
     async (p: PendingPrompt, choice: ApprovalChoice) => {
+      if (choice === 'always' && !await authorize('ツールの実行を常に許可する', () =>
+        live.current.state.prompts.includes(p))) return;
       const a = makeAnchor(live.current.state.items, p, choice);
       if (a) anchors.set(p.prompt_id, a);
       await live.current.answerApproval(p, choice);
     },
-    [anchors],
+    [anchors, authorize],
   );
   const onClarify = useCallback(
     async (p: PendingPrompt, answer: string) => {

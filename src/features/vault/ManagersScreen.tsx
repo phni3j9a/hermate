@@ -14,6 +14,7 @@ import {
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
 import { Loading, Note, Notice, RowPill, TwoLine } from '../connectors/parts';
+import { useStepUp } from '../lock/use-step-up';
 import { VaultIcon } from './parts';
 import { UnlockSheet } from './UnlockSheet';
 import { useVaultSources } from './use-vault';
@@ -43,7 +44,10 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
     );
   };
   const lock = (s: VaultSourceRow) => write(s.name, lockSource(client, s.name, profile));
-  const toggle = (s: VaultSourceRow, on: boolean) => write(s.name, setSourceEnabled(client, s.name, on, profile), on);
+  const authorize = useStepUp(profile, sources.data, sources.connected);
+  const toggle = async (s: VaultSourceRow, on: boolean) => {
+    if (await authorize('保管庫の連携を変更する')) write(s.name, setSourceEnabled(client, s.name, on, profile), on);
+  };
 
   const connected = sources.connected;
   const back = <HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />;

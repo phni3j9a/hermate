@@ -138,6 +138,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
         <View style={{ paddingHorizontal: 16, gap: 8 }}>
           {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
           {error ? <Notice tone="error" text={error} action="再試行" onAction={reloadAll} /> : null}
+          <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>保管庫の秘密情報は接続先の Hermes Gateway に送信・保存されます。信頼できる自分のサーバーでのみ使用してください。</Text>
           <SegmentedControl label="種類" options={TABS} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
           {all.length ? <SearchField value={q} onChangeText={setQ} placeholder={`${kind}を検索`} /> : null}
         </View>

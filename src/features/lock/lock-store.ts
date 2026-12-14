@@ -64,9 +64,21 @@ export function onLockAppState(status: typeof AppState.currentState, mounting = 
   }
 }
 
+// Share the PIN Activity exemption only while the native prompt is on screen.
+export async function authenticateStepUp(promptMessage: string) {
+  if (authenticating || state.busy || state.locked || AppState.currentState !== 'active') return false;
+  authenticating = true;
+  try {
+    const result = await Auth.authenticateAsync({ promptMessage, cancelLabel: 'キャンセル', disableDeviceFallback: false });
+    return result.success;
+  } finally {
+    authenticating = false;
+  }
+}
+
 // A settings change or, with no argument, an unlock. Serialize both through the same prompt guard.
 export async function changeLock(next?: LockSettings) {
-  if (state.busy || AppState.currentState !== 'active') return;
+  if (authenticating || state.busy || AppState.currentState !== 'active') return;
   if (state.since !== null) onLockAppState('active');
   const { settings, locked } = state;
   if (!settings) return;

@@ -396,6 +396,16 @@ assert.deepEqual(inboxProfiles(undefined, ['a', 'b']), ['a', 'b']);
     ['write', 'approval.respond', { session_id: 's2', execution_generation: 4, prompt_id: 'r1', choice: 'once', profile: 'hermate-test' }],
     ['write', 'session.detach', { session_id: 's2', subscription_id: 'sub', profile: 'hermate-test' }],
   ]);
+  // A refreshed prompt may no longer allow permanent approval.
+  assert.equal(await answerApproval(client, cards[0], 'always'), 'already_resolved');
+  assert.deepEqual(calls.slice(-2).map(c => c[1]), ['session.resume', 'session.detach']);
+  const allowed = fake({ rpc: m => m === 'session.resume'
+    ? { session_id: 's2', subscription_id: 'sub', prompts: [{ kind: 'approval', prompt_id: 'r1', execution_generation: 4, choices: ['always'] }] }
+    : { status: 'resolved' } });
+  assert.equal(await answerApproval(allowed.client, cards[0], 'always'), 'resolved');
+  assert.deepEqual(allowed.calls[1].slice(1, 3), ['approval.respond', {
+    session_id: 's2', execution_generation: 4, prompt_id: 'r1', choice: 'always', profile: 'hermate-test',
+  }]);
   // an approval already answered elsewhere: no respond, still detached
   const gone = fake({ rpc: (m) => (m === 'session.resume' ? { session_id: 's2', subscription_id: 'sub', prompts: [] } : {}) });
   assert.equal(await answerApproval(gone.client, card, 'deny'), 'already_resolved');

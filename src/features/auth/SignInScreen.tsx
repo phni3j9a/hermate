@@ -109,7 +109,7 @@ export function SignInScreen() {
             style={{ marginTop: 18, fontSize: 28, ...fontStyle('700'), lineHeight: 36, letterSpacing: -0.28, color: theme.fg }}>
             Hermate
           </Text>
-          <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>自分の Hermes サーバーにつないで使います</Text>
+          <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>ユーザー名・パスワード・会話は接続先の Hermes Gateway に送信されます。信頼できる自分のサーバーにだけ接続してください。</Text>
         </View>
 
         <View style={{ marginTop: 28 }}>
