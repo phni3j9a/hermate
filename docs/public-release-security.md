@@ -99,7 +99,7 @@ Hermate 本体に、利用統計やクラッシュ情報を開発者へ送るテ
 
 ### Play ビルドの分離
 
-- `HERMATE_PLAY_RELEASE=1` では `google-services.json` を無視し、Push のネイティブ実装と `expo-notifications` の自動リンクを除外する。Firebase / FCM、受信サービス、Push 設定、トークン取得・再登録、リレー通信は使わない。Gateway から直接読む受信トレイは両版で使える。
+- `HERMATE_PLAY_RELEASE=1` では `google-services.json` を無視し、Push のネイティブ実装、`expo-notifications` の自動リンクと（prebuild が自動適用する分も含む）Config Plugin を除外する。Firebase / FCM、受信サービス、Push 設定、トークン取得・再登録、リレー通信は使わない。Gateway から直接読む受信トレイは両版で使える。
 - [ビルド手順](../README.md#google-play-用の-aab) のとおり切り替え時は clean prebuild が必要。Play 署名は `HERMATE_UPLOAD_STORE_FILE`、`HERMATE_UPLOAD_STORE_PASSWORD`、`HERMATE_UPLOAD_KEY_ALIAS`、`HERMATE_UPLOAD_KEY_PASSWORD` を環境から取得し、不足時は停止する。デバッグ鍵にフォールバックしない。
 - 両版とも `allowBackup=false` とし SecureStore のバックアップ除外規則も維持する。重ね合わせ表示、外部ストレージ読み取り、バックグラウンド再生・録音用のサービス権限を使わない。
   写真・ファイルはシステムの選択画面を使う。Android 9 以前のカメラ起動時だけ `expo-image-picker` が書き込み権限を要求するため `WRITE_EXTERNAL_STORAGE` は API 28 までに制限する。

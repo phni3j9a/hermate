@@ -10,7 +10,7 @@ import configure from '../app.config';
 import withRecentsProtection from '../plugins/withRecentsProtection';
 import withLegacyCameraPermission from '../plugins/withLegacyCameraPermission';
 import { applyReleaseSigning } from '../plugins/withReleaseSigning';
-import { excludeNotifications } from '../plugins/withoutPush';
+import withoutPush, { excludeNotifications } from '../plugins/withoutPush';
 
 const platformProjectRoot = await mkdtemp(join(tmpdir(), 'hermate-release-'));
 const modRequest = { platformProjectRoot };
@@ -81,6 +81,8 @@ try {
   assert.equal(settings, "expoAutolinking.exclude = ['expo-notifications']\nexpoAutolinking.useExpoModules()\n");
   assert.equal(excludeNotifications(settings), settings);
   assert.throws(() => excludeNotifications(''), /anchor/);
+  // Blocks prebuild's auto-applied expo-notifications config plugin (it only runs when no same-named plugin ran).
+  assert.equal(withoutPush({ _internal: {} })._internal.pluginHistory['expo-notifications'].version, 'UNVERSIONED');
 
   const modResults = { manifest: { $: {}, application: [{ $: { 'android:name': '.MainApplication' } }] } };
   AndroidConfig.AllowBackup.setAllowBackup(play, modResults);
