@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
 import { GatewaySession } from '../src/hermes/transport/session';
+import { enterDemoAccount } from '../src/storage/account-data';
 import {
   decryptSealedPreview, encryptSealedPreview, fromBase64, toBase64, utf8Decode, utf8Encode,
 } from '../src/hermes/push/crypto';
@@ -327,6 +328,23 @@ assert.equal((calls.at(-1)?.body as { fcm_token: string }).fcm_token, 'fcm-token
 assert.equal(await syncRelayDevice(deps()), 'fcm-token-1');
 assert.deepEqual(calls.at(-1)?.body, { device_id: on.creds!.deviceId, fcm_token: 'fcm-token-1', platform: 'android', label: 'Pixel 3',
   prefs: { reply: false, approval: true, routine: false } });
+
+// A register that lands after sign-out, during a demo, is undone only once the demo is over (no relay call from it).
+let started!: () => void, land!: () => void;
+const fetching = new Promise<void>((r) => { started = r; }), gate = new Promise<void>((r) => { land = r; });
+const late = syncRelayDevice({ ...deps(), fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+  started(); await gate; return relayFetch(input, init);
+}) as typeof fetch });
+await fetching;
+const leaveDemo = enterDemoAccount();
+land();
+await new Promise((r) => setTimeout(r, 10));
+assert.equal(calls.at(-1)?.method, 'POST');
+leaveDemo();
+assert.equal(await late, null);
+assert.equal(calls.at(-1)?.method, 'DELETE');
+assert(!devices.has(`${on.creds!.installId}:${on.creds!.deviceId}`));
+assert.equal(await syncRelayDevice(deps()), 'fcm-token-1'); // registered again for the checks below
 
 // The Gateway was re-paired elsewhere with another key: the stored key conflicts, so the Gateway's key is adopted.
 gatewayKey = 'rotated-install-key-0123456789abcdefABCDEF';

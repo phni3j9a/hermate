@@ -1,7 +1,7 @@
 // The D-Push flows (check / start / stop / test / re-sync) over injected dependencies, so bun tests drive them with
 // fakes. src/features/notifications/use-push.ts wires the real ones (expo-notifications, secure store, native bridge).
 import type { HermesClient } from '../transport/client';
-import { currentAccount } from '../../storage/account-data';
+import { currentAccount, outsideDemo } from '../../storage/account-data';
 import { scopeOf } from '../../storage/account-scope';
 import type { Prefs } from '../../storage/prefs-store';
 import {
@@ -251,9 +251,10 @@ export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<s
     prefs: relayPrefsOf(deps.prefs().notifications),
   }, { fetchImpl: deps.fetchImpl });
   if (stale()) {
-    // A trip through the demo invalidates callbacks, not the saved device's registration.
-    const owner = currentAccount();
-    if (owner.demo || (generation === stopGeneration && account.scope && account.scope === owner.scope)) return null;
+    // The relay is never contacted from a demo: decide once the real account (or nobody) is back.
+    await outsideDemo();
+    // A round trip through the demo alone invalidates callbacks, not the saved device's registration.
+    if (generation === stopGeneration && account.scope && account.scope === currentAccount().scope) return null;
     await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
     return null;
   }

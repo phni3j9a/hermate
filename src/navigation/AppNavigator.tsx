@@ -123,6 +123,8 @@ function gateOf(state: ConnectionState, signingIn: boolean): 'auth' | 'app' {
   return signingIn || state === 'signed_out' || state === 'auth_expired' ? 'auth' : 'app';
 }
 
+const DEMO_BAR = 44;
+
 export function AppNavigator() {
   const client = useHermesClient();
   const insets = useSafeAreaInsets();
@@ -221,12 +223,15 @@ export function AppNavigator() {
       </Stack.Navigator>
     </NavigationContainer>
   );
+  // The banner overlays the top and screens treat it as status bar, so full-screen modals (own window, top 0) still
+  // clear the real status bar.
   return <>
-    {snap.demo && <View style={{ backgroundColor: theme.fill, paddingTop: insets.top, paddingLeft: insets.left + 16,
-      paddingRight: insets.right, flexDirection: 'row', alignItems: 'center' }}>
+    <SafeAreaInsetsContext.Provider value={snap.demo ? { ...insets, top: insets.top + DEMO_BAR } : insets}>{stack}</SafeAreaInsetsContext.Provider>
+    {snap.demo && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + DEMO_BAR,
+      backgroundColor: theme.fill, paddingTop: insets.top, paddingLeft: insets.left + 16, paddingRight: insets.right,
+      flexDirection: 'row', alignItems: 'center' }}>
       <Text style={{ flex: 1, color: theme.fg, fontSize: 13, ...fontStyle('600') }}>デモモード（オフライン・架空データ）</Text>
-      <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()} style={{ height: 44 }} />
+      <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()} style={{ height: DEMO_BAR }} />
     </View>}
-    <SafeAreaInsetsContext.Provider value={snap.demo ? { ...insets, top: 0 } : insets}>{stack}</SafeAreaInsetsContext.Provider>
   </>;
 }

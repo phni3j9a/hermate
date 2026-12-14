@@ -126,7 +126,6 @@ export async function changeLock(next?: LockSettings) {
       }
     }
     if (next) {
-      if (currentAccount().demo) return;
       if (enabling) await protect(true);
       await SecureStore.setItemAsync(KEY, JSON.stringify(next));
       update({ settings: next });

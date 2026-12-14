@@ -30,6 +30,12 @@ export function enterDemoAccount() {
   return () => change(false);
 }
 
+/** Resolves once no demo is running, i.e. the real account (or nobody) is current again. */
+export const outsideDemo = () => new Promise<void>(resolve => {
+  if (!account.demo) return resolve();
+  const off = onAccountChange(() => { if (!account.demo) { off(); resolve(); } });
+});
+
 // Native writes already dispatched cannot be cancelled. Purge behind them, before the next account reads.
 let tail = Promise.resolve();
 export function accountTask<T>(task: () => Promise<T>) {
