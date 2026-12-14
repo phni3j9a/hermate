@@ -58,8 +58,8 @@ export class GatewaySession {
     this.refreshing = nativeTokens(this.fetchImpl, this.origin, 'refresh', {
       refresh_token: used.refreshToken, provider: used.provider,
     }).then(async tokens => {
-      if ((tokens.subject && used.subject && tokens.subject !== used.subject) ||
-          (tokens.provider && tokens.provider !== used.provider)) throw httpError(401);
+      // The Gateway always names the owner (_bearer_payload); never adopt another or an unnamed one.
+      if (tokens.subject !== used.subject || tokens.provider !== used.provider) throw httpError(401);
       this.bearer = { ...used, ...tokens };
       await this.options.onRotation?.(tokens, used.refreshToken);
     }).finally(() => { this.refreshing = undefined; });
@@ -139,8 +139,7 @@ export async function loginSession(
   // The first advertised provider may be OAuth-only: pick one that takes a password.
   const { providers } = await (await session.request('/api/auth/providers')).json();
   const passwords = (providers as { name?: string; supports_password?: boolean }[] | undefined)?.filter(p => p.supports_password);
-  const first = passwords?.[0]?.name;
-  const provider = passwordProvider === undefined ? first : passwords?.find(p => p.name === passwordProvider)?.name;
+  const provider = passwordProvider === undefined ? passwords?.[0]?.name : passwords?.find(p => p.name === passwordProvider)?.name;
   if (typeof provider !== 'string' || !provider) throw Error('No password login provider');
   await session.request('/auth/password-login', {
     method: 'POST',
@@ -148,7 +147,9 @@ export async function loginSession(
     body: JSON.stringify({ provider, username, password }),
   });
   if (session.jar.size === 0) throw Error('No session cookie');
-  return Object.assign(session, { provider, defaultProvider: provider === first });
+  // Pre-#106 scopes had no provider and the built-in `basic` was the password provider; keep its key by name, not
+  // by list order, so a reordered or added provider can never inherit it.
+  return Object.assign(session, { provider, defaultProvider: provider === 'basic' });
 }
 
 export async function login(

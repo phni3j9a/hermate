@@ -315,6 +315,11 @@ try {
   assert.equal(snap().subject, null); assert.equal(snap().provider, 'directory');
   const directory = scopeOf(snap());
   assert.notEqual(directory, scopeOf(legacy)); assert.notEqual(draftKey(snap(), 'new'), draftKey(legacy, 'new'));
+  // List order never hands the legacy key to another password provider.
+  providers = [nous, { ...basic, name: 'directory' }, basic];
+  await client.signIn(origin, 'alice', 'pw');
+  assert.equal(snap().provider, 'directory'); assert.equal(scopeOf(snap()), directory);
+  providers = [nous, basic, { ...basic, name: 'directory' }];
   await read();
   assert(await client.restoreSession()); assert.equal(scopeOf(snap()), directory);
   assert.equal(saved?.cookies.sid, 'rotated');

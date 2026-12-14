@@ -362,9 +362,12 @@ export class HermesClient {
         if (identity === this.identity && !this.session) { Object.assign(bearer, tokens); return; }
         await this.store(async () => {
           // A disposed session may still have spent the stored token.
-          const stored = await this.options.storage.load();
-          if (stored?.mode !== 'native-bearer' || stored.origin !== origin || stored.refreshToken !== usedRefreshToken) return;
-          try { await this.options.storage.save({ ...stored, ...tokens }); }
+          try {
+            const stored = await this.options.storage.load();
+            if (stored?.mode !== 'native-bearer' || stored.origin !== origin || stored.refreshToken !== usedRefreshToken ||
+                stored.provider !== tokens.provider || stored.subject !== tokens.subject) return;
+            await this.options.storage.save({ ...stored, ...tokens });
+          }
           catch {
             // Never replay a spent refresh token after restart: reuse can revoke the whole session.
             await this.options.storage.clear().catch(() => {});
