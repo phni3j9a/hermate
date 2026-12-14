@@ -7,7 +7,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 - 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（二重送信防止・再接続時の状態復元）。
 - 通常 Chat と Bot Chat でストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力・推論表示・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
 - ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、任意の Android Push（ソースビルドのみ・`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
-- サインイン（パスワードログイン経路 C）、アプリロック、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
+- サインイン（パスワードログイン経路 C）、アプリロック・重要操作の生体認証、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
 
 ## 公開方針
 
@@ -44,6 +44,8 @@ bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、
 bun poc/test-offline-screens.ts # Bot 一覧と履歴検索の未接続・取得失敗・0 件の表示と再試行
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
 bun poc/test-app-lock.ts  # アプリロックの設定保存・復帰時の猶予・通知タップの保留
+bun poc/test-local-data-isolation.ts  # アカウント別の保存・旧データの削除・遅延書き込み・オフラインサインアウト・Push 停止の範囲
+bun poc/test-step-up-auth.ts  # 重要操作の端末認証・対象変更時の中止・画面ロック未設定時の確認・Bot の MCP 切り替え
 bun poc/test-reconnect-events.ts # フォアグラウンド復帰、グループと実行履歴の再読込・購読解除（疑似イベント）
 bun poc/test-theme-contrast.ts  # One Half トークンが build.py と一致し、文字の組み合わせが 4.5:1 以上か
 bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py と一致し、Light / Dark の fill / fill2 タイル上で 3:1 以上か、別名解決、Bot 顔の既定プール
@@ -114,9 +116,12 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
 | `src/storage/drafts-logic.ts`・`drafts-store.ts`・`use-drafts.tsx` | 会話ごとの下書きと読書位置の保存・復元（A-5）。暗号鍵は SecureStore、暗号文は AsyncStorage |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
-| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D）、`artifacts/`（成果物とグループ添付の閲覧・保存）、`lock/`（アプリロック） |
+| `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D）、`artifacts/`（成果物とグループ添付の閲覧・保存）、`lock/`（アプリロック・重要操作の生体認証） |
 
-アプリロック（A-7）は既定オフ。起動時と復帰時（すぐ / 1 分 / 5 分）に端末認証で解除する。`src/features/lock/lock-store.ts` の設定（SecureStore の `hermate.lock.v1`）はサインアウトしても残る。Push の鍵は `src/hermes/push/store.ts` で管理する。
+- サインイン画面と Vault 画面で、資格情報・会話や秘密情報の送信先が接続先の Gateway であることを案内する。
+- 設定 → プライバシーの「アプリロック」（A-7）と「重要操作の生体認証」は独立し、どちらも既定オフ。アプリロックは起動時と復帰時（すぐ / 1 分 / 5 分）に端末認証で解除する。
+- 「重要操作の生体認証」は Vault の解除・変更、API キー・環境変数・MCP・コネクタの変更、Computer Use の開始・引き継ぎ、ツールの「常に許可」と、この設定をオフにするときに端末認証を求める。画面ロック未設定なら確認ダイアログを使う。
+- `src/storage/account-scope.ts`・`account-data.ts` で Chat の検索履歴・Bot のローカル状態・下書きと読書位置を Gateway とユーザー別に管理する。起動時と切り替え確定時は他のアカウント分、サインアウト時は全件を消し、成果物キャッシュも掃除する。端末共通の設定（テーマ・通知・両方の認証設定など）は残す。[保存先と保護範囲](docs/public-release-security.md) を参照。
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
@@ -190,7 +195,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 「1 回」は `in 30m` の形で作る。v0.23.6 は `30m` だけだと繰り返しの間隔として扱う。
 - 実行履歴は HTTP だけ（dev-attach では表示できない旨を出す）。接続後、画面への復帰時・再接続時と `cron.changed` で読み直す。実行の出力は `session.transcript` の最後の応答。
 - 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。一部の Profile が停止中でも、取得できた Profile の承認は表示する。
-- 通知から開くと `session_id`・`request_id` などで該当する承認/質問を特定し、受信トレイで回答できる（S-4、`approval.respond` / `clarify.respond`）。一意に絞れなければ一覧に戻る。`sudo`・秘密値などのサーバー要求にはここから回答しない。
+- 通知から開くと `session_id`・`request_id` などで該当する承認/質問を特定し、受信トレイで回答できる（S-4、`approval.respond` / `clarify.respond`）。一意に絞れなければ一覧に戻る。「常に許可」は Gateway が選択肢に含めた場合だけ表示する。`sudo`・秘密値などのサーバー要求にはここから回答しない。
 - テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
 - Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使い、Bot タブは起動時から読み込む（`lazy: false`。通知から `BotChat` を開くため）ので常に更新される。
 
@@ -229,7 +234,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 - **Firebase**: `google-services.json` はリポジトリに入れない。`HERMATE_GOOGLE_SERVICES_FILE`、無ければ `~/.config/hermate/google-services.json` があるときだけ `app.config.js` が設定に入れる（無い環境でもビルドはできるが、Push は使えない）。
 - **リレー URL**: D-Push の「リレー」で変えられる。既定は、USB 開発（`adb reverse`）なら `http://127.0.0.1:9125`、tailnet の `https://<host>:8444` なら `https://<host>:8445`。
-- **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。「この端末への通知を止める」は、リレーの端末登録と Gateway のペアリングを消し、端末の鍵も消す。
+- **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。登録情報は Gateway・ユーザー名・Profile が一致するときだけ使う。
+- **停止**: 「この端末への通知を止める」とサインアウトは、端末の鍵と登録情報を消し、リレーの自端末登録の解除を試みる。「Gateway の通知ペアリングをすべて解除」は確認後に `DELETE /pair` も送り、対象 Profile の全端末への通知を止める。
 - **Bot 別ミュート（S-3）**: Bot 詳細で通知をオフにすると、復号後にその Bot と判別できた通知を端末で非表示にする。承認・質問などの緊急通知とテスト通知は対象外。FCM の配信自体は止めない。
 - **ビルドの注意**: Gradle の toolchain 自動検出が `javac` を含まない Java 21 の JRE を選ぶと失敗する。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
 
