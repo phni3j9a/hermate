@@ -3,7 +3,7 @@
 ## 脆弱性の報告
 
 **公開 Issue や PR には書かないでください。** GitHub の **Security → Report a vulnerability**（Private Vulnerability Reporting）から非公開で報告してください。
-ボタンが表示されない場合は、詳細を公開せず、窓口の有効化をお待ちください。
+ボタンが表示されない場合は、詳細を書かずに「セキュリティ報告の連絡先を希望」とだけ Issue を作成してください。非公開の連絡手段を案内します。
 
 - 対象バージョンまたはコミット、OS、再現条件、手順、影響を添えてください。
 - 実際のホスト名、Cookie、トークン、鍵、会話本文などは伏せてください。
@@ -29,4 +29,4 @@ loopback または tailnet 内に限定します。ソースビルド向けの�
 
 Use GitHub **Security → Report a vulnerability** (Private Vulnerability Reporting).
 Include the version, reproduction steps and impact. Remove all secrets.
-**Do not open a public issue or PR**, even if private reporting is temporarily unavailable.
+**Do not put details in a public issue or PR.** If the button is unavailable, open an issue titled only "Security contact request" (no details) and we will arrange a private channel.

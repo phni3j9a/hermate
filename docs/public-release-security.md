@@ -56,7 +56,7 @@ Play 向けのログイン方法や審査用デモではない。通信の検証
 | 下書き・読書位置 | AsyncStorage の `hermate.drafts.v1` を AES-GCM で暗号化。鍵は SecureStore | origin + ユーザー名 + 会話で区別。暗号文と鍵は全件で共通 |
 | 最近の検索語 | AsyncStorage の `hermate.chat.recentSearches.v1` | 端末内で共通 |
 | モデル・通知などの設定 | AsyncStorage の `hermate.prefs.v1` | 端末内で共通 |
-| Bot フォルダ・既読・ミュートなど | AsyncStorage の `hermate.bots.v1` | 端末内で共通 |
+| Bot フォルダ・既読・ミュート・Bot 検索の履歴など | AsyncStorage の `hermate.bots.v1` | 端末内で共通 |
 | 成果物の一時ファイル | アプリのキャッシュ `hermate-artifacts` | 共通ディレクトリ。処理後の削除と次回取得時の掃除 |
 | アプリロック設定 | SecureStore の `hermate.lock.v1` | 端末単位。サインアウト後も維持 |
 | 任意の Push 登録情報・鍵 | SecureStore の `hermate.push.v1` | origin・Profile を含む 1 件。ユーザー別ではない |
@@ -64,9 +64,9 @@ Play 向けのログイン方法や審査用デモではない。通信の検証
 `src/storage/`、`src/hermes/client-context.tsx` と `transport/client.ts` の扱い:
 
 - 起動時は保存した Cookie から復元する。認証失効時は Cookie を空にし、再入力用に origin とユーザー名を残す。
-- 明示的なサインアウトでは `/auth/logout` を試み、下書き全件と鍵、保存済み認証情報を消去する。
-  通信に失敗するとサーバー側の失効までは保証できない。
-- 検索語・設定・Bot のローカル状態・成果物キャッシュ・Push 登録はこの消去処理の対象外。
+- 明示的なサインアウトでは `/auth/logout` を試み、下書き全件と鍵、保存済み認証情報の削除を試みる。
+  通信に失敗するとサーバー側の失効は保証できない。端末側の削除失敗もエラーにしないため、ストレージ障害時は残り得る。
+- Chat / Bot の検索語・設定・Bot のローカル状態・成果物キャッシュ・Push 登録はこの消去処理の対象外。
   **サインアウトだけで端末上の利用者データがすべて消えるわけではない**。
 
 ### アプリロック
@@ -74,6 +74,7 @@ Play 向けのログイン方法や審査用デモではない。通信の検証
 `src/features/lock/` で実装。既定 OFF。有効時は起動時と、バックグラウンドからの復帰時に画面を保護する。
 復帰までの猶予は「すぐ / 1 分 / 5 分」。解除には `expo-local-authentication` を使い、端末 PIN なども許可する。
 重要操作のたびに生体認証を求める仕組みではない。
+端末の画面ロック（PIN など）が外されている場合、解除操作時に認証なしでアプリロックを自動で OFF にする。
 
 Android の最近使ったアプリの画面保護は `HermatePushNative.protectRecents` に依存する。
 `poc/test-app-lock.ts` は設定保存・復帰判定・PIN 画面遷移・通知の保留などをモックで検証する。
