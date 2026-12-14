@@ -14,7 +14,7 @@ export interface SocketTicket {
 export interface GatewaySessionOptions {
   bearer?: Bearer;
   now?: () => number;
-  onRotation?: (tokens: NativeTokens) => Promise<void>;
+  onRotation?: (tokens: NativeTokens, usedRefreshToken: string) => Promise<void>;
   cookies?: Record<string, string>;
   onCookiesChanged?: (snapshot: Record<string, string>) => void;
   fetchImpl?: typeof fetch;
@@ -58,8 +58,10 @@ export class GatewaySession {
     this.refreshing = nativeTokens(this.fetchImpl, this.origin, 'refresh', {
       refresh_token: used.refreshToken, provider: used.provider,
     }).then(async tokens => {
+      if ((tokens.subject && used.subject && tokens.subject !== used.subject) ||
+          (tokens.provider && tokens.provider !== used.provider)) throw httpError(401);
       this.bearer = { ...used, ...tokens };
-      await this.options.onRotation?.(tokens);
+      await this.options.onRotation?.(tokens, used.refreshToken);
     }).finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
@@ -132,13 +134,13 @@ export async function loginSession(
   password: string,
   options?: GatewaySessionOptions,
   passwordProvider?: string,
-): Promise<GatewaySession> {
+) {
   const session = new GatewaySession(base, options);
   // The first advertised provider may be OAuth-only: pick one that takes a password.
   const { providers } = await (await session.request('/api/auth/providers')).json();
-  const provider = (providers as { name?: string; supports_password?: boolean }[] | undefined)?.find(
-    (p) => p.supports_password && (passwordProvider === undefined || p.name === passwordProvider),
-  )?.name;
+  const passwords = (providers as { name?: string; supports_password?: boolean }[] | undefined)?.filter(p => p.supports_password);
+  const first = passwords?.[0]?.name;
+  const provider = passwordProvider === undefined ? first : passwords?.find(p => p.name === passwordProvider)?.name;
   if (typeof provider !== 'string' || !provider) throw Error('No password login provider');
   await session.request('/auth/password-login', {
     method: 'POST',
@@ -146,7 +148,7 @@ export async function loginSession(
     body: JSON.stringify({ provider, username, password }),
   });
   if (session.jar.size === 0) throw Error('No session cookie');
-  return session;
+  return Object.assign(session, { provider, defaultProvider: provider === first });
 }
 
 export async function login(

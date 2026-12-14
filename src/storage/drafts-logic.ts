@@ -7,7 +7,7 @@ export const MAX_DRAFTS = 50;
 export const FOLLOW_LATEST = 80;
 
 export function draftKey({ origin, username, issuer, subject }: AccountSnapshot, conversation: string) {
-  if (origin && issuer && subject) return JSON.stringify([origin, subject, conversation, issuer]);
+  if (origin && issuer && (subject ?? username)) return JSON.stringify([origin, subject ?? username, conversation, issuer]);
   return origin && username != null ? JSON.stringify([origin, username, conversation]) : null;
 }
 

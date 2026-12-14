@@ -21,6 +21,7 @@ try {
   assert(!first.kotlin.includes('__APP_PACKAGE__'));
   assert.match(first.kotlin, /class HermateAuthPackage : ReactPackage/);
   assert.match(first.kotlin, /getName\(\) = "HermateLoopbackAuth"/);
+  assert.match(first.kotlin, /try \{\s*peer\.getOutputStream\(\)\.write\(.*\)\s*\} catch \(_: IOException\)/);
   assert.match(first.contents, /import test\.example\.auth\.HermateAuthPackage/);
   assert.match(first.contents, /add\(HermateAuthPackage\(\)\)/);
   assert.deepEqual(await apply(first.contents), first);

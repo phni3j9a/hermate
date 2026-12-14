@@ -57,7 +57,7 @@ export interface Routine {
  * no origin or user, so it goes by the gateway instance.
  */
 export function accountKey(s: Pick<HermesSnapshot, 'origin' | 'username' | 'devAttach' | 'runtime' | 'issuer' | 'subject'>): string {
-  if (s.issuer && s.subject) return scopeOf(s) ?? '';
+  if (s.issuer) return scopeOf(s) ?? '';
   return s.devAttach ? `dev-attach\n${s.runtime?.instance_id ?? ''}` : `${s.origin ?? ''}\n${s.username ?? ''}`;
 }
 

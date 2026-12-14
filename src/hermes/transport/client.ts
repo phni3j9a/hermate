@@ -234,6 +234,7 @@ export class HermesClient {
   }
   private reset() {
     this.cancelProviderSignIn();
+    this.providerLogin = undefined;
     this.identity++;
     const rpc = this.rpc;
     this.rpc = undefined;
@@ -243,13 +244,18 @@ export class HermesClient {
     return this.generation;
   }
   private check(g: number) {
-    if (g !== this.generation) throw Error('Cancelled');
+    if (g !== this.generation || this.providerLogin?.signal.aborted) throw Error('Cancelled');
   }
-  private sessionOptions(origin: string, username: string) {
+  private cookieRecord(cookies: Record<string, string>): StoredAuth {
+    const { origin, username, provider, issuer } = this.snap;
+    return { mode: 'cookie', origin: origin!, username: username!, cookies, ...(provider && issuer && { provider, issuer }) };
+  }
+  private sessionOptions() {
     const identity = this.identity;
     return { fetchImpl: this.fetchImpl, onCookiesChanged: (cookies: Record<string, string>) => {
       if (identity === this.identity && this.session) {
-        void this.store(() => this.options.storage.save({ mode: 'cookie', origin, username, cookies })).catch(() => {
+        const auth = this.cookieRecord(cookies);
+        void this.store(() => this.options.storage.save(auth)).catch(() => {
           if (identity === this.identity) this.update({ error: 'Cookie storage failed' });
         });
       }
@@ -343,7 +349,6 @@ export class HermesClient {
   }
   cancelProviderSignIn(): void {
     this.providerLogin?.abort();
-    this.providerLogin = undefined;
   }
   signInWithSessionToken(origin: string, token: string): Promise<void> {
     return this.login(origin, { mode: 'session-token', sessionToken: token });
@@ -352,13 +357,14 @@ export class HermesClient {
     const identity = this.identity;
     return new GatewaySession(origin, { now: this.options.now, bearer,
       fetchImpl: (url, init) => identity === this.identity ? this.fetchImpl(url, init) : Promise.reject(Error('Cancelled')),
-      onRotation: async tokens => {
-        if (identity !== this.identity) throw Error('cancelled');
+      onRotation: async (tokens, usedRefreshToken) => {
         // /me can itself refresh; persist only after we know the owner.
-        if (!this.session) { Object.assign(bearer, tokens); return; }
-        const auth = this.bearerRecord({ ...bearer, ...tokens });
+        if (identity === this.identity && !this.session) { Object.assign(bearer, tokens); return; }
         await this.store(async () => {
-          try { await this.options.storage.save(auth); }
+          // A disposed session may still have spent the stored token.
+          const stored = await this.options.storage.load();
+          if (stored?.mode !== 'native-bearer' || stored.origin !== origin || stored.refreshToken !== usedRefreshToken) return;
+          try { await this.options.storage.save({ ...stored, ...tokens }); }
           catch {
             // Never replay a spent refresh token after restart: reuse can revoke the whole session.
             await this.options.storage.clear().catch(() => {});
@@ -382,10 +388,7 @@ export class HermesClient {
     const g = this.reset();
     const controller = input.mode === 'native-bearer' ? new AbortController() : undefined;
     this.providerLogin = controller;
-    const check = () => {
-      this.check(g);
-      if (controller?.signal.aborted) throw Error('cancelled');
-    };
+    const check = () => this.check(g);
     const username = input.mode === 'cookie' ? input.username : null;
     const lastConnectedAt = this.snap.origin === origin && this.snap.username === username ? this.snap.lastConnectedAt : null;
     this.update({ ...initial(), state: 'connecting', origin, username, lastConnectedAt, authMode: input.mode,
@@ -394,8 +397,11 @@ export class HermesClient {
     try {
       let auth: StoredAuth;
       if (input.mode === 'cookie') {
-        session = await loginSession(origin, input.username, input.password, this.sessionOptions(origin, input.username), input.provider);
-        auth = { origin, mode: 'cookie', username: input.username, cookies: session.jar.snapshot() };
+        const login = await loginSession(origin, input.username, input.password, this.sessionOptions(), input.provider);
+        session = login;
+        check();
+        if (!login.defaultProvider) this.update({ provider: login.provider, issuer: `provider:${login.provider}` });
+        auth = this.cookieRecord(session.jar.snapshot());
       } else {
         let bearer: Bearer;
         if (input.mode === 'native-bearer') {
@@ -417,6 +423,8 @@ export class HermesClient {
         // /api/auth/me exposes no real issuer; namespace the stable user_id by Gateway provider.
         this.update({ username: display, subject: me.user_id, provider, issuer: `provider:${provider}` });
         auth = this.bearerRecord(bearer);
+        // Subsequent refreshes must match /me even if the exchange omitted user_id.
+        if (auth.mode === 'native-bearer') session = this.bearerSession(origin, auth);
       }
       check();
       this.session = session;
@@ -466,11 +474,11 @@ export class HermesClient {
     const lastConnectedAt = previous.origin === origin && previous.username === username ? previous.lastConnectedAt : null;
     const expired = auth.mode === 'cookie' ? !Object.keys(auth.cookies).length
       : auth.mode === 'native-bearer' ? !auth.accessToken : !auth.sessionToken;
-    const external = auth.mode === 'cookie' ? {} : { issuer: auth.issuer, subject: auth.subject, provider: auth.provider };
-    this.update({ origin, username, lastConnectedAt, authMode: auth.mode, ...external, state: expired ? 'auth_expired' : 'connecting' });
+    this.update({ origin, username, lastConnectedAt, authMode: auth.mode, provider: auth.provider ?? null,
+      issuer: auth.issuer ?? null, subject: auth.mode === 'cookie' ? null : auth.subject, state: expired ? 'auth_expired' : 'connecting' });
     if (expired) return true;
     this.session = auth.mode === 'cookie'
-      ? new GatewaySession(origin, { ...this.sessionOptions(origin, username), cookies: auth.cookies })
+      ? new GatewaySession(origin, { ...this.sessionOptions(), cookies: auth.cookies })
       : this.bearerSession(origin, { ...auth });
     this.createRpc();
     void this.probeServer(origin).catch(() => {});
@@ -482,7 +490,7 @@ export class HermesClient {
     const auth: StoredAuth = authMode === 'native-bearer'
       ? this.bearerRecord({ mode: authMode, provider: provider!, accessToken: '', refreshToken: '', expiresAt: 0 })
       : authMode === 'session-token' ? this.bearerRecord({ mode: authMode, sessionToken: '' })
-      : { mode: 'cookie', origin: origin!, username: username!, cookies: {} };
+      : this.cookieRecord({});
     this.reset();
     const saved = this.store(() => this.options.storage.save(auth).catch(() => this.options.storage.clear()));
     this.update({ ...initial(), origin, username, authMode, provider, issuer, subject, lastConnectedAt,

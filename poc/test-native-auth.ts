@@ -88,13 +88,15 @@ const refresh = () => `refresh-secret-${rotations}`;
 const tokens = () => Response.json({ access_token: access(), refresh_token: refresh(), expires_at: now / 1000 + 3600,
   provider: 'nous', user_id: 'u1', token_type: 'Bearer' });
 const urls: string[] = [], tickets: string[] = [];
-const refreshing = Promise.withResolvers<void>(), releaseRefresh = Promise.withResolvers<void>();
-let stallRefresh = false;
+const pause = () => ({ started: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() });
+let delay: ReturnType<typeof pause> | undefined, delayedPath = '';
+let badRefresh: Response | undefined;
 const gateway = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(req, server) {
     urls.push(req.url);
     const { pathname, searchParams: q } = new URL(req.url);
+    if (pathname === delayedPath && delay) { delay.started.resolve(); await delay.release.promise; }
     if (pathname === '/api/status') return Response.json({ version: '1', auth_flows: enabled ? ['native_pkce'] : [] });
     if (pathname === '/api/auth/providers') return unavailable ? new Response(null, { status: 503 }) : Response.json({ providers });
     if (pathname === '/auth/native/authorize') {
@@ -118,14 +120,22 @@ const gateway = Bun.serve({
       refreshes++;
       assert.equal(req.method, 'POST');
       assert.deepEqual(await req.json(), { refresh_token: refresh(), provider: 'nous' });
-      if (stallRefresh) { refreshing.resolve(); await releaseRefresh.promise; }
-      else await Bun.sleep(15);
+      await Bun.sleep(15);
       if (refreshStatus !== 200) return Response.json({ error: 'session_expired' }, { status: refreshStatus });
       rotations++;
       rejectCurrent = false;
-      return tokens();
+      return badRefresh ?? tokens();
     }
-    if (pathname === '/auth/logout') logouts++;
+    if (pathname === '/auth/password-login') {
+      const { provider } = await req.json();
+      return Response.json({}, { headers: { 'set-cookie': `sid=${provider}` } });
+    }
+    if (pathname === '/auth/logout') { logouts++; return Response.json({}); }
+    if (req.headers.has('cookie')) {
+      if (rejectCurrent) return new Response(null, { status: 401 });
+      if (pathname === '/api/auth/ws-ticket') return Response.json({ ticket: 'short' });
+      return Response.json('ok', { headers: { 'set-cookie': 'sid=rotated' } });
+    }
     if (pathname === '/api/ws') {
       assert.equal(q.size, 0);
       assert.match(req.headers.get('sec-websocket-protocol')!, /^hermes-gateway-v1,\s*hermes-gateway-ticket\.short$/);
@@ -228,17 +238,52 @@ try {
   await assert.rejects(read(), { status: 401 });
   assert.equal(refreshes, count); assert.equal(snap().state, 'auth_expired');
   rejectCurrent = false; refreshStatus = 200;
-  await client.signInWithProvider(origin, 'nous');
+  delayedPath = '/auth/native/refresh';
+  for (const signOut of [false, true]) {
+    await client.signInWithProvider(origin, 'nous');
+    rejectCurrent = true;
+    delay = pause();
+    const inFlight = assert.rejects(read());
+    await delay.started.promise;
+    if (signOut) await client.signOut(); else client.dispose();
+    delay.release.resolve();
+    await inFlight;
+    if (signOut) assert.equal(saved, null); else assert.equal(saved?.refreshToken, refresh());
+    assert.equal(snap().state, 'signed_out');
+  }
+  assert.equal(refreshes, count + 2); assert.equal(logouts, 0);
+  delayedPath = '/api/auth/ws-ticket';
+  delay = pause();
+  const states: string[] = [];
+  const unsubscribe = client.subscribe(() => states.push(snap().state));
+  const connecting = client.signInWithProvider(origin, 'nous');
+  await delay.started.promise;
+  client.cancelProviderSignIn();
+  delay.release.resolve();
+  await assert.rejects(connecting, { message: 'cancelled' });
+  unsubscribe(); delay = undefined;
+  assert(!states.includes('connected')); assert.equal(snap().state, 'signed_out'); assert.equal(saved, null);
+  for (badRefresh of [Response.json({ access_token: 'foreign', user_id: 'u2' }),
+    Response.json({ access_token: 'foreign', provider: 'other' }), new Response('{'), Response.json({})]) {
+    await client.signInWithProvider(origin, 'nous');
+    rejectCurrent = true;
+    const before = rejected;
+    await assert.rejects(read(), { status: 401 });
+    assert.equal(rejected, before + 1, 'must not retry with a foreign access token');
+    assert.equal(snap().state, 'auth_expired'); assert.equal(snap().subject, 'u1');
+    assert.equal(saved?.accessToken, ''); assert.equal(saved?.refreshToken, '');
+  }
+  // /me itself may need a refresh before a record exists.
+  badRefresh = Response.json({ access_token: 'foreign', user_id: 'u2' });
   rejectCurrent = true;
-  stallRefresh = true;
-  const inFlight = assert.rejects(read());
-  await refreshing.promise;
-  assert.equal(refreshes, count + 1);
+  const beforeMe = rejected;
+  await assert.rejects(client.signInWithProvider(origin, 'nous'), { message: 'auth' });
+  assert.equal(rejected, beforeMe + 1); assert.equal(saved, null);
+  badRefresh = undefined;
+  rejectCurrent = true;
+  await client.signInWithProvider(origin, 'nous');
+  assert.equal(saved?.refreshToken, refresh());
   await client.signOut();
-  releaseRefresh.resolve();
-  await inFlight;
-  assert.equal(saved, null); assert.equal(logouts, 0); assert.equal(snap().state, 'signed_out');
-  rejectCurrent = false;
   await assert.rejects(client.signInWithSessionToken(origin, 'wrong-secret'), { message: 'auth' });
   assert(!JSON.stringify(snap()).includes('secret'));
   await client.signInWithSessionToken(origin, fixed);
@@ -257,5 +302,24 @@ try {
   assert.equal(snap().state, 'auth_expired'); assert.equal(refreshes, before);
   assert(!JSON.stringify(saved).includes(fixed)); assert(!JSON.stringify(snap()).includes(fixed));
   assert(urls.every(url => !url.includes('secret')));
+  rejectCurrent = false;
+  providers = [nous, basic, { ...basic, name: 'directory' }];
+  const legacy = { ...cookie, origin };
+  saved = parseStoredAuth(JSON.stringify(legacy));
+  assert(await client.restoreSession()); assert.equal(scopeOf(snap()), scopeOf(legacy));
+  for (const provider of [undefined, 'basic']) {
+    await client.signIn(origin, 'alice', 'pw', provider);
+    assert.equal(scopeOf(snap()), scopeOf(legacy)); assert.equal(draftKey(snap(), 'new'), draftKey(legacy, 'new'));
+  }
+  await client.signIn(origin, 'alice', 'pw', 'directory');
+  assert.equal(snap().subject, null); assert.equal(snap().provider, 'directory');
+  const directory = scopeOf(snap());
+  assert.notEqual(directory, scopeOf(legacy)); assert.notEqual(draftKey(snap(), 'new'), draftKey(legacy, 'new'));
+  await read();
+  assert(await client.restoreSession()); assert.equal(scopeOf(snap()), directory);
+  assert.equal(saved?.cookies.sid, 'rotated');
+  rejectCurrent = true;
+  await assert.rejects(read(), { status: 401 });
+  assert(await client.restoreSession()); assert.equal(snap().state, 'auth_expired'); assert.equal(scopeOf(snap()), directory);
 } finally { client.dispose(); gateway.stop(true); }
 console.log('native auth: PKCE, callback, discovery, rotation, expiry, storage, scope, REST and WS passed');

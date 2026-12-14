@@ -1,7 +1,7 @@
 import { validateGatewayOrigin, type Bearer } from '../hermes/transport/session';
 
 export type StoredAuth = { origin: string; username: string } & (
-  | { mode: 'cookie'; cookies: Record<string, string> }
+  | { mode: 'cookie'; cookies: Record<string, string>; provider?: string; issuer?: string }
   | (Bearer & { provider: string; issuer: string; subject: string })
 );
 
@@ -14,7 +14,9 @@ export function parseStoredAuth(raw: string | null): StoredAuth | null {
     if (mode === 'cookie') {
       if (!cookies || typeof cookies !== 'object' || Array.isArray(cookies) ||
           !Object.values(cookies).every(value => typeof value === 'string')) return null;
-      return { origin, username, mode, cookies };
+      if (provider === undefined && issuer === undefined) return { origin, username, mode, cookies };
+      if (typeof provider !== 'string' || !provider || issuer !== `provider:${provider}`) return null;
+      return { origin, username, mode, cookies, provider, issuer };
     }
     if (![provider, issuer, subject, username].every(value => typeof value === 'string' && value)) return null;
     const identity = { origin, username, provider, issuer, subject };

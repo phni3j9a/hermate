@@ -73,7 +73,8 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 type Owner = Pick<PushDeps, 'origin' | 'username' | 'profile'> & Partial<Pick<PushDeps, 'client'>>;
 function externalIdentity(deps: Owner) {
   const snap = deps.client?.getSnapshot?.();
-  return snap?.issuer && snap.subject ? { issuer: snap.issuer, subject: snap.subject } : {};
+  const subject = snap?.subject ?? snap?.username;
+  return snap?.issuer && subject ? { issuer: snap.issuer, subject } : {};
 }
 function ownOf(deps: Owner, creds: PushCredentials | null): PushCredentials | null {
   // Background mute sync has no HTTP client; its caller captures the active account.

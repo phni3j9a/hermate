@@ -54,7 +54,7 @@ export async function authorize(origin: string, provider: string, platform: Nati
   }
 }
 
-export interface NativeTokens { accessToken: string; refreshToken: string; expiresAt: number; }
+export interface NativeTokens { accessToken: string; refreshToken: string; expiresAt: number; subject?: string; provider?: string; }
 export async function nativeTokens(fetchImpl: typeof fetch, origin: string, action: 'token' | 'refresh', body: object): Promise<NativeTokens> {
   const response = await fetchImpl(`${origin}/auth/native/${action}`, {
     method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
@@ -62,8 +62,14 @@ export async function nativeTokens(fetchImpl: typeof fetch, origin: string, acti
   }).catch(() => { throw Error('unreachable'); });
   if (!response.ok) throw Object.assign(Error('unreachable'), { status: response.status });
   const data = await response.json().catch(() => null);
-  if (typeof data?.access_token !== 'string' || !data.access_token) throw Error('auth');
+  if (typeof data?.access_token !== 'string' || !data.access_token) {
+    // A successful refresh may have spent the token even if the response was truncated.
+    if (action === 'refresh') throw Object.assign(Error('auth'), { status: 401 });
+    throw Error('auth');
+  }
   const expiresAt = Number(data.expires_at);
   return { accessToken: data.access_token, refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : '',
-    expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0 };
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
+    ...(typeof data.user_id === 'string' && data.user_id && { subject: data.user_id }),
+    ...(typeof data.provider === 'string' && data.provider && { provider: data.provider }) };
 }

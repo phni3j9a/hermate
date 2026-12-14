@@ -42,7 +42,7 @@ Hermate は **セルフホスト型の Android クライアント**。各利用�
    - **`cookie`**: パスワード対応のプロバイダーが複数なら選択し、`POST /auth/password-login` に名前・ユーザー名・パスワードを送る。HTTP Basic 認証ではない。パスワードは保存せず、`Set-Cookie` を専用の `CookieJar` に取り込む。
    - **`native-bearer`**: `native_pkce` 対応時は外部プロバイダー（Nous、OIDC、プラグインなど）を選び、システムブラウザ（Custom Tabs）で `/auth/native/authorize` を開く。Android では認証中だけ `127.0.0.1` の一時ポートで `/callback` を受け、`state` を照合して `/auth/native/token` でコードを交換する（PKCE S256）。`hermate://auth-complete` はアプリに戻るだけで、コードを渡さない。
    - **`session-token`**: 一覧に出ない運用者用トークンを「詳細設定」から入力する。自動更新はない。
-3. HTTP は `credentials: 'omit'` とし、Cookie または `Authorization: Bearer` を付ける。Bearer は `/api/auth/me` で利用者を確認する。Native OAuth は要求時に残り 60 秒以下なら事前に、または 401 を受けたら `/auth/native/refresh` で更新する。同時要求では更新を 1 回にまとめ、更新後のトークンを保存する。`session_expired` は再サインイン、503 は一時障害として扱う。
+3. HTTP は `credentials: 'omit'` とし、Cookie または `Authorization: Bearer` を付ける。Bearer は `/api/auth/me` で利用者を確認する。Native OAuth は要求時に残り 60 秒以下なら事前に、または 401 を受けたら `/auth/native/refresh` で更新する。同時要求では更新を 1 回にまとめ、更新後のトークンを保存する。`session_expired`、更新結果の所有者不一致、更新成功時の応答破損では再サインインし、503 は一時障害として扱う。
 4. WebSocket は毎回 `/api/auth/ws-ticket`（Profile 指定時は `/api/webapp/socket-ticket`）で取得した短命・使い切りのチケットだけをサブプロトコルで渡す。長期トークンは URL・ログ・通常設定に入れない。
 
 Custom Tabs との往復は実機未検証。ブラウザが前面にある間に Android がアプリのプロセスを凍結・終了し、認証を完了できない場合がある。`NativeAuthPlatform` で OS 依存部を分けたが、iOS の loopback 受信は未実装。
@@ -65,7 +65,7 @@ Play 向けのログイン方法や審査用デモではない。通信の検証
 
 ### ローカルデータの分離
 
-`src/storage/account-scope.ts` の `<scope>` は正規化した origin + 発行者 + ユーザー ID。Cookie は `gateway` + ユーザー名（大文字・小文字を区別）。Bearer は `/api/auth/me` が IdP の issuer を返さないため、`provider:<プロバイダー名>` を発行者の名前空間、`user_id` を subject とする。表示名は識別に使わない。
+`src/storage/account-scope.ts` の `<scope>` は正規化した origin + 発行者 + ユーザー ID。Cookie は先頭のパスワード対応プロバイダーと旧レコードでは従来どおり `gateway`、それ以外では `provider:<プロバイダー名>` を発行者とし、ユーザー名（大文字・小文字を区別）と組み合わせる。Bearer は `/api/auth/me` が IdP の issuer を返さないため、`provider:<プロバイダー名>` を発行者の名前空間、`user_id` を subject とする。表示名は識別に使わない。
 
 - 起動時は保存済み認証情報から復元したアカウントのデータだけを残す。認証情報がない場合（サインイン失敗後など）や読み取りエラー時は消去せず、次のサインイン確定を待つ。
 - 接続先・ユーザーの切り替えは接続成功時（Bearer は本人確認後に WS 再接続に移った場合も含む）に確定する。認証失効時は Cookie・トークンを空にし、接続先・方式・アカウントと利用者データを残す。

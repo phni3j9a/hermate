@@ -74,12 +74,15 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
           socket
         }
         while (!server.isClosed) {
-          server.accept().use { peer ->
+          val peer = server.accept()
+          try {
             synchronized(this) {
               if (session.done) return@thread
               session.peer = peer
             }
             receive(peer, path, url.toASCIIString())?.let { finish(session, result = it) }
+          } finally {
+            runCatching { peer.close() }
           }
         }
       } catch (_: Exception) {
@@ -190,6 +193,10 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
   private fun respond(peer: Socket, status: String, body: String = "") {
     val headers = "HTTP/1.1 $status\r\nCache-Control: no-store\r\nConnection: close\r\n" +
       "Content-Type: text/html; charset=utf-8\r\nContent-Length: ${body.toByteArray().size}\r\n\r\n"
-    peer.getOutputStream().write((headers + body).toByteArray())
+    try {
+      peer.getOutputStream().write((headers + body).toByteArray())
+    } catch (_: IOException) {
+      // A disconnected peer neither cancels the listener nor invalidates a parsed callback.
+    }
   }
 }
