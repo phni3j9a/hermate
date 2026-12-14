@@ -10,6 +10,7 @@ import {
 import { SvgXml } from 'react-native-svg';
 import { BrandMark, BrandTile, Spinner, StatusDot, Tap } from '../../components';
 import type { Badge } from '../../hermes/connectors/connectors-format';
+import { currentAccount } from '../../storage/account-data';
 import { fontStyle, MONO, TABULAR_NUMS, useTheme } from '../../theme';
 import { brandKey } from '../../theme/brand-icons';
 import { Icon, type ConnectorIconName } from './icons';
@@ -101,7 +102,7 @@ function Mark({ slug, name, color, bare, onCard }: { slug?: string; name: string
 export function Logo({ url, slug, name, onCard, muted, bare }: LogoProps) {
   const { theme } = useTheme();
   if (muted) return <Mark slug={slug} name={name} color={theme.fg2} onCard={onCard} />;
-  if (brandKey(slug) || brandKey(name) || !url) return bare ? <Mark slug={slug} name={name} bare /> : <BrandTile slug={slug} name={name} onCard={onCard} />;
+  if (currentAccount().demo || brandKey(slug) || brandKey(name) || !url) return bare ? <Mark slug={slug} name={name} bare /> : <BrandTile slug={slug} name={name} onCard={onCard} />;
   return <RemoteLogo key={url} url={url} name={name} onCard={onCard} bare={bare} />;
 }
 

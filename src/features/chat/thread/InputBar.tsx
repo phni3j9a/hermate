@@ -7,6 +7,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { useIsFocused } from '@react-navigation/native';
 import { Tap } from '../../../components';
 import { SPRING_SNAPPY } from '../../../components/motion';
+import { DEMO_UNAVAILABLE } from '../../../hermes/demo/backend';
 import { useHermesClient } from '../../../hermes/client-context';
 import { fontStyle, useTheme } from '../../../theme';
 import { MAX_ATTACHMENTS, admit, type Attachment } from '../logic/attachments';
@@ -90,6 +91,7 @@ export function useComposerDraft(onNote: (msg: string) => void) {
   }, [focused]);
 
   const pick = useCallback(async (source: PickSource) => {
+    if (client.getSnapshot().demo) return note.current(DEMO_UNAVAILABLE);
     const room = MAX_ATTACHMENTS - live.current.length;
     if (room <= 0) return note.current(`一度に添付できるのは ${MAX_ATTACHMENTS} 件までです`);
     setPreparing((n) => n + 1);
@@ -104,9 +106,10 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     } finally {
       setPreparing((n) => n - 1);
     }
-  }, [commit]);
+  }, [client, commit]);
   const startDictation = useCallback(() => {
     // the transcription route is HTTP; dev-attach has only the socket
+    if (client.getSnapshot().demo) return note.current(DEMO_UNAVAILABLE);
     if (client.getSnapshot().devAttach) return note.current(NEED_SIGN_IN);
     setMenu(false);
     setDictating(true);

@@ -108,7 +108,8 @@ export const useApps = (profile?: string) => useRemote('apps', connectorProfile(
 export const useMcpServers = (profile?: string) => useRemote('mcp', connectorProfile(profile), loadMcp, 'MCP サーバーを読み込めませんでした');
 
 /** The sign-in flows' opener: an in-app browser tab (Custom Tabs on Android). */
-export const openInBrowser = (url: string) => WebBrowser.openBrowserAsync(url);
+export const openInBrowser = (url: string) => currentAccount().demo
+  ? Promise.reject(Error('デモモードでは利用できません')) : WebBrowser.openBrowserAsync(url);
 
 // ---------------------------------------------------------------- connect an app (one flow at a time per screen)
 export type ConnectStep = 'idle' | 'waiting' | 'done' | 'failed';

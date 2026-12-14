@@ -99,7 +99,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         <Card>
-          <ServerRow host={host} tone={status.tone} status={status.label} onPress={() => navigation.navigate('Server')} />
+          {snap.demo ? <ListRow label="デモモード" value="オフライン・架空データ" /> :
+            <ServerRow host={host} tone={status.tone} status={status.label} onPress={() => navigation.navigate('Server')} />}
           <Separator />
           <ListRow label="アカウント" value={user} />
         </Card>
@@ -120,9 +121,12 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <ListRow {...countRow('アーカイブ済みのチャット', archiveCount)} onPress={() => navigation.navigate('Archive')} />
         </Card>
 
-        {pushEnabled && <PushSection onPress={() => navigation.navigate('Push')} />}
+        {pushEnabled && !snap.demo && <PushSection onPress={() => navigation.navigate('Push')} />}
 
-        <LockSettingsSection />
+        {snap.demo ? <>
+          <SectionLabel inset={4} style={{ marginTop: 8 }}>セキュリティ</SectionLabel>
+          <Card><ListRow label="アプリロック・生体認証" value="デモ中は変更不可" /></Card>
+        </> : <LockSettingsSection />}
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>表示</SectionLabel>
         <Card>
@@ -133,10 +137,12 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
         <Card style={{ marginTop: 16 }}>
           <ListRow label="このアプリについて" value={APP_VERSION} onPress={() => navigation.navigate('About')} />
           <Separator />
-          <ListRow label="プライバシーポリシー" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})} />
+          <ListRow label="プライバシーポリシー" value={snap.demo ? 'オフライン' : undefined}
+            onPress={snap.demo ? undefined : () => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})} />
         </Card>
 
-        <TextButton label="サインアウト" icon="log-out" danger onPress={() => setAskOut(true)} style={{ marginTop: 8 }} />
+        <TextButton label={snap.demo ? 'デモを終了してサインインへ戻る' : 'サインアウト'} icon="log-out" danger
+          onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 
       <ScreenHeader title="設定" left={<HeaderBack onPress={() => navigation.goBack()} />} />

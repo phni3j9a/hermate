@@ -2,6 +2,7 @@
 // code with a copy button, lists, quotes, tables and rules. Links open only for http(s) and mailto.
 import React, { memo, useMemo, useState } from 'react';
 import { Linking, ScrollView, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
+import { currentAccount } from '../../../storage/account-data';
 import { CopyButton } from '../../../components';
 import { TABULAR_NUMS, fontStyle, useTheme, type Theme } from '../../../theme';
 import { parseMarkdown, type MdBlock, type MdInline } from '../logic/markdown';
@@ -17,7 +18,7 @@ type BlockBase = TextBase & { quoted?: boolean };
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 
 function openLink(url: string) {
-  if (SAFE_LINK.test(url)) void Linking.openURL(url).catch(() => {});
+  if (!currentAccount().demo && SAFE_LINK.test(url)) void Linking.openURL(url).catch(() => {});
 }
 
 function renderInline(nodes: MdInline[], theme: Theme, base: BlockBase): React.ReactNode[] {

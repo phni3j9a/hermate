@@ -7,8 +7,9 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import { View } from 'react-native';
-import { FloatingTabBar, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
+import { Text, View } from 'react-native';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FloatingTabBar, TextButton, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
 import { useSignInPending } from '../features/auth/sign-in-pending';
@@ -52,9 +53,9 @@ import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
 import { VaultScreen } from '../features/vault/VaultScreen';
-import { useAuthState } from '../hermes/client-context';
+import { useAuthState, useHermesClient } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
-import { useTheme } from '../theme';
+import { fontStyle, useTheme } from '../theme';
 import type { BotsStackParamList, ChatStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -123,6 +124,8 @@ function gateOf(state: ConnectionState, signingIn: boolean): 'auth' | 'app' {
 }
 
 export function AppNavigator() {
+  const client = useHermesClient();
+  const insets = useSafeAreaInsets();
   const { theme } = useTheme();
   const snap = useAuthState();
   const signingIn = useSignInPending();
@@ -130,6 +133,9 @@ export function AppNavigator() {
   const [ready, setReady] = useState(false);
   const gate = gateOf(snap.state, signingIn);
   const expired = snap.state === 'auth_expired';
+  // An expired account normally lands on Offline first. After a demo return directly to its prefilled form.
+  const [fromDemo, setFromDemo] = useState(false);
+  useEffect(() => { if (!expired) setFromDemo(snap.demo); }, [expired, snap.demo]);
 
   const navTheme = useMemo<NavTheme>(() => {
     const base = theme.dark ? DarkTheme : DefaultTheme;
@@ -154,13 +160,13 @@ export function AppNavigator() {
 
   // Listen even on a locked cold start, but don't mount the stack or drain pending taps yet.
   const hidden = covered(useLock());
-  usePushLinks(nav, ready && gate === 'app' && !hidden);
+  usePushLinks(nav, ready && gate === 'app' && !hidden && !snap.demo);
   if (hidden && !ready) return null;
 
   // Still looking for a stored session: a plain page in the theme, not a flash of the sign-in screen.
   if (snap.booting && snap.state === 'signed_out') return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
 
-  return (
+  const stack = (
     <NavigationContainer navigationInChildEnabled ref={nav} theme={navTheme} onReady={() => setReady(true)}>
       <Stack.Navigator
         screenOptions={{
@@ -171,7 +177,7 @@ export function AppNavigator() {
       >
         {gate === 'auth' ? (
           <Stack.Group navigationKey="auth">
-            {expired ? <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
+            {expired && !fromDemo ? <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
             <Stack.Screen name="SignIn" component={SignInScreen} />
             {expired ? <Stack.Screen name="Server" component={ServerScreen} /> : null}
           </Stack.Group>
@@ -181,7 +187,7 @@ export function AppNavigator() {
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
-            {pushEnabled && <Stack.Screen name="Push" component={PushSettingsScreen} />}
+            {pushEnabled && !snap.demo && <Stack.Screen name="Push" component={PushSettingsScreen} />}
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
             <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
@@ -215,4 +221,12 @@ export function AppNavigator() {
       </Stack.Navigator>
     </NavigationContainer>
   );
+  return <>
+    {snap.demo && <View style={{ backgroundColor: theme.fill, paddingTop: insets.top, paddingLeft: insets.left + 16,
+      paddingRight: insets.right, flexDirection: 'row', alignItems: 'center' }}>
+      <Text style={{ flex: 1, color: theme.fg, fontSize: 13, ...fontStyle('600') }}>デモモード（オフライン・架空データ）</Text>
+      <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()} style={{ height: 44 }} />
+    </View>}
+    <SafeAreaInsetsContext.Provider value={snap.demo ? { ...insets, top: 0 } : insets}>{stack}</SafeAreaInsetsContext.Provider>
+  </>;
 }

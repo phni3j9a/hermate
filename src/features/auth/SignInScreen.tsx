@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, FieldNote, PrimaryButton, Spinner, Tap, TextField, useKeyboardHeight } from '../../components';
 import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { DemoBackend } from '../../hermes/demo/backend';
 import { normalizeOrigin } from '../../hermes/transport/client';
 import { fontStyle, useTheme } from '../../theme';
 import { setSignInPending } from './sign-in-pending';
@@ -192,11 +193,14 @@ export function SignInScreen() {
         <PrimaryButton label="サインイン" onPress={() => void submit()} disabled={!ready && !busy} busy={busy}
           accessibilityLabel={busy ? 'サインインしています' : 'サインイン'} style={{ marginTop: 24 }} />
 
+        <PrimaryButton tone="quiet" label="デモモードで試す（オフライン）" disabled={busy}
+          onPress={() => client.startDemo(new DemoBackend())} style={{ marginTop: 12 }} />
+
         <View style={{ marginTop: 'auto', paddingTop: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <AppIcon name="lock" size={13} strokeWidth={2.2} color={theme.fg2} />
           <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
         </View>
-        <Tap accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
+        <Tap accessibilityRole="link" onPress={() => { if (!client.getSnapshot().demo) void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {}); }}
           style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginBottom: 12 }}>
           <Text style={{ ...fontStyle(), fontSize: 14, color: theme.blue }}>プライバシーポリシー</Text>
         </Tap>
