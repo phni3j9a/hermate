@@ -70,7 +70,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const { phase, creds, error } = push.status;
   const ok = phase === 'ok';
   const [stopped, setStopped] = useState(false);
-  const [askStop, setAskStop] = useState(false);
+  const [askUnpair, setAskUnpair] = useState(false);
   const [test, setTest] = useState<Test>('idle');
   const [copied, setCopied] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -81,7 +81,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const text = PHASE[phase];
   const sub = ok
     ? `${push.deviceName}${registered ? ` · ${dayOf(registered)} に登録` : ''}`
-    : phase === 'off' && stopped ? '登録を消しました' : text.sub;
+    : phase === 'off' && stopped && !error ? '登録を消しました' : text.sub;
   const warn = phase === 'perm' || phase === 'plugin' || phase === 'signin';
   const failure = errorText(error);
   const preview = push.previewEnabled;
@@ -248,8 +248,12 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           </Card>
         ) : null}
 
-        {ok ? (
-          <TextButton label="この端末への通知を止める" icon="bell-off" danger onPress={() => setAskStop(true)} style={{ marginTop: 8 }} />
+        {creds && phase !== 'busy' ? (
+          <SecondaryButton label="この端末への通知を止める" icon="bell-off" style={{ flex: 0, marginTop: 16 }}
+            onPress={() => { setStopped(true); setTest('idle'); push.stop(); }} />
+        ) : null}
+        {phase !== 'busy' && phase !== 'signin' && phase !== 'plugin' ? (
+          <TextButton label="Gateway の通知ペアリングをすべて解除" danger onPress={() => setAskUnpair(true)} style={{ marginTop: 8 }} />
         ) : null}
 
         <View style={{ marginTop: 8, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
@@ -263,17 +267,17 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
       <RelaySheet visible={sheet} url={push.relayUrl} onClose={() => setSheet(false)} save={push.setRelayUrl} />
 
       <ConfirmDialog
-        visible={askStop}
-        title="通知を止めますか？"
-        body={'この端末の登録を消します。\nBot やルーティンはそのまま動き、\n結果はアプリを開くと確認できます。'}
-        confirmLabel="止める"
+        visible={askUnpair}
+        title="すべての端末で通知を止めますか？"
+        body="この Gateway のプロファイルとペアリングしたすべての端末に通知が届かなくなります。"
+        confirmLabel="すべて解除"
         confirmIcon="bell-off"
-        onCancel={() => setAskStop(false)}
+        onCancel={() => setAskUnpair(false)}
         onConfirm={() => {
-          setAskStop(false);
+          setAskUnpair(false);
           setStopped(true);
           setTest('idle');
-          push.stop();
+          push.unpair();
         }}
       />
     </View>

@@ -36,6 +36,7 @@ import { GroupScreen } from '../features/groups/GroupScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
 import { InboxScreen } from '../features/notifications/InboxScreen';
+import { currentAccount } from '../storage/account-data';
 import { pushEnabled } from '../config/release';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
@@ -175,7 +176,7 @@ export function AppNavigator() {
             {expired ? <Stack.Screen name="Server" component={ServerScreen} /> : null}
           </Stack.Group>
         ) : (
-          <Stack.Group navigationKey="app">
+          <Stack.Group navigationKey={`app-${currentAccount().epoch}`}>
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />

@@ -1,6 +1,8 @@
 // The D-Push flows (check / start / stop / test / re-sync) over injected dependencies, so bun tests drive them with
 // fakes. src/features/notifications/use-push.ts wires the real ones (expo-notifications, secure store, native bridge).
 import type { HermesClient } from '../transport/client';
+import { currentAccount } from '../../storage/account-data';
+import { scopeOf } from '../../storage/account-scope';
 import type { Prefs } from '../../storage/prefs-store';
 import {
   getPairStatus, normalizeRelayUrl, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf, sendRelayTestPush, unpairGateway,
@@ -19,6 +21,7 @@ export interface PushCredentials {
   profile: string;
   /** The Gateway origin it was paired through: an install key is never offered to another Gateway. */
   origin: string;
+  username: string;
 }
 
 /** D-Push's states (the mock's five, plus `signin`: dev-attach has no HTTP session to pair with). */
@@ -40,6 +43,7 @@ export interface PushDeps {
   profile: string;
   /** The signed-in Gateway origin; null under dev-attach (no HTTP session, so nothing can be paired). */
   origin(): string | null;
+  username(): string | null;
   store: {
     load(): Promise<PushCredentials | null>;
     save(creds: PushCredentials): Promise<void>;
@@ -49,6 +53,7 @@ export interface PushDeps {
   native: {
     setConfig(previewKey: string, installId: string, previewEnabled: boolean): Promise<void>;
     clearConfig(): Promise<void>;
+    clearMutedProfiles(): Promise<void>;
   };
   device: {
     permission(): Promise<Permission>;
@@ -63,9 +68,18 @@ export interface PushDeps {
 
 const codeOf = (e: unknown): PushError => (e instanceof PushApiError ? e.code : 'gateway');
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-/** Stored credentials that belong to this Gateway and profile (dev-attach cannot tell, so it trusts them). */
-function ownOf(deps: Pick<PushDeps, 'origin' | 'profile'>, creds: PushCredentials | null, origin = deps.origin()): PushCredentials | null {
-  return creds && creds.profile === deps.profile && (origin === null || creds.origin === origin) ? creds : null;
+type Owner = Pick<PushDeps, 'origin' | 'username' | 'profile'>;
+function ownOf(deps: Owner, creds: PushCredentials | null): PushCredentials | null {
+  const scope = scopeOf({ origin: deps.origin(), username: deps.username() });
+  return scope && creds && creds.profile === deps.profile && scopeOf(creds) === scope ? creds : null;
+}
+
+// Serialize only local mutations: a permission prompt or offline relay must never hold up sign-out.
+let local = Promise.resolve(), stopGeneration = 0;
+function localTask<T>(task: () => Promise<T>) {
+  const result = local.then(task);
+  local = result.then(() => {}, () => {});
+  return result;
 }
 
 export interface MutedProfilesNative {
@@ -78,16 +92,20 @@ export function mutedBotsOf(notify: Record<string, boolean>): string[] {
 }
 
 export async function syncMutedBots(
-  deps: Pick<PushDeps, 'store' | 'origin' | 'profile'> & { native: MutedProfilesNative }, muted: string[],
+  deps: Owner & Pick<PushDeps, 'store'> & { native: MutedProfilesNative }, muted: string[],
 ): Promise<void> {
-  const creds = ownOf(deps, await deps.store.load());
-  if (creds) await deps.native.setMutedProfiles(creds.installId, muted);
-  else await deps.native.clearMutedProfiles();
+  const account = currentAccount();
+  await localTask(async () => {
+    const creds = ownOf(deps, await deps.store.load());
+    if (account !== currentAccount()) return;
+    if (creds) await deps.native.setMutedProfiles(creds.installId, muted);
+    else await deps.native.clearMutedProfiles();
+  });
 }
 
-/** The state D-Push opens in. Local credentials win when the Gateway cannot be asked (offline, dev-attach). */
+/** Local credentials win when the Gateway cannot be asked offline. */
 export async function checkPush(deps: PushDeps): Promise<PushStatus> {
-  const creds = ownOf(deps, await deps.store.load());
+  const creds = ownOf(deps, await localTask(() => deps.store.load()));
   const permission = await deps.device.permission();
   if (creds && permission !== 'granted') return { phase: 'perm', creds };
   try {
@@ -111,8 +129,11 @@ export async function checkPush(deps: PushDeps): Promise<PushStatus> {
 export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise<PushStatus> {
   const relayUrl = normalizeRelayUrl(relayUrlInput);
   const origin = deps.origin(); // fixed for this attempt: the key below is only ever offered to this Gateway
-  const stored = await deps.store.load();
-  const own = ownOf(deps, stored, origin);
+  const username = deps.username(), account = currentAccount(), generation = stopGeneration;
+  const stale = () => account !== currentAccount() || generation !== stopGeneration || origin !== deps.origin() || username !== deps.username();
+  const stored = await localTask(() => deps.store.load());
+  if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
+  const own = ownOf(deps, stored);
   let permission = await deps.device.permission();
   if (permission !== 'granted') permission = await deps.device.requestPermission();
   if (permission !== 'granted') return { phase: 'perm', creds: own };
@@ -122,16 +143,16 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
   } catch {
     return { phase: 'off', creds: own, error: 'fcm_unavailable' };
   }
-  if (!origin) return { phase: 'signin', creds: own, error: 'no_http_session' };
+  if (!origin || !username) return { phase: 'signin', creds: null, error: 'no_http_session' };
   // Signed in elsewhere while asking for permission / the token: send nothing.
-  if (deps.origin() !== origin) return { phase: 'off', creds: null, error: 'gateway' };
+  if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
   try {
     let pair;
     try {
       pair = await pairGateway(deps.client, deps.profile, relayUrl, own?.installKey);
     } catch (e) {
       // Our stored key lost to another pairing on the Gateway: adopt the Gateway's key (never rotate it).
-      if (!(e instanceof PushApiError && e.code === 'conflict' && own)) throw e;
+      if (!(e instanceof PushApiError && e.code === 'conflict' && own && !stale())) throw e;
       pair = await pairGateway(deps.client, deps.profile, relayUrl);
     }
     // An operator-configured relay (config.yaml / env) wins on the Gateway: registering this device with another
@@ -139,7 +160,8 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
     if (!pair.notificationsReady || normalizeRelayUrl(pair.relayUrl) !== relayUrl) {
       return { phase: 'off', creds: own, error: 'relay_mismatch' };
     }
-    const deviceId = stored?.deviceId ?? `hm-${hex(deps.device.randomBytes(16))}`;
+    if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
+    const deviceId = own?.deviceId ?? `hm-${hex(deps.device.randomBytes(16))}`;
     const { registeredAt } = await registerRelayDevice(relayUrl, pair.installKey, {
       device_id: deviceId, fcm_token: token, platform: 'android', label: deps.device.label(),
       prefs: relayPrefsOf(deps.prefs().notifications),
@@ -149,10 +171,17 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
     }
     const creds: PushCredentials = {
       installKey: pair.installKey, installId: pair.installId, previewKey: pair.previewKey,
-      relayUrl, deviceId, registeredAt, profile: deps.profile, origin,
+      relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username,
     };
-    await deps.store.save(creds);
-    await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled);
+    await localTask(async () => {
+      if (stale()) return;
+      await deps.store.save(creds);
+      if (!stale()) await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled);
+    });
+    if (stale()) {
+      void unregisterRelayDevice(relayUrl, pair.installKey, deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
+      return { phase: 'off', creds: null, error: 'gateway' };
+    }
     return { phase: 'ok', creds };
   } catch (e) {
     const error = codeOf(e);
@@ -161,27 +190,39 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
   }
 }
 
-/**
- * この端末への通知を止める: relay unregister, Gateway unpair, then always forget the keys locally.
- * The first remote failure is returned so the screen can say the server side may still be paired.
- */
-export async function disablePush(deps: PushDeps): Promise<PushStatus> {
-  const creds = await deps.store.load();
+type DeviceCleanup = Pick<PushDeps, 'store' | 'native' | 'fetchImpl'>;
+
+/** Automatic cleanup waits for local erasure only. Manual stops also report relay failures. */
+export async function stopPushDevice(deps: DeviceCleanup, automatic?: { keep: string | null }): Promise<PushStatus> {
+  if (!automatic) stopGeneration++;
   let error: PushError | undefined;
-  if (creds) {
-    await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl })
-      .catch((e) => { error ??= codeOf(e); });
-  }
-  await unpairGateway(deps.client, creds?.profile ?? deps.profile).catch((e) => { error ??= codeOf(e); });
-  await deps.store.clear();
-  await deps.native.clearConfig();
+  let relay: Promise<void> | undefined;
+  await localTask(async () => {
+    const creds = await deps.store.load().catch(() => null);
+    if (automatic?.keep && creds && scopeOf(creds) === automatic.keep) return;
+    if (creds) {
+      relay = unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl })
+        .catch(e => { error ??= codeOf(e); });
+    }
+    const results = await Promise.allSettled([deps.store.clear(), deps.native.clearConfig(), deps.native.clearMutedProfiles()]);
+    if (results.some(r => r.status === 'rejected')) error = 'gateway';
+  });
+  if (!automatic) await relay;
   return { phase: 'off', creds: null, error };
+}
+
+export async function unpairPushGateway(deps: PushDeps): Promise<PushStatus> {
+  const [status, error] = await Promise.all([
+    stopPushDevice(deps), unpairGateway(deps.client, deps.profile).then(() => undefined, codeOf),
+  ]);
+  return { ...status, error: error ?? status.error };
 }
 
 export const TEST_PREVIEW = { title: 'Hermate', body: 'テスト通知です。内容はこの端末で開いています。' } as const;
 
 /** テスト通知を送る: sealed with the preview key when previews are on, so the native decrypt path is exercised. */
 export async function sendTestPush(deps: PushDeps, creds: PushCredentials): Promise<void> {
+  if (!ownOf(deps, creds)) throw new PushApiError('auth');
   const sealed = deps.prefs().pushPreviewEnabled
     ? encryptSealedPreview({
         title: TEST_PREVIEW.title, subtitle: '', body: TEST_PREVIEW.body, thread_id: '',
@@ -196,12 +237,19 @@ export async function sendTestPush(deps: PushDeps, creds: PushCredentials): Prom
  * Returns the token sent, or null when not paired.
  */
 export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<string | null> {
-  const creds = await deps.store.load();
-  if (!creds) return null;
+  const account = currentAccount(), generation = stopGeneration;
+  const stale = () => account !== currentAccount() || generation !== stopGeneration;
+  const creds = ownOf(deps, await localTask(() => deps.store.load()));
+  if (!creds || stale()) return null;
   const fcmToken = token ?? await deps.device.fcmToken();
+  if (stale() || !ownOf(deps, creds)) return null;
   await registerRelayDevice(creds.relayUrl, creds.installKey, {
     device_id: creds.deviceId, fcm_token: fcmToken, platform: 'android', label: deps.device.label(),
     prefs: relayPrefsOf(deps.prefs().notifications),
   }, { fetchImpl: deps.fetchImpl });
+  if (stale()) {
+    await unregisterRelayDevice(creds.relayUrl, creds.installKey, creds.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
+    return null;
+  }
   return fcmToken;
 }

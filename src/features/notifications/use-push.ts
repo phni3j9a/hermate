@@ -10,11 +10,9 @@ import { pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { defaultRelayUrl, normalizeRelayUrl } from '../../hermes/push/api';
 import { inboxOpenOf, parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
-import {
-  checkPush, disablePush, enablePush, mutedBotsOf, sendTestPush, syncMutedBots, syncRelayDevice,
-  type Permission, type PushDeps, type PushStatus,
-} from '../../hermes/push/service';
-import { pushNative, pushStore } from '../../hermes/push/store';
+import type { Permission, PushDeps, PushStatus } from '../../hermes/push/service';
+import { currentAccount, onAccountChange } from '../../storage/account-data';
+import { scopeOf } from '../../storage/account-scope';
 import {
   TEST_PROFILE, TEST_PROFILE_ONLY, type ConnectionState, type HermesClient, type ProfileRow,
 } from '../../hermes/transport/client';
@@ -30,15 +28,27 @@ function notifications(): typeof import('expo-notifications') {
   return require('expo-notifications');
 }
 
+function pushService(): typeof import('../../hermes/push/service') {
+  if (!pushEnabled) throw new Error('Push is disabled in this build');
+  return require('../../hermes/push/service');
+}
+
+function pushBridge(): typeof import('../../hermes/push/store') {
+  if (!pushEnabled) throw new Error('Push is disabled in this build');
+  return require('../../hermes/push/store');
+}
+
 const permissionOf = (p: NotificationPermissionsStatus): Permission =>
   p.granted ? 'granted' : p.status === 'denied' ? 'denied' : 'undetermined';
 
 export function pushDeps(client: HermesClient): PushDeps {
   const Notifications = notifications();
+  const { pushStore, pushNative } = pushBridge();
   return {
     client,
     profile: PUSH_PROFILE,
     origin: () => client.getSnapshot().origin,
+    username: () => client.getSnapshot().username,
     store: pushStore,
     native: pushNative,
     device: {
@@ -65,7 +75,11 @@ function setPaired(next: boolean) {
   for (const l of listeners) l();
 }
 export function refreshPushSummary(): void {
-  void pushStore.load().then((c) => setPaired(!!c), () => {});
+  if (!pushEnabled) return;
+  const owner = currentAccount();
+  void pushBridge().pushStore.load().then(c => {
+    if (owner === currentAccount()) setPaired(!!c && !!owner.scope && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE);
+  }, () => {});
 }
 export function usePushPaired(): boolean | null {
   useEffect(() => {
@@ -75,25 +89,28 @@ export function usePushPaired(): boolean | null {
 }
 
 let lastToken: string | null = null;
+if (pushEnabled) onAccountChange(() => { paired = lastToken = null; });
 /**
  * Sends the current prefs and FCM token to the relay (no-op when not paired): after a notification toggle in
  * Settings, at launch, and when FCM reports a token. `token` comes from that report and is used as is: fetching it
  * again would make expo-notifications report it again (a register loop).
  */
 export function syncPushPrefs(client: HermesClient, token?: string): void {
-  if (!pushEnabled || (token && token === lastToken)) return;
-  void syncRelayDevice(pushDeps(client), token).then((t) => { lastToken = t; }, () => {}); // the next sync retries
+  const owner = currentAccount();
+  if (!pushEnabled || !owner.scope || (token && token === lastToken)) return;
+  void pushService().syncRelayDevice(pushDeps(client), token).then(t => { if (owner === currentAccount()) lastToken = t; }, () => {}); // the next sync retries
 }
 
-// Keep sign-out clears behind any in-flight sync, and ahead of the next sign-in.
-let muteSync = Promise.resolve();
 export function syncBotMutes(client: HermesClient): void {
-  if (!pushEnabled) return;
-  const { origin, devAttach } = client.getSnapshot();
-  if (!origin && !devAttach) return;
-  muteSync = muteSync.then(async () => {
-    const state = await loadBotsLocal();
-    await syncMutedBots({ origin: () => origin, profile: PUSH_PROFILE, store: pushStore, native: pushNative }, mutedBotsOf(state.notify));
+  const owner = currentAccount();
+  if (!pushEnabled || !owner.scope) return;
+  void loadBotsLocal().then(state => {
+    if (owner !== currentAccount()) return;
+    const { origin, username } = client.getSnapshot();
+    const { syncMutedBots, mutedBotsOf } = pushService();
+    const { pushStore, pushNative } = pushBridge();
+    return syncMutedBots({ origin: () => origin, username: () => username, profile: PUSH_PROFILE,
+      store: pushStore, native: pushNative }, mutedBotsOf(state.notify));
   }).catch(() => {});
 }
 
@@ -104,21 +121,25 @@ export function usePush() {
   const snap = useAuthState();
   const prefs = usePrefs();
   const deps = useMemo(() => pushDeps(client), [client]);
+  const { checkPush, enablePush, stopPushDevice, unpairPushGateway, sendTestPush } = pushService();
+  const owner = currentAccount();
   const [status, setStatus] = useState<PushStatus>({ phase: 'busy', creds: null });
   const mounted = useRef(true);
   const relayUrl = prefs.pushRelayUrl ?? defaultRelayUrl(snap.origin);
 
   const run = useCallback((task: () => Promise<PushStatus>) => {
+    if (owner !== currentAccount()) return;
     setStatus((s) => ({ ...s, phase: 'busy', error: undefined }));
     void task()
       .catch((): PushStatus => ({ phase: 'off', creds: null, error: 'gateway' }))
       .then((next) => {
+        if (owner !== currentAccount()) return;
         // Settings' summary from the store itself: also after leaving mid-request, and never from a stale answer.
         refreshPushSummary();
         if (next.phase === 'ok') syncBotMutes(client);
         if (mounted.current) setStatus(next);
       });
-  }, [client]);
+  }, [client, owner]);
 
   const recheck = useCallback(() => run(() => checkPush(deps)), [deps, run]);
   const phase = useRef(status.phase);
@@ -150,14 +171,16 @@ export function usePush() {
       if (p.granted) return run(() => (status.creds ? checkPush(deps) : enablePush(deps, relayUrl)));
       if (!p.canAskAgain) await Linking.openSettings().catch(() => {});
     },
-    stop: () => run(() => disablePush(deps)),
+    stop: () => run(() => stopPushDevice(deps)),
+    unpair: () => run(() => unpairPushGateway(deps)),
     /** Rejects on failure (the row shows it). */
     sendTest: () => (status.creds ? sendTestPush(deps, status.creds) : Promise.reject(Error('Not paired'))),
     /** Hiding writes the native (killed-state) flag first, showing writes it last: a failure in between leaves
      *  notifications more hidden than the switch says, never less. */
     setPreview: async (on: boolean) => {
       if (on) await updatePrefs({ pushPreviewEnabled: true });
-      await pushNative.setPreviewEnabled(on);
+      if (owner !== currentAccount()) return;
+      await pushBridge().pushNative.setPreviewEnabled(on);
       if (!on) await updatePrefs({ pushPreviewEnabled: false });
     },
     /** null = back to the derived default. Re-pairs when already receiving so the Gateway and relay follow. */
@@ -239,17 +262,23 @@ function useEnabledPushLinks(nav: Nav, ready: boolean) {
   useEffect(() => {
     syncPushPrefs(client);
     syncBotMutes(client);
+    let owner = currentAccount();
+    const off = onAccountChange(() => {
+      if (owner.scope) pending.current = null;
+      owner = currentAccount();
+      syncPushPrefs(client);
+      syncBotMutes(client);
+    });
     let previous = client.getSnapshot().state;
     const unsubscribe = client.subscribe(() => {
       const next = client.getSnapshot().state;
       if (next === previous) return;
       previous = next;
       if (next === 'connected') syncBotMutes(client);
-      if (next === 'signed_out') muteSync = muteSync.then(() => pushNative.clearMutedProfiles()).catch(() => {});
     });
     const sub = notifications().addPushTokenListener((t) => {
       if (typeof t.data === 'string' && t.data) syncPushPrefs(client, t.data);
     });
-    return () => { unsubscribe(); sub.remove(); };
+    return () => { off(); unsubscribe(); sub.remove(); };
   }, [client]);
 }

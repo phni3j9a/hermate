@@ -3,11 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import { searchSessions } from '../logic/api';
 import { pushRecent, type SessionSummary } from '../logic/history';
-const KEY = 'hermate.chat.recentSearches.v1';
-let queue: Promise<unknown> = Promise.resolve();
-function recentTask(transform?: (old: string[]) => string[]) {
-  const task = queue.then(async () => {
-    const raw = await AsyncStorage.getItem(KEY);
+import { accountTask, currentAccount, SEARCH_KEY } from '../../../storage/account-data';
+import { scopedKey } from '../../../storage/account-scope';
+
+export function recentTask(owner: ReturnType<typeof currentAccount>, transform?: (old: string[]) => string[]) {
+  return accountTask(async () => {
+    if (!owner.scope || owner !== currentAccount()) return [];
+    const key = scopedKey(SEARCH_KEY, owner.scope);
+    const raw = await AsyncStorage.getItem(key);
+    if (owner !== currentAccount()) return [];
     let list: unknown;
     try {
       list = JSON.parse(raw || '[]');
@@ -17,16 +21,15 @@ function recentTask(transform?: (old: string[]) => string[]) {
     const old = Array.isArray(list) ? list.filter((q): q is string => typeof q === 'string') : [];
     if (!transform) return old;
     const next = transform(old);
-    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await AsyncStorage.setItem(key, JSON.stringify(next));
     return next;
   });
-  queue = task.catch(() => {});
-  return task;
 }
 export function useChatSearch() {
   const client = useHermesClient(),
     auth = useAuthState();
   const connected = auth.state === 'connected';
+  const owner = currentAccount();
   const [attempt, setAttempt] = useState(0);
   const [query, update] = useState(''),
     [results, setResults] = useState<SessionSummary[]>([]),
@@ -36,21 +39,23 @@ export function useChatSearch() {
   const seq = useRef(0),
     mounted = useRef(false);
   const rec = (fn?: (old: string[]) => string[]) =>
-    recentTask(fn).then(
+    recentTask(owner, fn).then(
       (v) => {
-        if (mounted.current) setRecent(v);
+        if (mounted.current && owner === currentAccount()) setRecent(v);
       },
       (e) => {
-        if (mounted.current) setError(String(e));
+        if (mounted.current && owner === currentAccount()) setError(String(e));
       },
     );
   useEffect(() => {
     mounted.current = true;
+    setRecent([]);
+    update('');
     void rec();
     return () => {
       mounted.current = false;
     };
-  }, []);
+  }, [owner]);
   useEffect(() => {
     const n = ++seq.current;
     setResults([]);
@@ -58,13 +63,14 @@ export function useChatSearch() {
     setLoading(connected && !!query.trim());
     if (!connected || !query.trim()) return;
     const timer = setTimeout(() => {
+      if (owner !== currentAccount()) return;
       void searchSessions(client, query)
         .then(
           (v) => {
-            if (n === seq.current) setResults(v);
+            if (owner === currentAccount() && n === seq.current) setResults(v);
           },
           (e) => {
-            if (n === seq.current) setError(String(e));
+            if (owner === currentAccount() && n === seq.current) setError(String(e));
           },
         )
         .finally(() => {

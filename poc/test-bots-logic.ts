@@ -5,6 +5,7 @@ import type { ProfilesConfigureResult, TranscriptMessage } from '../src/hermes/v
 import { BOT_META_KEY as key, BotMetaError, botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem, saveBotMeta, slugifyProfileName } from '../src/hermes/bots/bot-meta';
 import { GuardError, guardMessage } from '../src/features/bots/guard-message';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
+import { switchAccount } from '../src/storage/account-data';
 import { EMPTY_LOCAL, addFolder, baselineSeen, createLocalStore, markSeen, notifyOn, parseLocal, pushRecent, setNotify, unreadCount } from '../src/hermes/bots/local-state';
 import { buildRoster, timeLabel } from '../src/hermes/bots/roster';
 import { buildChatItems, classifyRow, isOwnTurnEvent, openCanonicalChat, parseRoutineDelivery, type ChatDeps } from '../src/hermes/bots/canonical-chat';
@@ -70,6 +71,8 @@ for (let i=0;i<10;i++) local = pushRecent(local, 'Q'+i);
 assert.deepEqual(pushRecent(local, ' q6 ').recent, ['q6','Q9','Q8','Q7','Q5','Q4','Q3','Q2']);
 assert.equal(parseLocal('{'), EMPTY_LOCAL);
 let stored = JSON.stringify(local), failRead = true, writes = 0;
+await switchAccount('test', { storage: { getAllKeys: async () => [], multiRemove: async () => {} },
+  drafts: { retain: async () => {} }, sweepCache() {} });
 const store = createLocalStore({ async getItem() { if (failRead) throw Error('unavailable'); return stored; },
   async setItem(_k,v) { writes++; stored = v; } });
 await assert.rejects(store.update(s => setNotify(s,'a',false)), /unavailable/); assert.equal(writes,0);

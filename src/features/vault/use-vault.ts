@@ -4,6 +4,7 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
 import {
@@ -15,6 +16,7 @@ import { listVault, vaultProfile, vaultSources, type VaultEntry, type VaultSourc
 import { openInBrowser } from '../connectors/use-connectors';
 
 const cache = new Map<string, unknown>();
+onAccountChange(() => cache.clear());
 
 export interface Remote<T> {
   data: T | null;
@@ -47,10 +49,10 @@ export function useRemote<T>(name: string, profile: string, load: (c: HermesClie
   loadRef.current = load;
 
   const reload = useCallback(async () => {
-    const n = ++seq.current;
+    const n = ++seq.current, owner = currentAccount();
     try {
       const value = await loadRef.current(client, profile);
-      if (n !== seq.current) return;
+      if (n !== seq.current || owner !== currentAccount()) return;
       cache.set(key, value);
       setData(value);
       setError(null);
@@ -88,8 +90,10 @@ export function useVaultCounts(profiles: readonly string[], active: boolean): Re
   useEffect(() => {
     if (!active || !connected) return;
     let live = true;
+    const owner = currentAccount();
     for (const p of joined.split('\n')) {
       listVault(client, p).then((items) => {
+        if (owner !== currentAccount()) return;
         cache.set(`${account}\n${p}\nvault`, items); // useVault's key
         if (live) bump((n) => n + 1);
       }, () => {}); // a vault that cannot be read keeps its last count, or none

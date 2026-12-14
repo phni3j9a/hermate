@@ -46,6 +46,7 @@ import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
+import { currentAccount } from '../../storage/account-data';
 import { reportAttention, updateBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
@@ -138,7 +139,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     void client.writeRpc('session.detach', { session_id: s.sid, subscription_id: s.id, profile }).catch(() => {});
   }, [client, profile]);
   const markRead = useCallback(() => {
+    const owner = currentAccount();
     void client.refreshProfiles().catch(() => client.getSnapshot().profiles).then((all) => {
+      if (owner !== currentAccount()) return;
       const row = all.find((r) => r.name === profile);
       if (row) return updateBotsLocal((s) => markSeen(s, profile, row.canonical_session?.message_count ?? 0, Date.now()));
     }).catch(() => {});

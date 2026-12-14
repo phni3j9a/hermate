@@ -5,6 +5,7 @@ import type {
   ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
+import { currentAccount, onAccountChange } from '../../../storage/account-data';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
 import { baseName, normalizePath, projectForPath, type FsEntry } from './projects';
@@ -254,6 +255,7 @@ async function counters(t: ChatTransport, id: string, profile = chatProfile()): 
 }
 // A lost reply may hide a committed child. Replay its exact receipt key and fences before reading new counters.
 const pendingBranches = new Map<string, Wire>();
+onAccountChange(() => pendingBranches.clear());
 // storage_unavailable can follow the commit (result projection, the child's auto-resume)
 const unknownOutcome = (e: unknown) => {
   const reason = (e as { data?: Wire })?.data?.reason;
@@ -268,6 +270,7 @@ export async function mutateSession(
   timeoutMs?: number,
   profile = chatProfile(),
 ) {
+  const owner = currentAccount();
   const fenced = ['delete', 'model', 'reasoning', 'compress', 'branch'].includes(operation);
   const key = operation === 'branch' ? JSON.stringify([profile, id, operation, payload]) : '';
   const replay = key && pendingBranches.get(key);
@@ -307,7 +310,7 @@ export async function mutateSession(
       return result;
     } catch (e) {
       if (key && unknownOutcome(e)) {
-        pendingBranches.set(key, params);
+        if (owner === currentAccount()) pendingBranches.set(key, params);
         throw e;
       }
       // compress is not retried: its paid summary ran before the commit found the conflict

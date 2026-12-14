@@ -42,12 +42,23 @@ mock.module('react-native', () => ({
   Linking: { addEventListener: () => ({ remove: noop }), getInitialURL: async () => null },
   RefreshControl: noop, ScrollView: noop, Text: noop, View: noop,
 }));
-mock.module('../src/storage/drafts-store', () => ({ drafts: { load: noop, flush: noop } }));
-mock.module('../src/storage/auth-store', () => ({ authStore: { load: async () => null } }));
+const retained: (string | null)[] = [];
+mock.module('../src/config/release', () => ({ pushEnabled: false }));
+mock.module('@react-native-async-storage/async-storage', () => ({ default: { getAllKeys: async () => [], multiRemove: async () => {} } }));
+mock.module('../src/features/artifacts/files', () => ({ sweepCache: noop }));
+mock.module('../src/storage/drafts-store', () => ({ drafts: { load: noop, flush: noop, retain: async (scope: string | null) => { retained.push(scope); } } }));
+const auth = { origin: 'https://gateway', username: 'alice', cookies: {} };
+mock.module('../src/storage/auth-store', () => ({ authStore: { load: async () => auth, clear: async () => {} } }));
 mock.module('../src/hermes/transport/ticket', () => ({ devTicket: noop }));
 const { HermesClientProvider } = await import('../src/hermes/client-context');
 const reconnect = spyOn(HermesClient.prototype, 'reconnectOnForeground').mockResolvedValue(undefined);
-HermesClientProvider({ children: null });
+(globalThis as any).__DEV__ = false;
+const provider = HermesClientProvider({ children: null });
+const { scopeOf } = await import('../src/storage/account-scope');
+await Bun.sleep(0);
+assert.deepEqual(retained, [scopeOf(auth)]); // restore's initial signed_out must not erase an expired account
+await provider.props.value.signOut();
+assert.deepEqual(retained, [scopeOf(auth), null]);
 for (const s of ['active', 'inactive', 'background', 'active', 'active']) events.emit('change', s);
 assert.equal(reconnect.mock.calls.length, 1);
 unmount!();

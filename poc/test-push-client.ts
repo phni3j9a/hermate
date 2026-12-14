@@ -14,7 +14,7 @@ import {
   sendRelayTestPush, unpairGateway, unregisterRelayDevice,
 } from '../src/hermes/push/api';
 import {
-  checkPush, disablePush, enablePush, sendTestPush, syncRelayDevice, type PushCredentials, type PushDeps,
+  checkPush, stopPushDevice, unpairPushGateway, enablePush, sendTestPush, syncRelayDevice, type PushCredentials, type PushDeps,
 } from '../src/hermes/push/service';
 import type { ProfileRow } from '../src/hermes/transport/client';
 
@@ -244,9 +244,9 @@ let fcmFails = false;
 let fcmFetches = 0;
 const prefs = { notifications: { reply: true, ask: true, routine: false }, pushPreviewEnabled: true };
 const deps = (c: PushDeps['client'] = client, gw: string | null = c === noSession ? null : origin): PushDeps => ({
-  client: c, profile: TEST_PROFILE, fetchImpl: relayFetch, origin: () => gw,
+  client: c, profile: TEST_PROFILE, fetchImpl: relayFetch, origin: () => gw, username: () => gw ? 'alice' : null,
   store: { load: async () => saved, save: async (v) => { saved = v; }, clear: async () => { saved = null; } },
-  native: { setConfig: async (k, id, on) => { nativeConfig = [k, id, on]; }, clearConfig: async () => { nativeConfig = null; } },
+  native: { clearMutedProfiles: async () => {}, setConfig: async (k, id, on) => { nativeConfig = [k, id, on]; }, clearConfig: async () => { nativeConfig = null; } },
   device: {
     permission: async () => permission,
     requestPermission: async () => (permission = grant ? 'granted' : 'denied'),
@@ -291,7 +291,11 @@ assert.deepEqual(saved, on.creds);
 assert.deepEqual(nativeConfig, [KEY, on.creds!.installId, true]);
 assert.deepEqual(devices.get(`${on.creds!.installId}:${on.creds!.deviceId}`), { token: 'fcm-token-1', prefs: { reply: true, approval: true, routine: false } });
 assert.deepEqual(await checkPush(deps()), { phase: 'ok', creds: on.creds });
-assert.deepEqual(await checkPush(deps(noSession)), { phase: 'ok', creds: on.creds }); // dev-attach keeps the local pairing
+assert.deepEqual(await checkPush(deps(noSession)), { phase: 'signin', creds: null, error: 'no_http_session' });
+assert.equal(on.creds?.username, 'alice');
+const bob = { ...deps(), username: () => 'bob' };
+assert.equal((await checkPush(bob)).creds, null);
+assert.equal(await syncRelayDevice(bob), null);
 permission = 'denied';
 assert.equal((await checkPush(deps())).phase, 'perm');
 permission = 'granted';
@@ -344,15 +348,16 @@ assert.equal(moved.creds?.origin, elsewhere);
 assert.notEqual(moved.creds?.installKey, adopted.creds?.installKey);
 assert(!devices.has(`${adopted.creds!.installId}:${adopted.creds!.deviceId}`));
 
-// Stop: relay unregister + Gateway unpair + local wipe, even when the relay is down (reported).
+// Stop: local wipe even when the relay is down (reported); the Gateway remains paired.
 relayDown = true;
-assert.deepEqual(await disablePush(deps()), { phase: 'off', creds: null, error: 'relay_unreachable' });
+assert.deepEqual(await stopPushDevice(deps(client, elsewhere)), { phase: 'off', creds: null, error: 'relay_unreachable' });
 relayDown = false;
 assert.equal(saved, null);
 assert.equal(nativeConfig, null);
-assert.equal(gatewayKey, null);
+assert.equal(gatewayKey, moved.creds!.installKey);
 await syncRelayDevice(deps()); // not paired: no-op
-assert.deepEqual(await disablePush(deps()), { phase: 'off', creds: null, error: undefined });
+assert.deepEqual(await unpairPushGateway(deps(client, elsewhere)), { phase: 'off', creds: null, error: undefined });
+assert.equal(gatewayKey, null);
 
 // No secret ever shows up in an error message.
 for (const e of [new PushApiError('auth', 401), new PushApiError('relay_rejected', 500)]) assert(!e.message.includes(INSTALL_KEY));

@@ -7,6 +7,7 @@
 // - file: `POST /api/chat/file-upload?profile=` (multipart) stages it and answers a `staged_upload` receipt;
 //   `file.attach {staged_upload, name}` copies it into the session and answers `ref_text` (`@file:<path>`),
 //   which goes in front of the typed words. Without an HTTP session (dev-attach) `file.attach {data_url, name}`.
+import { onAccountChange } from '../../../storage/account-data';
 import { CHAT_UPLOAD_PATH, type HermesClient } from '../../../hermes/transport/client';
 
 export type AttachKind = 'image' | 'file';
@@ -212,6 +213,7 @@ export function splitAttachments(raw: string): { text: string; attachments: Atta
 
 // --- D-Home → D-Chat handoff: the attachments picked on Home go with the first prompt, without a route param ---
 let handoff: { text: string; attachments: Attachment[] } | null = null;
+onAccountChange(() => { handoff = null; });
 export function setHandoff(text: string, attachments: Attachment[]) {
   handoff = attachments.length ? { text, attachments } : null;
 }

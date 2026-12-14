@@ -10,7 +10,10 @@ import {
   stopNotice, triggerRoutine, type Routine, type RunNotice,
 } from '../../hermes/routines/routines-api';
 
+import { currentAccount, onAccountChange } from '../../storage/account-data';
+
 const cache = new Map<string, Routine[]>();
+onAccountChange(() => cache.clear());
 // Hermes answers a run-now when the run ends. shortcut: a run longer than this reads as a lost answer; raise it if
 // routines that long are common.
 const RUN_WAIT_MS = 15 * 60_000;
@@ -38,8 +41,9 @@ export function useRoutines(scope?: string) {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
+      const owner = currentAccount();
       const list = await fetchRoutines(client, scope);
-      if (n !== seq.current) return;
+      if (n !== seq.current || owner !== currentAccount()) return;
       cache.set(key, list);
       setJobs(list);
       setError(null);

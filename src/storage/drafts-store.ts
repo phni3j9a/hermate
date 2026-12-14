@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getRandomBytesAsync } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from '../hermes/push/crypto';
+import { scopeOf } from './account-scope';
 import { prune, TTL, type Draft } from './drafts-logic';
 
 const BLOB = 'hermate.drafts.v1';
@@ -45,16 +46,19 @@ export function createDraftStore() {
     }
   }
 
-  async function persist() {
+  async function persist(current: number) {
+    if (current !== generation) return;
     if (memoryOnly) return;
     prune(entries, Date.now());
     if (!entries.size) return AsyncStorage.removeItem(BLOB);
     if (!key) {
       const bytes = await getRandomBytesAsync(32);
+      if (current !== generation) return;
       await SecureStore.setItemAsync(KEY, toBase64(bytes));
       key = bytes;
     }
     const nonce = await getRandomBytesAsync(12);
+    if (current !== generation) return;
     const sealed = gcm(key, nonce).encrypt(utf8Encode(JSON.stringify([...entries])));
     const wire = new Uint8Array(12 + sealed.length);
     wire.set(nonce);
@@ -69,7 +73,7 @@ export function createDraftStore() {
       dirty = false;
       const current = generation;
       // A failed write stays due, so the next flush (leaving a screen, going to background) tries again.
-      writes = writes.then(persist).catch(() => { if (current === generation) dirty = true; });
+      writes = writes.then(() => persist(current)).catch(() => { if (current === generation) dirty = true; });
     }
     return writes;
   }
@@ -101,22 +105,36 @@ export function createDraftStore() {
       }
       return { read, update };
     },
-    clear() {
-      generation++;
-      memoryOnly = false;
-      dirty = false;
-      entries.clear();
-      clearTimeout(timer);
-      timer = undefined;
-      // Serialize deletion after any in-flight write, and try both erasures independently.
-      writes = writes.then(async () => {
-        key = undefined;
-        try { await SecureStore.deleteItemAsync(KEY); } catch {}
-        try { await AsyncStorage.removeItem(BLOB); } catch {}
-      });
-      return writes;
-    },
+    clear: () => retain(null),
+    retain,
   };
+
+  function retain(scope: string | null) {
+    generation++;
+    if (scope) {
+      for (const id of entries.keys()) {
+        try {
+          const [origin, username] = JSON.parse(id);
+          if (scopeOf({ origin, username }) === scope) continue;
+        } catch { /* malformed legacy entry */ }
+        entries.delete(id);
+        dirty = true;
+      }
+      if (entries.size) return flush();
+    }
+    memoryOnly = false;
+    dirty = false;
+    entries.clear();
+    clearTimeout(timer);
+    timer = undefined;
+    // Serialize deletion after any in-flight write, and try both erasures independently.
+    writes = writes.then(async () => {
+      key = undefined;
+      try { await SecureStore.deleteItemAsync(KEY); } catch {}
+      try { await AsyncStorage.removeItem(BLOB); } catch {}
+    });
+    return writes;
+  }
 }
 
 export const drafts = createDraftStore();

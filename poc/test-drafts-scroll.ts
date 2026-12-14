@@ -34,8 +34,18 @@ const [[blob, wire]] = disk;
 for (const s of [scope.origin, scope.username, text, reading.id]) {
   assert.ok(!blob.includes(s) && !wire.includes(s) && !Buffer.from(wire, 'base64').includes(s));
 }
+// Boot may find a legacy blob with multiple owners. Pruning must survive another restart.
+const { scopeOf } = await import('../src/storage/account-scope');
+const other = draftKey({ ...scope, username: 'bob' }, 'chat:abc');
+store.open(other).update({ text: '別の下書き' });
+await store.flush();
+const mixed = createDraftStore();
+await mixed.load();
+assert.equal(mixed.open(other).read()?.text, '別の下書き');
+await mixed.retain(scopeOf(scope));
 const reload = createDraftStore();
 await reload.load();
+assert.equal(reload.open(other).read(), undefined);
 const entry = reload.open(id);
 assert.equal(entry.read()?.text, text);
 assert.deepEqual(entry.read()?.reading, reading);
