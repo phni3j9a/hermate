@@ -14,6 +14,8 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 Hermate は各利用者が自分の Hermes Gateway に接続するセルフホスト型クライアントです。開発者はサーバーを運用しません。
 [Google Play 用ビルド](#google-play-用の-aab) は Firebase / FCM と Push リレーを使いません。通常のソースビルドでは任意で Push を利用できます。
 
+審査員や初めて使う方は、サインイン画面の「デモモードで試す（オフライン）」から、サーバーやアカウントなしで架空の会話や Bot を試せます。上部の「終了」または設定の「デモを終了してサインインへ戻る」で変更を破棄します。[審査手順とデモの制限](docs/play-review-notes.md)を参照してください。
+
 脆弱性の報告は [SECURITY.md](SECURITY.md) を参照してください。ライセンスは [MIT](LICENSE) です。
 
 ## ドキュメント
@@ -41,6 +43,7 @@ bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテ
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
 bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、最近使ったアプリの保護、Push 無効時の初期化
+bun poc/test-demo-mode.ts       # オフラインデモの送受信・検索・承認・初期化、通信と端末ストアからの分離
 bun poc/test-offline-screens.ts # Bot 一覧と履歴検索の未接続・取得失敗・0 件の表示と再試行
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
 bun poc/test-app-lock.ts  # アプリロックの設定保存・復帰時の猶予・通知タップの保留
