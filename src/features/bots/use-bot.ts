@@ -1,3 +1,4 @@
+import { onAccountChange } from '../../storage/account-data';
 import { useEffect, useSyncExternalStore } from 'react';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ProfileRow } from '../../hermes/transport/client';
@@ -13,6 +14,7 @@ export function useBot(profile: string) {
 export const liveBotSession = new Map<string, string>();
 interface Entry { profile: string; uri?: string }
 const cache = new Map<string, Entry>();
+onAccountChange(() => { cache.clear(); liveBotSession.clear(); });
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 function notify() { for (const l of listeners) l(); }

@@ -17,6 +17,7 @@ import {
 import { describeError, NO_HTTP_TEXT } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { Icon } from '../connectors/icons';
 import { Field, IconTile, LayerPress, Loading, MainButton, Note, Notice, StatusLine, TwoLine } from '../connectors/parts';
 import { KeyboardSheet, SecretField, SheetConfirm, TestModeBanner, VaultIcon } from '../vault/parts';
@@ -78,8 +79,10 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const nameProblem = name.trim().length >= 3 ? envNameProblem(name) : null;
   const valProblem = val.trim() ? secretValueProblem(val) : null;
   const canSave = writable && val.trim().length >= 4 && secretValueProblem(val) === null && (!!edited || envNameProblem(name) === null);
+  const authorize = useStepUp(open, sheet, sure, target, val, writable);
   const save = async () => {
     if (!canSave || busy) return;
+    if (!await authorize('API キー・環境変数を保存する')) return;
     const value = val;
     const gen = sheetGen.current;
     const added = !edited;
@@ -101,6 +104,7 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   };
   const remove = async (k: EnvKey) => {
     if (!open) return; // a second press while the sheet fades out
+    if (!await authorize('API キー・環境変数を削除する')) return;
     close();
     setOutcome({ tone: 'busy', text: '削除しています…' });
     try {

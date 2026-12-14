@@ -21,6 +21,8 @@ import {
 import { describeError } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { currentAccount } from '../../storage/account-data';
+import { useStepUp } from '../lock/use-step-up';
 import { Icon } from '../connectors/icons';
 import {
   Loading, MainButton, Note, Notice, PlusCircleButton, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
@@ -122,8 +124,11 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
 
   // ---------------------------------------------------------------- key: check, then save (model.save_key)
   const keyOk = draft.trim().length >= 8 && secretValueProblem(draft) === null;
+  const authorize = useStepUp(open, entry, sure, draft, code, flow?.start, connected);
   const saveKey = async () => {
     if (!entry || saving || !keyOk || !connected) return;
+    if (!await authorize('プロバイダーの API キーを確認・保存する')) return;
+    const { epoch } = currentAccount();
     const value = draft;
     const gen = sheetGen.current;
     // a failure goes to the sheet it came from, or to the page once that sheet is gone
@@ -137,6 +142,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
         fail(REFUSED);
         return;
       }
+      if (epoch !== currentAccount().epoch || gen !== sheetGen.current) return;
       await saveProviderKey(client, entry.slug, value);
       if (gen === sheetGen.current) closeSheet();
       void providers.reload();
@@ -151,6 +157,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   // ---------------------------------------------------------------- disconnect / sign out (confirmed in the sheet)
   const turnOff = async (e: ProviderEntry, signOut: boolean) => {
     if (!open) return; // a second press while the sheet fades out
+    if (!await authorize('プロバイダーの接続を解除する')) return;
     closeSheet();
     setOutcome({ tone: 'busy', text: signOut ? 'サインアウトしています…' : '接続を解除しています…' });
     try {
@@ -166,6 +173,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const sendCode = async () => {
     const value = code;
     if (!value.trim() || sending) return;
+    if (!await authorize('プロバイダーに認証コードを送信する')) return;
     setCode('');
     setSending(true);
     setCodeNote(null);
@@ -310,7 +318,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
           {`ブラウザを開いて ${spaced(p.name)}に\nサインインします。\n終わるとこの画面に戻ります。`}
         </Text>
         {flow?.step === 'failed' && flow.error ? <Notice tone="error" text={flow.error} style={{ marginTop: 10 }} /> : null}
-        <MainButton label="ブラウザでサインイン" icon="external-link" disabled={!connected} onPress={() => oauth.start(p.slug)}
+        <MainButton label="ブラウザでサインイン" icon="external-link" disabled={!connected} onPress={async () => { if (await authorize('プロバイダーに接続する')) oauth.start(p.slug); }}
           style={{ marginTop: 14 }} />
       </>
     )

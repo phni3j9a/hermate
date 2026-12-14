@@ -387,14 +387,11 @@ export class HermesClient {
   }
   async signOut(): Promise<void> {
     const session = this.session;
-    const g = this.reset();
-    this.update({ writable: false });
-    try {
-      await this.store(async () => {
-        await session?.logout().catch(() => {});
-        try { await this.options.onSignOut?.(); } finally { await this.options.storage.clear(); }
-      });
-    } finally { if (g === this.generation) this.update(initial()); }
+    this.reset();
+    this.update(initial());
+    // Invalidate local work immediately, even when logout is offline or a new sign-in follows.
+    const cleanup = this.options.onSignOut?.().catch(() => {});
+    await Promise.all([cleanup, session?.logout().catch(() => {}), this.store(() => this.options.storage.clear())]);
   }
   async ping(): Promise<ServerStatus> {
     if (!this.snap.origin) throw Error('No gateway');

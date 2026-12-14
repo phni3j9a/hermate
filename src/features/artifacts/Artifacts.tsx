@@ -8,6 +8,7 @@ import { fontStyle, useTheme } from '../../theme';
 import { describe, type Attachment } from '../chat/logic/attachments';
 import { FilePill, ImagePreview } from '../chat/thread/Attachments';
 import { Markdown } from '../chat/thread/Markdown';
+import { onAccountChange } from '../../storage/account-data';
 import { cacheDownload, openExternal, removeTemp, saveLocal, sha256, sweepCache, type LocalFile } from './files';
 
 export function AssistantText({ text, complete, profile, sessionId }: {
@@ -67,7 +68,9 @@ function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => vo
   useEffect(() => {
     // Also clear leftovers from a previous process if the sheet is opened but no action is chosen.
     try { sweepCache(); } catch { /* retry on download, where errors are shown */ }
+    const off = onAccountChange(() => active.current?.abort());
     return () => {
+      off();
       active.current?.abort();
       if (local.current) removeTemp(local.current.dir);
     };

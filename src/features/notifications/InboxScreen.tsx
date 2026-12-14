@@ -17,7 +17,8 @@ import { useRosterStatus } from '../bots/bots-store';
 import { ClarifyCard } from '../chat/thread/PromptCards';
 import { Markdown } from '../chat/thread/Markdown';
 import { Icon } from '../routines/icons';
-import { inboxProfiles, locatePrompt, resolvedElsewhere } from './inbox-api';
+import { useStepUp } from '../lock/use-step-up';
+import { inboxProfiles, locatePrompt, resolvedElsewhere, type InboxChoice } from './inbox-api';
 import {
   approvalWhere, INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter,
 } from './inbox-model';
@@ -53,7 +54,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   const [other, setOther] = useState<{ profile: string; sessionId: string } | null>(null);
   const [roster, setRoster] = useState<string>();
   const [entry, setEntry] = useState<InboxEntry | null>(null);
-  const [answering, setAnswering] = useState<'once' | 'deny' | 'clarify' | null>(null);
+  const [answering, setAnswering] = useState<InboxChoice | 'clarify' | null>(null);
   const [output, setOutput] = useState<{ id: string; text: string } | null>(null);
 
   useEffect(() => {
@@ -132,8 +133,12 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     inbox.markRead(e).catch(() => say('既読にできませんでした', false));
   };
 
-  const respond = async (choice: 'once' | 'deny' | 'clarify', answer = '') => {
+  const authorize = useStepUp(card, open, openedAt, scope, tap, connected, answering,
+    card && resolvedElsewhere(card, openedAt, inbox));
+  const respond = async (choice: InboxChoice | 'clarify', answer = '') => {
     if (!card || answering) return;
+    if (choice === 'always' && (!card.choices.includes(choice) || resolvedElsewhere(card, openedAt, inbox)
+      || !await authorize('ツールの実行を常に許可する'))) return;
     setAnswering(choice);
     try {
       if (choice === 'clarify') {
@@ -142,7 +147,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
         return;
       }
       const status = await inbox.answer(card, choice);
-      say(status === 'already_resolved' ? 'この依頼は、すでに対応済みでした' : `${botOf(card)}の依頼を${choice === 'once' ? '許可' : '拒否'}しました`);
+      say(status === 'already_resolved' ? 'この依頼は、すでに対応済みでした' : `${botOf(card)}の依頼を${choice === 'deny' ? '拒否' : choice === 'always' ? '常に許可' : '許可'}しました`);
     } catch {
       say('回答できませんでした。接続を確かめてください。', false);
     } finally {
@@ -371,10 +376,14 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
             <SecondaryButton label="拒否" disabled={!!answering} onPress={() => void respond('deny')} style={{ height: 52, borderRadius: 26 }} />
             {card.choices.includes('once') ? (
-              <PrimaryButton label="今回のみ許可" busy={answering === 'once'} disabled={answering === 'deny'}
+              <PrimaryButton label="今回のみ許可" busy={answering === 'once'} disabled={!!answering}
                 onPress={() => void respond('once')} style={{ flex: 1.4 }} />
             ) : null}
           </View>
+          {card.choices.includes('always') ? (
+            <SecondaryButton label="常に許可" disabled={!!answering}
+              onPress={() => void respond('always')} style={{ flex: 0, marginTop: 8 }} />
+          ) : null}
         </BottomSheet>
       ) : null}
 

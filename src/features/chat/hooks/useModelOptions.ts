@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
 import type { ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
+import { currentAccount, onAccountChange } from '../../../storage/account-data';
 import type { ModelRef } from '../../../storage/model-ref';
 import { modelOptions } from '../logic/api';
 let cache = new WeakMap<object, Map<string, ModelOptionsResult>>();
 const listeners = new Set<() => Promise<void>>();
+onAccountChange(() => { cache = new WeakMap(); });
 /** Reload mounted lists. Keep a confirmed Bot selection even if the read back fails or the picker closes. */
 export function invalidateModelOptions(saved?: { client: object; key: string; options: ModelOptionsResult }) {
   cache = new WeakMap();
@@ -19,13 +21,14 @@ export function useModelOptions(sessionId?: string, profile?: string) {
     [loading, setLoading] = useState(false),
     [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const owner = currentAccount();
   const refresh = useCallback(async () => {
     const n = ++seq.current;
     setLoading(true);
     setError(null);
     try {
       const v = await modelOptions(client, sessionId, profile);
-      if (n !== seq.current) return;
+      if (n !== seq.current || owner !== currentAccount()) return;
       const map = cache.get(client) ?? new Map<string, ModelOptionsResult>();
       if (map.size >= 32) map.delete(map.keys().next().value!);
       map.set(key, v);
@@ -55,6 +58,6 @@ export function useModelOptions(sessionId?: string, profile?: string) {
   const options = entry?.key === key ? entry.options : null;
   const ready = auth.state === 'connected' && !!options && !loading && !error;
   const refreshAfterBotSave = (choice: ModelRef) =>
-    invalidateModelOptions({ client, key, options: { providers: options?.providers ?? [], ...choice } });
+    owner === currentAccount() ? invalidateModelOptions({ client, key, options: { providers: options?.providers ?? [], ...choice } }) : Promise.resolve([]);
   return { providers: [], ...options, ready, loading, error, refresh, refreshAfterBotSave };
 }

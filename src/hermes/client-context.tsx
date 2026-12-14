@@ -1,6 +1,11 @@
 // One HermesClient for the app, wired to the secure auth store. Screens read it through these hooks.
 import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { pushEnabled } from '../config/release';
+import { sweepCache } from '../features/artifacts/files';
+import { currentAccount, switchAccount } from '../storage/account-data';
+import { scopeOf } from '../storage/account-scope';
 import { drafts } from '../storage/drafts-store';
 import { authStore } from '../storage/auth-store';
 import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/client';
@@ -11,11 +16,29 @@ const Ctx = createContext<HermesClient | null>(null);
 /** `booting` is true until the stored session (if any) has been looked up. */
 const Boot = createContext(true);
 
+async function changeAccount(scope: string | null) {
+  return switchAccount(scope, {
+    storage: AsyncStorage, drafts, sweepCache,
+    clearPush: pushEnabled ? async keep => {
+      const { clearPushExcept } = require('./push/store') as typeof import('./push/store');
+      await clearPushExcept(keep);
+    } : undefined,
+  });
+}
+
 export function HermesClientProvider({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new HermesClient({ storage: authStore, onSignOut: drafts.clear }));
+  const [client] = useState(() => new HermesClient({ storage: authStore, onSignOut: () => changeAccount(null) }));
   const [booting, setBooting] = useState(true);
   useEffect(() => {
-    let mounted = true;
+    let mounted = true, restoring = false;
+    // A connecting username is trusted only when it came from secure storage.
+    const unsubscribe = client.subscribe(() => {
+      const snap = client.getSnapshot();
+      const scope = scopeOf(snap);
+      const stored = restoring && scope;
+      if (stored) restoring = false;
+      if ((snap.state === 'connected' || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
+    });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {
       if (!mounted || !__DEV__ || url !== 'hermate://dev-attach') return false;
@@ -32,11 +55,19 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       wasActive = state === 'active';
     });
     void Promise.all([Linking.getInitialURL().catch(() => null), drafts.load()])
-      .then(([url]) => mounted && (attach(url) || client.restoreSession()))
-      .catch(() => false)
-      .finally(() => mounted && setBooting(false));
+      .then(async ([url]) => {
+        if (!mounted || attach(url)) return;
+        restoring = true;
+        await client.restoreSession();
+      })
+      .catch(() => {}) // Unknown owner: leave data intact until the next confirmed sign-in.
+      .finally(() => {
+        restoring = false;
+        if (mounted) setBooting(false);
+      });
     return () => {
       mounted = false;
+      unsubscribe();
       sub.remove();
       appState.remove();
       client.dispose();

@@ -51,22 +51,52 @@ export function mountLock() {
 }
 
 let authenticating = false;
+let promptSince: number | null = null;
 export function onLockAppState(status: typeof AppState.currentState, mounting = false) {
   if (!state.settings?.enabled) return;
   // A recreated Activity has a new Window even when the JS store survives.
   if (mounting || status === 'active') void protect(true).catch(() => {});
   // Android device credentials run in a separate Activity, including when enabling the lock.
-  if (authenticating) return;
+  if (authenticating) {
+    if (status === 'background') promptSince ??= Date.now();
+    return;
+  }
   if (status === 'background' && state.since === null) update({ since: Date.now() });
-  if (status === 'active') {
-    const locked = state.locked || lockOnResume(state.settings, state.since, Date.now());
-    update({ since: null, locked, error: locked && !state.locked ? '' : state.error });
+  if (status === 'active') resume(state.settings, state.since);
+}
+
+function resume(settings: LockSettings, since: number | null) {
+  const locked = state.locked || lockOnResume(settings, since, Date.now());
+  update({ since: null, locked, error: locked && !state.locked ? '' : state.error });
+}
+
+function finishPrompt(success: boolean) {
+  authenticating = false;
+  // Android can deliver a successful credential result before the active event.
+  const since = promptSince;
+  promptSince = null;
+  if (success || since === null || !state.settings?.enabled) return;
+  if (AppState.currentState === 'active') resume(state.settings, since);
+  else update({ since });
+}
+
+// Share the PIN Activity exemption only while the native prompt is on screen.
+export async function authenticateStepUp(promptMessage: string) {
+  if (authenticating || state.busy || state.locked || AppState.currentState !== 'active') return false;
+  authenticating = true;
+  let success = false;
+  try {
+    const result = await Auth.authenticateAsync({ promptMessage, cancelLabel: 'キャンセル', disableDeviceFallback: false });
+    success = result.success;
+    return success;
+  } finally {
+    finishPrompt(success);
   }
 }
 
 // A settings change or, with no argument, an unlock. Serialize both through the same prompt guard.
 export async function changeLock(next?: LockSettings) {
-  if (state.busy || AppState.currentState !== 'active') return;
+  if (authenticating || state.busy || AppState.currentState !== 'active') return;
   if (state.since !== null) onLockAppState('active');
   const { settings, locked } = state;
   if (!settings) return;
@@ -74,7 +104,7 @@ export async function changeLock(next?: LockSettings) {
   const enabling = !settings.enabled && !!next?.enabled;
   authenticating = locked || enabling;
   update({ busy: true, error: '' });
-  let removed = false;
+  let removed = false, success = false;
   try {
     if (authenticating) {
       const level = await Auth.getEnrolledLevelAsync();
@@ -90,6 +120,7 @@ export async function changeLock(next?: LockSettings) {
           cancelLabel: 'キャンセル', disableDeviceFallback: false,
         });
         if (!result.success) return update({ error: result.error === 'user_cancel' ? '認証をキャンセルしました。' : '認証できませんでした。' });
+        success = true;
       }
     }
     if (next) {
@@ -104,7 +135,7 @@ export async function changeLock(next?: LockSettings) {
     if (enabling) await protect(false).catch(() => {});
     update({ error: '操作を完了できませんでした。もう一度お試しください。' });
   } finally {
-    authenticating = false;
+    finishPrompt(success);
     update({ busy: false });
   }
 }

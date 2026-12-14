@@ -1,3 +1,5 @@
+import { accountTask, BOTS_KEY, currentAccount, onAccountChange } from '../../storage/account-data';
+import { scopedKey } from '../../storage/account-scope';
 import type { ProfileRow } from '../transport/client';
 import type { LocalFolder } from './roster';
 import { readBotMeta } from './bot-meta';
@@ -66,28 +68,39 @@ export function baselineSeen(s: BotsLocalState, rows: ProfileRow[], now: number)
   const marks = Object.fromEntries(missing.map(r => [r.name, { count: r.canonical_session?.message_count ?? 0, at: now }]));
   return { ...s, seen: { ...s.seen, ...marks } };
 }
-export const LOCAL_KEY = 'hermate.bots.v1';
+export const LOCAL_KEY = BOTS_KEY;
 export interface KeyValueStore { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> }
 export function createLocalStore(kv: KeyValueStore) {
-  let state = EMPTY_LOCAL, tail = Promise.resolve();
-  let loaded: Promise<void> | undefined;
+  let state = EMPTY_LOCAL, loaded = false;
   const listeners = new Set<() => void>();
   function publish(s: BotsLocalState) { state = s; for (const l of listeners) l(); }
-  async function load() {
-    await (loaded ??= kv.getItem(LOCAL_KEY).then(raw => publish(parseLocal(raw))).catch(e => { loaded = undefined; throw e; }));
-    return state;
-  }
-  return { load, get: () => state,
-    update(fn: (s: BotsLocalState) => BotsLocalState) {
-      const result = tail.then(async () => {
-        await load();
+  function run(fn?: (s: BotsLocalState) => BotsLocalState) {
+    const owner = currentAccount();
+    return accountTask(async () => {
+      if (!owner.scope || owner !== currentAccount()) return EMPTY_LOCAL;
+      const key = scopedKey(LOCAL_KEY, owner.scope);
+      if (!loaded) {
+        const raw = await kv.getItem(key);
+        if (owner !== currentAccount()) return EMPTY_LOCAL;
+        loaded = true;
+        publish(parseLocal(raw));
+      }
+      if (fn && owner === currentAccount()) {
         const next = fn(state);
-        if (state === next) return;
-        await kv.setItem(LOCAL_KEY, JSON.stringify(next));
-        publish(next);
-      });
-      tail = result.catch(() => {});
-      return result;
-    },
+        if (state !== next) {
+          await kv.setItem(key, JSON.stringify(next));
+          if (owner === currentAccount()) publish(next);
+        }
+      }
+      return owner === currentAccount() ? state : EMPTY_LOCAL;
+    });
+  }
+  onAccountChange(() => {
+    loaded = false;
+    publish(EMPTY_LOCAL);
+    if (listeners.size) void run().catch(() => {});
+  });
+  return { load: () => run(), get: () => state,
+    async update(fn: (s: BotsLocalState) => BotsLocalState) { await run(fn); },
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; } };
 }

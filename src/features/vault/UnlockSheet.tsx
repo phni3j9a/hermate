@@ -9,6 +9,7 @@ import { describeError } from '../../hermes/vault/secrets';
 import { unlockSource, type VaultSourceRow } from '../../hermes/vault/vault-api';
 import { fontStyle, useTheme } from '../../theme';
 import { Layer, Note, Notice } from '../connectors/parts';
+import { useStepUp } from '../lock/use-step-up';
 import { KeyboardSheet, SecretField, VaultIcon } from './parts';
 
 export function UnlockSheet({ source, profile, onClose, onDone }: {
@@ -36,8 +37,10 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
     setError(null);
     onClose();
   };
-  const unlock = () => {
+  const authorize = useStepUp(profile, source, password);
+  const unlock = async () => {
     if (!source || !password || busy) return;
+    if (!await authorize('保管庫のロックを解除する')) return;
     const n = ++run.current;
     // the field empties as the request leaves: nothing to reveal while the manager answers
     setPassword('');

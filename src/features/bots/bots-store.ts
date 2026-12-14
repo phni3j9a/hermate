@@ -4,6 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { CanonicalSessionListRow } from '../../hermes/vendor/gateway-contract.generated';
+import { onAccountChange } from '../../storage/account-data';
 import { createLocalStore } from '../../hermes/bots/local-state';
 import { canonicalIds, type BotStatus } from '../../hermes/bots/roster';
 
@@ -16,6 +17,7 @@ export function useBotsLocal() {
 let attention: Record<string, string> = {};
 let asking: Record<string, boolean> = {}; // the prompt is a question (clarify), not an approval; changes with `attention`
 let attentionOwner: string | undefined;
+onAccountChange(() => { attention = {}; asking = {}; attentionOwner = undefined; });
 const noPrompts: Record<string, string> = {};
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };

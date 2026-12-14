@@ -13,13 +13,13 @@ assert.deepEqual(mutedBotsOf({ z: false, '0-b_ot': false, [max]: false, on: true
 
 const origin = 'https://gw.example.test';
 const creds: PushCredentials = {
-  origin, profile: 'default', installId: 'a'.repeat(64), deviceId: 'device', registeredAt: '',
+  origin, username: 'alice', profile: 'default', installId: 'a'.repeat(64), deviceId: 'device', registeredAt: '',
   installKey: '', previewKey: '', relayUrl: 'https://relay.example.test',
 };
 const calls: unknown[] = [];
 let saved: PushCredentials | null = creds;
 const deps = {
-  origin: () => origin, profile: creds.profile,
+  origin: () => origin, username: () => creds.username, profile: creds.profile,
   store: { load: async () => saved, save: async () => {}, clear: async () => {} },
   native: {
     setMutedProfiles: async (id: string, profiles: string[]) => { calls.push([id, profiles]); },
@@ -29,9 +29,10 @@ const deps = {
 await syncMutedBots(deps, ['bot']);
 await syncMutedBots({ ...deps, origin: () => 'https://other.example.test' }, ['bot']);
 await syncMutedBots({ ...deps, profile: 'other' }, ['bot']);
+await syncMutedBots({ ...deps, username: () => 'bob' }, ['bot']);
 saved = null;
 await syncMutedBots(deps, ['bot']);
-assert.deepEqual(calls, [[creds.installId, ['bot']], 'clear', 'clear', 'clear']);
+assert.deepEqual(calls, [[creds.installId, ['bot']], 'clear', 'clear', 'clear', 'clear']);
 
 // Killed-state Android path: source contracts, not an Android runtime test.
 const dir = new URL('../plugins/hermate-push/kotlin/', import.meta.url);

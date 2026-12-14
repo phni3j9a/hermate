@@ -7,8 +7,9 @@ import { setTabAttention } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
+import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { liveBotSession } from '../bots/use-bot';
-import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held } from './inbox-api';
+import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held, type InboxChoice } from './inbox-api';
 import {
   needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
 } from './inbox-model';
@@ -52,8 +53,9 @@ class InboxStore {
 
   constructor(private client: HermesClient, private account: string, private profiles: string[], private ownsDot: boolean) {}
 
+  private owner = currentAccount();
   private current() {
-    return this.client.getSnapshot().state !== 'signed_out' && accountKey(this.client.getSnapshot()) === this.account;
+    return this.owner === currentAccount() && this.client.getSnapshot().state !== 'signed_out' && accountKey(this.client.getSnapshot()) === this.account;
   }
 
   getSnapshot = () => this.snap;
@@ -117,6 +119,7 @@ class InboxStore {
   }
 
   refresh = async (): Promise<void> => {
+    if (!this.current()) return;
     if (this.running) {
       this.again = true;
       return;
@@ -126,6 +129,7 @@ class InboxStore {
     const writes = this.writes;
     try {
       const list = await fetchInbox(this.client, this.profiles);
+      if (!this.current()) return;
       // if all live lists fail, keep the cards shown; `seen` keeps every first sighting (a few ids per session)
       const fetched = await fetchWaiting(this.client, this.profiles, list).catch(() => null);
       for (const a of fetched?.approvals ?? []) if (!this.seen.has(a.requestId)) this.seen.set(a.requestId, a.since);
@@ -168,7 +172,7 @@ class InboxStore {
     return done.filter((d) => d.status === 'fulfilled').length;
   };
 
-  answer = async (card: ApprovalCard, choice: 'once' | 'deny') => {
+  answer = async (card: ApprovalCard, choice: InboxChoice) => {
     const status = await answerApproval(this.client, card, choice, heldByBotChat);
     this.set({ approvals: this.snap.approvals.filter(a =>
       a.profile !== card.profile || a.sessionId !== card.sessionId || a.requestId !== card.requestId) });
@@ -183,7 +187,8 @@ class InboxStore {
   };
 }
 
-const stores = new WeakMap<HermesClient, Map<string, InboxStore>>();
+let stores = new WeakMap<HermesClient, Map<string, InboxStore>>();
+onAccountChange(() => { stores = new WeakMap(); });
 
 function storeFor(client: HermesClient, account: string, profiles: string[], ownsDot: boolean): InboxStore {
   const key = `${account}\n${ownsDot ? 'all' : 'scoped'}\n${profiles.join('\n')}`;

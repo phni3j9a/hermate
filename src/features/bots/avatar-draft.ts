@@ -1,4 +1,5 @@
 // The look being edited, shared by BotEdit and Avatar until BotEdit saves it. Keyed by profile ('' = the new Bot).
+import { onAccountChange } from '../../storage/account-data';
 import { useSyncExternalStore } from 'react';
 
 export interface AvatarDraft {
@@ -15,6 +16,7 @@ export interface AvatarDraft {
 }
 
 const drafts = new Map<string, AvatarDraft>();
+onAccountChange(() => drafts.clear());
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 const notify = () => { for (const l of listeners) l(); };

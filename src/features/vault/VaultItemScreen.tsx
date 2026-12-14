@@ -17,6 +17,7 @@ import {
 import type { VaultKind } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { DangerLink, Field, HeaderAction, Loading, Note, Notice, RowPill } from '../connectors/parts';
 import { SecretField, VaultIcon } from './parts';
 import { useVault, useVaultSources } from './use-vault';
@@ -73,8 +74,10 @@ function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profil
   const draft = toDraft(kind, form);
   const problem = draftProblem(draft);
   const siteBad = !!form.site.trim() && !normalizeSite(form.site);
-  const save = () => {
+  const authorize = useStepUp(profile, kind, form);
+  const save = async () => {
     if (problem || saving) return;
+    if (!await authorize('保管庫に項目を保存する')) return;
     // the draft is taken; the fields empty as the request leaves
     setForm((f) => ({ ...f, ...NO_SECRETS }));
     setSaving(true);
@@ -176,6 +179,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
   const [removing, setRemoving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const entry: VaultEntry | undefined = vault.data?.find((e) => e.id === id);
+  const authorize = useStepUp(profile, entry, ask);
 
   const back = <HeaderBack label="保管庫に戻る" onPress={() => navigation.goBack()} />;
   const refresh = (
@@ -208,7 +212,8 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
   const kindLabel = kind ? KIND_LABEL[kind] : '項目';
   const manager = entry.local ? null : sources.data?.find((s) => s.name === entry.backend)?.displayName ?? entry.backend;
   const added = dateLabel(entry.createdAt);
-  const remove = () => {
+  const remove = async () => {
+    if (!await authorize('保管庫の項目を削除する')) return;
     setAsk(false);
     setRemoving(true);
     setFailure(null);

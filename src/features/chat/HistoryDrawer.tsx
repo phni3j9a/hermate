@@ -21,6 +21,7 @@ import { connectionStatus, displayHost, displayUser } from '../connection';
 import { ProjectBadge } from './ProjectPicker';
 import { useProjects } from './hooks/useProjects';
 import { useSessions } from './hooks/useSessions';
+import { onAccountChange } from '../../storage/account-data';
 import { groupSessions, sessionTitle, type SessionSummary } from './logic/history';
 import { filterSessions, projectBadge, projectFilters, sessionProject, type ProjectTag } from './logic/projects';
 import { ChatDialog, ChatIcon, DialogAction, DialogBody, HistoryFooter, PopRow, RoundRow, useSettled } from './parts';
@@ -49,6 +50,7 @@ let lastList: { key: string; rows: SessionSummary[] } | null = null;
 type Filter = 'all' | 'none' | ProjectTag;
 // kept per account while the app runs, so closing and opening the drawer does not lose it
 let lastFilter: { key: string; filter: Filter } | null = null;
+onAccountChange(() => { lastList = lastFilter = null; });
 const filterKey = (f: Filter) => (typeof f === 'string' ? f : f.key);
 
 export function HistoryDrawer(props: HistoryDrawerProps) {

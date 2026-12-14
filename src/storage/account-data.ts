@@ -1,0 +1,47 @@
+import { scopedKey } from './account-scope';
+
+export const SEARCH_KEY = 'hermate.chat.recentSearches.v2';
+export const BOTS_KEY = 'hermate.bots.v2';
+const legacy = ['hermate.chat.recentSearches.v1', 'hermate.bots.v1'];
+
+interface Cleanup {
+  storage: { getAllKeys(): Promise<readonly string[]>; multiRemove(keys: string[]): Promise<void> };
+  drafts: { retain(scope: string | null, previous: string | null): Promise<void> };
+  sweepCache(): void;
+  clearPush?(keep: string | null): Promise<void>;
+}
+
+let account = { scope: null as string | null, epoch: 0 };
+export const currentAccount = () => account;
+const listeners = new Set<() => void>();
+export function onAccountChange(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+// Native writes already dispatched cannot be cancelled. Purge behind them, before the next account reads.
+let tail = Promise.resolve();
+export function accountTask<T>(task: () => Promise<T>) {
+  const result = tail.then(task);
+  tail = result.then(() => {}, () => {});
+  return result;
+}
+
+export function switchAccount(scope: string | null, cleanup: Cleanup) {
+  const prev = account.scope;
+  account = { scope, epoch: account.epoch + 1 };
+  const purge = accountTask(async () => {
+    const keys = await cleanup.storage.getAllKeys().catch(() => []);
+    const stale = new Set(legacy);
+    for (const base of [SEARCH_KEY, BOTS_KEY]) {
+      if (prev && prev !== scope) stale.add(scopedKey(base, prev));
+      for (const key of keys) if (key.startsWith(`${base}:`) && (!scope || key !== scopedKey(base, scope))) stale.add(key);
+    }
+    await cleanup.storage.multiRemove([...stale]);
+  });
+  const drafts = cleanup.drafts.retain(scope, prev);
+  try { cleanup.sweepCache(); } catch { /* retry at the next download */ }
+  const push = cleanup.clearPush?.(scope);
+  for (const listener of listeners) listener();
+  return Promise.allSettled([purge, drafts, push]).then(() => {});
+}

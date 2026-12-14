@@ -218,7 +218,10 @@ try {
   assert.equal(minted.length, 6);
   await client.reconnect();
   assert.equal(snap().state, 'connected');
-  await client.signOut();
+  const signingOut = client.signOut();
+  assert.equal(snap().origin, null);
+  assert.equal(snap().username, null);
+  await signingOut;
   await client.reconnectOnForeground();
   assert.equal(minted.length, 7);
   assert(http.includes('POST /auth/logout')); assert.equal(logoutCookie, 'sid=b');

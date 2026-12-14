@@ -21,6 +21,7 @@ import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { compressSession, runCommand, uuid } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
@@ -46,6 +47,7 @@ import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
+import { currentAccount } from '../../storage/account-data';
 import { reportAttention, updateBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
@@ -138,7 +140,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     void client.writeRpc('session.detach', { session_id: s.sid, subscription_id: s.id, profile }).catch(() => {});
   }, [client, profile]);
   const markRead = useCallback(() => {
+    const owner = currentAccount();
     void client.refreshProfiles().catch(() => client.getSnapshot().profiles).then((all) => {
+      if (owner !== currentAccount()) return;
       const row = all.find((r) => r.name === profile);
       if (row) return updateBotsLocal((s) => markSeen(s, profile, row.canonical_session?.message_count ?? 0, Date.now()));
     }).catch(() => {});
@@ -506,16 +510,19 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }, [client, profile, setOwn, toast]);
 
+  const authorize = useStepUp(profile, client);
   const respond = useCallback(async (card: Prompt, value: string) => {
     const id = sid.current;
     if (!id) return;
     const approval = card.kind === 'approval';
+    if (approval && value === 'always' && !await authorize('ツールの実行を常に許可する', () =>
+      alive.current && id === sid.current && cardsRef.current.includes(card))) return;
     try {
       await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
         execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
       setCards((cs) => cs.filter((c) => c.prompt_id !== card.prompt_id));
     } catch (e) { toast(sendError(e)); }
-  }, [client, profile, toast]);
+  }, [client, profile, toast, authorize]);
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);

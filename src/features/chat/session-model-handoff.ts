@@ -2,9 +2,12 @@
 // picker changes that conversation and route params stay plain (as logic/attachments.ts and bots/quick-send.ts).
 
 /** Switches the conversation to `model` on `provider`; resolves false when it could not. */
+import { onAccountChange } from '../../storage/account-data';
+
 export type SessionModelSwitch = (model: string, provider: string) => Promise<boolean>;
 
 let pending: SessionModelSwitch | null = null;
+onAccountChange(() => { pending = null; });
 
 /** Leave the switch for the picker about to open (the newest wins). */
 export function setSessionModelSwitch(fn: SessionModelSwitch): void {

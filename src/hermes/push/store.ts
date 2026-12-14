@@ -3,10 +3,10 @@
 // (plugins/withHermatePush.js). Non-secret push prefs (preview on/off, relay URL) live in prefs-store.
 import * as SecureStore from 'expo-secure-store';
 import { NativeModules } from 'react-native';
-import type { MutedProfilesNative, PushCredentials, PushDeps } from './service';
+import { stopPushDevice, type MutedProfilesNative, type PushCredentials, type PushDeps } from './service';
 
 const KEY = 'hermate.push.v1';
-const FIELDS = ['installKey', 'installId', 'previewKey', 'relayUrl', 'deviceId', 'registeredAt', 'profile', 'origin'] as const;
+const FIELDS = ['installKey', 'installId', 'previewKey', 'relayUrl', 'deviceId', 'registeredAt', 'profile', 'origin', 'username'] as const;
 
 function parse(raw: string | null): PushCredentials | null {
   if (!raw) return null;
@@ -23,6 +23,19 @@ export const pushStore: PushDeps['store'] = {
   save: (creds) => SecureStore.setItemAsync(KEY, JSON.stringify(Object.fromEntries(FIELDS.map((k) => [k, creds[k]])))),
   clear: () => SecureStore.deleteItemAsync(KEY),
 };
+
+export async function clearPushExcept(keep: string | null) {
+  // Only cleanup can use pre-username registrations, and they never match a kept scope.
+  const load = async () => {
+    const raw = await SecureStore.getItemAsync(KEY);
+    const creds = parse(raw);
+    if (creds || !raw) return creds;
+    const { relayUrl, installKey, deviceId, username } = JSON.parse(raw);
+    if (username != null || ![relayUrl, installKey, deviceId].every(v => typeof v === 'string' && v)) return null;
+    return { relayUrl, installKey, deviceId, origin: '', username: '' };
+  };
+  await stopPushDevice({ store: { load, clear: pushStore.clear }, native: pushNative }, { keep });
+}
 
 type HermatePushNativeModule = PushDeps['native'] & MutedProfilesNative & {
   setPreviewEnabled(enabled: boolean): Promise<void>;

@@ -13,7 +13,10 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { McpServerRuntimeRow, McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
 
+import { currentAccount, onAccountChange } from '../../storage/account-data';
+
 const cache = new Map<string, unknown>();
+onAccountChange(() => cache.clear());
 
 export interface Remote<T> {
   data: T | null;
@@ -49,8 +52,9 @@ export function useRemote<T>(name: string, profile: string, load: (c: ConnectorC
   const reload = useCallback(async () => {
     const n = ++seq.current;
     try {
+      const owner = currentAccount();
       const value = await loadRef.current(client, profile);
-      if (n !== seq.current) return;
+      if (n !== seq.current || owner !== currentAccount()) return;
       cache.set(key, value);
       setData(value);
       setError(null);

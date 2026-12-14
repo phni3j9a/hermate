@@ -8,7 +8,9 @@ import { Card, EmptyState, HeaderBack, PrimaryButton, ScreenHeader, SegmentedCon
 import { useHermesClient } from '../../hermes/client-context';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
+import { currentAccount } from '../../storage/account-data';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { CardRow, QuietAction } from './bot-parts';
@@ -46,6 +48,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const { configure } = useBotActions();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('skills');
+  const authorize = useStepUp(client, profile, tab);
   const [q, setQ] = useState('');
   const [lists, setListsState] = useState<Lists | null>(null);
   const [failed, setFailed] = useState(false);
@@ -53,13 +56,18 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const confirmed = useRef<Lists | null>(null); // what the server last accepted
   const flips = useRef<Record<string, number>>({});
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const target = useRef(0);
   const reading = useRef(false); // a refocus read is on its way: a flip now would write a list without what was just added
 
-  const load = useCallback(async (active: () => boolean = () => true) => {
+  const load = useCallback(async (active: () => boolean = () => true, tools?: Item[]) => {
     const next = listsOf(await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }));
     if (!active()) return;
-    latest.current = confirmed.current = next;
-    setListsState(next);
+    if (tools && confirmed.current && latest.current) {
+      confirmed.current = { ...confirmed.current, tools: next.tools };
+      if (latest.current.tools !== tools) return; // another tools flip is queued
+      latest.current = { ...latest.current, tools: next.tools };
+    } else latest.current = confirmed.current = next;
+    setListsState(latest.current);
   }, [client, profile]);
   useFocusEffect(useCallback(() => {
     let live = true;
@@ -68,31 +76,40 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
     // Include a newly added MCP server (McpAdd) before the next whole-list write.
     queue.current.then(() => live ? load(() => live) : undefined).catch(() => { if (live) setFailed(true); })
       .finally(() => { if (live) reading.current = false; });
-    return () => { live = false; reading.current = false; };
+    return () => { live = false; reading.current = false; target.current++; };
   }, [load]));
 
   const flip = (t: Tab, name: string, on: boolean) => {
     if (reading.current) return;
+    const changed = (items: Item[], v: boolean) => items.map(i => i.name === name ? { ...i, on: v } : i);
     const apply = (v: boolean) => {
       const cur = latest.current;
       if (!cur) return;
-      latest.current = { ...cur, [t]: cur[t].map((i) => (i.name === name ? { ...i, on: v } : i)) };
+      latest.current = { ...cur, [t]: changed(cur[t], v) };
       setListsState(latest.current);
     };
     const id = `${t}:${name}`, mine = (flips.current[id] ?? 0) + 1;
     flips.current[id] = mine;
+    const { epoch } = currentAccount(), screen = target.current;
+    const valid = () => epoch === currentAccount().epoch && (t !== 'mcp' || screen === target.current);
+    const rollback = () => {
+      if (flips.current[id] === mine) apply(confirmed.current?.[t].find((i) => i.name === name)?.on ?? !on);
+    };
     apply(on);
     queue.current = queue.current.then(async () => {
-      const items = latest.current?.[t] ?? [];
-      const params = paramsOf(t, items);
+      if (!valid() || !confirmed.current || !latest.current) return;
       try {
+        if (t === 'mcp' && !await authorize('MCP サーバーの有効・無効を変更する', () => valid() && flips.current[id] === mine)) return rollback();
+        // Don't send another queued flip before its own authorization.
+        const items = t === 'mcp' ? changed(confirmed.current[t], on) : latest.current[t];
+        const params = paramsOf(t, items);
         await configure(profile, params);
         if (confirmed.current) confirmed.current = { ...confirmed.current, [t]: items };
         // an empty toolset list brings the server's default set back: show what it applied
-        if (t === 'tools' && !params.enabled_toolsets.length) await load().catch(() => {});
+        if (t === 'tools' && !params.enabled_toolsets.length) await load(valid, items).catch(() => {});
       } catch (e) {
         // back to what the server has, unless a later flip of this switch is on its way
-        if (flips.current[id] === mine) apply(confirmed.current?.[t].find((i) => i.name === name)?.on ?? !on);
+        rollback();
         toast.show(guardMessage(e));
       }
     });
