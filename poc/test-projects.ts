@@ -19,9 +19,9 @@ assert.ok(!P.isWithin('/a/bc', '/a/b'), 'a path boundary, not a string prefix');
 assert.ok(P.isWithin('/x', '/'));
 
 // folders that are never a project
-for (const p of ['', '/', '/home', '/home/server', '/Users', '/Users/me', '/root', '/home/server/.hermes', '/home/server/.hermes/hermes-agent', 'relative/dir', null])
+for (const p of ['', '/', '/home', '/home/alice', '/Users', '/Users/me', '/root', '/home/alice/.hermes', '/home/alice/.hermes/hermes-agent', 'relative/dir', null])
   assert.ok(P.isNoProjectPath(p), String(p));
-for (const p of ['/home/server/projects', '/home/server/projects/hermate', '/srv', '/opt/app'])
+for (const p of ['/home/alice/projects', '/home/alice/projects/hermate', '/srv', '/opt/app'])
   assert.ok(!P.isNoProjectPath(p), p);
 
 // project_for_path: exact or ancestor folder, longest wins, archived skipped
@@ -30,48 +30,48 @@ const proj = (id: string, name: string, folders: string[], extra: Partial<Projec
   folders: folders.map((path, i) => ({ path, is_primary: i === 0 })), ...extra,
 });
 const projects = [
-  proj('mono', 'Monorepo', ['/home/server/projects/mono']),
-  proj('web', 'Web', ['/home/server/projects/mono/apps/web', '/srv/web']),
-  proj('old', 'Old', ['/home/server/projects/old'], { archived: true }),
+  proj('mono', 'Monorepo', ['/home/alice/projects/mono']),
+  proj('web', 'Web', ['/home/alice/projects/mono/apps/web', '/srv/web']),
+  proj('old', 'Old', ['/home/alice/projects/old'], { archived: true }),
   proj('empty', 'Empty', []),
 ];
-assert.equal(P.projectForPath('/home/server/projects/mono', projects)?.id, 'mono');
-assert.equal(P.projectForPath('/home/server/projects/mono/apps/web/src', projects)?.id, 'web');
+assert.equal(P.projectForPath('/home/alice/projects/mono', projects)?.id, 'mono');
+assert.equal(P.projectForPath('/home/alice/projects/mono/apps/web/src', projects)?.id, 'web');
 assert.equal(P.projectForPath('/srv/web', projects)?.id, 'web');
-assert.equal(P.projectForPath('/home/server/projects/mono2', projects), null);
-assert.equal(P.projectForPath('/home/server/projects/old', projects), null, 'archived');
+assert.equal(P.projectForPath('/home/alice/projects/mono2', projects), null);
+assert.equal(P.projectForPath('/home/alice/projects/old', projects), null, 'archived');
 assert.equal(P.projectForPath('', projects), null);
 assert.deepEqual(P.liveProjects(projects).map((p) => p.id), ['mono', 'web'], 'no archived, no folderless');
 assert.equal(P.projectPath(proj('x', 'X', ['/a', '/b'], { primary_path: null, folders: [{ path: '/a' }, { path: '/b', is_primary: true }] })), '/b');
-assert.deepEqual(P.projectChoice(projects[1]), { cwd: '/home/server/projects/mono/apps/web', name: 'Web', projectId: 'web' });
+assert.deepEqual(P.projectChoice(projects[1]), { cwd: '/home/alice/projects/mono/apps/web', name: 'Web', projectId: 'web' });
 
 // a history row's project: registered, else its git repo or folder, else none
 const tag = (cwd: string, gitRepoRoot = '') => P.sessionProject({ cwd, gitRepoRoot }, projects);
-assert.equal(tag('/home/server/projects/mono/lib')?.key, 'p:mono');
-assert.equal(tag('/tmp/x', '/home/server/projects/mono')?.key, 'p:mono', 'a registered repo root');
-assert.deepEqual(tag('/home/server/projects/hermate/src', '/home/server/projects/hermate'),
-  { key: 'd:/home/server/projects/hermate', name: 'hermate', path: '/home/server/projects/hermate' });
-assert.equal(tag('/home/server/notes')?.name, 'notes', 'a plain folder');
-assert.equal(tag('/home/server'), null);
+assert.equal(tag('/home/alice/projects/mono/lib')?.key, 'p:mono');
+assert.equal(tag('/tmp/x', '/home/alice/projects/mono')?.key, 'p:mono', 'a registered repo root');
+assert.deepEqual(tag('/home/alice/projects/hermate/src', '/home/alice/projects/hermate'),
+  { key: 'd:/home/alice/projects/hermate', name: 'hermate', path: '/home/alice/projects/hermate' });
+assert.equal(tag('/home/alice/notes')?.name, 'notes', 'a plain folder');
+assert.equal(tag('/home/alice'), null);
 assert.equal(tag(''), null);
-assert.equal(tag('/home/server/.hermes/profiles/a', '/home/server/.hermes'), null);
-assert.equal(tag('/home/server/work', '/home/server')?.name, 'work', 'a home that is a repo (dotfiles) falls back to the folder');
+assert.equal(tag('/home/alice/.hermes/profiles/a', '/home/alice/.hermes'), null);
+assert.equal(tag('/home/alice/work', '/home/alice')?.name, 'work', 'a home that is a repo (dotfiles) falls back to the folder');
 
 // the filter: live projects, then the folders chats ran in; rows narrowed by key
 const rows = [
-  { id: '1', cwd: '/home/server/projects/hermate', gitRepoRoot: '/home/server/projects/hermate' },
-  { id: '2', cwd: '/home/server', gitRepoRoot: '' },
-  { id: '3', cwd: '/home/server/projects/mono/apps/web', gitRepoRoot: '/home/server/projects/mono' },
-  { id: '4', cwd: '/home/server/projects/hermate/src', gitRepoRoot: '/home/server/projects/hermate' },
+  { id: '1', cwd: '/home/alice/projects/hermate', gitRepoRoot: '/home/alice/projects/hermate' },
+  { id: '2', cwd: '/home/alice', gitRepoRoot: '' },
+  { id: '3', cwd: '/home/alice/projects/mono/apps/web', gitRepoRoot: '/home/alice/projects/mono' },
+  { id: '4', cwd: '/home/alice/projects/hermate/src', gitRepoRoot: '/home/alice/projects/hermate' },
   { id: '5', cwd: '', gitRepoRoot: '' },
-  { id: '6', cwd: '/home/server/projects/alpha', gitRepoRoot: '' },
+  { id: '6', cwd: '/home/alice/projects/alpha', gitRepoRoot: '' },
 ];
 assert.deepEqual(P.projectFilters(rows, projects).map((t) => t.key),
-  ['p:mono', 'p:web', 'd:/home/server/projects/alpha', 'd:/home/server/projects/hermate']);
+  ['p:mono', 'p:web', 'd:/home/alice/projects/alpha', 'd:/home/alice/projects/hermate']);
 assert.deepEqual(P.filterSessions(rows, 'all', projects).map((r) => r.id), ['1', '2', '3', '4', '5', '6']);
 assert.deepEqual(P.filterSessions(rows, 'none', projects).map((r) => r.id), ['2', '5']);
 assert.deepEqual(P.filterSessions(rows, 'p:web', projects).map((r) => r.id), ['3']);
-assert.deepEqual(P.filterSessions(rows, 'd:/home/server/projects/hermate', projects).map((r) => r.id), ['1', '4']);
+assert.deepEqual(P.filterSessions(rows, 'd:/home/alice/projects/hermate', projects).map((r) => r.id), ['1', '4']);
 assert.deepEqual(P.filterSessions(rows, 'p:gone', projects), []);
 
 // badges: one letter, an accent the key keeps, never red
@@ -83,8 +83,8 @@ assert.equal(P.projectBadge({ key: 'd:/a', name: '🚀rocket' }).initial, '🚀'
 for (let i = 0; i < 40; i++) assert.notEqual(P.projectBadge({ key: 'k' + i, name: 'n' }).accent, 'red');
 
 // the path field: the folder, else its parent narrowed to the last segment
-assert.deepEqual(P.pathQuery('/home/server/pro'), { dir: '/home/server/pro', parent: '/home/server', prefix: 'pro' });
-assert.deepEqual(P.pathQuery('/home/server/'), { dir: '/home/server', parent: '/home/server', prefix: '' });
+assert.deepEqual(P.pathQuery('/home/alice/pro'), { dir: '/home/alice/pro', parent: '/home/alice', prefix: 'pro' });
+assert.deepEqual(P.pathQuery('/home/alice/'), { dir: '/home/alice', parent: '/home/alice', prefix: '' });
 assert.deepEqual(P.pathQuery('/'), { dir: '/', parent: '/', prefix: '' });
 assert.deepEqual(P.pathQuery('/a/../b/c'), { dir: '/b/c', parent: '/b', prefix: 'c' });
 assert.equal(P.pathQuery('~/x'), null);
@@ -98,8 +98,8 @@ const entries = [
 assert.deepEqual(P.folderEntries(entries).map((e) => e.name), ['Projects', 'pictures', 'docs']);
 assert.deepEqual(P.folderEntries(entries, 'pro').map((e) => e.name), ['Projects']);
 assert.deepEqual(P.folderEntries(entries, 'P').map((e) => e.name), ['Projects', 'pictures']);
-assert.deepEqual(P.breadcrumbs('/home/server/x'), [
-  { name: '/', path: '/' }, { name: 'home', path: '/home' }, { name: 'server', path: '/home/server' }, { name: 'x', path: '/home/server/x' },
+assert.deepEqual(P.breadcrumbs('/home/alice/x'), [
+  { name: '/', path: '/' }, { name: 'home', path: '/home' }, { name: 'alice', path: '/home/alice' }, { name: 'x', path: '/home/alice/x' },
 ]);
 assert.deepEqual(P.breadcrumbs('/'), [{ name: '/', path: '/' }]);
 assert.equal(P.fsErrorMessage('ENOENT'), 'このフォルダは見つかりません');
@@ -179,31 +179,31 @@ function fake(answers: Record<string, unknown>) {
 }
 {
   const { t, calls } = fake({ 'session.create': { session_id: 's1' } });
-  await A.createChat(t, { cwd: '/home/server/projects/hermate' });
+  await A.createChat(t, { cwd: '/home/alice/projects/hermate' });
   await A.createChat(t, {});
   await A.createChat(t, { cwd: null });
-  assert.deepEqual(calls[0].params, { source: 'gui', cwd: '/home/server/projects/hermate', cwd_explicit: true, profile: 'default' });
+  assert.deepEqual(calls[0].params, { source: 'gui', cwd: '/home/alice/projects/hermate', cwd_explicit: true, profile: 'default' });
   assert.deepEqual(calls[1].params, { source: 'gui', profile: 'default' });
   assert.deepEqual(calls[2].params, { source: 'gui', profile: 'default' });
 }
 {
   const { t, calls } = fake({
     'projects.list': { projects },
-    '/api/fs/default-cwd': { cwd: '/home/server', branch: '' },
+    '/api/fs/default-cwd': { cwd: '/home/alice', branch: '' },
     '/api/fs/list': { entries: [], error: 'ENOENT' },
   });
   assert.equal((await A.listProjects(t)).length, 4);
-  assert.deepEqual(await A.defaultCwd(t), { cwd: '/home/server', branch: '' });
-  assert.equal((await A.listFolder(t, '/home/server/日本 語')).error, 'ENOENT');
+  assert.deepEqual(await A.defaultCwd(t), { cwd: '/home/alice', branch: '' });
+  assert.equal((await A.listFolder(t, '/home/alice/日本 語')).error, 'ENOENT');
   assert.deepEqual(calls.map((c) => c.method), [
     'projects.list', '/api/fs/default-cwd?profile=default',
-    `/api/fs/list?path=${encodeURIComponent('/home/server/日本 語')}&profile=default`,
+    `/api/fs/list?path=${encodeURIComponent('/home/alice/日本 語')}&profile=default`,
   ]);
 }
 // open a folder as a project (Desktop's openFolderAsProject): known locally, known to the server, else created
 {
   const { t, calls } = fake({});
-  const r = await A.projectForFolder(t, '/home/server/projects/mono/lib/', projects);
+  const r = await A.projectForFolder(t, '/home/alice/projects/mono/lib/', projects);
   assert.deepEqual([r.project.id, r.created, calls.length], ['mono', false, 0]);
 }
 {

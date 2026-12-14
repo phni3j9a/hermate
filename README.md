@@ -23,7 +23,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 ```sh
 npm ci
 export ANDROID_HOME=~/Android/Sdk
-npx expo run:android            # Pixel 3 などの実機に開発ビルドを入れる（app.hermate。Firebase の設定は下の「Push」）
+npx expo run:android            # Android 実機に開発ビルドを入れる（app.hermate。Firebase の設定は下の「Push」）
 # スタンドアロン Release APK（Metro / USB 不要）:
 # npx expo prebuild --platform android --clean
 # JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./android/gradlew -p android assembleRelease -Dorg.gradle.java.installations.auto-detect=false
@@ -125,7 +125,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 ### プロジェクト（#53）
 
 - 新しいチャット（Home と未送信のチャット画面）は常に「プロジェクトなし」で始まる。挨拶の下の「プロジェクトなし ▾」（選択後は「<u>名前</u> で何から始めますか？」）を押すとシートで「プロジェクトなし / 登録済みプロジェクト（`projects.list`、アーカイブ除く）/ フォルダから選ぶ…」を選べる。送信すると選んだフォルダが `session.create {cwd, cwd_explicit: true}` に渡り、Home は「プロジェクトなし」に戻る。
-- 「フォルダから選ぶ…」はサーバー（Mac mini）のフォルダを `GET /api/fs/default-cwd` を起点に `GET /api/fs/list` で辿る。上のパス入力欄と一覧は双方向に連動し（入力途中の名前は親フォルダを前方一致で絞る）、存在しない・ファイル・権限なしは日本語で案内して確定させない。`/` やホームなどプロジェクトにしないフォルダも確定できない。確定すると Desktop の `openFolderAsProject` と同じく、そのフォルダを含む既存プロジェクトを使い、無ければ `projects.create` でフォルダ名のプロジェクトを登録する（失敗時はフォルダだけで始める）。
+- 「フォルダから選ぶ…」はHermes ホストのフォルダを `GET /api/fs/default-cwd` を起点に `GET /api/fs/list` で辿る。上のパス入力欄と一覧は双方向に連動し（入力途中の名前は親フォルダを前方一致で絞る）、存在しない・ファイル・権限なしは日本語で案内して確定させない。`/` やホームなどプロジェクトにしないフォルダも確定できない。確定すると Desktop の `openFolderAsProject` と同じく、そのフォルダを含む既存プロジェクトを使い、無ければ `projects.create` でフォルダ名のプロジェクトを登録する（失敗時はフォルダだけで始める）。
 - 履歴ドロワーの各行にプロジェクトの頭文字バッジ（プロジェクトなしは吹き出し）を付ける。所属は行の `cwd` / `git_repo_root` から、登録済みプロジェクト（最長一致）→ git ルート / フォルダの自動プロジェクトの順に決める（`logic/projects.ts`）。検索欄の下のチップで「すべて / プロジェクトなし / 各プロジェクト」に絞れ、絞り込み中はチップが色付きになり × で解除できる（アプリ実行中はアカウントごとに保持）。
 - 会話中の画面では、会話の先頭に所属プロジェクトを小さく出す（セッション情報の `project` / `cwd`。プロジェクトなしは出さない）。
 - 対象外: 既存チャットのプロジェクト変更・移動、Git ブランチ / worktree の選択、`projects.discover_repos` の表示、プロジェクトの編集・削除。
@@ -202,7 +202,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - **リレー URL**: D-Push の「リレー」で変えられる。既定は、USB 開発（`adb reverse`）なら `http://127.0.0.1:9125`、tailnet の `https://<host>:8444` なら `https://<host>:8445`。
 - **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。「この端末への通知を止める」は、リレーの端末登録と Gateway のペアリングを消し、端末の鍵も消す。
 - **Bot 別ミュート（S-3）**: Bot 詳細で通知をオフにすると、復号後にその Bot と判別できた通知を端末で非表示にする。承認・質問などの緊急通知とテスト通知は対象外。FCM の配信自体は止めない。
-- **ビルドの注意**: この Mac mini の `java-21-openjdk` には `javac` が無く、Gradle の toolchain 自動検出がそれを選ぶと失敗した。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
+- **ビルドの注意**: Gradle の toolchain 自動検出が `javac` を含まない Java 21 の JRE を選ぶと失敗する。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。
 
 ## 添付と音声入力（Phase 2B）
 

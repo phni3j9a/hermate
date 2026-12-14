@@ -109,7 +109,7 @@ export function projectBadge(tag: Pick<ProjectTag, 'key' | 'name'>): { initial: 
 // --- the folder picker's path field ---
 
 /** Where the list should go for what is typed: the folder itself, and failing that its parent narrowed to the
- *  last segment (`/home/server/pro` → `/home/server`, `pro`). A trailing slash means the folder, no narrowing. */
+ *  last segment (`/home/alice/pro` → `/home/alice`, `pro`). A trailing slash means the folder, no narrowing. */
 export function pathQuery(input: string): { dir: string; parent: string; prefix: string } | null {
   const v = input.trim();
   if (!v.startsWith('/')) return null;
