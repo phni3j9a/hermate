@@ -10,7 +10,7 @@ Hermate は **セルフホスト型の Android クライアント**。各利用�
 - アプリロックと重要操作の生体認証は別の設定とし、どちらも既定 OFF。
 - 審査では実サーバーの資格情報を配らず、内蔵のオフラインデモを使う。
 
-配布用ビルドの分離と審査用デモは実装済み。認証の拡張は後続の計画。
+配布用ビルドの分離・審査用デモ・認証の拡張は実装済み。
 従来の [アーキテクチャ案](architecture.md)・[Push の検証記録](open-questions.md) と公開範囲が異なる。
 
 ## 信頼境界
@@ -18,14 +18,14 @@ Hermate は **セルフホスト型の Android クライアント**。各利用�
 | 境界 | 信頼するもの | 守るもの・責任 |
 | --- | --- | --- |
 | Hermate | 利用者が選んだ接続先と明示した操作 | 資格情報を別の接続先に渡さない。外部リンクや通知だけで操作を承認しない |
-| 接続経路 | TLS による接続先の検証。必要なら Tailscale で到達範囲を限定 | Cookie・チケット・本文の盗聴と改ざんを防ぐ。tailnet 参加だけで本人とみなさない |
+| 接続経路 | TLS による接続先の検証。必要なら Tailscale で到達範囲を限定 | Cookie・トークン・チケット・本文の盗聴と改ざんを防ぐ。tailnet 参加だけで本人とみなさない |
 | Hermes Gateway | 利用者が管理する Gateway とそこで有効にした連携先 | 本文や実行要求を受け取る。公開範囲・TLS・認証・権限判定・更新は運用者の責任 |
 | 端末ストレージ | OS のアプリ分離と Android Keystore | 鍵とセッションを保護し、別ユーザーの下書きや履歴を表示しない。端末自体にもロックが必要 |
 | 任意のリレー / FCM | 自前リレーと Google の配送経路（Play v1 対象外） | 配送先トークンやイベント情報が経路に渡る。暗号化した通知本文の復号鍵は端末と Gateway に限定 |
 
 アプリロックは端末を手にした第三者による閲覧を抑えるもの。Gateway の認可や端末の暗号化を代替しない。
-利用者が選んだ Gateway 自体が不正な場合、そこへ送ったパスワードや本文は保護できない。
-サインイン画面ではユーザー名・パスワード・会話の送信先、Vault 画面では秘密情報の送信・保存先が Gateway であることを示し、信頼できる自分のサーバーだけを使うよう案内する。
+利用者が選んだ Gateway 自体が不正な場合、そこへ送ったパスワード・トークンや本文は保護できない。
+サインイン画面ではユーザー名・パスワード・セッショントークン・会話の送信先、Vault 画面では秘密情報の送信・保存先が Gateway であることを示し、信頼できる自分のサーバーだけを使うよう案内する。
 
 ## 現状（実装済み）
 
@@ -37,15 +37,15 @@ Hermate は **セルフホスト型の Android クライアント**。各利用�
 
 1. スキーム省略時は HTTPS。接続先には origin（スキーム・ホスト・ポート）だけを受け付ける。
    両ビルドで `withLoopbackHttp` の基本設定は平文を拒否し、`127.0.0.1` と `localhost` のみ例外とする。
-   端末内で完結する loopback を Termux などの端末内 Gateway、`adb reverse` の転送口、将来の RFC 8252 PKCE リダイレクトに使えるようにする。LAN などには広げない。
-2. `GET /api/auth/providers` で最初の `supports_password` 対応プロバイダを選ぶ。
-   `basic` という名前の固定指定や HTTP Basic 認証ではない。
-3. `POST /auth/password-login` にプロバイダ名・ユーザー名・パスワードを送る。
-   パスワードは画面で扱い、アプリの永続ストアには保存しない。
-4. `Set-Cookie` をセッション専用の `CookieJar` に取り込む。
-   `credentials: 'omit'` で OS の Cookie 管理に依存せず、HTTP 要求に自前で Cookie を付ける。
-5. WebSocket 接続には Cookie で短命のチケットを取得する。接続し直すときも取り直す。
-   通常は `/api/auth/ws-ticket`、Profile 指定時は `/api/webapp/socket-ticket` を使う。
+   端末内で完結する loopback を Termux などの端末内 Gateway、`adb reverse` の転送口、RFC 8252 PKCE リダイレクトに使う。LAN などには広げない。
+2. `GET /api/status` の `auth_flows` と `GET /api/auth/providers` の `supports_password` で方式を判定する。コネクタ・AI プロバイダーの認可とは別の手続き。
+   - **`cookie`**: パスワード対応のプロバイダーが複数なら選択し、`POST /auth/password-login` に名前・ユーザー名・パスワードを送る。HTTP Basic 認証ではない。パスワードは保存せず、`Set-Cookie` を専用の `CookieJar` に取り込む。
+   - **`native-bearer`**: `native_pkce` 対応時は外部プロバイダー（Nous、OIDC、プラグインなど）を選び、システムブラウザ（Custom Tabs）で `/auth/native/authorize` を開く。Android では認証中だけ `127.0.0.1` の一時ポートで `/callback` を受け、`state` を照合して `/auth/native/token` でコードを交換する（PKCE S256）。`hermate://auth-complete` はアプリに戻るだけで、コードを渡さない。
+   - **`session-token`**: 一覧に出ない運用者用トークンを「詳細設定」から入力する。自動更新はない。
+3. HTTP は `credentials: 'omit'` とし、Cookie または `Authorization: Bearer` を付ける。Bearer は `/api/auth/me` で利用者を確認する。Native OAuth は要求時に残り 60 秒以下なら事前に、または 401 を受けたら `/auth/native/refresh` で更新する。同時要求では更新を 1 回にまとめ、更新後のトークンを保存する。`session_expired` は再サインイン、503 は一時障害として扱う。
+4. WebSocket は毎回 `/api/auth/ws-ticket`（Profile 指定時は `/api/webapp/socket-ticket`）で取得した短命・使い切りのチケットだけをサブプロトコルで渡す。長期トークンは URL・ログ・通常設定に入れない。
+
+Custom Tabs との往復は実機未検証。ブラウザが前面にある間に Android がアプリのプロセスを凍結・終了し、認証を完了できない場合がある。`NativeAuthPlatform` で OS 依存部を分けたが、iOS の loopback 受信は未実装。
 
 `dev-attach` はデバッグ専用の別経路。loopback の WS チケットを一時ファイルから読み、ファイルを削除する。
 Play 向けのログイン方法や審査用デモではない。通信の検証記録は [Hermes API](hermes-api.md) を参照。
@@ -54,22 +54,22 @@ Play 向けのログイン方法や審査用デモではない。通信の検証
 
 | データ | 保存先 | 現在の単位 |
 | --- | --- | --- |
-| origin・ユーザー名・Cookie | `expo-secure-store` の `hermate.auth.v1` | 1 接続分。Cookie の更新も保存 |
-| 下書き・読書位置 | AsyncStorage の `hermate.drafts.v1` を AES-GCM で暗号化。鍵は SecureStore の `hermate.drafts.key.v1` | origin + ユーザー名 + 会話で区別。暗号文と鍵は全件で共通 |
+| origin・アカウントと、Cookie / アクセス・更新トークン / セッショントークンのいずれか | `expo-secure-store` の `hermate.auth.v1` のみ | 1 接続分。方式を持たない旧 Cookie レコードも読める |
+| 下書き・読書位置 | AsyncStorage の `hermate.drafts.v1` を AES-GCM で暗号化。鍵は SecureStore の `hermate.drafts.key.v1` | アカウント + 会話で区別。暗号文と鍵は全件で共通 |
 | Chat の最近の検索語 | AsyncStorage の `hermate.chat.recentSearches.v2:<scope>` | アカウント別 |
 | Bot のフォルダ・既読・ミュート・検索履歴など | AsyncStorage の `hermate.bots.v2:<scope>` | アカウント別 |
 | 成果物の一時ファイル | アプリのキャッシュ `hermate-artifacts` | 共通ディレクトリ。処理後に削除し、次回取得時とアカウント変更時にも掃除 |
-| 任意の Push 登録情報・鍵 | SecureStore の `hermate.push.v1` | origin・ユーザー名・Profile が一致する 1 件だけを使用 |
+| 任意の Push 登録情報・鍵 | SecureStore の `hermate.push.v1` | アカウント・Profile が一致する 1 件だけを使用 |
 | テーマ・モデル・通知などの設定 | AsyncStorage の `hermate.prefs.v1` | 端末共通。サインアウト後も維持 |
 | アプリロック・重要操作の生体認証 | SecureStore の `hermate.lock.v1`・`hermate.stepUpAuth.v1` | 端末共通。サインアウト後も維持 |
 
 ### ローカルデータの分離
 
-`src/storage/account-scope.ts` の `<scope>` は正規化した origin + 発行者 + ユーザー ID。現在は発行者を `gateway` とし、ユーザー名の大文字・小文字を区別する。将来の外部認証では issuer と subject を使える。
+`src/storage/account-scope.ts` の `<scope>` は正規化した origin + 発行者 + ユーザー ID。Cookie は `gateway` + ユーザー名（大文字・小文字を区別）。Bearer は `/api/auth/me` が IdP の issuer を返さないため、`provider:<プロバイダー名>` を発行者の名前空間、`user_id` を subject とする。表示名は識別に使わない。
 
 - 起動時は保存済み認証情報から復元したアカウントのデータだけを残す。認証情報がない場合（サインイン失敗後など）や読み取りエラー時は消去せず、次のサインイン確定を待つ。
-- 接続先・ユーザーの切り替えは入力時ではなく接続成功時に確定する。認証失効時は Cookie を空にし、origin・ユーザー名と利用者データは残す。
-- 明示的なサインアウトでは `/auth/logout` と並行して保存済み認証情報を削除し、オフラインでも端末の消去処理を始める。通信失敗時のサーバー側の失効や、ストレージ障害時の完全な消去は保証できない。
+- 接続先・ユーザーの切り替えは接続成功時（Bearer は本人確認後に WS 再接続に移った場合も含む）に確定する。認証失効時は Cookie・トークンを空にし、接続先・方式・アカウントと利用者データを残す。
+- 明示的なサインアウトではオフラインでも端末の消去処理を始め、Cookie の場合のみ `POST /auth/logout` も試みる。Gateway に Bearer 失効 API はなく、端末から削除してもサーバー側の失効は IdP または Gateway 運用者が管理する。通信失敗時のサーバー側の失効や、ストレージ障害時の完全な消去は保証できない。
 - `src/storage/account-data.ts` はアカウントの復元・切り替え確定・明示的なサインアウト時に、残すアカウント以外の検索語・Bot 状態・下書き・読書位置・Push 登録を消去し、成果物キャッシュを掃除する。サインアウト時は下書きの暗号文と鍵も削除する。所有者不明の旧キー `hermate.chat.recentSearches.v1`・`hermate.bots.v1` は引き継がず削除する。
 - 下書きの読み取りに失敗した場合、次の起動まで保存済みデータに触れずメモリだけで扱う。ただし、直前の確定済みアカウントから別のアカウントに切り替わるときは暗号文と鍵を削除し、切り替え先の下書きだけを保存する。
 - アカウントの世代（`epoch`）を進め、メモリ上の状態をリセットする。切り替え前の非同期処理の結果を破棄し、開始済みの書き込みの後に削除を行う。
@@ -141,26 +141,6 @@ Hermate 本体に、利用統計やクラッシュ情報を開発者へ送るテ
 
 `poc/test-demo-mode.ts` はデモの操作・終了時の復元と通信・端末ストアの分離を、`poc/test-push-client.ts` は遅れて完了した再登録の解除を検証する。
 
-## 計画（後続 Issue）
-
-### 認証層の拡張
-
-画面・OS 固有の保存処理と認証手順を分け、将来の iOS / PC デスクトップでも同じ契約を使う。
-
-| 役割 | 責務 |
-| --- | --- |
-| 認証プロバイダ | Gateway の対応方式を判定し、ログイン開始から資格情報の取得までを担当 |
-| 資格情報ストア | 接続先とユーザーごとの保存・復元・削除。Android は SecureStore、他 OS は専用実装に差し替える |
-| セッション | HTTP 認証情報の付与、WS チケット取得、更新・失効・サインアウトを扱う |
-
-- `basic`: 既存のパスワードログインと Cookie セッションをこの境界に合わせる。
-- Native OAuth / PKCE: `nous`、`self-hosted` OIDC、プラグイン系を共通の認可コードフローで扱う。
-  システムブラウザを使い、`state` と戻り先を照合し、PKCE（S256）でコードを交換する。
-  固定のクライアント秘密鍵をアプリに埋め込まない。対応する Gateway の契約は実装前に確認する。
-- `session-token`: 運用者向けに詳細設定からのみ指定する。トークンを URL・ログ・通常設定には入れない。
-
-既存のコネクタや AI プロバイダーへのブラウザ認可は、Gateway 自体へのログインとは別である。
-
 ## 公開までの段階
 
 従来のアプリ開発フェーズとは別の区分。配布物と審査経路を先に分け、認証で確定した利用者を端末保護の単位にする。
@@ -169,7 +149,7 @@ Hermate 本体に、利用統計やクラッシュ情報を開発者へ送るテ
 | --- | --- |
 | Phase 0（#98） | 公開設計、追跡ファイルの匿名化、ライセンス、報告窓口の案内、秘密情報の除外 |
 | Phase 1（実装済み） | Play ビルドから Push を除外、オフラインデモを追加 |
-| Phase 2 | 認証層の分離、Native OAuth / PKCE、`session-token` |
+| Phase 2（#106 で実装済み） | 認証層の分離、Native OAuth / PKCE、`session-token` |
 | Phase 3（#102 で実装済み） | ステップアップ生体認証、ローカルデータの分離と消去 |
 | 将来 | Push 再導入時の配送・登録制限・プライバシーの再設計、iOS / デスクトップ対応 |
 

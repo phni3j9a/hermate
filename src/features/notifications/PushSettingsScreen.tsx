@@ -163,7 +163,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
           {phase === 'signin' ? (
             <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
-              <Text style={para}>{'いまは開発用の接続でつないでいます。\n通知を使うには、\nパスワードでサインインしてください。'}</Text>
+              <Text style={para}>{'いまは開発用の接続でつないでいます。\n通知を使うには、\nGateway にサインインしてください。'}</Text>
             </View>
           ) : null}
         </Card>

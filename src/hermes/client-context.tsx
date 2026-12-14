@@ -39,7 +39,9 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       const scope = scopeOf(snap);
       const stored = restoring && scope;
       if (stored) restoring = false;
-      if ((snap.state === 'connected' || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
+      // A validated bearer can enter the app before the first WS connection succeeds.
+      const verifiedBearer = snap.subject && (snap.state === 'reconnecting' || snap.state === 'offline');
+      if ((snap.state === 'connected' || verifiedBearer || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
     });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {

@@ -77,6 +77,7 @@ assert.equal(reply, 'hermate://push-open?kind=reply&profile=hermate-test&session
 assert.deepEqual(parsePushOpenUrl(reply), { kind: 'reply', profile: 'hermate-test', session_id: '20261210_abc' });
 assert.equal(buildPushOpenUrl({}), 'hermate://push-open');
 assert.equal(buildPushOpenUrl({ kind: 'reply', profile: '../etc', session_id: 'a b' }), 'hermate://push-open?kind=reply');
+assert.equal(parsePushOpenUrl('hermate://auth-complete'), null);
 assert.deepEqual(parsePushOpenUrl('hermate://push-open'), {});
 assert.deepEqual(parsePushOpenUrl('hermate://push-open?kind=approval&request_id=r%3A1&x=1#frag'), { kind: 'approval', request_id: 'r:1' });
 assert.deepEqual(parsePushOpenUrl('hermate://push-open?profile=Evil%2F..&session_id=%E0%A4%A&kind=reply&kind=test'), { kind: 'reply' });

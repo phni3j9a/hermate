@@ -17,7 +17,7 @@ import {
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { fontStyle, useTheme } from '../../theme';
-import { connectionStatus, displayHost, displayUser } from '../connection';
+import { authMethod, connectionStatus, displayHost, displayUser } from '../connection';
 import { ProjectBadge } from './ProjectPicker';
 import { useProjects } from './hooks/useProjects';
 import { useSessions } from './hooks/useSessions';
@@ -211,7 +211,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
 
   const host = displayHost(snap);
   const status = connectionStatus(snap);
-  const user = displayUser(snap);
+  const user = [displayUser(snap), authMethod(snap)].filter(Boolean).join(' · ');
   const connected = snap.state === 'connected';
   // close first, then go: the drawer slides out over the screen that is being pushed
   const go = (to: () => void) => () => {

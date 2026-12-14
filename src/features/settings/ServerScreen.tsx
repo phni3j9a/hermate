@@ -9,9 +9,8 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { connectionStatus, hostOf, serverName } from '../connection';
+import { authMethod, connectionStatus, hostOf, serverName, signOutBody } from '../connection';
 import { ServerRow } from './ServerRow';
-import { SIGN_OUT_COPY } from './SettingsScreen';
 
 type Check = { kind: 'idle' } | { kind: 'testing' } | { kind: 'ok'; ms: number } | { kind: 'failed' };
 
@@ -87,7 +86,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
         <Card>
           <ListRow label="ユーザー名" value={snap.username ?? '—'} />
           <Separator />
-          <ListRow label="方法" value={snap.devAttach ? '開発用アタッチ' : 'パスワード'} />
+          <ListRow label="方法" value={authMethod(snap)} />
           <Separator />
           <ListRow
             label="サインイン情報"
@@ -115,8 +114,8 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
 
       <ConfirmDialog
         visible={ask === 'out'}
-        title={SIGN_OUT_COPY.title}
-        body={SIGN_OUT_COPY.body}
+        title="サインアウトしますか？"
+        body={signOutBody(snap)}
         confirmLabel="サインアウト"
         confirmIcon="log-out"
         onCancel={() => setAsk(null)}
@@ -128,7 +127,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
       <ConfirmDialog
         visible={ask === 'switch'}
         title="別のサーバーにつなぎますか？"
-        body={'いまのサーバーからサインアウトして、\nサインインの画面に戻ります。'}
+        body={signOutBody(snap, true)}
         confirmLabel="切り替える"
         confirmIcon="arrow-left-right"
         onCancel={() => setAsk(null)}

@@ -1,18 +1,24 @@
-// D-SignIn: the server (checked as it is typed), user name and password. The password lives only in this screen's
-// state until the submit starts; the client gets it once and nothing keeps it.
+// D-SignIn: discover the Gateway's interactive methods; deployment tokens are never advertised.
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, FieldNote, PrimaryButton, Spinner, Tap, TextField, useKeyboardHeight } from '../../components';
+import { AppIcon, FieldNote, PrimaryButton, SegmentedControl, Spinner, Tap, TextButton, TextField, useKeyboardHeight } from '../../components';
 import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { DemoBackend } from '../../hermes/demo/backend';
-import { normalizeOrigin } from '../../hermes/transport/client';
+import { nativeAuth } from '../../hermes/native-auth-platform';
+import { normalizeOrigin, type LoginOptions } from '../../hermes/transport/client';
 import { fontStyle, useTheme } from '../../theme';
 import { setSignInPending } from './sign-in-pending';
 
-type Probe = { kind: 'idle' } | { kind: 'checking' } | { kind: 'up'; version: string } | { kind: 'down' } | { kind: 'invalid' };
-type Failure = 'auth' | 'other' | null;
+type Probe = { kind: 'idle' } | { kind: 'checking' } | { kind: 'up'; options: LoginOptions } | { kind: 'down' } | { kind: 'invalid' };
+type Method = 'password' | 'external' | 'token';
+const unsupported = 'この端末では外部ログインを利用できません';
+const authError = {
+  password: 'ユーザー名かパスワードが違います',
+  external: '外部ログインに失敗しました。もう一度お試しください',
+  token: 'セッショントークンを確認してください',
+};
 
 function originOf(text: string): string | null {
   try {
@@ -29,12 +35,17 @@ export function SignInScreen() {
   const client = useHermesClient();
   const snap = useAuthState();
   const [server, setServer] = useState(snap.origin ?? '');
-  const [user, setUser] = useState(snap.username ?? '');
+  const [previous] = useState(() => ({ origin: snap.origin, mode: snap.authMode, provider: snap.provider }));
+  const [user, setUser] = useState(snap.authMode === 'cookie' ? snap.username ?? '' : '');
+  const [provider, setProvider] = useState('');
+  const [advanced, setAdvanced] = useState<boolean>();
+  const [token, setToken] = useState('');
   const [password, setPassword] = useState('');
   const [shown, setShown] = useState(false);
   const [probe, setProbe] = useState<Probe>({ kind: 'idle' });
-  const [failure, setFailure] = useState<Failure>(null);
-  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [pending, setPending] = useState<Method | null>(null);
+  const busy = pending !== null;
   const userRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pwRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
@@ -48,9 +59,9 @@ export function SignInScreen() {
     const timer = setTimeout(() => {
       setProbe((p) => (p.kind === 'down' ? p : { kind: 'checking' }));
       Promise.resolve()
-        .then(() => client.probeServer(origin))
+        .then(() => client.getLoginOptions(origin))
         .then(
-          (s) => live && setProbe({ kind: 'up', version: s.version }),
+          (options) => live && setProbe({ kind: 'up', options }),
           () => live && setProbe({ kind: 'down' }),
         );
     }, 500);
@@ -70,26 +81,41 @@ export function SignInScreen() {
   };
 
   const down = probe.kind === 'down';
-  const ready = !!originOf(server) && !!user.trim() && !!password && !down && probe.kind !== 'invalid';
+  const options = probe.kind === 'up' ? probe.options : null;
+  const passwords = options?.passwordProviders ?? [];
+  const external = options?.externalProviders ?? [];
+  const selected = passwords.find(p => p.name === provider) ?? passwords[0];
+  const returning = previous.origin === options?.origin;
+  const preferred = returning && previous.mode === 'native-bearer' ? previous.provider : null;
+  const expanded = advanced ?? ((!passwords.length && !external.length) || (returning && previous.mode === 'session-token'));
+  const ready = !!user.trim() && !!password;
+  const canOpen = !!options?.nativePkce && !!nativeAuth;
 
-  const submit = async () => {
-    const origin = originOf(server);
-    if (!origin) return markInvalid();
-    if (!ready || busy) return;
-    const secret = password;
-    setPassword(''); // never keep it after the call
+  const submit = async (method: Method, name = '') => {
+    if (!options || busy || options.origin !== originOf(server)) return;
+    if (method === 'password' && (!ready || !selected)) return;
+    if (method === 'token' && !token.trim()) return;
+    if (method === 'external' && (!canOpen || !name)) return;
+    setPassword('');
+    setToken('');
     setFailure(null);
-    setBusy(true);
+    setPending(method);
     setSignInPending(true);
     try {
-      await client.signIn(origin, user.trim(), secret);
+      if (method === 'password') await client.signIn(options.origin, user.trim(), password, selected.name);
+      else if (method === 'token') await client.signInWithSessionToken(options.origin, token.trim());
+      else await client.signInWithProvider(options.origin, name);
     } catch (e) {
+      // A verified bearer can already be reconnecting; let the navigator follow the snapshot.
+      const { state } = client.getSnapshot();
+      if (state !== 'signed_out' && state !== 'auth_expired') return;
       const m = e instanceof Error ? e.message : '';
       if (m === 'unreachable') setProbe({ kind: 'down' });
-      else setFailure(m === 'auth' ? 'auth' : 'other');
+      else if (m !== 'cancelled') setFailure(m === 'auth' ? authError[method] : m === 'unsupported' ? unsupported
+        : 'サインインできませんでした。もう一度お試しください');
     } finally {
+      setPending(null);
       setSignInPending(false);
-      setBusy(false);
     }
   };
 
@@ -117,8 +143,16 @@ export function SignInScreen() {
           <TextField
             label="サーバー"
             value={server}
+            editable={!busy}
             onChangeText={(t) => {
               setServer(t);
+              setUser('');
+              setPassword('');
+              setShown(false);
+              setToken('');
+              setAdvanced(undefined);
+              setProvider('');
+              setFailure(null);
               setProbe({ kind: 'idle' });
             }}
             onBlur={markInvalid}
@@ -139,15 +173,19 @@ export function SignInScreen() {
               ) : undefined
             }
           >
-            {probe.kind === 'up' && !down ? <FieldNote>{`Hermes Agent ${probe.version} · 接続できます`}</FieldNote> : null}
+            {options ? <FieldNote>{`Hermes Agent ${options.server.version} · 接続できます`}</FieldNote> : null}
             {down ? <FieldNote alert icon={alertIcon}>届きません。Tailscale の接続を確認してください</FieldNote> : null}
             {probe.kind === 'invalid' ? <FieldNote alert icon={alertIcon}>アドレスの形式を確認してください</FieldNote> : null}
           </TextField>
         </View>
 
-        <View style={{ marginTop: 14 }}>
+        {selected && <View style={{ marginTop: 14, gap: 14 }}>
+          {passwords.length > 1 && <SegmentedControl label="パスワード認証のプロバイダー" stretch
+            options={passwords.map(p => ({ value: p.name, label: p.displayName }))} value={selected.name}
+            onChange={name => { if (!busy) { setProvider(name); setFailure(null); } }} />}
           <TextField
             ref={userRef}
+            editable={!busy}
             label="ユーザー名"
             value={user}
             onChangeText={setUser}
@@ -157,24 +195,22 @@ export function SignInScreen() {
             returnKeyType="next"
             onSubmitEditing={() => pwRef.current?.focus()}
           />
-        </View>
-
-        <View style={{ marginTop: 14 }}>
           <TextField
             ref={pwRef}
+            editable={!busy}
             label="パスワード"
             value={password}
             onChangeText={(t) => {
               setPassword(t);
-              if (failure === 'auth') setFailure(null);
+              setFailure(null);
             }}
             secureTextEntry={!shown}
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="current-password"
             returnKeyType="go"
-            onSubmitEditing={() => void submit()}
-            error={failure === 'auth'}
+            onSubmitEditing={() => void submit('password')}
+            error={failure === authError.password}
             right={
               <Tap
                 accessibilityLabel={shown ? 'パスワードを隠す' : 'パスワードを表示'}
@@ -184,14 +220,37 @@ export function SignInScreen() {
                 <AppIcon name={shown ? 'eye-off' : 'eye'} size={20} color={theme.fg2} />
               </Tap>
             }
-          >
-            {failure === 'auth' ? <FieldNote alert icon={alertIcon}>ユーザー名かパスワードが違います</FieldNote> : null}
-            {failure === 'other' ? <FieldNote alert icon={alertIcon}>サインインできませんでした。もう一度お試しください</FieldNote> : null}
-          </TextField>
-        </View>
+          />
+          {failure === authError.password && <FieldNote alert icon={alertIcon}>{failure}</FieldNote>}
+          <PrimaryButton label="サインイン" onPress={() => void submit('password')} disabled={!ready || busy}
+            busy={pending === 'password'} style={{ marginTop: 10 }} />
+        </View>}
 
-        <PrimaryButton label="サインイン" onPress={() => void submit()} disabled={!ready && !busy} busy={busy}
-          accessibilityLabel={busy ? 'サインインしています' : 'サインイン'} style={{ marginTop: 24 }} />
+        {external.length > 0 && <View style={{ marginTop: 14, gap: 10 }}>
+          {pending === 'external' ? <PrimaryButton tone="quiet" label="外部ログインをキャンセル"
+            onPress={() => client.cancelProviderSignIn()} /> : external.map(p => (
+            <PrimaryButton key={p.name} label={`${p.displayName} でサインイン`} disabled={!canOpen || busy}
+              tone={p.name === preferred || (!selected && external.length === 1) ? 'default' : 'quiet'}
+              style={{ height: 'auto', minHeight: 52, paddingVertical: 8, paddingHorizontal: 16 }}
+              onPress={() => void submit('external', p.name)} />
+          ))}
+          {!canOpen && <FieldNote>{options?.nativePkce ? unsupported : 'この Gateway は外部ログイン（native_pkce）に対応していません'}</FieldNote>}
+        </View>}
+
+        {options && <View style={{ marginTop: 8, gap: 10 }}>
+          <TextButton label="詳細設定" icon={expanded ? 'chevron-down' : 'chevron-right'} disabled={busy}
+            onPress={() => { setAdvanced(!expanded); setToken(''); setFailure(null); }} />
+          {expanded && <>
+            <TextField label="セッショントークン" value={token} editable={!busy} secureTextEntry
+              autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" textContentType="none"
+              onChangeText={t => { setToken(t); setFailure(null); }} returnKeyType="go" onSubmitEditing={() => void submit('token')}>
+              <FieldNote>トークンは接続先の Hermes Gateway に送信されます。</FieldNote>
+            </TextField>
+            <PrimaryButton label="トークンで接続" disabled={!token.trim() || busy} busy={pending === 'token'}
+              onPress={() => void submit('token')} />
+          </>}
+        </View>}
+        {failure && failure !== authError.password && <FieldNote alert icon={alertIcon}>{failure}</FieldNote>}
 
         <PrimaryButton tone="quiet" label="デモモードで試す（オフライン）" disabled={busy}
           onPress={() => client.startDemo(new DemoBackend())} style={{ marginTop: 12 }} />

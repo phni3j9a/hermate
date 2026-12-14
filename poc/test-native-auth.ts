@@ -8,6 +8,11 @@ import { authorize, createPkce, parseLoopbackCallback, type NativeAuthPlatform, 
 import { parseStoredAuth } from '../src/storage/auth-record';
 import { scopeOf } from '../src/storage/account-scope';
 import { draftKey } from '../src/storage/drafts-logic';
+import { authMethod, signOutBody } from '../src/features/connection';
+
+const passwordAccount = { authMode: 'cookie', provider: null, devAttach: false } as const;
+assert.equal(authMethod(passwordAccount), 'パスワード');
+assert.equal(signOutBody(passwordAccount), 'この端末のサインイン情報を消します。\n会話や Bot はサーバーに残ります。');
 
 const sha256 = async (bytes: Uint8Array) => createHash('sha256').update(bytes).digest();
 const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'; // RFC 7636 Appendix B
@@ -186,6 +191,8 @@ try {
   await client.signInWithProvider(origin, 'nous');
   assert.equal(closed, 3); assert.equal(exchanges, 1);
   assert.equal(snap().state, 'connected'); assert.equal(snap().authMode, 'native-bearer');
+  assert.equal(authMethod(snap()), 'nous の外部ログイン');
+  assert.match(signOutBody(snap()), /この端末からのみ.*IdP/);
   assert.equal(snap().username, 'Alice'); assert.equal(snap().subject, 'u1'); assert.equal(snap().issuer, 'provider:nous');
   assert.equal(tickets.at(-1), `Bearer ${access()}`); assert.equal(ws, 1);
   assert.equal(await read(), 'ok');
@@ -236,6 +243,8 @@ try {
   assert(!JSON.stringify(snap()).includes('secret'));
   await client.signInWithSessionToken(origin, fixed);
   assert.equal(snap().authMode, 'session-token'); assert.equal(snap().username, 'fallback@test');
+  assert.equal(authMethod(snap()), 'セッショントークン');
+  assert.match(signOutBody(snap(), true), /この端末からのみ.*Gateway の管理者/);
   assert.equal(await read(), 'ok'); assert.equal(tickets.at(-1), `Bearer ${fixed}`);
   assert.equal(saved?.sessionToken, fixed); assert(!JSON.stringify(snap()).includes(fixed));
   client.dispose();

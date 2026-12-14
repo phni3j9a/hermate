@@ -47,22 +47,24 @@ flowchart LR
 
 ## 3. 接続・認証の設計
 
-パスワードログイン（hermes-api.md §3.2 の経路 C）を使うことに決めた（D-3）。下の表は、検討した他の案も含めた比較。
+経路 C・D・E に対応する。`HermesClient` が方式を判定し、`GatewaySession` が HTTP 認証と WS チケット取得を共通化する。[認証と端末保護](public-release-security.md)も参照。
 
 | 案 | 内容 | 長所 | 短所 |
 |---|---|---|---|
 | **パスワードログイン + Cookie**（採用・検証済み） | 公式 Hermes Mobile と同じ。`/auth/password-login` → セッション Cookie → 接続のたびに WS チケット → `/api/ws`。同じ Cookie で HTTP API も利用可能 | 既存のまま使える。追加の仕組みが要らない。`basic` でも 12h AT + 30d RT で透過リフレッシュされるため、平文パスワードを端末に保存せずに済む | `hermes webapp --sign-out` で全セッションが失効する（再サインインで復旧）。RN では `credentials: 'omit'` を使って Android の非暗号化 `CookieManager` への残留を防ぐ必要がある |
-| native PKCE（RFC 8252、経路 D） | システムブラウザでログインし、bearer と refresh トークンを受け取る | パスワードを端末に置かない。refresh が使える | redirect 先が **`http://127.0.0.1` の loopback 限定**。Android アプリ内で loopback の HTTP 受信を実装する必要がある。カスタムスキームを使うには上流の変更が要る |
-| デプロイ用トークン（経路 E） | `HERMES_DASHBOARD_SESSION_TOKEN` | 実装が最も簡単 | Gateway の環境変数を変え、再起動する必要がある。refresh が無い。本番の設定変更になる |
+| Native OAuth / PKCE（RFC 8252、経路 D） | Custom Tabs で認証。Android で認証中だけ `127.0.0.1` の一時ポートで受信し、`state` を確認してコードを交換する（S256） | `native-bearer` は要求時に残り 60 秒以下または 401 で更新。同時更新は 1 回にまとめる | `native_pkce` が必要。実機往復は未検証。ブラウザ表示中のプロセス凍結・終了に注意。iOS の受信は未実装 |
+| デプロイ用トークン（経路 E） | 「詳細設定」で `session-token` を指定し `Authorization: Bearer` で送る | 実装が最も簡単 | Gateway の環境変数を変え、再起動する必要がある。refresh が無い。本番の設定変更になる |
 
-**認証情報の扱い（Issue #4 で確定）**:
+**認証情報の扱い（#4・#106）**:
+
+- SecureStore の `hermate.auth.v1` に `cookie`（方式なしの旧データも読める）・`native-bearer`・`session-token` のいずれかを保存する。Bearer は `/api/auth/me` が IdP の issuer を返さないため、origin・`provider:<名前>`・`user_id` でアカウントを区別する。更新時の `session_expired` では再サインインする。
 
 - **パスワードは端末に保存しない**: `basic` プロバイダーは 12 時間 Access Token と **30 日間 Refresh Token** を発行し、AT 期限切れ時はサーバー側ミドルウェアが透過的にリフレッシュして新しい `Set-Cookie` を返す。ログイン送信直後にパスワード入力をメモリから破棄し、RT 失効や `hermes webapp --sign-out` 時は再サインイン画面へ誘導する。
 - **Android の非暗号化 Cookie ストアを使わない**: RN Android の `fetch(..., { credentials: 'include' })` は WebView 共有の非暗号化 SQLite（`app_webview/Default/Cookies`）に `HttpOnly` Cookie を書き込む。これを避けるため、**すべての HTTP 通信で `credentials: 'omit'` を徹底**する（`NetworkingModule.kt` で `CookieJar.NO_COOKIES` になる）。
 - **Cookie の保存・再利用・透過更新**: レスポンスの `Set-Cookie`（Android ではカンマ連結されるため `src/hermes/transport/cookies.ts` の `splitSetCookieHeader` で分割）をアプリ内の `CookieJar` で管理し、永続化には **OS の暗号化領域（`expo-secure-store`）のみ**を使う。保存した Cookie は HTTP API（`GET /api/sessions` 等）と WS チケット取得の両方で `Cookie` ヘッダーに付与して再利用し、レスポンスでローテーションされた `Set-Cookie` や削除指示（`Max-Age=0`）を都度反映する。
 - **HTTP 書き込みの `Origin`**: 非ブラウザのネイティブクライアントとして HTTP の Cookie 付き書き込みには `Origin` ヘッダーを付けない（Hermes の `cookie_origin_is_allowed()` は `Origin`・Fetch Metadata なしのネイティブ書き込みを許可し、異オリジンのブラウザ書き込みを 403 で拒否する）。
-- **サインアウト時の破棄**: `POST /auth/logout`（`redirect: 'manual'`、サーバー側でセッション ID を即失効）を呼んだ上で、通信成否にかかわらずローカルの `CookieJar` と `expo-secure-store` のサインイン情報を必ず消去する。
-- **機密の非出力**: パスワード・Cookie・チケットはログ・通知・クラッシュレポートに一切出力しない。
+- **サインアウト時の破棄**: 端末のサインイン情報を削除し、Cookie のみ `POST /auth/logout` も試みる。Gateway に Bearer 失効 API はなく、サーバー側の失効は IdP / Gateway 運用者が管理する。
+- **機密の非出力**: パスワード・Cookie・トークン・チケットはログ・通知・クラッシュレポートに一切出力しない。
 
 **下書きと読書位置（A-5）**: `src/storage/drafts-store.ts` が接続先・ユーザー・会話ごとに入力本文と読書位置を管理し、まとめて AES-256-GCM で暗号化して AsyncStorage に保存する（鍵は `expo-secure-store`）。明示的なサインアウトで消去する。
 
@@ -70,7 +72,7 @@ flowchart LR
 
 **WS の接続手順と Profile スコープ**:
 
-1. セッション Cookie で 30 秒・1 回限りのチケットを取得する。
+1. Cookie または Bearer で 30 秒・1 回限りのチケットを取得する。長期トークンは WS の URL に入れない。
    - **通常（マルチ Profile）**: `POST /api/auth/ws-ticket`。接続した `/api/ws` は `profile_scope: 'host'` を持ち、1 本の接続から `params.profile` 指定で各 Bot Profile のセッション操作へルーティングできる。
    - **Profile 固定（テストガード中）**: `POST /api/webapp/socket-ticket?socket=gateway&profile=<name>`。サーバー側で接続先 Authority を指定 Profile にロックできる。
 2. `socketFactory: url => new WebSocket(url, ['hermes-gateway-v1', 'hermes-gateway-ticket.' + ticket])` で接続する。経路 C では RN Android が付与する同オリジン `Origin` ヘッダーのまま通過する。
@@ -132,7 +134,7 @@ Phase 0 で採用して実機で確認した項目と、Phase 1 での案をま�
 | 実行環境 | **採用: Expo SDK 58.1.1 / React Native 0.88.1 / React 19.3 の development build + CNG（prebuild）**。`android/` と `ios/` は生成物としてコミットしない。Expo Go だけでは完結しない（Push・ネイティブモジュール）。native PKCE に切り替える場合は、loopback 受信のためにネイティブモジュールが要る |
 | 言語 | TypeScript（strict） |
 | ナビゲーション | React Navigation（native-stack + bottom-tabs。Chat / Bot / Connectors の 3 タブ。Chat 履歴のドロワーは RN の `Animated` で自作し、reanimated / gesture-handler は入れていない） |
-| 保存 | `expo-secure-store`（接続先・ユーザー名・Cookie。パスワードは保存しない。Push の鍵）、AsyncStorage（テーマ・既定のモデル・通知などの設定） |
+| 保存 | `expo-secure-store`（接続先・アカウント・Cookie またはトークン。パスワードは保存しない。Push の鍵）、AsyncStorage（テーマ・既定のモデル・通知などの設定） |
 | Push | `expo-notifications`（許可・FCM トークン）、`expo-device`（端末名）、`expo-crypto`（テスト通知のノンス）、`@noble/ciphers`（純 JS の AES-256-GCM。Hermes に WebCrypto が無いため）、Config Plugin `plugins/withHermatePush.js`（終了中の復号と通知表示） |
 | 外部ブラウザ | `expo-web-browser`（OAuth・Connectors） |
 | 画面中継 | WebView + noVNC |
