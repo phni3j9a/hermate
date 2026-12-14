@@ -15,6 +15,23 @@ export function displayUser(snap: Pick<HermesSnapshot, 'username' | 'devAttach'>
   return snap.username || (snap.devAttach ? '開発チケット' : '');
 }
 
+type Account = Pick<HermesSnapshot, 'authMode' | 'provider' | 'devAttach'>;
+
+export function authMethod(snap: Account): string {
+  if (snap.devAttach) return '開発用アタッチ';
+  if (snap.authMode === 'native-bearer') return `${snap.provider} の外部ログイン`;
+  if (snap.authMode === 'session-token') return 'セッショントークン';
+  return snap.authMode === 'cookie' ? 'パスワード' : '';
+}
+
+export function signOutBody(snap: Account, switching = false): string {
+  const next = switching ? 'サインインの画面に戻ります。' : '会話や Bot はサーバーに残ります。';
+  if (snap.authMode === 'native-bearer' || snap.authMode === 'session-token') {
+    return `${authMethod(snap)}\nこの端末からのみサインイン情報を削除します。サーバー側のセッションの失効は認証元（IdP）または Gateway の管理者が行います。\n${next}`;
+  }
+  return (switching ? 'いまのサーバーからサインアウトして、' : 'この端末のサインイン情報を消します。') + '\n' + next;
+}
+
 export function serverName(snap: Pick<HermesSnapshot, 'server'>): string | null {
   return snap.server?.version ? `Hermes Agent ${snap.server.version}` : null;
 }

@@ -16,7 +16,7 @@ import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
 import { sessionsPath, shortModelName } from '../chat/logic/api';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { connectionStatus, displayHost, displayUser } from '../connection';
+import { authMethod, connectionStatus, displayHost, displayUser, signOutBody } from '../connection';
 import { LockSettingsSection } from '../lock/LockSettingsSection';
 import { syncPushPrefs, usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
@@ -58,11 +58,6 @@ function PushSection({ onPress }: { onPress: () => void }) {
   );
 }
 
-export const SIGN_OUT_COPY = {
-  title: 'サインアウトしますか？',
-  body: 'この端末のサインイン情報を消します。\n会話や Bot はサーバーに残ります。',
-} as const;
-
 export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const { theme, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
@@ -103,6 +98,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
             <ServerRow host={host} tone={status.tone} status={status.label} onPress={() => navigation.navigate('Server')} />}
           <Separator />
           <ListRow label="アカウント" value={user} />
+          {!snap.demo && <><Separator /><ListRow label="サインイン方法" value={authMethod(snap)} /></>}
         </Card>
 
         <SectionLabel inset={4} style={{ marginTop: 8 }}>チャット</SectionLabel>
@@ -149,8 +145,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
 
       <ConfirmDialog
         visible={askOut}
-        title={SIGN_OUT_COPY.title}
-        body={SIGN_OUT_COPY.body}
+        title="サインアウトしますか？"
+        body={signOutBody(snap)}
         confirmLabel="サインアウト"
         confirmIcon="log-out"
         onCancel={() => setAskOut(false)}

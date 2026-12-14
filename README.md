@@ -7,7 +7,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 - 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（二重送信防止・再接続時の状態復元）。
 - 通常 Chat と Bot Chat でストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力・推論表示・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
 - ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、任意の Android Push（ソースビルドのみ・`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
-- サインイン（パスワードログイン経路 C）、アプリロック・重要操作の生体認証、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
+- サインイン（パスワード・外部ログイン・セッショントークン）、アプリロック・重要操作の生体認証、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
 
 ## 公開方針
 
@@ -17,6 +17,16 @@ Hermate は各利用者が自分の Hermes Gateway に接続するセルフホ�
 審査員や初めて使う方は、サインイン画面の「デモモードで試す（オフライン）」から、サーバーやアカウントなしで架空の会話や Bot を試せます。上部の「終了」または設定の「デモを終了してサインインへ戻る」で変更を破棄します。[審査手順とデモの制限](docs/play-review-notes.md)を参照してください。
 
 脆弱性の報告は [SECURITY.md](SECURITY.md) を参照してください。ライセンスは [MIT](LICENSE) です。
+
+## Gateway へのサインイン
+
+信頼できる自分の Gateway の URL を入力すると、利用できる方法が表示されます。
+
+- **パスワード**（`cookie`）: 対応プロバイダーが複数ある場合は選択します。パスワードは保存しません。
+- **外部ログイン**（`native-bearer`）: `native_pkce` 対応の Gateway と Android の受信モジュールが必要です。プロバイダーを選び、システムブラウザ（Custom Tabs）で認証します。実機での往復は未検証です。ブラウザの表示中に Android がアプリを停止・終了した場合はやり直してください。iOS は受信処理が未実装です。
+- **セッショントークン**（`session-token`）: 運用者向けです。「詳細設定」に入力し、`Authorization: Bearer` で接続します。対話型の認証方法がない場合は最初から入力欄が開きます。
+
+サインアウト時は端末の認証情報を削除し、Cookie の場合のみ Gateway にもログアウトを要求します。Bearer の失効は認証元または Gateway の管理者が行います。[認証と保存の詳細](docs/public-release-security.md)を参照してください。
 
 ## ドキュメント
 
@@ -40,6 +50,8 @@ npx expo run:android            # Android 実機に開発ビルドを入れる�
 npm run typecheck
 npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
+bun poc/test-native-auth.ts    # 認証方式の取得・PKCE・Bearer の更新と失効・保存・WS チケット
+bun poc/test-loopback-auth-plugin.ts  # Android の loopback 受信モジュールの登録
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
 bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、最近使ったアプリの保護、Push 無効時の初期化
@@ -114,9 +126,9 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/components/` | 共通部品（`AppIcon`、`BotFace`、`BrandTile`、`ScreenHeader`、`Card`、`ListRow`、`AppSwitch`、`SegmentedControl`、各ボタン・`CopyButton`、`BottomSheet`、`ConfirmDialog`、`FloatingPopover`、`EmptyState`、`FloatingTabBar` など）。色はテーマのトークンだけを使う。動きは Reanimated の UI スレッドのスプリング（`motion.ts` の `SPRING_*`）とハプティクス（`haptic*`）で、端末の「アニメーションを減らす」に従う |
 | `src/theme/tokens.ts` の `FONT` / `fontStyle()` | 文字は Geist / Geist Mono（SIL OFL 1.1、`assets/fonts/`、起動時に読み込み、スプラッシュは読み込み完了か 2.5 秒で閉じる）。`fontWeight` の代わりに `fontStyle('600')` を使う（Android の余白 `includeFontPadding: false` 込み） |
 | `src/theme/brand-icons.ts` | 接続先サービスのブランドマーク（Simple Icons CC0 / Tabler MIT のパスを転記）と `legible()`（build.py の移植）。React Native に依存しない |
-| `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie の保存・再接続（毎回新しいチケット）・401 での `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
+| `src/hermes/transport/client.ts` | `HermesClient`。サインイン・Cookie / Bearer の保存・再接続（毎回新しいチケット）・認証失効時の `auth_expired`・サインアウト・RPC / HTTP をまとめる。React Native に依存しない |
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。フォアグラウンド復帰時は切断・再試行中のセッションを自動再接続する（手動で中止した場合と開発用 `hermate://dev-attach` は対象外） |
-| `src/storage/` | `auth-store.ts`（接続先・ユーザー名・Cookie を `expo-secure-store` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
+| `src/storage/` | `auth-store.ts`（接続先・アカウント・Cookie またはトークンを SecureStore の `hermate.auth.v1` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
 | `src/storage/drafts-logic.ts`・`drafts-store.ts`・`use-drafts.tsx` | 会話ごとの下書きと読書位置の保存・復元（A-5）。暗号鍵は SecureStore、暗号文は AsyncStorage |
 | `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
 | `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D）、`artifacts/`（成果物とグループ添付の閲覧・保存）、`lock/`（アプリロック・重要操作の生体認証） |
@@ -152,7 +164,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 ### 下書きと読書位置（A-5）
 
-- Gateway の origin・ユーザー名と、`new`（Home と新規チャットで共通）/ `chat:<storedSessionId>` / `bot:<profile>` / `group:<room_id>` の組み合わせで区別する。保存するのは入力欄の本文と読書位置（行キーとオフセット）だけで、添付や認証情報・保管庫の秘密値は下書きに取り込まない。
+- アカウント（Gateway の origin、発行者、ユーザー ID）と、`new`（Home と新規チャットで共通）/ `chat:<storedSessionId>` / `bot:<profile>` / `group:<room_id>` の組み合わせで区別する。保存するのは入力欄の本文と読書位置（行キーとオフセット）だけで、添付や認証情報・保管庫の秘密値は下書きに取り込まない。
 - まずメモリで更新し、最後の変更から 400 ms 後に識別情報も含めてまとめて AES-256-GCM で暗号化し、AsyncStorage の `hermate.drafts.v1` に保存する。ランダムな 256 ビット鍵は SecureStore の `hermate.drafts.key.v1`。更新から 7 日間、最大 50 件。明示的なサインアウト（サーバー変更を含む）で消去し、401 による認証切れでは残す。下書きが読み取れなければ次の起動までメモリだけで扱う。ただし、前の利用者が判明していて別の利用者に切り替わる場合は暗号文と鍵を消して保存を再開する。
 - 下書きは自動送信せず、入力を空にしたときと送信時に消す。通常 Chat で送信に失敗した本文は従来どおり失敗した吹き出しから再送し、Bot Chat は失敗時に空の入力欄へ戻す。グループは送信中の本文を下書きから外し（開き直しても再送候補に出さない）、失敗したら（その後ほかの本文が入力されていなければ）下書きに戻す。Home からの `initialPrompt` と分岐時の入力修正は下書きより優先し、ID が付くまでの新規チャットの入力と修正中の本文は共有の下書き（`new`）に入れない。Bot の一覧からのクイック送信は、下書きが残っている Bot では通常の文なら自動送信せず下書きの前に入れる（入力欄が空でないときの従来の扱い。スラッシュコマンドはそのまま実行する）。新規チャットが ID を得たときや圧縮で保存 ID が変わったときは、入力中の本文を新しい ID に引き継ぐ。
 - 最新から 80 dp を超えて離れていた場合に、目印の行が読み込み済みならその位置に戻す（足りない履歴を読み足してまでは戻さない）。会話内検索での移動を優先する。
@@ -237,7 +249,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 - **Firebase**: `google-services.json` はリポジトリに入れない。`HERMATE_GOOGLE_SERVICES_FILE`、無ければ `~/.config/hermate/google-services.json` があるときだけ `app.config.js` が設定に入れる（無い環境でもビルドはできるが、Push は使えない）。
 - **リレー URL**: D-Push の「リレー」で変えられる。既定は、USB 開発（`adb reverse`）なら `http://127.0.0.1:9125`、tailnet の `https://<host>:8444` なら `https://<host>:8445`。
-- **ペアリング**: 経路 C（パスワード）でサインインしているときだけできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。登録情報は Gateway・ユーザー名・Profile が一致するときだけ使う。
+- **ペアリング**: Cookie または Bearer でサインインしているときにできる（dev-attach には HTTP のセッションが無い）。テスト中は `hermate-test` だけ。登録情報はアカウント・Profile が一致するときだけ使う。
 - **停止**: 「この端末への通知を止める」とサインアウトは、端末の鍵と登録情報を消し、リレーの自端末登録の解除を試みる。「Gateway の通知ペアリングをすべて解除」は確認後に `DELETE /pair` も送り、対象 Profile の全端末への通知を止める。
 - **Bot 別ミュート（S-3）**: Bot 詳細で通知をオフにすると、復号後にその Bot と判別できた通知を端末で非表示にする。承認・質問などの緊急通知とテスト通知は対象外。FCM の配信自体は止めない。
 - **ビルドの注意**: Gradle の toolchain 自動検出が `javac` を含まない Java 21 の JRE を選ぶと失敗する。prebuild した `android/` の Kotlin コンパイル確認（`./gradlew :app:compileDebugKotlin`）は `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64` と `-Dorg.gradle.java.installations.auto-detect=false` で通っている。

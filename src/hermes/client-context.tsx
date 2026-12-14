@@ -10,6 +10,7 @@ import { drafts } from '../storage/drafts-store';
 import { authStore } from '../storage/auth-store';
 import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/client';
 import { devTicket } from './transport/ticket';
+import { nativeAuth } from './native-auth-platform';
 
 const Ctx = createContext<HermesClient | null>(null);
 
@@ -27,7 +28,7 @@ async function changeAccount(scope: string | null) {
 }
 
 export function HermesClientProvider({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new HermesClient({ storage: authStore, onSignOut: () => changeAccount(null) }));
+  const [client] = useState(() => new HermesClient({ storage: authStore, nativeAuth, onSignOut: () => changeAccount(null) }));
   const [booting, setBooting] = useState(true);
   useEffect(() => {
     let mounted = true, restoring = false;
@@ -38,7 +39,9 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       const scope = scopeOf(snap);
       const stored = restoring && scope;
       if (stored) restoring = false;
-      if ((snap.state === 'connected' || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
+      // A validated bearer can enter the app before the first WS connection succeeds.
+      const verifiedBearer = snap.subject && (snap.state === 'reconnecting' || snap.state === 'offline');
+      if ((snap.state === 'connected' || verifiedBearer || snap.devAttach || stored) && scope !== currentAccount().scope) void changeAccount(scope);
     });
     // __DEV__ only: `hermate://dev-attach` connects with the ticket scripts/dev-attach.sh left in the app cache.
     const attach = (url: string | null | undefined) => {

@@ -118,10 +118,10 @@ try {
   const firstConnection = snap().lastConnectedAt;
   assert(firstConnection !== null && firstConnection > 0 && firstConnection <= Date.now());
   assert.deepEqual(snap().profiles, [{ name: 'hermate-test' }]);
-  assert.deepEqual(saves.at(-1), { ...auth, cookies: { sid: 'a' } });
+  assert.deepEqual(saves.at(-1), { ...auth, mode: 'cookie', cookies: { sid: 'a' } });
   await assert.rejects(client.writeRpc('session.create', { profile: 'default' }), /Test authority/);
   await client.requestJson('/api/sessions?profile=hermate-test');
-  assert.deepEqual(saves.at(-1), { ...auth, cookies: { sid: 'b' } });
+  assert.deepEqual(saves.at(-1), { ...auth, mode: 'cookie', cookies: { sid: 'b' } });
   const count = http.length;
   await assert.rejects(client.requestHttp('/api/write', { method: 'POST' }), /Test authority/);
   await assert.rejects(client.requestHttp('/api/profiles/default?profile=hermate-test', { method: 'PATCH' }), /Test authority/);
@@ -235,7 +235,7 @@ try {
   await until(() => snap().state === 'auth_expired');
   assert.equal(snap().lastConnectedAt, restoredConnection);
   assert.equal(snap().origin, origin); assert.equal(snap().username, auth.username);
-  assert.deepEqual(saves.at(-1), { ...auth, cookies: {} });
+  assert.deepEqual(saves.at(-1), { ...auth, mode: 'cookie', cookies: {} });
   const before = http.length;
   await client.reconnectOnForeground();
   assert(await restored.restoreSession()); assert.equal(restored.getSnapshot().state, 'auth_expired');

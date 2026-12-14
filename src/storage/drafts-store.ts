@@ -122,8 +122,8 @@ export function createDraftStore() {
     if (scope) {
       for (const id of entries.keys()) {
         try {
-          const [origin, username] = JSON.parse(id);
-          if (scopeOf({ origin, username }) === scope) continue;
+          const [origin, username, , issuer] = JSON.parse(id);
+          if (scopeOf({ origin, username, issuer }) === scope) continue;
         } catch { /* malformed legacy entry */ }
         entries.delete(id);
         dirty = true;
