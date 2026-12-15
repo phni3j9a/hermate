@@ -53,6 +53,7 @@ import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type P
 import { useToast } from './Toast';
 import { liveBotSession, useBot } from './use-bot';
 import { liveFrame, newLive, type DetailTool, type Live, type Loose } from './live-turn';
+import { carryToolExpansion } from './tool-summary';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -88,6 +89,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
   }>({ rows: [], cursor: null, sessionId: null });
   const { rows, cursor } = history;
+  const [expandedTools, setExpandedTools] = useState(() => new Set<string>());
+  const toggleTools = useCallback((key: string) => setExpandedTools((old) => {
+    const next = new Set(old);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }), []);
   const [liveStoredId, setLiveStoredId] = useState<string | null>(null);
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
@@ -161,6 +168,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (id !== sid.current || owner !== storedSid.current) return;
     const page = res.rows as TranscriptMessage[];
     const first = page.find((r) => r.row_id != null)?.row_id;
+    const previous = rowsRef.current;
+    const liveKeys = tailRef.current.flatMap((x) => x.t === 'live' && x.tools.length > 1 && (fresh ? x.done : settled.has(tailKey(x))) ? ['live:' + x.id] : []);
+    if (liveKeys.length) setExpandedTools((old) => carryToolExpansion(old, liveKeys, previous, page));
     setHistory((old) => {
       if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
         return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page] };
@@ -287,6 +297,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // Keep the old transcript visible but inert until a page for the new session arrives.
         sid.current = id;
         storedSid.current = owner;
+        setExpandedTools(new Set());
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
         setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
@@ -658,7 +669,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (toolKey) for (const row of data) {
       const t: DetailTool | undefined = row.kind === 'bot' ? row.tools.find((v) => v.key === toolKey) : undefined;
       if (t) return { type: 'tool', toolId: t.key, name: t.name, args: t.args, preview: t.label, progress: t.progress ?? '',
-        output: t.output ?? '', startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null, status: !t.done ? 'running' : t.failed ? 'error' : 'done' };
+        output: t.output ?? '', exitCode: t.exitCode, startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null, status: !t.done ? 'running' : t.failed ? 'error' : 'done' };
     }
     return null;
   }, [data, toolKey]);
@@ -730,10 +741,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
         const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
-        return <BotTurn profile={profile} sessionId={sessionId} highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        return <BotTurn profile={profile} sessionId={sessionId} expanded={expandedTools.has(item.key)} onToggleTools={toggleTools}
+          highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveStoredId, history.sessionId, expandedTools, toggleTools, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';

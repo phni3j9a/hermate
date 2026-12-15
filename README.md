@@ -68,7 +68,7 @@ bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py 
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-routines-management.ts  # ルーティンの編集・今すぐ実行/中止・詳細設定・配信先と HTTP 書き込みガード
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
-bun poc/test-bot-chat-parity.ts  # Bot Chat の送信照合・同一 ID での再試行・推論・コンテキスト・圧縮
+bun poc/test-bot-chat-parity.ts  # Bot Chat の送信照合・同一 ID での再試行・推論・ツール要約と履歴復元・コンテキスト・圧縮
 bun poc/test-bot-slash.ts  # Bot Chat のコマンド補完・正規セッションへの振り分け・スキル実行と履歴の照合
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 bun poc/test-busy-queue.ts  # 実行中の補足・予約の編集/昇格/取消・拒否と再接続時の照合
@@ -228,6 +228,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
 - 一覧の入力欄で送り先の Bot を選んでクイック送信できる。画像/ファイル添付と音声入力は Bot Chat の入力欄で使う。
 - 通信が切れたら再接続時に `pending[].input_id` と `submission_id` を照合し、見つからず `admission_id` が分かる場合は `prompt.receipt` で受付状態を復元する（S-6）。成否不明のままなら自動再送せず、同じ `submission_id`・本文・添付参照で手動再試行する。
+- Bot Chat のツール操作は実行中も完了後も既定で 1 行表示。1 件ならタップで詳細を開き、複数なら進捗や失敗件数を示す要約をタップして各操作を展開する。保存履歴でもサーバーが返した引数・出力・失敗状態を確認できる。承認・質問は別のカードに表示する。
 - Bot Chat の推論は配信・保存された内容を折りたたんで表示する。コンテキストの使用率・内訳を確認し、応答中でなければ会話を圧縮できる（S-7）。
 - **N-3**: cron の `deliver: bot-chat` の結果は、Bot Chat に `role: user`・`display_kind: internal_notification` の行（本文が `[Cronjob "<ジョブ名>" output — scheduled job, not the user. …]`）として入る。hermate はこれを利用者の発言として出さず、ルーティン名のバッジ（タップでルーティン一覧）を付けた Bot 側の返答としてまとめる。
 - アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。

@@ -9,6 +9,7 @@ import * as C from '../src/features/chat/logic/context';
 import * as S from '../src/features/chat/logic/submission';
 import * as T from '../src/features/chat/logic/thread';
 import { liveFrame, newLive, type Live } from '../src/features/bots/live-turn';
+import { carryToolExpansion, summarizeBotTools } from '../src/features/bots/tool-summary';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import type { TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
 
@@ -205,6 +206,41 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   ev('message.start', {}); ev('thinking.delta', { text: '(•‿•) pondering...' }); ev('message.delta', { text: 'x' });
   const turn = st.items.find((i) => i.type === 'assistant');
   assert(turn?.type === 'assistant' && turn.parts.every((p) => p.type !== 'thinking'));
+}
+
+// #115: single tools open directly, multiple tools fold even during execution.
+{
+  const a = { key: 'a', name: 'search', label: '検索', done: false };
+  const b = { ...a, key: 'b', label: 'メールを確認' }, done = { ...a, done: true }, bad = { ...done, failed: true };
+  assert.equal(summarizeBotTools([]), null);
+  assert.equal(summarizeBotTools([a]), null);
+  assert.deepEqual(summarizeBotTools([a, b]), { label: b.label, progress: '他 1 件実行中', running: 2, failed: 0, total: 2 });
+  assert.equal(summarizeBotTools([b, done])?.progress, '1 件完了');
+  assert.deepEqual(summarizeBotTools([done, { ...b, done: true }]), { label: '2 件の操作', progress: '', running: 0, failed: 0, total: 2 });
+  assert.equal(summarizeBotTools([bad, { ...b, done: true }])?.progress, '1 件失敗');
+  assert.deepEqual(summarizeBotTools([bad, b]), { label: b.label, progress: '1 件失敗 · 1 件実行中', running: 1, failed: 1, total: 2 });
+
+  const page: TranscriptMessage[] = [
+    { row_id: 1, role: 'assistant', tool_calls: [{ id: 'a', function: { name: 'terminal', arguments: '{"command":"ls"}' } },
+      { id: 'b', function: { arguments: 'ignored' } }] },
+    { row_id: 2, role: 'tool', tool_call_id: 'b', args: { query: 'x' }, content: 'ok', exit_code: 0 },
+    { row_id: 3, role: 'tool', tool_call_id: 'a', text: '{"exit_code":3,"output":"empty"}' },
+    { row_id: 4, role: 'tool', is_error: true }, { row_id: 5, role: 'tool', error: 'offline' },
+    { row_id: 6, role: 'tool', status: 'timeout' }, { row_id: 7, role: 'tool', exit_code: 2 },
+  ];
+  const bot = buildChatItems(page, new Date()).find((x) => x.kind === 'bot');
+  assert(bot?.kind === 'bot');
+  assert.deepEqual(bot.tools.map((t) => t.failed), [false, true, true, true, true, true]);
+  assert.deepEqual(bot.tools[0].args, { query: 'x' }); assert.equal(bot.tools[0].output, 'ok');
+  assert.equal(bot.tools[1].args, '{"command":"ls"}'); assert.equal(bot.tools[1].name, 'terminal');
+  assert.equal(bot.tools[1].output, page[2].text); assert.equal(bot.tools[1].exitCode, 3);
+  assert.equal(bot.tools[3].output, 'offline');
+  const live = liveFrame(newLive('l', 1), 'tool.complete', { tool_id: 't', name: 'terminal', result: { exit_code: 3 } }, 2);
+  assert(live.tools[0].failed && live.tools[0].exitCode === 3);
+  const open = new Set(['live:l', 'old']);
+  assert.deepEqual(carryToolExpansion(open, ['live:l'], [], page), new Set(['1', 'old']));
+  assert.deepEqual(carryToolExpansion(open, ['live:l'], page, page), new Set(['old']));
+  assert.deepEqual(carryToolExpansion(new Set(), ['live:l'], [], page), new Set());
 }
 
 // --- S-7: usage (ring, estimate, warning colour tier) and the breakdown, on the Bot's profile ---
