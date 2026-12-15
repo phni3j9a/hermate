@@ -80,7 +80,7 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
   const items: ChatItem[] = [];
   const calls = new Map<string, Record<string, unknown>>();
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
-  let lastDay = '', bot: Extract<ChatItem, { kind: 'bot' }> | undefined;
+  let lastDay = '', bot: Extract<ChatItem, { kind: 'bot' }> | undefined, tools: ToolItem[] = [];
   rows.forEach((r, i) => {
     const kind = classifyRow(r);
     if (kind === 'skip') return;
@@ -93,17 +93,17 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
       }
     }
     if (kind === 'user' || kind === 'routine' || kind === 'notice') calls.clear();
-    if (kind === 'tool' || kind === 'assistant' || kind === 'routine') {
+    if (kind === 'tool') {
+      const call = r.tool_call_id ? calls.get(r.tool_call_id) : undefined;
+      const name = r.name || (typeof r.tool_name === 'string' && r.tool_name) || (typeof call?.name === 'string' && call.name) || 'tool';
+      const output = transcriptText(r) || (typeof r.output === 'string' && r.output) || (typeof r.error === 'string' && r.error) || '';
+      (bot?.tools ?? tools).push({ key: r.tool_call_id || key, name, label: r.labels?.[0]?.text || r.context || name, done: true,
+        args: r.args ?? call?.arguments, ...toolResult(name, output, r) });
+    } else if (kind === 'assistant' || kind === 'routine') {
       if (!bot || kind === 'routine') {
-        bot = { kind: 'bot', key, ts, text: '', tools: [] }; items.push(bot);
+        bot = { kind: 'bot', key, ts, text: '', tools }; tools = []; items.push(bot);
       }
-      if (kind === 'tool') {
-        const call = r.tool_call_id ? calls.get(r.tool_call_id) : undefined;
-        const name = r.name || (typeof r.tool_name === 'string' && r.tool_name) || (typeof call?.name === 'string' && call.name) || 'tool';
-        const output = transcriptText(r) || (typeof r.output === 'string' && r.output) || (typeof r.error === 'string' && r.error) || '';
-        bot.tools.push({ key, name, label: r.labels?.[0]?.text || r.context || name, done: true,
-          args: r.args ?? call?.arguments, ...toolResult(name, output, r) });
-      } else if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
+      if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
       else {
         if (Array.isArray(r.tool_calls)) for (const c of r.tool_calls) {
           if (typeof c?.id === 'string') calls.set(c.id, record(c.function));
@@ -113,12 +113,12 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
         if (reasoning) bot.thinking = (bot.thinking ? bot.thinking + '\n\n' : '') + reasoning;
       }
     } else if (kind === 'user') {
-      bot = undefined;
+      bot = undefined; tools = [];
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names
       items.push({ kind, key, ts, text: v.text, ...(v.attachments.length && { attachments: v.attachments }),
         ...(r.display_kind === 'skill_invocation' && { skill: true as const }) });
     } else {
-      bot = undefined; items.push({ kind, key, ts, text });
+      bot = undefined; tools = []; items.push({ kind, key, ts, text });
     }
   });
   return items;

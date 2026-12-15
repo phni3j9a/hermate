@@ -122,7 +122,7 @@ function Pulse() {
 }
 
 export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, expanded, onToggleTools, onTool, onRegen, onRoutine }: {
-  profile: string; sessionId: string | null; expanded: boolean; onToggleTools: (key: string) => void;
+  profile: string; sessionId: string | null; expanded: boolean; onToggleTools: (keys: string[]) => void;
   highlighted: boolean; onTool: (key: string) => void; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
 }) {
   const { theme } = useTheme();
@@ -147,7 +147,7 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
       ) : null}
       {item.thinking ? <ThinkingBlock text={item.thinking} done={!item.live || item.thinkingDone !== false} /> : null}
       {summary && <ToolRow label={summary.label} running={!!summary.running} failed={!!summary.failed} progress={summary.progress}
-        expanded={expanded} onPress={() => onToggleTools(item.key)} />}
+        expanded={expanded} onPress={() => onToggleTools(item.tools.map((tool) => tool.key))} />}
       {(!summary || expanded) && item.tools.map((t) => <ToolRow key={t.key} label={t.label} running={!t.done} failed={t.failed} onPress={() => onTool(t.key)} />)}
       {item.text ? <View>
         {highlighted && <Fill radius={8} color={theme.blue_t} />}

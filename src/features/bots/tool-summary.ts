@@ -1,5 +1,4 @@
-import { buildChatItems, type ToolItem } from '../../hermes/bots/canonical-chat';
-import type { TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
+import type { ToolItem } from '../../hermes/bots/canonical-chat';
 
 export function summarizeBotTools(tools: ToolItem[]) {
   if (tools.length < 2) return null;
@@ -10,20 +9,16 @@ export function summarizeBotTools(tools: ToolItem[]) {
   }
   const total = tools.length;
   const label = latest?.label ?? `${total} 件の操作`;
-  const progress = failed ? `${failed} 件失敗${running ? ` · ${running} 件実行中` : ''}`
-    : running > 1 ? `他 ${running - 1} 件実行中` : running ? `${total - running} 件完了` : '';
+  const progress = [running ? `${total - running}/${total} 件完了` : '', failed ? `${failed} 件失敗` : ''].filter(Boolean).join(' · ');
   return { label, progress, running, failed, total };
 }
 
-/** A reload can settle several turns together. Pair newest first, never with an older turn already on screen. */
-export function carryToolExpansion(expanded: Set<string>, liveKeys: string[], previous: TranscriptMessage[], page: TranscriptMessage[]) {
-  if (!liveKeys.some((key) => expanded.has(key))) return expanded;
-  const seen = new Set(previous.map((r) => String(r.row_id)));
-  const stored = buildChatItems(page, new Date()).filter((item) => item.kind === 'bot' && item.tools.length > 1 && !seen.has(item.key));
+export function toggleToolKeys(expanded: ReadonlySet<string>, keys: string[]) {
+  const collapse = keys.some((key) => expanded.has(key));
   const next = new Set(expanded);
-  for (let i = liveKeys.length - 1; i >= 0; i--) {
-    const item = stored.pop();
-    if (next.delete(liveKeys[i]) && item) next.add(item.key);
+  for (const key of keys) {
+    if (collapse) next.delete(key);
+    else next.add(key);
   }
   return next;
 }
