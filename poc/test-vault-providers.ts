@@ -10,8 +10,8 @@ import {
   type VaultDraft,
 } from '../src/hermes/vault/vault-api';
 import {
-  apiKeyGroups, checkKey, connectsHere, deleteEnvKey, disconnectProvider, envNameProblem, HTTP_WRITES_GUARDED, joinProviders, keyUse,
-  loadEnvKeys, loadProviders, providerActions, providerBadge, providerSub, runProviderOauth, saveEnvKey, saveProviderKey,
+  apiKeyGroups, checkKey, connectsHere, deleteEnvKey, deviceCodeForClipboard, disconnectProvider, envNameProblem, HTTP_WRITES_GUARDED,
+  joinProviders, keyUse, loadEnvKeys, loadProviders, providerActions, providerBadge, providerCliCommand, providerSub, runProviderOauth, saveEnvKey, saveProviderKey,
   secretValueProblem, settingsProfile, signOutProvider, startProviderOauth, submitProviderOauthCode, toEnvKeys,
   type ProvidersClient,
 } from '../src/hermes/vault/providers-api';
@@ -407,7 +407,27 @@ const by = Object.fromEntries(joined.map((p) => [p.slug, p]));
 assert.deepEqual(joined.map((p) => p.slug), ['anthropic', 'nous', 'llamacpp', 'mystery', 'claude-code', 'openai-codex', 'openrouter', 'alibaba-cn', 'xai-oauth', 'bedrock'],
   'current first, then connected, then the rest in gateway order; virtual and duplicate rows dropped');
 assert.deepEqual([by.anthropic.kind, by.anthropic.connected, by.anthropic.current, by.anthropic.keyPreview, by.anthropic.keyEnv],
-  ['api_key', true, true, 'sk-a...beef', 'ANTHROPIC_API_KEY'], 'a saved env key wins over the external OAuth card');
+  ['api_key', true, true, 'sk-a...beef', 'ANTHROPIC_API_KEY'], 'a saved env key coexists with the external OAuth card');
+assert.equal(providerCliCommand(by.anthropic), 'hermes model', 'external card without a command');
+assert.equal(providerCliCommand(by.openrouter), null, 'API key alone');
+assert.equal(providerCliCommand(by['claude-code']), null, 'external card alone');
+const anthropic = { slug: 'anthropic', name: 'Anthropic', authenticated: false, auth_type: 'api_key', key_env: 'ANTHROPIC_API_KEY' };
+const external = { id: 'anthropic', flow: 'external', cli_command: 'hermes auth add anthropic' };
+const [unset] = joinProviders({ providers: [anthropic] }, [external], []);
+assert.equal(providerCliCommand(unset), external.cli_command);
+assert.equal(providerSub(unset), 'API キー / サーバー側の CLI');
+assert.equal(connectsHere(unset, true), true);
+assert.equal(providerActions(unset, true).signIn, false);
+const status = { logged_in: true, source: 'hermes_oauth', source_label: 'Hermes CLI' };
+const [viaCli] = joinProviders({ providers: [anthropic] }, [{ ...external, status }], []);
+assert.deepEqual([viaCli.kind, viaCli.keyEnv, viaCli.keySet, viaCli.connected], ['api_key', 'ANTHROPIC_API_KEY', false, true]);
+assert.deepEqual([viaCli.oauth?.source, viaCli.oauth?.sourceLabel, providerCliCommand(viaCli)], ['hermes_oauth', 'Hermes CLI', external.cli_command]);
+assert.equal(providerSub(viaCli), 'サーバーで設定済み');
+assert.equal(providerBadge(viaCli), 'サーバー');
+assert.deepEqual(providerActions(viaCli, true), { saveKey: true, disconnect: true, signIn: false, signOut: false, note: null });
+assert.equal(connectsHere(viaCli, true), false);
+const [connectedCli] = joinProviders({ providers: [{ ...anthropic, authenticated: true, auth_type: null }] }, [{ ...external, status }], []);
+assert.equal(providerCliCommand(connectedCli), external.cli_command, 'connected row still names its key env');
 assert.deepEqual([by.nous.kind, by.nous.connected, by.nous.oauth?.account, by.nous.models], ['oauth', true, 'hana@example.com', 43]);
 assert.deepEqual([by.openrouter.kind, by.openrouter.connected, by.openrouter.keyEnv], ['api_key', false, null]);
 assert.deepEqual([by['alibaba-cn'].kind, by['alibaba-cn'].keyEnv], ['api_key', 'DASHSCOPE_API_KEY'], 'shared env var (provider_profiles)');
@@ -469,11 +489,16 @@ reset(() => { throw Error('Not connected'); });
 await assert.rejects(loadProviders(client), /Not connected/, 'model.options failing fails the load');
 
 // ---------------------------------------------------------------- OAuth sign-in flow (the real path, unguarded fake)
+assert.equal(deviceCodeForClipboard('openai-codex', ' ABCD-12345 '), 'ABCD12345');
+assert.equal(deviceCodeForClipboard('openai-codex', '\tA B- C\nD-1 2345\u3000'), 'ABCD12345');
+assert.equal(deviceCodeForClipboard('openai-codex', '  \t\n'), '');
+assert.equal(deviceCodeForClipboard('nous', '\t ABCD-12 345 \n'), 'ABCD-12 345');
+assert.equal(deviceCodeForClipboard('nous', '  '), '');
 const fast = { sleep: async () => {}, intervalMs: 1 };
 let polls = 0;
-const flowHttp = (statuses: (string | Error)[]) => (path: string, method: string) => {
+const flowHttp = (statuses: (string | Error)[], start: { flow: string; user_code?: string } = { flow: 'device_code', user_code: 'ABCD-1234' }) => (path: string, method: string) => {
   if (method === 'POST' && path.endsWith(`/start?profile=${DEFAULT_PROFILE}`)) {
-    return { session_id: 's1', flow: 'device_code', verification_url: 'https://portal.example.com/device', user_code: 'ABCD-1234', expires_in: 600, poll_interval: 5 };
+    return { session_id: 's1', ...start, verification_url: 'https://portal.example.com/device', expires_in: 600, poll_interval: 5 };
   }
   if (method === 'GET' && path.includes('/poll/')) {
     const status = statuses[Math.min(polls++, statuses.length - 1)];
@@ -487,12 +512,24 @@ polls = 0;
 reset(() => ({}), flowHttp(['pending', 'pending', 'approved']));
 const opened: string[] = [];
 let started: unknown = null;
-const outcome = await runProviderOauth(open, 'nous', { ...fast, openUrl: async (u) => { opened.push(u); }, onStarted: (s) => { started = s; } });
+let isWaiting = () => false;
+const outcome = await runProviderOauth(open, 'nous', {
+  ...fast, openUrl: async (u) => { opened.push(u); },
+  onStarted: (s, active) => { started = s; isWaiting = active; assert.ok(active()); },
+});
 assert.deepEqual(outcome, { account: 'hana@example.com' });
-assert.deepEqual(opened, ['https://portal.example.com/device']);
+assert.deepEqual(opened, [], 'show the code before the user opens the browser');
+assert.equal(isWaiting(), false, 'late clipboard completion after approval must not open the page');
 assert.deepEqual(started, { sessionId: 's1', flow: 'device_code', url: 'https://portal.example.com/device', userCode: 'ABCD-1234', expiresIn: 600, pollInterval: 5 });
 assert.equal(http.filter((h) => h.path === `/api/providers/oauth/nous/poll/s1?profile=${DEFAULT_PROFILE}`).length, 3);
 assert.ok(!http.some((h) => h.method === 'DELETE'), 'an approved flow is not cancelled');
+
+for (const flow of ['pkce', 'device_code']) {
+  polls = 0;
+  reset(() => ({}), flowHttp(['approved'], { flow }));
+  await runProviderOauth(open, 'nous', { ...fast, openUrl: async (u) => { opened.push(u); } });
+  assert.deepEqual(opened.splice(0), ['https://portal.example.com/device'], `${flow} without a code opens automatically`);
+}
 
 // More than pollUntil's usual three failed polls can pass while the browser is in front.
 const httpError = (status: number) => Object.assign(Error(`Gateway HTTP ${status}`), { status });
@@ -519,20 +556,30 @@ assert.equal(polls, 4, 'other HTTP errors keep the retry limit');
 assert.equal(http.at(-1)?.method, 'DELETE');
 
 polls = 0;
-reset(() => ({}), flowHttp(['pending', 'denied']));
-await assert.rejects(runProviderOauth(open, 'nous', { ...fast, openUrl: async () => {} }), /サインインが拒否されました/);
+const denied = flowHttp(['pending', 'denied']);
+let waitingDuringDelete = true;
+reset(() => ({}), (path, method) => {
+  if (method === 'DELETE') waitingDuringDelete = isWaiting();
+  return denied(path, method);
+});
+await assert.rejects(runProviderOauth(open, 'nous', { ...fastFlow, onStarted: (_, active) => { isWaiting = active; } }), /サインインが拒否されました/);
+assert.equal(waitingDuringDelete, false, 'invalidate before cancellation finishes');
 assert.deepEqual(http.at(-1), { path: `/api/providers/oauth/sessions/s1?profile=${DEFAULT_PROFILE}`, method: 'DELETE', body: undefined });
 
 polls = 0;
 reset(() => ({}), flowHttp(['pending']));
 const ac = new AbortController();
-const cancelled = runProviderOauth(open, 'nous', { sleep: async () => { ac.abort(); }, intervalMs: 1, signal: ac.signal, openUrl: async () => {} });
+const cancelled = runProviderOauth(open, 'nous', {
+  onStarted: (_, active) => { isWaiting = active; },
+  sleep: async () => { assert.ok(isWaiting()); ac.abort(); assert.equal(isWaiting(), false); },
+  intervalMs: 1, signal: ac.signal, openUrl: async () => {},
+});
 await assert.rejects(cancelled, (e: Error) => e.name === 'FlowCancelled');
 assert.equal(describeError(await cancelled.catch((e) => e)), 'キャンセルしました');
 assert.equal(http.at(-1)?.method, 'DELETE', 'cancel ends the server session');
 
 polls = 0;
-reset(() => ({}), flowHttp(['pending']));
+reset(() => ({}), flowHttp(['pending'], { flow: 'pkce' }));
 await assert.rejects(runProviderOauth(open, 'nous', { ...fast, openUrl: async () => { throw Error('no browser'); } }), /ブラウザを開けませんでした/);
 assert.equal(http.at(-1)?.method, 'DELETE');
 
@@ -540,8 +587,11 @@ for (const waiting of ['pending', Error('request timed out'), httpError(502)]) {
   polls = 0;
   let t = 0;
   reset(() => ({}), flowHttp([waiting]));
-  await assert.rejects(runProviderOauth(open, 'nous', { sleep: async () => { t += 1000; }, now: () => t, timeoutMs: 4000, openUrl: async () => {} }),
-    (e: Error) => e.name === 'FlowTimeout');
+  await assert.rejects(runProviderOauth(open, 'nous', {
+    onStarted: (_, active) => { isWaiting = active; },
+    sleep: async () => { t += 1000; assert.equal(isWaiting(), t < 4000, 'deadline holds even before the next poll'); },
+    now: () => t, timeoutMs: 4000, openUrl: async () => {},
+  }), (e: Error) => e.name === 'FlowTimeout');
   assert.equal(t, 4000);
   assert.equal(http.at(-1)?.method, 'DELETE', 'the deadline still cancels the session');
 }

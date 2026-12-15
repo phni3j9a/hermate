@@ -119,10 +119,11 @@ export interface OauthState {
   step: OauthStep;
   /** The started flow: the user code to type (device code), or a PKCE session that takes a pasted code. */
   start: OauthStart | null;
+  isWaiting: () => boolean;
   account: string | null;
   error: string | null;
 }
-const IDLE: OauthState = { id: null, step: 'idle', start: null, account: null, error: null };
+const IDLE: OauthState = { id: null, step: 'idle', start: null, isWaiting: () => false, account: null, error: null };
 
 /**
  * runProviderOauth with the in-app browser and an AbortController per run (cancel(), a new start() and unmount abort
@@ -143,7 +144,7 @@ export function useProviderOauth(onSettled?: () => void) {
     setState({ ...IDLE, id, step: 'starting' });
     runProviderOauth(client, id, {
       signal: ac.signal, openUrl: openInBrowser,
-      onStarted: (s) => { if (!ac.signal.aborted) setState((st) => ({ ...st, step: 'waiting', start: s })); },
+      onStarted: (s, isWaiting) => { if (!ac.signal.aborted) setState((st) => ({ ...st, step: 'waiting', start: s, isWaiting })); },
     }).then(
       ({ account }) => { if (!ac.signal.aborted) setState({ ...IDLE, id, step: 'done', account }); },
       (e) => { if (!ac.signal.aborted) setState({ ...IDLE, id, step: 'failed', error: describeError(e, 'サインインできませんでした') }); },

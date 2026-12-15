@@ -161,6 +161,8 @@ export type ProviderKind = 'api_key' | 'oauth' | 'local' | 'external' | 'unknown
 export interface OauthCard {
   flow: 'device_code' | 'pkce' | 'external' | string;
   loggedIn: boolean;
+  source: string | null;
+  sourceLabel: string | null;
   /** Where the login came from (an email, a file), display only. */
   account: string | null;
   disconnectable: boolean;
@@ -179,6 +181,7 @@ export interface ProviderEntry {
   models: number | null;
   /** The variable its key goes in (ANTHROPIC_API_KEY), when known. */
   keyEnv: string | null;
+  keySet: boolean;
   /** The saved key's masked preview (from GET /api/env), display only. */
   keyPreview: string | null;
   oauth: OauthCard | null;
@@ -195,22 +198,24 @@ export interface ProvidersData {
 interface OauthWire {
   id: string; name?: string; flow?: string; cli_command?: string | null; disconnectable?: boolean;
   disconnect_hint?: string | null;
-  status?: { logged_in?: boolean; source_label?: string | null; account_email?: string | null; inherited?: boolean } | null;
+  status?: { logged_in?: boolean; source?: string | null; source_label?: string | null; account_email?: string | null; inherited?: boolean } | null;
 }
 
 const IN_APP_FLOWS = ['device_code', 'pkce'];
 const toCard = (o: OauthWire): OauthCard => ({
   flow: o.flow ?? 'external', loggedIn: !!o.status?.logged_in,
+  source: o.status?.source ?? null, sourceLabel: o.status?.source_label ?? null,
   account: o.status?.account_email ?? o.status?.source_label ?? null,
-  disconnectable: o.disconnectable !== false && !o.disconnect_hint, inherited: !!o.status?.inherited, cliCommand: o.cli_command ?? null,
+  disconnectable: o.disconnectable !== false && !o.disconnect_hint, inherited: !!o.status?.inherited, cliCommand: o.cli_command?.trim() || null,
 });
 
-function kindOf(p: ModelOptionProvider, card: OauthCard | null, keySet: boolean): ProviderKind {
+function kindOf(p: ModelOptionProvider, card: OauthCard | null, keySet: boolean, primaryEnv: string | null): ProviderKind {
   const at = p.auth_type ?? null;
   if (at === 'local' || p.source === 'local-runtime') return 'local';
   if (keySet) return 'api_key';
   if (card && IN_APP_FLOWS.includes(card.flow)) return 'oauth';
-  if (at === 'api_key') return 'api_key';
+  // Connected rows can omit auth_type. Keep the key form alongside an external card when the key env is known.
+  if (at === 'api_key' || (!at && card?.flow === 'external' && primaryEnv)) return 'api_key';
   if (at || card || p.is_user_defined) return 'external';
   return 'unknown';
 }
@@ -227,11 +232,12 @@ export function joinProviders(options: ModelOptionsResult, oauth: readonly Oauth
     const card = wire ? toCard(wire) : null;
     const keys = (env ?? []).filter((k) => k.providers.includes(p.slug) && k.isPassword);
     const key = keys.find((k) => k.isSet && k.primary) ?? keys.find((k) => k.isSet) ?? null;
-    const kind = kindOf(p, card, !!key);
-    const keyEnv = p.key_env || keys.find((k) => k.primary)?.name || keys[0]?.name || null;
+    const primaryEnv = p.key_env || keys.find((k) => k.primary)?.name || null;
+    const keyEnv = primaryEnv || keys[0]?.name || null;
+    const kind = kindOf(p, card, !!key, primaryEnv);
     out.push({
       slug: p.slug, name: p.name || p.slug, kind, connected: p.authenticated !== false || !!card?.loggedIn,
-      current: !!p.is_current, models: p.total_models ?? p.models?.length ?? null, keyEnv, keyPreview: key?.preview ?? null, oauth: card,
+      current: !!p.is_current, models: p.total_models ?? p.models?.length ?? null, keyEnv, keySet: !!key, keyPreview: key?.preview ?? null, oauth: card,
     });
   }
   // OAuth-only cards (an account sign-in model.options does not list)
@@ -241,7 +247,7 @@ export function joinProviders(options: ModelOptionsResult, oauth: readonly Oauth
     const card = toCard(o);
     out.push({
       slug: o.id, name: o.name || o.id, kind: IN_APP_FLOWS.includes(card.flow) ? 'oauth' : 'external', connected: card.loggedIn,
-      current: false, models: null, keyEnv: null, keyPreview: null, oauth: card,
+      current: false, models: null, keyEnv: null, keySet: false, keyPreview: null, oauth: card,
     });
   }
   const rank = (e: ProviderEntry) => (e.current ? 0 : e.connected ? 1 : 2);
@@ -264,16 +270,24 @@ export async function loadProviders(c: ProvidersClient, profile?: string): Promi
   };
 }
 
+/** A server-side alternative to entering an API key, not an in-app OAuth action. */
+export function providerCliCommand(e: ProviderEntry): string | null {
+  return e.kind === 'api_key' && e.oauth?.flow === 'external' ? e.oauth.cliCommand ?? 'hermes model' : null;
+}
+
 /** The status line of a row (mock: API キー · 設定済み / サインイン済み / 接続済み; unset: how it connects). */
 export function providerSub(e: ProviderEntry): string {
   if (e.connected) {
+    if (providerCliCommand(e) && !e.keySet) return 'サーバーで設定済み';
     return { api_key: 'API キー · 設定済み', oauth: 'サインイン済み', local: 'ローカル · 接続済み', external: 'サーバーで設定済み', unknown: '接続済み' }[e.kind];
   }
+  if (providerCliCommand(e)) return 'API キー / サーバー側の CLI';
   return { api_key: 'API キー', oauth: 'サインイン', local: 'サーバー上のモデル', external: 'サーバーで設定', unknown: '未設定' }[e.kind];
 }
 /** The short badge: API キー / サインイン済み / ローカル / 未設定. */
 export function providerBadge(e: ProviderEntry): string {
   if (!e.connected) return '未設定';
+  if (providerCliCommand(e) && !e.keySet) return 'サーバー';
   return { api_key: 'API キー', oauth: 'サインイン済み', local: 'ローカル', external: 'サーバー', unknown: '接続済み' }[e.kind];
 }
 
@@ -326,6 +340,10 @@ export const disconnectProvider = (c: ProvidersClient, slug: string) =>
   c.writeRpc<ModelDisconnectResult>('model.disconnect', { slug } satisfies ModelDisconnectParams);
 
 // ---------------------------------------------------------------- OAuth sign-in (browser)
+export function deviceCodeForClipboard(providerId: string, userCode: string): string {
+  return providerId === 'openai-codex' ? userCode.replace(/[-\s]/g, '') : userCode.trim();
+}
+
 export interface OauthStart {
   sessionId: string;
   flow: 'device_code' | 'pkce';
@@ -384,13 +402,13 @@ export interface OauthFlowOptions extends Pick<PollOptions, 'signal' | 'sleep' |
   profile?: string;
   /** Opens the sign-in page (the app passes expo-web-browser's openBrowserAsync). */
   openUrl: (url: string) => Promise<unknown>;
-  /** The started flow (user code, PKCE session for a pasted code). */
-  onStarted?: (start: OauthStart) => void;
+  /** Recheck this run after async clipboard work, before opening its page. */
+  onStarted?: (start: OauthStart, isWaiting: () => boolean) => void;
 }
 
 /**
- * start → open the page → poll until approved (resolves with the account) or a definite failure (throws a Japanese
- * message). Cancel (signal), timeout or a page that cannot open cancels the server session.
+ * start → open the page (manual for a visible device code) → poll until approved or a definite failure.
+ * Cancel (signal), timeout or an automatic open failure cancels the server session.
  */
 export async function runProviderOauth(c: ProvidersClient, id: string, o: OauthFlowOptions): Promise<{ account: string | null }> {
   if (o.signal?.aborted) throw new FlowCancelled();
@@ -402,8 +420,13 @@ export async function runProviderOauth(c: ProvidersClient, id: string, o: OauthF
   let sessionGone = false;
   try {
     if (o.signal?.aborted) throw new FlowCancelled();
-    o.onStarted?.(start);
-    o.openUrl(start.url).catch(() => { openFailed = true; inner.abort(); });
+    const now = o.now ?? Date.now;
+    const timeoutMs = o.timeoutMs ?? Math.min(start.expiresIn, 900) * 1000;
+    const deadline = now() + timeoutMs;
+    o.onStarted?.(start, () => !inner.signal.aborted && now() < deadline);
+    if (start.flow !== 'device_code' || !start.userCode) {
+      o.openUrl(start.url).catch(() => { openFailed = true; inner.abort(); });
+    }
     const result = await pollUntil(async () => {
       try {
         const r = await pollProviderOauth(c, id, start.sessionId, o.profile);
@@ -420,8 +443,9 @@ export async function runProviderOauth(c: ProvidersClient, id: string, o: OauthF
     }, {
       signal: inner.signal, sleep: o.sleep, now: o.now,
       intervalMs: o.intervalMs ?? Math.max(2, start.pollInterval) * 1000,
-      timeoutMs: o.timeoutMs ?? Math.min(start.expiresIn, 900) * 1000,
+      timeoutMs,
     });
+    stop();
     if ('gone' in result) {
       sessionGone = true;
       throw result.gone;
@@ -429,6 +453,7 @@ export async function runProviderOauth(c: ProvidersClient, id: string, o: OauthF
     if (result.status !== 'approved') throw Error(FAILED[result.status] ?? 'サインインできませんでした');
     return { account: result.account };
   } catch (e) {
+    stop(); // invalidate pending clipboard work before awaiting server cleanup
     if (!sessionGone) await cancelProviderOauth(c, start.sessionId, o.profile).catch(() => {});
     if (openFailed) throw Error('ブラウザを開けませんでした');
     throw e;

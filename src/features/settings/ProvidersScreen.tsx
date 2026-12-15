@@ -6,17 +6,17 @@
 // Typed keys and pasted codes live only in this screen's state and are cleared on submit and close.
 import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BrandTile, DangerButton, HeaderBack, KeyValue, PressableRow, ScreenHeader, SecondaryButton, StatusDot, Tap, useHeaderPad,
+  BrandTile, DangerButton, HeaderBack, KeyValue, PressableRow, ScreenHeader, SecondaryButton, StatusDot, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import {
-  checkKey, connectsHere, disconnectProvider, HTTP_WRITES_GUARDED, providerActions, providerSub, saveProviderKey, secretValueProblem,
-  signOutProvider, type ProviderActions, type ProviderEntry,
+  checkKey, connectsHere, deviceCodeForClipboard, disconnectProvider, HTTP_WRITES_GUARDED, providerActions, providerCliCommand,
+  providerSub, saveProviderKey, secretValueProblem, signOutProvider, type ProviderActions, type ProviderEntry,
 } from '../../hermes/vault/providers-api';
 import { describeError } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
@@ -53,6 +53,8 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad();
+  const { height } = useWindowDimensions();
+  const keyboard = useKeyboardHeight();
   const client = useHermesClient();
   const providers = useProviders();
   const { data, connected } = providers;
@@ -67,7 +69,8 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const [code, setCode] = useState('');
   const [sending, setSending] = useState(false);
   const [codeNote, setCodeNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyNote, setCopyNote] = useState<Outcome>(null);
+  const pendingAction = useRef<object | null>(null);
   // the sheet asks before a disconnect / sign-out
   const [sure, setSure] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
@@ -87,8 +90,11 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const actions = entry ? providerActions(entry, writable) : null;
   const flow = entry && oauth.state.id === entry.slug ? oauth.state : null;
   const waiting = flow?.step === 'starting' || flow?.step === 'waiting';
-  const userCode = flow?.start?.userCode ?? null;
   const pkce = flow?.start?.flow === 'pkce';
+  const userCode = !pkce ? flow?.start?.userCode?.trim() : null;
+  const clipboardCode = userCode && entry ? deviceCodeForClipboard(entry.slug, userCode) : '';
+  const cli = entry && providerCliCommand(entry);
+  const keyAction = cli && !entry?.keySet ? 'キーを設定する' : 'キーを入れ替える';
 
   // a finished browser sign-in closes its sheet (useProviderOauth's onSettled reloads the list)
   const signedIn = oauth.state.step === 'done' ? oauth.state.id : null;
@@ -104,7 +110,8 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     setCode('');
     setKeyError(null);
     setCodeNote(null);
-    setCopied(false);
+    pendingAction.current = null;
+    setCopyNote(null);
   };
   const openSheet = (e: ProviderEntry) => {
     sheetGen.current++;
@@ -186,9 +193,32 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
       setSending(false);
     }
   };
-  const copyCode = () => {
-    if (userCode) Clipboard.setStringAsync(userCode).then(() => setCopied(true), () => {});
+  const copyOrOpen = async (text: string | null, launch = false) => {
+    if (pendingAction.current || !open || (flow?.start && !flow.isWaiting())) return;
+    const action = {};
+    pendingAction.current = action;
+    const active = () => pendingAction.current === action && (!flow?.start || flow.isWaiting());
+    setCopyNote(null);
+    try {
+      if (text !== null) {
+        const copied = await Clipboard.setStringAsync(text).catch(() => false);
+        if (!active()) return;
+        if (!copied) {
+          setCopyNote({ tone: 'error', text: 'コピーできませんでした。もう一度試すか、手入力してください。' });
+          return;
+        }
+        setCopyNote({ tone: 'done', text: 'コピーしました' });
+      }
+      if (launch && flow?.start && active()) {
+        await openInBrowser(flow.start.url).catch(() => {
+          if (active()) setCopyNote({ tone: 'error', text: 'ブラウザを開けませんでした。もう一度お試しください。' });
+        });
+      }
+    } finally {
+      if (pendingAction.current === action) pendingAction.current = null;
+    }
   };
+  const copyFeedback = copyNote ? <OutcomeLine value={copyNote} onClose={() => setCopyNote(null)} /> : null;
 
   // ---------------------------------------------------------------- rows
   const row = (e: ProviderEntry) => {
@@ -211,16 +241,19 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
 
   // ---------------------------------------------------------------- sheet
   const mode = !entry || !actions ? null
-    : entry.connected && !swap ? 'info'
-      : actions.saveKey ? 'key'
-        : actions.signIn ? 'oauth' : 'note';
-  const title = !entry ? '' : mode === 'info' ? entry.name : swap ? 'キーを入れ替える' : `${spaced(entry.name)}をつなぐ`;
+    : waiting ? 'oauth'
+      : entry.connected && !swap ? 'info'
+        : actions.saveKey ? 'key'
+          : actions.signIn ? 'oauth' : 'note';
+  const title = !entry ? '' : mode === 'info' ? entry.name : swap ? keyAction : `${spaced(entry.name)}をつなぐ`;
 
   const infoBody = (p: ProviderEntry, act: ProviderActions) => {
+    const source = cli && p.oauth?.loggedIn ? p.oauth.sourceLabel || p.oauth.source || p.oauth.account : null;
     const id: [string, string, boolean] | null = p.keyPreview ? ['キー', p.keyPreview, true]
-      : p.oauth?.account ? ['アカウント', p.oauth.account, false]
-        : p.kind === 'api_key' ? ['キー', '—', false]
-          : p.kind === 'oauth' ? ['アカウント', '—', false] : null;
+      : cli ? null
+        : p.oauth?.account ? ['アカウント', p.oauth.account, false]
+          : p.kind === 'api_key' ? ['キー', '—', false]
+            : p.kind === 'oauth' ? ['アカウント', '—', false] : null;
     const state = p.kind === 'api_key' ? '設定済み' : p.kind === 'oauth' ? 'サインイン済み' : '接続済み';
     const swapKey = act.saveKey && p.connected;
     const off = act.signOut ? 'サインアウト' : '接続を解除';
@@ -238,16 +271,22 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
               <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', id[2]), fontSize: id[2] ? 13 : 15, lineHeight: 22, color: theme.fg }}>{id[1]}</Text>
             </KeyValue>
           ) : null}
+          {source ? (
+            <KeyValue label="認証元">
+              <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{source}</Text>
+            </KeyValue>
+          ) : null}
           <KeyValue label="使えるモデル">
             <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{p.models == null ? '—' : String(p.models)}</Text>
           </KeyValue>
         </View>
         {swapKey || act.disconnect || act.signOut ? (
           <SheetConfirm sure={sure} label={off} icon="unplug" onCancel={() => setSure(false)} onConfirm={() => void turnOff(p, act.signOut)}
-            body={`${spaced(p.name)}のモデルを選べなくなります。\nもう一度つなぐには、\nキーやサインインが必要です。`}>
+            body={cli ? `${spaced(p.name)}のモデルを選べなくなります。API キーのほか、接続中のプロファイルでサーバーに保存したこのプロバイダーの認証情報（OAuth など）も削除される場合があります。`
+              : `${spaced(p.name)}のモデルを選べなくなります。\nもう一度つなぐには、\nキーやサインインが必要です。`}>
             <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
               {swapKey ? (
-                <SecondaryButton label="キーを入れ替える" icon="refresh-cw" disabled={!connected}
+                <SecondaryButton label={keyAction} icon="refresh-cw" disabled={!connected}
                   onPress={() => { forget(); setSwap(true); }} />
               ) : null}
               {act.disconnect || act.signOut ? (
@@ -273,25 +312,47 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     </View>
   );
 
+  const cliPanel = (p: ProviderEntry, command: string) => (
+    <View style={{ marginTop: 16, borderTopWidth: 1, borderTopColor: theme.line, gap: 8 }}>
+      <Section inset={4} title="サーバー側の CLI で認証を設定する" />
+      <Note>{`${spaced(p.name)}の利用規約に配慮し、アプリから直接サインインする代わりに、接続先サーバーの Hermes CLI で認証を管理します。公式の利用規約をご確認ください。`}</Note>
+      <Text selectable style={{ padding: 12, borderRadius: 12, backgroundColor: theme.fill2, ...fontStyle('400', true), fontSize: 14, lineHeight: 22, color: theme.fg }}>
+        {command}
+      </Text>
+      {copyFeedback}
+      <Note>{`${command === 'hermes model' ? '' : 'hermes model でも設定できます。'}設定後は「更新する」で接続状態を確認してください。`}</Note>
+      {providers.error ? <Notice tone="error" text={providers.error} /> : null}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <MainButton label="コピー" accessibilityLabel="コマンドをコピー" icon="copy" tone="secondary" height={48}
+          onPress={() => void copyOrOpen(command)} style={{ flex: 1 }} />
+        <MainButton label="更新する" icon="refresh-cw" tone="secondary" height={48} disabled={!connected || saving} busy={providers.refreshing}
+          onPress={() => void providers.refresh()} style={{ flex: 1 }} />
+      </View>
+    </View>
+  );
+
   const oauthPanel = (p: ProviderEntry) => (
     waiting ? (
       <View style={{ marginTop: 8, gap: 12 }}>
-        <View style={{ paddingHorizontal: 4 }}><Waiting label="ブラウザで待っています…" /></View>
+        <View style={{ paddingHorizontal: 4 }}><Waiting label="サインインを待っています…" /></View>
         {userCode ? (
-          <View style={{ paddingVertical: 12, paddingLeft: 16, paddingRight: 4, borderRadius: 16, backgroundColor: theme.fill2,
-            flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={{ flex: 1, gap: 2 }}>
+          <>
+            <View style={{ padding: 12, borderRadius: 16, backgroundColor: theme.fill2, gap: 2 }}>
               <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>ブラウザでこのコードを入れます</Text>
               <Text selectable accessibilityLabel={`コード ${userCode.split('').join(' ')}`}
                 style={{ ...fontStyle('600', true), fontSize: 24, lineHeight: 32, letterSpacing: 2, color: theme.fg }}>
                 {userCode}
               </Text>
             </View>
-            <Tap accessibilityLabel={copied ? 'コードをコピーしました' : 'コードをコピー'} onPress={copyCode}
-              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={copied ? 'check' : 'copy'} size={20} strokeWidth={2} color={copied ? theme.green : theme.fg2} />
-            </Tap>
-          </View>
+            <Note>貼り付けで1文字しか入らない場合は、上のコードを1文字ずつ入力してください。戻ってもコードは表示されたままです。</Note>
+            <MainButton label="コードをコピーしてブラウザを開く" onPress={() => void copyOrOpen(clipboardCode, true)} style={{ paddingHorizontal: 8 }} />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <MainButton label="コピー" tone="secondary" height={48} onPress={() => void copyOrOpen(clipboardCode)} style={{ flex: 1 }} />
+              {userCode.includes('-') && userCode !== clipboardCode ? (
+                <MainButton label="ハイフン付きでコピー" tone="secondary" height={48} onPress={() => void copyOrOpen(userCode)} />
+              ) : null}
+            </View>
+          </>
         ) : null}
         {pkce ? (
           <>
@@ -300,10 +361,9 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
             {codeNote ? (codeNote.ok ? <Note icon="check">{codeNote.text}</Note> : <Notice tone="error" text={codeNote.text} />) : null}
           </>
         ) : null}
+        {copyFeedback}
         {flow?.start ? (
-          // the page can be opened again (e.g. after closing it to note the code)
-          <MainButton label="ブラウザを開く" icon="external-link" tone="secondary" height={48}
-            onPress={() => { if (flow.start) void openInBrowser(flow.start.url).catch(() => {}); }} />
+          <MainButton label="ブラウザを開く" icon="external-link" tone="secondary" height={48} onPress={() => void copyOrOpen(null, true)} />
         ) : null}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <MainButton label="やめる" tone="secondary" height={48} onPress={() => { forget(); oauth.cancel(); }} style={{ flex: 1 }} />
@@ -318,7 +378,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
           {`ブラウザを開いて ${spaced(p.name)}に\nサインインします。\n終わるとこの画面に戻ります。`}
         </Text>
         {flow?.step === 'failed' && flow.error ? <Notice tone="error" text={flow.error} style={{ marginTop: 10 }} /> : null}
-        <MainButton label="ブラウザでサインイン" icon="external-link" disabled={!connected} onPress={async () => { if (await authorize('プロバイダーに接続する')) oauth.start(p.slug); }}
+        <MainButton label="ブラウザでサインイン" icon="external-link" disabled={!connected} onPress={async () => { if (await authorize('プロバイダーに接続する')) { forget(); oauth.start(p.slug); } }}
           style={{ marginTop: 14 }} />
       </>
     )
@@ -368,11 +428,15 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
 
       <KeyboardSheet visible={open} onClose={closeSheet} title={title}
         icon={entry ? <BrandTile slug={entry.slug} name={entry.name} size={32} onCard /> : null}>
-        {!entry || !actions ? null
-          : mode === 'info' ? infoBody(entry, actions)
-            : mode === 'key' ? keyForm(entry)
-              : mode === 'oauth' ? oauthPanel(entry)
-                : actions.note ? <Note icon="info" style={{ marginTop: 6 }}>{actions.note}</Note> : null}
+        {/* Leave room for the sheet header and handle above the keyboard. */}
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: Math.max(96, height - insets.top - (keyboard || insets.bottom) - 108) }}>
+          {!entry || !actions ? null
+            : mode === 'info' ? infoBody(entry, actions)
+              : mode === 'key' ? keyForm(entry)
+                : mode === 'oauth' ? oauthPanel(entry)
+                  : actions.note ? <Note icon="info" style={{ marginTop: 6 }}>{actions.note}</Note> : null}
+          {entry && cli && !sure && !waiting ? cliPanel(entry, cli) : null}
+        </ScrollView>
       </KeyboardSheet>
     </View>
   );
