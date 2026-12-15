@@ -111,6 +111,8 @@ export function SignInScreen() {
       if (state !== 'signed_out' && state !== 'auth_expired') return;
       const m = e instanceof Error ? e.message : '';
       if (m === 'unreachable') setProbe({ kind: 'down' });
+      else if (m === 'browser') setFailure('ブラウザを開けませんでした。開いたままのログイン画面を閉じてから、もう一度お試しください');
+      else if (m === 'timeout') setFailure('ログインの完了を確認できませんでした。もう一度お試しください');
       else if (m !== 'cancelled') setFailure(m === 'auth' ? authError[method] : m === 'unsupported' ? unsupported
         : 'サインインできませんでした。もう一度お試しください');
     } finally {
@@ -175,7 +177,7 @@ export function SignInScreen() {
           >
             {probe.kind === 'idle' ? <FieldNote>URLを入力するとログイン方法が表示されます</FieldNote> : null}
             {options ? <FieldNote>{`Hermes Agent ${options.server.version} · 接続できます`}</FieldNote> : null}
-            {down ? <FieldNote alert icon={alertIcon}>届きません。Tailscale の接続を確認してください</FieldNote> : null}
+            {down ? <FieldNote alert icon={alertIcon}>サーバーに接続できません。URL やネットワーク接続（Cloudflare Tunnel・Tailscale・Wi-Fi など）を確認してください</FieldNote> : null}
             {probe.kind === 'invalid' ? <FieldNote alert icon={alertIcon}>アドレスの形式を確認してください</FieldNote> : null}
           </TextField>
         </View>

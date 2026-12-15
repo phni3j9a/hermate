@@ -21,7 +21,13 @@ try {
   assert(!first.kotlin.includes('__APP_PACKAGE__'));
   assert.match(first.kotlin, /class HermateAuthPackage : ReactPackage/);
   assert.match(first.kotlin, /getName\(\) = "HermateLoopbackAuth"/);
-  assert.match(first.kotlin, /try \{\s*peer\.getOutputStream\(\)\.write\(.*\)\s*\} catch \(_: IOException\)/);
+  assert.match(first.kotlin, /fun start\(.*expectedState: String\?/);
+  assert.match(first.kotlin, /ThreadPoolExecutor\(4, 4, .*SynchronousQueue/);
+  assert.match(first.kotlin, /workers\.execute[\s\S]*RejectedExecutionException/);
+  assert.match(first.kotlin, /output\.write\(.*\)\s*output\.flush\(\)\s*runCatching \{ peer\.shutdownOutput\(\) \}/);
+  assert.match(first.kotlin, /query\["state"\] != expectedState\) \{\s*return respond\(peer, "400 Bad Request"/);
+  assert.match(first.kotlin, /if \(session\.done\) return[\s\S]*lingering\.add\(session\)\s*session\.timer\.schedule\(5000L\) \{ close\(session\) \}/);
+  assert.match(first.kotlin, /workers\.shutdownNow\(\)/);
   assert.match(first.contents, /import test\.example\.auth\.HermateAuthPackage/);
   assert.match(first.contents, /add\(HermateAuthPackage\(\)\)/);
   assert.deepEqual(await apply(first.contents), first);

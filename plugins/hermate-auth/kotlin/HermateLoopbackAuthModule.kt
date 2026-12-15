@@ -19,6 +19,10 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Timer
 import java.util.UUID
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.schedule
 import kotlin.concurrent.thread
 
@@ -35,7 +39,8 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
     val id = UUID.randomUUID().toString()
     val timer = Timer(true)
     var server: ServerSocket? = null
-    var peer: Socket? = null
+    val workers = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, SynchronousQueue<Runnable>())
+    val peers = mutableSetOf<Socket>()
     var waiter: Promise? = null
     var result: WritableMap? = null
     var error: String? = null
@@ -43,11 +48,12 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
   }
 
   private var current: Session? = null
+  private val lingering = mutableSetOf<Session>()
   private var invalidated = false
 
   @ReactMethod
   @Synchronized
-  fun start(path: String, timeoutMs: Double, completeUrl: String, promise: Promise) {
+  fun start(path: String, timeoutMs: Double, completeUrl: String, expectedState: String?, promise: Promise) {
     current?.let { finish(it, "E_CANCELLED") }
     current = null
     val url = runCatching { URI(completeUrl) }.getOrNull()
@@ -75,14 +81,22 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
         }
         while (!server.isClosed) {
           val peer = server.accept()
-          try {
-            synchronized(this) {
-              if (session.done) return@thread
-              session.peer = peer
+          // A speculative Chrome connection can sit idle while the real GET arrives.
+          synchronized(this) {
+            session.peers.add(peer)
+            try {
+              session.workers.execute {
+                try {
+                  receive(session, peer, path, url.toASCIIString(), expectedState)
+                } finally {
+                  runCatching { peer.close() }
+                  synchronized(this) { session.peers.remove(peer) }
+                }
+              }
+            } catch (_: RejectedExecutionException) {
+              session.peers.remove(peer)
+              runCatching { peer.close() }
             }
-            receive(peer, path, url.toASCIIString())?.let { finish(session, result = it) }
-          } finally {
-            runCatching { peer.close() }
           }
         }
       } catch (_: Exception) {
@@ -118,6 +132,7 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
     invalidated = true
     current?.let { finish(it, "E_CANCELLED") }
     current = null
+    lingering.toList().forEach { close(it) }
     super.invalidate()
   }
 
@@ -126,12 +141,23 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
     if (session.done) return
     session.error = error
     session.result = result
-    session.timer.cancel()
-    runCatching { session.server?.close() }
-    runCatching { session.peer?.close() }
+    if (result != null) {
+      // Custom Tabs may retry after JS has already cancelled the completed listener.
+      lingering.add(session)
+      session.timer.schedule(5000L) { close(session) }
+    } else close(session)
     session.starting?.reject(error ?: "E_LOOPBACK", "Unable to start loopback receiver")
     session.starting = null
     deliver(session)
+  }
+
+  @Synchronized
+  private fun close(session: Session) {
+    lingering.remove(session)
+    session.timer.cancel()
+    runCatching { session.server?.close() }
+    session.workers.shutdownNow()
+    session.peers.forEach { runCatching { it.close() } }
   }
 
   private fun deliver(session: Session) {
@@ -155,20 +181,19 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
     return head.toString().substringBefore("\r\n")
   }
 
-  private fun receive(peer: Socket, path: String, completeUrl: String): WritableMap? {
+  private fun receive(session: Session, peer: Socket, path: String, completeUrl: String, expectedState: String?) {
     val line = try {
-      readRequestLine(peer) ?: return null
+      readRequestLine(peer) ?: return
     } catch (_: IOException) {
       // A browser may abandon a speculative connection before sending its GET.
-      return null
+      return
     }
     val parts = line.split(' ')
-    if (parts.size != 3 || !parts[2].startsWith("HTTP/")) return null
+    if (parts.size != 3 || !parts[2].startsWith("HTTP/")) return
     val target = parts[1]
     if (parts[0] != "GET" || target.substringBefore('?') != path) {
       val status = if (parts[0] != "GET") "405 Method Not Allowed\r\nAllow: GET" else "404 Not Found"
-      respond(peer, status)
-      return null
+      return respond(peer, status)
     }
     val query = mutableMapOf<String, String>()
     try {
@@ -177,24 +202,29 @@ class HermateLoopbackAuthModule(context: ReactApplicationContext) : ReactContext
         query.putIfAbsent(key, URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8"))
       }
     } catch (_: IllegalArgumentException) {
-      respond(peer, "400 Bad Request")
-      return null
+      return respond(peer, "400 Bad Request")
     }
-    val body = "<a href=\"${TextUtils.htmlEncode(completeUrl)}\">Return to Hermate</a>"
-    respond(peer, "302 Found\r\nLocation: $completeUrl", body)
-    return Arguments.createMap().apply {
+    if (expectedState != null && query["state"] != expectedState) {
+      return respond(peer, "400 Bad Request", "Invalid state")
+    }
+    finish(session, result = Arguments.createMap().apply {
       putString("code", query["code"])
       putString("state", query["state"])
       putString("error", query["error"])
       putString("errorDescription", query["error_description"])
-    }
+    })
+    val body = "自動で戻らない場合は、こちらをタップしてください。<a href=\"${TextUtils.htmlEncode(completeUrl)}\">Hermate に戻る</a>"
+    respond(peer, "302 Found\r\nLocation: $completeUrl", body)
   }
 
   private fun respond(peer: Socket, status: String, body: String = "") {
     val headers = "HTTP/1.1 $status\r\nCache-Control: no-store\r\nConnection: close\r\n" +
       "Content-Type: text/html; charset=utf-8\r\nContent-Length: ${body.toByteArray().size}\r\n\r\n"
     try {
-      peer.getOutputStream().write((headers + body).toByteArray())
+      val output = peer.getOutputStream()
+      output.write((headers + body).toByteArray())
+      output.flush()
+      runCatching { peer.shutdownOutput() }
     } catch (_: IOException) {
       // A disconnected peer neither cancels the listener nor invalidates a parsed callback.
     }

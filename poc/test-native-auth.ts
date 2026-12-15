@@ -38,16 +38,20 @@ for (const bad of [{ ...cookie, mode: 'unknown' }, { ...cookie, cookies: { a: 1 
 }
 
 let closed = 0;
+const attempts = new Set<string>();
 const platform: NativeAuthPlatform = {
   crypto: { randomBytes, sha256 },
   loopback: {
-    async listen({ path, completeUrl }) {
+    async listen({ path, completeUrl, expectedState }) {
       assert.equal(path, '/callback');
-      assert.equal(completeUrl, 'hermate://auth-complete');
+      assert.match(completeUrl, /^hermate:\/\/auth-complete\?attempt=[\w-]{22}$/);
+      assert(!attempts.has(completeUrl));
+      attempts.add(completeUrl);
       const callback = Promise.withResolvers<LoopbackCallback>();
       const server = createServer((req, res) => {
         const url = new URL(req.url!, 'http://127.0.0.1');
         assert.equal(url.pathname, path);
+        assert.equal(url.searchParams.get('state'), expectedState);
         res.writeHead(302, { Location: completeUrl, Connection: 'close' }).end();
         callback.resolve(Object.fromEntries(url.searchParams));
       });
@@ -75,6 +79,30 @@ for (const host of ['localhost:9000', '127.0.0.1:01', '127.0.0.1:65536', '127.0.
     redirectUri: `http://${host}/callback`, callback: Promise.resolve({}), async close() { cleaned = true; },
   }) } }, new AbortController().signal), { message: 'auth' });
   assert(cleaned);
+}
+
+for (const result of ['returned', 'closed'] as const) {
+  const controller = new AbortController();
+  const callback = Promise.withResolvers<LoopbackCallback>();
+  let state = '', complete = '', cleaned = 0, late = false;
+  const mock: NativeAuthPlatform = {
+    ...platform,
+    loopback: { async listen({ expectedState, completeUrl }) {
+      state = expectedState; complete = completeUrl;
+      return { redirectUri: 'http://127.0.0.1:9000/callback', callback: callback.promise, async close() { cleaned++; } };
+    } },
+    browser: { async open(url, returnUrl) {
+      assert.equal(new URL(url).searchParams.get('state'), state);
+      assert.equal(returnUrl, complete);
+      if (late) setTimeout(() => callback.resolve({ state, code: 'ok' }), 5);
+      return result;
+    } },
+  };
+  const run = (ms: number) => authorize(cookie.origin, 'nous', mock, controller.signal, { returnedGraceMs: ms, closedGraceMs: ms });
+  await assert.rejects(run(10), { message: result === 'returned' ? 'timeout' : 'cancelled' });
+  late = true;
+  assert.equal((await run(200)).code, 'ok');
+  assert.equal(cleaned, 2);
 }
 
 const basic = { name: 'basic', display_name: 'Basic', supports_password: true };
@@ -194,12 +222,17 @@ try {
   const flow = pending.signInWithProvider(origin, 'nous');
   await opened.promise;
   pending.cancelProviderSignIn();
-  await assert.rejects(flow, { message: 'cancelled' });
+  await assert.rejects(Promise.race([flow, Bun.sleep(500).then(() => { throw Error('slow abort'); })]), { message: 'cancelled' });
   assert.equal(closed, 1); assert.equal(exchanges, 0);
-  await assert.rejects(pending.signInWithProvider(origin, 'nous'), { message: 'cancelled' });
-  assert.equal(closed, 2); assert.equal(exchanges, 0);
+  for (const message of ['browser', 'timeout']) {
+    const failed = new HermesClient({ storage, nativeAuth: { ...platform,
+      browser: { async open() { throw Error(message); } } } });
+    await assert.rejects(failed.signInWithProvider(origin, 'nous'), { message });
+    assert.equal(failed.getSnapshot().error, message);
+  }
+  assert.equal(closed, 3); assert.equal(exchanges, 0);
   await client.signInWithProvider(origin, 'nous');
-  assert.equal(closed, 3); assert.equal(exchanges, 1);
+  assert.equal(closed, 4); assert.equal(exchanges, 1);
   assert.equal(snap().state, 'connected'); assert.equal(snap().authMode, 'native-bearer');
   assert.equal(authMethod(snap()), 'nous の外部ログイン');
   assert.match(signOutBody(snap()), /この端末からのみ.*IdP/);
