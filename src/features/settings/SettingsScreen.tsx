@@ -137,7 +137,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
             onPress={snap.demo ? undefined : () => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})} />
         </Card>
 
-        <TextButton label={snap.demo ? 'デモを終了してサインインへ戻る' : 'サインアウト'} icon="log-out" danger
+        <TextButton label={snap.demo ? 'デモを終了' : 'サインアウト'} icon="log-out" danger
           onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 

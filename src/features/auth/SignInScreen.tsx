@@ -1,4 +1,5 @@
 // D-SignIn: discover the Gateway's interactive methods; deployment tokens are never advertised.
+import { usePreventRemove } from '@react-navigation/native';
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,10 +9,13 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { DemoBackend } from '../../hermes/demo/backend';
 import { nativeAuth } from '../../hermes/native-auth-platform';
 import { normalizeOrigin, type LoginOptions } from '../../hermes/transport/client';
+import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { AuthHeader } from './AuthHeader';
+import { classifyServerInput } from './onboarding';
 import { setSignInPending } from './sign-in-pending';
 
-type Probe = { kind: 'idle' } | { kind: 'checking' } | { kind: 'up'; options: LoginOptions } | { kind: 'down' } | { kind: 'invalid' };
+type Probe = { kind: 'idle' } | { kind: 'checking' } | { kind: 'up'; options: LoginOptions } | { kind: 'down' } | { kind: 'invalid'; reason: 'http' | 'format' };
 type Method = 'password' | 'external' | 'token';
 const unsupported = 'この端末では外部ログインを利用できません';
 const authError = {
@@ -28,7 +32,7 @@ function originOf(text: string): string | null {
   }
 }
 
-export function SignInScreen() {
+export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
@@ -46,6 +50,8 @@ export function SignInScreen() {
   const [failure, setFailure] = useState<string | null>(null);
   const [pending, setPending] = useState<Method | null>(null);
   const busy = pending !== null;
+  // Leaving mid-sign-in would let a fresh SignIn start a second attempt while this one still settles.
+  usePreventRemove(busy, () => {});
   const userRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pwRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
@@ -77,7 +83,8 @@ export function SignInScreen() {
   }, [probe]);
 
   const markInvalid = () => {
-    if (server.trim() && !originOf(server)) setProbe({ kind: 'invalid' });
+    const reason = classifyServerInput(server);
+    if (reason === 'http' || reason === 'format') setProbe({ kind: 'invalid', reason });
   };
 
   const down = probe.kind === 'down';
@@ -129,17 +136,8 @@ export function SignInScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top, paddingHorizontal: 24 }}
       >
-        <View style={{ marginTop: 60, alignItems: 'flex-start' }}>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-            style={{ width: 60, height: 60, borderRadius: 19, backgroundColor: theme.inv, alignItems: 'center', justifyContent: 'center' }}>
-            <AppIcon name="face-fill" size={36} color={theme.invfg} />
-          </View>
-          <Text accessibilityRole="header"
-            style={{ marginTop: 18, fontSize: 28, ...fontStyle('700'), lineHeight: 36, letterSpacing: -0.28, color: theme.fg }}>
-            Hermate
-          </Text>
-          <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>ユーザー名・パスワード・会話は接続先の Hermes Gateway に送信されます。信頼できる自分のサーバーにだけ接続してください。</Text>
-        </View>
+        <AuthHeader />
+        <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>ユーザー名・パスワード・会話は接続先の Hermes Gateway に送信されます。信頼できる自分のサーバーにだけ接続してください。</Text>
 
         <View style={{ marginTop: 28 }}>
           <TextField
@@ -158,7 +156,7 @@ export function SignInScreen() {
               setProbe({ kind: 'idle' });
             }}
             onBlur={markInvalid}
-            placeholder="https://"
+            placeholder="https://my-pc.tailnet.ts.net"
             keyboardType="url"
             autoCapitalize="none"
             autoCorrect={false}
@@ -177,9 +175,13 @@ export function SignInScreen() {
           >
             {probe.kind === 'idle' ? <FieldNote>URLを入力するとログイン方法が表示されます</FieldNote> : null}
             {options ? <FieldNote>{`Hermes Agent ${options.server.version} · 接続できます`}</FieldNote> : null}
-            {down ? <FieldNote alert icon={alertIcon}>サーバーに接続できません。URL やネットワーク接続（Cloudflare Tunnel・Tailscale・Wi-Fi など）を確認してください</FieldNote> : null}
-            {probe.kind === 'invalid' ? <FieldNote alert icon={alertIcon}>アドレスの形式を確認してください</FieldNote> : null}
+            {down ? <FieldNote alert icon={alertIcon}>サーバーに接続できません。URL、HTTPS の設定、VPN（Tailscale など）やネットワークの接続を確認してください</FieldNote> : null}
+            {probe.kind === 'invalid' ? <FieldNote alert icon={alertIcon}>{probe.reason === 'http'
+              ? 'localhost と 127.0.0.1 以外は https:// が必要です。LAN や Tailscale の IP に HTTP では接続できません。Tailscale Serve などで HTTPS を設定してください。'
+              : 'パスやクエリ、ユーザー情報を含めず、サーバーの URL だけを入力してください。例: https://my-pc.tailnet.ts.net'}</FieldNote> : null}
           </TextField>
+          <TextButton label="PC 側の準備方法（セットアップガイド）" disabled={busy} style={{ height: 'auto', minHeight: 48, paddingHorizontal: 0 }}
+            onPress={() => navigation.navigate('SetupGuide')} />
         </View>
 
         {selected && <View style={{ marginTop: 14, gap: 14 }}>

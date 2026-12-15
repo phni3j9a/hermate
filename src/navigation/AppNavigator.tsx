@@ -11,7 +11,11 @@ import { Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingTabBar, TextButton, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
+import { shouldShowOnboarding } from '../features/auth/onboarding';
+import { SetupGuideScreen } from '../features/auth/SetupGuideScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
+import { WelcomeScreen } from '../features/auth/WelcomeScreen';
+import { getPrefs, loadPrefs, updatePrefs } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
 import { BotChatScreen } from '../features/bots/BotChatScreen';
@@ -136,6 +140,25 @@ export function AppNavigator() {
   const [demoBarHeight, setDemoBarHeight] = useState(DEMO_BAR_MIN_HEIGHT);
   const gate = gateOf(snap.state, signingIn);
   const expired = snap.state === 'auth_expired';
+  const [prefs, setPrefs] = useState<'loading' | 'ready' | 'failed'>('loading');
+  useEffect(() => {
+    void loadPrefs().then(() => setPrefs('ready'), () => setPrefs('failed'));
+  }, []);
+  useEffect(() => {
+    if (gate === 'app' && !snap.demo && !getPrefs().onboardingSeen) {
+      void updatePrefs({ onboardingSeen: true }).catch(() => {});
+    }
+  }, [gate, snap.demo]);
+
+  // Keep the auth stack stable when a link marks onboarding seen. Decide again after leaving the gate.
+  const waiting = snap.state === 'signed_out' && (snap.booting || prefs === 'loading');
+  const [welcome, setWelcome] = useState<boolean | null>(null);
+  if (gate === 'app' && welcome !== null) setWelcome(null);
+  if (gate === 'auth' && !waiting && welcome === null) {
+    setWelcome(shouldShowOnboarding({ state: snap.state, origin: snap.origin,
+      onboardingSeen: getPrefs().onboardingSeen, prefsLoaded: prefs === 'ready' }));
+  }
+
   // An expired account normally lands on Offline first. After a demo return directly to its prefilled form.
   const [fromDemo, setFromDemo] = useState(false);
   useEffect(() => { if (!expired) setFromDemo(snap.demo); }, [expired, snap.demo]);
@@ -167,7 +190,7 @@ export function AppNavigator() {
   if (hidden && !ready) return null;
 
   // Still looking for a stored session: a plain page in the theme, not a flash of the sign-in screen.
-  if (snap.booting && snap.state === 'signed_out') return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
+  if (waiting) return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
 
   const stack = (
     <NavigationContainer navigationInChildEnabled ref={nav} theme={navTheme} onReady={() => setReady(true)}>
@@ -181,7 +204,9 @@ export function AppNavigator() {
         {gate === 'auth' ? (
           <Stack.Group navigationKey="auth">
             {expired && !fromDemo ? <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
+            {welcome ? <Stack.Screen name="Welcome" component={WelcomeScreen} /> : null}
             <Stack.Screen name="SignIn" component={SignInScreen} />
+            <Stack.Screen name="SetupGuide" component={SetupGuideScreen} />
             {expired ? <Stack.Screen name="Server" component={ServerScreen} /> : null}
           </Stack.Group>
         ) : (

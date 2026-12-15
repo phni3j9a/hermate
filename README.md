@@ -14,13 +14,15 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 Hermate は各利用者が自分の Hermes Gateway に接続するセルフホスト型クライアントです。開発者はサーバーを運用しません。
 [Google Play 用ビルド](#google-play-用の-aab) は Firebase / FCM と Push リレーを使いません。通常のソースビルドでは任意で Push を利用できます。
 
-審査員や初めて使う方は、サインイン画面下部の「接続せずにデモを試す」から、サーバーやアカウントなしで架空の会話や Bot を試せます。デモ中は画面上部に「デモ中・架空データ」と表示されます。右上の「終了」または設定の「デモを終了してサインインへ戻る」で変更を破棄します。[審査手順とデモの制限](docs/play-review-notes.md)を参照してください。
+初回の Welcome 画面では「PC で Hermes をセットアップする」「まずはデモで試す（オフライン）」「すでにサーバーがある・サインイン」を選べます。セットアップガイドでは、新規導入か既存環境かを選び、PC の AI エージェント向けの手順をコピー・共有できます。サインイン画面のサーバー欄からもガイドを開けます。
+
+デモはサインイン画面下部の「接続せずにデモを試す」からも利用でき、サーバーやアカウントなしで架空の会話や Bot を試せます。デモ中は画面上部に「デモ中・架空データ」と表示されます。右上の「終了」または設定の「デモを終了」で変更を破棄します。[審査手順とデモの制限](docs/play-review-notes.md)を参照してください。
 
 脆弱性の報告は [SECURITY.md](SECURITY.md) を参照してください。ライセンスは [MIT](LICENSE) です。
 
 ## Gateway へのサインイン
 
-信頼できる自分の Gateway の URL を入力すると、利用できる方法が表示されます。
+信頼できる自分の Gateway の URL を入力すると、利用できる方法が表示されます。入力するのは `https://my-pc.tailnet.ts.net` のようなオリジンのみです（パス・クエリ・フラグメント・ユーザー情報は不要）。スキームを省略すると HTTPS になります。平文 HTTP は `localhost` と `127.0.0.1` のみ利用できます。LAN や Tailscale の IP への HTTP 接続はできないため、Tailscale Serve などで HTTPS を設定してください。
 
 - **パスワード**（`cookie`）: 対応プロバイダーが複数ある場合は選択します。パスワードは保存しません。
 - **外部ログイン**（`native-bearer`）: `native_pkce` 対応の Gateway と Android の受信モジュールが必要です。プロバイダーを選び、システムブラウザ（Custom Tabs）で認証します。実機での往復は未検証です。認証後はブラウザからアプリへ自動で戻ります（戻らない場合はブラウザを閉じてアプリへ戻ってください）。前回のログイン画面が開いたままだと新しいログインを始められないため、閉じてからやり直してください。ブラウザの表示中に Android がアプリを停止・終了した場合はやり直してください。iOS は受信処理が未実装です。
@@ -56,6 +58,7 @@ bun poc/test-native-auth-platform.ts # Android の外部ログイン: ブラウ�
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
 bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、最近使ったアプリの保護、Push 無効時の初期化
+bun poc/test-onboarding.ts      # 初回表示、デモとの設定分離、セットアップ案内、URL 判定
 bun poc/test-demo-mode.ts       # オフラインデモの送受信・検索・承認・初期化、通信と端末ストアからの分離
 bun poc/test-offline-screens.ts # Bot 一覧と履歴検索の未接続・取得失敗・0 件の表示と再試行
 bun poc/test-client-lifecycle.ts  # 偽の Gateway で HermesClient を検証（本番モード＋testProfileOnly ガード・Cookie 保存・再接続ごとの新チケット・401・サインアウト）
