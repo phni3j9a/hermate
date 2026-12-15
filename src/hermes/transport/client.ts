@@ -445,6 +445,7 @@ export class HermesClient {
       }
       const status = statusOf(e), message = (e as Error)?.message;
       const error = controller?.signal.aborted || message === 'cancelled' ? 'cancelled'
+        : message === 'browser' || message === 'timeout' ? message
         : status === 401 || status === 400 || status === 403 || message === 'auth' || message === 'No session cookie' ? 'auth' : 'unreachable';
       if (this.rpc && input.mode !== 'cookie' && error !== 'cancelled') {
         // A validated bearer session survives a transient ticket / WS failure.
