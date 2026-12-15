@@ -107,10 +107,12 @@ assert.match(result().body, /短い言葉/);
 // MCP manual setup needs no initial read. A valid draft survives reconnect and requires step-up before writing.
 slots.length = 0;
 snap.state = 'offline';
-let authorized = false;
+focus = noop;
+let authorized = false, reads = 0;
 const writes: unknown[] = [], routes: unknown[] = [];
 Object.assign(client, {
-  readRpc: () => assert.fail('MCP setup should not read from the gateway'),
+  // Count instead of throwing: useRemote would swallow a throw.
+  readRpc: async () => { reads++; return {}; },
   writeRpc: async (method: string, params: unknown) => {
     writes.push([method, params]);
     if (writes.length === 1) throw { code: 4090 };
@@ -138,6 +140,9 @@ setup.url.onChangeText('https://example.com/mcp');
 assert.equal(mcpAdd().add.disabled, true);
 snap.state = 'connected';
 assert.equal(mcpAdd().add.disabled, false);
+focus();
+await Bun.sleep(0);
+assert.equal(reads, 0, 'MCP setup should not read from the gateway');
 await mcpAdd().add.onPress();
 assert.deepEqual(writes, []);
 authorized = true;
