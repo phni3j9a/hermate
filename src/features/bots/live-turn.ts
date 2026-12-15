@@ -1,10 +1,10 @@
 // D-BotChat's streaming turn (ours or another surface's, keyed by its admission_id) built from its frames: text,
 // tool rows and (S-7) the reasoning as delivered. A turn joined midway (no message.start seen) shows only its
 // pulse and tools: no half sentence and no half reasoning.
-import type { ToolItem } from '../../hermes/bots/canonical-chat';
+import { toolResult, type ToolItem } from '../../hermes/bots/canonical-chat';
 import { isReasoningDelta, type ToolPart } from '../chat/logic/thread';
 
-export type DetailTool = ToolItem & Partial<Pick<ToolPart, 'args' | 'output' | 'progress' | 'startedAt' | 'endedAt'>>;
+export type DetailTool = ToolItem & Partial<Pick<ToolPart, 'progress' | 'startedAt' | 'endedAt'>>;
 export interface Live {
   id: string; text: string; tools: DetailTool[]; started: boolean; done: boolean; ts: number;
   /** reasoning.delta text; `thinkingDone` once the answer, a tool or the end follows it */
@@ -29,11 +29,10 @@ export function upsertTool(tools: DetailTool[], p: Loose, type: string, at: numb
   if (type === 'tool.start') next.startedAt = at;
   if (type === 'tool.progress') next.progress = p.message || String(p.percent ?? p.progress ?? '');
   if (type === 'tool.complete') {
-    const result = p.result as { error?: unknown; status?: string } | null;
     const output = p.output ?? p.result;
     next.done = true; next.endedAt = at;
-    next.failed = !!(p.error || result?.error) || ['error', 'failed', 'failure', 'timeout'].includes(result?.status ?? p.status ?? '');
-    next.output = p.result_text || p.summary || (typeof output === 'string' ? output : output != null ? JSON.stringify(output, null, 2) : '') || p.error || '';
+    const text = p.result_text || p.summary || (typeof output === 'string' ? output : output != null ? JSON.stringify(output, null, 2) : '') || p.error || '';
+    Object.assign(next, toolResult(name, text, p));
   }
   return i < 0 ? [...tools, next] : tools.map((t, j) => j === i ? next : t);
 }
