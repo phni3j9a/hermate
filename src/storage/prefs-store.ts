@@ -18,6 +18,7 @@ export const coarseEffort = (l: ReasoningLevel): ReasoningEffort =>
   l === 'minimal' ? 'low' : l === 'xhigh' || l === 'max' || l === 'ultra' ? 'high' : l;
 
 export interface Prefs {
+  onboardingSeen: boolean;
   themeMode: ThemeMode;
   /** Hermes model id; null = the server's default. */
   defaultModel: string | null;
@@ -38,6 +39,7 @@ export interface Prefs {
 }
 
 export const DEFAULT_PREFS: Prefs = {
+  onboardingSeen: false,
   themeMode: 'system',
   defaultModel: null,
   defaultReasoningEffort: 'medium',
@@ -79,6 +81,7 @@ export function loadPrefs(): Promise<Prefs> {
       set({
         ...DEFAULT_PREFS,
         ...saved,
+        onboardingSeen: saved.onboardingSeen === true,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
         favoriteModels: sanitizeRefs(saved.favoriteModels),
         hiddenModels: sanitizeRefs(saved.hiddenModels),
