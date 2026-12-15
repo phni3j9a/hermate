@@ -17,7 +17,7 @@ import {
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { fontStyle, useTheme } from '../../theme';
-import { authMethod, connectionStatus, displayHost, displayUser } from '../connection';
+import { connectionStatus, displayHost, drawerAccountLabel } from '../connection';
 import { ProjectBadge } from './ProjectPicker';
 import { useProjects } from './hooks/useProjects';
 import { useSessions } from './hooks/useSessions';
@@ -211,7 +211,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
 
   const host = displayHost(snap);
   const status = connectionStatus(snap);
-  const user = [displayUser(snap), authMethod(snap)].filter(Boolean).join(' · ');
+  const user = drawerAccountLabel(snap);
   const connected = snap.state === 'connected';
   // close first, then go: the drawer slides out over the screen that is being pushed
   const go = (to: () => void) => () => {
@@ -341,7 +341,7 @@ function Drawer({ onClose, onSearch, onNewChat, onSettings, onOpenSession, curre
               <AppIcon name="user-round" size={19} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{user}</Text>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{user}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <StatusDot tone={status.tone} />
                 <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{host}</Text>

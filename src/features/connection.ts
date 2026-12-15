@@ -15,6 +15,19 @@ export function displayUser(snap: Pick<HermesSnapshot, 'username' | 'devAttach'>
   return snap.username || (snap.devAttach ? '開発チケット' : '');
 }
 
+export function drawerAccountLabel(snap: Pick<HermesSnapshot, 'username' | 'subject' | 'provider' | 'authMode' | 'devAttach' | 'demo'>): string {
+  if (snap.demo) return 'デモモード';
+  const user = displayUser(snap);
+  const nasUser = user.startsWith('nas_user:');
+  const machineId = nasUser || user === snap.subject || /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(user);
+  if (!user || !machineId) return user;
+
+  const { provider } = snap;
+  if (nasUser || provider?.toLowerCase() === 'nous') return 'Nous アカウント';
+  if (snap.authMode === 'session-token' || provider === 'session-token') return 'セッショントークン';
+  return provider ? `${provider.charAt(0).toUpperCase()}${provider.slice(1)} アカウント` : '接続中のアカウント';
+}
+
 type Account = Pick<HermesSnapshot, 'authMode' | 'provider' | 'devAttach'>;
 
 export function authMethod(snap: Account): string {
