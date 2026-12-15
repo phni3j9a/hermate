@@ -255,7 +255,7 @@ export function SignInScreen() {
 
         <View style={{ marginTop: 'auto', paddingTop: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <AppIcon name="lock" size={13} strokeWidth={2.2} color={theme.fg2} />
-          <Text style={{ flexShrink: 1, ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
+          <Text style={{ flexShrink: 1, ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報は端末の安全な領域に保存します</Text>
         </View>
         <Tap disabled={busy} accessibilityState={{ disabled: busy }} onPress={() => client.startDemo(new DemoBackend())}
           style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginTop: 8 }}>
