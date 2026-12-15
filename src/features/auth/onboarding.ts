@@ -42,7 +42,7 @@ Hermate は localhost と 127.0.0.1 以外では HTTPS が必須です。LAN 内
 
 次の優先順で接続方法を提案してください。
 1. Tailscale Serve: tailscale serve --bg 9120 で tailnet 内限定の https://<host>.<tailnet>.ts.net を使います。http://100.x.y.z:9120 は使えません。
-2. Cloudflare Tunnel または Caddy/Nginx の HTTPS リバースプロキシ。/api/* の前に Cloudflare Access などのブラウザへリダイレクトするログイン画面を置かず、Gateway 自身の認証を使ってください。
+2. Cloudflare Tunnel または Caddy/Nginx の HTTPS リバースプロキシ。/api/* と /auth/* の前に Cloudflare Access などのブラウザへリダイレクトするログイン画面を置かず、Gateway 自身の認証を使ってください。
 3. USB でのローカルテスト限定: adb reverse tcp:9120 tcp:9120 を実行し、http://127.0.0.1:9120 を使います。
 
 最終 URL 経由で GET /api/status と GET /api/auth/providers を curl 等で確認し、正常な応答と認証の有効化を確かめてください。完了したら次の 3 点だけを出力してください。

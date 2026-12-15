@@ -1,4 +1,5 @@
 // D-SignIn: discover the Gateway's interactive methods; deployment tokens are never advertised.
+import { usePreventRemove } from '@react-navigation/native';
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -49,6 +50,8 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const [failure, setFailure] = useState<string | null>(null);
   const [pending, setPending] = useState<Method | null>(null);
   const busy = pending !== null;
+  // Leaving mid-sign-in would let a fresh SignIn start a second attempt while this one still settles.
+  usePreventRemove(busy, () => {});
   const userRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pwRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 

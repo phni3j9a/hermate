@@ -14,7 +14,7 @@ No account, server or network is needed for review. Live use requires the user's
 3. In チャット (Chat), send a short message to start a conversation and watch a simulated reply stream in. Open the top-left menu to switch conversations. Tap the pencil icon for a new chat or チャットを検索 (Search chats) and search for 月面 (lunar surface).
 4. Open 星見会の予定を登録 (Schedule a stargazing event) from chat history. The pending calendar tool request offers 今回だけ許可 (Allow once) and 拒否 (Deny). Alternatively, on the Bot tab, tap 要対応 (Needs attention) at the top to open 受信トレイ (Inbox). Tap 承認待ち (Pending approval) and choose 今回のみ許可 (Allow once) or 拒否 (Deny). This is the same request. Exit and restart the demo to try the other choice. No real calendar is changed.
 5. In the Bot list, tap おたより係 (Newsletter bot) to chat. Tap its name at the top for details, then inspect ルーティン (Routines) or スキル (Skills). In コネクタ (Connectors), browse the catalog and open Hermes の保管庫 (Hermes Vault) to see sample entries. Live integrations are unavailable.
-6. Tap 終了 (Exit) on the banner, or open the Chat menu, tap the account row at the bottom for 設定 (Settings) and tap デモを終了してサインインへ戻る (Exit demo). This discards the demo session and returns you to the start screen.
+6. Tap 終了 (Exit) on the banner, or open the Chat menu, tap the account row at the bottom for 設定 (Settings) and tap デモを終了 (Exit demo). This discards the demo session and returns you to the start screen.
 ```
 
 ### Short version for a limited text field

@@ -43,7 +43,7 @@ for (const prompt of [fresh, existing]) {
     '未認証での tailscale funnel や 0.0.0.0 での外部公開はしない',
     'localhost と 127.0.0.1 以外では HTTPS が必須', 'LAN', 'オリジンのみ', 'パス・クエリ', 'ユーザー情報なし',
     'tailscale serve --bg 9120', 'tailnet 内限定', 'https://<host>.<tailnet>.ts.net', 'http://100.x.y.z:9120 は使えません',
-    'Cloudflare Tunnel', 'Caddy/Nginx', '/api/* の前に Cloudflare Access', 'ログイン画面を置かず',
+    'Cloudflare Tunnel', 'Caddy/Nginx', '/api/* と /auth/* の前に Cloudflare Access', 'ログイン画面を置かず',
     'USB', 'adb reverse tcp:9120 tcp:9120', 'http://127.0.0.1:9120',
     '最終 URL 経由で GET /api/status と GET /api/auth/providers を curl', '3 点だけ',
     '1. サーバー URL', '2. ログイン方法とユーザー名', '3. スマホ側の準備', '同じ tailnet',
