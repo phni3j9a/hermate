@@ -27,7 +27,9 @@ export type MainTabParamList = {
 
 /** Bots are identified by profile name (docs/architecture.md §4). */
 export type RootStackParamList = {
+  Welcome: undefined;
   SignIn: undefined;
+  SetupGuide: undefined;
   Offline: { reason: 'down' | 'auth' };
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
   // Child navigation lets root callers (including notification links) target this nested screen.
