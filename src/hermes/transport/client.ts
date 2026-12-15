@@ -397,6 +397,7 @@ export class HermesClient {
     this.update({ ...initial(), state: 'connecting', origin, username, lastConnectedAt, authMode: input.mode,
       provider: input.mode === 'native-bearer' ? input.provider : null });
     let session: GatewaySession | undefined;
+    let authorizeError: string | undefined;
     try {
       let auth: StoredAuth;
       if (input.mode === 'cookie') {
@@ -409,7 +410,8 @@ export class HermesClient {
         let bearer: Bearer;
         if (input.mode === 'native-bearer') {
           if (!input.provider) throw Error('auth');
-          const exchange = await authorize(origin, input.provider, this.options.nativeAuth!, controller!.signal);
+          const exchange = await authorize(origin, input.provider, this.options.nativeAuth!, controller!.signal)
+            .catch(e => { authorizeError = e?.message; throw e; });
           check();
           bearer = { ...input, ...await nativeTokens(this.fetchImpl, origin, 'token', exchange) };
           check();
@@ -445,7 +447,8 @@ export class HermesClient {
       }
       const status = statusOf(e), message = (e as Error)?.message;
       const error = controller?.signal.aborted || message === 'cancelled' ? 'cancelled'
-        : message === 'browser' || message === 'timeout' ? message
+        // Only the browser step may report these; an RPC error can also say "timeout".
+        : authorizeError === 'browser' || authorizeError === 'timeout' ? authorizeError
         : status === 401 || status === 400 || status === 403 || message === 'auth' || message === 'No session cookie' ? 'auth' : 'unreachable';
       if (this.rpc && input.mode !== 'cookie' && error !== 'cancelled') {
         // A validated bearer session survives a transient ticket / WS failure.

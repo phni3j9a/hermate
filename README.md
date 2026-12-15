@@ -23,7 +23,7 @@ Hermate は各利用者が自分の Hermes Gateway に接続するセルフホ�
 信頼できる自分の Gateway の URL を入力すると、利用できる方法が表示されます。
 
 - **パスワード**（`cookie`）: 対応プロバイダーが複数ある場合は選択します。パスワードは保存しません。
-- **外部ログイン**（`native-bearer`）: `native_pkce` 対応の Gateway と Android の受信モジュールが必要です。プロバイダーを選び、システムブラウザ（Custom Tabs）で認証します。実機での往復は未検証です。認証後はブラウザからアプリへ戻ります（自動で戻らない場合はページの「Hermate に戻る」をタップ）。前回のログイン画面が開いたままだと新しいログインを始められないため、閉じてからやり直してください。ブラウザの表示中に Android がアプリを停止・終了した場合はやり直してください。iOS は受信処理が未実装です。
+- **外部ログイン**（`native-bearer`）: `native_pkce` 対応の Gateway と Android の受信モジュールが必要です。プロバイダーを選び、システムブラウザ（Custom Tabs）で認証します。実機での往復は未検証です。認証後はブラウザからアプリへ自動で戻ります（戻らない場合はブラウザを閉じてアプリへ戻ってください）。前回のログイン画面が開いたままだと新しいログインを始められないため、閉じてからやり直してください。ブラウザの表示中に Android がアプリを停止・終了した場合はやり直してください。iOS は受信処理が未実装です。
 - **セッショントークン**（`session-token`）: 運用者向けです。「詳細設定」に入力し、`Authorization: Bearer` で接続します。対話型の認証方法がない場合は最初から入力欄が開きます。
 
 サインアウト時は端末の認証情報を削除し、Cookie の場合のみ Gateway にもログアウトを要求します。Bearer の失効は認証元または Gateway の管理者が行います。[認証と保存の詳細](docs/public-release-security.md)を参照してください。
@@ -52,6 +52,7 @@ npx tsc -p relay/tsconfig.json
 bun poc/test-chat-guard.ts      # 偽の Gateway で、PoC スクリプトのテスト Profile ガードを確認
 bun poc/test-native-auth.ts    # 認証方式の取得・PKCE・Bearer の更新と失効・保存・WS チケット
 bun poc/test-loopback-auth-plugin.ts  # Android の loopback 受信モジュールの登録
+bun poc/test-native-auth-platform.ts # Android の外部ログイン: ブラウザの多重起動ガードと受信エラーの分類
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
 bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、最近使ったアプリの保護、Push 無効時の初期化

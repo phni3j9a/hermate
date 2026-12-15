@@ -6,7 +6,7 @@ export interface LoopbackListener { redirectUri: string; callback: Promise<Loopb
 export interface LoopbackReceiver {
   listen(options: { path: string; timeoutMs: number; completeUrl: string; expectedState: string }): Promise<LoopbackListener>;
 }
-export interface AuthBrowser { open(url: string, returnUrl: string): Promise<'returned' | 'closed'>; }
+export interface AuthBrowser { open(url: string, returnUrl: string, signal?: AbortSignal): Promise<'returned' | 'closed'>; }
 export interface NativeAuthPlatform { crypto: AuthCrypto; loopback: LoopbackReceiver; browser: AuthBrowser; }
 
 const base64url = (bytes: Uint8Array) => toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -44,7 +44,7 @@ export async function authorize(origin: string, provider: string, platform: Nati
     const query = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256',
       redirect_uri: redirect, state, provider });
     // The Custom Tab may return before the native callback crosses the bridge.
-    const browser = platform.browser.open(`${origin}/auth/native/authorize?${query}`, completeUrl);
+    const browser = platform.browser.open(`${origin}/auth/native/authorize?${query}`, completeUrl, signal);
     const first = await Promise.race([listener.callback, browser, cancelled]);
     if (first === 'returned') timer = setTimeout(() => stop(Error('timeout')), returnedGraceMs);
     if (first === 'closed') timer = setTimeout(cancel, closedGraceMs);

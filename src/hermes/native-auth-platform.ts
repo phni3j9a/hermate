@@ -20,17 +20,13 @@ export const nativeAuth: NativeAuthPlatform | undefined = !native ? undefined : 
     sha256: async data => new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, data.slice())),
   },
   browser: {
-    async open(url, returnUrl) {
-      const previous = inFlight;
-      if (previous) {
-        // Android may only settle on foreground or redirect; dismissal isn't always available.
-        try { WebBrowser.dismissAuthSession(); } catch {}
-        await Promise.race([previous.catch(() => {}), new Promise(resolve => setTimeout(resolve, 1000))]);
-        if (inFlight && inFlight !== previous) throw Error('browser');
-      }
-      let session: typeof inFlight;
+    async open(url, returnUrl, signal) {
+      // Android can't dismiss a Custom Tab; a session that is just returning settles on foreground.
+      if (inFlight) await Promise.race([inFlight.catch(() => {}), new Promise(resolve => setTimeout(resolve, 1000))]);
+      if (signal?.aborted) throw Error('cancelled');
+      if (inFlight) throw Error('browser');
+      const session = inFlight = WebBrowser.openAuthSessionAsync(url, returnUrl, { createTask: false, showInRecents: false });
       try {
-        session = inFlight = WebBrowser.openAuthSessionAsync(url, returnUrl, { createTask: false, showInRecents: false });
         return (await session).type === 'success' ? 'returned' : 'closed';
       } catch { throw Error('browser'); }
       finally { if (inFlight === session) inFlight = undefined; }
