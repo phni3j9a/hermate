@@ -199,6 +199,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     pendingAction.current = action;
     const active = () => pendingAction.current === action && (!flow?.start || flow.isWaiting());
     setCopyNote(null);
+    let launched = false;
     try {
       if (text !== null) {
         const copied = await Clipboard.setStringAsync(text).catch(() => false);
@@ -210,12 +211,15 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
         setCopyNote({ tone: 'done', text: 'コピーしました' });
       }
       if (launch && flow?.start && active()) {
+        launched = true;
         await openInBrowser(flow.start.url).catch(() => {
           if (active()) setCopyNote({ tone: 'error', text: 'ブラウザを開けませんでした。もう一度お試しください。' });
         });
       }
     } finally {
-      if (pendingAction.current === action) pendingAction.current = null;
+      const release = () => { if (pendingAction.current === action) pendingAction.current = null; };
+      // Android's Custom Tabs resolve on launch: hold the lock briefly so a tap during the transition does not open twice
+      if (launched) setTimeout(release, 1500); else release();
     }
   };
   const copyFeedback = copyNote ? <OutcomeLine value={copyNote} onClose={() => setCopyNote(null)} /> : null;
@@ -435,7 +439,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
               : mode === 'key' ? keyForm(entry)
                 : mode === 'oauth' ? oauthPanel(entry)
                   : actions.note ? <Note icon="info" style={{ marginTop: 6 }}>{actions.note}</Note> : null}
-          {entry && cli && !sure && !waiting ? cliPanel(entry, cli) : null}
+          {entry && cli && !sure && !waiting && !swap ? cliPanel(entry, cli) : null}
         </ScrollView>
       </KeyboardSheet>
     </View>

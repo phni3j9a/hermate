@@ -206,7 +206,9 @@ const toCard = (o: OauthWire): OauthCard => ({
   flow: o.flow ?? 'external', loggedIn: !!o.status?.logged_in,
   source: o.status?.source ?? null, sourceLabel: o.status?.source_label ?? null,
   account: o.status?.account_email ?? o.status?.source_label ?? null,
-  disconnectable: o.disconnectable !== false && !o.disconnect_hint, inherited: !!o.status?.inherited, cliCommand: o.cli_command?.trim() || null,
+  disconnectable: o.disconnectable !== false && !o.disconnect_hint, inherited: !!o.status?.inherited,
+  // hermes login is deprecated: point at its replacement
+  cliCommand: o.cli_command?.trim().replace(/^hermes login\b.*$/, 'hermes model') || null,
 });
 
 function kindOf(p: ModelOptionProvider, card: OauthCard | null, keySet: boolean, primaryEnv: string | null): ProviderKind {

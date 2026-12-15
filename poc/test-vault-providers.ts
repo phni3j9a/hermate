@@ -415,6 +415,8 @@ const anthropic = { slug: 'anthropic', name: 'Anthropic', authenticated: false, 
 const external = { id: 'anthropic', flow: 'external', cli_command: 'hermes auth add anthropic' };
 const [unset] = joinProviders({ providers: [anthropic] }, [external], []);
 assert.equal(providerCliCommand(unset), external.cli_command);
+assert.equal(providerCliCommand(joinProviders({ providers: [anthropic] }, [{ ...external, cli_command: 'hermes login --provider anthropic' }], [])[0]),
+  'hermes model', 'the deprecated hermes login is never shown');
 assert.equal(providerSub(unset), 'API キー / サーバー側の CLI');
 assert.equal(connectsHere(unset, true), true);
 assert.equal(providerActions(unset, true).signIn, false);
