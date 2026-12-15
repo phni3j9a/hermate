@@ -9,8 +9,8 @@ Select **All or some functionality is restricted** and add instructions. Suggest
 ```text
 No account, server or network is needed for review. Live use requires the user's own self-hosted Hermes Gateway, so there are no reviewer credentials. The UI is in Japanese.
 
-1. Install and open Hermate. On the sign-in screen, leave all fields blank and tap デモモードで試す（オフライン） (Try offline demo) below サインイン (Sign in).
-2. The top banner reads デモモード（オフライン・架空データ） (Demo mode – offline, fictional data). All samples are fictional. Demo changes stay in memory only. Nothing you enter in the demo is sent or saved to disk.
+1. Install and open Hermate. Leave all fields blank. Scroll to the bottom of the sign-in screen and tap 接続せずにデモを試す (Try the demo without connecting).
+2. The top banner shows デモ中・架空データ (Demo – fictional data) and 終了 (Exit). Demo changes stay in memory only. Nothing you enter in the demo is sent or saved to disk.
 3. In チャット (Chat), send a short message to start a conversation and watch a simulated reply stream in. Open the top-left menu to switch conversations. Tap the pencil icon for a new chat or チャットを検索 (Search chats) and search for 月面 (lunar surface).
 4. Open 星見会の予定を登録 (Schedule a stargazing event) from chat history. The pending calendar tool request offers 今回だけ許可 (Allow once) and 拒否 (Deny). Alternatively, on the Bot tab, tap 要対応 (Needs attention) at the top to open 受信トレイ (Inbox). Tap 承認待ち (Pending approval) and choose 今回のみ許可 (Allow once) or 拒否 (Deny). This is the same request. Exit and restart the demo to try the other choice. No real calendar is changed.
 5. In the Bot list, tap おたより係 (Newsletter bot) to chat. Tap its name at the top for details, then inspect ルーティン (Routines) or スキル (Skills). In コネクタ (Connectors), browse the catalog and open Hermes の保管庫 (Hermes Vault) to see sample entries. Live integrations are unavailable.
@@ -20,7 +20,7 @@ No account, server or network is needed for review. Live use requires the user's
 ### Short version for a limited text field
 
 ```text
-Install and open Hermate (Japanese UI). No login, server or network needed. Tap デモモードで試す（オフライン） (Try offline demo) below サインイン. Banner: デモモード（オフライン・架空データ）. Send a chat, search history, try Bot → 要対応 (Inbox) → 承認待ち (Allow/Deny), or browse コネクタ (Connectors). Tap 終了 (Exit). Fictional data; input stays in memory, never sent or saved. Live use requires your own self-hosted Hermes Gateway; no reviewer credentials.
+Open Hermate (Japanese UI). No account, server or network needed. Tap 接続せずにデモを試す (Try offline demo) at the bottom of the sign-in screen. The banner shows デモ中・架空データ (Demo – fictional data). Chat, search, try Bot → 要対応 → 承認待ち (Allow/Deny), or browse コネクタ (Connectors). Tap 終了 (Exit). Input stays in memory only. Live use requires your own Hermes Gateway.
 ```
 
 ## 日本語補足

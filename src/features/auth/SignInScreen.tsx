@@ -173,6 +173,7 @@ export function SignInScreen() {
               ) : undefined
             }
           >
+            {probe.kind === 'idle' ? <FieldNote>URLを入力するとログイン方法が表示されます</FieldNote> : null}
             {options ? <FieldNote>{`Hermes Agent ${options.server.version} · 接続できます`}</FieldNote> : null}
             {down ? <FieldNote alert icon={alertIcon}>届きません。Tailscale の接続を確認してください</FieldNote> : null}
             {probe.kind === 'invalid' ? <FieldNote alert icon={alertIcon}>アドレスの形式を確認してください</FieldNote> : null}
@@ -252,13 +253,14 @@ export function SignInScreen() {
         </View>}
         {failure && failure !== authError.password && <FieldNote alert icon={alertIcon}>{failure}</FieldNote>}
 
-        <PrimaryButton tone="quiet" label="デモモードで試す（オフライン）" disabled={busy}
-          onPress={() => client.startDemo(new DemoBackend())} style={{ marginTop: 12 }} />
-
         <View style={{ marginTop: 'auto', paddingTop: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <AppIcon name="lock" size={13} strokeWidth={2.2} color={theme.fg2} />
-          <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
+          <Text style={{ flexShrink: 1, ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>サインイン情報はこの端末の安全な領域に保存されます</Text>
         </View>
+        <Tap disabled={busy} accessibilityState={{ disabled: busy }} onPress={() => client.startDemo(new DemoBackend())}
+          style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginTop: 8 }}>
+          <Text style={{ ...fontStyle(), fontSize: 14, textAlign: 'center', color: busy ? theme.fg2 : theme.blue }}>接続せずにデモを試す</Text>
+        </Tap>
         <Tap accessibilityRole="link" onPress={() => { if (!client.getSnapshot().demo) void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {}); }}
           style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginBottom: 12 }}>
           <Text style={{ ...fontStyle(), fontSize: 14, color: theme.blue }}>プライバシーポリシー</Text>

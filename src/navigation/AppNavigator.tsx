@@ -123,7 +123,7 @@ function gateOf(state: ConnectionState, signingIn: boolean): 'auth' | 'app' {
   return signingIn || state === 'signed_out' || state === 'auth_expired' ? 'auth' : 'app';
 }
 
-const DEMO_BAR = 44;
+const DEMO_BAR_MIN_HEIGHT = 40;
 
 export function AppNavigator() {
   const client = useHermesClient();
@@ -133,6 +133,7 @@ export function AppNavigator() {
   const signingIn = useSignInPending();
   const nav = useNavigationContainerRef<RootStackParamList>();
   const [ready, setReady] = useState(false);
+  const [demoBarHeight, setDemoBarHeight] = useState(DEMO_BAR_MIN_HEIGHT);
   const gate = gateOf(snap.state, signingIn);
   const expired = snap.state === 'auth_expired';
   // An expired account normally lands on Offline first. After a demo return directly to its prefilled form.
@@ -223,15 +224,16 @@ export function AppNavigator() {
       </Stack.Navigator>
     </NavigationContainer>
   );
-  // The banner overlays the top and screens treat it as status bar, so full-screen modals (own window, top 0) still
-  // clear the real status bar.
+  // Reserve the actual banner height, including wrapped text at larger font sizes, below the system status bar.
   return <>
-    <SafeAreaInsetsContext.Provider value={snap.demo ? { ...insets, top: insets.top + DEMO_BAR } : insets}>{stack}</SafeAreaInsetsContext.Provider>
-    {snap.demo && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + DEMO_BAR,
-      backgroundColor: theme.fill, paddingTop: insets.top, paddingLeft: insets.left + 16, paddingRight: insets.right,
-      flexDirection: 'row', alignItems: 'center' }}>
-      <Text style={{ flex: 1, color: theme.fg, fontSize: 13, ...fontStyle('600') }}>デモモード（オフライン・架空データ）</Text>
-      <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()} style={{ height: DEMO_BAR }} />
+    <SafeAreaInsetsContext.Provider value={snap.demo ? { ...insets, top: insets.top + demoBarHeight } : insets}>{stack}</SafeAreaInsetsContext.Provider>
+    {snap.demo && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: theme.fill, paddingTop: insets.top }}>
+      <View onLayout={e => setDemoBarHeight(e.nativeEvent.layout.height)}
+        style={{ paddingLeft: insets.left + 16, paddingRight: insets.right, flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={{ flex: 1, color: theme.fg, fontSize: 13, ...fontStyle('600') }}>デモ中・架空データ</Text>
+        <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()}
+          style={{ height: 'auto', minHeight: DEMO_BAR_MIN_HEIGHT, paddingVertical: 6 }} />
+      </View>
     </View>}
   </>;
 }
