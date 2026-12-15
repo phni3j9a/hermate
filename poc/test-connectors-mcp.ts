@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict';
 import {
   addMcpServer, connectorAccounts, connectorCatalog, connectorPolicy, connectorProfile, connectorTools, describeError,
-  disabledTools, FlowCancelled, FlowTimeout, giveUpOperation, listConnectors, listMcpServers, mcpCatalog, mcpStatus,
+  disabledTools, FlowCancelled, FlowTimeout, giveUpOperation, listConnectors, listMcpServers, mcpStatus,
   memberRevision, operationStatus, parseOauthRedirect, pollUntil, redact, relayMcpRedirect, removeAccount, removeMcpServer,
   renameAccount, runConnectFlow, runMcpOauth, setConnectorEnabled, setDisabledTools, setMcpApiKey, splitCommand,
   testMcpServer, wakeOperation,
 } from '../src/hermes/connectors/connectors-api';
 import {
-  accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, catalogSections, categoryLabel, facetLabel, filterCatalog, filterMcpCatalog,
-  joinApps, linkedApps, liveAccounts, lockedTools, managerSummary, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, parseTransport, policyModeLabel, tileStrip, toolCountLabel,
+  accountName, aliasProblem, ALIAS_HINT, appAction, appBadge, appPhase, catalogCategories, catalogSections, categoryLabel, facetLabel, filterCatalog,
+  joinApps, linkedApps, liveAccounts, lockedTools, managerSummary, matchesQuery, orgLocked, mcpAuthLabel, mcpBadge, mcpPhase, policyModeLabel, tileStrip, toolCountLabel,
   validServerName, validServerUrl,
 } from '../src/hermes/connectors/connectors-format';
 import { HermesClient, TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
@@ -56,7 +56,6 @@ const reads: [string, () => Promise<unknown>][] = [
   ['connectors.operation.status', () => operationStatus(client, 'op1')],
   ['mcp.servers.list', () => listMcpServers(client)],
   ['mcp.servers.status', () => mcpStatus(client)],
-  ['mcp.catalog', () => mcpCatalog(client)],
 ];
 for (const [method, run] of reads) {
   reset();
@@ -140,9 +139,9 @@ const conflict = new JsonRpcGatewayError('Connector policy changed. Refresh and 
 assert.match(describeError(conflict), /ほかの場所で設定が変わりました/);
 assert.equal(describeError(Error('boom')), 'うまくいきませんでした');
 
-// MCP add: preset / URL / command / API key
-await addMcpServer(client, { name: ' context7 ', preset: 'context7' });
-assert.deepEqual(last(), { method: 'mcp.servers.add', params: { name: 'context7', preset: 'context7', profile: DEFAULT_PROFILE } });
+// MCP add: URL (no auth / OAuth / API key) and command
+await addMcpServer(client, { name: ' public ', url: ' https://example.com/mcp ' }, 'research');
+assert.deepEqual(last(), { method: 'mcp.servers.add', params: { name: 'public', config: { url: 'https://example.com/mcp' }, profile: 'research' } });
 await addMcpServer(client, { name: 'mine', url: ' https://mcp.example.com/mcp ', auth: 'oauth' });
 assert.deepEqual(last().params, { name: 'mine', config: { url: 'https://mcp.example.com/mcp', auth: 'oauth' }, profile: DEFAULT_PROFILE });
 await addMcpServer(client, { name: 'keyed', url: 'https://k.example.com', apiKey: '  sk-live-abcdef  ' });
@@ -486,10 +485,7 @@ assert.equal(accountName(acct('a2', 'gmail')), 'a2@example.com');
 assert.equal(facetLabel('destructive'), '取り消せない操作');
 assert.equal(toolCountLabel(5, 2), '3 / 5 許可');
 
-// ---------------------------------------------------------------- MCP: transport, phases, labels, validation
-assert.deepEqual(parseTransport("TransportSpec(type='http', command=None, args=[], url='https://mcp.airtable.com/mcp', version=None, env={})"),
-  { type: 'http', url: 'https://mcp.airtable.com/mcp', command: null });
-assert.deepEqual(parseTransport('stdio'), { type: 'stdio', url: null, command: null });
+// ---------------------------------------------------------------- MCP: phases, labels, validation
 const summary = (patch: Record<string, unknown> = {}) => ({ name: 's', transport: 'http', args: [], env: [], enabled: true, source: 'config' as const, ...patch });
 const runtime = (status: string, patch: Record<string, unknown> = {}) =>
   ({ name: 's', transport: 'http', tools: 4, connected: status === 'connected', disabled: false, status: status as 'connected', source: 'config' as const, ...patch });
@@ -509,8 +505,6 @@ assert.equal(mcpAuthLabel(summary({ auth: 'oauth', oauth_tokens_present: true })
 assert.equal(mcpAuthLabel(summary({ auth: 'oauth', oauth_tokens_present: false })), 'サインイン（OAuth）');
 assert.equal(mcpAuthLabel(summary({ auth: 'header' })), 'API キー');
 assert.equal(mcpAuthLabel(summary()), 'なし');
-assert.deepEqual(filterMcpCatalog([{ name: 'linear', description: 'Issues', installed: false, enabled: false, requires: [], transport: '' },
-  { name: 'sentry', description: 'Errors', installed: true, enabled: true, requires: [], transport: '' }], 'issue').map((r) => r.name), ['linear']);
 assert.ok(validServerName('my-tools_2'));
 assert.ok(!validServerName('-bad'));
 assert.ok(!validServerName('has space'));

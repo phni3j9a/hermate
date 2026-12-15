@@ -2,7 +2,7 @@
 // join of connectors.list / catalog / accounts. Pure TS (bun poc/test-connectors-mcp.ts).
 import type {
   ConnectorAccountRow, ConnectorAccountStatus, ConnectorCatalogRow, ConnectorPolicyEffectiveAllow, ConnectorPolicyGetResult,
-  ConnectorRow, ConnectorToolFacet, ConnectorToolRow, McpCatalogEntry, McpServerRuntimeRow, McpServerSummary,
+  ConnectorRow, ConnectorToolFacet, ConnectorToolRow, McpServerRuntimeRow, McpServerSummary,
 } from '../vendor/gateway-contract.generated';
 import type { VaultSourceRow } from '../vault/vault-api';
 
@@ -196,12 +196,6 @@ export function toolCountLabel(total: number, disabled: number): string {
 }
 
 // ---------------------------------------------------------------- MCP servers
-/** mcp.catalog's `transport` is a Python repr: `TransportSpec(type='http', command=None, args=[], url='…', …)`. */
-export function parseTransport(raw: string): { type: string; url: string | null; command: string | null } {
-  const field = (k: string) => raw.match(new RegExp(`${k}='([^']*)'`))?.[1] ?? null;
-  return { type: field('type') ?? raw, url: field('url'), command: field('command') };
-}
-
 export type McpPhase = 'connected' | 'auth' | 'failed' | 'connecting' | 'off' | 'idle';
 
 export function mcpPhase(server: Pick<McpServerSummary, 'enabled' | 'auth' | 'oauth_tokens_present'> | null | undefined, runtime?: McpServerRuntimeRow | null): McpPhase {
@@ -233,8 +227,6 @@ export function mcpAuthLabel(s: Pick<McpServerSummary, 'auth' | 'oauth_tokens_pr
   if (s.auth === 'header') return 'API キー';
   return s.env.length ? `環境変数 ${s.env.length}` : 'なし';
 }
-/** Catalog entries that match the query (name / description). */
-export const filterMcpCatalog = (rows: readonly McpCatalogEntry[], q: string) => rows.filter((r) => matchesQuery(q, r.name, r.description));
 
 /** A server name the gateway's config can take: letters, digits, `-` / `_`, starting with a letter or digit. */
 export const validServerName = (name: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name.trim());

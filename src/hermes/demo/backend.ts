@@ -163,7 +163,7 @@ export class DemoBackend {
       case 'connectors.accounts': return { accounts: [] };
       case 'connectors.tools': return { connector: p.slug, tools: [], source: 'cache', stale: false, fetched_at: now() };
       case 'connectors.policy.get': return { layers: [], effective: { version: 1, revision: 'demo', mode: 'unrestricted', issued_at_ms: Date.now() } };
-      case 'mcp.servers.list': case 'mcp.servers.status': case 'mcp.catalog': return { servers: [], checked_at: now() };
+      case 'mcp.servers.list': case 'mcp.servers.status': return { servers: [], checked_at: now() };
       case 'display.thumbnail': return { data_url: null };
       case 'display.status': return { profile, profile_key: profile, supported: false, installed: false, running: false,
         missing: [], geometry: '', blocker: DEMO_UNAVAILABLE, lease: { holder: 'agent', epoch: 1, since: 0 } };

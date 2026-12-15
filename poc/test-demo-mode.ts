@@ -103,6 +103,8 @@ refreshPushSummary(); syncPushPrefs(client); syncBotMutes(client);
 assert.throws(sweepCache, /デモモード/);
 await assert.rejects(saveLocal({ name: 'demo', uri: 'file:///demo', mime: 'text/plain' }), /デモモード/);
 await assert.rejects(client.writeRpc('connectors.connect'), /デモモード/);
+assert.deepEqual((await client.readRpc<{ servers: unknown[] }>('mcp.servers.list')).servers, []);
+await assert.rejects(client.writeRpc('mcp.servers.add', { name: 'demo', config: { url: 'https://example.com' } }), /デモモード/);
 await assert.rejects(client.requestHttp('/api/env', { method: 'PUT' }), /デモモード/);
 
 const profiles = (await client.refreshProfiles()).map(p => p.name);

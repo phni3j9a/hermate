@@ -64,7 +64,7 @@ export type RootStackParamList = {
   // category: open on one catalog category (the Connectors tab's section headers)
   Catalog: { profile?: string; category?: string } | undefined;
   AppDetail: { slug: string; profile?: string };
-  McpAdd: { profile?: string; templateId?: string } | undefined;
+  McpAdd: { profile?: string } | undefined;
   McpDetail: { name: string; profile?: string };
   // 2C-2 Vault & Providers / API Keys
   Vault: { profile?: string } | undefined;
