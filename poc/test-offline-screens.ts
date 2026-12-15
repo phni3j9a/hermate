@@ -19,12 +19,13 @@ mock.module('react', () => ({
 }));
 mock.module('react-native', () => ({
   Animated: {}, Easing: {}, StyleSheet: {}, AccessibilityInfo: {}, View: noop, ScrollView: noop, RefreshControl: noop,
-  Text: noop, TextInput: noop, FlatList: noop,
+  Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop,
 }));
 mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: typeof focus) => { focus = fn; } }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
 mock.module('../src/components', () => ({
+  Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
   EmptyState: noop, BotFace: noop, FloatingPopover: noop, HeaderCircleButton: noop, HeaderBack: noop, SectionLabel: noop,
   PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, Tap: noop,
   TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero, useKeyboardHeight: zero, useReducedMotion: noop,
@@ -103,4 +104,48 @@ for (const error of ['Not connected', 'Network request failed', 'Timeout']) {
 }
 search.error = '';
 assert.match(result().body, /短い言葉/);
+// MCP manual setup needs no initial read. A valid draft survives reconnect and requires step-up before writing.
+slots.length = 0;
+snap.state = 'offline';
+let authorized = false;
+const writes: unknown[] = [], routes: unknown[] = [];
+Object.assign(client, {
+  readRpc: () => assert.fail('MCP setup should not read from the gateway'),
+  writeRpc: async (method: string, params: unknown) => {
+    writes.push([method, params]);
+    if (writes.length === 1) throw { code: 4090 };
+    return { name: 'saved' };
+  },
+});
+mock.module('../src/features/connectors/icons', () => ({ Icon: noop }));
+mock.module('../src/features/connectors/parts', () => ({ Field: noop, HeaderAction: noop, Note: noop, Notice: noop, Radio: noop }));
+mock.module('../src/features/lock/use-step-up', () => ({ useStepUp: () => async () => authorized }));
+const { McpAddScreen } = await import('../src/features/connectors/McpAddScreen');
+function mcpAdd() {
+  cursor = 0;
+  const navigation = { replace: (...args: unknown[]) => routes.push(args) };
+  const [scroll, header] = McpAddScreen({ navigation, route: { params: { profile: 'research' } } } as any).props.children;
+  const [notices, name, , , form] = scroll.props.children;
+  return { notices: notices?.props.children, name: name.props, url: form.props.children[0].props.children.props, add: header.props.right.props };
+}
+const setup = mcpAdd();
+assert.equal(setup.notices[0].props.tone, 'offline');
+assert.equal(setup.add.label, '追加');
+assert.equal(setup.name.label, '名前');
+assert.equal(setup.url.label, 'URL');
+setup.name.onChangeText('tools');
+setup.url.onChangeText('https://example.com/mcp');
+assert.equal(mcpAdd().add.disabled, true);
+snap.state = 'connected';
+assert.equal(mcpAdd().add.disabled, false);
+await mcpAdd().add.onPress();
+assert.deepEqual(writes, []);
+authorized = true;
+await mcpAdd().add.onPress();
+assert.equal(mcpAdd().notices[1].props.text, '同じ名前のサーバーがあります');
+assert.deepEqual(routes, []);
+mcpAdd().name.onChangeText('other');
+await mcpAdd().add.onPress();
+assert.deepEqual(writes[1], ['mcp.servers.add', { name: 'other', profile: 'research', config: { url: 'https://example.com/mcp' } }]);
+assert.deepEqual(routes, [['McpDetail', { name: 'saved', profile: 'research' }]]);
 console.log('test-offline-screens: all assertions passed');

@@ -9,7 +9,7 @@ import type {
   ConnectionOperationStatus, ConnectionOperationTarget, ConnectionTargetState, ConnectorAccountRow,
   ConnectorAccountsRemoveResult, ConnectorAccountsResult, ConnectorCatalogRow, ConnectorPolicyGetResult,
   ConnectorPolicySetResult, ConnectorsCatalogResult, ConnectorsConnectResult, ConnectorsListResult, ConnectorToolsResult,
-  McpCatalogResult, McpOauthCancelResult, McpOauthCallbackResult, McpOauthPollResult, McpOauthStartResult, McpProbeTool,
+  McpOauthCancelResult, McpOauthCallbackResult, McpOauthPollResult, McpOauthStartResult, McpProbeTool,
   McpServersAddResult, McpServersListResult, McpServersRemoveResult, McpServersSetApiKeyResult, McpServersStatusResult,
   McpServersTestResult,
 } from '../vendor/gateway-contract.generated';
@@ -91,12 +91,9 @@ export function setConnectorEnabled(c: ConnectorClient, slug: string, enabled: b
 // ---------------------------------------------------------------- MCP servers
 export const listMcpServers = (c: ConnectorClient, profile?: string) => read<McpServersListResult>(c, 'mcp.servers.list', profile);
 export const mcpStatus = (c: ConnectorClient, profile?: string) => read<McpServersStatusResult>(c, 'mcp.servers.status', profile);
-export const mcpCatalog = (c: ConnectorClient, profile?: string) => read<McpCatalogResult>(c, 'mcp.catalog', profile);
 
 export interface McpServerDraft {
   name: string;
-  /** A catalog entry's name; its url / command fill in what `config` leaves out. */
-  preset?: string;
   url?: string;
   command?: string;
   args?: string[];
@@ -118,7 +115,6 @@ export async function addMcpServer(c: ConnectorClient, draft: McpServerDraft, pr
   }
   if (draft.auth) config.auth = draft.auth;
   const params: Record<string, unknown> = { name: draft.name.trim() };
-  if (draft.preset) params.preset = draft.preset;
   if (Object.keys(config).length) params.config = config;
   const key = draft.apiKey?.trim();
   if (key) params.bearer_token = key;
