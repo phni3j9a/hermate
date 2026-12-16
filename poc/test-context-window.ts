@@ -3,6 +3,7 @@
 // labels, and the session.context_breakdown sheet's parsing. Pure: a fake transport, never a real gateway.
 import assert from 'node:assert/strict';
 import * as C from '../src/features/chat/logic/context';
+import { contextRequest, displayContext, type ContextReading } from '../src/features/chat/logic/contextRestore';
 import * as A from '../src/features/chat/logic/api';
 import * as T from '../src/features/chat/logic/thread';
 import type { GatewayEvent } from '../src/hermes/vendor/gateway-events';
@@ -97,6 +98,14 @@ assert.deepEqual([s.usage?.percent, s.lastSeq], [75, 2]);
 s = T.threadReducer(s, ev('session.usage', legacy, 3));
 assert.deepEqual([s.usage?.used, s.usage?.max], [50_000, 100_000]);
 assert.equal(T.threadReducer(s, ev('session.usage', { usage: { model: 'm' }, context_tokens: 0 }, 4)).usage, null);
+// Remote compaction invalidates a restored reading even when there is no live reading to clear.
+const cold = { ...s, usage: null };
+const clear = ev('session.usage', { prompt_cache_warm_until: 0 }, 4);
+const cleared = T.threadReducer(cold, clear);
+assert.equal(cleared.usage, null);
+assert.equal(cleared.contextEpoch, cold.contextEpoch + 1);
+assert.equal(T.threadReducer(cleared, clear), cleared);
+assert.equal(T.threadReducer(cleared, ev('session.updated', { revision: 2 }, 5)).contextEpoch, cleared.contextEpoch);
 // an old or another session's frame changes nothing
 assert.equal(T.threadReducer(s, ev('session.usage', { usage: full }, 3)), s);
 assert.equal(T.threadReducer(s, ev('session.usage', { usage: full }, 9, 'other')), s);
@@ -167,5 +176,48 @@ assert.equal(await A.contextBreakdown(t, 's1'), raw);
 assert.deepEqual(calls, [{ via: 'write', m: 'session.context_breakdown', p: { session_id: 's1', profile: A.chatProfile() } }]);
 const old = { writeRpc: async () => { throw Object.assign(Error('Method not found'), { code: -32601 }); } } as unknown as A.ChatTransport;
 await assert.rejects(A.contextBreakdown(old, 's1'), /Method not found/);
+
+// --- idle restore: use the raw gauge even when no categories are available ---
+const idle = { sessionId: 's1', profile: 'bot', connected: true, running: false, compacting: false };
+for (const blocked of [{ sessionId: null }, { connected: false }, { running: true }, { compacting: true }, { liveMax: 100 }]) {
+  assert.equal(contextRequest(t, { ...idle, ...blocked }), null);
+}
+const measured = { ...raw, categories: [], context_source: 'provider_usage', context_estimated: false, input_tokens: 900_000 };
+const estimated = { ...raw, context_source: 'local_estimate' };
+const transport = (response: unknown) => ({ async writeRpc(m: string, p: T.Wire) {
+  calls.push({ via: 'write', m, p });
+  return response;
+} }) as unknown as A.ChatTransport;
+const receive = (request: NonNullable<ReturnType<typeof contextRequest>>) => new Promise<ContextReading>(resolve => request(resolve));
+calls.length = 0;
+const restore = contextRequest(transport(measured), idle)!;
+const stored = await receive(restore);
+assert.equal(stored.breakdown, null);
+assert.equal(stored.usage?.used, 36_000);
+assert.equal(stored.usage?.estimated, false);
+assert.equal(displayContext(null, stored), stored.usage);
+const live = C.usageOf(full)!;
+assert.equal(displayContext(live, stored), live);
+assert.equal(await receive(restore), stored);
+assert.deepEqual(calls, [{ via: 'write', m: 'session.context_breakdown', p: { session_id: 's1', profile: 'bot' } }]);
+const estimate = await receive(contextRequest(transport(estimated), idle)!);
+assert.equal(C.percentLabel(estimate.usage!), '~18%');
+assert.deepEqual(estimate.breakdown, b);
+for (const client of [old, transport({ ...measured, context_max: 0 }), transport({ context_max: 100, input_tokens: 99 })]) {
+  const read = contextRequest(client, idle)!;
+  const missing = await receive(read);
+  assert.equal(displayContext(null, missing), null);
+  assert.equal(await receive(read), missing); // No retry loop for unsupported/unknown results.
+}
+// Effect cleanup on a switch, disconnect, turn or compaction invalidates the pending response.
+let finish!: (value: unknown) => void;
+const delayed = new Promise(resolve => { finish = resolve; });
+const published: ContextReading[] = [];
+const cancel = contextRequest(transport(delayed), idle)!(value => published.push(value));
+cancel();
+published.push(await receive(contextRequest(transport(estimated), { ...idle, sessionId: 's2' })!));
+finish(measured);
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.deepEqual(published, [estimate]);
 
 console.log('context window tests passed');

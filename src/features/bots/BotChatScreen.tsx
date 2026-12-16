@@ -32,9 +32,10 @@ import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
 import { botCompletions, chatOnly, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
+import { useRestoredContext } from '../chat/hooks/useRestoredContext';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
-import { chatAlert, isQuotaError } from '../rate-limits/logic';
+import { isQuotaError } from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
@@ -101,6 +102,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // S-7: the context window's fill, a turn the server reports running (any surface's), a compaction in flight,
   // and the lines a compaction leaves in the list (local, like the normal chat's command rows)
   const [usage, setUsage] = useState<ContextUsage | null>(null);
+  const [contextEpoch, setContextEpoch] = useState(0);
   const [{ busy, generation }, setBusyState] = useState<{ busy: boolean; generation: number | null }>({ busy: false, generation: null });
   const [pending, setPending] = useState<CanonicalPendingAdmission[]>([]);
   const [sending, setSending] = useState(false);
@@ -115,7 +117,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
-  const limits = useRateLimits({ profile, sessionId: phase === 'ready' ? sid.current : undefined });
+  const [provider, setProvider] = useState<string | null>(null);
+  const limits = useRateLimits({ profile, provider });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
@@ -262,6 +265,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         setCards(snap.prompts ?? []);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
         setBusy(!idle);
+        setProvider(snap.info?.provider ?? null);
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
@@ -366,6 +370,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     // a turn's late (replayed) complete must not put back what a newer reading replaced
     const u = e.type === 'message.complete' && id && ended.current.has(id) ? undefined : eventUsage(e.type, p);
     if (u !== undefined) setUsage(u);
+    if (type === 'session.usage' && u === null) setContextEpoch(epoch => epoch + 1);
+    if (type === 'session.info' && p.provider !== undefined) setProvider(p.provider);
     // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
     if (type === 'session.info' || type === 'session.updated') {
       if (typeof p.revision === 'number') fence.current.revision = p.revision;
@@ -534,6 +540,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
+  const contextSession = canWrite && phase === 'ready' ? sid.current ?? null : null;
+  const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
+    sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
+  });
   const queue = useBusyQueue({
     transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
     runningGeneration: running ? generation ?? own?.gen ?? null : null,
@@ -860,8 +870,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
               <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
             </Tap>
-            {canWrite && usage && !search ? <ContextIndicator usage={usage} rateAlert={chatAlert(limits.current, limits.now)?.tone ?? null}
-              onPress={() => setContextOpen(true)} /> : null}
+            {canWrite && !search ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
         right={<HeaderCircleButton icon="search" label="この会話を検索" iconSize={21} onPress={() => search ? closeSearch() : setSearch(true)} />}
@@ -879,9 +888,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
-      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage}
-        sessionId={canWrite && phase === 'ready' ? sid.current ?? null : null}
-        running={running} offline={!online} compacting={compacting} onCompact={() => compact()} profile={profile} />
+      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
+        breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
+        running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View></ArtifactHost>

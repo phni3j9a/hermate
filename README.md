@@ -79,8 +79,8 @@ bun poc/test-chat-branch.ts  # 会話の分岐・入力修正の境界と応答�
 bun poc/test-history-search.ts  # 履歴のページング・ピン留め・検索上限・会話内検索と前後の取得
 bun poc/test-drafts-scroll.ts  # 下書きの暗号化・期限/件数・サインアウト時の消去・読書位置の復元条件
 bun poc/test-slash-commands.ts  # スラッシュコマンド: 解析・振り分け（アプリ側 / サーバー）・応答（exec / alias / send / skill / prefill）・補完・RPC の形と書き込みガード・コマンド行の保持
-bun poc/test-rate-limits.ts     # プロバイダーの利用枠・均等ペース・セッションの API 制限
-bun poc/test-context-window.ts  # コンテキスト表示: 使用量の正規化（payload.usage / 旧 context_tokens・context_length）・ThreadState への反映（snapshot / session.info / session.usage / message.complete / 切り替え）・段階と表記・内訳の解析
+bun poc/test-rate-limits.ts     # プロバイダーの残量・均等ペース・複数アカウント・配色と再取得
+bun poc/test-context-window.ts  # コンテキスト表示: 使用量の正規化（payload.usage / 旧 context_tokens・context_length）・ThreadState への反映（snapshot / session.info / session.usage / message.complete / 切り替え）・段階と表記・内訳の解析・再開時の復元
 bun poc/test-projects.ts        # プロジェクト: パス→プロジェクト解決（project_for_path）・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動・projects.* / fs API と session.create の cwd
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
 bun poc/test-effort.ts  # モデルごとの思考レベルと対応範囲への丸め
@@ -195,9 +195,10 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 ### コンテキスト表示（#57）
 
-- チャット画面のヘッダー、モデル名の右に、コンテキストウィンドウの使用率をリング（44 dp の円、中に `42%`）で出す。70% 以上は黄、90% 以上は赤。プロバイダーの実測でない値（`context_estimated`）は `~42%`。読み取りがまだ無いとき（新しいチャットの最初の応答前、`context_max` が無い / 0）は出さない。狭い画面ではモデル名が省略されて縮む。
-- 使用量は `ThreadState.usage`（`logic/context.ts`）。`session.usage` の `payload.usage`（`context_used` / `context_max` / `context_percent` / `context_estimated` / `context_source`、`input` / `output` / `cache_hit_pct` / `cost_usd`）、無ければ旧形式の上位の `context_tokens` / `context_length`。`message.complete.usage`、`session.info` の `usage`、開くとき・再開のスナップショットの `info.usage` からも更新する。窓の数字が無い読み取り（圧縮直後など）は表示を消し、空の `usage: {}` は無視する。別のセッション・新しいチャットでは引き継がない。
-- リングを押すとシートが開く: 使用量（`used / max` トークン・%・推定の注記）、このチャットの合計（入力 / 出力 / キャッシュヒット / 費用。あるものだけ）、内訳（開くたびに `session.context_breakdown` を読む。積み上げ棒と項目ごとのトークン・%、コンテキストファイルとプロンプトキャッシュの要約）、「会話を圧縮（/compact）」ボタン（`useChatThread.compact()`。実行中は待機表示で二重に押せない。応答中・オフラインでは押せない。終わると会話を読み直し、内訳も読み直す）。内訳が古い Gateway で無い・失敗したときはその旨だけ出し、ほかはそのまま使える。
+- 通常 Chat と書き込み可能な Bot Chat では、検索中を除きヘッダーにコンテキスト使用率のリング（44 dp）を常に表示する。実測は `42%`、推定は `~42%`。70% 以上は黄、90% 以上は赤。新規チャットや上限不明など未取得のときも、空のリングに `—` を表示し、タップして利用枠を確認できる。
+- 使用量は `ThreadState.usage`（`logic/context.ts`）。`session.usage` の `payload.usage`（`context_used` / `context_max` / `context_percent` / `context_estimated` / `context_source`、`input` / `output` / `cache_hit_pct` / `cost_usd`）、無ければ旧形式の上位の `context_tokens` / `context_length`。`message.complete.usage`、`session.info` の `usage`、開くとき・再開のスナップショットの `info.usage` からも更新する。窓の数字が無い読み取り（圧縮直後など）は値をクリアし、空の `usage: {}` は無視する。別のセッション・新しいチャットでは引き継がない。
+- 再開時にライブの使用量がなければ、接続中かつ応答・圧縮の実行中でないときに `session.context_breakdown` を一度読み、保存された実測値または履歴からの推定値と上限を使って復元する。累積の `input_tokens` は使わない。ライブの値を優先し、セッションやアカウントの切り替え、再接続、応答開始、圧縮時には古い復元結果を破棄する。未対応の Gateway や取得失敗時は `—` のまま。
+- リングを押すとシートが開く: 使用量（`used / max` トークン・%・推定の注記）、このチャットの合計（入力 / 出力 / キャッシュヒット / 費用。あるものだけ）、内訳（復元時の応答を共有し、ライブの使用量がある場合は待機中にシートを開くと取得。積み上げ棒と項目ごとのトークン・%、コンテキストファイルとプロンプトキャッシュの要約）、「会話を圧縮（/compact）」ボタン（`useChatThread.compact()`。実行中は待機表示で二重に押せない。応答中・オフラインでは押せない。終わると会話を読み直し、内訳も読み直す）。内訳を取得できない場合はその欄を省略する。
 - `session.context_breakdown` は読み取りだが、テストガードの読み取り専用の名前に当たらないので `complete.slash` と同じく `writeRpc`（`profile: chatProfile()`）で送る。
 - Bot Chat もリング・内訳・圧縮に対応する（S-7）。グループは対象外。
 
@@ -288,10 +289,9 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 ## 使用状況とレート制限
 
-- 通常チャットと Bot Chat では、入力欄の上には利用枠アラートを出さず、残り 20% 以下・制限中・要再認証のときにヘッダーのコンテキストリングへ黄または赤の小さなバッジを表示する。制限中でも送信操作は止めない。
-- リングをタップすると「使用状況」シートが開く。上から順に、プロバイダーの**残り**の利用枠（小型バーと「すべて見る」）、コンテキストの**使用率**と内訳、`/compact` を表示する。「すべて見る」からはこのセッションの API 制限も確認できる。
-- 「設定 → チャット → 使用状況とレート制限」では、セッションを作らずにプロバイダーごとに 1 枚のカードで残量を確認できる。T3 Code 風のバーは淡いブランド色で残量、細い縦線で均等に使った場合の残量を示し、バー内にリセットまでの時間を表示する。幅 600dp 以上（Fold7 展開時など）では枠名・残量とバーを 2 列に配置し、同じ時間枠の複数アカウントも横並びで比較できる。各行をタップすると詳細がボトムシートで開く。
-- `model.options` の `usage` / `limit` / `plan_usage` と、`session.stats` / `session.usage` の `rate_limit` / `plan_gauge` を使用。v0.23.6 でもサーバーが返した情報だけを表示する。同じ接続・プロファイル・セッションの自動再取得は 5 分間抑制し、手動更新や上限エラー時はすぐに再取得する。
+- 通常 Chat と Bot Chat でリングをタップすると「使用状況」シートが開く。プロバイダーの**残量**とリセットまでの時間を小型バーで示し、その下にコンテキストの**使用率**と内訳、`/compact` を表示する。利用枠の警告やバッジは表示しない。
+- 「すべて見る」と「設定 → チャット → 使用状況とレート制限」は同じ画面を開く。セッションを作らずにプロバイダーごとに 1 枚のカードで残量を確認できる。T3 Code 風のバーは淡いブランド色で残量、細い縦線で均等に使った場合の残量を示し、バー内にリセットまでの時間を表示する。幅 600dp 以上（Fold7 展開時など）では枠名・残量とバーを 2 列に配置し、同じ時間枠の複数アカウントも横並びで比較できる。各行をタップするとプラン、時間枠・対象、残量、リセット時刻、均等ペースをボトムシートで確認できる。
+- `model.options` の `usage` / `plan_usage` を使用。v0.23.6 でもサーバーが返した情報だけを表示する。同じ接続・プロファイルの自動再取得は 5 分間抑制し、手動更新や上限エラー時はすぐに再取得する。
 
 ## 保管庫・AI プロバイダー・API キー（Phase 2C-2）
 

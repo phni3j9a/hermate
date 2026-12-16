@@ -16,7 +16,7 @@ export interface Loose {
   args?: unknown; input?: unknown; preview?: string; args_text?: string; result_text?: string; summary?: string; result?: unknown; output?: unknown;
   message?: string; percent?: number; progress?: number; error?: string;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
-  running?: boolean; revision?: number; pending?: unknown; usage?: unknown;
+  running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null;
 }
 
 export const newLive = (id: string, ts: number): Live => ({ id, text: '', tools: [], started: false, done: false, ts, thinking: '', thinkingDone: false });

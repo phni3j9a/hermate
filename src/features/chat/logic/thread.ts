@@ -99,6 +99,7 @@ export interface ThreadState {
   settled: string[];
   /** The context window's fill (logic/context.ts), null until a reading names it. */
   usage: ContextUsage | null;
+  contextEpoch: number;
 }
 export const initialThread: ThreadState = {
   sessionId: null,
@@ -121,6 +122,7 @@ export const initialThread: ThreadState = {
   cwd: '',
   project: null,
   usage: null,
+  contextEpoch: 0,
 };
 export const canStop = (s: ThreadState) => s.running && s.generation !== null && !s.banner;
 export const isBusy = (s: ThreadState) =>
@@ -341,6 +343,7 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         settled: s.sessionId === v.session_id ? s.settled : [],
         // a resume without usage keeps this session's last reading; another session's never carries over
         usage: carried !== undefined ? carried : s.sessionId === v.session_id ? s.usage : null,
+        contextEpoch: s.contextEpoch,
       };
     }
     case 'transcriptPage': {
@@ -427,6 +430,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
   // a turn's late (replayed) complete must not put back what a newer reading replaced
   const u = type === 'message.complete' && isSettled(s, e.admission_id, e.execution_generation) ? undefined : eventUsage(type, p);
   const next = { ...s, lastSeq: e.seq ?? s.lastSeq, usage: u === undefined ? s.usage : u };
+  // Remote compaction clears even a restored window (live usage may already be null).
+  if (type === 'session.usage' && u === null) next.contextEpoch++;
   if (type === 'session.info' || type === 'session.updated') {
     // an unsequenced info, or one about a turn that already completed, is stale: it cannot start running again
     const stale = e.seq === undefined || isSettled(s, null, num(p.execution_generation));

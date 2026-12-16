@@ -32,13 +32,6 @@ function demoLimits() {
         { label: 'month', style: 'bar', left_fraction: 0.58, resets_at_ms: at + 12 * 86400000 }] } },
   ];
 }
-function demoStats() {
-  const captured_at = Date.now();
-  return { provider, rate_limit: { provider, captured_at,
-    requests_min: { limit: 60, remaining: 53, reset_seconds: 45 }, requests_hour: { limit: 600, remaining: 512, reset_seconds: 2100 },
-    tokens_min: { limit: 30000, remaining: 23800, reset_seconds: 45 }, tokens_hour: { limit: 300000, remaining: 197000, reset_seconds: 2100 } },
-    plan_gauge: { id: 'week', label: 'Weekly', used_bp: 4300, resets_at_ms: captured_at + 4740 * 60000 } };
-}
 
 export class DemoBackend {
   readonly runtime = runtime;
@@ -83,7 +76,7 @@ export class DemoBackend {
     c.append('assistant', text);
     const admission_id = c.admission || undefined;
     c.admission = '';
-    this.emit(c, { type: 'session.usage', payload: { ...demoStats(), context_tokens: 128, context_length: 8192 } });
+    this.emit(c, { type: 'session.usage', payload: { provider, context_tokens: 128, context_length: 8192 } });
     this.emit(c, { type: 'message.complete', admission_id, payload: { text, status } });
     this.emit(c, { type: 'sessions.changed' });
   }
@@ -179,9 +172,11 @@ export class DemoBackend {
       case 'complete.slash': return { items: [] };
       case 'config.get': return { value: 'medium' };
       case 'model.options': return { model: p.session_id ? chat().model : model, provider, providers: demoLimits() };
-      case 'session.stats': return { model: chat().model, ...demoStats() };
-      case 'session.context_breakdown': return { categories: [], context_max: 8192, context_used: 128, estimated_total: 128,
-        context_estimated: true, context_percent: 1.56, context_source: 'demo', model: chat().model };
+      case 'session.context_breakdown': {
+        const c = chat(), used = c.messages.length ? 128 : 0;
+        return { categories: [], context_max: 8192, context_used: used, estimated_total: used,
+          context_estimated: true, context_percent: Math.round(used / 8192 * 100), context_source: 'local_estimate', model: c.model };
+      }
       case 'groups.list': return { rooms: [], next_offset: null };
       case 'groups.capabilities': return { seatable_profiles: bots.map(([name]) => name) };
       case 'vault.list': return { items: [{ id: 'demo-login', label: '月面図書館', kind: 'login', identifier: 'demo', backend: 'local' },
