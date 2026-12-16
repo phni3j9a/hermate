@@ -20,6 +20,7 @@ export function richBarColors(theme: Theme, remaining: number, slug = '', name =
   };
 }
 
-export function stateText(theme: Theme, sev: 'normal' | 'warning' | 'danger', bg: string) {
-  return sev === 'normal' ? theme.fg : legible(sev === 'warning' ? theme.yellow : theme.red, bg, 4.5);
+export function stateText(theme: Theme, sev: 'normal' | 'warning' | 'danger', ...backgrounds: [string, ...string[]]) {
+  const color = sev === 'normal' ? theme.fg : sev === 'warning' ? theme.yellow : theme.red;
+  return backgrounds.reduce((fg, bg) => legible(fg, bg, 4.5), color);
 }

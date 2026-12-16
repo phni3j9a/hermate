@@ -5,7 +5,7 @@ import { AppIcon, BrandMark, StatusDot, Tap } from '../../components';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { CompactBar } from './bars';
 import { stateText } from './colors';
-import { chatAlert, poolSummary, resetCountdown, severity } from './logic';
+import { chatAlert, focusWindows, poolSummary, resetCountdown, severity } from './logic';
 import type { useRateLimits } from './useRateLimits';
 
 export type UsageLimitsData = Pick<ReturnType<typeof useRateLimits>, 'current' | 'routeParams' | 'now' | 'loading'>;
@@ -16,7 +16,7 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
   const { current, routeParams, now } = limits;
   const name = current?.name ?? routeParams.provider;
   const pool = current && poolSummary(current);
-  const windows = (pool?.urgent?.windows ?? current?.windows ?? []).slice(0, 3);
+  const { account, windows } = current ? focusWindows(current) : { account: null, windows: [] };
   const warning = current?.isLimited || current?.needsReauth ? chatAlert(current, now) : null;
   return (
     <>
@@ -25,7 +25,7 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
         <View style={{ flex: 1 }}>
           {name && <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 15, color: theme.fg }}>{name}</Text>}
           {pool && pool.total > 0 && <Text numberOfLines={1} style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>
-            {[pool.urgent?.label, pool.limited ? `${pool.total}件中${pool.limited}件制限中` : `${pool.total} アカウント`].filter(Boolean).join(' · ')}
+            {[account?.label, pool.limited ? `${pool.total}件中${pool.limited}件制限中` : `${pool.total} アカウント`].filter(Boolean).join(' · ')}
           </Text>}
         </View>
         <Tap accessibilityRole="button" accessibilityLabel="使用状況とレート制限をすべて見る" onPress={() => {

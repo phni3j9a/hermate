@@ -69,6 +69,7 @@ for (const minutes of [30, 120]) {
   assert.equal(mixed.limitedModel, 'Opus');
   assert.equal(mixed.accountLimitedUntilMs, now + minutes * min);
   assert.equal(mixed.limitedUntilMs, now + Math.max(minutes, 80) * min);
+  assert.equal(R.chatAlert(mixed, now)?.message, `アカウント全体が制限中 · ${minutes === 30 ? '15:00' : '16:30'}に解除予定`);
 }
 const both = R.normalizeProviders({ provider: 'a', providers: [{ slug: 'a', limit }, { slug: 'b', limit }] }, now, 'b', 'Opus');
 assert.deepEqual(both.map(p => [p.slug, p.isCurrent, p.isLimited]), [['b', true, true], ['a', false, false]]);
@@ -123,11 +124,19 @@ for (const [resets_at, expected] of [[null, '解除時刻は不明'], [iso(-1), 
 const drained = { id: 'x', state: 'ready', windows: [session, window('Weekly', 95)] };
 const usable = { id: 'y', state: 'ready', windows: [window('Session', 82, 130), weekly] };
 const rotating = pooled(drained, usable, { ...limited, windows: [weekly] });
-assert.deepEqual(R.poolSummary(rotating), { total: 3, limited: 1, urgent: rotating.accounts[0] });
-assert.equal(R.poolSummary(stopped).urgent, null);
+assert.deepEqual(R.poolSummary(rotating), { total: 3, limited: 1 });
+assert.equal(R.focusWindows(stopped).account, null);
+assert.equal(R.focusWindows(rotating).account, rotating.accounts[1]);
+assert.equal(R.focusWindows(rotating).windows[0], rotating.accounts[1].windows[0]);
 assert.deepEqual(R.chatAlert(rotating, now), { kind: 'low', tone: 'warning', message: 'Session 残り 18% · 2時間10分後にリセット' });
 assert.equal(R.chatAlert(pooled(drained, { ...usable, windows: [weekly] }), now), null);
-assert.deepEqual(R.chatAlert({ ...rotating, windows: windows({ label: 'Monthly', used_percent: 90 }) }, now),
+const monthly = provider({ plan_usage: { kind: 'usage_window', gauges: [{ label: 'Monthly', left_fraction: 0.1 }] }, usage: { accounts: [
+  { ...drained, windows: [window('Session', 30)] },
+  { ...usable, windows: [window('Session', 10), window('Weekly', 20), window('Opus week', 15)] },
+] } });
+assert.equal(R.focusWindows(monthly).account, monthly.accounts[1]);
+assert.deepEqual(R.focusWindows(monthly).windows.map(w => w.label), ['Session', 'Weekly', 'Monthly']);
+assert.deepEqual(R.chatAlert(monthly, now),
   { kind: 'low', tone: 'danger', message: 'Monthly 残り 10%' });
 assert.equal(R.chatAlert({ ...rotating, windows: windows(window('Monthly', 80, 0)) }, now)?.tone, 'warning');
 const grouped = { ...pool, windows: windows(window('Monthly', 20), window('Custom', 20), window('SESSION', 10), { ...session, scope: 'model' }) };
@@ -136,6 +145,15 @@ assert.deepEqual(groups.map(g => [g.label, g.scope]), [['SESSION', 'account'], [
 assert.deepEqual(groups[0].entries.map(e => e.account?.id ?? null), [null, 'a', 'b']);
 assert.equal(groups[0].entries[0].window, grouped.windows[0]);
 assert.deepEqual(R.idleAccounts(grouped).map(a => a.id), ['c', 'd']);
+const target = { slug: 'p', accountId: 'y', label: 'Session', scope: 'account' } as const;
+for (const p of [rotating, monthly]) assert.equal(R.resolveDetail(target, [p], null)?.window, p.accounts[1].windows[0]);
+assert.equal(R.resolveDetail(target, [], null), null);
+assert.equal(R.resolveDetail(target, [provider({ usage: { windows: [session] } })], null), null);
+assert.equal(R.resolveDetail({ ...target, scope: 'model' }, [monthly], null), null);
+assert.equal(R.resolveDetail({ ...target, accountId: null, label: 'Monthly' }, [monthly], null)?.window, monthly.windows[0]);
+const stats = R.normalizeSession({ plan_gauge: { label: 'week', used_bp: 1000 } }, now)!;
+assert.equal(R.resolveDetail('session', [], stats)?.window, stats.planGauge);
+assert.equal(R.resolveDetail('session', [], null), null);
 assert.deepEqual(R.providerNotices(expiredPool, now), [{ tone: 'danger', text: '利用可能なアカウントがありません（再認証が必要）' }]);
 assert.deepEqual(R.providerNotices(nous, now).map(n => n.text), ['一時停止中: paused', 'クレジット払い: 利用不可']);
 assert.deepEqual(R.providerNotices(provider({ usage: { windows: [window('Session', 100, 30), weekly] }, limit }, 'Opus'), now).map(n => n.text),
@@ -156,15 +174,19 @@ for (const t of Object.values(THEMES)) {
     if (remaining > 20) assert.notEqual(compact.fill, t.blue);
     else assert.equal(compact.fill, remaining <= 10 ? t.red : t.yellow);
     for (const slug of [...Object.keys(BRANDS), 'unknown']) {
-      const { fill, edge } = richBarColors(t, remaining, slug, '');
+      const { fill, edge, track } = richBarColors(t, remaining, slug, '');
+      assert(contrast(t.fg, track) >= 4.5, `${t.scheme} reset chip`);
       fillMin = Math.min(fillMin, contrast(t.fg, fill));
       assert(fillMin >= 4.5, `${t.scheme} ${slug} ${remaining}: ${fillMin}`);
       if (remaining > 20) assert.notEqual(fill, t.blue);
       else assert.equal(edge, compact.fill);
     }
-    for (const bg of [t.fill2, t.surface, t.warnbg, t.red_t]) {
-      stateMin = Math.min(stateMin, contrast(stateText(t, R.severity(remaining), bg), bg));
-      assert(stateMin >= 4.5, `${t.scheme} ${bg} ${remaining}: ${stateMin}`);
+    for (const [first, ...rest] of [[t.fill2], [t.surface, t.fill], [t.warnbg], [t.red_t]]) {
+      const fg = stateText(t, R.severity(remaining), first, ...rest);
+      for (const bg of [first, ...rest]) {
+        stateMin = Math.min(stateMin, contrast(fg, bg));
+        assert(stateMin >= 4.5, `${t.scheme} ${bg} ${remaining}: ${stateMin}`);
+      }
     }
   }
   console.log(`${t.scheme}: minimum contrast fill ${fillMin.toFixed(3)}, track ${contrast(t.fg, t.fill2).toFixed(3)}, state ${stateMin.toFixed(3)}`);

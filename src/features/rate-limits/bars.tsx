@@ -31,7 +31,8 @@ export function RichRemainingBar({ percent, pace, resetsAtMs, now, slug, name, w
       <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: `${percent}%`, backgroundColor: colors.fill,
         borderRightWidth: percent > 0 && percent < 100 ? 2 : 0, borderRightColor: colors.edge }} />
       {pace && <View style={{ ...marker, left: `${pace.expectedRemainingPercent}%`, top: 4, bottom: 4, backgroundColor: colors.pace }} />}
-      {resetsAtMs !== null && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, paddingHorizontal: 10 }}>
+      {resetsAtMs !== null && <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4,
+        backgroundColor: colors.track, borderRadius: 6, marginRight: 3, paddingHorizontal: 5, paddingVertical: 1 }}>
         <AppIcon name="refresh-cw" size={11} color={theme.fg} />
         <Text numberOfLines={1} style={{ ...fontStyle('500'), ...TABULAR_NUMS, flexShrink: 1, fontSize: 12, color: theme.fg }}>
           {formatShortReset(resetsAtMs, now)}

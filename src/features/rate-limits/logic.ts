@@ -220,13 +220,21 @@ function lowest(windows: RateWindow[]) {
   return windows.reduce<RateWindow | null>((min, w) => !min || w.remainingPercent < min.remainingPercent ? w : min, null);
 }
 export function poolSummary(p: RateProvider) {
-  let urgent: RateAccount | null = null, min = Infinity, limited = 0;
+  return { total: p.accounts.length, limited: p.accounts.filter(a => a.state === 'limited').length };
+}
+
+// Rotation can bypass a drained login, but not a provider-wide gauge.
+export function focusWindows(p: RateProvider) {
+  let account: RateAccount | null = null, best = -1;
   for (const a of p.accounts) {
-    if (a.state === 'limited') limited++;
+    if (a.state !== 'ready') continue;
     const w = lowest(a.windows);
-    if (w && w.remainingPercent < min) { min = w.remainingPercent; urgent = a; }
+    if (w && w.remainingPercent > best) { best = w.remainingPercent; account = a; }
   }
-  return { total: p.accounts.length, limited, urgent };
+  const all = [...p.windows, ...account?.windows ?? []].sort((a, b) => order[a.kind] - order[b.kind]);
+  const windows = all.slice(0, 3), min = lowest(all);
+  if (min && !windows.includes(min)) windows[2] = min;
+  return { account, windows };
 }
 
 type ChatAlert = { tone: 'warning' | 'danger'; kind: 'reauth' | 'limited' | 'low'; message: string };
@@ -235,16 +243,10 @@ export function chatAlert(p: RateProvider | null, now: number): ChatAlert | null
   if (p.needsReauth) return { tone: 'danger', kind: 'reauth', message: '再認証が必要です' };
   if (p.isLimited) {
     const target = p.accountLimited ? 'アカウント全体' : '現在のモデル';
-    return { tone: 'danger', kind: 'limited', message: `${target}が制限中 · ${release(p.limitedUntilMs, now, true)}` };
+    const until = p.accountLimited ? p.accountLimitedUntilMs : p.limitedUntilMs;
+    return { tone: 'danger', kind: 'limited', message: `${target}が制限中 · ${release(until, now, true)}` };
   }
-  // Rotation can bypass a drained login, but not a provider-wide gauge.
-  let best: RateWindow | null = null;
-  for (const a of p.accounts) {
-    if (a.state !== 'ready') continue;
-    const w = lowest(a.windows);
-    if (w && (!best || w.remainingPercent > best.remainingPercent)) best = w;
-  }
-  const w = lowest(best ? [...p.windows, best] : p.windows);
+  const w = lowest(focusWindows(p).windows);
   if (!w) return null;
   const tone = severity(w.remainingPercent);
   if (tone === 'normal') return null;
@@ -288,6 +290,17 @@ export function providerNotices(p: RateProvider, now: number) {
   if (p.creditsPay !== null) notes.push({ tone: 'info', text: `クレジット払い: ${credits(p.creditsPay)}` });
   return notes;
 }
+export type DetailTarget = 'session' | { slug: string; accountId: string | null; label: string; scope: RateWindow['scope'] };
+export function resolveDetail(target: DetailTarget, providers: RateProvider[], session: SessionLimits | null) {
+  if (target === 'session') return session?.planGauge ? { provider: null, account: null, window: session.planGauge } : null;
+  const provider = providers.find(p => p.slug === target.slug);
+  if (!provider) return null;
+  const account = target.accountId === null ? null : provider.accounts.find(a => a.id === target.accountId);
+  if (account === undefined) return null;
+  const window = (account ?? provider).windows.find(w => w.label === target.label && w.scope === target.scope);
+  return window ? { provider, account, window } : null;
+}
+
 export function windowDetails(p: RateProvider | null, account: RateAccount | null, w: RateWindow, now: number) {
   const details: [string, string][] = [];
   if (p?.plan) details.push(['プラン', p.plan]);
