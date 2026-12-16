@@ -1,14 +1,15 @@
 import { openBrowserAsync } from 'expo-web-browser';
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, RotateCw, Square, Trash2, X, type LucideIcon } from 'lucide-react-native';
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, BackHandler, findNodeHandle, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Alert, BackHandler, DeviceEventEmitter, findNodeHandle, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
 import { PrimaryButton, Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { handlePageMessage, registerPageReader } from './bridge';
 import { nativeBrowser } from './native';
-import { blockedNavigation, pageTitle } from './navigation';
+import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle,
+  type BrowserView, type HistoryPhase, type LoadedPage } from './navigation';
 import { BrowserNotice } from './PreviewMiniBar';
 import { browserStore, type BrowserTab } from './store';
 
@@ -70,11 +71,23 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   const web = useRef<WebView<object>>(null);
   // Switch once from the neutral document to the requested URL. Navigation never drives source.
   const [mount, setMount] = useState(() => newMount(0, tab.requestedUrl));
-  const hardening = useRef(-1);
+  const currentView = useRef<BrowserView | null>(null);
+  const history = useRef<HistoryPhase>(nativeBrowser ? 'dirty' : 'trusted');
+  const committed = useRef<LoadedPage | null>(null);
   const started = useRef(false);
   const blocked = useRef(false);
   const [crashed, setCrashed] = useState(false);
   const [progress, setProgress] = useState(0);
+  useLayoutEffect(() => {
+    if (!nativeBrowser) return;
+    const sub = DeviceEventEmitter.addListener('HermateBrowserDownloadBlocked', ({ viewTag }: { viewTag: number }) => {
+      if (viewTag !== currentView.current?.tag) return;
+      if (!committed.current) blocked.current = true;
+      browserStore.patchTab(id, downloadBlocked(committed.current));
+      browserStore.setNotice(sessionId, 'ダウンロードはブロックしました。外部ブラウザで開いてください');
+    });
+    return () => { currentView.current = null; sub.remove(); };
+  }, [id, sessionId]);
   useEffect(() => registerPageReader(id, script => web.current?.injectJavaScript(script)), [id, mount]);
   useEffect(() => {
     if (!visible) return;
@@ -105,12 +118,20 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
     return mount.source !== blank;
   }
   function reload() {
-    browserStore.patchTab(id, { loading: true, error: null });
     if (crashed || blocked.current || mount.source === blank) {
+      currentView.current = committed.current = null;
+      history.current = nativeBrowser ? 'dirty' : 'trusted';
       started.current = blocked.current = false;
+      browserStore.patchTab(id, { loading: true, error: null, canGoBack: false, canGoForward: false });
       setMount(newMount(mount.key + 1, tab.url));
       setCrashed(false);
-    } else web.current?.reload();
+    } else {
+      browserStore.patchTab(id, { loading: true, error: null });
+      web.current?.reload();
+    }
+  }
+  function openExternal() {
+    void openBrowserAsync(tab.url).catch(() => browserStore.setNotice(sessionId, '外部ブラウザを開けませんでした'));
   }
   function confirmClear() {
     const message = nativeBrowser
@@ -140,15 +161,16 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
         originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
         setSupportMultipleWindows={false} javaScriptCanOpenWindowsAutomatically={false} mixedContentMode="never"
         onLayout={e => {
-          if (!nativeBrowser || mount.source !== blank || hardening.current === mount.key) return;
-          hardening.current = mount.key;
+          if (!nativeBrowser || mount.source !== blank || currentView.current) return;
           // WebView's imperative ref is not a host node. onLayout targets the Fabric RNCWebViewWrapper.
           const tag = findNodeHandle(e.currentTarget);
           const error = 'ブラウザの権限を制限できませんでした';
           if (tag == null) return fail(error);
+          const view = { key: mount.key, tag };
+          currentView.current = view;
           void nativeBrowser.harden(tag).then(() => {
-            setMount(current => current === mount ? { ...mount, source: { uri: mount.uri } } : current);
-          }, () => { if (hardening.current === mount.key) fail(error); });
+            if (isCurrentView(currentView.current, view)) setMount({ ...mount, source: { uri: mount.uri } });
+          }, () => { if (isCurrentView(currentView.current, view)) fail(error); });
         }}
         onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
           if (initialBlank(url)) return true;
@@ -157,8 +179,11 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
           if (reason) browserStore.setNotice(sessionId, reason);
           return !reason;
         }}
-        onNavigationStateChange={({ url, title, canGoBack, canGoForward }) => {
-          if (allowNavigation(url)) browserStore.patchTab(id, { url, title: title || '', canGoBack, canGoForward });
+        onNavigationStateChange={event => {
+          if (!allowNavigation(event.url)) return;
+          const { phase, canGoBack, canGoForward } = navigationHistory(history.current, event);
+          history.current = phase;
+          browserStore.patchTab(id, { url: event.url, title: event.title || '', canGoBack, canGoForward });
         }}
         onLoadStart={({ nativeEvent: { url, loading } }) => {
           if (!allowNavigation(url)) return;
@@ -168,8 +193,15 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
           started.current = true;
         }}
         onLoadProgress={e => setProgress(e.nativeEvent.progress)}
-        onLoadEnd={({ nativeEvent: { url } }) => {
-          if (allowNavigation(url)) browserStore.patchTab(id, { url, loading: false });
+        onLoadEnd={({ nativeEvent }) => {
+          const { url, title } = nativeEvent;
+          if ('code' in nativeEvent || !allowNavigation(url)) return;
+          if (history.current === 'dirty') {
+            web.current?.clearHistory?.();
+            history.current = 'cleared';
+          }
+          committed.current = { url, title: title || '' };
+          browserStore.patchTab(id, { url, loading: false });
         }}
         onError={e => { e.preventDefault(); fail('ページを読み込めませんでした'); }}
         onHttpError={e => fail(`ページを読み込めませんでした（HTTP ${e.nativeEvent.statusCode}）`)}
@@ -183,10 +215,11 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
       {visible && tab.error && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center',
         backgroundColor: theme.bg, padding: 24, gap: 16 }]}>
         <Text accessibilityRole="alert" style={{ ...fontStyle('500'), fontSize: 15, color: theme.fg }}>{tab.error}</Text>
-        <PrimaryButton label="再読み込み" onPress={reload} />
+        <PrimaryButton label="再読み込み" onPress={reload} style={{ paddingHorizontal: 24 }} />
+        <PrimaryButton label="外部ブラウザで開く" tone="quiet" onPress={openExternal} style={{ paddingHorizontal: 24 }} />
       </View>}
     </View>
-    {visible && <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 4,
+    <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 4,
       borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.line }}>
       <Action icon={ChevronLeft} label="戻る" disabled={!canGoBack} onPress={() => web.current?.goBack()} />
       <Action icon={ChevronRight} label="進む" disabled={!canGoForward} onPress={() => web.current?.goForward()} />
@@ -194,28 +227,34 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
         web.current?.stopLoading();
         browserStore.patchTab(id, { loading: false });
       }} /> : <Action icon={RotateCw} label="再読み込み" onPress={reload} />}
-      <Action icon={ExternalLink} label="外部ブラウザで開く" onPress={() => {
-        void openBrowserAsync(tab.url).catch(() => browserStore.setNotice(sessionId, '外部ブラウザを開けませんでした'));
-      }} />
+      <Action icon={ExternalLink} label="外部ブラウザで開く" onPress={openExternal} />
       <Action icon={Trash2} label="ブラウザデータを消去" disabled={crashed || mount.source === blank} onPress={confirmClear} />
-    </View>}
+    </View>
   </View>;
 }
 
 export function BrowserHost() {
   const { theme } = useTheme();
   const state = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
+  const lastSession = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (state.shownSessionId) lastSession.current = state.shownSessionId;
+  }, [state.shownSessionId]);
   if (!state.tabs.length) return null;
-  const session = state.shownSessionId;
-  const tabs = state.tabs.filter(tab => tab.sessionId === session);
-  const active = session ? tabs.find(tab => tab.id === state.activeTabBySession.get(session)) : undefined;
+  // Keep the same chrome while minimized so Chromium doesn't reflow the page.
+  const session = state.shownSessionId ?? lastSession.current;
+  const header = state.tabs.find(tab => session && tab.id === state.activeTabBySession.get(session)) ?? state.tabs[0];
+  const tabs = state.tabs.filter(tab => tab.sessionId === header.sessionId);
+  const active = state.shownSessionId ? header : undefined;
   return <SafeAreaView style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, backgroundColor: theme.bg }]}
     pointerEvents={active ? 'auto' : 'none'} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
     accessibilityElementsHidden={!active}>
-    {active && <Header active={active} tabs={tabs} />}
-    {active && <BrowserNotice message={state.notice.get(active.sessionId)} />}
+    <Header active={header} tabs={tabs} />
     <View style={{ flex: 1 }}>
       {state.tabs.map(tab => <Page key={tab.id} tab={tab} visible={active?.id === tab.id} />)}
+      {active && <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
+        <BrowserNotice message={state.notice.get(active.sessionId)} />
+      </View>}
     </View>
   </SafeAreaView>;
 }
