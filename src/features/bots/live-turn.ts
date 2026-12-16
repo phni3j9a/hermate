@@ -55,7 +55,8 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
   if (l.generating && type.startsWith('message.')) l = { ...l, generating: undefined };
   switch (type) {
     case 'message.start':
-      if (p.turn_id && p.turn_id === l.turnId && l.started) return l;
+      // a replayed start of a turn already joined (e.g. via its interim) keeps the sealed segments
+      if (p.turn_id && p.turn_id === l.turnId) return l.started ? l : { ...l, started: true };
       return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, segStart: l.text.length, offset: 0, paragraph: true };
     case 'reasoning.delta': case 'thinking.delta': return l;
     case 'message.interim': case 'message.delta':

@@ -97,6 +97,12 @@ frame('message.interim', { ...delta, already_streamed: true });
 frame('message.interim', { ...delta, already_streamed: true });
 frame('message.interim', { turn_id: 'a', segment: 2, already_streamed: true, text: '続き' });
 assert.equal(l.text, '🔍確認\n\n続き');
+// a replay of that turn's start and earlier segments must not rewind the sealed ones
+frame('message.start', { turn_id: 'a' });
+frame('message.delta', { turn_id: 'a', segment: 0, offset: 0, text: '調べます' });
+frame('message.interim', { turn_id: 'a', segment: 0, already_streamed: false, text: '調べます' });
+frame('message.delta', { turn_id: 'a', segment: 3, offset: 0, text: '結果' });
+assert.equal(l.text, '🔍確認\n\n続き\n\n結果');
 
 // Unstamped commentary still separates paragraphs, without deduping by text alone.
 l = newLive('b', 1);

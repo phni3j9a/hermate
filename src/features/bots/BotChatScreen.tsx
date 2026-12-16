@@ -131,7 +131,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
   const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
-  const openSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
+  const openSeq = useRef(0), loadSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
@@ -169,13 +169,16 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const load = useCallback(async (id: string, fresh: boolean) => {
     const owner = storedSid.current;
     const settled = new Set(tailRef.current.filter((x) => 'done' in x && x.done).map(tailKey));
+    const seq = ++loadSeq.current;
     const res = await readPage(id, owner);
-    if (!res) return;
+    // reading through hidden pages takes a while: a newer load that finished first must not be overwritten
+    if (!res || seq !== loadSeq.current) return;
     const page = res.rows;
     const first = page.find((r) => r.row_id != null)?.row_id;
     setHistory((old) => {
       if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
-        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page] };
+        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page],
+          cursor: old.rows.some((r) => r.row_id != null && r.row_id < first) ? old.cursor : res.cursor };
       return { ...res, sessionId: owner };
     });
     setTail((t) => settleTail(t, page, settled, fresh));
