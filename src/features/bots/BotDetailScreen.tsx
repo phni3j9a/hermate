@@ -12,7 +12,8 @@ import { appPhase } from '../../hermes/connectors/connectors-format';
 import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
 import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
-import type { ReasoningLevel } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
+import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
@@ -141,7 +142,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
           <Separator left={48} />
-          <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', { screen: 'Connectors' })} />
+          <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connectors'))} />
           <Separator left={48} />
           <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
           {showPush && <>

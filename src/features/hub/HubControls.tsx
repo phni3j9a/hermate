@@ -11,11 +11,11 @@ import { updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 
 export const FEATURES = {
-  chat: { label: 'チャット', rest: 'message-circle', open: 'message-circle-fill', screen: 'HubChat' },
-  bots: { label: 'ボット', rest: 'face', open: 'face-fill', screen: 'HubBots' },
-  connectors: { label: 'コネクタ', rest: 'plug', open: 'plug-fill', screen: 'HubConnectors' },
-  rateLimits: { label: 'レート制限', rest: 'activity', open: 'activity', screen: 'HubRateLimits' },
-  settings: { label: '設定', rest: 'settings', open: 'settings', screen: 'HubSettings' },
+  chat: { label: 'チャット', rest: 'message-circle', open: 'message-circle-fill' },
+  bots: { label: 'ボット', rest: 'face', open: 'face-fill' },
+  connectors: { label: 'コネクタ', rest: 'plug', open: 'plug-fill' },
+  rateLimits: { label: 'レート制限', rest: 'activity', open: 'activity' },
+  settings: { label: '設定', rest: 'settings', open: 'settings' },
 } as const;
 
 export function AttentionDot({ border }: { border: string }) {
@@ -25,12 +25,15 @@ export function AttentionDot({ border }: { border: string }) {
 }
 
 export function moveLayout(key: 'pinnedTabs' | 'hubCardOrder', from: number, to: number) {
-  void updatePrefs(p => {
+  return updatePrefs(p => {
     const list = p[key];
     if (!list[from] || !list[to] || from === to) return {};
     AccessibilityInfo.announceForAccessibility(`${FEATURES[list[from]].label}、${list.length}件中${to + 1}番目`);
     return { [key]: moveItem(list, from, to) };
-  }).catch(() => {});
+  }).then(() => true, (error: unknown) => {
+    console.warn('並べ替えを保存できませんでした', error);
+    return false;
+  });
 }
 
 export function moveActions(index: number, count: number, onMove: (from: number, to: number) => void): Pick<PressableProps, 'accessibilityActions' | 'onAccessibilityAction'> {

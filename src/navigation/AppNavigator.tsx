@@ -2,12 +2,12 @@
 //   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
 //   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
 // Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
-import { DarkTheme, DefaultTheme, NavigationContainer, useFocusEffect, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, StackActions, useFocusEffect, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import { BackHandler, Text, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingTabBar, TextButton, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
@@ -15,7 +15,7 @@ import { shouldShowOnboarding } from '../features/auth/onboarding';
 import { SetupGuideScreen } from '../features/auth/SetupGuideScreen';
 import { SignInScreen } from '../features/auth/SignInScreen';
 import { WelcomeScreen } from '../features/auth/WelcomeScreen';
-import { getPrefs, loadPrefs, updatePrefs } from '../storage/prefs-store';
+import { getPrefs, loadPrefs, updatePrefs, usePrefs } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
 import { BotChatScreen } from '../features/bots/BotChatScreen';
@@ -62,7 +62,7 @@ import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState, useHermesClient } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { fontStyle, useTheme } from '../theme';
-import { startupTabRoute } from './hub-layout';
+import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, startupTabRoute } from './hub-layout';
 import { InHub, LayoutEdit, type EditMode } from './hub-mode';
 import type { BotsStackParamList, ChatStackParamList, HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
@@ -97,23 +97,55 @@ function BotsScreens() {
   );
 }
 
+// Reuse the same nested stack even when another Hub feature is above it on a later link.
+const hubFeatureId = () => 'singleton';
+
 function HubScreens() {
   const { theme } = useTheme();
   return (
     <InHub.Provider value={true}>
       <HubStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
-        <HubStack.Screen name="HubChat" component={ChatScreens} />
-        <HubStack.Screen name="HubBots" component={BotsScreens} />
-        <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} />
-        <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} />
-        <HubStack.Screen name="HubSettings" component={SettingsScreen} />
+        <HubStack.Screen name="HubChat" component={ChatScreens} getId={hubFeatureId} />
+        <HubStack.Screen name="HubBots" component={BotsScreens} getId={hubFeatureId} />
+        <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
     </InHub.Provider>
   );
 }
 
+// Retire the old owner before a conversation can be reopened in the other stack.
+function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof FloatingTabBar>) {
+  const { pinnedTabs } = usePrefs();
+  const previous = useRef(pinnedTabs);
+  React.useLayoutEffect(() => {
+    const before = previous.current;
+    if (before === pinnedTabs) return;
+    previous.current = pinnedTabs;
+    const focused = state.routes[state.index].name;
+    for (const id of before) {
+      if (pinnedTabs.includes(id)) continue;
+      const tab = FEATURE_TAB_ROUTE[id];
+      const stack = state.routes.find(route => route.name === tab)?.state;
+      if (stack?.key && stack.routes.length > 1) {
+        navigation.dispatch({ ...StackActions.popToTop(), target: stack.key });
+      }
+      if (focused === tab) navigation.navigate('Hub', { screen: 'HubHome', pop: true });
+    }
+    const hub = state.routes.find(route => route.name === 'Hub')?.state;
+    if (!hub?.key || hub.routes.length < 2) return;
+    const added = pinnedTabs.filter(id => !before.includes(id));
+    if (!added.some(id => hub.routes.some(route => route.name === FEATURE_HUB_ROUTE[id]))) return;
+    navigation.dispatch({ ...StackActions.popToTop(), target: hub.key });
+    const active = added.find(id => FEATURE_HUB_ROUTE[id] === hub.routes[hub.index ?? 0].name);
+    if (focused === 'Hub' && active) navigation.navigate(FEATURE_TAB_ROUTE[active]);
+  }, [navigation, pinnedTabs, state]);
+}
+
 function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
+  useFeatureOwnership(props);
   const hidden = useKeyboardHeight() > 0;
   const { mode, setMode } = useContext(LayoutEdit);
   const travel = TAB_ROW + useDockFoot() + (mode === 'tabs' ? 56 : 16);
@@ -134,7 +166,9 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   }));
   return (
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-      accessibilityElementsHidden={hidden} style={[{ position: 'absolute', bottom: 0, left: 0, right: 0, height: travel }, motion]}>
+      accessibilityElementsHidden={hidden} style={[StyleSheet.absoluteFill, mode !== 'tabs' && { top: undefined, height: travel }, motion]}>
+      {mode === 'tabs' && <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
+        accessibilityLabel="並べ替えを終了" onPress={() => setMode(null)} />}
       <FloatingTabBar {...props} dockedRoutes={DOCKED} />
     </Animated.View>
   );

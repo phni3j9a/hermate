@@ -9,7 +9,7 @@ import { useTheme } from '../../theme';
 import { moveActions } from './HubControls';
 
 export function useReorder(editing: boolean, order: FeatureId[], stepX: number, stepY: number,
-  onMove: (from: number, to: number) => void, onDragging?: (active: boolean) => void) {
+  onMove: (from: number, to: number) => Promise<boolean>, onDragging?: (active: boolean) => void) {
   const held = useSharedValue<FeatureId | null>(null);
   const target = useSharedValue(0);
   const preview = useSharedValue<FeatureId[] | null>(null);
@@ -30,7 +30,9 @@ export function useReorder(editing: boolean, order: FeatureId[], stepX: number, 
   const finish = (from: number, to: number) => {
     if (!session.live) return;
     onDragging?.(false);
-    if (from !== to) onMove(from, to);
+    if (from !== to) void onMove(from, to).then(saved => {
+      if (!saved && session.live && !held.value) preview.value = null;
+    });
   };
   return { order, held, target, preview, stepX, stepY, begin, finish, onMove };
 }

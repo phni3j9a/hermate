@@ -17,6 +17,8 @@ import {
 import type { GroupsStateResult, RoomContext, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
 import { isLead, memberName, routingLabel } from '../../hermes/groups/group-format';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { ChatDialog, DialogAction } from '../chat/parts';
@@ -239,7 +241,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
           run(async () => {
             await api.disband(room!);
             // popTo drops Group and GroupDetail of the disbanded room from the stack (navigate would push a new Main).
-            navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotsHome', pop: true } });
+            navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotsHome', pop: true }));
           })
         }
       />

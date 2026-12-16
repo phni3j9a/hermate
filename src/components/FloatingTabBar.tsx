@@ -84,15 +84,6 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
   const focused = state.routes[state.index];
   const docked = dockedRoutes.includes(focused.name === 'Hub' ? getFocusedRouteNameFromRoute(focused) ?? 'HubHome' : focused.name);
   const active = visible.some(route => route.key === focused.key) ? focused.key : visible[visible.length - 1].key;
-  // Redirect only when the focused feature *loses* its pin, not on links to already hidden tabs.
-  const previous = useRef(pinnedTabs);
-  useEffect(() => {
-    const id = featureOfRoute(focused.name);
-    if (id && previous.current.includes(id) && !pinnedTabs.includes(id)) {
-      navigation.navigate('Hub', { screen: 'HubHome', pop: true });
-    }
-    previous.current = pinnedTabs;
-  }, [focused.name, navigation, pinnedTabs]);
   // tab cells by route key (onLayout), and the pill: its x on the UI thread, hidden until first placed
   const cells = useRef(new Map<string, { x: number; width: number }>()).current;
   const placed = useRef(false);

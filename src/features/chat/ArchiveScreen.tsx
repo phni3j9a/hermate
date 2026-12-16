@@ -7,6 +7,8 @@ import {
   BottomSheet, EmptyState, HeaderBack, KeyValue, PrimaryButton, PillButton, PressableRow, ScreenHeader, SectionLabel, Spinner, useHeaderPad,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { useSessions } from './hooks/useSessions';
@@ -83,7 +85,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
       body={'履歴でチャットのメニューから\n「アーカイブ」を選ぶと、ここに移ります。'} style={{ paddingBottom: 80 }}>
       <PrimaryButton label="履歴を開く" tone="quiet" style={{ marginTop: 14, height: 48, paddingHorizontal: 22 }}
         // popTo reuses the Main beneath (navigate would push a second set of tabs); pop returns the Chat stack to Home
-        onPress={() => navigation.popTo('Main', { screen: 'Chat', params: { screen: 'ChatHome', params: { openHistory: true }, pop: true } })} />
+        onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'chat', { screen: 'ChatHome', params: { openHistory: true }, pop: true }))} />
     </EmptyState>
   );
 
@@ -163,7 +165,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
                 <View style={{ flexDirection: 'row' }}>
                   <DialogAction label="チャットを開く" icon="message-circle" onPress={() => {
                     close();
-                    navigation.popTo('Main', { screen: 'Chat', params: { screen: 'ChatThread', params: { storedSessionId: sheet.id }, initial: false } });
+                    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'chat', { screen: 'ChatThread', params: { storedSessionId: sheet.id } }));
                   }} />
                 </View>
                 <View style={{ flexDirection: 'row', gap: 8 }}>

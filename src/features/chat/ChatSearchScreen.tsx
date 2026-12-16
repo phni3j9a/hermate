@@ -5,6 +5,8 @@ import React, { useRef } from 'react';
 import { AccessibilityInfo, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState, HeaderBack, PillButton, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { SEARCH_LIMIT } from './logic/api';
@@ -48,7 +50,7 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
 
   const open = (r: SessionSummary) => {
     void search.addRecent(search.query);
-    navigation.popTo('Main', { screen: 'Chat', params: { screen: 'ChatThread', params: { storedSessionId: r.id, searchQuery: q }, initial: false } });
+    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'chat', { screen: 'ChatThread', params: { storedSessionId: r.id, searchQuery: q } }));
   };
   const forget = (t: string) => {
     void search.removeRecent(t);

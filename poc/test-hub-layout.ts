@@ -2,13 +2,33 @@
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import {
-  DEFAULT_PINNED_TABS, FEATURE_IDS, FEATURE_TAB_ROUTE, cardMenu, dragSlotAt, featureOfRoute, hubAttention, moveItem,
+  DEFAULT_PINNED_TABS, FEATURE_IDS, FEATURE_TAB_ROUTE, cardMenu, dragSlotAt, featureLink, featureOfRoute, hubAttention, moveItem,
   normalizeHubCardOrder, normalizePinnedTabs, pinFeature, replacePinned, startupTabRoute, tabBarGeometry,
   tabMenu, unpinFeature, visibleTabRoutes,
 } from '../src/navigation/hub-layout';
 import { enterDemoAccount } from '../src/storage/account-data';
 
 const defaults = ['chat', 'bots'] as const;
+for (const [feature, tab, hub] of [
+  ['chat', 'Chat', 'HubChat'], ['bots', 'Bots', 'HubBots'], ['connectors', 'Connectors', 'HubConnectors'],
+  ['rateLimits', 'RateLimitsTab', 'HubRateLimits'], ['settings', 'SettingsTab', 'HubSettings'],
+] as const) {
+  assert.deepEqual(featureLink([feature], feature), { screen: tab, params: undefined });
+  assert.deepEqual(featureLink([], feature), { screen: 'Hub', params: { screen: hub, params: undefined, initial: false } });
+}
+const thread = { screen: 'ChatThread', params: { storedSessionId: 'session', searchQuery: 'text' } } as const;
+const bot = { screen: 'BotChat', params: { profile: 'profile' } } as const;
+assert.deepEqual(featureLink(defaults, 'chat', thread), { screen: 'Chat', params: { ...thread, initial: false } });
+assert.deepEqual(featureLink(['bots'], 'chat', thread), {
+  screen: 'Hub', params: { screen: 'HubChat', initial: false, params: { ...thread, initial: false } },
+});
+assert.deepEqual(featureLink(defaults, 'bots', bot), { screen: 'Bots', params: { ...bot, initial: false } });
+assert.deepEqual(featureLink(['chat'], 'bots', bot), {
+  screen: 'Hub', params: { screen: 'HubBots', initial: false, params: { ...bot, initial: false } },
+});
+assert.deepEqual(featureLink(['chat'], 'bots', { screen: 'BotsHome', pop: true }), {
+  screen: 'Hub', params: { screen: 'HubBots', initial: false, params: { screen: 'BotsHome', pop: true, initial: false } },
+});
 const full = ['chat', 'bots', 'settings', 'rateLimits'] as const;
 for (const raw of [undefined, null, {}, 'chat', [], [false, 'Hub', '__proto__']]) {
   assert.deepEqual(normalizePinnedTabs(raw), defaults);
@@ -87,10 +107,14 @@ for (const width of [-1, 0, 1, 50, NaN]) {
 }
 
 const key = 'hermate.prefs.v1';
+let failSave = false;
 const disk = new Map([[key, JSON.stringify({ pinnedTabs: ['chat', 'bad', 'chat', 'bots'], hubCardOrder: ['chat', 4] })]]);
 mock.module('@react-native-async-storage/async-storage', () => ({ default: {
   getItem: async (k: string) => disk.get(k) ?? null,
-  setItem: async (k: string, value: string) => { disk.set(k, value); },
+  setItem: async (k: string, value: string) => {
+    if (failSave) throw new Error('storage full');
+    disk.set(k, value);
+  },
 } }));
 const { DEFAULT_PREFS, getPrefs, loadPrefs, updatePrefs, setPinnedTabs, setHubCardOrder, resetNavLayout } =
   await import('../src/storage/prefs-store');
@@ -127,5 +151,9 @@ assert.deepEqual(getPrefs(), stored());
 await resetNavLayout();
 assert.deepEqual(stored().pinnedTabs, defaults);
 assert.deepEqual(stored().hubCardOrder, FEATURE_IDS);
+assert.deepEqual(getPrefs(), stored());
+failSave = true;
+await assert.rejects(setPinnedTabs(pins), /storage full/);
+await assert.rejects(setHubCardOrder(cards), /storage full/);
 assert.deepEqual(getPrefs(), stored());
 console.log('hub-layout: OK');

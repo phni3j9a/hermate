@@ -1,3 +1,5 @@
+import type { HubStackParamList, MainTabParamList, RootStackParamList } from './types';
+
 export const FEATURE_IDS = ['chat', 'bots', 'connectors', 'rateLimits', 'settings'] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export const MIN_PINNED = 1;
@@ -6,10 +8,23 @@ export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['chat', 'bots'];
 export const DEFAULT_HUB_CARD_ORDER = FEATURE_IDS;
 
 export type TabRouteName = 'Chat' | 'Bots' | 'Connectors' | 'RateLimitsTab' | 'SettingsTab';
-export const FEATURE_TAB_ROUTE: Record<FeatureId, TabRouteName> = {
+export const FEATURE_TAB_ROUTE = {
   chat: 'Chat', bots: 'Bots', connectors: 'Connectors', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
-};
+} as const satisfies Record<FeatureId, TabRouteName>;
+export const FEATURE_HUB_ROUTE = {
+  chat: 'HubChat', bots: 'HubBots', connectors: 'HubConnectors', rateLimits: 'HubRateLimits', settings: 'HubSettings',
+} as const satisfies Record<FeatureId, Exclude<keyof HubStackParamList, 'HubHome'>>;
 export const HUB_ROUTE = 'Hub';
+
+// Keep both HubHome and the feature's list underneath a deep link, even on cold start.
+export function featureLink<F extends FeatureId>(pinned: readonly FeatureId[], feature: F,
+  child?: MainTabParamList[(typeof FEATURE_TAB_ROUTE)[F]]): NonNullable<RootStackParamList['Main']> {
+  const params = child ? { ...child, initial: false } : undefined;
+  return (pinned.includes(feature)
+    ? { screen: FEATURE_TAB_ROUTE[feature], params }
+    : { screen: HUB_ROUTE, params: { screen: FEATURE_HUB_ROUTE[feature], params, initial: false } }
+  ) as NonNullable<RootStackParamList['Main']>;
+}
 
 export function featureOfRoute(name: string): FeatureId | undefined {
   return FEATURE_IDS.find((id) => FEATURE_TAB_ROUTE[id] === name);

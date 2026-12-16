@@ -4,7 +4,7 @@ import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler'
 import {
   AppIcon, Card, ConfirmDialog, PillButton, ScreenHeader, Tap, TextButton, useDockPad, useHeaderPad, useTabAttention,
 } from '../../components';
-import { FEATURE_TAB_ROUTE, hubAttention, type FeatureId } from '../../navigation/hub-layout';
+import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, hubAttention, type FeatureId } from '../../navigation/hub-layout';
 import { LayoutEdit } from '../../navigation/hub-mode';
 import type { HubStackScreenProps } from '../../navigation/types';
 import { resetNavLayout, usePrefs } from '../../storage/prefs-store';
@@ -28,7 +28,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const menu = useLayoutMenu('cards');
   const open = (id: FeatureId) => {
     if (pinnedTabs.includes(id)) navigation.navigate(FEATURE_TAB_ROUTE[id]);
-    else navigation.push(FEATURES[id].screen);
+    else navigation.push(FEATURE_HUB_ROUTE[id]);
   };
   const done = () => setMode(null);
   // Use the tallest measured label for every row; invalidate it when wrapping changes.
