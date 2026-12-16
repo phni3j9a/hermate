@@ -35,7 +35,6 @@ import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { BusyQueue } from './thread/BusyQueue';
 import { chatAlert, isQuotaError } from '../rate-limits/logic';
-import { RateAlertPill } from '../rate-limits/RateAlertPill';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
@@ -452,7 +451,6 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         bottom={bottom}
         onHeight={setDock}
         notice={<>
-          <RateAlertPill limits={limits} onPress={() => setContextOpen(true)} />
           {notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
           <BusyQueue queue={queue} text={typed} hasAttachments={!!draft.items.length} canSend={canSend}
             onReserve={submit} onSteered={() => { setText(''); showFlash('実行中の依頼に補足しました'); }} />
