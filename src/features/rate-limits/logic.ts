@@ -16,7 +16,8 @@ export type RateAccount = {
 export type RateProvider = {
   slug: string; name: string; isCurrent: boolean; windows: RateWindow[]; accounts: RateAccount[];
   limit: { scope: 'account' | 'models'; resetsAtMs: number | null; models: Record<string, number | null> } | null;
-  isLimited: boolean; limitedUntilMs: number | null;
+  accountLimited: boolean; accountLimitedUntilMs: number | null;
+  limitedModel: string | null; isLimited: boolean; limitedUntilMs: number | null;
   plan: string | null; pausedReason: string | null; creditsPay: boolean | null;
   onDemand: boolean; unavailable: boolean; modelShares: { modelId: string; percent: number }[];
   warnUsedPercent: number | null; dangerUsedPercent: number | null; summaryLabel: string | null;
@@ -70,6 +71,13 @@ function windows(raw: unknown, now: number, gauges = false) {
     return [window];
   }).sort((a, b) => order[a.kind] - order[b.kind]);
 }
+function overlaps(a: RateWindow, b: RateWindow) {
+  if (a.scope !== b.scope) return false;
+  if (a.label.toLowerCase() === b.label.toLowerCase()) return true;
+  // Day/Today, Week/Weekly, etc. Model-specific weeks can cover different families.
+  const length = duration(a.label)[1];
+  return a.scope === 'account' && length > 0 && length === duration(b.label)[1];
+}
 function accountRows(raw: unknown, now: number): RateAccount[] {
   return rows(raw).flatMap((a, i): RateAccount[] => {
     const id = text(a.id), state = a.state;
@@ -86,6 +94,14 @@ function limitOf(raw: unknown): RateProvider['limit'] {
   return { scope, resetsAtMs: timestamp(l.resets_at), models };
 }
 
+export function hasUsageData(data: unknown) {
+  return rows(obj(data).providers).some(p => [p.usage, p.limit, p.plan_usage].some(v => Object.keys(obj(v)).length > 0));
+}
+
+function latestRelease(stops: (number | null)[]) {
+  return stops.length && stops.every(n => n !== null) ? Math.max(...stops) : null;
+}
+
 export function normalizeProviders(data: unknown, now = Date.now(), provider?: string | null, model?: string | null): RateProvider[] {
   const result = obj(data), providers = rows(result.providers);
   const current = text(provider) ?? text(result.provider) ?? text(providers.find(p => p.is_current === true)?.slug);
@@ -97,7 +113,10 @@ export function normalizeProviders(data: unknown, now = Date.now(), provider?: s
     const plan = obj(p.plan_usage).kind === 'usage_window' ? obj(p.plan_usage) : {};
     const limit = limitOf(p.limit), accounts = accountRows(usage.accounts, now);
     const gauges = windows(plan.gauges, now, true);
-    const ws = accounts.length ? [] : gauges.length ? gauges : windows(usage.windows, now);
+    // Pool windows are per-login; plan gauges are independent of that pool.
+    const legacy = accounts.length ? [] : windows(usage.windows, now);
+    const ws = [...gauges, ...legacy.filter(w => !gauges.some(g => overlaps(g, w)))]
+      .sort((a, b) => order[a.kind] - order[b.kind]);
     const unavailable = usage.unavailable === true, onDemand = usage.on_demand === true;
     const modelShares = rows(usage.model_shares).flatMap(s => {
       const modelId = text(s.model_id), share = percent(s.percent);
@@ -105,11 +124,19 @@ export function normalizeProviders(data: unknown, now = Date.now(), provider?: s
     });
     if (!ws.length && !accounts.length && !limit && !unavailable && !onDemand && !modelShares.length && !text(plan.paused_reason) && typeof plan.credits_pay !== 'boolean') return [];
     const isCurrent = slug === current;
-    const stops = ws.filter(w => w.scope === 'account' && w.remainingPercent === 0).map(w => w.resetsAtMs);
+    const stops: (number | null)[] = [];
+    if (!accounts.length) {
+      for (const w of ws) if (w.scope === 'account' && w.remainingPercent === 0) stops.push(w.resetsAtMs);
+    } else if (accounts.every(a => a.state === 'limited' || a.state === 'unavailable')) {
+      const releases = accounts.flatMap(a => a.state === 'limited' && a.resetsAtMs !== null ? [a.resetsAtMs] : []);
+      stops.push(releases.length ? Math.min(...releases) : null);
+    }
     if (limit?.scope === 'account') stops.push(limit.resetsAtMs);
-    if (isCurrent && modelId && limit?.scope === 'models' && Object.hasOwn(limit.models, modelId)) stops.push(limit.models[modelId]);
+    const accountLimited = stops.length > 0, accountLimitedUntilMs = latestRelease(stops);
+    const limitedModel = isCurrent && modelId && limit?.scope === 'models' && Object.hasOwn(limit.models, modelId) ? modelId : null;
+    if (limitedModel && limit) stops.push(limit.models[limitedModel]);
     return [{ slug, name: text(p.name) ?? slug, isCurrent, accounts, windows: ws, limit,
-      isLimited: stops.length > 0, limitedUntilMs: stops.length && stops.every(n => n !== null) ? Math.max(...stops) : null,
+      accountLimited, accountLimitedUntilMs, limitedModel, isLimited: stops.length > 0, limitedUntilMs: latestRelease(stops),
       plan: text(plan.plan), pausedReason: text(plan.paused_reason), creditsPay: typeof plan.credits_pay === 'boolean' ? plan.credits_pay : null,
       onDemand, unavailable, modelShares, warnUsedPercent: percent(usage.warn_used_percent), dangerUsedPercent: percent(usage.danger_used_percent),
       summaryLabel: text(usage.summary_label) }];
@@ -162,7 +189,8 @@ export function formatAbsoluteReset(ms: number) {
   return `${d.getMonth() + 1}月${d.getDate()}日(${'日月火水木金土'[d.getDay()]}) ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 export function isQuotaError(error: unknown) {
-  const e = obj(error);
-  return [error, e.message, e.reason, e.code, e.status, e.error, e.text, e.failure_reason, obj(e.data).reason].some(v =>
+  const e = obj(error), surface = obj(e.error_surface);
+  if (e.failure_reason === 'billing' || surface.code === 'usage_window' || surface.usage_limit != null) return true;
+  return [error, surface.code, e.message, e.reason, e.code, e.status, e.error, e.text, e.failure_reason, obj(e.data).reason].some(v =>
     v === 429 || typeof v === 'string' && /\b429\b|quota|rate[ _-]?limit|too many requests|利用上限|レート制限/i.test(v));
 }

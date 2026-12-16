@@ -184,8 +184,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const limits = useRateLimits({ profile: chatProfile(), sessionId: state.sessionId, provider, model });
   useEffect(() => {
     if (!chat.error) setDismissed(null);
-    else if (isQuotaError(chat.error)) void limits.refresh();
-  }, [chat.error, limits.refresh]);
+    else if (isQuotaError(chat.error)) limits.refreshOnQuota();
+  }, [chat.error, limits.refreshOnQuota]);
   const notice = chat.error && chat.error !== dismissed ? friendlyError(chat.error) : null;
   const modelName = model ? shortModelName(model) : '既定のモデル';
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;

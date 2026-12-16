@@ -475,7 +475,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         }
       } else setOwn(next);
     } catch (e) {
-      if (isQuotaError(e)) void limits.refresh();
+      if (isQuotaError(e)) limits.refreshOnQuota();
       if (current()?.submission === submission) setOwn(null);
       const reason = jsonRpcErrorReason(e);
       const problem = reserve && typeof reason === 'string' ? refusal(reason) : null;
@@ -491,7 +491,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       sendLock.current = false;
       setSending(false);
     }
-  }, [canWrite, client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refresh]);
+  }, [canWrite, client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refreshOnQuota]);
   /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
    *  attachments staged again). */
   const retryMine = useCallback((key: string) => {

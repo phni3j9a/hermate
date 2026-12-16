@@ -5,7 +5,7 @@ import type { ModelOptionsParams, ModelOptionsResult } from '../../hermes/vendor
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { scopeOf } from '../../storage/account-scope';
 import { chatProfile } from '../chat/logic/api';
-import { isQuotaError, mergePickerUsage, normalizeProviders, normalizeSession, onDemandSlugs } from './logic';
+import { hasUsageData, isQuotaError, mergePickerUsage, normalizeProviders, normalizeSession, onDemandSlugs } from './logic';
 
 export type RateLimitParams = {
   profile?: string | null; sessionId?: string | null; provider?: string | null; model?: string | null;
@@ -13,36 +13,52 @@ export type RateLimitParams = {
 type PickerParams = ModelOptionsParams & { picker_usage?: true };
 type Snapshot = {
   data: ModelOptionsResult | null; checkedAt: number | null; pending: boolean; error: string | null;
-  stats: { payload: unknown; at: number } | null;
+  retry: boolean; sessionLoading: boolean; sessionError: boolean; stats: { payload: unknown; at: number } | null;
 };
 const ttl = 5 * 60_000;
 function createStore(client: HermesClient, owner: ReturnType<typeof currentAccount>, profile: string, sessionId: string | null) {
-  let snapshot: Snapshot = { data: null, checkedAt: null, pending: false, error: null, stats: null };
-  let attempted = -Infinity, request = 0, unsubscribe: (() => void) | undefined;
+  const empty: Snapshot = { data: null, checkedAt: null, pending: false, error: null, stats: null,
+    retry: false, sessionLoading: !!sessionId, sessionError: false };
+  let snapshot = empty;
+  let attempted = -Infinity, quotaAt = -Infinity, request = 0, statsRequest = 0;
+  let unsubscribe: (() => void) | undefined;
   const listeners = new Set<() => void>();
   function update(patch: Partial<Snapshot>) {
     snapshot = { ...snapshot, ...patch };
     for (const fn of listeners) fn();
   }
   function ingest(payload: unknown) {
-    if (!payload || typeof payload !== 'object' || !('rate_limit' in payload || 'plan_gauge' in payload)) return;
-    update({ stats: { payload, at: Date.now() } });
+    ++statsRequest; // A live tick supersedes an older session.stats RPC.
+    update({ stats: { payload, at: Date.now() }, sessionLoading: false, sessionError: false });
   }
-  async function load(force = false) {
-    if (currentAccount() !== owner || client.getSnapshot().state !== 'connected') return;
-    if (!force && (snapshot.pending || Date.now() - attempted < ttl)) return;
-    const n = ++request, previous = snapshot.stats;
+  async function load(mode: 'auto' | 'refresh' | 'retry' = 'auto') {
+    if (currentAccount() !== owner || client.getSnapshot().state !== 'connected' || snapshot.pending) return;
+    if (mode === 'auto' && (snapshot.retry || Date.now() - attempted < ttl)) return;
+    if (mode === 'retry' && !snapshot.retry) return;
+    const n = ++request, first = attempted === -Infinity;
+    const force = mode === 'refresh';
     attempted = Date.now();
-    update({ pending: true, error: null });
+    update({ pending: true, error: null, retry: false });
     const params = { profile, ...(sessionId && { session_id: sessionId }) };
     // session.stats is optional; never create or resume a session, or replace a newer live tick.
-    if (sessionId) void client.readRpc('session.stats', params).then(value => {
-      if (request === n && previous === snapshot.stats) ingest(value);
-    }).catch(() => {});
+    if (sessionId && mode !== 'retry') {
+      const id = ++statsRequest;
+      update({ sessionLoading: true, sessionError: false });
+      void client.readRpc('session.stats', params).then(value => {
+        if (id === statsRequest) ingest(value);
+      }).catch(() => {
+        if (id === statsRequest) update({ sessionLoading: false, sessionError: true });
+      });
+    }
     try {
       let data = await client.readRpc<ModelOptionsResult>('model.options', { ...params, ...(force && { refresh: true }) });
       if (n !== request || owner !== currentAccount()) return;
       if (!Array.isArray(data?.providers)) throw Error('invalid model.options');
+      // The first inventory can precede the gateway's background usage fetch.
+      if (first && !hasUsageData(data)) {
+        update({ pending: false, retry: true });
+        return;
+      }
       let error = null;
       if (onDemandSlugs(data).length) {
         try {
@@ -61,15 +77,29 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
       if (n === request) update({ pending: false, error: '利用状況を取得できませんでした' });
     }
   }
-  const refresh = () => load(true);
+  const refresh = () => load('refresh');
+  function refreshOnQuota() {
+    if (snapshot.pending || Date.now() - quotaAt < 10_000) return;
+    quotaAt = Date.now();
+    void refresh();
+  }
+  function invalidate() {
+    ++request;
+    ++statsRequest;
+    attempted = quotaAt = -Infinity;
+    update(empty);
+    if (listeners.size) void refresh();
+  }
   function subscribe(fn: () => void) {
     listeners.add(fn);
     if (sessionId && !unsubscribe) unsubscribe = client.onEvent(e => {
       if (currentAccount() !== owner || e.replayed || e.session_id !== sessionId || (e.profile && e.profile !== profile)) return;
       const type: string = e.type;
-      if (type === 'session.usage' || type === 'session.stats') ingest(e.payload);
+      const payload = e.payload;
+      if ((type === 'session.usage' || type === 'session.stats') && payload && typeof payload === 'object'
+        && ('rate_limit' in payload || 'plan_gauge' in payload)) ingest(payload);
       const failed = type === 'error' || (type === 'message.complete' && (e.payload as { status?: string })?.status === 'error');
-      if (failed && isQuotaError(e.payload)) void refresh();
+      if (failed && isQuotaError(e.payload)) refreshOnQuota();
     });
     return () => {
       listeners.delete(fn);
@@ -77,11 +107,17 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
     };
   }
   const expired = () => !listeners.size && Date.now() - attempted >= ttl;
-  return { subscribe, getSnapshot: () => snapshot, load, refresh, expired };
+  return { subscribe, getSnapshot: () => snapshot, load, refresh, refreshOnQuota, expired, invalidate, client, profile };
 }
 
 // The account object changes even on demo exit/re-entry. Old requests only ever update their own store.
 const cache = new WeakMap<ReturnType<typeof currentAccount>, Map<string, ReturnType<typeof createStore>>>();
+export function invalidateRateLimits(client: HermesClient, profile = chatProfile()) {
+  for (const store of cache.get(currentAccount())?.values() ?? []) {
+    if (store.client === client && store.profile === profile) store.invalidate();
+  }
+}
+
 export function useRateLimits(params: RateLimitParams = {}) {
   const client = useHermesClient(), auth = useAuthState();
   const owner = useSyncExternalStore(onAccountChange, currentAccount);
@@ -94,9 +130,14 @@ export function useRateLimits(params: RateLimitParams = {}) {
     for (const [k, entry] of stores) if (entry.expired()) stores.delete(k);
     stores.set(key, store = createStore(client, owner, profile, sessionId));
   }
-  const { data, pending, checkedAt, error, stats } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const { data, pending, checkedAt, error, stats, retry, sessionLoading, sessionError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const offline = auth.state !== 'connected';
   useEffect(() => { if (!offline) void store.load(); }, [offline, store]);
+  useEffect(() => {
+    if (offline || !retry) return;
+    const timer = setTimeout(() => void store.load('retry'), 3000);
+    return () => clearTimeout(timer);
+  }, [offline, retry, store]);
   const [, tick] = useState(0);
   const now = Date.now();
   const providers = normalizeProviders(data, now, params.provider, params.model);
@@ -111,6 +152,7 @@ export function useRateLimits(params: RateLimitParams = {}) {
   // Bot Chat has no model picker state of its own. Carry the session's resolved pair into details.
   const routeParams = { profile, sessionId: sessionId ?? undefined, provider: current?.slug ?? params.provider ?? undefined,
     model: params.model ?? (typeof data?.model === 'string' ? data.model : undefined) };
-  return { providers, current, routeParams, session, checkedAt, error, offline, now,
+  return { providers, current, routeParams, session, sessionLoading, sessionError, checkedAt, error, offline, now,
+    refreshOnQuota: store.refreshOnQuota,
     loading: !data && !offline && (pending || !error), refreshing: !!data && pending, refresh: store.refresh };
 }

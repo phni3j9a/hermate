@@ -26,10 +26,11 @@ export function RateLimitSummary({ limits, closeSheet }: { limits: SummaryData; 
   const { current, routeParams, now } = limits;
   // Keep the windows together: a low weekly balance on one account says nothing about the others.
   const lowest = (windows: RateWindow[]) => Math.min(...windows.map(w => w.remainingPercent));
-  const account = current?.accounts.filter(a => a.windows.length).sort((a, b) => lowest(a.windows) - lowest(b.windows))[0];
+  const account = current?.windows.length ? undefined : current?.accounts.filter(a => a.windows.length).sort((a, b) => lowest(a.windows) - lowest(b.windows))[0];
   const windows = (account?.windows ?? current?.windows ?? []).slice(0, 2);
   const until = current?.limitedUntilMs;
-  const warning = current?.isLimited ? '利用上限に達しました' + (until ? until > now ? ` · ${formatAbsoluteReset(until)}に解除予定` : ' · 更新待ち' : '') : null;
+  const target = current?.limitedModel ? '現在のモデル' : 'アカウント全体';
+  const warning = current?.isLimited ? `${target}が制限中です` + (until ? until > now ? ` · ${formatAbsoluteReset(until)}に解除予定` : ' · 更新待ち' : '') : null;
   if (!windows.length && !warning && !closeSheet) return null;
   const details = '詳細を見る（使用状況とレート制限）';
   const label = [current?.name, account?.label, warning, ...windows.map(w => `${w.label} 残り${w.remainingPercent}%`), details].filter(Boolean).join('、');

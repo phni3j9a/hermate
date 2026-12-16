@@ -37,12 +37,29 @@ assert.equal(pool.accounts[1].resetsAtMs, now + 10 * min);
 assert.equal(pool.accounts[0].windows[0].remainingPercent, 38);
 assert.deepEqual(pool.windows, []);
 assert.equal(pool.isLimited, false);
+const limited = { id: 'a', state: 'limited', resets_at: iso(20) };
+const dead = { id: 'd', state: 'unavailable', resets_at: iso(1) };
+const pooled = (...accounts: object[]) => provider({ usage: { accounts } });
+const stopped = pooled(limited, dead, { id: 'b', state: 'limited', resets_at: iso(10) });
+assert.equal(stopped.isLimited, true);
+assert.equal(stopped.limitedUntilMs, now + 10 * min);
+assert.equal(stopped.accountLimitedUntilMs, stopped.limitedUntilMs);
+assert.equal(pooled(dead).isLimited, true);
+assert.equal(pooled(dead).limitedUntilMs, null);
+for (const state of ['ready', 'unknown']) assert.equal(pooled(limited, { id: 'b', state }).isLimited, false);
 assert.equal(provider({ usage: { windows: [window('Session', 100)] } }).isLimited, true);
 assert.equal(provider({ limit: { scope: 'account' } }).isLimited, true);
 const limit = { scope: 'models', models: { Opus: iso(80) } };
 assert.equal(provider({ limit }).isLimited, false);
 assert.equal(provider({ limit }, 'Opus').isLimited, true);
 assert.equal(provider({ limit }, 'Opus').limitedUntilMs, now + 80 * min);
+assert.equal(provider({ limit }, 'Opus').accountLimited, false);
+for (const minutes of [30, 120]) {
+  const mixed = provider({ usage: { windows: [window('Session', 100, minutes)] }, limit }, 'Opus');
+  assert.equal(mixed.limitedModel, 'Opus');
+  assert.equal(mixed.accountLimitedUntilMs, now + minutes * min);
+  assert.equal(mixed.limitedUntilMs, now + Math.max(minutes, 80) * min);
+}
 const both = R.normalizeProviders({ provider: 'a', providers: [{ slug: 'a', limit }, { slug: 'b', limit }] }, now, 'b', 'Opus');
 assert.deepEqual(both.map(p => [p.slug, p.isCurrent, p.isLimited]), [['b', true, true], ['a', false, false]]);
 
@@ -53,6 +70,11 @@ assert.equal(nous.windows[0].resetsAtMs, now + 80 * min);
 assert.equal(nous.isLimited, false);
 assert.equal(nous.pausedReason, 'paused');
 assert.equal(nous.creditsPay, false);
+const plan_usage = { kind: 'usage_window', gauges: [{ label: 'week', left_fraction: 0.75 }] };
+const planPool = provider({ plan_usage, usage: { windows: [weekly], accounts: [limited, { id: 'b', state: 'unknown' }] } });
+assert.deepEqual(planPool.windows.map(w => w.remainingPercent), [75]);
+assert.deepEqual(planPool.accounts.map(a => a.state), ['limited', 'unknown']);
+assert.deepEqual(provider({ plan_usage, usage: { windows: [weekly, session] } }).windows.map(w => w.remainingPercent), [38, 75]);
 assert.equal(R.normalizeSession({ plan_gauge: { label: 'week', used_bp: 2300 } }, now)?.planGauge?.remainingPercent, 77);
 assert.equal(R.normalizeSession({}, now), null);
 const bucket = { limit: 100, remaining: 5, reset_seconds: 30 };
@@ -94,6 +116,15 @@ for (const raw of [undefined, null, 42, [], 'x', { providers: [null, { slug: 'x'
   assert.deepEqual(R.onDemandSlugs(raw), []);
   assert.equal(R.normalizeSession(raw), null);
 }
+assert(!R.hasUsageData({ providers: [] }));
+assert(!R.hasUsageData({ providers: [{ slug: 'p', usage: null, limit: null }] }));
+for (const p of [a, b, { limit }, { plan_usage }]) assert(R.hasUsageData({ providers: [null, { slug: 'q' }, p] }));
+for (const code of ['rate_limit', 'usage_window', 'insufficient_quota']) {
+  assert(R.isQuotaError({ status: 'error', error_surface: { layer: 'provider', code, retryable: true } }));
+}
+assert(R.isQuotaError({ status: 'error', failure_reason: 'billing' }));
+assert(R.isQuotaError({ status: 'error', error_surface: { usage_limit: { gauge_id: 'week', scope: 'all', limit_name: 'Weekly', message: 'paused' } } }));
+assert(!R.isQuotaError({ status: 'error', error_surface: { code: 'auth', usage_limit: null } }));
 assert(R.isQuotaError({ status: 429 }));
 assert(R.isQuotaError(Error('insufficient_quota')));
 assert(!R.isQuotaError('timeout'));

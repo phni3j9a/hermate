@@ -60,12 +60,12 @@ function Provider({ provider: p, now }: { provider: RateProvider; now: number })
   const { theme } = useTheme();
   const limit = p.limit;
   const details: string[] = [];
-  if (limit?.scope === 'account' || p.windows.some(w => w.scope === 'account' && !w.remainingPercent)) {
-    details.push(`アカウント全体を制限中 · ${release(p.limitedUntilMs, now)}`);
-  }
+  if (p.accountLimited) details.push(`アカウント全体を制限中 · ${release(p.accountLimitedUntilMs, now)}`);
   if (limit?.scope === 'models') {
     details.push('モデル別の制限');
-    for (const [id, ms] of Object.entries(limit.models)) details.push(`${id} · ${release(ms, now)}`);
+    for (const [id, ms] of Object.entries(limit.models)) {
+      details.push(id === p.limitedModel ? `${id}（現在のモデル） · ${release(p.limitedUntilMs, now)}` : `${id} · ${release(ms, now)}`);
+    }
   }
   if (p.pausedReason) details.push(`一時停止中: ${p.pausedReason}`);
   const warning = details.join('\n');
@@ -100,7 +100,6 @@ function Session({ session, now }: { session: SessionLimits; now: number }) {
   const { theme } = useTheme();
   return (
     <View style={{ gap: 10 }}>
-      <SectionLabel inset={4}>このセッションの API 制限</SectionLabel>
       <Note>{session.provider ? `${session.provider} · ` : ''}記録: {formatAbsoluteReset(session.capturedAtMs)}</Note>
       {!!session.buckets.length && <Card>
         {session.buckets.map((b, i) => (
@@ -127,7 +126,7 @@ function Session({ session, now }: { session: SessionLimits; now: number }) {
 export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLimits'>) {
   const { theme } = useTheme();
   const top = useHeaderPad(), insets = useSafeAreaInsets();
-  const { current, providers, session, now, loading, refreshing, offline, checkedAt, error, refresh } = useRateLimits(route.params);
+  const { current, providers, session, sessionLoading, sessionError, now, loading, refreshing, offline, checkedAt, error, refresh } = useRateLimits(route.params);
   const others = providers.filter(p => !p.isCurrent);
   const update = () => { if (!offline && !loading && !refreshing) void refresh(); };
   return (
@@ -140,7 +139,13 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
         {loading && <View style={{ alignItems: 'center', padding: 24, gap: 10 }}><Spinner size={20} /><Note>使用状況を取得しています…</Note></View>}
         {current ? <View><SectionLabel inset={4}>現在のプロバイダー</SectionLabel><Provider key={current.slug} provider={current} now={now} /></View>
           : !loading && !offline && !error && <Note>{providers.length || session ? '現在のプロバイダーの利用枠はありません' : 'このサーバーは使用状況を提供していません'}</Note>}
-        {route.params?.sessionId && session && <Session session={session} now={now} />}
+        {route.params?.sessionId && <View style={{ gap: 10 }}>
+          <SectionLabel inset={4}>このセッションの API 制限</SectionLabel>
+          {sessionError ? <Note warning>API 制限の取得に失敗しました</Note>
+            : !offline && sessionLoading ? <Note>取得しています…</Note>
+            : !session?.buckets.length && <Note>レート制限ヘッダーの情報はありません</Note>}
+          {session && <Session session={session} now={now} />}
+        </View>}
         {!!others.length && <View>
           <SectionLabel inset={4}>その他のプロバイダー</SectionLabel>
           <View style={{ gap: 24 }}>{others.map(p => <Provider key={p.slug} provider={p} now={now} />)}</View>

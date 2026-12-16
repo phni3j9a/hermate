@@ -17,6 +17,7 @@ import {
 import { describeError, NO_HTTP_TEXT } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { invalidateRateLimits } from '../rate-limits/useRateLimits';
 import { useStepUp } from '../lock/use-step-up';
 import { Icon } from '../connectors/icons';
 import { Field, IconTile, LayerPress, Loading, MainButton, Note, Notice, StatusLine, TwoLine } from '../connectors/parts';
@@ -91,6 +92,7 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
     setSheetError(null);
     try {
       await saveEnvKey(client, target, value);
+      invalidateRateLimits(client);
       if (gen === sheetGen.current) close();
       setOutcome({ tone: 'done', text: added ? `${target} を追加しました` : '保存しました' });
     } catch (e) {
@@ -109,6 +111,7 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
     setOutcome({ tone: 'busy', text: '削除しています…' });
     try {
       await deleteEnvKey(client, k.name);
+      invalidateRateLimits(client);
       setOutcome({ tone: 'done', text: `${k.name} を削除しました` });
     } catch (e) {
       setOutcome({ tone: 'error', text: describeError(e, '削除できませんでした') });
