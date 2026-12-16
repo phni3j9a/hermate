@@ -43,12 +43,21 @@ export function replacePinned(pinned: readonly FeatureId[], target: FeatureId, i
 }
 
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  'worklet';
   const next = [...list];
   if (!next.length) return next;
   const clamp = (i: number) => Math.max(0, Math.min(list.length - 1, i));
   const [item] = next.splice(clamp(from), 1);
   next.splice(clamp(to), 0, item);
   return next;
+}
+
+// Coordinates are relative to the first cell's center; steps include the gap.
+export function dragSlotAt(x: number, y: number, stepX: number, stepY: number, count: number): number {
+  'worklet';
+  const column = Math.max(0, Math.round(x / stepX));
+  const slot = stepY ? 2 * Math.max(0, Math.round(y / stepY)) + Math.min(1, column) : column;
+  return Math.min(count - 1, slot);
 }
 
 type CardMenu =

@@ -8,7 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../theme';
 import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
-import { AttentionDot, FEATURES, moveActions, moveLayout, useLayoutMenu } from '../features/hub/HubControls';
+import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from '../features/hub/HubControls';
+import { ReorderCell, useReorder } from '../features/hub/ReorderCell';
 import { featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
 import { LayoutEdit } from '../navigation/hub-mode';
 import { usePrefs } from '../storage/prefs-store';
@@ -78,7 +79,8 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
   const editing = mode === 'tabs';
   const menu = useLayoutMenu('tabs');
   const visible = visibleTabRoutes(pinnedTabs).map(name => state.routes.find(route => route.name === name)!);
-  const { marginHorizontal, pillWidth } = tabBarGeometry(visible.length, useWindowDimensions().width);
+  const { marginHorizontal, pillWidth, cellWidth } = tabBarGeometry(visible.length, useWindowDimensions().width);
+  const drag = useReorder(editing, pinnedTabs, cellWidth, 0, onMove);
   const focused = state.routes[state.index];
   const docked = dockedRoutes.includes(focused.name === 'Hub' ? getFocusedRouteNameFromRoute(focused) ?? 'HubHome' : focused.name);
   const active = visible.some(route => route.key === focused.key) ? focused.key : visible[visible.length - 1].key;
@@ -106,7 +108,13 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
     shown.value = 1;
     placed.current = true;
   };
-  useEffect(place, [active, pillWidth]); // a cell laid out later places it from onLayout
+  // In edit mode the selected pin carries its own pill. Keep the resting pill ready for Done.
+  const selectedPin = visible.findIndex(route => route.key === active && route.name !== 'Hub');
+  const carried = editing && selectedPin >= 0;
+  useEffect(() => {
+    if (carried) x.value = selectedPin * cellWidth + (cellWidth - pillWidth) / 2;
+    else place();
+  }, [active, pillWidth, cellWidth, selectedPin]); // a cell laid out later places it from onLayout
   const pill = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateX: x.value }] }));
   return (
     <View
@@ -139,15 +147,32 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
           pointerEvents="none"
           style={[
             { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: pillWidth, height: PILL_H },
-            { borderRadius: PILL_H / 2, backgroundColor: theme.navpill },
+            { borderRadius: PILL_H / 2, backgroundColor: theme.navpill, display: carried ? 'none' : 'flex' },
             pill,
           ]}
         />
+        {editing && <View pointerEvents="none" style={{ flex: pinnedTabs.length }} />}
         {visible.map((route, i) => {
           const id = featureOfRoute(route.name);
           const tab = id ? FEATURES[id] : HUB;
           const on = route.key === active;
           const waiting = !on && (id === 'bots' ? flags.bots : !id && hubAttention(pinnedTabs, flags));
+          const label = waiting ? `${tab.label}、要対応あり` : tab.label;
+          const icon = (
+            <View style={{ top: editing && id ? -6 : 0 }}>
+              <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? tab.open === tab.rest ? 2.4 : 2 : 1.85} color={on ? theme.fg : theme.fg2} />
+              {waiting && <AttentionDot border={theme.bg} />}
+            </View>
+          );
+          if (editing && id) return (
+            <ReorderCell key={route.key} drag={drag} index={i} width={cellWidth} height={TAB_ROW} pillWidth={pillWidth}
+              accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }}>
+              {icon}
+              <View style={{ position: 'absolute', top: 32 }}>
+                <AppIcon name="grip-horizontal" size={16} color={theme.fg2} />
+              </View>
+            </ReorderCell>
+          );
           const longPress = () => navigation.emit({ type: 'tabLongPress', target: route.key });
           const onPress = () => {
             const e = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -166,21 +191,14 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
             <Tap
               key={route.key}
               accessibilityRole="tab"
-              accessibilityLabel={waiting ? `${tab.label}、要対応あり` : tab.label}
+              accessibilityLabel={label}
               accessibilityState={{ selected: on }}
-              {...(editing && id ? moveActions(i, pinnedTabs.length, onMove)
-                : mode ? {} : id ? menu.actions(id, i >= visible.length / 2, longPress) : { onLongPress: longPress })}
+              {...(mode ? {} : id ? menu.actions(id, i >= visible.length / 2, longPress) : { onLongPress: longPress })}
               onPress={editing ? undefined : onPress}
               onLayout={onLayout}
               style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
             >
-              <View style={{ top: editing && id ? -6 : 0 }}>
-                <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? tab.open === tab.rest ? 2.4 : 2 : 1.85} color={on ? theme.fg : theme.fg2} />
-                {waiting && <AttentionDot border={theme.bg} />}
-              </View>
-              {editing && id && <View style={{ position: 'absolute', top: 32 }}>
-                <AppIcon name="grip-horizontal" size={16} color={theme.fg2} />
-              </View>}
+              {icon}
             </Tap>
           );
         })}

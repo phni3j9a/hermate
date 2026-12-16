@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import {
-  DEFAULT_PINNED_TABS, FEATURE_IDS, FEATURE_TAB_ROUTE, cardMenu, featureOfRoute, hubAttention, moveItem,
+  DEFAULT_PINNED_TABS, FEATURE_IDS, FEATURE_TAB_ROUTE, cardMenu, dragSlotAt, featureOfRoute, hubAttention, moveItem,
   normalizeHubCardOrder, normalizePinnedTabs, pinFeature, replacePinned, startupTabRoute, tabBarGeometry,
   tabMenu, unpinFeature, visibleTabRoutes,
 } from '../src/navigation/hub-layout';
@@ -29,6 +29,22 @@ assert.deepEqual(replacePinned(defaults, 'settings', 'connectors'), defaults);
 assert.deepEqual(moveItem([], 0, 5), []);
 assert.deepEqual(moveItem(full, -1, 99), ['bots', 'settings', 'rateLimits', 'chat']);
 assert.deepEqual(full, ['chat', 'bots', 'settings', 'rateLimits']);
+
+const grid = (x: number, y: number) => dragSlotAt(x, y, 186.5, 132, 5);
+assert.equal(grid(-500, -500), 0);
+assert.equal(grid(93, 65), 0);
+assert.equal(grid(94, 65), 1);
+assert.equal(grid(-1, 67), 2);
+assert.equal(grid(500, 132), 3);
+assert.equal(grid(0, 264), 4);
+assert.equal(grid(186.5, 264), 4); // empty sixth slot
+assert.equal(grid(500, 500), 4);
+for (const pinned of [1, 2, 3, 4]) {
+  const { cellWidth } = tabBarGeometry(pinned + 1, 393);
+  assert.equal(dragSlotAt(-cellWidth, 0, cellWidth, 0, pinned), 0);
+  assert.equal(dragSlotAt(cellWidth * pinned, 0, cellWidth, 0, pinned), pinned - 1); // Hub
+  assert.equal(dragSlotAt(cellWidth * 0.51, 500, cellWidth, 0, pinned), Math.min(1, pinned - 1));
+}
 
 assert.deepEqual(cardMenu(['chat'], 'chat'), { kind: 'pinned', canUnpin: false, canReorder: true });
 assert.deepEqual(cardMenu(full, 'chat'), { kind: 'pinned', canUnpin: true, canReorder: true });

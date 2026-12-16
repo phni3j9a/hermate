@@ -1,5 +1,6 @@
 import React, { useContext, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler';
 import {
   AppIcon, Card, ConfirmDialog, PillButton, ScreenHeader, Tap, TextButton, useDockPad, useHeaderPad, useTabAttention,
 } from '../../components';
@@ -8,7 +9,10 @@ import { LayoutEdit } from '../../navigation/hub-mode';
 import type { HubStackScreenProps } from '../../navigation/types';
 import { resetNavLayout, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
-import { AttentionDot, FEATURES, moveActions, moveLayout, useLayoutMenu } from './HubControls';
+import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from './HubControls';
+import { CardPlaceholder, ReorderCell, useReorder } from './ReorderCell';
+
+const GAP = 12;
 
 const onMove = (from: number, to: number) => moveLayout('hubCardOrder', from, to);
 
@@ -30,21 +34,25 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   // Use the tallest measured label for every row; invalidate it when wrapping changes.
   const [measure, setMeasure] = useState({ width, fontScale, height: 24 });
   const labelHeight = measure.width === width && measure.fontScale === fontScale ? measure.height : 24;
+  const cardWidth = (width - 32 - GAP) / 2, cardHeight = 96 + labelHeight;
+  const [dragging, setDragging] = useState(false);
+  const scroll = useNativeGesture();
+  const drag = useReorder(editing, hubCardOrder, cardWidth + GAP, cardHeight + GAP, onMove, setDragging);
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: bottom }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+      <GestureDetector gesture={scroll}>
+      <ScrollView scrollEnabled={!dragging} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: bottom }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP,
+          height: editing ? Math.ceil(hubCardOrder.length / 2) * (cardHeight + GAP) - GAP : undefined }}>
+          {editing && <CardPlaceholder drag={drag} gap={GAP} />}
           {hubCardOrder.map((id, index) => {
             const feature = FEATURES[id];
             const pinned = pinnedTabs.includes(id);
             const waiting = id === 'bots' && attention;
-            return (
-              <Tap key={id} style={{ width: (width - 44) / 2 }}
-                accessibilityLabel={`${feature.label}${pinned ? '、ピン留め済み' : ''}${waiting ? '、要対応あり' : ''}`}
-                {...(editing ? moveActions(index, hubCardOrder.length, onMove) : mode ? {} : menu.actions(id, index % 2 === 1))}
-                onPress={mode ? undefined : () => open(id)}>
+            const label = `${feature.label}${pinned ? '、ピン留め済み' : ''}${waiting ? '、要対応あり' : ''}`;
+            const card = (
                 <Card>
-                  <View style={{ padding: 16, gap: 20, minHeight: 96 + labelHeight, justifyContent: 'space-between' }}>
+                  <View style={{ padding: 16, gap: 20, minHeight: cardHeight, justifyContent: 'space-between' }}>
                     <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: theme.blue_t, alignItems: 'center', justifyContent: 'center' }}>
                       <View>
                         <AppIcon name={feature.rest} size={24} strokeWidth={2} color={theme.blue} />
@@ -61,12 +69,19 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
                     </Text>
                   </View>
                 </Card>
-              </Tap>
+            );
+            return editing ? (
+              <ReorderCell key={id} drag={drag} index={index} width={cardWidth} height={cardHeight} scroll={scroll}
+                accessibilityRole="button" accessibilityLabel={label}>{card}</ReorderCell>
+            ) : (
+              <Tap key={id} style={{ width: cardWidth }} accessibilityLabel={label}
+                {...(mode ? {} : menu.actions(id, index % 2 === 1))} onPress={mode ? undefined : () => open(id)}>{card}</Tap>
             );
           })}
         </View>
         {editing && <TextButton label="初期設定に戻す" style={{ alignSelf: 'center', height: 48, marginTop: 8 }} onPress={() => setReset(true)} />}
       </ScrollView>
+      </GestureDetector>
       <ScreenHeader title={editing ? '並べ替え' : 'ハブ'} right={editing ? <PillButton label="完了" onPress={done} /> : null} />
       {menu.popover}
       <ConfirmDialog visible={reset && editing} title="配置を戻しますか？" body={'タブをチャット、ボット、ハブに、\nカードを最初の順番に戻します。'}

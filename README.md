@@ -4,6 +4,7 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 
 **Phase 0〜Phase 2 と Wave 1〜5（S-1〜S-7・A-1〜A-8）を実装。本番プロファイル（`default` および全 Bot）を解禁済み**（`TEST_PROFILE_ONLY = false`）。
 
+- ボトムバーは右端のハブを含めて 2〜5 タブ。既定はチャット / ボット / ハブで、起動時は左端を開く。ハブにはチャット・ボット・コネクタ・レート制限・設定の 5 枚のカードがあり、長押しでタブのピン留め・解除・満枠時の置き換えができる。カードとタブはそれぞれ長押し →「並べ替え」で独立にドラッグでき、カードの編集画面から両方を初期設定に戻せる。ハブの検索ドック（Stage 2）は未実装。
 - 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（応答中だけの 1 行進捗・二重送信防止・再接続時の状態復元）。
 - 通常 Chat と Bot Chat でストリーミング・Markdown・承認/質問・モデル選択・画像/ファイル添付・音声入力・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。ツール詳細・推論表示は通常 Chat のみ。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
 - ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、任意の Android Push（ソースビルドのみ・`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
@@ -137,7 +138,7 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 | `src/hermes/client-context.tsx` | `HermesClientProvider`、`useHermesClient()`、`useAuthState()`、`useProfiles()`。フォアグラウンド復帰時は切断・再試行中のセッションを自動再接続する（手動で中止した場合と開発用 `hermate://dev-attach` は対象外） |
 | `src/storage/` | `auth-store.ts`（接続先・アカウント・Cookie またはトークンを SecureStore の `hermate.auth.v1` に保存。パスワードは保存しない）、`prefs-store.ts`（テーマ・既定のモデルの控え・思考・通知の設定と、★ のモデル・非表示のモデル / プロバイダーを AsyncStorage に保存。モデルは `model-ref.ts` の `{provider, model}` で区別する） |
 | `src/storage/drafts-logic.ts`・`drafts-store.ts`・`use-drafts.tsx` | 会話ごとの下書きと読書位置の保存・復元（A-5）。暗号鍵は SecureStore、暗号文は AsyncStorage |
-| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
+| `src/navigation/` | `types.ts`（`RootStackParamList` / `MainTabParamList`、タブ内の `ChatStackParamList` / `BotsStackParamList` / `HubStackParamList`）、`AppNavigator.tsx`（接続状態で画面を切り替え、Phase 1〜2 全ルートを実装画面へ接続。`ChatThread` と `BotChat` / `Group` はタブ内のスタックに置き、ボトムバーを出したまま開く） |
 | `src/features/` | `auth/`（SignIn・Offline）、`settings/`（Settings・Server・About・Providers・ApiKeys）、`chat/`（Phase 1B・2B）、`bots/`（Phase 1C）、`routines/`・`notifications/`（Phase 1D・2A）、`connectors/`（Phase 2C-1）、`vault/`（Phase 2C-2）、`groups/`・`computer/`（Phase 2D）、`artifacts/`（成果物とグループ添付の閲覧・保存）、`lock/`（アプリロック・重要操作の生体認証） |
 
 - サインイン画面と Vault 画面で、資格情報・会話や秘密情報の送信先が接続先の Gateway であることを案内する。
@@ -220,7 +221,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - 受信トレイの既読は `inbox.read`（サーバー側の既読位置なので Desktop と共有される）。対応待ちは、その Profile の `session.active_list` で `waiting` のセッションに `approval.pending` を問い合わせる。一部の Profile が停止中でも、取得できた Profile の承認は表示する。
 - 通知から開くと `session_id`・`request_id` などで該当する承認/質問を特定し、受信トレイで回答できる（S-4、`approval.respond` / `clarify.respond`）。一意に絞れなければ一覧に戻る。「常に許可」は Gateway が選択肢に含めた場合だけ表示する。`sudo`・秘密値などのサーバー要求にはここから回答しない。
 - テスト中（`TEST_PROFILE_ONLY`）は、どの画面も `hermate-test` だけを読み書きする。
-- Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使い、Bot タブは起動時から読み込む（`lazy: false`。通知から `BotChat` を開くため）ので常に更新される。
+- Bot タブの注意ドットは `useInbox()` を使っている間だけ更新される。Bot タブ（1C の `BotsScreen`）が `useInbox()` を使い、Bot タブは起動時から読み込む（`lazy: false`。通知から `BotChat` を開くため）ので常に更新される。ボットが未固定のときはハブが注意ドットを引き継ぐ。
 
 ## Bot（Phase 1C）
 

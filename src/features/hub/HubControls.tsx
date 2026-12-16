@@ -28,7 +28,6 @@ export function moveLayout(key: 'pinnedTabs' | 'hubCardOrder', from: number, to:
   void updatePrefs(p => {
     const list = p[key];
     if (!list[from] || !list[to] || from === to) return {};
-    hapticSelection();
     AccessibilityInfo.announceForAccessibility(`${FEATURES[list[from]].label}、${list.length}件中${to + 1}番目`);
     return { [key]: moveItem(list, from, to) };
   }).catch(() => {});
@@ -39,8 +38,10 @@ export function moveActions(index: number, count: number, onMove: (from: number,
   if (index > 0) accessibilityActions.push({ name: 'previous', label: '前へ移動' });
   if (index < count - 1) accessibilityActions.push({ name: 'next', label: '次へ移動' });
   return { accessibilityActions, onAccessibilityAction: ({ nativeEvent: { actionName } }) => {
-    if (actionName === 'previous') onMove(index, index - 1);
-    if (actionName === 'next') onMove(index, index + 1);
+    const to = actionName === 'previous' ? index - 1 : actionName === 'next' ? index + 1 : index;
+    if (to === index || to < 0 || to >= count) return;
+    hapticSelection();
+    onMove(index, to);
   } };
 }
 
