@@ -4,6 +4,8 @@ import { AppIcon, Card, FieldNote, HeaderCircleButton, ScreenHeader, TextField }
 import { displayName } from '../../hermes/bots/bot-meta';
 import { useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { AreaField, HeaderAction } from '../bots/bot-parts';
@@ -49,7 +51,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
         } catch {
           Alert.alert('グループは作成しました', '目的を保存できませんでした。グループ詳細で設定してください。');
         }
-      navigation.popTo('Main', { screen: 'Bots', params: { screen: 'Group', params: { groupId: room.room_id }, initial: false } });
+      navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'Group', params: { groupId: room.room_id } }));
     } catch (e) {
       setError(String(e));
     } finally {

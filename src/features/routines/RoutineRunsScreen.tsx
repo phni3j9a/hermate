@@ -13,6 +13,8 @@ import {
   deliverLabel, durationLabel, groupRuns, normalizeRuns, parseDeliver, runWhen, scheduleLabel, STATUS_WORD, type RunRow,
 } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, fetchRuns, routineScope, RunsUnavailable } from '../../hermes/routines/routines-api';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { AlertLine, Line, Loading, nextText, NoticeLine, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
@@ -188,7 +190,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
               <WideButton label={`${nameOf(chatProfile)}のチャットを開く`} icon="message-circle" style={{ marginTop: 14 }}
                 onPress={() => {
                   setShown(false);
-                  navigation.navigate('BotChat', { profile: chatProfile });
+                  navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile: chatProfile } }));
                 }} />
             ) : null}
           </>

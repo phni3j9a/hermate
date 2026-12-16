@@ -19,10 +19,22 @@ export type BotsStackParamList = {
   Group: { groupId: string; profile?: string };
 };
 
+export type HubStackParamList = {
+  HubHome: undefined;
+  HubChat: NavigatorScreenParams<ChatStackParamList> | undefined;
+  HubBots: NavigatorScreenParams<BotsStackParamList> | undefined;
+  HubConnectors: undefined;
+  HubRateLimits: undefined;
+  HubSettings: undefined;
+};
+
 export type MainTabParamList = {
   Chat: NavigatorScreenParams<ChatStackParamList> | undefined;
   Bots: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
+  RateLimitsTab: undefined;
+  SettingsTab: undefined;
+  Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
 
 /** Bots are identified by profile name (docs/architecture.md §4). */
@@ -32,8 +44,6 @@ export type RootStackParamList = {
   SetupGuide: undefined;
   Offline: { reason: 'down' | 'auth' };
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
-  // Child navigation lets root callers (including notification links) target this nested screen.
-  ChatThread: ChatStackParamList['ChatThread'];
   ChatSearch: undefined;
   Archive: undefined;
   // session: the open conversation's model (its switch waits in features/chat/session-model-handoff.ts)
@@ -43,7 +53,6 @@ export type RootStackParamList = {
     | { scope: 'session'; currentModel?: string | null; currentProvider?: string | null };
   ModelManage: undefined;
   // 1C Bots. BotEdit without a profile creates a Bot.
-  BotChat: BotsStackParamList['BotChat'];
   BotDetail: { profile: string };
   BotEdit: { profile?: string } | undefined;
   BotSearch: undefined;
@@ -74,7 +83,6 @@ export type RootStackParamList = {
   RateLimits: { profile?: string; provider?: string } | undefined;
   ApiKeys: undefined;
   // 2D Groups & Computer Use
-  Group: BotsStackParamList['Group'];
   GroupNew: undefined;
   GroupDetail: { groupId: string; profile?: string };
   Computer: { profile: string };
@@ -84,6 +92,10 @@ export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScr
 export type MainTabScreenProps<K extends keyof MainTabParamList> = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, K>,
   NativeStackScreenProps<RootStackParamList>
+>;
+
+export type HubStackScreenProps<K extends keyof HubStackParamList> = CompositeScreenProps<
+  NativeStackScreenProps<HubStackParamList, K>, MainTabScreenProps<'Hub'>
 >;
 
 export type ChatStackScreenProps<K extends keyof ChatStackParamList> = CompositeScreenProps<

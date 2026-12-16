@@ -122,7 +122,7 @@ flowchart LR
 - **鍵の保存**: `install_key` / `install_id` / `preview_key` / リレー URL / `device_id` は `expo-secure-store`（`src/hermes/push/store.ts`）。復号用の `preview_key` と `install_id`、「内容を表示」の設定は、ネイティブの `HermatePushNative` 経由で Android Keystore の AES-GCM 鍵で暗号化して SharedPreferences にも置く（アプリ終了中の復号用）。リレー URL と「内容を表示」は AsyncStorage の設定。
 - **受信（アプリ終了中も）**: Config Plugin（`plugins/withHermatePush.js`）が prebuild で `HermateFirebaseMessagingService`（Expo の `ExpoFirebaseMessagingService` を継承し、Expo のサービス宣言は manifest から外す）を入れる。`hermate_v == "1"` の data-only メッセージだけを自分で扱い、それ以外は Expo に渡す。`sealed_data` を AES-256-GCM（AAD `hermes-preview-v1:<install_id>`）で復号して通知を出す。鍵が無い・内容を隠す設定・復号失敗のときは「Hermate / 新しい動きがあります」とだけ出す（リレーが付ける英語の平文は使わない）。チャンネルは `hermate_default` と `hermate_urgent`（承認・質問・テスト）。
 - **リレーとの data 契約**（Issue #17）: `hermate_v`, `kind`, `title`, `body`, `install_id`, `sealed_v`, `sealed_data`, `session_id`, `event_id`, `thread_id`（すべて文字列）。`prefs` は `{reply, approval, routine}`（アプリの「返信 / 承認や質問 / ルーティン」に対応し、切り替えるたびに再登録する）。
-- **タップ**: 通知は `hermate://push-open?kind=&profile=&session_id=&request_id=` を開く。`src/hermes/push/deep-link.ts` が値を検証してから遷移先を決める（承認・質問 → 受信トレイ、テスト → D-Push、Bot のルーティン配信や正規 Bot Chat のセッション → Bot Chat、その他のセッション → Chat、それ以外 → 受信トレイ）。
+- **タップ**: 通知は `hermate://push-open?kind=&profile=&session_id=&request_id=` を開く。`src/hermes/push/deep-link.ts` が値を検証してから遷移先を決める（承認・質問 → 受信トレイ、テスト → D-Push、Bot のルーティン配信や正規 Bot Chat のセッション → Bot Chat、その他のセッション → Chat、それ以外 → 受信トレイ）。通知や検索から会話を開くときは `featureLink` が現在のピン留めを確認し、固定中なら `Main → Chat` / `Main → Bots`、未固定なら `Main → Hub → HubChat` / `Main → Hub → HubBots` 配下の会話に遷移する。固定状態が変わると旧スタックを先頭に戻し、同じ会話の二重起動を防ぐ。
 - **書き込みガード**: `TEST_PROFILE_ONLY` の間に通る HTTP の書き込みは、`?profile=hermate-test` を付けた `/api/plugins/hermes-mobile-app-connector/pair` の `POST` / `DELETE`、`/api/chat/file-upload` と `/api/audio/transcribe` の `POST`、`PUT /api/config`（本文に `profile` なし）、`PUT /api/cron/jobs/{id}`（本文は `{"updates":{…}}` のみ）とその `/trigger`・`/cancel` の `POST`（本文なし）。`isTestHttpWrite` でパスとクエリを文字どおり比較し、cron は `requestHttp` でテスト用ジョブ一覧に ID があることも確かめる。
 
 ## 6. RN 技術スタック
@@ -133,7 +133,8 @@ Phase 0 で採用して実機で確認した項目と、Phase 1 での案をま�
 |---|---|
 | 実行環境 | **採用: Expo SDK 58.1.1 / React Native 0.88.1 / React 19.3 の development build + CNG（prebuild）**。`android/` と `ios/` は生成物としてコミットしない。Expo Go だけでは完結しない（Push・ネイティブモジュール）。native PKCE に切り替える場合は、loopback 受信のためにネイティブモジュールが要る |
 | 言語 | TypeScript（strict） |
-| ナビゲーション | React Navigation（native-stack + bottom-tabs。Chat / Bot / Connectors の 3 タブ。Chat 履歴のドロワーは RN の `Animated` で自作し、reanimated / gesture-handler は入れていない） |
+| ナビゲーション | React Navigation（native-stack + bottom-tabs）。`Main` に `Chat` / `Bots` / `Connectors` / `RateLimitsTab` / `SettingsTab` / `Hub` を常時登録し、`Prefs.pinnedTabs` の順に 1〜4 タブと右端の `Hub` を表示。設定読込後に左端で起動し、受信監視用の `Bots` は未固定でも読み込む。 |
+| ハブ | `HubStack` は `HubHome` と未固定機能用の `HubChat` / `HubBots` / `HubConnectors` / `HubRateLimits` / `HubSettings`。カード順 `Prefs.hubCardOrder` と固定タブ順は `hermate.prefs.v1` に独立して保存。ドラッグは Gesture Handler と Reanimated で処理する。 |
 | 保存 | `expo-secure-store`（接続先・アカウント・Cookie またはトークン。パスワードは保存しない。Push の鍵）、AsyncStorage（テーマ・既定のモデル・通知などの設定） |
 | Push | `expo-notifications`（許可・FCM トークン）、`expo-device`（端末名）、`expo-crypto`（テスト通知のノンス）、`@noble/ciphers`（純 JS の AES-256-GCM。Hermes に WebCrypto が無いため）、Config Plugin `plugins/withHermatePush.js`（終了中の復号と通知表示） |
 | 外部ブラウザ | `expo-web-browser`（OAuth・Connectors） |

@@ -8,8 +8,9 @@ import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, Confir
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
-import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
+import { getPrefs, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { SheetRow } from '../groups/group-parts';
@@ -198,7 +199,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     if (!profile) return;
     setAsking(false);
     setBusy('delete');
-    deleteBot(profile).then(() => navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotsHome', pop: true } }), (e: unknown) => {
+    deleteBot(profile).then(() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotsHome', pop: true })), (e: unknown) => {
       toast.show(guardMessage(e));
       setBusy(null);
     });

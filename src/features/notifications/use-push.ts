@@ -16,6 +16,7 @@ import { scopeOf } from '../../storage/account-scope';
 import {
   TEST_PROFILE, TEST_PROFILE_ONLY, type ConnectionState, type HermesClient, type ProfileRow,
 } from '../../hermes/transport/client';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootStackParamList } from '../../navigation/types';
 import { getPrefs, updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { loadBotsLocal } from '../bots/bots-store';
@@ -208,8 +209,8 @@ function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
       const open = inboxOpenOf(params);
       return nav.navigate('Inbox', open ? { ...target.params, open } : target.params);
     }
-    case 'BotChat': return nav.navigate('BotChat', target.params);
-    case 'ChatThread': return nav.navigate('ChatThread', target.params);
+    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'bots', target), { pop: true });
+    case 'ChatThread': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'chat', target), { pop: true });
     case 'Push': return nav.navigate('Push');
   }
 }

@@ -13,15 +13,19 @@ function useState(initial: any) {
   return [slots[i], (value: any) => { slots[i] = value; }];
 }
 const react = await import('react');
+mock.module('@react-navigation/native', () => ({
+  useFocusEffect: (fn: typeof focus) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
+}));
+const { InHub } = await import('../src/navigation/hub-mode');
+let inHub = false;
 mock.module('react', () => ({
-  ...react, useState, useRef: (current: any) => useState({ current })[0], useEffect: noop,
+  ...react, useContext: (ctx: any) => ctx === InHub ? inHub : [false, noop], useState, useRef: (current: any) => useState({ current })[0], useEffect: noop,
   useCallback: (fn: Function) => fn, useMemo: (fn: Function) => fn(),
 }));
 mock.module('react-native', () => ({
-  Animated: {}, Easing: {}, StyleSheet: {}, AccessibilityInfo: {}, View: noop, ScrollView: noop, RefreshControl: noop,
+  useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: {}, AccessibilityInfo: {}, View: noop, ScrollView: noop, RefreshControl: noop,
   Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop,
 }));
-mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: typeof focus) => { focus = fn; } }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
 mock.module('../src/components', () => ({
@@ -63,6 +67,15 @@ function bots() {
   if (state.title !== 'Bot はまだありません') assert(!header, 'no create menu until both lists have loaded');
   return state;
 }
+// The same offline state in the Hub must still offer a way back, without the create menu.
+inHub = true;
+let backs = 0;
+const hubHeader = BotsScreen({ navigation: { dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } } } as any).props.children[1];
+assert.equal(hubHeader.props.left.props.label, 'ハブに戻る');
+assert.equal(hubHeader.props.right, undefined);
+hubHeader.props.left.props.onPress();
+assert.equal(backs, 1);
+inHub = false;
 let view = bots();
 assert.equal(view.icon, 'cloud-off');
 assert.equal(view.children.props.label, '再接続');

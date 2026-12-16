@@ -1,13 +1,20 @@
-// The bottom tab bar: three icon-only tabs laid directly on the bottom surface (no outer capsule),
+// The bottom tab bar: pinned icons and the Hub laid directly on the bottom surface (no outer capsule),
 // with a single soft active pill gliding between tabs on the UI thread via Reanimated springs.
 // Plus the attention flag of a tab and the room screens leave for the dock.
-import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
+import React, { useContext, useEffect, useRef, useSyncExternalStore } from 'react';
+import { View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../theme';
-import { AppIcon, type IconName } from './AppIcon';
+import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
+import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from '../features/hub/HubControls';
+import { ReorderCell, useReorder } from '../features/hub/ReorderCell';
+import { featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
+import { LayoutEdit } from '../navigation/hub-mode';
+import { usePrefs } from '../storage/prefs-store';
+import { AppIcon } from './AppIcon';
+import { PillButton } from './Buttons';
 import { SPRING_PILL, hapticSelection } from './motion';
 import { Tap } from './Tap';
 
@@ -54,13 +61,8 @@ export function useTabAttention(): Record<TabKey, boolean> {
 }
 
 // --- the bar ---
-const TABS: Record<string, { label: string; rest: IconName; open: IconName; attention?: TabKey }> = {
-  Chat: { label: 'チャット', rest: 'message-circle', open: 'message-circle-fill' },
-  Bots: { label: 'Bot', rest: 'face', open: 'face-fill', attention: 'bots' },
-  Connectors: { label: 'コネクタ', rest: 'plug', open: 'plug-fill' },
-};
-// Compact active stadium pill gliding across the open bar
-const PILL_W = 68;
+const HUB = { label: 'ハブ', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
+const onMove = (from: number, to: number) => moveLayout('pinnedTabs', from, to);
 const PILL_H = 40;
 
 export interface FloatingTabBarProps extends BottomTabBarProps {
@@ -72,8 +74,16 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
   const { theme } = useTheme();
   const foot = useDockFoot();
   const flags = useTabAttention();
-  const docked = dockedRoutes.includes(state.routes[state.index].name);
-  const active = state.routes[state.index].key;
+  const { pinnedTabs } = usePrefs();
+  const { mode, setMode } = useContext(LayoutEdit);
+  const editing = mode === 'tabs';
+  const menu = useLayoutMenu('tabs');
+  const visible = visibleTabRoutes(pinnedTabs).map(name => state.routes.find(route => route.name === name)!);
+  const { marginHorizontal, pillWidth, cellWidth } = tabBarGeometry(visible.length, useWindowDimensions().width);
+  const drag = useReorder(editing, pinnedTabs, cellWidth, 0, onMove);
+  const focused = state.routes[state.index];
+  const docked = dockedRoutes.includes(focused.name === 'Hub' ? getFocusedRouteNameFromRoute(focused) ?? 'HubHome' : focused.name);
+  const active = visible.some(route => route.key === focused.key) ? focused.key : visible[visible.length - 1].key;
   // tab cells by route key (onLayout), and the pill: its x on the UI thread, hidden until first placed
   const cells = useRef(new Map<string, { x: number; width: number }>()).current;
   const placed = useRef(false);
@@ -84,12 +94,18 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
   const place = () => {
     const c = cells.get(activeRef.current);
     if (!c) return;
-    const to = c.x + (c.width - PILL_W) / 2;
+    const to = c.x + (c.width - pillWidth) / 2;
     x.value = placed.current ? withSpring(to, SPRING_PILL) : to;
     shown.value = 1;
     placed.current = true;
   };
-  useEffect(place, [active]); // a cell laid out later places it from onLayout
+  // In edit mode the selected pin carries its own pill. Keep the resting pill ready for Done.
+  const selectedPin = visible.findIndex(route => route.key === active && route.name !== 'Hub');
+  const carried = editing && selectedPin >= 0;
+  useEffect(() => {
+    if (carried) x.value = selectedPin * cellWidth + (cellWidth - pillWidth) / 2;
+    else place();
+  }, [active, pillWidth, cellWidth, selectedPin]); // a cell laid out later places it from onLayout
   const pill = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateX: x.value }] }));
   return (
     <View
@@ -99,40 +115,62 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
         left: 0,
         right: 0,
         bottom: 0,
-        paddingTop: docked ? 2 : 14,
+        paddingTop: editing ? 0 : docked ? 2 : 14,
         paddingBottom: foot,
-        ...(docked
+        ...(editing ? { backgroundColor: theme.bg } : docked
           ? { backgroundColor: 'transparent' }
           : { backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }),
       }}
     >
+      {editing && <View onStartShouldSetResponder={() => true} style={{ height: 56, justifyContent: 'center', alignItems: 'center' }}>
+        <PillButton label="完了" onPress={() => setMode(null)} />
+      </View>}
       <View
         accessibilityRole="tablist"
         accessibilityLabel="メイン"
         style={{
           height: TAB_ROW,
-          marginHorizontal: 38,
+          marginHorizontal,
           flexDirection: 'row',
         }}
       >
         <Animated.View
           pointerEvents="none"
           style={[
-            { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: PILL_W, height: PILL_H },
-            { borderRadius: PILL_H / 2, backgroundColor: theme.navpill },
+            { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: pillWidth, height: PILL_H },
+            { borderRadius: PILL_H / 2, backgroundColor: theme.navpill, display: carried ? 'none' : 'flex' },
             pill,
           ]}
         />
-        {state.routes.map((route, i) => {
-          const tab = TABS[route.name];
-          if (!tab) return null;
-          const on = i === state.index;
-          const waiting = !on && !!tab.attention && flags[tab.attention];
+        {editing && <View pointerEvents="none" style={{ flex: pinnedTabs.length }} />}
+        {visible.map((route, i) => {
+          const id = featureOfRoute(route.name);
+          const tab = id ? FEATURES[id] : HUB;
+          const on = route.key === active;
+          const waiting = !on && (id === 'bots' ? flags.bots : !id && hubAttention(pinnedTabs, flags));
+          const label = waiting ? `${tab.label}、要対応あり` : tab.label;
+          const icon = (
+            <View style={{ top: editing && id ? -6 : 0 }}>
+              <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? tab.open === tab.rest ? 2.4 : 2 : 1.85} color={on ? theme.fg : theme.fg2} />
+              {waiting && <AttentionDot border={theme.bg} />}
+            </View>
+          );
+          if (editing && id) return (
+            <ReorderCell key={route.key} drag={drag} index={i} width={cellWidth} height={TAB_ROW} pillWidth={pillWidth}
+              accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }}>
+              {icon}
+              <View style={{ position: 'absolute', top: 32 }}>
+                <AppIcon name="grip-horizontal" size={16} color={theme.fg2} />
+              </View>
+            </ReorderCell>
+          );
+          const longPress = () => navigation.emit({ type: 'tabLongPress', target: route.key });
           const onPress = () => {
             const e = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-            if (!on && !e.defaultPrevented) {
+            if (route.key !== focused.key && !e.defaultPrevented) {
               hapticSelection();
-              navigation.navigate(route.name, route.params);
+              if (on) navigation.navigate('Hub', { screen: 'HubHome', pop: true });
+              else navigation.navigate(route.name);
             }
           };
           const onLayout = (e: LayoutChangeEvent) => {
@@ -144,34 +182,19 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
             <Tap
               key={route.key}
               accessibilityRole="tab"
-              accessibilityLabel={waiting ? `${tab.label}、要対応あり` : tab.label}
+              accessibilityLabel={label}
               accessibilityState={{ selected: on }}
-              onPress={onPress}
-              onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
+              {...(mode ? {} : id ? menu.actions(id, i >= visible.length / 2, longPress) : { onLongPress: longPress })}
+              onPress={editing ? undefined : onPress}
               onLayout={onLayout}
               style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
             >
-              <View>
-                <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? 2 : 1.85} color={on ? theme.fg : theme.fg2} />
-                {waiting ? (
-                  <View
-                    style={{
-                      position: 'absolute',
-                      top: -1,
-                      right: -3,
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: theme.yellow,
-                      boxShadow: `0 0 0 2px ${theme.bg}`,
-                    }}
-                  />
-                ) : null}
-              </View>
+              {icon}
             </Tap>
           );
         })}
       </View>
+      {menu.popover}
     </View>
   );
 }

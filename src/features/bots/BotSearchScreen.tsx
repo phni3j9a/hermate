@@ -9,6 +9,8 @@ import { botTag, displayName, readBotMeta } from '../../hermes/bots/bot-meta';
 import { pushRecent } from '../../hermes/bots/local-state';
 import { canonicalIds, timeLabel } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
@@ -90,7 +92,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
   }, [query, targets, client]);
 
   const remember = (text = query) => void updateBotsLocal((s) => pushRecent(s, text)).catch(() => {});
-  const open = (profile: string) => { remember(); navigation.navigate('BotChat', { profile }); };
+  const open = (profile: string) => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile } })); };
   const msgs = hits?.q === query ? hits.items : null;
   const nameOf = (row: ProfileRow) => bots.find((b) => b.row === row)?.name ?? row.name;
 
@@ -119,7 +121,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
               ...found.map((b) => ({ key: `bot:${b.row.name}`, name: b.name, tag: b.tag,
                 avatar: <BotAvatar row={b.row} meta={b.meta} size={60} box={48} />, onPress: () => open(b.row.name) })),
               ...matches.map((r) => ({ key: `room:${r.room_id}`, name: r.name, tag: `${r.members.length} Bot`,
-                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.navigate('Group', { groupId: r.room_id }); } })),
+                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'Group', params: { groupId: r.room_id } })); } })),
             ].map((b) => (
               <PressableRow key={b.key} accessibilityLabel={b.tag ? `${b.name}、${b.tag}` : b.name} onPress={b.onPress}
                 style={{ height: 64, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>

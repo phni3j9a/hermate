@@ -7,6 +7,7 @@ import { useTheme } from '../theme';
 import { SPRING_SNAPPY, hapticLight, hapticSelection } from './motion';
 
 type Props = Omit<PressableProps, 'style'> & {
+  ref?: React.Ref<React.ComponentRef<typeof Pressable>>;
   style?: StyleProp<ViewStyle>;
   /** A tick when the press lands. */
   haptic?: 'light' | 'selection';

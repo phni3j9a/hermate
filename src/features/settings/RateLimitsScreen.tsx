@@ -2,8 +2,9 @@ import React, { useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, BrandTile, Card, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader,
-  Separator, Spinner, Tap, useHeaderPad } from '../../components';
-import type { RootScreenProps } from '../../navigation/types';
+  Separator, Spinner, Tap, useDockPad, useHeaderPad } from '../../components';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
+import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { RichRemainingBar } from '../rate-limits/bars';
 import { stateText } from '../rate-limits/colors';
@@ -129,7 +130,8 @@ function DetailSheet({ detail, now, close }: { detail: Detail | null; now: numbe
   );
 }
 
-export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLimits'>) {
+export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLimits'> | MainTabScreenProps<'RateLimitsTab'> | HubStackScreenProps<'HubRateLimits'>) {
+  const dockPad = useDockPad('dockt');
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 600;
@@ -144,7 +146,7 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
   const update = () => { if (!offline && !loading && !refreshing) void refresh(); };
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={[{ paddingTop: top, paddingHorizontal: 16, paddingBottom: insets.bottom + 28, gap: 12 }, wide && centered]}
+      <ScrollView contentContainerStyle={[{ paddingTop: top, paddingHorizontal: 16, paddingBottom: route.name === 'RateLimits' ? insets.bottom + 28 : dockPad, gap: 12 }, wide && centered]}
         refreshControl={<RefreshControl refreshing={refreshing} enabled={!offline} onRefresh={update} progressViewOffset={top}
           colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
         {providers.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -167,7 +169,8 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
           {(selected ? [selected] : providers).map(p => <Provider key={p.slug} provider={p} {...layout} />)}
         </View>}
       </ScrollView>
-      <ScreenHeader title="使用状況とレート制限" left={<HeaderBack onPress={() => navigation.goBack()} />}
+      <ScreenHeader title="使用状況とレート制限" left={route.name === 'RateLimitsTab' ? null : <HeaderBack label={route.name === 'HubRateLimits' ? 'ハブに戻る' : undefined}
+        onPress={() => route.name === 'HubRateLimits' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />}
         right={<HeaderCircleButton icon="refresh-cw" label="使用状況を更新" accessibilityState={{ disabled: offline, busy: loading || refreshing }} onPress={update} />} />
       <DetailSheet detail={detail} now={now} close={() => setTarget(null)} />
     </View>

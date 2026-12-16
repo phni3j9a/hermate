@@ -10,6 +10,8 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { clock, dayDiff, runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
+import { getPrefs } from '../../storage/prefs-store';
+import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
@@ -102,7 +104,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
       if (tap) navigation.setParams({ open: undefined });
       setRoster(undefined);
       if (result.status === 'found') showPrompt(result.card);
-      else if (!tap && roster) navigation.navigate('BotChat', { profile: roster });
+      else if (!tap && roster) navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile: roster } }));
       else if (result.status === 'other') {
         setOther(result);
         setOpen('other');
@@ -408,7 +410,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           <PrimaryButton label="チャットで続ける" icon="message-circle" style={{ marginTop: 16 }}
             onPress={() => {
               setOpen(null);
-              navigation.navigate('BotChat', { profile: entry.bot ?? entry.profile });
+              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile: entry.bot ?? entry.profile } }));
             }} />
         </BottomSheet>
       ) : null}
