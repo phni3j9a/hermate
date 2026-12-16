@@ -6,7 +6,7 @@ import { attachInAppBrowser, handlePageMessage, registerPageReader } from '../sr
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
 import { APP_VERSION } from '../src/features/settings/app-info';
 import { HermesClient } from '../src/hermes/transport/client';
-import { enterDemoAccount } from '../src/storage/account-data';
+import { enterDemoAccount, switchAccount } from '../src/storage/account-data';
 
 const url = 'https://example.org/';
 assert.deepEqual(validateBrowserUrl(' HTTPS://EXAMPLE.ORG:443 '), { url });
@@ -106,10 +106,24 @@ const client = new HermesClient({
   createSocket: (url, protocols) => new WebSocket(url, protocols),
 });
 const connect = () => client.connectDevAttach({ url: `ws://127.0.0.1:${gateway.port}`, ticket: 'test' });
-let finishClear: (() => void) | undefined;
+const changeAccount = (scope: string | null) => switchAccount(scope, {
+  storage: { getAllKeys: async () => [], multiRemove: async () => {} },
+  drafts: { retain: async () => {} }, sweepCache() {},
+});
+let owner: string | null = 'a', reads = 0, clears = 0;
+const writes: (string | null)[] = [];
+let finishClear: (() => void) | undefined, pause = false, fail = false;
 const detach = attachInAppBrowser(client, store, {
   token: () => crypto.randomUUID(), timeoutMs: 120,
-  clearData: () => new Promise<void>(resolve => { finishClear = resolve; }),
+  owner: {
+    async read() { reads++; return owner; },
+    async write(scope) { writes.push(scope); owner = scope; },
+  },
+  async clearData() {
+    clears++;
+    if (fail) throw Error('clear failed');
+    if (pause) await new Promise<void>(resolve => { finishClear = resolve; });
+  },
 });
 const event = (type: string, payload: unknown, session_id?: string) => send({ method: 'event', params: { type, payload, session_id } });
 const request = (id: string, method = 'preview.read') => send({ id, method, params: { session_id: 's', start: 2, count: 4 } });
@@ -122,6 +136,12 @@ async function reply(id: string) {
   return replies.find(r => r.id === id);
 }
 try {
+  await client.signOut();
+  await client.signOut();
+  assert.deepEqual([reads, clears], [0, 0]); // signed_out snapshots alone
+  await changeAccount('a'); // cold start with a persisted owner
+  await Bun.sleep(0);
+  assert.deepEqual([reads, clears, writes], [1, 0, []]);
   await connect();
   await until(() => identities.length === 1);
   assert.deepEqual(identities[0], { name: 'hermate', kind: 'mobile', version: APP_VERSION });
@@ -218,15 +238,39 @@ try {
   const leave = enterDemoAccount();
   assert.equal(snap().tabs.length, 0);
   handlePageMessage(next, run(scripts[5], body));
+  await Bun.sleep(0);
+  assert.deepEqual([reads, clears, writes], [1, 0, []]); // demo never touches ownership
   leave();
   off();
   hideChat();
-  assert(finishClear);
+  await Bun.sleep(0);
+  assert.deepEqual([reads, clears, writes], [2, 0, []]);
+  pause = true;
+  await changeAccount('b');
+  await until(() => !!finishClear);
+  assert.equal(owner, 'a');
+  await changeAccount('c');
+  assert.equal(clears, 1);
   event('preview.open', { url }, 's');
   await until(() => snap().notice.has('s'));
   assert.equal(snap().tabs.length, 0);
-  finishClear();
+  pause = false;
+  finishClear!();
   await Bun.sleep(0);
+  assert.deepEqual([clears, writes, owner], [2, ['b', 'c'], 'c']);
+  await changeAccount(null);
+  await Bun.sleep(0);
+  assert.deepEqual([clears, writes, owner], [3, ['b', 'c', null], null]);
+  fail = true;
+  await changeAccount('d');
+  await Bun.sleep(0);
+  assert.deepEqual([clears, owner], [4, null]);
+  fail = false;
+  event('preview.open', { url }, 's');
+  await until(() => snap().notice.has('s'));
+  assert.match(snap().notice.get('s')!, /消去できない/);
+  assert.equal(snap().tabs.length, 0);
+  assert.deepEqual([clears, owner], [5, 'd']);
   event('preview.open', { url }, 's');
   await until(() => snap().tabs.length === 1);
   await Bun.sleep(160);

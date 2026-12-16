@@ -1,5 +1,5 @@
 import type { HermesClient } from '../../hermes/transport/client';
-import { onAccountChange } from '../../storage/account-data';
+import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { buildReadScript, parseReadMessage, type PageText } from './reader';
 import type { BrowserStore } from './store';
 
@@ -17,24 +17,38 @@ export function handlePageMessage(tabId: string, raw: string) {
   for (const receive of messages) receive(tabId, raw);
 }
 
-interface Dependencies { token: () => string; timeoutMs?: number; clearData?: () => Promise<void> }
+interface Dependencies {
+  token: () => string;
+  timeoutMs?: number;
+  clearData?: () => Promise<void>;
+  owner: { read(): Promise<string | null | undefined>; write(scope: string | null): Promise<void> };
+}
 const validSession = (id: unknown): id is string => typeof id === 'string' && !!id.trim();
 const RETRY = 'Page text is not available yet. Retry in a moment.';
 
 export function attachInAppBrowser(client: HermesClient, store: BrowserStore, deps: Dependencies) {
   const pending = new Map<string, () => void>();
   const abortAll = () => { for (const cancel of pending.values()) cancel(); };
-  let clearing = false, clearFailed = false;
   const reset = () => {
     abortAll();
     store.clearAll();
-    if (!deps.clearData || clearing) return;
-    clearing = true;
-    void deps.clearData().then(() => { clearFailed = false; }, () => { clearFailed = true; })
-      .finally(() => { clearing = false; });
+  };
+  let clearing: Promise<void> | undefined, clearFailed = false;
+  const ensureOwner = () => {
+    const { scope, demo } = currentAccount();
+    const { clearData, owner } = deps;
+    if (demo || !clearData) return;
+    // A switch can arrive while a native clear or owner write is still in flight.
+    const task = (clearing ?? Promise.resolve()).then(async () => {
+      if (await owner.read() === scope) return;
+      await clearData();
+      await owner.write(scope);
+    }).then(() => { clearFailed = false; }, () => { clearFailed = true; });
+    clearing = task;
+    void task.then(() => { if (clearing === task) clearing = undefined; });
   };
   const off = [
-    onAccountChange(reset),
+    onAccountChange(() => { reset(); ensureOwner(); }),
     client.subscribe(() => {
       const { state } = client.getSnapshot();
       if (state === 'signed_out' || state === 'auth_expired') reset();
@@ -45,6 +59,7 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
           (payload.label !== undefined && typeof payload.label !== 'string')) return;
       if (clearing || clearFailed) {
         store.setNotice(session_id, clearing ? 'ブラウザデータを消去中です。もう一度開いてください' : 'ブラウザデータを消去できないため開けません');
+        if (!clearing) ensureOwner();
         return;
       }
       store.open(session_id, payload.url, payload.label);

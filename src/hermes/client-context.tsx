@@ -15,6 +15,7 @@ import { HermesClient, type HermesSnapshot, type ProfileRow } from './transport/
 import { devTicket } from './transport/ticket';
 import { nativeAuth } from './native-auth-platform';
 
+const browserOwnerKey = 'hermate.browser.owner.v1';
 const Ctx = createContext<HermesClient | null>(null);
 
 /** `booting` is true until the stored session (if any) has been looked up. */
@@ -37,6 +38,14 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
     let mounted = true, restoring = false;
     const detachBrowser = attachInAppBrowser(client, browserStore, {
       clearData: nativeBrowser?.clearData.bind(nativeBrowser),
+      owner: {
+        async read() {
+          const value = await AsyncStorage.getItem(browserOwnerKey);
+          // Missing means unknown; an empty record means explicitly signed out.
+          return value === '' ? null : value ?? undefined;
+        },
+        write: scope => AsyncStorage.setItem(browserOwnerKey, scope ?? ''),
+      },
       token: () => (require('expo-crypto') as typeof import('expo-crypto')).randomUUID(),
     });
     // A connecting username is trusted only when it came from secure storage.

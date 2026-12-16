@@ -158,7 +158,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - `preview.open` で実行中のセッションにタブを開き、`preview.close` で指定 URL または同セッションの全タブを閉じます。通常 Chat / Bot Chat の入力欄上のミニバーから全画面に切り替えられます。チャットに戻っても画面を移動しても、開いているタブは WebView を維持します。
 - `preview.read` は対象の通常 Chat / Bot Chat を表示中（ブラウザ全画面を含む）に限り、選択中のタブから URL・タイトル・本文を返します。チャットを離れると進行中の要求も辞退します。本文は `start` / `count` で範囲指定でき、既定・上限は 24,000 文字です。Gateway に `clientIdentity` の `kind: 'mobile'` を通知し、対象タブがない場合や未対応の要求は `4404` で辞退します。
 - URL は HTTP / HTTPS のみ受け付け、localhost は拒否します。Android のネットワーク設定が平文 HTTP を制限するため、公開ページには HTTPS を使ってください。Gateway の認証情報（`credentials: 'omit'` と SecureStore）は WebView に渡しません。`preview.act`、localhost・ローカルファイルのプレビューは第2弾以降の対象です。
-- Android ではサイトへのマイク・カメラ・位置情報の許可を拒否し、アカウント切替・サインアウト・認証失効時に Cookie とサイトデータを消去します。消去中の `preview.open` は通知して破棄するため、完了後に再度開いてください。これらの保護には `HermateBrowser` ネイティブモジュールを含むアプリの再ビルドが必要です。
+- Android ではサイトへのマイク・カメラ・位置情報の許可を拒否し、別アカウントへの切替時・サインアウト時・ブラウザデータの所有者が不明な場合に Cookie とサイトデータを消去します。同じアカウントでの再起動や再認証では保持します。消去中の `preview.open` は通知して破棄するため、完了後に再度開いてください。これらの保護には `HermateBrowser` ネイティブモジュールを含むアプリの再ビルドが必要です。
 
 ## 通常 Chat（Phase 1B）
 
