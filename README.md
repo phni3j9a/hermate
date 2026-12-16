@@ -149,6 +149,16 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
+## 内蔵ブラウザ（`desktop_preview` 第1弾）
+
+| パス | 内容 |
+| --- | --- |
+| `src/features/browser/` | `store.ts`（セッション別タブ・URL 検証）、`navigation.ts`（遷移制限・表示名）、`bridge.ts`（Gateway 連携）、`reader.ts`（本文抽出）、`BrowserHost.tsx`（常駐 WebView・全画面操作）、`PreviewMiniBar.tsx`（チャット内のミニバー） |
+
+- `preview.open` で実行中のセッションにタブを開き、`preview.close` で指定 URL または同セッションの全タブを閉じます。通常 Chat / Bot Chat の入力欄上のミニバーから全画面に切り替えられます。チャットに戻っても画面を移動しても、開いているタブは WebView を維持します。
+- `preview.read` は対象セッションの選択中のタブから、非表示でも URL・タイトル・本文を返します。本文は `start` / `count` で範囲指定でき、既定・上限は 24,000 文字です。Gateway に `clientIdentity` の `kind: 'mobile'` を通知し、対象タブがない場合や未対応の要求は `4404` で辞退します。
+- URL は HTTP / HTTPS のみ受け付け、localhost は拒否します。Android のネットワーク設定が平文 HTTP を制限するため、公開ページには HTTPS を使ってください。Gateway の認証情報（`credentials: 'omit'` と SecureStore）は WebView に渡しません。内蔵ブラウザのデータ消去後も Cookie やログイン状態が残る場合があります。`preview.act`、localhost・ローカルファイルのプレビューは第2弾以降の対象です。
+
 ## 通常 Chat（Phase 1B）
 
 | 場所 | 中身 |

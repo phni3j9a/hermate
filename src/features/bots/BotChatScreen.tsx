@@ -25,6 +25,7 @@ import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { compressSession, runCommand, uuid } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
+import { PreviewMiniBar } from '../browser/PreviewMiniBar';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -113,6 +114,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
+  const [runtimeSessionId, setRuntimeSessionId] = useState<string | null>(null);
   const [provider, setProvider] = useState<string | null>(null);
   const limits = useRateLimits({ profile, provider });
   const storedSid = useRef<string | null>(null);
@@ -302,6 +304,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (sid.current !== id || storedSid.current !== owner) {
         // Keep the old transcript visible but inert until a page for the new session arrives.
         sid.current = id;
+        setRuntimeSessionId(canWrite ? id ?? null : null);
         storedSid.current = owner;
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
@@ -808,6 +811,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
+        <PreviewMiniBar sessionId={runtimeSessionId} />
         {canWrite && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {canWrite ? (

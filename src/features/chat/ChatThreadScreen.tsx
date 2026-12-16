@@ -33,6 +33,7 @@ import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
+import { PreviewMiniBar } from '../browser/PreviewMiniBar';
 import { BusyQueue } from './thread/BusyQueue';
 import { isQuotaError } from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
@@ -459,6 +460,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         onHeight={setDock}
         notice={<>
           {notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
+          <PreviewMiniBar sessionId={state.sessionId} />
           <BusyQueue queue={queue} text={typed} hasAttachments={!!draft.items.length} canSend={canSend}
             onReserve={submit} onSteered={() => { setText(''); showFlash('実行中の依頼に補足しました'); }} />
           {edit ? (

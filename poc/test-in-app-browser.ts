@@ -1,5 +1,6 @@
 // bun poc/test-in-app-browser.ts — the only network peer is the ephemeral gateway below.
 import assert from 'node:assert/strict';
+import { blockedNavigation, pageTitle } from '../src/features/browser/navigation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageReader } from '../src/features/browser/bridge';
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
@@ -190,4 +191,15 @@ try {
   client.dispose();
   gateway.stop(true);
 }
-console.log('In-app browser store, WebView read bridge and Gateway protocol passed');
+for (const top of [true, false, undefined]) {
+  for (const input of [url, 'http://example.org/']) assert.equal(blockedNavigation(input, top), null);
+  for (const input of ['intent://app', 'market://details', 'mailto:a@example.org', 'tel:123', 'javascript:void(0)',
+    'file:///bad', 'data:text/html,hello', 'http://localhost/', 'https://127.1/']) assert(blockedNavigation(input, top), input);
+  for (const input of ['about:blank', 'about:srcdoc']) assert.equal(blockedNavigation(input, top) === null, top === false);
+}
+store.open('s', url);
+const page = snap().tabs[0];
+assert.equal(pageTitle({ ...page, url: 'https://redirect.example:8000/long' }), 'redirect.example:8000');
+assert.equal(pageTitle({ ...page, label: 'Example' }), 'Example');
+assert.equal(pageTitle({ ...page, label: 'Example', title: 'Page' }), 'Page');
+console.log('In-app browser navigation, store, WebView read bridge and Gateway protocol passed');
