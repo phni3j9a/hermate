@@ -37,7 +37,7 @@ export type MainTabParamList = {
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
 
-/** Bots are identified by profile name (docs/architecture.md §4). */
+/** Bots are identified by profile name. */
 export type RootStackParamList = {
   Welcome: undefined;
   SignIn: undefined;

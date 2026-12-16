@@ -1,0 +1,103 @@
+import type { HermesClient } from '../../hermes/transport/client';
+import { onAccountChange } from '../../storage/account-data';
+import { buildReadScript, parseReadMessage, type PageText } from './reader';
+import type { BrowserStore } from './store';
+
+const readers = new Map<string, (script: string) => void>();
+const messages = new Set<(tabId: string, raw: string) => void>();
+
+/** Mount once per WebView. Pass its injectJavaScript wrapper, not the navigation state. */
+export function registerPageReader(tabId: string, inject: (script: string) => void) {
+  readers.set(tabId, inject);
+  return () => { if (readers.get(tabId) === inject) readers.delete(tabId); };
+}
+
+/** Forward only nativeEvent.data, using the host tab's id (never an id from the page). */
+export function handlePageMessage(tabId: string, raw: string) {
+  for (const receive of messages) receive(tabId, raw);
+}
+
+interface Dependencies { token: () => string; timeoutMs?: number }
+const validSession = (id: unknown): id is string => typeof id === 'string' && !!id.trim();
+const RETRY = 'Page text is not available yet. Retry in a moment.';
+
+export function attachInAppBrowser(client: HermesClient, store: BrowserStore, deps: Dependencies) {
+  const pending = new Map<string, () => void>();
+  const abortAll = () => { for (const cancel of pending.values()) cancel(); };
+  const reset = () => { abortAll(); store.clearAll(); };
+  const off = [
+    onAccountChange(reset),
+    client.subscribe(() => {
+      const { state } = client.getSnapshot();
+      if (state === 'signed_out' || state === 'auth_expired') reset();
+      else if (state !== 'connected') abortAll();
+    }),
+    client.on('preview.open', ({ session_id, payload }) => {
+      if (validSession(session_id) && typeof payload?.url === 'string' &&
+          (payload.label === undefined || typeof payload.label === 'string')) store.open(session_id, payload.url, payload.label);
+    }),
+    client.on('preview.close', ({ session_id, payload }) => {
+      if (validSession(session_id) && payload && typeof payload === 'object' && !Array.isArray(payload) &&
+          (payload.url === undefined || typeof payload.url === 'string')) store.close(session_id, payload.url);
+    }),
+    client.on('request.cancel', ({ payload }) => { if (payload) pending.get(payload.id)?.(); }),
+    client.onServerRequest(request => {
+      const { id, params } = request;
+      const sessionId = params.session_id;
+      if (request.method !== 'preview.read' || !validSession(sessionId)) return false;
+      const tabId = store.getSnapshot().activeTabBySession.get(sessionId);
+      if (!tabId) return false;
+      if (pending.has(id)) return true;
+      const range = { start: typeof params.start === 'number' ? params.start : undefined,
+        count: typeof params.count === 'number' ? params.count : undefined };
+      let token: string | undefined;
+      const cancel = () => {
+        pending.delete(id);
+        clearTimeout(timer);
+        unsubscribe();
+        messages.delete(receive);
+      };
+      const finish = (page?: PageText, note = RETRY) => {
+        if (!pending.has(id)) return;
+        cancel();
+        const own = store.getSnapshot().tabs.filter(t => t.sessionId === sessionId);
+        const tab = own.find(t => t.id === tabId);
+        if (!tab) {
+          request.decline?.('The preview tab closed during the read.');
+          return;
+        }
+        const result = {
+          kind: 'url', url: page?.url ?? tab.url, title: page?.title || tab.title || tab.label,
+          text: page?.text ?? '', start: page?.start ?? 0, end: page?.end ?? 0, total_chars: page?.total ?? 0,
+          note: page ? undefined : note, active_tab_id: tabId,
+          tabs: own.map(t => ({ id: t.id, kind: 'url', label: t.label, url: t.url })),
+        };
+        request.respond({ value: JSON.stringify(result) });
+      };
+      const receive = (source: string, raw: string) => {
+        if (source !== tabId || !token) return;
+        const data = parseReadMessage(raw, token, range);
+        if (data) finish('error' in data ? undefined : data);
+      };
+      const check = () => {
+        const tab = store.getSnapshot().tabs.find(t => t.id === tabId);
+        if (!tab) return finish();
+        if (tab.loading || token) return;
+        const inject = readers.get(tabId);
+        if (!inject || tab.error) return finish();
+        try {
+          token = deps.token();
+          messages.add(receive);
+          inject(buildReadScript(token, range));
+        } catch { finish(); }
+      };
+      const timer = setTimeout(() => finish(undefined, token ? 'Page read timed out. Retry in a moment.' :
+        'The page is still loading. Retry in a moment.'), deps.timeoutMs ?? 8000);
+      const unsubscribe = store.subscribe(check);
+      pending.set(id, cancel);
+      check();
+      return true;
+    }),
+  ];
+  return () => { for (const unsubscribe of off) unsubscribe(); reset(); };
+}

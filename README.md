@@ -39,7 +39,6 @@ Hermate は各利用者が自分の Hermes Gateway に接続するセルフホ�
 - [docs/open-questions.md](docs/open-questions.md): 決定事項（D-1〜D-5）と未確定事項
 - [docs/hermes-api.md](docs/hermes-api.md): Hermes の API・認証・イベントの調査と実機検証の結果（対象: v0.23.6）
 - [docs/official-mobile.md](docs/official-mobile.md): 公式 Hermes Mobile と公式プラグイン `hermes-mobile-app-connector` の調査
-- [docs/architecture.md](docs/architecture.md): アーキテクチャ設計
 - [design/mock/](design/mock/README.md): 画面モック（55 画面 × Light / Dark）のソース
 
 ## アプリ（Android ビルドとテスト）

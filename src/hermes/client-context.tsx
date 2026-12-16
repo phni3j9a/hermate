@@ -4,6 +4,8 @@ import { AppState, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pushEnabled } from '../config/release';
 import { sweepCache } from '../features/artifacts/files';
+import { attachInAppBrowser } from '../features/browser/bridge';
+import { browserStore } from '../features/browser/store';
 import { currentAccount, switchAccount } from '../storage/account-data';
 import { scopeOf } from '../storage/account-scope';
 import { drafts } from '../storage/drafts-store';
@@ -32,6 +34,9 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
   const [booting, setBooting] = useState(true);
   useEffect(() => {
     let mounted = true, restoring = false;
+    const detachBrowser = attachInAppBrowser(client, browserStore, {
+      token: () => (require('expo-crypto') as typeof import('expo-crypto')).randomUUID(),
+    });
     // A connecting username is trusted only when it came from secure storage.
     const unsubscribe = client.subscribe(() => {
       const snap = client.getSnapshot();
@@ -72,6 +77,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
       });
     return () => {
       mounted = false;
+      detachBrowser();
       unsubscribe();
       sub.remove();
       appState.remove();
