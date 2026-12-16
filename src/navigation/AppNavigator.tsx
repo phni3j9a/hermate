@@ -52,6 +52,7 @@ import { AboutScreen } from '../features/settings/AboutScreen';
 import { ApiKeysScreen } from '../features/settings/ApiKeysScreen';
 import { ModelManageScreen } from '../features/settings/ModelManageScreen';
 import { ProvidersScreen } from '../features/settings/ProvidersScreen';
+import { RateLimitsScreen } from '../features/settings/RateLimitsScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
@@ -240,6 +241,7 @@ export function AppNavigator() {
             <Stack.Screen name="VaultItem" component={VaultItemScreen} />
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
+            <Stack.Screen name="RateLimits" component={RateLimitsScreen} options={{ title: '使用状況とレート制限' }} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
             <Stack.Screen name="GroupNew" component={GroupNewScreen} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />

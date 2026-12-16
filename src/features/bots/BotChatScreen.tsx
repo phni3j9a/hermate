@@ -34,6 +34,9 @@ import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, t
 import { AttachMenu } from '../chat/thread/Attachments';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
+import { isQuotaError } from '../rate-limits/logic';
+import { RateLimitSummary } from '../rate-limits/RateLimitSummary';
+import { useRateLimits } from '../rate-limits/useRateLimits';
 import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
@@ -113,6 +116,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
+  const limits = useRateLimits({ profile, sessionId: phase === 'ready' ? sid.current : undefined });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
@@ -471,6 +475,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         }
       } else setOwn(next);
     } catch (e) {
+      if (isQuotaError(e)) void limits.refresh();
       if (current()?.submission === submission) setOwn(null);
       const reason = jsonRpcErrorReason(e);
       const problem = reserve && typeof reason === 'string' ? refusal(reason) : null;
@@ -486,7 +491,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       sendLock.current = false;
       setSending(false);
     }
-  }, [canWrite, client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore]);
+  }, [canWrite, client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refresh]);
   /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
    *  attachments staged again). */
   const retryMine = useCallback((key: string) => {
@@ -804,6 +809,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
+        <RateLimitSummary limits={limits} />
         {canWrite && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {canWrite ? (
@@ -875,7 +881,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
       {canWrite ? (
-        <ContextSheet visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage} sessionId={phase === 'ready' ? sid.current ?? null : null}
+        <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage} sessionId={phase === 'ready' ? sid.current ?? null : null}
           running={running} offline={!online} compacting={compacting} onCompact={() => compact()} profile={profile} />
       ) : null}
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />

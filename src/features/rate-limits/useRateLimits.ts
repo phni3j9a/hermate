@@ -107,6 +107,10 @@ export function useRateLimits(params: RateLimitParams = {}) {
     const timer = setTimeout(() => tick(v => v + 1), Math.min(60_000, Math.max(1, nextReset - Date.now())));
     return () => clearTimeout(timer);
   }, [data, stats, nextReset, now]);
-  return { providers, current: providers.find(p => p.isCurrent) ?? null, session, checkedAt, error, offline, now,
+  const current = providers.find(p => p.isCurrent) ?? null;
+  // Bot Chat has no model picker state of its own. Carry the session's resolved pair into details.
+  const routeParams = { profile, sessionId: sessionId ?? undefined, provider: current?.slug ?? params.provider ?? undefined,
+    model: params.model ?? (typeof data?.model === 'string' ? data.model : undefined) };
+  return { providers, current, routeParams, session, checkedAt, error, offline, now,
     loading: !data && !offline && (pending || !error), refreshing: !!data && pending, refresh: store.refresh };
 }
