@@ -13,7 +13,10 @@ export type PickSource = 'library' | 'camera' | 'file';
 const MAX_SIDE = 2048;
 
 /** Bytes for staging (attachments.ts AttachIO). */
-export const deviceIO: AttachIO = { base64: (uri) => new File(uri).base64() };
+export const deviceIO: AttachIO = {
+  bytes: (uri) => new File(uri).bytes(),
+  base64: (uri) => new File(uri).base64(),
+};
 
 const sizeOf = (uri: string) => {
   try {
