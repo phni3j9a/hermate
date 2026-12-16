@@ -1,23 +1,14 @@
 // The context sheet (#57), from the header's context ring: how full the window is (used / max, an estimate or the
-// provider's count), the session's token counters, what fills it (session.context_breakdown, fetched each time it
-// opens) and /compact. The breakdown is optional: an older gateway or a failed read leaves the rest usable.
+// provider's count), the session's token counters, the optional breakdown shared with the ring and /compact.
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { BottomSheet, PrimaryButton, Spinner } from '../../../components';
-import { useHermesClient } from '../../../hermes/client-context';
 import { TABULAR_NUMS, fontStyle, mix, useTheme, type Theme } from '../../../theme';
 import { UsageLimitsSection, type UsageLimitsData } from '../../rate-limits/UsageLimitsSection';
-import { contextBreakdown } from '../logic/api';
 import {
-  contextTier, formatTokens, formatUsd, parseBreakdown, percentLabel, type ContextBreakdown, type ContextUsage,
+  contextTier, formatTokens, formatUsd, percentLabel, type ContextBreakdown, type ContextUsage,
 } from '../logic/context';
 import { tierColor } from './ContextIndicator';
-
-type Breakdown =
-  | { kind: 'loading' }
-  | { kind: 'ok'; data: ContextBreakdown }
-  | { kind: 'empty' }
-  | { kind: 'error'; unsupported: boolean };
 
 /** The category colours of Desktop's context meter (styles.css `--context-usage-*`) in this app's palette. */
 function categoryColor(theme: Theme, id: string): string {
@@ -38,8 +29,6 @@ const clock = (sec: number) => {
   const d = new Date(sec * 1000);
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
-// JSON-RPC method not found: a gateway older than session.context_breakdown
-const unsupported = (e: unknown) => (e as { code?: unknown } | null)?.code === -32601 || /method not found|unknown method/i.test(String(e));
 
 function Label({ children }: { children: string }) {
   const { theme } = useTheme();
@@ -121,58 +110,23 @@ export interface ContextSheetProps {
   compacting: boolean;
   /** useChatThread.compact: true when it compacted (or found nothing to do). */
   onCompact: () => Promise<boolean>;
-  /** The session's profile (a Bot Chat's Bot); the normal chat's by default. */
-  profile?: string;
+  breakdown: ContextBreakdown | null;
+  loading: boolean;
 }
 
-export function ContextSheet({ visible, onClose, usage, limits, sessionId, running, offline, compacting, onCompact, profile }: ContextSheetProps) {
+export function ContextSheet({ visible, onClose, usage, limits, sessionId, running, offline, compacting, onCompact, breakdown, loading }: ContextSheetProps) {
   const { theme } = useTheme();
-  const client = useHermesClient();
   const { height } = useWindowDimensions();
-  const [breakdown, setBreakdown] = useState<Breakdown>({ kind: 'loading' });
   const [result, setResult] = useState<'ok' | 'error' | null>(null);
-  // the read a newer one replaced (or the sheet closed on) is dropped
-  const token = useRef(0);
-  const max = usage?.max ?? 0;
-  // read after a compaction, which may outlast this render
   const open = useRef({ visible, sessionId });
   open.current = { visible, sessionId };
-  const load = (id: string) => {
-    const mine = ++token.current;
-    setBreakdown({ kind: 'loading' });
-    contextBreakdown(client, id, profile).then(
-      (r) => {
-        if (mine !== token.current) return;
-        const data = parseBreakdown(r, max);
-        setBreakdown(data ? { kind: 'ok', data } : { kind: 'empty' });
-      },
-      (e: unknown) => {
-        if (mine === token.current) setBreakdown({ kind: 'error', unsupported: unsupported(e) });
-      },
-    );
-  };
-  useEffect(() => {
-    if (!visible) {
-      token.current++;
-      return;
-    }
-    setResult(null);
-    if (sessionId) load(sessionId);
-    else setBreakdown({ kind: 'empty' });
-    // a fresh read per opening (and per session), not per render
-  }, [visible, sessionId]);
-  // a compaction (this button or a typed /compact) that ends while open changed what fills the window
-  const wasCompacting = useRef(compacting);
-  useEffect(() => {
-    if (wasCompacting.current && !compacting && open.current.visible && open.current.sessionId) load(open.current.sessionId);
-    wasCompacting.current = compacting;
-  }, [compacting]);
+  useEffect(() => { setResult(null); }, [visible, sessionId]);
 
   const compact = async () => {
     if (compacting || running || offline || !sessionId) return;
     setResult(null);
     const ok = await onCompact();
-    if (open.current.visible) setResult(ok ? 'ok' : 'error');
+    if (open.current.visible && open.current.sessionId === sessionId) setResult(ok ? 'ok' : 'error');
   };
 
   const tier = usage ? contextTier(usage.percent) : 'normal';
@@ -220,7 +174,7 @@ export function ContextSheet({ visible, onClose, usage, limits, sessionId, runni
             ) : null}
           </View>
         ) : (
-          <Quiet>使用量はまだありません。次の応答のあとに表示されます。</Quiet>
+          <Quiet>—</Quiet>
         )}
 
         {stats.length ? (
@@ -232,21 +186,15 @@ export function ContextSheet({ visible, onClose, usage, limits, sessionId, runni
           </View>
         ) : null}
 
-        <View style={{ gap: 8 }}>
+        {loading || breakdown ? <View style={{ gap: 8 }}>
           <Label>内訳</Label>
-          {breakdown.kind === 'loading' ? (
+          {breakdown ? <BreakdownView data={breakdown} /> : (
             <View accessible accessibilityLabel="内訳を読み込んでいます" style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Spinner size={16} />
               <Quiet>読み込んでいます…</Quiet>
             </View>
-          ) : breakdown.kind === 'ok' ? (
-            <BreakdownView data={breakdown.data} />
-          ) : breakdown.kind === 'error' ? (
-            <Quiet>{breakdown.unsupported ? 'このサーバーは内訳の表示に対応していません。' : '内訳を読み込めませんでした。'}</Quiet>
-          ) : (
-            <Quiet>まだ内訳はありません。最初の応答のあとに表示されます。</Quiet>
           )}
-        </View>
+        </View> : null}
 
         <View style={{ gap: 8 }}>
           <PrimaryButton label="会話を圧縮（/compact）" accessibilityLabel="会話を圧縮してコンテキストを空ける"

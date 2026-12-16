@@ -29,24 +29,26 @@ export function ContextRing({ percent, color, size, stroke }: { percent: number;
 }
 
 export function ContextIndicator({ usage, onPress }: {
-  usage: ContextUsage; onPress: () => void;
+  usage: ContextUsage | null; onPress: () => void;
 }) {
   const { theme } = useTheme();
-  const tier = contextTier(usage.percent);
+  const tier = contextTier(usage?.percent ?? 0);
   return (
     <Tap
       accessibilityRole="button"
-      accessibilityLabel={`コンテキスト使用率 ${usage.estimated ? '約' : ''}${usage.percent}%${tierWords[tier]}（${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン）。使用状況を開く`}
+      accessibilityLabel={usage
+        ? `コンテキスト使用率 ${usage.estimated ? '約' : ''}${usage.percent}%${tierWords[tier]}（${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン）。使用状況を開く`
+        : 'コンテキスト使用率は未取得。使用状況を開く'}
       onPress={onPress}
       style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
         alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
-        <ContextRing percent={usage.percent} color={tierColor(theme, tier)} size={36} stroke={3} />
+        <ContextRing percent={usage?.percent ?? 0} color={tierColor(theme, tier)} size={36} stroke={3} />
         {/* `~100%` is the widest: it shrinks to fit inside the ring */}
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
           style={{ maxWidth: 28, textAlign: 'center', ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 10.5, lineHeight: 14,
-            color: theme.fg }}>
-          {percentLabel(usage)}
+            color: usage ? theme.fg : theme.fg2 }}>
+          {usage ? percentLabel(usage) : '—'}
         </Text>
       </View>
     </Tap>

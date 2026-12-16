@@ -32,6 +32,7 @@ import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
 import { botCompletions, chatOnly, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
+import { useRestoredContext } from '../chat/hooks/useRestoredContext';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
 import { isQuotaError } from '../rate-limits/logic';
@@ -534,6 +535,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
+  const contextSession = canWrite && phase === 'ready' ? sid.current ?? null : null;
+  const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
+    sessionId: contextSession, profile, connected: online, running, compacting, liveUsage: usage, visible: contextOpen,
+  });
   const queue = useBusyQueue({
     transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
     runningGeneration: running ? generation ?? own?.gen ?? null : null,
@@ -860,8 +865,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
               <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
             </Tap>
-            {canWrite && usage && !search ? <ContextIndicator usage={usage}
-              onPress={() => setContextOpen(true)} /> : null}
+            {canWrite && !search ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
         right={<HeaderCircleButton icon="search" label="この会話を検索" iconSize={21} onPress={() => search ? closeSearch() : setSearch(true)} />}
@@ -879,9 +883,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
-      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage}
-        sessionId={canWrite && phase === 'ready' ? sid.current ?? null : null}
-        running={running} offline={!online} compacting={compacting} onCompact={() => compact()} profile={profile} />
+      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
+        breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
+        running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View></ArtifactHost>

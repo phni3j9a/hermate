@@ -47,6 +47,7 @@ import { buildRows, makeAnchor, type NoteAnchor, type Row, type UserItem } from 
 import { SlashCompletions } from './thread/SlashCompletions';
 import { ThreadSearch, useThreadSearch } from './thread/ThreadSearch';
 import { ToolDetailSheet } from './thread/ToolDetailSheet';
+import { useRestoredContext } from './hooks/useRestoredContext';
 import { ContextIndicator } from './thread/ContextIndicator';
 import { ContextSheet } from './thread/ContextSheet';
 import { WaitingRow } from './thread/TurnParts';
@@ -180,7 +181,12 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
   const model = picked?.model ?? options.model ?? prefs.defaultModel ?? null;
   const provider = picked ? picked.provider : model === options.model ? options.provider ?? null : null;
-  const limits = useRateLimits({ profile: chatProfile(), provider });
+  const profile = chatProfile();
+  const limits = useRateLimits({ profile, provider });
+  const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
+    sessionId: state.sessionId, profile, connected: connected && !chat.resuming && !state.banner,
+    running: state.running, compacting: chat.compacting, liveUsage: state.usage, visible: contextOpen,
+  });
   useEffect(() => {
     if (!chat.error) setDismissed(null);
     else if (isQuotaError(chat.error)) limits.refreshOnQuota();
@@ -489,8 +495,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
           // the ring only once a reading names the window (none before the first turn)
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>
             <ModelPill model={modelName} menu={menu} />
-            {state.usage ? <ContextIndicator usage={state.usage}
-              onPress={() => setContextOpen(true)} /> : null}
+            <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} />
           </View>
         }
         right={
@@ -560,7 +565,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
 
-      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={state.usage} sessionId={state.sessionId}
+      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
+        breakdown={breakdown} loading={contextLoading} sessionId={state.sessionId}
         running={state.running} offline={!connected || !!state.banner} compacting={chat.compacting} onCompact={() => live.current.compact()} />
 
       {/* the project is the new chat's until its first send creates the session */}
