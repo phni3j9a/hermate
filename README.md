@@ -39,7 +39,6 @@ Hermate は各利用者が自分の Hermes Gateway に接続するセルフホ�
 - [docs/open-questions.md](docs/open-questions.md): 決定事項（D-1〜D-5）と未確定事項
 - [docs/hermes-api.md](docs/hermes-api.md): Hermes の API・認証・イベントの調査と実機検証の結果（対象: v0.23.6）
 - [docs/official-mobile.md](docs/official-mobile.md): 公式 Hermes Mobile と公式プラグイン `hermes-mobile-app-connector` の調査
-- [docs/architecture.md](docs/architecture.md): アーキテクチャ設計
 - [design/mock/](design/mock/README.md): 画面モック（55 画面 × Light / Dark）のソース
 
 ## アプリ（Android ビルドとテスト）
@@ -149,6 +148,25 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 - `src/storage/account-scope.ts`・`account-data.ts` で Chat の検索履歴・Bot のローカル状態・下書きと読書位置を Gateway とユーザー別に管理する。アカウント復元・切り替え確定時は他のアカウント分、明示的なサインアウト時は全件を消し、成果物キャッシュも掃除する。起動時に認証情報がない場合や読み取りに失敗した場合は消さない。端末共通の設定（テーマ・通知・両方の認証設定など）は残す。[保存先と保護範囲](docs/public-release-security.md) を参照。
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
+
+## 内蔵ブラウザ（`desktop_preview` 第1弾）
+
+| パス | 内容 |
+| --- | --- |
+| `src/features/browser/` | `store.ts`（セッション別タブ・URL 検証）、`navigation.ts`（遷移制限・表示名）、`bridge.ts`（Gateway 連携）、`reader.ts`（本文抽出）、`BrowserHost.tsx`（常駐 WebView・全画面操作）、`PreviewMiniBar.tsx`（チャット内のミニバー） |
+
+- `preview.open` で実行中のセッションにタブを開き、`preview.close` で指定 URL の1タブ（現在の URL を優先し、なければ開いたときの URL で照合）を閉じます。URL が空または省略された場合は同セッションの全タブを閉じます。通常 Chat / Bot Chat の入力欄上のミニバーから全画面に切り替えられます。チャットに戻っても画面を移動しても、開いているタブは WebView を維持します。
+- `preview.read` は対象の通常 Chat / Bot Chat を表示中（ブラウザ全画面を含む）に限り、選択中のタブから URL・タイトル・本文を返します。チャットを離れたとき、アプリが非アクティブになったとき、アプリロックで画面が隠れたときは進行中の要求も辞退します。本文は `start` / `count` で範囲指定でき、既定・上限は 24,000 文字です。Gateway に `clientIdentity` の `kind: 'mobile'` を通知し、対象タブがない場合や未対応の要求は `4404` で辞退します。
+- URL は HTTP / HTTPS のみ受け付け、localhost は拒否します。Android のネットワーク設定が平文 HTTP を制限するため、公開ページには HTTPS を使ってください。Gateway の認証情報（`credentials: 'omit'` と SecureStore）は WebView に渡しません。`preview.act`、localhost・ローカルファイルのプレビューは第2弾以降の対象です。
+- Android ではサイトへのマイク・カメラ・位置情報の許可を拒否し、ダウンロードはブロックして通知します。別アカウントへの切替時・サインアウト時・ブラウザデータの所有者が不明な場合に Cookie・サイトデータ・HTTP キャッシュを消去します。同じアカウントでの再起動や再認証では保持します。消去中の `preview.open` は通知して破棄するため、完了後に再度開いてください。
+
+### 既知の制限
+
+- Android アプリを再ビルドしてインストールすると、Gateway の WebSocket 接続に WebView の Cookie を送信しません。旧ビルドにはこの保護がありません。接続先 Gateway と同じホストのページはポートを問わず引き続きブロックするため、外部ブラウザで開いてください。
+- このブロックは内蔵ブラウザ専用です。コンピューター画面（`ComputerScreen`）の Gateway 用 WebView は独自の遷移制限を使うため対象外です。
+- 他のチャットイベントと同様、タブと読み取りは実行時のセッション ID のみで管理します。Gateway の ID はプロファイル内でのみ一意のため、異なるプロファイルの同一 ID を区別できません。
+- URL 制限は `onShouldStartLoadWithRequest` と遷移開始後の停止に依存し、ネイティブ側で送信前に遮断していません。Android で判定を通らないフォームの POST やライブラリの JS 判定タイムアウト（250 ms）では、停止前に禁止ホストへ通信が届く場合があります。
+- 権限拒否・ダウンロードのブロック・データ消去には `HermateBrowser` を含むアプリの再ビルドが必要です。モジュールのない旧版では消去はキャッシュとストレージに限られ、権限とダウンロードはライブラリの既定動作になります。
 
 ## 通常 Chat（Phase 1B）
 

@@ -1,6 +1,6 @@
 # 決定事項と未確定事項（Phase 0）
 
-調査の根拠は [hermes-api.md](hermes-api.md) と [official-mobile.md](official-mobile.md)、設計案は [architecture.md](architecture.md) にまとめた。
+調査の根拠は [hermes-api.md](hermes-api.md) と [official-mobile.md](official-mobile.md) にまとめた。
 
 技術的な判断、実装方法、ライブラリ選定、開発順序はエージェントの裁量で決める。ユーザーに相談するのは、プロダクトの基本思想を変える場合と、重要な費用・セキュリティの判断が必要な場合だけにする（要件書 `17f386a` と 2026-12-04 の指示）。OPEN-xx の ID は、要件書 v0.1 の未確定事項から引き継いだもの。
 
@@ -34,7 +34,7 @@ D-5 の実施状況:
 | ID | 論点 | Phase 0 の結果 | 次の確認 |
 |---|---|---|---|
 | OPEN-01 | 初期セットアップ | 既存 Gateway の Webapp と tailscale serve がすでに使える状態 | 不要（SSH による自動セットアップは範囲外のまま） |
-| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定（architecture.md §3） | Phase 1A で `CookieJar` の `expo-secure-store` への永続化を実装（`src/storage/auth-store.ts`、`HermesClient`）。検証端末へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
+| OPEN-02 | リモート認証 | **検証済み（Issue #4）**: 経路 C の tailnet HTTPS・HTTP API・Origin・loopback 扱い・マルチ Profile WS・Cookie 分離（`credentials: 'omit'`）・`/auth/logout`・平文パスワード非保存を確定 | Phase 1A で `CookieJar` の `expo-secure-store` への永続化を実装（`src/storage/auth-store.ts`、`HermesClient`）。検証端末へ Tailscale 導入後に直接 HTTPS 接続を最終確認 |
 | OPEN-03 | Nous コネクタ | RPC は存在する。OAuth の戻り先、契約、無料枠は未確認 | テスト Profile で `connectors.catalog/list` を読み取り確認 |
 | OPEN-04 | Push | 方針は D-4 で決定。公式プラグインは v0.23.6 で使える。**Phase 2A 完了**: Firebase プロジェクト（Spark）と `app.hermate` を確定し、自前リレー（#17・Hermes ホストで `systemd --user` + `tailscale serve :8445` 常駐化）とアプリ側（#18）を実装。Android 実機で実 FCM 送信・アプリ終了中の AES-256-GCM 復号・`hermate://push-open` 遷移を検証済み。Issue #31 で `TEST_PROFILE_ONLY = false` を解禁 | 検証端末に Tailscale 導入後、USB なし直接 HTTPS（`:8444` / `:8445`）での実運用を確認 |
 | OPEN-05 | Vault / Computer Use | Vault の秘密値は入力専用。`preview.fill` はクライアント側ブラウザが前提。画面中継は RFB over WS（30 秒チケット、lease 制） | display のリモート到達性と、noVNC が WebView で動くかを確認 |
@@ -49,7 +49,7 @@ D-5 の実施状況:
 OPEN-02 の検証結果（Issue #4）:
 
 - tailscale serve 経由の loopback peer 扱い、`Origin` ヘッダー（HTTP 書き込みは非ブラウザとして省略、WS は RN Android 既定の同オリジン `Origin` で通過）、Cookie 寿命（12h AT + 30d RT 透過リフレッシュ）、`POST /auth/logout` での即失効を実機確認した。
-- 独立レビューの指摘（不要 Cookie 残留）に対し、全 HTTP リクエストで `credentials: 'omit'` を使い、Android の非暗号化 `CookieManager` を一切使わず `CookieJar` + OS 暗号化領域（`expo-secure-store`）のみで管理する方針に確定した（architecture.md §3）。平文パスワードは端末に保存しない。
+- 独立レビューの指摘（不要 Cookie 残留）に対し、全 HTTP リクエストで `credentials: 'omit'` を使い、Android の非暗号化 `CookieManager` を一切使わず `CookieJar` + OS 暗号化領域（`expo-secure-store`）のみで管理する方針に確定した。平文パスワードは端末に保存しない。
 
 Phase 0 で新たに見つかった事項:
 

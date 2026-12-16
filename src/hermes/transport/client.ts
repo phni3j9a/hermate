@@ -2,6 +2,8 @@
 // Pure TS: no React Native / Expo imports, so `bun poc/test-client-lifecycle.ts` runs it against a fake gateway.
 // Storage, fetch and the WebSocket constructor come in through HermesClientOptions.
 import { enterDemoAccount, pendingAccountCleanup } from '../../storage/account-data';
+import { APP_VERSION } from '../../features/settings/app-info';
+import type { ServerRequestHandler } from '../vendor/json-rpc-channel';
 import type { DemoBackend } from '../demo/backend';
 import type { GatewayEvent, GatewayEventName } from '../vendor/json-rpc-gateway';
 import type { CanonicalProfileRow, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
@@ -164,7 +166,14 @@ const openSocket: NonNullable<HermesClientOptions['createSocket']> = (url, proto
   return new WebSocket(url, protocols);
 };
 
+class MobileGatewayClient extends JsonRpcGatewayClient {
+  protected override clientIdentity() {
+    return { name: 'hermate', kind: 'mobile', version: APP_VERSION } as const;
+  }
+}
+
 export class HermesClient {
+  private requestHandlers = new Set<ServerRequestHandler>();
   private snap = initial();
   private demo?: { backend: DemoBackend; previous: HermesSnapshot; restore: () => void };
   private probes = new Set<AbortController>();
@@ -303,14 +312,25 @@ export class HermesClient {
       return options;
     } catch { throw Error('unreachable'); }
   }
+  onServerRequest(handler: ServerRequestHandler): () => void {
+    this.requestHandlers.add(handler);
+    return () => this.requestHandlers.delete(handler);
+  }
   private createRpc() {
-    const rpc = new JsonRpcGatewayClient({ socketFactory: (url) => {
+    const rpc = new MobileGatewayClient({ socketFactory: (url) => {
       const endpoint = this.endpoint;
       this.endpoint = undefined;
       if (!endpoint?.ticket) throw Error('Fresh ticket required');
       return (this.options.createSocket ?? openSocket)(url, ['hermes-gateway-v1', 'hermes-gateway-ticket.' + endpoint.ticket], !!endpoint.nativeAttach);
     } });
     this.rpc = rpc;
+    rpc.onRequest(request => {
+      if (this.rpc !== rpc) return true;
+      for (const handle of this.requestHandlers) if (handle(request) !== false) return true;
+      // Supported servers count 4404 as one abstention; on older ones decline is silent until their deadline.
+      request.decline?.(`Hermate does not handle ${request.method} for this session`);
+      return true;
+    });
     rpc.onAny(e => { if (this.rpc === rpc) this.hub.dispatch(e); });
     rpc.onState(state => {
       if (this.rpc === rpc && this.snap.state === 'connected' && (state === 'error' || state === 'closed')) {

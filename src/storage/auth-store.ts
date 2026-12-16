@@ -1,5 +1,5 @@
 // Sign-in state in the OS secure store (Android Keystore-backed). Holds the gateway origin, the user name
-// and the session credentials — never the password (docs/architecture.md §3).
+// and the session credentials — never the password.
 import { currentAccount } from './account-data';
 import * as SecureStore from 'expo-secure-store';
 import { parseStoredAuth } from './auth-record';

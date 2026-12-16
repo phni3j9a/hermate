@@ -6,7 +6,7 @@ module.exports = ({ config }) => {
   const playRelease = process.env.HERMATE_PLAY_RELEASE === '1';
   const android = { ...config.android };
   delete android.googleServicesFile;
-  let plugins = [...config.plugins, './plugins/withRecentsProtection'];
+  let plugins = [...config.plugins, './plugins/withRecentsProtection', './plugins/withInAppBrowser'];
   if (playRelease) {
     const missing = ['HERMATE_UPLOAD_STORE_FILE', 'HERMATE_UPLOAD_STORE_PASSWORD', 'HERMATE_UPLOAD_KEY_ALIAS', 'HERMATE_UPLOAD_KEY_PASSWORD']
       .filter(name => !process.env[name]?.trim());
