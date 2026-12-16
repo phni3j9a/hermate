@@ -232,7 +232,7 @@ function Viewer({ route, navigation, origin }: Props & { origin: string | null }
       {!!notice && <FieldNote alert>{notice}</FieldNote>}
     </ScrollView>
     <View onLayout={e => { if (!expanded) setBarHeight(e.nativeEvent.layout.height); }} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 16px)`, display: expanded ? 'none' : 'flex', paddingHorizontal: 16, paddingBottom: insets.bottom + 16, paddingTop: 14, gap: 8, flexDirection: 'row', alignItems: 'center' }}>
-      {(live || restricted) && <BarButton label={mode === 'you' ? 'キーボード' : '会話を見る'} icon={mode === 'you' ? Keyboard : undefined} onPress={() => mode === 'you' ? control(true) : navigation.navigate('BotChat', { profile })} />}
+      {(live || restricted) && <BarButton label={mode === 'you' ? 'キーボード' : '会話を見る'} icon={mode === 'you' ? Keyboard : undefined} onPress={() => mode === 'you' ? control(true) : navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotChat', params: { profile }, initial: false } })} />}
       {!restricted && !unavailable && <BarButton primary style={{ flex: 1.6 }} busy={busy} disabled={!off && !lost && !live} icon={off ? Power : lost ? RotateCw : !live || mode === 'you' ? undefined : Hand} label={off ? '画面を起動' : lost ? '再接続' : !live ? '接続しています…' : mode === 'you' ? `${bot.name}に戻す` : '引き継ぐ'} onPress={primaryAction} />}
     </View>
     {expanded && <View style={{ position: 'absolute', alignSelf: 'center', bottom: keyboard ? keyboard + 56 : insets.bottom + 12, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface + 'eb', borderRadius: 26, boxShadow: theme.elev2 }}>

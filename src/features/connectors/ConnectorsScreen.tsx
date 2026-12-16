@@ -3,11 +3,11 @@
 // and servers as a row of tiles, the catalog by category, MCP and passwords. The title switches to the full list of
 // what is connected (接続済み) or only what needs the person (要対応); the bar over the tab bar searches what is connected
 // and the catalog.
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import {
-  BrandTile, EmptyState, FloatingPopover, HeaderCircleButton, PressableRow, ScreenHeader, TAB_ROW, Tap, hapticSelection, useDockFoot,
+  BrandTile, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, TAB_ROW, Tap, hapticSelection, useDockFoot,
   useDockPad, useHeaderPad, useKeyboardHeight, type FloatingPopoverProps,
 } from '../../components';
 import {
@@ -18,7 +18,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { apiKeyGroups } from '../../hermes/vault/providers-api';
 import { SOURCE_STATE_LABEL, vaultProfile, type VaultSourceRow } from '../../hermes/vault/vault-api';
 import type { McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
-import type { MainTabScreenProps } from '../../navigation/types';
+import type { HubStackScreenProps, MainTabScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
@@ -45,7 +45,8 @@ type Box = NonNullable<FloatingPopoverProps['anchor']>;
 type Mode = 'all' | 'linked' | 'warn';
 const MODES: Record<Mode, string> = { all: 'すべて', linked: '接続済み', warn: '要対応' };
 
-export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'>) {
+export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | HubStackScreenProps<'HubConnectors'>) {
+  const navigation = useNavigation();
   const { theme } = useTheme();
   const top = useHeaderPad(60);
   const foot = useDockFoot();
@@ -109,6 +110,9 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
     setModes({ open: true, anchor: { x: x + w / 2 - MODE_W / 2, y, width: MODE_W, height } }));
 
   const settings = <HeaderCircleButton icon="settings" label="設定" onPress={() => navigation.navigate('Settings')} />;
+  const controls = route.name === 'HubConnectors'
+    ? { left: <HeaderBack label="ハブに戻る" onPress={() => navigation.goBack()} />, right: settings }
+    : { left: settings };
 
   const refresh = (
     <RefreshControl refreshing={apps.refreshing || mcp.refreshing || vault.refreshing || sources.refreshing || envKeys.refreshing} onRefresh={refreshAll} progressViewOffset={top}
@@ -134,7 +138,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
         {/* no search bar here: the tab bar's fade (it leaves this tab to the screen, AppNavigator DOCKED) */}
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: TAB_ROW + foot + 14,
           backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }} />
-        <ScreenHeader title="コネクタ" left={settings} />
+        <ScreenHeader title="コネクタ" {...controls} />
       </View>
     );
   }
@@ -379,7 +383,7 @@ export function ConnectorsScreen({ navigation }: MainTabScreenProps<'Connectors'
       <SearchDock value={q} onChangeText={setQ} />
 
       <ScreenHeader
-        left={settings}
+        {...controls}
         center={
           <View ref={modeRef} collapsable={false}>
             <Tap accessibilityLabel={`表示: ${MODES[mode]}。接続済み ${nLinked}、要対応 ${nWarn}。タップで切り替え`}

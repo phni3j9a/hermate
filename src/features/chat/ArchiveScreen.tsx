@@ -163,7 +163,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
                 <View style={{ flexDirection: 'row' }}>
                   <DialogAction label="チャットを開く" icon="message-circle" onPress={() => {
                     close();
-                    navigation.navigate('ChatThread', { storedSessionId: sheet.id });
+                    navigation.popTo('Main', { screen: 'Chat', params: { screen: 'ChatThread', params: { storedSessionId: sheet.id }, initial: false } });
                   }} />
                 </View>
                 <View style={{ flexDirection: 'row', gap: 8 }}>

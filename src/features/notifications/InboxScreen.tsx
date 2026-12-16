@@ -102,7 +102,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
       if (tap) navigation.setParams({ open: undefined });
       setRoster(undefined);
       if (result.status === 'found') showPrompt(result.card);
-      else if (!tap && roster) navigation.navigate('BotChat', { profile: roster });
+      else if (!tap && roster) navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotChat', params: { profile: roster }, initial: false } });
       else if (result.status === 'other') {
         setOther(result);
         setOpen('other');
@@ -408,7 +408,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           <PrimaryButton label="チャットで続ける" icon="message-circle" style={{ marginTop: 16 }}
             onPress={() => {
               setOpen(null);
-              navigation.navigate('BotChat', { profile: entry.bot ?? entry.profile });
+              navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotChat', params: { profile: entry.bot ?? entry.profile }, initial: false } });
             }} />
         </BottomSheet>
       ) : null}

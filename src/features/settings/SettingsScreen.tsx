@@ -1,16 +1,16 @@
 // D-Settings: the server and account, chat defaults (with the AI providers and API keys), notifications (with the D-Push
 // entry), theme, about and sign-out.
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, Card, ConfirmDialog, HeaderBack, ListRow, ScreenHeader, SectionLabel, SegmentedControl, Separator,
-  TextButton, useHeaderPad,
+  TextButton, useDockPad, useHeaderPad,
 } from '../../components';
 import { PRIVACY_POLICY_URL, pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import type { RootScreenProps } from '../../navigation/types';
+import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
@@ -58,7 +58,9 @@ function PushSection({ onPress }: { onPress: () => void }) {
   );
 }
 
-export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
+export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabScreenProps<'SettingsTab'> | HubStackScreenProps<'HubSettings'>) {
+  const navigation = useNavigation();
+  const dockPad = useDockPad('dockt');
   const { theme, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad();
@@ -92,7 +94,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: route.name === 'Settings' ? 24 + insets.bottom : dockPad }}>
         <Card>
           {snap.demo ? <ListRow label="デモモード" value="オフライン・架空データ" /> :
             <ServerRow host={host} tone={status.tone} status={status.label} onPress={() => navigation.navigate('Server')} />}
@@ -143,7 +145,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 
-      <ScreenHeader title="設定" left={<HeaderBack onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title="設定" left={route.name === 'SettingsTab' ? null : <HeaderBack label={route.name === 'HubSettings' ? 'ハブに戻る' : undefined} onPress={() => navigation.goBack()} />} />
 
       <ConfirmDialog
         visible={askOut}

@@ -34,8 +34,10 @@ assert.deepEqual(cardMenu(['chat'], 'chat'), { kind: 'pinned', canUnpin: false, 
 assert.deepEqual(cardMenu(full, 'chat'), { kind: 'pinned', canUnpin: true, canReorder: true });
 assert.deepEqual(cardMenu(defaults, 'settings'), { kind: 'pin' });
 assert.deepEqual(cardMenu(full, 'connectors'), { kind: 'replace', candidates: full });
-assert.deepEqual(tabMenu(['chat'], 'chat'), { canUnpin: false, canReorder: false });
-assert.deepEqual(tabMenu(defaults, 'bots'), { canUnpin: true, canReorder: true });
+assert.deepEqual(tabMenu(['chat'], 'chat'), { canUnpin: false, canReorder: false, replacement: undefined });
+assert.deepEqual(tabMenu(defaults, 'bots'), { canUnpin: true, canReorder: true, replacement: undefined });
+assert.equal(tabMenu(full, 'bots').replacement, 'connectors');
+assert.equal(tabMenu(full, 'connectors').replacement, undefined);
 for (const id of FEATURE_IDS) assert.equal(featureOfRoute(FEATURE_TAB_ROUTE[id]), id);
 assert.equal(featureOfRoute('Hub'), undefined);
 assert.deepEqual(visibleTabRoutes(defaults), ['Chat', 'Bots', 'Hub']);
@@ -56,7 +58,12 @@ for (const width of [320, 393, 768]) {
     if (n > 2) assert.ok(marginHorizontal < tabBarGeometry(n - 1, width).marginHorizontal);
   }
 }
-assert.ok(tabBarGeometry(5, 393).cellWidth >= 64);
+assert.deepEqual([2, 3, 4, 5].map(n => {
+  const { marginHorizontal, pillWidth } = tabBarGeometry(n, 393);
+  return [marginHorizontal, pillWidth];
+}), [[72, 72], [38, 68], [24, 64], [16, 56]]);
+assert.deepEqual(tabBarGeometry(5, 230), { marginHorizontal: 5, cellWidth: 44, pillWidth: 36 });
+assert.deepEqual(tabBarGeometry(5, 200), { marginHorizontal: 0, cellWidth: 40, pillWidth: 32 });
 assert.deepEqual(tabBarGeometry(1, 393), tabBarGeometry(2, 393));
 assert.deepEqual(tabBarGeometry(6, 393), tabBarGeometry(5, 393));
 for (const width of [-1, 0, 1, 50, NaN]) {

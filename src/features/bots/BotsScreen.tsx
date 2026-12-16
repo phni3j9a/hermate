@@ -4,16 +4,17 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { GroupIcon, RoomRow, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import {
-  SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderCircleButton, PillButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
+  SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
   TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight, useReducedMotion, type FloatingPopoverProps,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
+import { InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
@@ -166,7 +167,14 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
   };
 }
 
+// The most recent focused roster owns the room previews; only the permanent Bots tab writes the dot.
+export const RoomAttention = createContext<[boolean, (on: boolean) => void]>([false, () => {}]);
+
 export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
+  const inHub = useContext(InHub);
+  const [roomAttention, setRoomAttention] = useContext(RoomAttention);
+  const { width, fontScale } = useWindowDimensions();
+  const back = inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.goBack()} /> : null;
   const { theme } = useTheme();
   const client = useHermesClient();
   const { state, profiles: rows } = useAuthState();
@@ -209,9 +217,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
   const inboxAttention = needsAttention(inbox.items, inbox.approvals);
   // (again after each Inbox refresh: its store sets the dot from its own part alone)
-  useEffect(() => { setTabAttention('bots', inboxAttention || attention > 0); }, [inbox.items, inbox.approvals, inboxAttention, attention]);
+  useEffect(() => {
+    if (!inHub) setTabAttention('bots', inboxAttention || roster.counts.attention > 0 || roomAttention);
+  }, [inHub, inbox.items, inbox.approvals, inboxAttention, roster.counts.attention, roomAttention]);
   // a Bot seen for the first time starts read
-  useEffect(() => { if (rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [rows]);
+  useEffect(() => { if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [inHub, rows]);
 
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   useFocusEffect(useCallback(() => {
@@ -229,7 +239,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       setRoomStatus('ready');
       setRooms(list);
       const read = await Promise.all(list.map((r) => readPreview(api, r).catch((): RoomPreview => ({}))));
-      if (active && n === generation) setPreviews(Object.fromEntries(list.map((r, i) => [r.room_id, read[i]])));
+      if (active && n === generation) {
+        setPreviews(Object.fromEntries(list.map((r, i) => [r.room_id, read[i]])));
+        setRoomAttention(read.some(preview => !!preview.attention));
+      }
     };
     void load();
     const off = client.onEvent((e) => {
@@ -238,7 +251,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       timer = setTimeout(() => void load(), 500);
     });
     return () => { active = false; clearTimeout(timer); loadRooms.current = async () => {}; off(); };
-  }, [api, client, state]));
+  }, [api, client, state, setRoomAttention]));
   const refresh = () => {
     if (state !== 'connected') {
       void client.reconnect().catch(() => {});
@@ -302,11 +315,14 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             <PrimaryButton label="Bot を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
           </EmptyState>}
         </ScrollView>
-        {empty ? <><ScreenHeader right={plus} />{createMenu}</> : null}
+        {empty ? <><ScreenHeader left={back} right={plus} />{createMenu}</> : back && <ScreenHeader left={back} />}
       </View>
     );
   }
 
+  const search = <HeaderCircleButton icon="search" iconSize={21} label="Bot とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />;
+  const inboxLabel = `実行中 ${running}、要対応 ${attention}。受信トレイを開く`;
+  const compact = width < (inHub ? 234 : 184) + (6 + String(running).length + String(attention).length) * 13 * fontScale;
   const lone = roster.sections.length === 1 && roster.sections[0].key === 'none';
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -359,9 +375,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       )}
 
       <ScreenHeader
-        left={<HeaderCircleButton icon="search" iconSize={21} label="Bot とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />}
-        center={
-          <Tap accessibilityLabel={`実行中 ${running}、要対応 ${attention}。受信トレイを開く`} onPress={() => navigation.navigate('Inbox')}
+        left={back ?? search}
+        center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={() => navigation.navigate('Inbox')} /> :
+          <Tap accessibilityLabel={inboxLabel} onPress={() => navigation.navigate('Inbox')}
             style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
               flexDirection: 'row', alignItems: 'center', gap: 14 }}>
             {([['実行中', running, theme.blue], ['要対応', attention, theme.yellow]] as const).map(([label, n, color]) => (
@@ -373,7 +389,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             ))}
           </Tap>
         }
-        right={plus}
+        right={inHub ? <View style={{ flexDirection: 'row', gap: 6 }}>{search}{plus}</View> : plus}
       />
 
       {createMenu}

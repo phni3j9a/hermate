@@ -45,6 +45,9 @@ import Mic from 'lucide-react-native/icons/mic';
 import Monitor from 'lucide-react-native/icons/monitor';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import Pause from 'lucide-react-native/icons/pause';
+import GripHorizontal from 'lucide-react-native/icons/grip-horizontal';
+import LayoutGridCircles from 'lucide-react-native/icons/layout-grid-circles';
+import PinOff from 'lucide-react-native/icons/pin-off';
 import Pin from 'lucide-react-native/icons/pin';
 import Play from 'lucide-react-native/icons/play';
 import Plug from 'lucide-react-native/icons/plug';
@@ -114,6 +117,9 @@ const LUCIDE = {
   monitor: Monitor,
   paperclip: Paperclip,
   pause: Pause,
+  'grip-horizontal': GripHorizontal,
+  'layout-grid-circles': LayoutGridCircles,
+  'pin-off': PinOff,
   pin: Pin,
   play: Play,
   plug: Plug,
@@ -143,6 +149,9 @@ const LUCIDE = {
 type Part = { d: string; filled?: boolean; unstroked?: boolean; evenOdd?: boolean };
 
 const CUSTOM = {
+  'layout-grid-circles-fill': [[2, 6.5], [13, 6.5], [2, 17.5], [13, 17.5]].map(([x, y]) => ({
+    filled: true, unstroked: true, d: `M${x} ${y}a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0Z`,
+  })),
   'menu-2': [{ d: 'M4 8.5h16' }, { d: 'M4 15.5h10' }],
   face: [
     {

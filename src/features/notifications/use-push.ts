@@ -208,8 +208,8 @@ function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
       const open = inboxOpenOf(params);
       return nav.navigate('Inbox', open ? { ...target.params, open } : target.params);
     }
-    case 'BotChat': return nav.navigate('BotChat', target.params);
-    case 'ChatThread': return nav.navigate('ChatThread', target.params);
+    case 'BotChat': return nav.navigate('Main', { screen: 'Bots', params: { ...target, initial: false } }, { pop: true });
+    case 'ChatThread': return nav.navigate('Main', { screen: 'Chat', params: { ...target, initial: false } }, { pop: true });
     case 'Push': return nav.navigate('Push');
   }
 }

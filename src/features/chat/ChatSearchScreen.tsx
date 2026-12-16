@@ -48,7 +48,7 @@ export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) 
 
   const open = (r: SessionSummary) => {
     void search.addRecent(search.query);
-    navigation.navigate('ChatThread', { storedSessionId: r.id, searchQuery: q });
+    navigation.popTo('Main', { screen: 'Chat', params: { screen: 'ChatThread', params: { storedSessionId: r.id, searchQuery: q }, initial: false } });
   };
   const forget = (t: string) => {
     void search.removeRecent(t);

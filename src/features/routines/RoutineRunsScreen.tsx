@@ -188,7 +188,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
               <WideButton label={`${nameOf(chatProfile)}のチャットを開く`} icon="message-circle" style={{ marginTop: 14 }}
                 onPress={() => {
                   setShown(false);
-                  navigation.navigate('BotChat', { profile: chatProfile });
+                  navigation.popTo('Main', { screen: 'Bots', params: { screen: 'BotChat', params: { profile: chatProfile }, initial: false } });
                 }} />
             ) : null}
           </>

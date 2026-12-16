@@ -63,7 +63,8 @@ export function cardMenu(pinned: readonly FeatureId[], id: FeatureId): CardMenu 
 
 export function tabMenu(pinned: readonly FeatureId[], id: FeatureId) {
   const enabled = pinned.includes(id) && pinned.length > MIN_PINNED;
-  return { canUnpin: enabled, canReorder: enabled };
+  const replacement = enabled && pinned.length === MAX_PINNED ? FEATURE_IDS.find(item => !pinned.includes(item)) : undefined;
+  return { canUnpin: enabled, canReorder: enabled, replacement };
 }
 
 export function visibleTabRoutes(pinned: readonly FeatureId[]): (TabRouteName | 'Hub')[] {
@@ -79,14 +80,14 @@ export function hubAttention(pinned: readonly FeatureId[], flags: { bots: boolea
 }
 
 // [horizontal margin, preferred pill width] for 2–5 visible tabs, including Hub.
-const TAB_SIZES = [[64, 68], [38, 68], [24, 64], [16, 60]] as const;
+const TAB_SIZES = [[72, 72], [38, 68], [24, 64], [16, 56]] as const;
 
 export function tabBarGeometry(count: number, width: number) {
   const tabs = Math.max(2, Math.min(5, Math.round(count) || 2));
   const [margin, pill] = TAB_SIZES[tabs - 2];
   const available = Number.isFinite(width) ? Math.max(0, width) : 0;
-  // Sacrifice margins before shrinking the pill below 48dp on narrow screens.
-  const marginHorizontal = Math.min(margin, Math.max(0, (available - tabs * 56) / 2));
+  // Preserve 44dp touch targets before spending space on margins.
+  const marginHorizontal = Math.min(margin, Math.max(0, (available - tabs * 44) / 2));
   const cellWidth = (available - 2 * marginHorizontal) / tabs;
   return { marginHorizontal, pillWidth: Math.max(0, Math.min(pill, cellWidth - 8)), cellWidth };
 }

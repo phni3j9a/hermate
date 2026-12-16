@@ -2,14 +2,15 @@
 // input bar over the tab bar, with attachments (D-ChatRich) and dictation (D-ChatDictate). Sending opens the
 // conversation screen with the words and what was picked (attachments.ts handoff); nothing is staged here. The
 // greeting picks the project the chat starts in (#53); it goes with the words and is プロジェクトなし again after.
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, ConfirmDialog, HeaderCircleButton, ScreenHeader, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useDockPad,
+  AppIcon, ConfirmDialog, HeaderBack, HeaderCircleButton, ScreenHeader, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useDockPad,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+import { InHub } from '../../navigation/hub-mode';
 import type { ChatStackScreenProps } from '../../navigation/types';
 import { useDraft } from '../../storage/use-drafts';
 import { reasoningLevelOf, type ReasoningLevel, usePrefs } from '../../storage/prefs-store';
@@ -35,6 +36,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
   const dockPad = useDockPad('dock');
+  const inHub = useContext(InHub);
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const snap = useAuthState();
@@ -92,6 +94,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
     if (!slashLine) draft.clear();
   };
 
+  const history = <HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />;
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flex: 1, paddingTop: top + 64, paddingHorizontal: 32, paddingBottom: keyboard ? keyboard + bar : dockPad, alignItems: 'center', justifyContent: 'center' }}>
@@ -148,7 +151,8 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
       ) : null}
 
       <ScreenHeader
-        left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}
+        left={inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.goBack()} /> : history}
+        right={inHub ? history : null}
         center={<ModelPill model={model} menu={menu} />}
       />
 
