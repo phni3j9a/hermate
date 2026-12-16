@@ -64,6 +64,9 @@ const drained = { id: 'x', state: 'ready', windows: [session, window('Weekly', 9
 const usable = { id: 'y', state: 'ready', windows: [window('Session', 82, 130), weekly] };
 const rotating = pooled(drained, usable, { ...limited, windows: [weekly] });
 assert.equal(R.focusWindows(rotating).account, rotating.accounts[1]);
+const exhausted = pooled(limited, { id: 'b', state: 'limited', windows: [window('Session', 100, 10)] });
+assert.equal(R.focusWindows(exhausted).account, exhausted.accounts[1]);
+assert.deepEqual(R.focusWindows(exhausted).windows.map(w => [w.remainingPercent, w.resetsAtMs]), [[0, now + 10 * min]]);
 assert.equal(R.focusWindows(rotating).windows[0], rotating.accounts[1].windows[0]);
 const monthly = provider({ plan_usage: { kind: 'usage_window', gauges: [{ label: 'Monthly', left_fraction: 0.1 }] }, usage: { accounts: [
   { ...drained, windows: [window('Session', 30)] },

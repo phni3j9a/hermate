@@ -98,6 +98,14 @@ assert.deepEqual([s.usage?.percent, s.lastSeq], [75, 2]);
 s = T.threadReducer(s, ev('session.usage', legacy, 3));
 assert.deepEqual([s.usage?.used, s.usage?.max], [50_000, 100_000]);
 assert.equal(T.threadReducer(s, ev('session.usage', { usage: { model: 'm' }, context_tokens: 0 }, 4)).usage, null);
+// Remote compaction invalidates a restored reading even when there is no live reading to clear.
+const cold = { ...s, usage: null };
+const clear = ev('session.usage', { prompt_cache_warm_until: 0 }, 4);
+const cleared = T.threadReducer(cold, clear);
+assert.equal(cleared.usage, null);
+assert.equal(cleared.contextEpoch, cold.contextEpoch + 1);
+assert.equal(T.threadReducer(cleared, clear), cleared);
+assert.equal(T.threadReducer(cleared, ev('session.updated', { revision: 2 }, 5)).contextEpoch, cleared.contextEpoch);
 // an old or another session's frame changes nothing
 assert.equal(T.threadReducer(s, ev('session.usage', { usage: full }, 3)), s);
 assert.equal(T.threadReducer(s, ev('session.usage', { usage: full }, 9, 'other')), s);

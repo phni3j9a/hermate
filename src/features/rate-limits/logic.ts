@@ -150,6 +150,7 @@ export function focusWindows(p: RateProvider) {
     const w = lowest(a.windows);
     if (w && w.remainingPercent > best) { best = w.remainingPercent; account = a; }
   }
+  account ??= p.accounts.find(a => a.state === 'limited' && a.windows.length) ?? null;
   const all = [...p.windows, ...account?.windows ?? []].sort((a, b) => order[a.kind] - order[b.kind]);
   const windows = all.slice(0, 3), min = lowest(all);
   if (min && !windows.includes(min)) windows[2] = min;

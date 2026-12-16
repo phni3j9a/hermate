@@ -185,7 +185,8 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const limits = useRateLimits({ profile, provider });
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
     sessionId: state.sessionId, profile, connected: connected && !chat.resuming && !state.banner,
-    running: state.running, compacting: chat.compacting, liveUsage: state.usage, visible: contextOpen,
+    running: state.running, compacting: chat.compacting, contextEpoch: state.contextEpoch,
+    liveUsage: state.usage, visible: contextOpen,
   });
   useEffect(() => {
     if (!chat.error) setDismissed(null);

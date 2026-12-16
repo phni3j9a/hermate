@@ -102,6 +102,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // S-7: the context window's fill, a turn the server reports running (any surface's), a compaction in flight,
   // and the lines a compaction leaves in the list (local, like the normal chat's command rows)
   const [usage, setUsage] = useState<ContextUsage | null>(null);
+  const [contextEpoch, setContextEpoch] = useState(0);
   const [{ busy, generation }, setBusyState] = useState<{ busy: boolean; generation: number | null }>({ busy: false, generation: null });
   const [pending, setPending] = useState<CanonicalPendingAdmission[]>([]);
   const [sending, setSending] = useState(false);
@@ -116,7 +117,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
-  const limits = useRateLimits({ profile });
+  const [provider, setProvider] = useState<string | null>(null);
+  const limits = useRateLimits({ profile, provider });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
@@ -263,6 +265,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         setCards(snap.prompts ?? []);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
         setBusy(!idle);
+        setProvider(snap.info?.provider ?? null);
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
@@ -367,6 +370,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     // a turn's late (replayed) complete must not put back what a newer reading replaced
     const u = e.type === 'message.complete' && id && ended.current.has(id) ? undefined : eventUsage(e.type, p);
     if (u !== undefined) setUsage(u);
+    if (type === 'session.usage' && u === null) setContextEpoch(epoch => epoch + 1);
+    if (type === 'session.info' && p.provider !== undefined) setProvider(p.provider);
     // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
     if (type === 'session.info' || type === 'session.updated') {
       if (typeof p.revision === 'number') fence.current.revision = p.revision;
@@ -537,7 +542,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
   const contextSession = canWrite && phase === 'ready' ? sid.current ?? null : null;
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
-    sessionId: contextSession, profile, connected: online, running, compacting, liveUsage: usage, visible: contextOpen,
+    sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
   });
   const queue = useBusyQueue({
     transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
