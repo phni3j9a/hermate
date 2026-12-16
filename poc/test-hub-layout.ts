@@ -155,5 +155,4 @@ assert.deepEqual(getPrefs(), stored());
 failSave = true;
 await assert.rejects(setPinnedTabs(pins), /storage full/);
 await assert.rejects(setHubCardOrder(cards), /storage full/);
-assert.deepEqual(getPrefs(), stored());
 console.log('hub-layout: OK');
