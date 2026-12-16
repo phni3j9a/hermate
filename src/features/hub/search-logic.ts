@@ -48,7 +48,7 @@ export function searchSections(category: Category, query: string, results: Recor
   }
   const data = shortcuts.filter(([, title, , aliases, source]) => (category === 'all' || category === source) && matchesQuery(query, title, aliases))
     .map(([target, title, icon]) => ({ key: `shortcut:${target}`, target, title, icon }));
-  if (data.length) sections.push({ title: '機能と設定', data });
+  if (data.length) sections.push({ title: '機能と設定', data: category === 'all' ? data.slice(0, 5) : data });
   return sections;
 }
 
