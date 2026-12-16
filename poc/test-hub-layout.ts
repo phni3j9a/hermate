@@ -1,0 +1,108 @@
+// bun poc/test-hub-layout.ts — タブとハブの独立した並び・メニュー・保存・寸法
+import assert from 'node:assert/strict';
+import { mock } from 'bun:test';
+import {
+  DEFAULT_PINNED_TABS, FEATURE_IDS, FEATURE_TAB_ROUTE, cardMenu, featureOfRoute, hubAttention, moveItem,
+  normalizeHubCardOrder, normalizePinnedTabs, pinFeature, replacePinned, startupTabRoute, tabBarGeometry,
+  tabMenu, unpinFeature, visibleTabRoutes,
+} from '../src/navigation/hub-layout';
+import { enterDemoAccount } from '../src/storage/account-data';
+
+const defaults = ['chat', 'bots'] as const;
+const full = ['chat', 'bots', 'settings', 'rateLimits'] as const;
+for (const raw of [undefined, null, {}, 'chat', [], [false, 'Hub', '__proto__']]) {
+  assert.deepEqual(normalizePinnedTabs(raw), defaults);
+  assert.notEqual(normalizePinnedTabs(raw), DEFAULT_PINNED_TABS);
+  assert.deepEqual(normalizeHubCardOrder(raw), FEATURE_IDS);
+}
+assert.deepEqual(normalizePinnedTabs(['chat', 'chat', 7, 'unknown', ...full, 'connectors']), full);
+assert.deepEqual(normalizeHubCardOrder(['settings', null, 'settings', 'bad', 'bots']),
+  ['settings', 'bots', 'chat', 'connectors', 'rateLimits']);
+assert.deepEqual(pinFeature(defaults, 'settings'), ['chat', 'bots', 'settings']);
+assert.deepEqual(pinFeature(defaults, 'chat'), defaults);
+assert.deepEqual(pinFeature(full, 'connectors'), full);
+assert.deepEqual(unpinFeature(defaults, 'chat'), ['bots']);
+assert.deepEqual(unpinFeature(['bots'], 'bots'), ['bots']);
+assert.deepEqual(replacePinned(full, 'bots', 'connectors'), ['chat', 'connectors', 'settings', 'rateLimits']);
+assert.deepEqual(replacePinned(full, 'bots', 'chat'), full);
+assert.deepEqual(replacePinned(defaults, 'settings', 'connectors'), defaults);
+assert.deepEqual(moveItem([], 0, 5), []);
+assert.deepEqual(moveItem(full, -1, 99), ['bots', 'settings', 'rateLimits', 'chat']);
+assert.deepEqual(full, ['chat', 'bots', 'settings', 'rateLimits']);
+
+assert.deepEqual(cardMenu(['chat'], 'chat'), { kind: 'pinned', canUnpin: false, canReorder: true });
+assert.deepEqual(cardMenu(full, 'chat'), { kind: 'pinned', canUnpin: true, canReorder: true });
+assert.deepEqual(cardMenu(defaults, 'settings'), { kind: 'pin' });
+assert.deepEqual(cardMenu(full, 'connectors'), { kind: 'replace', candidates: full });
+assert.deepEqual(tabMenu(['chat'], 'chat'), { canUnpin: false, canReorder: false });
+assert.deepEqual(tabMenu(defaults, 'bots'), { canUnpin: true, canReorder: true });
+for (const id of FEATURE_IDS) assert.equal(featureOfRoute(FEATURE_TAB_ROUTE[id]), id);
+assert.equal(featureOfRoute('Hub'), undefined);
+assert.deepEqual(visibleTabRoutes(defaults), ['Chat', 'Bots', 'Hub']);
+assert.deepEqual(visibleTabRoutes(full), ['Chat', 'Bots', 'SettingsTab', 'RateLimitsTab', 'Hub']);
+assert.equal(startupTabRoute([]), 'Chat');
+assert.equal(hubAttention(defaults, { bots: true }), false);
+assert.equal(hubAttention(['chat'], { bots: false }), false);
+assert.equal(hubAttention(['chat'], { bots: true }), true);
+
+for (const width of [320, 393, 768]) {
+  const three = tabBarGeometry(3, width);
+  assert.equal(three.marginHorizontal, 38);
+  assert.equal(three.pillWidth, 68);
+  for (let n = 2; n <= 5; n++) {
+    const { marginHorizontal, cellWidth, pillWidth } = tabBarGeometry(n, width);
+    assert.equal(2 * marginHorizontal + n * cellWidth, width);
+    assert.ok(pillWidth >= 48 && pillWidth <= cellWidth - 8);
+    if (n > 2) assert.ok(marginHorizontal < tabBarGeometry(n - 1, width).marginHorizontal);
+  }
+}
+assert.ok(tabBarGeometry(5, 393).cellWidth >= 64);
+assert.deepEqual(tabBarGeometry(1, 393), tabBarGeometry(2, 393));
+assert.deepEqual(tabBarGeometry(6, 393), tabBarGeometry(5, 393));
+for (const width of [-1, 0, 1, 50, NaN]) {
+  for (const value of Object.values(tabBarGeometry(5, width))) assert.ok(Number.isFinite(value) && value >= 0);
+}
+
+const key = 'hermate.prefs.v1';
+const disk = new Map([[key, JSON.stringify({ pinnedTabs: ['chat', 'bad', 'chat', 'bots'], hubCardOrder: ['chat', 4] })]]);
+mock.module('@react-native-async-storage/async-storage', () => ({ default: {
+  getItem: async (k: string) => disk.get(k) ?? null,
+  setItem: async (k: string, value: string) => { disk.set(k, value); },
+} }));
+const { DEFAULT_PREFS, getPrefs, loadPrefs, updatePrefs, setPinnedTabs, setHubCardOrder, resetNavLayout } =
+  await import('../src/storage/prefs-store');
+const stored = () => JSON.parse(disk.get(key)!);
+assert.deepEqual((await loadPrefs()).pinnedTabs, defaults);
+assert.deepEqual(getPrefs().hubCardOrder, FEATURE_IDS);
+const pins = moveItem(getPrefs().pinnedTabs, 1, 0);
+await setPinnedTabs(pins);
+assert.equal(startupTabRoute(getPrefs().pinnedTabs), 'Bots');
+assert.deepEqual(stored().pinnedTabs, ['bots', 'chat']);
+assert.deepEqual(stored().hubCardOrder, FEATURE_IDS);
+const cards = moveItem(getPrefs().hubCardOrder, 4, 0);
+await setHubCardOrder(cards);
+assert.deepEqual(stored().hubCardOrder, cards);
+assert.deepEqual(stored().pinnedTabs, pins);
+const reloaded = await import('../src/storage/prefs-store.ts?reload');
+assert.deepEqual(await reloaded.loadPrefs(), getPrefs());
+
+const beforeDemo = disk.get(key);
+const exitDemo = enterDemoAccount();
+assert.notEqual(getPrefs().pinnedTabs, DEFAULT_PREFS.pinnedTabs);
+assert.notEqual(getPrefs().hubCardOrder, DEFAULT_PREFS.hubCardOrder);
+const invalid = { pinnedTabs: ['bots', 'bots', null], hubCardOrder: ['settings', 'bad'] };
+await updatePrefs(invalid as any);
+assert.deepEqual(getPrefs().pinnedTabs, ['bots']);
+assert.deepEqual(getPrefs().hubCardOrder, cards);
+assert.equal(disk.get(key), beforeDemo);
+exitDemo();
+assert.deepEqual(getPrefs().pinnedTabs, pins);
+await updatePrefs(invalid as any);
+assert.deepEqual(stored().pinnedTabs, ['bots']);
+assert.deepEqual(stored().hubCardOrder, cards);
+assert.deepEqual(getPrefs(), stored());
+await resetNavLayout();
+assert.deepEqual(stored().pinnedTabs, defaults);
+assert.deepEqual(stored().hubCardOrder, FEATURE_IDS);
+assert.deepEqual(getPrefs(), stored());
+console.log('hub-layout: OK');

@@ -2,6 +2,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import { currentAccount, onAccountChange } from './account-data';
+import {
+  DEFAULT_HUB_CARD_ORDER, DEFAULT_PINNED_TABS, normalizeHubCardOrder, normalizePinnedTabs, type FeatureId,
+} from '../navigation/hub-layout';
 import type { ThemeMode } from '../theme/tokens';
 import { sanitizeRefs, toggleRef, type ModelRef } from './model-ref';
 
@@ -18,6 +21,8 @@ export const coarseEffort = (l: ReasoningLevel): ReasoningEffort =>
   l === 'minimal' ? 'low' : l === 'xhigh' || l === 'max' || l === 'ultra' ? 'high' : l;
 
 export interface Prefs {
+  pinnedTabs: FeatureId[];
+  hubCardOrder: FeatureId[];
   onboardingSeen: boolean;
   themeMode: ThemeMode;
   /** Hermes model id; null = the server's default. */
@@ -38,7 +43,10 @@ export interface Prefs {
   hiddenProviders: string[];
 }
 
+const defaultNavLayout = () => ({ pinnedTabs: [...DEFAULT_PINNED_TABS], hubCardOrder: [...DEFAULT_HUB_CARD_ORDER] });
+
 export const DEFAULT_PREFS: Prefs = {
+  ...defaultNavLayout(),
   onboardingSeen: false,
   themeMode: 'system',
   defaultModel: null,
@@ -53,13 +61,14 @@ export const DEFAULT_PREFS: Prefs = {
 };
 
 const KEY = 'hermate.prefs.v1';
-let current: Prefs = DEFAULT_PREFS;
+const freshPrefs = (): Prefs => ({ ...DEFAULT_PREFS, ...defaultNavLayout() });
+let current = freshPrefs();
 let loaded: Promise<Prefs> | null = null;
 const listeners = new Set<() => void>();
 
-let demoPrefs = DEFAULT_PREFS;
+let demoPrefs = freshPrefs();
 onAccountChange(() => {
-  demoPrefs = { ...DEFAULT_PREFS, themeMode: current.themeMode };
+  demoPrefs = { ...freshPrefs(), themeMode: current.themeMode };
   for (const l of listeners) l();
 });
 
@@ -81,6 +90,8 @@ export function loadPrefs(): Promise<Prefs> {
       set({
         ...DEFAULT_PREFS,
         ...saved,
+        pinnedTabs: normalizePinnedTabs(saved.pinnedTabs),
+        hubCardOrder: normalizeHubCardOrder(saved.hubCardOrder),
         onboardingSeen: saved.onboardingSeen === true,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
         favoriteModels: sanitizeRefs(saved.favoriteModels),
@@ -97,20 +108,34 @@ export function loadPrefs(): Promise<Prefs> {
   return loaded.then(() => current);
 }
 
-type PrefsPatch = Partial<Omit<Prefs, 'notifications'>> & { notifications?: Partial<Prefs['notifications']> };
+type PrefsPatch = Partial<Omit<Prefs, 'notifications' | 'pinnedTabs' | 'hubCardOrder'>> & {
+  notifications?: Partial<Prefs['notifications']>;
+  pinnedTabs?: readonly FeatureId[];
+  hubCardOrder?: readonly FeatureId[];
+};
+
+function mergePrefs(prefs: Prefs, patch: PrefsPatch): Prefs {
+  return {
+    ...prefs,
+    ...patch,
+    pinnedTabs: 'pinnedTabs' in patch ? normalizePinnedTabs(patch.pinnedTabs) : prefs.pinnedTabs,
+    hubCardOrder: 'hubCardOrder' in patch ? normalizeHubCardOrder(patch.hubCardOrder) : prefs.hubCardOrder,
+    notifications: { ...prefs.notifications, ...patch.notifications },
+  };
+}
 
 /** A function patch reads the prefs as they are once loaded, so quick toggles never undo each other. */
 export async function updatePrefs(patch: PrefsPatch | ((p: Prefs) => PrefsPatch)): Promise<void> {
   if (currentAccount().demo) {
     const changes = typeof patch === 'function' ? patch(demoPrefs) : patch;
-    demoPrefs = { ...demoPrefs, ...changes, notifications: { ...demoPrefs.notifications, ...changes.notifications } };
+    demoPrefs = mergePrefs(demoPrefs, changes);
     for (const l of listeners) l();
     return;
   }
   await loadPrefs(); // never overwrite the stored copy with defaults
   if (currentAccount().demo) return;
   if (typeof patch === 'function') patch = patch(current);
-  set({ ...current, ...patch, notifications: { ...current.notifications, ...patch.notifications } });
+  set(mergePrefs(current, patch));
   await AsyncStorage.setItem(KEY, JSON.stringify(current));
 }
 
@@ -136,6 +161,10 @@ export function reasoningLevelOf(p: Pick<Prefs, 'defaultReasoningEffort' | 'defa
 export function setDefaultReasoning(level: ReasoningLevel): Promise<void> {
   return updatePrefs({ defaultReasoningLevel: level, defaultReasoningEffort: coarseEffort(level) });
 }
+
+export const setPinnedTabs = (next: readonly FeatureId[]) => updatePrefs(() => ({ pinnedTabs: next }));
+export const setHubCardOrder = (next: readonly FeatureId[]) => updatePrefs(() => ({ hubCardOrder: next }));
+export const resetNavLayout = () => updatePrefs(defaultNavLayout);
 
 export const toggleFavoriteModel = (r: ModelRef) => updatePrefs((p) => ({ favoriteModels: toggleRef(p.favoriteModels, r) }));
 

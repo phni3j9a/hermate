@@ -1,0 +1,92 @@
+export const FEATURE_IDS = ['chat', 'bots', 'connectors', 'rateLimits', 'settings'] as const;
+export type FeatureId = (typeof FEATURE_IDS)[number];
+export const MIN_PINNED = 1;
+export const MAX_PINNED = 4;
+export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['chat', 'bots'];
+export const DEFAULT_HUB_CARD_ORDER = FEATURE_IDS;
+
+export type TabRouteName = 'Chat' | 'Bots' | 'Connectors' | 'RateLimitsTab' | 'SettingsTab';
+export const FEATURE_TAB_ROUTE: Record<FeatureId, TabRouteName> = {
+  chat: 'Chat', bots: 'Bots', connectors: 'Connectors', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
+};
+export const HUB_ROUTE = 'Hub';
+
+export function featureOfRoute(name: string): FeatureId | undefined {
+  return FEATURE_IDS.find((id) => FEATURE_TAB_ROUTE[id] === name);
+}
+
+function knownFeatures(raw: unknown): FeatureId[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((id): id is FeatureId => FEATURE_IDS.includes(id)))];
+}
+
+export function normalizePinnedTabs(raw: unknown): FeatureId[] {
+  const ids = knownFeatures(raw);
+  return ids.length ? ids.slice(0, MAX_PINNED) : [...DEFAULT_PINNED_TABS];
+}
+
+export function normalizeHubCardOrder(raw: unknown): FeatureId[] {
+  return [...new Set([...knownFeatures(raw), ...DEFAULT_HUB_CARD_ORDER])];
+}
+
+export function pinFeature(pinned: readonly FeatureId[], id: FeatureId): FeatureId[] {
+  return pinned.length >= MAX_PINNED || pinned.includes(id) ? [...pinned] : [...pinned, id];
+}
+
+export function unpinFeature(pinned: readonly FeatureId[], id: FeatureId): FeatureId[] {
+  return pinned.length <= MIN_PINNED ? [...pinned] : pinned.filter((item) => item !== id);
+}
+
+export function replacePinned(pinned: readonly FeatureId[], target: FeatureId, id: FeatureId): FeatureId[] {
+  if (pinned.includes(id)) return [...pinned];
+  return pinned.map((item) => item === target ? id : item);
+}
+
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  const next = [...list];
+  if (!next.length) return next;
+  const clamp = (i: number) => Math.max(0, Math.min(list.length - 1, i));
+  const [item] = next.splice(clamp(from), 1);
+  next.splice(clamp(to), 0, item);
+  return next;
+}
+
+type CardMenu =
+  | { kind: 'pinned'; canUnpin: boolean; canReorder: true }
+  | { kind: 'pin' }
+  | { kind: 'replace'; candidates: readonly FeatureId[] };
+
+export function cardMenu(pinned: readonly FeatureId[], id: FeatureId): CardMenu {
+  if (pinned.includes(id)) return { kind: 'pinned', canUnpin: pinned.length > MIN_PINNED, canReorder: true };
+  return pinned.length < MAX_PINNED ? { kind: 'pin' } : { kind: 'replace', candidates: pinned };
+}
+
+export function tabMenu(pinned: readonly FeatureId[], id: FeatureId) {
+  const enabled = pinned.includes(id) && pinned.length > MIN_PINNED;
+  return { canUnpin: enabled, canReorder: enabled };
+}
+
+export function visibleTabRoutes(pinned: readonly FeatureId[]): (TabRouteName | 'Hub')[] {
+  return [...pinned.map((id) => FEATURE_TAB_ROUTE[id]), HUB_ROUTE];
+}
+
+export function startupTabRoute(pinned: readonly FeatureId[]): TabRouteName {
+  return FEATURE_TAB_ROUTE[normalizePinnedTabs(pinned)[0]];
+}
+
+export function hubAttention(pinned: readonly FeatureId[], flags: { bots: boolean }): boolean {
+  return flags.bots && !pinned.includes('bots');
+}
+
+// [horizontal margin, preferred pill width] for 2–5 visible tabs, including Hub.
+const TAB_SIZES = [[64, 68], [38, 68], [24, 64], [16, 60]] as const;
+
+export function tabBarGeometry(count: number, width: number) {
+  const tabs = Math.max(2, Math.min(5, Math.round(count) || 2));
+  const [margin, pill] = TAB_SIZES[tabs - 2];
+  const available = Number.isFinite(width) ? Math.max(0, width) : 0;
+  // Sacrifice margins before shrinking the pill below 48dp on narrow screens.
+  const marginHorizontal = Math.min(margin, Math.max(0, (available - tabs * 56) / 2));
+  const cellWidth = (available - 2 * marginHorizontal) / tabs;
+  return { marginHorizontal, pillWidth: Math.max(0, Math.min(pill, cellWidth - 8)), cellWidth };
+}

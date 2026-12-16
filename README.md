@@ -58,6 +58,7 @@ bun poc/test-native-auth-platform.ts # Android の外部ログイン: ブラウ�
 bun poc/test-cookie-jar.ts      # CookieJar（Set-Cookie 分割・ローテーション・削除）と GatewaySession の単体テスト
 bun poc/test-loopback-config.ts # Android の平文 HTTP 許可先と Manifest 属性を一時ディレクトリで検証
 bun poc/test-release-config.ts  # Play / 通常版の分離、署名、権限、最近使ったアプリの保護、Push 無効時の初期化
+bun poc/test-hub-layout.ts      # タブのピン留め・ハブの並べ替え・設定の保存と初期化・タブバーの寸法
 bun poc/test-onboarding.ts      # 初回表示、デモとの設定分離、セットアップ案内、URL 判定
 bun poc/test-demo-mode.ts       # オフラインデモの送受信・検索・承認・初期化、通信と端末ストアからの分離
 bun poc/test-offline-screens.ts # Bot 一覧と履歴検索の未接続・取得失敗・0 件の表示と再試行
