@@ -113,13 +113,13 @@ const transcript: TranscriptMessage[] = [
   { role: 'assistant', content: [{ type:'text', text:'summary' }] },
   { role: 'assistant', text: 'details' },
 ];
-assert.deepEqual(transcript.map(classifyRow), ['user','notice','routine','tool','assistant','assistant']);
+assert.deepEqual(transcript.map(classifyRow), ['user','notice','routine','skip','assistant','assistant']);
 assert.equal(classifyRow({ role: 'user', text: 'body', display_metadata: { source: 'cron' } }), 'routine');
 const items = buildChatItems(transcript,now);
 assert.deepEqual(items.map(i => i.kind), ['day','user','notice','day','bot']);
 assert.deepEqual(items.filter(i => i.kind === 'day').map(i => i.label), ['昨日','今日']);
 const bot = items[4]; assert.ok(bot.kind === 'bot');
-assert.equal(bot.key,'77'); assert.deepEqual(bot.routine,routine); assert.equal(bot.text,'summary\n\ndetails'); assert.equal(bot.tools[0].label,'調査');
+assert.equal(bot.key,'77'); assert.deepEqual(bot.routine,routine); assert.equal(bot.text,'summary\n\ndetails'); assert(!('tools' in bot));
 assert.equal(isOwnTurnEvent({session_id:'a'},'a'),false);
 assert.equal(isOwnTurnEvent({session_id:'a',admission_id:'b'},'a','b'),true);
 assert.equal(isOwnTurnEvent({session_id:'a',admission_id:'b'},'a','c'),false);

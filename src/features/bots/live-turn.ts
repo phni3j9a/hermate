@@ -1,58 +1,77 @@
-// D-BotChat's streaming turn (ours or another surface's, keyed by its admission_id) built from its frames: text,
-// tool rows and (S-7) the reasoning as delivered. A turn joined midway (no message.start seen) shows only its
-// pulse and tools: no half sentence and no half reasoning.
-import { toolResult, type ToolItem } from '../../hermes/bots/canonical-chat';
-import { isReasoningDelta, type ToolPart } from '../chat/logic/thread';
-
-export type DetailTool = ToolItem & Partial<Pick<ToolPart, 'progress' | 'startedAt' | 'endedAt'>>;
+// Bot Chat keeps the reply and just enough activity to select a fixed progress phrase.
+interface Tool { id: string; name: string; args?: unknown; done: boolean }
 export interface Live {
-  id: string; text: string; tools: DetailTool[]; started: boolean; done: boolean; ts: number;
-  /** reasoning.delta text; `thinkingDone` once the answer, a tool or the end follows it */
-  thinking: string; thinkingDone: boolean;
+  id: string; text: string; started: boolean; done: boolean; ts: number;
+  turnId?: string; segment: number; offset: number; paragraph?: boolean;
+  tools: Tool[]; generating?: string; compacting?: boolean; subagents: string[];
 }
-/** The event payload fields Bot Chat reads (the union of the turn / tool / prompt payloads). */
 export interface Loose {
-  text?: unknown; tool_id?: string; name?: string; context?: string | null; labels?: { text?: string }[] | null; status?: string | null;
-  args?: unknown; input?: unknown; preview?: string; args_text?: string; result_text?: string; summary?: string; result?: unknown; output?: unknown;
-  message?: string; percent?: number; progress?: number; error?: string;
+  text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
+  tool_id?: string; name?: string; args?: unknown; args_text?: string | null; kind?: string; status?: string | null;
+  subagent_id?: string | null; delegation_id?: string | null; task_index?: number;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
   running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null;
 }
 
-export const newLive = (id: string, ts: number): Live => ({ id, text: '', tools: [], started: false, done: false, ts, thinking: '', thinkingDone: false });
+export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', started: false, done: false,
+  segment: 0, offset: 0, tools: [], subagents: [] });
 
-export function upsertTool(tools: DetailTool[], p: Loose, type: string, at: number): DetailTool[] {
-  const key = p.tool_id!, i = tools.findIndex((t) => t.key === key), prev = tools[i];
-  const name = p.name || prev?.name || 'tool';
-  const next: DetailTool = { ...prev, key, name, label: p.labels?.[0]?.text || p.context || p.preview || p.args_text || prev?.label || name,
-    args: p.args ?? p.input ?? p.args_text ?? prev?.args, done: !!prev?.done };
-  if (type === 'tool.start') next.startedAt = at;
-  if (type === 'tool.progress') next.progress = p.message || String(p.percent ?? p.progress ?? '');
-  if (type === 'tool.complete') {
-    const output = p.output ?? p.result;
-    next.done = true; next.endedAt = at;
-    const text = p.result_text || p.summary || (typeof output === 'string' ? output : output != null ? JSON.stringify(output, null, 2) : '') || p.error || '';
-    Object.assign(next, toolResult(name, text, p));
-  }
-  return i < 0 ? [...tools, next] : tools.map((t, j) => j === i ? next : t);
+function paragraph(text: string) {
+  return text && !text.endsWith('\n\n') ? text + '\n\n' : text;
 }
 
-/** Frame `type` applied to the turn (an unknown type, or a tool frame without its id, leaves it as it was). */
-export function liveFrame(l: Live, type: string, p: Loose, at: number): Live {
-  if (isReasoningDelta(type)) {
-    if (!l.started || typeof p.text !== 'string') return l;
-    // reasoning that resumes after the answer or a tool is a new paragraph of the same fold
-    return { ...l, thinking: (l.thinkingDone && l.thinking ? l.thinking + '\n\n' : l.thinking) + p.text, thinkingDone: false };
+// Hermes stamps offsets in UTF-16 units. Only interim seals advance the wire segment;
+// a null delta is a visual boundary and has no stamp.
+function reply(l: Live, p: Loose, interim: boolean): Live {
+  if (p.turn_id && l.turnId && p.turn_id !== l.turnId) return l;
+  const segment = p.segment ?? l.segment;
+  if (segment < l.segment) return l;
+  const turnId = p.turn_id ?? l.turnId;
+  if (interim) {
+    const text = !p.already_streamed && typeof p.text === 'string' && p.text.trim() ? paragraph(l.text) + p.text : l.text;
+    return { ...l, text, turnId, segment: segment + 1, offset: 0, paragraph: true };
   }
+  if (p.text === null) return { ...l, paragraph: true };
+  if (!l.started || typeof p.text !== 'string') return l; // joined midway: no partial answer
+  const offset = segment === l.segment ? l.offset : 0, start = p.offset ?? offset;
+  const chunk = p.text.slice(Math.max(0, offset - start));
+  if (!chunk) return l;
+  const text = (l.paragraph || segment > l.segment ? paragraph(l.text) : l.text) + chunk;
+  return { ...l, text, turnId, segment, offset: start + p.text.length, paragraph: false };
+}
+
+export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
+  if (l.done) return l;
+  if (type === 'status.update') return p.kind === 'compacting' ? { ...l, compacting: true } : l;
+  // Compaction has no dedicated end frame. Resume the ordinary phrase on the next activity.
+  if (l.compacting) l = { ...l, compacting: false };
+  if (l.generating && type.startsWith('message.')) l = { ...l, generating: undefined };
   switch (type) {
-    case 'message.start': // a turn may stream in segments: keep a paragraph break between them
-      return { ...l, started: true, text: l.text && !l.text.endsWith('\n\n') ? l.text + '\n\n' : l.text };
-    case 'message.delta':
-      return l.started && typeof p.text === 'string' ? { ...l, text: l.text + p.text, thinkingDone: true } : l;
-    case 'tool.start': case 'tool.progress': case 'tool.complete':
-      return p.tool_id ? { ...l, tools: upsertTool(l.tools, p, type, at), thinkingDone: true } : l;
+    case 'message.start':
+      if (p.turn_id && p.turn_id === l.turnId && l.started) return l;
+      return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, offset: 0, paragraph: true };
+    case 'reasoning.delta': case 'thinking.delta': return l;
+    case 'message.interim': case 'message.delta':
+      return reply(l, p, type === 'message.interim');
+    case 'tool.generating': return { ...l, generating: p.name };
+    case 'tool.start': case 'tool.progress': case 'tool.complete': {
+      const id = p.tool_id;
+      if (!id) return l;
+      const prev = l.tools.find((t) => t.id === id);
+      if (prev?.done) return l;
+      const name = p.name || prev?.name || l.generating || 'tool', done = type === 'tool.complete';
+      const tool = { id, name, done, args: !done && name === 'terminal' ? p.args ?? p.args_text ?? prev?.args : undefined };
+      const tools = prev ? l.tools.map((t) => t === prev ? tool : t) : [...l.tools, tool];
+      return { ...l, tools, generating: name === l.generating ? undefined : l.generating };
+    }
+    case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
+    case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {
+      const key = p.subagent_id || `${p.delegation_id ?? ''}:${p.task_index ?? 0}`;
+      if (type === 'subagent.complete') return { ...l, subagents: l.subagents.filter((id) => id !== key) };
+      return l.subagents.includes(key) ? l : { ...l, subagents: [...l.subagents, key] };
+    }
     case 'message.complete':
-      return { ...l, done: true, thinkingDone: true };
+      return { ...l, done: true, tools: [], generating: undefined, subagents: [] };
+    default: return l;
   }
-  return l;
 }

@@ -42,10 +42,9 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
-import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
+import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
-import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -55,8 +54,7 @@ import { reportAttention, updateBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
 import { liveBotSession, useBot } from './use-bot';
-import { liveFrame, newLive, type DetailTool, type Live, type Loose } from './live-turn';
-import { toggleToolKeys } from './tool-summary';
+import type { Loose } from './live-turn';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -92,8 +90,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
   }>({ rows: [], cursor: null, sessionId: null });
   const { rows, cursor } = history;
-  const [expandedTools, setExpandedTools] = useState(() => new Set<string>());
-  const toggleTools = useCallback((keys: string[]) => setExpandedTools((old) => toggleToolKeys(old, keys)), []);
   const [liveStoredId, setLiveStoredId] = useState<string | null>(null);
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
@@ -297,7 +293,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // Keep the old transcript visible but inert until a page for the new session arrives.
         sid.current = id;
         storedSid.current = owner;
-        setExpandedTools(new Set());
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
         setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
@@ -341,14 +336,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }, [cards, profile]);
 
-  const live = useCallback((id: string, fn: (l: Live) => Live) => setTail((t) => {
-    const i = t.findIndex((x) => x.t === 'live' && x.id === id);
-    if (i < 0) return [...t, { ...fn(newLive(id, Date.now() / 1000)), t: 'live' }];
-    const next = t.slice();
-    next[i] = { ...fn(t[i] as Live), t: 'live' };
-    return next;
-  }), []);
-
   useEffect(() => client.onEvent((e) => {
     if (e.profile && e.profile !== profile) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
@@ -382,20 +369,23 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (Array.isArray(p.pending)) publishPending(sid.current, p.pending, e.seq !== undefined && p.running !== false);
     }
     switch (e.type) {
-      case 'message.start': case 'message.delta': case 'reasoning.delta':
-      case 'tool.start': case 'tool.progress': case 'tool.complete':
-        if (id && (!e.type.startsWith('tool.') || p.tool_id)) {
-          if (e.type === 'message.start' && !ended.current.has(id)) {
-            setPending((list) => claimPending(list, id, e.execution_generation));
-            setBusy(true);
-          }
-          const at = Date.now(), type = e.type;
-          live(id, (l) => liveFrame(l, type, p, at));
+      case 'message.start': case 'message.delta': case 'message.interim': case 'reasoning.delta': case 'thinking.delta':
+      case 'tool.generating': case 'tool.start': case 'tool.progress': case 'tool.complete': case 'status.update':
+      case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
+      case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {
+        if (id && ended.current.has(id)) break;
+        if (id && e.type === 'message.start') {
+          setPending((list) => claimPending(list, id, e.execution_generation));
+          setBusy(true);
         }
+        const ts = Date.now() / 1000;
+        setTail((t) => frameTail(t, id, type, p, ts));
         break;
+      }
       case 'message.complete':
         setBusy(false);
-        if (id) { ended.current.add(id); setTail((t) => completeTail(t, id)); }
+        if (id) ended.current.add(id);
+        setTail((t) => completeTail(t, id));
         if (o && (!id || o.admission === id)) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');
@@ -418,7 +408,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         void openRef.current();
         break;
     }
-  }), [client, profile, live, finish, load, setOwn, setBusy, publishPending, toast]);
+  }), [client, profile, finish, load, setOwn, setBusy, publishPending, toast]);
 
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
@@ -663,26 +653,17 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         list.splice(i < 0 ? olderCommands++ : i, 0, { kind: 'command', key: x.item.id, item: x.item });
         continue;
       }
-      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, wire: x.wire, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) }
-        : { kind: 'bot', key: 'live:' + x.id, ts: x.ts, text: x.started ? x.text : '', tools: x.tools, live: !x.done,
-          thinking: x.thinking, thinkingDone: x.thinkingDone || x.done });
+      if (x.t === 'mine') {
+        list.push({ kind: 'user', key: 'mine:' + x.key, text: x.text, wire: x.wire, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) });
+      } else {
+        const item = liveItem(x);
+        if (item) list.push(item);
+      }
     }
     for (const n of notes) list.push({ kind: 'notice', key: n.key, text: n.text });
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
     return list.reverse(); // newest first for the inverted list
   }, [base, tail, notes, cards]);
-  const [toolKey, setToolKey] = useState<string | null>(null);
-  const detail = useMemo((): ToolPart | null => {
-    if (toolKey) for (const row of data) {
-      const t: DetailTool | undefined = row.kind === 'bot' ? row.tools.find((v) => v.key === toolKey) : undefined;
-      if (t) return { type: 'tool', toolId: t.key, name: t.name, args: t.args, preview: t.label, progress: t.progress ?? '',
-        output: t.output ?? '', exitCode: t.exitCode, startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null, status: !t.done ? 'running' : t.failed ? 'error' : 'done' };
-    }
-    return null;
-  }, [data, toolKey]);
-  // Persisting a turn replaces live tool IDs with transcript row IDs; keep its open detail until dismissed.
-  const lastDetail = useRef<ToolPart | null>(null);
-  useEffect(() => { if (detail || !toolKey) lastDetail.current = detail; }, [detail, toolKey]);
   const list = useRef<FlatList<Row>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, data, phase === 'ready', search);
@@ -748,11 +729,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
         const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
-        return <BotTurn profile={profile} sessionId={sessionId} expanded={item.tools.some((tool) => expandedTools.has(tool.key))} onToggleTools={toggleTools}
-          highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        return <BotTurn profile={profile} sessionId={sessionId}
+          highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, expandedTools, toggleTools, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';
@@ -887,7 +868,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         </Tap>)}
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
-      <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
