@@ -1,39 +1,21 @@
-import type { ModelOptionsResult, ProviderUsage, ProviderUsageAccount } from '../../hermes/vendor/gateway-contract.generated';
+import type { ModelOptionsResult, ProviderUsageAccount } from '../../hermes/vendor/gateway-contract.generated';
 
-// Additive picker fields since v1.0.3; the vendor mirror is v0.23.6.
-type PickerUsage = ProviderUsage & {
-  on_demand?: boolean; unavailable?: boolean; model_shares?: { model_id: string; percent: number }[];
-  warn_used_percent?: number; danger_used_percent?: number; summary_label?: string;
-};
 export type Pace = { expectedRemainingPercent: number; elapsedPercent: number; state: 'ahead' | 'on_pace' | 'under' };
 export type RateWindow = {
   label: string; kind: 'session' | 'weekly' | 'monthly' | 'other'; scope: 'account' | 'model';
   remainingPercent: number; usedPercent: number; resetsAtMs: number | null; pace: Pace | null;
 };
 export type RateAccount = {
-  id: string; label: string; state: ProviderUsageAccount['state']; windows: RateWindow[]; resetsAtMs: number | null;
+  id: string; label: string; state: ProviderUsageAccount['state']; windows: RateWindow[];
 };
 export type RateProvider = {
-  slug: string; name: string; isCurrent: boolean; windows: RateWindow[]; accounts: RateAccount[];
-  limit: { scope: 'account' | 'models'; resetsAtMs: number | null; models: Record<string, number | null> } | null;
-  accountLimited: boolean; accountLimitedUntilMs: number | null;
-  limitedModel: string | null; isLimited: boolean; limitedUntilMs: number | null;
-  plan: string | null; pausedReason: string | null; creditsPay: boolean | null;
-  onDemand: boolean; unavailable: boolean; needsReauth: boolean; modelShares: { modelId: string; percent: number }[];
-  warnUsedPercent: number | null; dangerUsedPercent: number | null; summaryLabel: string | null;
-};
-export type SessionBucket = {
-  label: 'RPM' | 'RPH' | 'TPM' | 'TPH'; limit: number; remaining: number; resetsAtMs: number | null; expired: boolean;
-};
-export type SessionLimits = {
-  provider: string | null; capturedAtMs: number; buckets: SessionBucket[]; planGauge: RateWindow | null;
+  slug: string; name: string; isCurrent: boolean; windows: RateWindow[]; accounts: RateAccount[]; plan: string | null;
 };
 
 const obj = (x: unknown): Record<string, unknown> => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
 const rows = (x: unknown) => Array.isArray(x) ? x.map(obj) : [];
 const text = (x: unknown) => typeof x === 'string' && x.trim() || null;
 const numeric = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
-const percent = (x: unknown) => numeric(x) && x >= 0 && x <= 100 ? x : null;
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 const ms = (x: unknown) => numeric(x) && x > 0 && x <= 8.64e15 ? x : null;
 const timestamp = (x: unknown) => numeric(x) ? ms(x < 1e11 ? x * 1000 : x) : text(x) ? ms(Date.parse(String(x))) : null;
@@ -82,16 +64,9 @@ function accountRows(raw: unknown, now: number): RateAccount[] {
   return rows(raw).flatMap((a, i): RateAccount[] => {
     const id = text(a.id), state = a.state;
     if (!id || (state !== 'ready' && state !== 'limited' && state !== 'unavailable' && state !== 'unknown')) return [];
-    return [{ id, state, label: text(a.label) ?? `アカウント ${i + 1}`, resetsAtMs: timestamp(a.resets_at),
+    return [{ id, state, label: text(a.label) ?? `アカウント ${i + 1}`,
       windows: state === 'unknown' || state === 'unavailable' ? [] : windows(a.windows, now) }];
   });
-}
-function limitOf(raw: unknown): RateProvider['limit'] {
-  const l = obj(raw), scope = l.scope;
-  if (scope !== 'models' && scope !== 'account') return null;
-  const models = Object.fromEntries(Object.entries(obj(l.models)).filter(([id, v]) => id && (typeof v === 'string' || v === null))
-    .map(([id, v]) => [id, timestamp(v)]));
-  return { scope, resetsAtMs: timestamp(l.resets_at), models };
 }
 
 function currentSlug(result: Record<string, unknown>, providers: Record<string, unknown>[], provider?: string | null) {
@@ -107,50 +82,22 @@ export function hasUsageData(data: unknown, provider?: string | null) {
   return current ? available.some(p => p.isCurrent) : available.length > 0;
 }
 
-function latestRelease(stops: (number | null)[]) {
-  return stops.length && stops.every(n => n !== null) ? Math.max(...stops) : null;
-}
-
-export function normalizeProviders(data: unknown, now = Date.now(), provider?: string | null, model?: string | null): RateProvider[] {
+export function normalizeProviders(data: unknown, now = Date.now(), provider?: string | null): RateProvider[] {
   const result = obj(data), providers = rows(result.providers);
   const current = currentSlug(result, providers, provider);
-  const modelId = text(model) ?? text(result.model);
   return providers.flatMap((p): RateProvider[] => {
     const slug = text(p.slug);
     if (!slug) return [];
-    const usage: PickerUsage = obj(p.usage);
+    const usage = obj(p.usage);
     const plan = obj(p.plan_usage).kind === 'usage_window' ? obj(p.plan_usage) : {};
     const accounts = accountRows(usage.accounts, now);
-    const needsReauth = accounts.length > 0 && accounts.every(a => a.state === 'unavailable');
-    const limit = needsReauth ? null : limitOf(p.limit);
     const gauges = windows(plan.gauges, now, true);
     // Pool windows are per-login; plan gauges are independent of that pool.
     const legacy = accounts.length ? [] : windows(usage.windows, now);
     const ws = [...gauges, ...legacy.filter(w => !gauges.some(g => overlaps(g, w)))]
       .sort((a, b) => order[a.kind] - order[b.kind]);
-    const unavailable = needsReauth || usage.unavailable === true, onDemand = usage.on_demand === true;
-    const modelShares = rows(usage.model_shares).flatMap(s => {
-      const modelId = text(s.model_id), share = percent(s.percent);
-      return modelId && share ? [{ modelId, percent: share }] : [];
-    });
-    if (!ws.length && !accounts.length && !limit && !unavailable && !onDemand && !modelShares.length && !text(plan.paused_reason) && typeof plan.credits_pay !== 'boolean') return [];
-    const isCurrent = slug === current;
-    const stops: (number | null)[] = [];
-    if (!accounts.length) {
-      for (const w of ws) if (w.scope === 'account' && w.remainingPercent === 0) stops.push(w.resetsAtMs);
-    } else if (!needsReauth && accounts.every(a => a.state === 'limited' || a.state === 'unavailable')) {
-      const releases = accounts.flatMap(a => a.state === 'limited' && a.resetsAtMs !== null ? [a.resetsAtMs] : []);
-      stops.push(releases.length ? Math.min(...releases) : null);
-    }
-    if (limit?.scope === 'account') stops.push(limit.resetsAtMs);
-    const accountLimited = stops.length > 0, accountLimitedUntilMs = latestRelease(stops);
-    const limitedModel = isCurrent && modelId && limit?.scope === 'models' && Object.hasOwn(limit.models, modelId) ? modelId : null;
-    if (limitedModel && limit) stops.push(limit.models[limitedModel]);
-    return [{ slug, name: text(p.name) ?? slug, isCurrent, accounts, windows: ws, limit,
-      accountLimited, accountLimitedUntilMs, limitedModel, isLimited: stops.length > 0, limitedUntilMs: latestRelease(stops),
-      plan: text(plan.plan), pausedReason: text(plan.paused_reason), creditsPay: typeof plan.credits_pay === 'boolean' ? plan.credits_pay : null,
-      onDemand, unavailable, needsReauth, modelShares, warnUsedPercent: percent(usage.warn_used_percent), dangerUsedPercent: percent(usage.danger_used_percent),
-      summaryLabel: text(usage.summary_label) }];
+    if (!ws.length && !accounts.some(a => a.windows.length)) return [];
+    return [{ slug, name: text(p.name) ?? slug, isCurrent: slug === current, accounts, windows: ws, plan: text(plan.plan) }];
   }).sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
 }
 
@@ -169,23 +116,6 @@ export function mergePickerUsage(base: ModelOptionsResult, extra: unknown): Mode
   }) };
 }
 
-const bucketLabels = { requests_min: 'RPM', requests_hour: 'RPH', tokens_min: 'TPM', tokens_hour: 'TPH' } as const;
-export function normalizeSession(payload: unknown, now = Date.now(), receivedAt = now): SessionLimits | null {
-  const p = obj(payload), rate = obj(p.rate_limit), gauge = obj(p.plan_gauge);
-  // agent/rate_limit_tracker.py writes time.time() both on RateLimitState and on each bucket.
-  const capturedAtMs = timestamp(rate.captured_at) ?? timestamp(p.captured_at) ?? receivedAt;
-  const buckets = Object.entries(bucketLabels).flatMap(([key, label]) => {
-    const { limit, remaining, reset_seconds, captured_at } = obj(rate[key]);
-    if (!numeric(limit) || limit <= 0 || !numeric(remaining)) return [];
-    const at = timestamp(captured_at) ?? capturedAtMs;
-    const resetsAtMs = numeric(reset_seconds) ? ms(at + Math.max(0, reset_seconds) * 1000) : null;
-    return [{ label, limit, remaining: Math.max(0, Math.min(limit, remaining)), resetsAtMs, expired: resetsAtMs !== null && resetsAtMs <= now }];
-  });
-  const label = text(gauge.label) ?? text(gauge.id);
-  const planGauge = label && numeric(gauge.used_bp) ? windowOf(label, gauge.used_bp / 100, ms(gauge.resets_at_ms), 'account', now) : null;
-  return buckets.length || planGauge ? { provider: text(rate.provider) ?? text(p.provider), capturedAtMs, buckets, planGauge } : null;
-}
-
 export const severity = (remaining: number) => remaining <= 10 ? 'danger' : remaining <= 20 ? 'warning' : 'normal';
 export const paceLabel = (state: Pace['state']) => ({ ahead: 'ペース速め', on_pace: '標準ペース', under: '余裕あり' })[state];
 export const paceShort = (state: Pace['state']) => ({ ahead: '早め', on_pace: '標準', under: '余裕' })[state];
@@ -195,10 +125,6 @@ export function formatShortReset(ms: number, now: number) {
   if (!minutes) return 'まもなく';
   if (hours >= 24) return `${Math.floor(hours / 24)}日${hours % 24 ? `${hours % 24}時間` : ''}`;
   return `${hours ? `${hours}時間` : ''}${minutes % 60 ? `${minutes % 60}分` : ''}`;
-}
-export function formatRelativeReset(ms: number, now = Date.now()) {
-  if (ms <= now) return 'リセット済み';
-  return ms - now < 60000 ? 'まもなくリセット' : resetCountdown(ms, now);
 }
 export function resetCountdown(ms: number, now: number) {
   return formatShortReset(ms, now) + (ms - now >= 60000 ? '後' : '');
@@ -211,16 +137,9 @@ function resetTime(ms: number, now: number) {
   const absolute = formatAbsoluteReset(ms);
   return Math.abs(ms - now) < 24 * hour ? absolute.slice(-5) : absolute;
 }
-export function release(ms: number | null, now: number, short = false) {
-  if (ms === null) return '解除時刻は不明';
-  return ms <= now ? '更新待ち' : `${short ? resetTime(ms, now) : formatAbsoluteReset(ms)}に解除予定`;
-}
 
 function lowest(windows: RateWindow[]) {
   return windows.reduce<RateWindow | null>((min, w) => !min || w.remainingPercent < min.remainingPercent ? w : min, null);
-}
-export function poolSummary(p: RateProvider) {
-  return { total: p.accounts.length, limited: p.accounts.filter(a => a.state === 'limited').length };
 }
 
 // Rotation can bypass a drained login, but not a provider-wide gauge.
@@ -235,27 +154,6 @@ export function focusWindows(p: RateProvider) {
   const windows = all.slice(0, 3), min = lowest(all);
   if (min && !windows.includes(min)) windows[2] = min;
   return { account, windows };
-}
-
-type ChatAlert = { tone: 'warning' | 'danger'; kind: 'reauth' | 'limited' | 'low'; message: string };
-export function chatAlert(p: RateProvider | null, now: number): ChatAlert | null {
-  if (!p) return null;
-  if (p.needsReauth) return { tone: 'danger', kind: 'reauth', message: '再認証が必要です' };
-  if (p.isLimited) {
-    const target = p.accountLimited ? 'アカウント全体' : '現在のモデル';
-    const until = p.accountLimited ? p.accountLimitedUntilMs : p.limitedUntilMs;
-    return { tone: 'danger', kind: 'limited', message: `${target}が制限中 · ${release(until, now, true)}` };
-  }
-  const w = lowest(focusWindows(p).windows);
-  if (!w) return null;
-  const tone = severity(w.remainingPercent);
-  if (tone === 'normal') return null;
-  let message = `${w.label} 残り ${w.remainingPercent}%`;
-  if (w.resetsAtMs !== null) {
-    const countdown = resetCountdown(w.resetsAtMs, now);
-    message += ` · ${countdown}` + (w.resetsAtMs <= now ? '' : countdown.endsWith('後') ? 'にリセット' : 'リセット');
-  }
-  return { tone, kind: 'low', message };
 }
 
 export type WindowGroup = Pick<RateWindow, 'label' | 'scope' | 'kind'> & {
@@ -273,28 +171,9 @@ export function windowGroups(p: RateProvider) {
   }
   return [...groups.values()].sort((a, b) => order[a.kind] - order[b.kind]);
 }
-export const idleAccounts = (p: RateProvider) => p.accounts.filter(a => !a.windows.length);
-export const accountStates = { ready: '利用可能', limited: '制限中', unknown: '不明', unavailable: '利用不可' };
-const credits = (pay: boolean) => pay ? '利用可能' : '利用不可';
-export function providerNotices(p: RateProvider, now: number) {
-  const notes: { tone: 'danger' | 'warning' | 'info'; text: string }[] = [];
-  if (p.accountLimited) notes.push({ tone: 'danger', text: `アカウント全体を制限中 · ${release(p.accountLimitedUntilMs, now)}` });
-  if (p.limit?.scope === 'models') {
-    const models = Object.entries(p.limit.models).map(([id, ms]) => id === p.limitedModel
-      ? `${id}（現在のモデル） · ${release(p.limitedUntilMs, now)}` : `${id} · ${release(ms, now)}`);
-    if (models.length) notes.push({ tone: p.limitedModel ? 'danger' : 'warning', text: ['モデル別の制限', ...models].join('\n') });
-  }
-  if (p.pausedReason) notes.push({ tone: 'warning', text: `一時停止中: ${p.pausedReason}` });
-  if (p.needsReauth) notes.push({ tone: 'danger', text: '利用可能なアカウントがありません（再認証が必要）' });
-  else if (p.unavailable) notes.push({ tone: 'info', text: 'このプロバイダーの使用状況は取得できません' });
-  if (p.creditsPay !== null) notes.push({ tone: 'info', text: `クレジット払い: ${credits(p.creditsPay)}` });
-  return notes;
-}
-// A session gauge is matched by provider + label: a live tick can swap the week gauge for the month one.
-export type DetailTarget = { gauge: string; provider: string | null } | { slug: string; accountId: string | null; label: string; scope: RateWindow['scope'] };
-export function resolveDetail(target: DetailTarget, providers: RateProvider[], session: SessionLimits | null) {
-  if ('gauge' in target) return session?.planGauge?.label === target.gauge && session.provider === target.provider
-    ? { provider: null, account: null, window: session.planGauge } : null;
+
+export type DetailTarget = { slug: string; accountId: string | null; label: string; scope: RateWindow['scope'] };
+export function resolveDetail(target: DetailTarget, providers: RateProvider[]) {
   const provider = providers.find(p => p.slug === target.slug);
   if (!provider) return null;
   const account = target.accountId === null ? null : provider.accounts.find(a => a.id === target.accountId);
@@ -303,15 +182,13 @@ export function resolveDetail(target: DetailTarget, providers: RateProvider[], s
   return window ? { provider, account, window } : null;
 }
 
-export function windowDetails(p: RateProvider | null, account: RateAccount | null, w: RateWindow, now: number) {
+export function windowDetails(p: RateProvider, w: RateWindow, now: number) {
   const details: [string, string][] = [];
-  if (p?.plan) details.push(['プラン', p.plan]);
+  if (p.plan) details.push(['プラン', p.plan]);
   details.push(['時間枠・対象', `${w.label} · ${w.scope === 'model' ? 'モデル別' : 'アカウント全体'}`],
     ['残量', `残り ${w.remainingPercent}%（使用済み ${100 - w.remainingPercent}%）`],
     ['リセット', w.resetsAtMs === null ? '不明' : `${resetTime(w.resetsAtMs, now)} · ${resetCountdown(w.resetsAtMs, now)}`]);
   if (w.pace) details.push(['均等ペース', `現時点の目安 ${Math.round(w.pace.expectedRemainingPercent)}% · ${paceLabel(w.pace.state)}`]);
-  if (p && p.creditsPay !== null) details.push(['クレジット払い', credits(p.creditsPay)]);
-  if (account) details.push(['アカウント状態', accountStates[account.state] + (account.state === 'limited' ? ` · ${release(account.resetsAtMs, now)}` : '')]);
   return details;
 }
 

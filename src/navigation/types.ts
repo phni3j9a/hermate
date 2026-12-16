@@ -71,7 +71,7 @@ export type RootStackParamList = {
   VaultItem: { id?: string; profile?: string; initialKind?: VaultKind } | undefined;
   Managers: { profile?: string } | undefined;
   Providers: undefined;
-  RateLimits: { profile?: string; sessionId?: string; provider?: string; model?: string } | undefined;
+  RateLimits: { profile?: string; provider?: string } | undefined;
   ApiKeys: undefined;
   // 2D Groups & Computer Use
   Group: BotsStackParamList['Group'];

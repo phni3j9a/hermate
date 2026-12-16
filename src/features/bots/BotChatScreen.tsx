@@ -34,7 +34,7 @@ import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, t
 import { AttachMenu } from '../chat/thread/Attachments';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
-import { chatAlert, isQuotaError } from '../rate-limits/logic';
+import { isQuotaError } from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
@@ -115,7 +115,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
 
   const sid = useRef<string | undefined>(undefined);
-  const limits = useRateLimits({ profile, sessionId: phase === 'ready' ? sid.current : undefined });
+  const limits = useRateLimits({ profile });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
@@ -860,7 +860,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
               <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
             </Tap>
-            {canWrite && usage && !search ? <ContextIndicator usage={usage} rateAlert={chatAlert(limits.current, limits.now)?.tone ?? null}
+            {canWrite && usage && !search ? <ContextIndicator usage={usage}
               onPress={() => setContextOpen(true)} /> : null}
           </View>
         }

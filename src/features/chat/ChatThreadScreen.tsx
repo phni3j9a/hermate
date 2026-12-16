@@ -34,7 +34,7 @@ import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { BusyQueue } from './thread/BusyQueue';
-import { chatAlert, isQuotaError } from '../rate-limits/logic';
+import { isQuotaError } from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
@@ -180,7 +180,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
   const model = picked?.model ?? options.model ?? prefs.defaultModel ?? null;
   const provider = picked ? picked.provider : model === options.model ? options.provider ?? null : null;
-  const limits = useRateLimits({ profile: chatProfile(), sessionId: state.sessionId, provider, model });
+  const limits = useRateLimits({ profile: chatProfile(), provider });
   useEffect(() => {
     if (!chat.error) setDismissed(null);
     else if (isQuotaError(chat.error)) limits.refreshOnQuota();
@@ -489,7 +489,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
           // the ring only once a reading names the window (none before the first turn)
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>
             <ModelPill model={modelName} menu={menu} />
-            {state.usage ? <ContextIndicator usage={state.usage} rateAlert={chatAlert(limits.current, limits.now)?.tone ?? null}
+            {state.usage ? <ContextIndicator usage={state.usage}
               onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
