@@ -11,33 +11,9 @@ import type { RootScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { SEARCH_LIMIT } from './logic/api';
 import { useChatSearch } from './hooks/useChatSearch';
-import { highlight, dayLabel, sessionTitle, type SessionSummary } from './logic/history';
+import { highlight, snippetParts, dayLabel, sessionTitle, type SessionSummary } from './logic/history';
 import { ChatIcon, NoteCard } from './parts';
 import { friendlyError } from './thread/format';
-
-type Part = { text: string; hit: boolean };
-
-/**
- * The line a chat was found in. Hermes' full-text snippet marks its hits with >>> <<< and cuts with "..."; those
- * marks are used as they are. Other lines (a title or id match) are marked here and start a little before the hit.
- */
-function snippetParts(raw: string, query: string): Part[] {
-  const text = raw.replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
-  if (text.includes('>>>')) {
-    const parts: Part[] = [];
-    let i = 0;
-    for (const m of text.matchAll(/>>>([\s\S]*?)<<</g)) {
-      if (m.index > i) parts.push({ text: text.slice(i, m.index), hit: false });
-      if (m[1]) parts.push({ text: m[1], hit: true });
-      i = m.index + m[0].length;
-    }
-    if (i < text.length) parts.push({ text: text.slice(i), hit: false });
-    return parts;
-  }
-  const at = text.toLowerCase().indexOf(query.trim().toLowerCase());
-  const from = at > 16 ? at - 12 : 0;
-  return highlight((from ? '…' : '') + text.slice(from), query);
-}
 
 export function ChatSearchScreen({ navigation }: RootScreenProps<'ChatSearch'>) {
   const { theme } = useTheme();

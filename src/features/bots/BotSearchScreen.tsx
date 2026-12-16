@@ -18,15 +18,7 @@ import { FaceCluster, useGroups } from '../groups/group-parts';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
-
-interface SearchRow { session_id?: string; lineage_root?: string; id?: string | number; snippet?: string; session_started?: unknown; last_active?: unknown }
-interface Hit { key: string; row: ProfileRow; snippet: string; at: number }
-
-/** Epoch seconds from a number (seconds or ms) or a date string; 0 when unknown. */
-function seconds(v: unknown): number {
-  const n = typeof v === 'number' ? v : typeof v === 'string' ? (Number(v) || Date.parse(v) / 1000) : NaN;
-  return Number.isFinite(n) && n > 0 ? (n > 1e12 ? n / 1000 : n) : 0;
-}
+import { searchBotMessages, type Hit } from './search-messages';
 
 /** FTS snippet `…>>>hit<<<…` → parts; stray markers are dropped and the line is kept to one. */
 function snippetParts(text: string) {
@@ -76,14 +68,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
     if (!query) return;
     let live = true;
     const timer = setTimeout(async () => {
-      const settled = await Promise.allSettled(targets.map(async ({ row }) => {
-        const res = await client.requestJson<{ results?: SearchRow[] }>(
-          `/api/sessions/search?q=${encodeURIComponent(query)}&profile=${encodeURIComponent(row.name)}&limit=5`);
-        const ids = canonicalIds(row);
-        return (Array.isArray(res?.results) ? res.results : [])
-          .filter((r) => [r.session_id, r.lineage_root, r.id].some((id) => id != null && ids.includes(String(id))))
-          .map((r, i): Hit => ({ key: `${row.name}:${r.id ?? i}`, row, snippet: String(r.snippet ?? ''), at: seconds(r.last_active) || seconds(r.session_started) }));
-      }));
+      const settled = await Promise.allSettled(targets.map(({ row }) => searchBotMessages(client, row, query)));
       if (!live) return; // a later query took over
       const items = settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : [])).sort((a, b) => b.at - a.at);
       setHits({ q: query, items });
