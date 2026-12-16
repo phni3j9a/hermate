@@ -18,6 +18,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { apiKeyGroups } from '../../hermes/vault/providers-api';
 import { SOURCE_STATE_LABEL, vaultProfile, type VaultSourceRow } from '../../hermes/vault/vault-api';
 import type { McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
@@ -111,7 +112,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | H
 
   const settings = <HeaderCircleButton icon="settings" label="設定" onPress={() => navigation.navigate('Settings')} />;
   const controls = route.name === 'HubConnectors'
-    ? { left: <HeaderBack label="ハブに戻る" onPress={() => navigation.goBack()} />, right: settings }
+    ? { left: <HeaderBack label="ハブに戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
     : { left: settings };
 
   const refresh = (

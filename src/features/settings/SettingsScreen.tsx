@@ -10,6 +10,7 @@ import {
 } from '../../components';
 import { PRIVACY_POLICY_URL, pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { updatePrefs, usePrefs, type Prefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
@@ -145,7 +146,8 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 
-      <ScreenHeader title="設定" left={route.name === 'SettingsTab' ? null : <HeaderBack label={route.name === 'HubSettings' ? 'ハブに戻る' : undefined} onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title="設定" left={route.name === 'SettingsTab' ? null : <HeaderBack label={route.name === 'HubSettings' ? 'ハブに戻る' : undefined}
+        onPress={() => route.name === 'HubSettings' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />} />
 
       <ConfirmDialog
         visible={askOut}

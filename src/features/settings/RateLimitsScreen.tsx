@@ -3,6 +3,7 @@ import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, BrandTile, Card, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader,
   Separator, Spinner, Tap, useDockPad, useHeaderPad } from '../../components';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { RichRemainingBar } from '../rate-limits/bars';
@@ -168,7 +169,8 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
           {(selected ? [selected] : providers).map(p => <Provider key={p.slug} provider={p} {...layout} />)}
         </View>}
       </ScrollView>
-      <ScreenHeader title="使用状況とレート制限" left={route.name === 'RateLimitsTab' ? null : <HeaderBack label={route.name === 'HubRateLimits' ? 'ハブに戻る' : undefined} onPress={() => navigation.goBack()} />}
+      <ScreenHeader title="使用状況とレート制限" left={route.name === 'RateLimitsTab' ? null : <HeaderBack label={route.name === 'HubRateLimits' ? 'ハブに戻る' : undefined}
+        onPress={() => route.name === 'HubRateLimits' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />}
         right={<HeaderCircleButton icon="refresh-cw" label="使用状況を更新" accessibilityState={{ disabled: offline, busy: loading || refreshing }} onPress={update} />} />
       <DetailSheet detail={detail} now={now} close={() => setTarget(null)} />
     </View>

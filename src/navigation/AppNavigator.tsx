@@ -2,7 +2,7 @@
 //   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
 //   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
 // Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
-import { DarkTheme, DefaultTheme, NavigationContainer, StackActions, useFocusEffect, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, useFocusEffect, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -129,9 +129,8 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
       if (pinnedTabs.includes(id)) continue;
       const tab = FEATURE_TAB_ROUTE[id];
       const stack = state.routes.find(route => route.name === tab)?.state;
-      if (stack?.key && stack.routes.length > 1) {
-        navigation.dispatch({ ...StackActions.popToTop(), target: stack.key });
-      }
+      // A fresh root too, so the old Home / quick-send state can't mix with what the Hub copy saved since.
+      if (stack?.key) navigation.dispatch({ ...CommonActions.reset({ index: 0, routes: [{ name: stack.routes[0].name }] }), target: stack.key });
       if (focused === tab) navigation.navigate('Hub', { screen: 'HubHome', pop: true });
     }
     const hub = state.routes.find(route => route.name === 'Hub')?.state;
@@ -174,6 +173,13 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   );
 }
 
+/** While the tab bar is being reordered, the screen behind it is out of reach for screen readers too. */
+function EditableScene({ children }: { children: React.ReactNode }) {
+  const hidden = useContext(LayoutEdit).mode === 'tabs';
+  return <View style={{ flex: 1 }} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+    accessibilityElementsHidden={hidden}>{children}</View>;
+}
+
 function MainTabs() {
   const { theme } = useTheme();
   const [mode, setMode] = useState<EditMode>(null);
@@ -185,6 +191,7 @@ function MainTabs() {
         <Tab.Navigator initialRouteName={startupTabRoute(getPrefs().pinnedTabs)} backBehavior="none"
           screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
           tabBar={(props) => <KeyboardAwareTabs {...props} />}
+          screenLayout={({ children }) => <EditableScene>{children}</EditableScene>}
         >
           <Tab.Screen name="Chat" component={ChatScreens} />
           {/* Keep the inbox monitor running even when Bots isn't pinned. */}

@@ -13,6 +13,9 @@ function useState(initial: any) {
   return [slots[i], (value: any) => { slots[i] = value; }];
 }
 const react = await import('react');
+mock.module('@react-navigation/native', () => ({
+  useFocusEffect: (fn: typeof focus) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
+}));
 const { InHub } = await import('../src/navigation/hub-mode');
 let inHub = false;
 mock.module('react', () => ({
@@ -23,7 +26,6 @@ mock.module('react-native', () => ({
   useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: {}, AccessibilityInfo: {}, View: noop, ScrollView: noop, RefreshControl: noop,
   Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop,
 }));
-mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: typeof focus) => { focus = fn; } }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
 mock.module('../src/components', () => ({
@@ -68,7 +70,7 @@ function bots() {
 // The same offline state in the Hub must still offer a way back, without the create menu.
 inHub = true;
 let backs = 0;
-const hubHeader = BotsScreen({ navigation: { goBack: () => backs++ } } as any).props.children[1];
+const hubHeader = BotsScreen({ navigation: { dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } } } as any).props.children[1];
 assert.equal(hubHeader.props.left.props.label, 'ハブに戻る');
 assert.equal(hubHeader.props.right, undefined);
 hubHeader.props.left.props.onPress();

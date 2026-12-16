@@ -10,7 +10,7 @@ import {
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { InHub } from '../../navigation/hub-mode';
+import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { ChatStackScreenProps } from '../../navigation/types';
 import { useDraft } from '../../storage/use-drafts';
 import { reasoningLevelOf, type ReasoningLevel, usePrefs } from '../../storage/prefs-store';
@@ -151,7 +151,7 @@ export function HomeScreen({ navigation, route }: ChatStackScreenProps<'ChatHome
       ) : null}
 
       <ScreenHeader
-        left={inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.goBack()} /> : history}
+        left={inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : history}
         right={inHub ? history : null}
         center={<ModelPill model={model} menu={menu} />}
       />

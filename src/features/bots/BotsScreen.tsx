@@ -14,7 +14,7 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
-import { InHub } from '../../navigation/hub-mode';
+import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
@@ -174,7 +174,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const inHub = useContext(InHub);
   const [roomAttention, setRoomAttention] = useContext(RoomAttention);
   const { width, fontScale } = useWindowDimensions();
-  const back = inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.goBack()} /> : null;
+  const back = inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
   const { theme } = useTheme();
   const client = useHermesClient();
   const { state, profiles: rows } = useAuthState();
