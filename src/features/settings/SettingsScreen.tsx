@@ -112,6 +112,8 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
           <Separator />
           <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />
           <Separator />
+          <ListRow label="使用状況とレート制限" onPress={() => navigation.navigate('RateLimits')} />
+          <Separator />
           <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
           <Separator />
           <ListRow {...countRow('アーカイブ済みのチャット', archiveCount)} onPress={() => navigation.navigate('Archive')} />

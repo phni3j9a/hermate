@@ -12,6 +12,34 @@ const summary = (c: Conversation) => ({
   runtime_revision: c.revision, runtime_generation: c.generation,
 });
 
+function demoLimits() {
+  const at = Date.now(), reset = (minutes: number) => new Date(at + minutes * 60000).toISOString();
+  const session = { label: 'Session', used_percent: 61, resets_at: reset(130) };
+  const weekly = { label: 'Weekly', used_percent: 43, resets_at: reset(4740) };
+  return [
+    { name: 'Moon Demo', slug: provider, authenticated: true, is_current: true, models: [model, 'Luna Plus'],
+      usage: { windows: [session, weekly] } },
+    { name: 'Anthropic Demo', slug: 'anthropic-demo', authenticated: true, models: ['Opus', 'Sonnet'],
+      usage: { windows: [weekly, { label: 'Opus week', scope: 'model', used_percent: 100, resets_at: reset(960) }] },
+      limit: { scope: 'models', models: { Opus: reset(960) } } },
+    { name: 'Codex Demo', slug: 'codex-demo', authenticated: true, usage: { accounts: [
+      { id: 'demo-a', label: '個人', state: 'ready', windows: [{ ...session, used_percent: 84 }, weekly] },
+      { id: 'demo-b', label: '仕事', state: 'limited', windows: [{ ...session, used_percent: 100 }], resets_at: reset(130) },
+      { id: 'demo-c', state: 'unknown' }, { id: 'demo-d', state: 'unavailable' },
+    ] } },
+    { name: 'Nous Demo', slug: 'nous-demo', authenticated: true, plan_usage: { kind: 'usage_window', plan: 'Pro', credits_pay: true,
+      gauges: [{ label: 'week', style: 'bar', left_fraction: 0.09, resets_at_ms: at + 86400000 },
+        { label: 'month', style: 'bar', left_fraction: 0.58, resets_at_ms: at + 12 * 86400000 }] } },
+  ];
+}
+function demoStats() {
+  const captured_at = Date.now();
+  return { provider, rate_limit: { provider, captured_at,
+    requests_min: { limit: 60, remaining: 53, reset_seconds: 45 }, requests_hour: { limit: 600, remaining: 512, reset_seconds: 2100 },
+    tokens_min: { limit: 30000, remaining: 23800, reset_seconds: 45 }, tokens_hour: { limit: 300000, remaining: 197000, reset_seconds: 2100 } },
+    plan_gauge: { id: 'week', label: 'Weekly', used_bp: 4300, resets_at_ms: captured_at + 4740 * 60000 } };
+}
+
 export class DemoBackend {
   readonly runtime = runtime;
   private chats = fixtures();
@@ -55,6 +83,7 @@ export class DemoBackend {
     c.append('assistant', text);
     const admission_id = c.admission || undefined;
     c.admission = '';
+    this.emit(c, { type: 'session.usage', payload: { ...demoStats(), context_tokens: 128, context_length: 8192 } });
     this.emit(c, { type: 'message.complete', admission_id, payload: { text, status } });
     this.emit(c, { type: 'sessions.changed' });
   }
@@ -149,8 +178,8 @@ export class DemoBackend {
       case 'commands.catalog': return { pairs: [], commands: {} };
       case 'complete.slash': return { items: [] };
       case 'config.get': return { value: 'medium' };
-      case 'model.options': return { model: p.session_id ? chat().model : model, provider, providers: [
-        { name: 'Moon Demo', slug: provider, authenticated: true, is_current: true, models: [model, 'Luna Plus'] }] };
+      case 'model.options': return { model: p.session_id ? chat().model : model, provider, providers: demoLimits() };
+      case 'session.stats': return { model: chat().model, ...demoStats() };
       case 'session.context_breakdown': return { categories: [], context_max: 8192, context_used: 128, estimated_total: 128,
         context_estimated: true, context_percent: 1.56, context_source: 'demo', model: chat().model };
       case 'groups.list': return { rooms: [], next_offset: null };

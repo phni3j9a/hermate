@@ -315,6 +315,11 @@ Chat の履歴管理（検索・ピン留め・タイトル変更・削除）と
 | Tools/Skills | `tools.list/configure/show`, `toolsets.list`, `skills.manage/reload` | 未確認: 有効化の引数 |
 | モデル | `model.options`, `config.get/set`、`session.mutate operation:model/reasoning`、`profiles.configure {model, provider}` | `config.get/set` の `key: reasoning` は `profile` 単位（`scope: global` で config.yaml の `agent.reasoning_effort`、生きている `session_id` を添えると実行中のエージェントにも反映。未設定の読み取りは `medium`）。ただし v0.23.6 では `config.set key=reasoning` は `session_id` が無いと `4001 invalid_params`（`gateway/session_tui_config.py`）、この接続が受け持たない Profile への `config.get/set` は `4001 profile_mismatch`（`gateway/session_controls.py` `_sibling_for`）。その場合は HTTP `GET /api/config?profile=`（`agent.reasoning_effort` は文字列・`false`・`{enabled, effort}` のどれか）と `PUT /api/config?profile=` 本文 `{config: {agent: {reasoning_effort}}}`（`hermes_cli/web_routers/config_env.py`。ディスクの config.yaml へ深くマージし、`model` を送らなければモデル設定に触れない。本文の `profile` はクエリより優先される）で読み書きする。`profiles.configure` の高価なモデルは `confirm_required` を返し何も書かない（`confirm_expensive_model: true` で再送）。ソース確認 |
 
+使用状況とレート制限の補足:
+
+- 通常の `model.options` で `providers[].usage` / `limit` / `plan_usage` を読み、残量を表示する。v0.23.6 と互換性を保つため、`usage.on_demand: true` を返すプロバイダーがあるときだけ `picker_usage: true` で追加取得し、該当プロバイダーの `usage` に限り反映する。
+- チャットから開いた場合は `session.stats` と `session.usage` の `rate_limit` / `plan_gauge` も使う。API 制限のリセット時刻は `captured_at` と `reset_seconds` から求め、期限を過ぎた値は「更新待ち」とする。設定からの単独表示はセッション不要。
+
 MCP の補足:
 
 - Hermes v1.0.0 で組み込みカタログ（`mcp.catalog`）が廃止されたため、Hermate では URL またはコマンドを手動で入力して MCP サーバーを追加する。

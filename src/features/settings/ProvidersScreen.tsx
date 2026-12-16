@@ -22,6 +22,7 @@ import { describeError } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { currentAccount } from '../../storage/account-data';
+import { invalidateRateLimits } from '../rate-limits/useRateLimits';
 import { useStepUp } from '../lock/use-step-up';
 import { Icon } from '../connectors/icons';
 import {
@@ -100,10 +101,11 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const signedIn = oauth.state.step === 'done' ? oauth.state.id : null;
   useEffect(() => {
     if (!signedIn) return;
+    invalidateRateLimits(client);
     setOpen(false);
     setCode('');
     setOutcome({ tone: 'done', text: 'サインインしました' });
-  }, [signedIn]);
+  }, [signedIn, client]);
 
   const forget = () => {
     setDraft('');
@@ -151,6 +153,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
       }
       if (epoch !== currentAccount().epoch || gen !== sheetGen.current) return;
       await saveProviderKey(client, entry.slug, value);
+      invalidateRateLimits(client);
       if (gen === sheetGen.current) closeSheet();
       void providers.reload();
       setOutcome({ tone: 'done', text: check.reachable ? '保存しました' : '保存しました（キーの確認はできませんでした）' });
@@ -169,6 +172,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     setOutcome({ tone: 'busy', text: signOut ? 'サインアウトしています…' : '接続を解除しています…' });
     try {
       await (signOut ? signOutProvider(client, e.slug) : disconnectProvider(client, e.slug));
+      invalidateRateLimits(client);
       setOutcome({ tone: 'done', text: signOut ? `${spaced(e.name)}からサインアウトしました` : `${spaced(e.name)}の接続を解除しました` });
     } catch (err) {
       setOutcome({ tone: 'error', text: describeError(err, signOut ? 'サインアウトできませんでした' : '接続を解除できませんでした') });

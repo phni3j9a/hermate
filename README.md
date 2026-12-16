@@ -79,6 +79,7 @@ bun poc/test-chat-branch.ts  # 会話の分岐・入力修正の境界と応答�
 bun poc/test-history-search.ts  # 履歴のページング・ピン留め・検索上限・会話内検索と前後の取得
 bun poc/test-drafts-scroll.ts  # 下書きの暗号化・期限/件数・サインアウト時の消去・読書位置の復元条件
 bun poc/test-slash-commands.ts  # スラッシュコマンド: 解析・振り分け（アプリ側 / サーバー）・応答（exec / alias / send / skill / prefill）・補完・RPC の形と書き込みガード・コマンド行の保持
+bun poc/test-rate-limits.ts     # プロバイダーの利用枠・均等ペース・セッションの API 制限
 bun poc/test-context-window.ts  # コンテキスト表示: 使用量の正規化（payload.usage / 旧 context_tokens・context_length）・ThreadState への反映（snapshot / session.info / session.usage / message.complete / 切り替え）・段階と表記・内訳の解析
 bun poc/test-projects.ts        # プロジェクト: パス→プロジェクト解決（project_for_path）・履歴のバッジと絞り込み・フォルダピッカーのパス入力連動・projects.* / fs API と session.create の cwd
 bun poc/test-model-list.ts      # モデルの並び（新しい順・プロバイダー順）、吹き出しの ★ / 既定の 4 件（選んでも並びが変わらない）、ピッカーの「ほかの N 件」への振り分け
@@ -284,6 +285,12 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - `connectors.list` と `connectors.tools` はサーバー側で書き込みを伴うため、名前は読み取りでも `writeRpc`（`hermate-test` 限定）で送る。
 - MCP の OAuth は `mcp.servers.oauth.start` → ブラウザ → `mcp.servers.oauth.poll`。Gateway のリダイレクト先は Gateway 側の `127.0.0.1` で端末からは届かないため、ブラウザに出たアドレスを貼り付けて `mcp.servers.oauth.callback` で中継する。
 - MCP サーバーの有効 / 無効やツールごとの切り替えは RPC が無いので出していない。
+
+## 使用状況とレート制限
+
+- 通常チャットと Bot Chat の入力欄の上に、現在のプロバイダーの**残り**の利用枠と制限の解除予定を表示する。コンテキストの**使用率**とは別の値。表示をタップすると、このセッションの API 制限も確認できる。制限中でも送信操作は止めない。
+- 「設定 → チャット → 使用状況とレート制限」では、セッションを作らずに各プロバイダー・アカウントの残量を確認できる。縦線は期間内に均等に使った場合の残量。カードをタップするとリセット日時などを表示する。
+- `model.options` の `usage` / `limit` / `plan_usage` と、`session.stats` / `session.usage` の `rate_limit` / `plan_gauge` を使用。v0.23.6 でもサーバーが返した情報だけを表示する。同じ接続・プロファイル・セッションの自動再取得は 5 分間抑制し、手動更新や上限エラー時はすぐに再取得する。
 
 ## 保管庫・AI プロバイダー・API キー（Phase 2C-2）
 

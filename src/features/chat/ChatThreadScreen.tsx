@@ -34,6 +34,9 @@ import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
 import { BusyQueue } from './thread/BusyQueue';
+import { isQuotaError } from '../rate-limits/logic';
+import { RateLimitSummary } from '../rate-limits/RateLimitSummary';
+import { useRateLimits } from '../rate-limits/useRateLimits';
 import { Composer } from './thread/Composer';
 import { friendlyError } from './thread/format';
 import { useCopy, useKeyboardHeight } from './thread/hooks';
@@ -176,13 +179,14 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   }, [state.banner]);
   const bannerKind: BannerKind | null = state.banner?.kind ?? (back ? 'back' : null);
 
-  useEffect(() => {
-    if (!chat.error) setDismissed(null);
-  }, [chat.error]);
-  const notice = chat.error && chat.error !== dismissed ? friendlyError(chat.error) : null;
-
   const model = picked?.model ?? options.model ?? prefs.defaultModel ?? null;
   const provider = picked ? picked.provider : model === options.model ? options.provider ?? null : null;
+  const limits = useRateLimits({ profile: chatProfile(), sessionId: state.sessionId, provider, model });
+  useEffect(() => {
+    if (!chat.error) setDismissed(null);
+    else if (isQuotaError(chat.error)) limits.refreshOnQuota();
+  }, [chat.error, limits.refreshOnQuota]);
+  const notice = chat.error && chat.error !== dismissed ? friendlyError(chat.error) : null;
   const modelName = model ? shortModelName(model) : '既定のモデル';
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;
   const empty = !rows.length && !initialPrompt && !initialAttachments.length && !storedSessionId;
@@ -448,6 +452,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         bottom={bottom}
         onHeight={setDock}
         notice={<>
+          <RateLimitSummary limits={limits} />
           {notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
           <BusyQueue queue={queue} text={typed} hasAttachments={!!draft.items.length} canSend={canSend}
             onReserve={submit} onSteered={() => { setText(''); showFlash('実行中の依頼に補足しました'); }} />
@@ -556,7 +561,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
 
       <ToolDetailSheet tool={tool} onClose={() => setToolKey(null)} />
 
-      <ContextSheet visible={contextOpen} onClose={() => setContextOpen(false)} usage={state.usage} sessionId={state.sessionId}
+      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={state.usage} sessionId={state.sessionId}
         running={state.running} offline={!connected || !!state.banner} compacting={chat.compacting} onCompact={() => live.current.compact()} />
 
       {/* the project is the new chat's until its first send creates the session */}
