@@ -44,23 +44,23 @@ function Badge({ children, state }: { children: string; state?: RateAccount['sta
 }
 
 function WindowRow({ provider, account, window: w, now, wide, open, compare = false, sessionName }: Detail & Layout & {
-  compare?: boolean; sessionName?: string;
+  compare?: boolean; sessionName?: string | null;
 }) {
   const { theme } = useTheme();
   const split = wide && !compare;
   const percent = w.remainingPercent;
   const small = { ...fontStyle(), fontSize: 12, color: theme.fg2 };
-  const label = compare ? account?.label ?? 'プロバイダー全体' : w.label;
+  const label = compare ? account?.label ?? 'プロバイダー全体' : account ? `${w.label} · ${account.label}` : w.label;
   const reset = w.resetsAtMs === null ? '不明' : resetCountdown(w.resetsAtMs, now);
-  const description = [w.label, compare && label, account && accountStates[account.state], `残り ${percent}%`,
+  const description = [w.label, account?.label ?? (compare && label), account && accountStates[account.state], `残り ${percent}%`,
     w.pace && paceLabel(w.pace.state), `リセット: ${reset}`, '詳細を見る'].filter(Boolean).join('、');
   const remaining = <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: split ? 20 : compare ? 15 : 17,
     color: stateText(theme, severity(percent), theme.surface, theme.fill) }}>{percent}%{!compare && <Text style={small}> 残り</Text>}</Text>;
   const bar = <RichRemainingBar percent={percent} pace={w.pace} resetsAtMs={w.resetsAtMs} now={now} wide={split}
-    slug={provider?.slug ?? sessionName} name={provider?.name ?? sessionName} />;
+    slug={provider?.slug ?? sessionName ?? undefined} name={provider?.name ?? sessionName ?? undefined} />;
   return (
     <PressableRow accessibilityLabel={description} onPress={() => open(provider
-      ? { slug: provider.slug, accountId: account?.id ?? null, label: w.label, scope: w.scope } : 'session')}
+      ? { slug: provider.slug, accountId: account?.id ?? null, label: w.label, scope: w.scope } : { gauge: w.label, provider: sessionName ?? null })}
       style={[compare ? { minHeight: 44, gap: 6 } : padding, split && row]}>
       {split ? <>
         <View style={{ width: 164, gap: 2 }}>
@@ -110,7 +110,7 @@ function Provider({ provider: p, ...layout }: Layout & { provider: RateProvider 
         {groups.map(({ label, scope, entries }, i) => (
           <React.Fragment key={`${scope}:${label}`}>
             {i > 0 && <Separator />}
-            {entries.length === 1 && !entries[0].account ? <WindowRow {...layout} provider={p} {...entries[0]} /> :
+            {entries.length === 1 ? <WindowRow {...layout} provider={p} {...entries[0]} /> :
               <View style={padding}>
                 <Text style={{ ...fontStyle('600'), fontSize: 14, color: theme.fg }}>{label}</Text>
                 {lines(entries, layout.wide ? 3 : 1).map((line, j) => (
@@ -163,7 +163,7 @@ function Session({ session, ...layout }: Layout & { session: SessionLimits }) {
         ))}
         {session.planGauge && <>
           {!!session.buckets.length && <Separator />}
-          <WindowRow {...layout} provider={null} account={null} sessionName={session.provider ?? undefined} window={session.planGauge} />
+          <WindowRow {...layout} provider={null} account={null} sessionName={session.provider} window={session.planGauge} />
         </>}
       </Card>
     </View>

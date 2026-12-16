@@ -290,9 +290,11 @@ export function providerNotices(p: RateProvider, now: number) {
   if (p.creditsPay !== null) notes.push({ tone: 'info', text: `クレジット払い: ${credits(p.creditsPay)}` });
   return notes;
 }
-export type DetailTarget = 'session' | { slug: string; accountId: string | null; label: string; scope: RateWindow['scope'] };
+// A session gauge is matched by provider + label: a live tick can swap the week gauge for the month one.
+export type DetailTarget = { gauge: string; provider: string | null } | { slug: string; accountId: string | null; label: string; scope: RateWindow['scope'] };
 export function resolveDetail(target: DetailTarget, providers: RateProvider[], session: SessionLimits | null) {
-  if (target === 'session') return session?.planGauge ? { provider: null, account: null, window: session.planGauge } : null;
+  if ('gauge' in target) return session?.planGauge?.label === target.gauge && session.provider === target.provider
+    ? { provider: null, account: null, window: session.planGauge } : null;
   const provider = providers.find(p => p.slug === target.slug);
   if (!provider) return null;
   const account = target.accountId === null ? null : provider.accounts.find(a => a.id === target.accountId);

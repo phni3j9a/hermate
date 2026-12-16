@@ -5,7 +5,7 @@ import { AppIcon, BrandMark, StatusDot, Tap } from '../../components';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { CompactBar } from './bars';
 import { stateText } from './colors';
-import { chatAlert, focusWindows, poolSummary, resetCountdown, severity } from './logic';
+import { chatAlert, focusWindows, poolSummary, resetCountdown, severity, type RateWindow } from './logic';
 import type { useRateLimits } from './useRateLimits';
 
 export type UsageLimitsData = Pick<ReturnType<typeof useRateLimits>, 'current' | 'routeParams' | 'now' | 'loading'>;
@@ -18,6 +18,9 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
   const pool = current && poolSummary(current);
   const { account, windows } = current ? focusWindows(current) : { account: null, windows: [] };
   const warning = current?.isLimited || current?.needsReauth ? chatAlert(current, now) : null;
+  // Name the pool account only when its rows are shown; tag them when provider-wide rows sit beside them.
+  const mine = (w: RateWindow) => !!account?.windows.includes(w);
+  const shown = windows.some(mine) ? account : null, mixed = !!shown && !windows.every(mine);
   return (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -25,14 +28,14 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
         <View style={{ flex: 1 }}>
           {name && <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 15, color: theme.fg }}>{name}</Text>}
           {pool && pool.total > 0 && <Text numberOfLines={1} style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>
-            {[account?.label, pool.limited ? `${pool.total}件中${pool.limited}件制限中` : `${pool.total} アカウント`].filter(Boolean).join(' · ')}
+            {[shown?.label, pool.limited ? `${pool.total}件中${pool.limited}件制限中` : `${pool.total} アカウント`].filter(Boolean).join(' · ')}
           </Text>}
         </View>
         <Tap accessibilityRole="button" accessibilityLabel="使用状況とレート制限をすべて見る" onPress={() => {
           onClose();
           navigation.navigate('RateLimits', routeParams);
         }} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 2 }}>
-          <Text style={{ ...fontStyle('500'), fontSize: 13, color: theme.fg2 }}>すべて見る</Text>
+          <Text style={{ ...fontStyle('500'), fontSize: 13, color: theme.fg }}>すべて見る</Text>
           <AppIcon name="chevron-right" size={15} color={theme.fg2} />
         </Tap>
       </View>
@@ -42,12 +45,12 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
           <Text style={{ flex: 1, ...fontStyle('500'), ...TABULAR_NUMS, fontSize: 13, color: theme.fg }}>{warning.message}</Text>
         </View>}
         {windows.map((w, i) => {
-          const remaining = `残り ${w.remainingPercent}%`;
+          const remaining = `残り ${w.remainingPercent}%`, label = mixed && mine(w) ? `${w.label} · ${shown?.label}` : w.label;
           const reset = w.resetsAtMs === null ? null : resetCountdown(w.resetsAtMs, now);
           return (
-            <View key={i} accessible accessibilityLabel={[w.label, remaining, reset && `リセット: ${reset}`].filter(Boolean).join('、')}
+            <View key={i} accessible accessibilityLabel={[label, remaining, reset && `リセット: ${reset}`].filter(Boolean).join('、')}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Text numberOfLines={1} style={{ width: '30%', ...fontStyle(), fontSize: 13, color: theme.fg2 }}>{w.label}</Text>
+              <Text numberOfLines={1} style={{ width: '30%', ...fontStyle(), fontSize: 13, color: theme.fg2 }}>{label}</Text>
               <View style={{ flex: 1 }}><CompactBar percent={w.remainingPercent} pace={w.pace} /></View>
               <View style={{ alignItems: 'flex-end', minWidth: 84 }}>
                 <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 13, color: stateText(theme, severity(w.remainingPercent), theme.fill2) }}>{remaining}</Text>

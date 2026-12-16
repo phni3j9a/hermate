@@ -152,8 +152,12 @@ assert.equal(R.resolveDetail(target, [provider({ usage: { windows: [session] } }
 assert.equal(R.resolveDetail({ ...target, scope: 'model' }, [monthly], null), null);
 assert.equal(R.resolveDetail({ ...target, accountId: null, label: 'Monthly' }, [monthly], null)?.window, monthly.windows[0]);
 const stats = R.normalizeSession({ plan_gauge: { label: 'week', used_bp: 1000 } }, now)!;
-assert.equal(R.resolveDetail('session', [], stats)?.window, stats.planGauge);
-assert.equal(R.resolveDetail('session', [], null), null);
+const gauge = { gauge: 'week', provider: null };
+assert.equal(R.resolveDetail(gauge, [], stats)?.window, stats.planGauge);
+assert.equal(R.resolveDetail(gauge, [], null), null);
+// A live tick that swaps the gauge (or its provider) closes the detail instead of showing another window.
+assert.equal(R.resolveDetail(gauge, [], R.normalizeSession({ plan_gauge: { label: 'month', used_bp: 1000 } }, now)), null);
+assert.equal(R.resolveDetail(gauge, [], R.normalizeSession({ provider: 'x', plan_gauge: { label: 'week', used_bp: 1000 } }, now)), null);
 assert.deepEqual(R.providerNotices(expiredPool, now), [{ tone: 'danger', text: '利用可能なアカウントがありません（再認証が必要）' }]);
 assert.deepEqual(R.providerNotices(nous, now).map(n => n.text), ['一時停止中: paused', 'クレジット払い: 利用不可']);
 assert.deepEqual(R.providerNotices(provider({ usage: { windows: [window('Session', 100, 30), weekly] }, limit }, 'Opus'), now).map(n => n.text),
