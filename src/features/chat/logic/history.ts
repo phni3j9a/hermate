@@ -100,6 +100,26 @@ export function highlight(text: string, query: string) {
   if (i < text.length) parts.push({ text: text.slice(i), hit: false });
   return parts;
 }
+
+/** Prefer Hermes' FTS markers; otherwise start a little before the first match. */
+export function snippetParts(raw: string, query: string) {
+  const text = raw.replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
+  if (text.includes('>>>')) {
+    const parts: { text: string; hit: boolean }[] = [];
+    let i = 0;
+    for (const m of text.matchAll(/>>>([\s\S]*?)<<</g)) {
+      if (m.index > i) parts.push({ text: text.slice(i, m.index), hit: false });
+      if (m[1]) parts.push({ text: m[1], hit: true });
+      i = m.index + m[0].length;
+    }
+    if (i < text.length) parts.push({ text: text.slice(i), hit: false });
+    return parts;
+  }
+  const at = text.toLowerCase().indexOf(query.trim().toLowerCase());
+  const from = at > 16 ? at - 12 : 0;
+  return highlight((from ? '…' : '') + text.slice(from), query);
+}
+
 export function snippetAround(text: string, query: string, radius = 36) {
   const i = Math.max(0, text.toLowerCase().indexOf(query.trim().toLowerCase())),
     start = Math.max(0, i - radius),

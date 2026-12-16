@@ -72,8 +72,8 @@ const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
-/** Every screen in Chat and Bots (and the Connectors tab, with its search bar) supplies its own backing below the dock. */
-const DOCKED = ['Chat', 'Bots', 'Connectors', 'HubChat', 'HubBots', 'HubConnectors'] as const;
+/** Chat, Bots and the search docks supply their own backing below the dock. */
+const DOCKED = ['Chat', 'Bots', 'Connectors', 'HubHome', 'HubChat', 'HubBots', 'HubConnectors'] as const;
 
 function ChatScreens() {
   const { theme } = useTheme();
@@ -168,7 +168,7 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
       accessibilityElementsHidden={hidden} style={[StyleSheet.absoluteFill, mode !== 'tabs' && { top: undefined, height: travel }, motion]}>
       {mode === 'tabs' && <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
         accessibilityLabel="並べ替えを終了" onPress={() => setMode(null)} />}
-      <FloatingTabBar {...props} dockedRoutes={DOCKED} />
+      <FloatingTabBar {...props} dockedRoutes={mode === 'cards' ? [] : DOCKED} />
     </Animated.View>
   );
 }

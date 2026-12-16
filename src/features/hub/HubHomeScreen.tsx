@@ -4,12 +4,13 @@ import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler'
 import {
   AppIcon, Card, ConfirmDialog, PillButton, ScreenHeader, Tap, TextButton, useDockPad, useHeaderPad, useTabAttention,
 } from '../../components';
-import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, hubAttention, type FeatureId } from '../../navigation/hub-layout';
+import { featureLink, hubAttention, type FeatureId } from '../../navigation/hub-layout';
 import { LayoutEdit } from '../../navigation/hub-mode';
 import type { HubStackScreenProps } from '../../navigation/types';
 import { resetNavLayout, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from './HubControls';
+import { HubSearch } from './HubSearch';
 import { CardPlaceholder, ReorderCell, useReorder } from './ReorderCell';
 
 const GAP = 12;
@@ -19,17 +20,14 @@ const onMove = (from: number, to: number) => moveLayout('hubCardOrder', from, to
 export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const { theme } = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const top = useHeaderPad(), bottom = useDockPad('dockt');
   const { mode, setMode } = useContext(LayoutEdit);
+  const top = useHeaderPad(), bottom = useDockPad(mode ? 'dockt' : 'dock');
   const editing = mode === 'cards';
   const [reset, setReset] = useState(false);
   const { pinnedTabs, hubCardOrder } = usePrefs();
   const attention = hubAttention(pinnedTabs, useTabAttention());
   const menu = useLayoutMenu('cards');
-  const open = (id: FeatureId) => {
-    if (pinnedTabs.includes(id)) navigation.navigate(FEATURE_TAB_ROUTE[id]);
-    else navigation.push(FEATURE_HUB_ROUTE[id]);
-  };
+  const open = (id: FeatureId) => navigation.navigate('Main', featureLink(pinnedTabs, id));
   const done = () => setMode(null);
   // Use the tallest measured label for every row; invalidate it when wrapping changes.
   const [measure, setMeasure] = useState({ width, fontScale, height: 24 });
@@ -40,6 +38,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const drag = useReorder(editing, hubCardOrder, cardWidth + GAP, cardHeight + GAP, onMove, setDragging);
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <HubSearch editing={!!mode}>
       <GestureDetector gesture={scroll}>
       <ScrollView scrollEnabled={!dragging} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: bottom }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP,
@@ -83,6 +82,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
       </ScrollView>
       </GestureDetector>
       <ScreenHeader title={editing ? '並べ替え' : 'ハブ'} right={editing ? <PillButton label="完了" onPress={done} /> : null} />
+      </HubSearch>
       {menu.popover}
       <ConfirmDialog visible={reset && editing} title="配置を戻しますか？" body={'タブをチャット、ボット、ハブに、\nカードを最初の順番に戻します。'}
         confirmLabel="戻す" confirmIcon="refresh-cw" onCancel={() => setReset(false)}

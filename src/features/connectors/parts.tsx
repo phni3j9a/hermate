@@ -338,22 +338,23 @@ export function Loading({ style }: { style?: StyleProp<ViewStyle> }) {
 
 // ---------------------------------------------------------------- inputs
 /** The search field (search on surface + elev), with a clear button while it has words; 50 tall as a dock. */
-export function SearchField({ value, onChangeText, placeholder, autoFocus, height = 44, style }: {
+export function SearchField({ value, onChangeText, placeholder, autoFocus, height = 44, style, onFocus, left, right }: {
+  onFocus?: () => void; left?: React.ReactNode; right?: React.ReactNode;
   value: string; onChangeText: (q: string) => void; placeholder: string; autoFocus?: boolean; height?: number; style?: StyleProp<ViewStyle>;
 }) {
   const { theme } = useTheme();
   return (
-    <View style={[{ height, paddingLeft: height > 44 ? 16 : 14, paddingRight: value ? (height - 44) / 2 : 14, borderRadius: height / 2, backgroundColor: theme.surface,
+    <View style={[{ height, paddingLeft: left ? 3 : height > 44 ? 16 : 14, paddingRight: value || right ? (height - 44) / 2 : 14, borderRadius: height / 2, backgroundColor: theme.surface,
       boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 8 }, style]}>
-      <Icon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
-      <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} accessibilityLabel={placeholder} autoFocus={autoFocus}
+      {left ?? <Icon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />}
+      <TextInput value={value} onFocus={onFocus} onChangeText={onChangeText} placeholder={placeholder} accessibilityLabel={placeholder} autoFocus={autoFocus}
         returnKeyType="search" autoCorrect={false} autoCapitalize="none" placeholderTextColor={theme.fg2} cursorColor={theme.fg}
         selectionColor={theme.badge} style={{ flex: 1, height, padding: 0, ...fontStyle('400'), fontSize: 15, color: theme.fg }} />
       {value ? (
         <Tap accessibilityLabel="入力を消す" onPress={() => onChangeText('')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />
         </Tap>
-      ) : null}
+      ) : right}
     </View>
   );
 }
@@ -384,10 +385,10 @@ export function Field({ label, mono, left, right, flat, error, children, ...inpu
 }
 
 /** A filter chip (chip) in a 44 dp target; the chosen one is an inv layer mounted over the fill. */
-export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+export function Chip({ label, on, onPress, role = 'radio' }: { label: string; on: boolean; onPress: () => void; role?: 'radio' | 'button' }) {
   const { theme } = useTheme();
   return (
-    <Tap accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={onPress}
+    <Tap accessibilityRole={role} accessibilityState={role === 'button' ? { selected: on } : { checked: on }} accessibilityLabel={label} onPress={onPress}
       style={{ height: 44, justifyContent: 'center' }}>
       <View style={{ height: 30, paddingHorizontal: 12, borderRadius: 15, backgroundColor: theme.fill, justifyContent: 'center' }}>
         {on ? <Layer radius={15} color={theme.inv} /> : null}
