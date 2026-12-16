@@ -103,9 +103,8 @@ function LiveStatus({ target }: { target: string }) {
   }, [reduced, opacity]);
   const motion = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return <Animated.View accessible accessibilityRole="progressbar" accessibilityLabel={shown.text} accessibilityLiveRegion="polite"
-    style={[{ flexDirection: 'row', alignItems: 'center', gap: 6 }, motion]}>
-    <BotIcon name="bot" size={16} color={theme.fg2} />
-    <Text numberOfLines={1} style={{ ...fontStyle(), flexShrink: 1, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{shown.text}</Text>
+    style={[{ flexShrink: 1 }, motion]}>
+    <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{shown.text}</Text>
   </Animated.View>;
 }
 
@@ -115,6 +114,14 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
 }) {
   const { theme } = useTheme();
   const title = item.routine?.title;
+  if (item.live && item.status && !item.text && !title) {
+    return (
+      <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running /></View>
+        <LiveStatus target={item.status} />
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 6 }}>
       <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
