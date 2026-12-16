@@ -13,14 +13,15 @@ export type RateLimitParams = {
 type PickerParams = ModelOptionsParams & { picker_usage?: true };
 type Snapshot = {
   data: ModelOptionsResult | null; checkedAt: number | null; pending: boolean; error: string | null;
-  retry: boolean; sessionLoading: boolean; sessionError: boolean; stats: { payload: unknown; at: number } | null;
+  canRetry: boolean; sessionLoading: boolean; sessionError: boolean; stats: { payload: unknown; at: number } | null;
 };
 const ttl = 5 * 60_000;
 function createStore(client: HermesClient, owner: ReturnType<typeof currentAccount>, profile: string, sessionId: string | null) {
   const empty: Snapshot = { data: null, checkedAt: null, pending: false, error: null, stats: null,
-    retry: false, sessionLoading: !!sessionId, sessionError: false };
+    canRetry: false, sessionLoading: !!sessionId, sessionError: false };
   let snapshot = empty;
   let attempted = -Infinity, quotaAt = -Infinity, request = 0, statsRequest = 0;
+  let quotaPending = false;
   let unsubscribe: (() => void) | undefined;
   const listeners = new Set<() => void>();
   function update(patch: Partial<Snapshot>) {
@@ -33,12 +34,12 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
   }
   async function load(mode: 'auto' | 'refresh' | 'retry' = 'auto') {
     if (currentAccount() !== owner || client.getSnapshot().state !== 'connected' || snapshot.pending) return;
-    if (mode === 'auto' && (snapshot.retry || Date.now() - attempted < ttl)) return;
-    if (mode === 'retry' && !snapshot.retry) return;
+    if (mode === 'auto' && Date.now() - attempted < ttl) return;
+    if (mode === 'retry' && !snapshot.canRetry) return;
     const n = ++request, first = attempted === -Infinity;
     const force = mode === 'refresh';
     attempted = Date.now();
-    update({ pending: true, error: null, retry: false });
+    update({ pending: true, error: null, canRetry: false });
     const params = { profile, ...(sessionId && { session_id: sessionId }) };
     // session.stats is optional; never create or resume a session, or replace a newer live tick.
     if (sessionId && mode !== 'retry') {
@@ -54,11 +55,6 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
       let data = await client.readRpc<ModelOptionsResult>('model.options', { ...params, ...(force && { refresh: true }) });
       if (n !== request || owner !== currentAccount()) return;
       if (!Array.isArray(data?.providers)) throw Error('invalid model.options');
-      // The first inventory can precede the gateway's background usage fetch.
-      if (first && !hasUsageData(data)) {
-        update({ pending: false, retry: true });
-        return;
-      }
       let error = null;
       if (onDemandSlugs(data).length) {
         try {
@@ -72,20 +68,28 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
       // Do not retain a full model/pricing catalog for every visited session.
       const providers = data.providers.filter(p => typeof p?.slug === 'string').map(({ slug, name, is_current, limit, usage, plan_usage }) =>
         ({ slug, name, is_current, limit, usage, plan_usage }));
-      if (n === request) update({ data: { ...data, providers }, checkedAt: Date.now(), pending: false, error });
+      // Publish partial results while the gateway warms its usage cache.
+      if (n === request) update({ data: { ...data, providers }, checkedAt: Date.now(), pending: false, error, canRetry: first });
     } catch {
       if (n === request) update({ pending: false, error: '利用状況を取得できませんでした' });
+    } finally {
+      if (n === request && quotaPending) {
+        quotaPending = false;
+        if (listeners.size) void refresh();
+      }
     }
   }
   const refresh = () => load('refresh');
   function refreshOnQuota() {
-    if (snapshot.pending || Date.now() - quotaAt < 10_000) return;
+    if (Date.now() - quotaAt < 10_000) return;
     quotaAt = Date.now();
-    void refresh();
+    if (snapshot.pending) quotaPending = true;
+    else void refresh();
   }
   function invalidate() {
     ++request;
     ++statsRequest;
+    quotaPending = false;
     attempted = quotaAt = -Infinity;
     update(empty);
     if (listeners.size) void refresh();
@@ -103,7 +107,7 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
     });
     return () => {
       listeners.delete(fn);
-      if (!listeners.size) { unsubscribe?.(); unsubscribe = undefined; }
+      if (!listeners.size) { unsubscribe?.(); unsubscribe = undefined; quotaPending = false; }
     };
   }
   const expired = () => !listeners.size && Date.now() - attempted >= ttl;
@@ -112,9 +116,10 @@ function createStore(client: HermesClient, owner: ReturnType<typeof currentAccou
 
 // The account object changes even on demo exit/re-entry. Old requests only ever update their own store.
 const cache = new WeakMap<ReturnType<typeof currentAccount>, Map<string, ReturnType<typeof createStore>>>();
-export function invalidateRateLimits(client: HermesClient, profile = chatProfile()) {
+export function invalidateRateLimits(client: HermesClient, profile?: string) {
+  // Bots may inherit default OAuth. The inventory doesn't identify those profiles.
   for (const store of cache.get(currentAccount())?.values() ?? []) {
-    if (store.client === client && store.profile === profile) store.invalidate();
+    if (store.client === client && (!profile || profile === 'default' || store.profile === profile)) store.invalidate();
   }
 }
 
@@ -130,14 +135,14 @@ export function useRateLimits(params: RateLimitParams = {}) {
     for (const [k, entry] of stores) if (entry.expired()) stores.delete(k);
     stores.set(key, store = createStore(client, owner, profile, sessionId));
   }
-  const { data, pending, checkedAt, error, stats, retry, sessionLoading, sessionError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const { data, pending, checkedAt, error, stats, canRetry, sessionLoading, sessionError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const offline = auth.state !== 'connected';
   useEffect(() => { if (!offline) void store.load(); }, [offline, store]);
   useEffect(() => {
-    if (offline || !retry) return;
+    if (offline || !canRetry || hasUsageData(data, params.provider)) return;
     const timer = setTimeout(() => void store.load('retry'), 3000);
     return () => clearTimeout(timer);
-  }, [offline, retry, store]);
+  }, [offline, canRetry, data, params.provider, store]);
   const [, tick] = useState(0);
   const now = Date.now();
   const providers = normalizeProviders(data, now, params.provider, params.model);
@@ -154,5 +159,5 @@ export function useRateLimits(params: RateLimitParams = {}) {
     model: params.model ?? (typeof data?.model === 'string' ? data.model : undefined) };
   return { providers, current, routeParams, session, sessionLoading, sessionError, checkedAt, error, offline, now,
     refreshOnQuota: store.refreshOnQuota,
-    loading: !data && !offline && (pending || !error), refreshing: !!data && pending, refresh: store.refresh };
+    loading: !offline && (!data ? pending || !error : !providers.length && (canRetry || pending)), refreshing: !!data && pending, refresh: store.refresh };
 }

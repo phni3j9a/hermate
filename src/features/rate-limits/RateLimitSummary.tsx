@@ -30,7 +30,8 @@ export function RateLimitSummary({ limits, closeSheet }: { limits: SummaryData; 
   const windows = (account?.windows ?? current?.windows ?? []).slice(0, 2);
   const until = current?.limitedUntilMs;
   const target = current?.limitedModel ? '現在のモデル' : 'アカウント全体';
-  const warning = current?.isLimited ? `${target}が制限中です` + (until ? until > now ? ` · ${formatAbsoluteReset(until)}に解除予定` : ' · 更新待ち' : '') : null;
+  const warning = current?.needsReauth ? '利用可能なアカウントがありません（再認証が必要）'
+    : current?.isLimited ? `${target}が制限中です` + (until ? until > now ? ` · ${formatAbsoluteReset(until)}に解除予定` : ' · 更新待ち' : '') : null;
   if (!windows.length && !warning && !closeSheet) return null;
   const details = '詳細を見る（使用状況とレート制限）';
   const label = [current?.name, account?.label, warning, ...windows.map(w => `${w.label} 残り${w.remainingPercent}%`), details].filter(Boolean).join('、');

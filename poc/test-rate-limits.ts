@@ -1,5 +1,6 @@
 // bun poc/test-rate-limits.ts — gateway payloads only, no React Native or network.
 import assert from 'node:assert/strict';
+import { mock } from 'bun:test';
 import * as R from '../src/features/rate-limits/logic';
 
 const now = new Date(2025, 4, 3, 14, 30).getTime(), min = 60000;
@@ -15,7 +16,7 @@ assert.deepEqual(windows(window('x', -1), window('Monthly', 130), weekly, sessio
 assert.deepEqual(codex[0].pace, { expectedRemainingPercent: 50, elapsedPercent: 50, state: 'ahead' });
 assert.equal(codex[1].pace?.state, 'under');
 for (const [label, minutes] of Object.entries({ 'Current session': 150, 'Current week': 5040, 'Opus week': 5040, 'Sonnet week': 5040,
-  week: 5040, Today: 720, day: 720, Monthly: 21600, month: 21600 })) {
+  week: 5040, Today: 720, day: 720, Monthly: 21600, month: 21600, 'This week': 5040, 'This month': 21600, 'This day': 720 })) {
   for (const used of [45, 55]) assert.equal(windows(window(label, used, minutes))[0].pace?.state, 'on_pace');
 }
 assert.equal(windows(window('unknown', 10))[0].pace, null);
@@ -44,8 +45,14 @@ const stopped = pooled(limited, dead, { id: 'b', state: 'limited', resets_at: is
 assert.equal(stopped.isLimited, true);
 assert.equal(stopped.limitedUntilMs, now + 10 * min);
 assert.equal(stopped.accountLimitedUntilMs, stopped.limitedUntilMs);
-assert.equal(pooled(dead).isLimited, true);
-assert.equal(pooled(dead).limitedUntilMs, null);
+assert.equal(stopped.needsReauth, false);
+const expiredPool = pooled(dead, { ...dead, id: 'e' });
+assert.equal(expiredPool.isLimited, false);
+assert.equal(expiredPool.limitedUntilMs, null);
+assert.equal(expiredPool.unavailable, true);
+assert.equal(expiredPool.needsReauth, true);
+assert.equal(provider({ usage: { accounts: [dead] }, limit: { scope: 'account' } }).isLimited, false);
+assert.equal(provider({ usage: { unavailable: true } }).needsReauth, false);
 for (const state of ['ready', 'unknown']) assert.equal(pooled(limited, { id: 'b', state }).isLimited, false);
 assert.equal(provider({ usage: { windows: [window('Session', 100)] } }).isLimited, true);
 assert.equal(provider({ limit: { scope: 'account' } }).isLimited, true);
@@ -71,6 +78,11 @@ assert.equal(nous.isLimited, false);
 assert.equal(nous.pausedReason, 'paused');
 assert.equal(nous.creditsPay, false);
 const plan_usage = { kind: 'usage_window', gauges: [{ label: 'week', left_fraction: 0.75 }] };
+const legacyNous = provider({ plan_usage: { kind: 'usage_window', gauges: [
+  { label: 'week', left_fraction: 0.75, resets_at_ms: now + 5040 * min },
+  { label: 'month', left_fraction: 0.25, resets_at_ms: now + 21600 * min },
+] }, usage: { windows: [window('This week', 25, 5040), window('This month', 75, 21600)] } });
+assert.deepEqual(legacyNous.windows.map(w => [w.label, w.remainingPercent]), [['week', 75], ['month', 25]]);
 const planPool = provider({ plan_usage, usage: { windows: [weekly], accounts: [limited, { id: 'b', state: 'unknown' }] } });
 assert.deepEqual(planPool.windows.map(w => w.remainingPercent), [75]);
 assert.deepEqual(planPool.accounts.map(a => a.state), ['limited', 'unknown']);
@@ -118,7 +130,15 @@ for (const raw of [undefined, null, 42, [], 'x', { providers: [null, { slug: 'x'
 }
 assert(!R.hasUsageData({ providers: [] }));
 assert(!R.hasUsageData({ providers: [{ slug: 'p', usage: null, limit: null }] }));
-for (const p of [a, b, { limit }, { plan_usage }]) assert(R.hasUsageData({ providers: [null, { slug: 'q' }, p] }));
+for (const p of [a, b, { slug: 'c', limit }, { slug: 'd', plan_usage }]) assert(R.hasUsageData({ providers: [null, { slug: 'q' }, p] }));
+const coldPool = { slug: 'cold', usage: { accounts: [{ id: '1', state: 'unknown', windows: [] }] } };
+assert(!R.hasUsageData({ providers: [coldPool] }));
+assert(!R.hasUsageData({ provider: 'a', providers: [a, coldPool] }));
+const partial = { provider: 'empty', providers: [a, { slug: 'empty', usage: { windows: [] } }] };
+assert(!R.hasUsageData(partial));
+assert(R.hasUsageData(partial, 'a'));
+assert(!R.hasUsageData(partial, 'missing'));
+assert(!R.hasUsageData({ providers: [a, { slug: 'empty', is_current: true }] }));
 for (const code of ['rate_limit', 'usage_window', 'insufficient_quota']) {
   assert(R.isQuotaError({ status: 'error', error_surface: { layer: 'provider', code, retryable: true } }));
 }
@@ -128,4 +148,72 @@ assert(!R.isQuotaError({ status: 'error', error_surface: { code: 'auth', usage_l
 assert(R.isQuotaError({ status: 429 }));
 assert(R.isQuotaError(Error('insufficient_quota')));
 assert(!R.isQuotaError('timeout'));
-console.log('rate limits: providers, windows, pace, session buckets, formatting and picker compatibility OK');
+// Mount one subscriber without RN. Hold model.options open while quota/auth events arrive.
+const owner = {}, cleanup: Function[] = [];
+const requests: { profile: string; refresh?: boolean; resolve: (value: unknown) => void }[] = [];
+let emit: Function;
+const client = {
+  getSnapshot: () => ({ state: 'connected' }),
+  onEvent: (fn: Function) => { emit = fn; return () => {}; },
+  readRpc: (method: string, params: { profile: string }) => method === 'session.stats' ? Promise.resolve({})
+    : new Promise(resolve => requests.push({ ...params, resolve })),
+};
+mock.module('react', () => ({
+  useSyncExternalStore: (subscribe: Function, read: Function) => { cleanup.push(subscribe(() => {})); return read(); },
+  useEffect: (effect: Function) => { const dispose = effect(); if (dispose) cleanup.push(dispose); },
+  useState: () => [0, () => {}],
+}));
+mock.module('../src/hermes/client-context', () => ({ useHermesClient: () => client, useAuthState: client.getSnapshot }));
+mock.module('../src/storage/account-data', () => ({ currentAccount: () => owner, onAccountChange: () => () => {} }));
+mock.module('../src/storage/account-scope', () => ({ scopeOf: () => 'owner' }));
+mock.module('../src/features/chat/logic/api', () => ({ chatProfile: () => 'default' }));
+const { useRateLimits, invalidateRateLimits: invalidate } = await import('../src/features/rate-limits/useRateLimits');
+const invalidateRateLimits = (profile?: string) => invalidate(client as unknown as Parameters<typeof invalidate>[0], profile);
+useRateLimits({ profile: 'bot', sessionId: 's' });
+const quota = () => emit({ type: 'message.complete', session_id: 's', payload: { status: 'error', error_surface: { code: 'rate_limit' } } });
+quota(); quota();
+assert.equal(requests.length, 1);
+requests[0].resolve({ providers: [a] });
+await Promise.resolve();
+assert.equal(requests.length, 2);
+assert.equal(requests[1].refresh, true);
+quota();
+requests[1].resolve({ providers: [a] });
+await Promise.resolve();
+assert.equal(requests.length, 2);
+invalidateRateLimits('other');
+assert.equal(requests.length, 2);
+invalidateRateLimits('default');
+assert.equal(requests[2].profile, 'bot');
+quota();
+invalidateRateLimits();
+requests[2].resolve({ providers: [a] });
+await Promise.resolve();
+assert.equal(requests.length, 4);
+quota();
+cleanup.forEach(fn => fn());
+requests[3].resolve({ providers: [a] });
+await Promise.resolve();
+assert.equal(requests.length, 4);
+cleanup.length = 0;
+const timers: Function[] = [];
+const originalTimeout = globalThis.setTimeout;
+try {
+  globalThis.setTimeout = ((fn: Function, delay: number) => { if (delay === 3000) timers.push(fn); }) as typeof setTimeout;
+  const mount = () => useRateLimits({ profile: 'other', provider: 'empty' });
+  mount();
+  requests[4].resolve({ ...partial, provider: 'a' });
+  await Promise.resolve();
+  assert.equal(mount().providers[0].slug, 'a'); // Healthy provider stays visible while waiting.
+  assert.equal(timers.length, 1);
+  timers[0](); timers[0]();
+  requests[5].resolve(partial);
+  await Promise.resolve();
+  mount();
+  assert.equal(timers.length, 1);
+  assert.equal(requests.length, 6);
+} finally {
+  globalThis.setTimeout = originalTimeout;
+  cleanup.forEach(fn => fn());
+}
+console.log('rate limits: providers, windows, pace, session buckets, formatting, picker, retry, quota refresh and auth invalidation OK');

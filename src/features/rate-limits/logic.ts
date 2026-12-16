@@ -19,7 +19,7 @@ export type RateProvider = {
   accountLimited: boolean; accountLimitedUntilMs: number | null;
   limitedModel: string | null; isLimited: boolean; limitedUntilMs: number | null;
   plan: string | null; pausedReason: string | null; creditsPay: boolean | null;
-  onDemand: boolean; unavailable: boolean; modelShares: { modelId: string; percent: number }[];
+  onDemand: boolean; unavailable: boolean; needsReauth: boolean; modelShares: { modelId: string; percent: number }[];
   warnUsedPercent: number | null; dangerUsedPercent: number | null; summaryLabel: string | null;
 };
 export type SessionBucket = {
@@ -42,9 +42,9 @@ const order = { session: 0, weekly: 1, monthly: 2, other: 3 };
 function duration(label: string): [RateWindow['kind'], number] {
   switch (label.trim().toLowerCase()) {
     case 'session': case 'current session': return ['session', 5 * hour];
-    case 'weekly': case 'current week': case 'opus week': case 'sonnet week': case 'week': return ['weekly', 168 * hour];
-    case 'monthly': case 'month': return ['monthly', 720 * hour];
-    case 'today': case 'day': return ['other', 24 * hour];
+    case 'weekly': case 'this week': case 'current week': case 'opus week': case 'sonnet week': case 'week': return ['weekly', 168 * hour];
+    case 'monthly': case 'this month': case 'month': return ['monthly', 720 * hour];
+    case 'today': case 'this day': case 'day': return ['other', 24 * hour];
     default: return ['other', 0];
   }
 }
@@ -94,8 +94,17 @@ function limitOf(raw: unknown): RateProvider['limit'] {
   return { scope, resetsAtMs: timestamp(l.resets_at), models };
 }
 
-export function hasUsageData(data: unknown) {
-  return rows(obj(data).providers).some(p => [p.usage, p.limit, p.plan_usage].some(v => Object.keys(obj(v)).length > 0));
+function currentSlug(result: Record<string, unknown>, providers: Record<string, unknown>[], provider?: string | null) {
+  return text(provider) ?? text(result.provider) ?? text(providers.find(p => p.is_current === true)?.slug);
+}
+
+export function hasUsageData(data: unknown, provider?: string | null) {
+  const result = obj(data), providers = rows(result.providers);
+  const current = currentSlug(result, providers, provider);
+  // A pool can still be warming up even when another provider already has windows.
+  if (providers.some(p => rows(obj(p.usage).accounts).some(a => a.state === 'unknown' && !rows(a.windows).length))) return false;
+  const available = normalizeProviders(data, Date.now(), current);
+  return current ? available.some(p => p.isCurrent) : available.length > 0;
 }
 
 function latestRelease(stops: (number | null)[]) {
@@ -104,20 +113,22 @@ function latestRelease(stops: (number | null)[]) {
 
 export function normalizeProviders(data: unknown, now = Date.now(), provider?: string | null, model?: string | null): RateProvider[] {
   const result = obj(data), providers = rows(result.providers);
-  const current = text(provider) ?? text(result.provider) ?? text(providers.find(p => p.is_current === true)?.slug);
+  const current = currentSlug(result, providers, provider);
   const modelId = text(model) ?? text(result.model);
   return providers.flatMap((p): RateProvider[] => {
     const slug = text(p.slug);
     if (!slug) return [];
     const usage: PickerUsage = obj(p.usage);
     const plan = obj(p.plan_usage).kind === 'usage_window' ? obj(p.plan_usage) : {};
-    const limit = limitOf(p.limit), accounts = accountRows(usage.accounts, now);
+    const accounts = accountRows(usage.accounts, now);
+    const needsReauth = accounts.length > 0 && accounts.every(a => a.state === 'unavailable');
+    const limit = needsReauth ? null : limitOf(p.limit);
     const gauges = windows(plan.gauges, now, true);
     // Pool windows are per-login; plan gauges are independent of that pool.
     const legacy = accounts.length ? [] : windows(usage.windows, now);
     const ws = [...gauges, ...legacy.filter(w => !gauges.some(g => overlaps(g, w)))]
       .sort((a, b) => order[a.kind] - order[b.kind]);
-    const unavailable = usage.unavailable === true, onDemand = usage.on_demand === true;
+    const unavailable = needsReauth || usage.unavailable === true, onDemand = usage.on_demand === true;
     const modelShares = rows(usage.model_shares).flatMap(s => {
       const modelId = text(s.model_id), share = percent(s.percent);
       return modelId && share ? [{ modelId, percent: share }] : [];
@@ -127,7 +138,7 @@ export function normalizeProviders(data: unknown, now = Date.now(), provider?: s
     const stops: (number | null)[] = [];
     if (!accounts.length) {
       for (const w of ws) if (w.scope === 'account' && w.remainingPercent === 0) stops.push(w.resetsAtMs);
-    } else if (accounts.every(a => a.state === 'limited' || a.state === 'unavailable')) {
+    } else if (!needsReauth && accounts.every(a => a.state === 'limited' || a.state === 'unavailable')) {
       const releases = accounts.flatMap(a => a.state === 'limited' && a.resetsAtMs !== null ? [a.resetsAtMs] : []);
       stops.push(releases.length ? Math.min(...releases) : null);
     }
@@ -138,7 +149,7 @@ export function normalizeProviders(data: unknown, now = Date.now(), provider?: s
     return [{ slug, name: text(p.name) ?? slug, isCurrent, accounts, windows: ws, limit,
       accountLimited, accountLimitedUntilMs, limitedModel, isLimited: stops.length > 0, limitedUntilMs: latestRelease(stops),
       plan: text(plan.plan), pausedReason: text(plan.paused_reason), creditsPay: typeof plan.credits_pay === 'boolean' ? plan.credits_pay : null,
-      onDemand, unavailable, modelShares, warnUsedPercent: percent(usage.warn_used_percent), dangerUsedPercent: percent(usage.danger_used_percent),
+      onDemand, unavailable, needsReauth, modelShares, warnUsedPercent: percent(usage.warn_used_percent), dangerUsedPercent: percent(usage.danger_used_percent),
       summaryLabel: text(usage.summary_label) }];
   }).sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
 }

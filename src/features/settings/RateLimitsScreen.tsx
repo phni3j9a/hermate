@@ -77,7 +77,8 @@ function Provider({ provider: p, now }: { provider: RateProvider; now: number })
       <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 20, color: theme.fg }}>{p.name}{p.plan ? ` · ${p.plan}` : ''}</Text>
       {warning ? <Note warning>{warning}</Note> : null}
       {credits && <Note>{credits}</Note>}
-      {p.unavailable ? <Note>このプロバイダーの使用状況は取得できません</Note> : null}
+      {p.needsReauth ? <Note warning>利用可能なアカウントがありません（再認証が必要）</Note>
+        : p.unavailable ? <Note>このプロバイダーの使用状況は取得できません</Note> : null}
       {p.modelShares.map(s => <Note key={s.modelId}>{s.modelId} の使用割合: {s.percent}%</Note>)}
       {!p.unavailable && !p.windows.length && !p.accounts.length && !p.modelShares.length && !details.length && <Note>利用枠の情報はありません</Note>}
       {cards(p.windows)}
