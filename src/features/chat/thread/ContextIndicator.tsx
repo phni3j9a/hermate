@@ -28,13 +28,16 @@ export function ContextRing({ percent, color, size, stroke }: { percent: number;
   );
 }
 
-export function ContextIndicator({ usage, onPress }: { usage: ContextUsage; onPress: () => void }) {
+export function ContextIndicator({ usage, rateAlert, onPress }: {
+  usage: ContextUsage; rateAlert?: 'warning' | 'danger' | null; onPress: () => void;
+}) {
   const { theme } = useTheme();
   const tier = contextTier(usage.percent);
+  const alert = rateAlert === 'danger' ? '、利用枠: 残りわずか、制限中または要再認証' : rateAlert ? '、利用枠: 残りわずか' : '';
   return (
     <Tap
       accessibilityRole="button"
-      accessibilityLabel={`コンテキスト使用率 ${usage.estimated ? '約' : ''}${usage.percent}%${tierWords[tier]}（${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン）。詳細を開く`}
+      accessibilityLabel={`コンテキスト使用率 ${usage.estimated ? '約' : ''}${usage.percent}%${tierWords[tier]}（${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン）${alert}。使用状況を開く`}
       onPress={onPress}
       style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
         alignItems: 'center', justifyContent: 'center' }}>
@@ -46,6 +49,8 @@ export function ContextIndicator({ usage, onPress }: { usage: ContextUsage; onPr
             color: theme.fg }}>
           {percentLabel(usage)}
         </Text>
+        {rateAlert && <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, width: 9, height: 9, borderRadius: 5,
+          borderWidth: 2, borderColor: theme.surface, backgroundColor: rateAlert === 'danger' ? theme.red : theme.yellow }} />}
       </View>
     </Tap>
   );

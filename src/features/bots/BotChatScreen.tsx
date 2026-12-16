@@ -34,8 +34,8 @@ import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, t
 import { AttachMenu } from '../chat/thread/Attachments';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
-import { isQuotaError } from '../rate-limits/logic';
-import { RateLimitSummary } from '../rate-limits/RateLimitSummary';
+import { chatAlert, isQuotaError } from '../rate-limits/logic';
+import { RateAlertPill } from '../rate-limits/RateAlertPill';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { DictationStatus } from '../chat/thread/DictateBar';
 import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
@@ -809,7 +809,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
-        <RateLimitSummary limits={limits} />
+        <RateAlertPill limits={limits} onPress={() => setContextOpen(true)} />
         {canWrite && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {canWrite ? (
@@ -862,7 +862,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
               <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
             </Tap>
-            {canWrite && usage && !search ? <ContextIndicator usage={usage} onPress={() => setContextOpen(true)} /> : null}
+            {canWrite && usage && !search ? <ContextIndicator usage={usage} rateAlert={chatAlert(limits.current, limits.now)?.tone ?? null}
+              onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
         right={<HeaderCircleButton icon="search" label="この会話を検索" iconSize={21} onPress={() => search ? closeSearch() : setSearch(true)} />}
@@ -880,10 +881,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
-      {canWrite ? (
-        <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage} sessionId={phase === 'ready' ? sid.current ?? null : null}
-          running={running} offline={!online} compacting={compacting} onCompact={() => compact()} profile={profile} />
-      ) : null}
+      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={usage}
+        sessionId={canWrite && phase === 'ready' ? sid.current ?? null : null}
+        running={running} offline={!online} compacting={compacting} onCompact={() => compact()} profile={profile} />
       <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
       {toastNode}
     </View></ArtifactHost>

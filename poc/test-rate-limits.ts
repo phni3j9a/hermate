@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import * as R from '../src/features/rate-limits/logic';
+import { compactBarColors, richBarColors, stateText } from '../src/features/rate-limits/colors';
+import { BRANDS } from '../src/theme/brand-icons';
+import { contrast, THEMES } from '../src/theme/tokens';
 
 const now = new Date(2025, 4, 3, 14, 30).getTime(), min = 60000;
 const iso = (minutes: number) => new Date(now + minutes * min).toISOString();
@@ -106,6 +109,66 @@ assert(R.normalizeSession({ rate_limit: { captured_at: now, requests_min: { ...b
 assert.equal(R.formatAbsoluteReset(now), '5月3日(土) 14:30');
 assert.deepEqual([130, 4740, 45, 0.9, 0, -1].map(n => R.formatRelativeReset(now + n * min, now)),
   ['2時間10分後', '3日7時間後', '45分後', 'まもなくリセット', 'リセット済み', 'リセット済み']);
+
+assert.deepEqual([130, 4740, 42, 60, 1440, 0.9, 0, -1].map(n => R.formatShortReset(now + n * min, now)),
+  ['2時間10分', '3日7時間', '42分', '1時間', '1日', 'まもなく', '更新待ち', '更新待ち']);
+assert.deepEqual([R.paceShort('ahead'), R.paceShort('on_pace'), R.paceShort('under')], ['早め', '標準', '余裕']);
+assert.equal(R.chatAlert(null, now), null);
+assert.deepEqual(R.chatAlert(expiredPool, now), { kind: 'reauth', tone: 'danger', message: '再認証が必要です' });
+assert.deepEqual(R.chatAlert(stopped, now), { kind: 'limited', tone: 'danger', message: 'アカウント全体が制限中 · 14:40に解除予定' });
+assert.equal(R.chatAlert(provider({ limit }, 'Opus'), now)?.message, '現在のモデルが制限中 · 15:50に解除予定');
+for (const [resets_at, expected] of [[null, '解除時刻は不明'], [iso(-1), '更新待ち'], [iso(1500), '5月4日(日) 15:30に解除予定']]) {
+  assert.equal(R.chatAlert(provider({ limit: { scope: 'account', resets_at } }), now)?.message, `アカウント全体が制限中 · ${expected}`);
+}
+const drained = { id: 'x', state: 'ready', windows: [session, window('Weekly', 95)] };
+const usable = { id: 'y', state: 'ready', windows: [window('Session', 82, 130), weekly] };
+const rotating = pooled(drained, usable, { ...limited, windows: [weekly] });
+assert.deepEqual(R.poolSummary(rotating), { total: 3, limited: 1, urgent: rotating.accounts[0] });
+assert.equal(R.poolSummary(stopped).urgent, null);
+assert.deepEqual(R.chatAlert(rotating, now), { kind: 'low', tone: 'warning', message: 'Session 残り 18% · 2時間10分後にリセット' });
+assert.equal(R.chatAlert(pooled(drained, { ...usable, windows: [weekly] }), now), null);
+assert.deepEqual(R.chatAlert({ ...rotating, windows: windows({ label: 'Monthly', used_percent: 90 }) }, now),
+  { kind: 'low', tone: 'danger', message: 'Monthly 残り 10%' });
+assert.equal(R.chatAlert({ ...rotating, windows: windows(window('Monthly', 80, 0)) }, now)?.tone, 'warning');
+const grouped = { ...pool, windows: windows(window('Monthly', 20), window('Custom', 20), window('SESSION', 10), { ...session, scope: 'model' }) };
+const groups = R.windowGroups(grouped);
+assert.deepEqual(groups.map(g => [g.label, g.scope]), [['SESSION', 'account'], ['Session', 'model'], ['Opus week', 'model'], ['Monthly', 'account'], ['Custom', 'account']]);
+assert.deepEqual(groups[0].entries.map(e => e.account?.id ?? null), [null, 'a', 'b']);
+assert.equal(groups[0].entries[0].window, grouped.windows[0]);
+assert.deepEqual(R.idleAccounts(grouped).map(a => a.id), ['c', 'd']);
+assert.deepEqual(R.providerNotices(expiredPool, now), [{ tone: 'danger', text: '利用可能なアカウントがありません（再認証が必要）' }]);
+assert.deepEqual(R.providerNotices(nous, now).map(n => n.text), ['一時停止中: paused', 'クレジット払い: 利用不可']);
+assert.deepEqual(R.providerNotices(provider({ usage: { windows: [window('Session', 100, 30), weekly] }, limit }, 'Opus'), now).map(n => n.text),
+  ['アカウント全体を制限中 · 5月3日(土) 15:00に解除予定', 'モデル別の制限\nOpus（現在のモデル） · 5月3日(土) 15:50に解除予定']);
+assert.deepEqual(R.windowDetails({ ...nous, plan: 'Pro' }, rotating.accounts[0], windows(window('Session', 28, 130))[0], now), [
+  ['プラン', 'Pro'], ['時間枠・対象', 'Session · アカウント全体'], ['残量', '残り 72%（使用済み 28%）'],
+  ['リセット', '16:40 · 2時間10分後'], ['均等ペース', '現時点の目安 43% · 余裕あり'], ['クレジット払い', '利用不可'], ['アカウント状態', '利用可能'],
+]);
+assert.deepEqual(R.windowDetails(null, null, nous.windows[1], now), [
+  ['時間枠・対象', 'top_tier · モデル別'], ['残量', '残り 0%（使用済み 100%）'], ['リセット', '不明'],
+]);
+
+for (const t of Object.values(THEMES)) {
+  let fillMin = Infinity, stateMin = Infinity;
+  assert(contrast(t.fg, t.fill2) >= 4.5 && contrast(t.fg2, t.fill2) >= 4.5);
+  for (const remaining of [72, 20, 10]) {
+    const compact = compactBarColors(t, remaining);
+    if (remaining > 20) assert.notEqual(compact.fill, t.blue);
+    else assert.equal(compact.fill, remaining <= 10 ? t.red : t.yellow);
+    for (const slug of [...Object.keys(BRANDS), 'unknown']) {
+      const { fill, edge } = richBarColors(t, remaining, slug, '');
+      fillMin = Math.min(fillMin, contrast(t.fg, fill));
+      assert(fillMin >= 4.5, `${t.scheme} ${slug} ${remaining}: ${fillMin}`);
+      if (remaining > 20) assert.notEqual(fill, t.blue);
+      else assert.equal(edge, compact.fill);
+    }
+    for (const bg of [t.fill2, t.surface, t.warnbg, t.red_t]) {
+      stateMin = Math.min(stateMin, contrast(stateText(t, R.severity(remaining), bg), bg));
+      assert(stateMin >= 4.5, `${t.scheme} ${bg} ${remaining}: ${stateMin}`);
+    }
+  }
+  console.log(`${t.scheme}: minimum contrast fill ${fillMin.toFixed(3)}, track ${contrast(t.fg, t.fill2).toFixed(3)}, state ${stateMin.toFixed(3)}`);
+}
 
 const a = { slug: 'a', name: 'A', usage: { windows: [session] } };
 const b = { slug: 'b', name: 'B', usage: { windows: [], on_demand: true, summary_label: 'Monthly' } };

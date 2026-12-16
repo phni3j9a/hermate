@@ -188,17 +188,118 @@ export function normalizeSession(payload: unknown, now = Date.now(), receivedAt 
 
 export const severity = (remaining: number) => remaining <= 10 ? 'danger' : remaining <= 20 ? 'warning' : 'normal';
 export const paceLabel = (state: Pace['state']) => ({ ahead: 'ペース速め', on_pace: '標準ペース', under: '余裕あり' })[state];
+export const paceShort = (state: Pace['state']) => ({ ahead: '早め', on_pace: '標準', under: '余裕' })[state];
+export function formatShortReset(ms: number, now: number) {
+  if (ms <= now) return '更新待ち';
+  const minutes = Math.floor((ms - now) / 60000), hours = Math.floor(minutes / 60);
+  if (!minutes) return 'まもなく';
+  if (hours >= 24) return `${Math.floor(hours / 24)}日${hours % 24 ? `${hours % 24}時間` : ''}`;
+  return `${hours ? `${hours}時間` : ''}${minutes % 60 ? `${minutes % 60}分` : ''}`;
+}
 export function formatRelativeReset(ms: number, now = Date.now()) {
   if (ms <= now) return 'リセット済み';
-  const minutes = Math.floor((ms - now) / 60000), hours = Math.floor(minutes / 60);
-  if (!minutes) return 'まもなくリセット';
-  if (hours >= 24) return `${Math.floor(hours / 24)}日${hours % 24 ? `${hours % 24}時間` : ''}後`;
-  return `${hours ? `${hours}時間` : ''}${minutes % 60 ? `${minutes % 60}分` : ''}後`;
+  return ms - now < 60000 ? 'まもなくリセット' : resetCountdown(ms, now);
+}
+export function resetCountdown(ms: number, now: number) {
+  return formatShortReset(ms, now) + (ms - now >= 60000 ? '後' : '');
 }
 export function formatAbsoluteReset(ms: number) {
   const d = new Date(ms), pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}月${d.getDate()}日(${'日月火水木金土'[d.getDay()]}) ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+function resetTime(ms: number, now: number) {
+  const absolute = formatAbsoluteReset(ms);
+  return Math.abs(ms - now) < 24 * hour ? absolute.slice(-5) : absolute;
+}
+export function release(ms: number | null, now: number, short = false) {
+  if (ms === null) return '解除時刻は不明';
+  return ms <= now ? '更新待ち' : `${short ? resetTime(ms, now) : formatAbsoluteReset(ms)}に解除予定`;
+}
+
+function lowest(windows: RateWindow[]) {
+  return windows.reduce<RateWindow | null>((min, w) => !min || w.remainingPercent < min.remainingPercent ? w : min, null);
+}
+export function poolSummary(p: RateProvider) {
+  let urgent: RateAccount | null = null, min = Infinity, limited = 0;
+  for (const a of p.accounts) {
+    if (a.state === 'limited') limited++;
+    const w = lowest(a.windows);
+    if (w && w.remainingPercent < min) { min = w.remainingPercent; urgent = a; }
+  }
+  return { total: p.accounts.length, limited, urgent };
+}
+
+type ChatAlert = { tone: 'warning' | 'danger'; kind: 'reauth' | 'limited' | 'low'; message: string };
+export function chatAlert(p: RateProvider | null, now: number): ChatAlert | null {
+  if (!p) return null;
+  if (p.needsReauth) return { tone: 'danger', kind: 'reauth', message: '再認証が必要です' };
+  if (p.isLimited) {
+    const target = p.accountLimited ? 'アカウント全体' : '現在のモデル';
+    return { tone: 'danger', kind: 'limited', message: `${target}が制限中 · ${release(p.limitedUntilMs, now, true)}` };
+  }
+  // Rotation can bypass a drained login, but not a provider-wide gauge.
+  let best: RateWindow | null = null;
+  for (const a of p.accounts) {
+    if (a.state !== 'ready') continue;
+    const w = lowest(a.windows);
+    if (w && (!best || w.remainingPercent > best.remainingPercent)) best = w;
+  }
+  const w = lowest(best ? [...p.windows, best] : p.windows);
+  if (!w) return null;
+  const tone = severity(w.remainingPercent);
+  if (tone === 'normal') return null;
+  let message = `${w.label} 残り ${w.remainingPercent}%`;
+  if (w.resetsAtMs !== null) {
+    const countdown = resetCountdown(w.resetsAtMs, now);
+    message += ` · ${countdown}` + (w.resetsAtMs <= now ? '' : countdown.endsWith('後') ? 'にリセット' : 'リセット');
+  }
+  return { tone, kind: 'low', message };
+}
+
+export type WindowGroup = Pick<RateWindow, 'label' | 'scope' | 'kind'> & {
+  entries: { account: RateAccount | null; window: RateWindow }[];
+};
+export function windowGroups(p: RateProvider) {
+  const groups = new Map<string, WindowGroup>();
+  for (const account of [null, ...p.accounts]) {
+    for (const window of account?.windows ?? p.windows) {
+      const { label, kind, scope } = window, key = `${scope}:${label.toLowerCase()}`;
+      const group = groups.get(key) ?? { label, kind, scope, entries: [] };
+      group.entries.push({ account, window });
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].sort((a, b) => order[a.kind] - order[b.kind]);
+}
+export const idleAccounts = (p: RateProvider) => p.accounts.filter(a => !a.windows.length);
+export const accountStates = { ready: '利用可能', limited: '制限中', unknown: '不明', unavailable: '利用不可' };
+const credits = (pay: boolean) => pay ? '利用可能' : '利用不可';
+export function providerNotices(p: RateProvider, now: number) {
+  const notes: { tone: 'danger' | 'warning' | 'info'; text: string }[] = [];
+  if (p.accountLimited) notes.push({ tone: 'danger', text: `アカウント全体を制限中 · ${release(p.accountLimitedUntilMs, now)}` });
+  if (p.limit?.scope === 'models') {
+    const models = Object.entries(p.limit.models).map(([id, ms]) => id === p.limitedModel
+      ? `${id}（現在のモデル） · ${release(p.limitedUntilMs, now)}` : `${id} · ${release(ms, now)}`);
+    if (models.length) notes.push({ tone: p.limitedModel ? 'danger' : 'warning', text: ['モデル別の制限', ...models].join('\n') });
+  }
+  if (p.pausedReason) notes.push({ tone: 'warning', text: `一時停止中: ${p.pausedReason}` });
+  if (p.needsReauth) notes.push({ tone: 'danger', text: '利用可能なアカウントがありません（再認証が必要）' });
+  else if (p.unavailable) notes.push({ tone: 'info', text: 'このプロバイダーの使用状況は取得できません' });
+  if (p.creditsPay !== null) notes.push({ tone: 'info', text: `クレジット払い: ${credits(p.creditsPay)}` });
+  return notes;
+}
+export function windowDetails(p: RateProvider | null, account: RateAccount | null, w: RateWindow, now: number) {
+  const details: [string, string][] = [];
+  if (p?.plan) details.push(['プラン', p.plan]);
+  details.push(['時間枠・対象', `${w.label} · ${w.scope === 'model' ? 'モデル別' : 'アカウント全体'}`],
+    ['残量', `残り ${w.remainingPercent}%（使用済み ${100 - w.remainingPercent}%）`],
+    ['リセット', w.resetsAtMs === null ? '不明' : `${resetTime(w.resetsAtMs, now)} · ${resetCountdown(w.resetsAtMs, now)}`]);
+  if (w.pace) details.push(['均等ペース', `現時点の目安 ${Math.round(w.pace.expectedRemainingPercent)}% · ${paceLabel(w.pace.state)}`]);
+  if (p && p.creditsPay !== null) details.push(['クレジット払い', credits(p.creditsPay)]);
+  if (account) details.push(['アカウント状態', accountStates[account.state] + (account.state === 'limited' ? ` · ${release(account.resetsAtMs, now)}` : '')]);
+  return details;
+}
+
 export function isQuotaError(error: unknown) {
   const e = obj(error), surface = obj(e.error_surface);
   if (e.failure_reason === 'billing' || surface.code === 'usage_window' || surface.usage_limit != null) return true;
