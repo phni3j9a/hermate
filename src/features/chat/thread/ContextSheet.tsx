@@ -6,7 +6,7 @@ import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { BottomSheet, PrimaryButton, Spinner } from '../../../components';
 import { useHermesClient } from '../../../hermes/client-context';
 import { TABULAR_NUMS, fontStyle, mix, useTheme, type Theme } from '../../../theme';
-import { RateLimitSummary, type SummaryData } from '../../rate-limits/RateLimitSummary';
+import { UsageLimitsSection, type UsageLimitsData } from '../../rate-limits/UsageLimitsSection';
 import { contextBreakdown } from '../logic/api';
 import {
   contextTier, formatTokens, formatUsd, parseBreakdown, percentLabel, type ContextBreakdown, type ContextUsage,
@@ -113,7 +113,7 @@ export interface ContextSheetProps {
   visible: boolean;
   onClose: () => void;
   usage: ContextUsage | null;
-  limits: SummaryData;
+  limits: UsageLimitsData;
   sessionId: string | null;
   /** A turn is running: the server would refuse a compaction now. */
   running: boolean;
@@ -188,10 +188,14 @@ export function ContextSheet({ visible, onClose, usage, limits, sessionId, runni
   const blocked = running ? '応答の実行中は圧縮できません' : offline ? '接続していません' : null;
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="コンテキスト">
+    <BottomSheet visible={visible} onClose={onClose} title="使用状況">
       <ScrollView style={{ maxHeight: height * 0.72 }} contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 4, gap: 18 }}
         showsVerticalScrollIndicator={false}>
-        <Label>コンテキスト使用率</Label>
+        <View style={{ gap: 4 }}>
+          <Label>プロバイダーの利用枠（残り）</Label>
+          <UsageLimitsSection limits={limits} onClose={onClose} />
+        </View>
+        <Label>コンテキスト使用率（使用量）</Label>
         {usage ? (
           <View style={{ gap: 10 }}>
             <View accessible accessibilityRole="progressbar"
@@ -218,11 +222,6 @@ export function ContextSheet({ visible, onClose, usage, limits, sessionId, runni
         ) : (
           <Quiet>使用量はまだありません。次の応答のあとに表示されます。</Quiet>
         )}
-
-        <View style={{ gap: 4 }}>
-          <Label>プロバイダーの利用枠</Label>
-          <RateLimitSummary limits={limits} closeSheet={onClose} />
-        </View>
 
         {stats.length ? (
           <View style={{ gap: 8 }}>
