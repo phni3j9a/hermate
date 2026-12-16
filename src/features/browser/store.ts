@@ -60,6 +60,23 @@ export class BrowserStore {
   private state = empty();
   private listeners = new Set<() => void>();
   private noticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private presence = new Map<string, number>();
+  isPresent(sessionId: string) { return this.presence.has(sessionId); }
+  registerPresence(sessionId: string) {
+    this.presence.set(sessionId, (this.presence.get(sessionId) ?? 0) + 1);
+    let registered = true;
+    return () => {
+      if (!registered) return;
+      registered = false;
+      const remaining = this.presence.get(sessionId)! - 1;
+      if (remaining) this.presence.set(sessionId, remaining);
+      else {
+        this.presence.delete(sessionId);
+        // Wake pending reads before the chat's passive session.detach cleanup.
+        for (const listener of this.listeners) listener();
+      }
+    };
+  }
   private lastUse = 0;
   private tick() { return this.lastUse = Math.max(Date.now(), this.lastUse + 1); }
   getSnapshot = () => this.state;
@@ -95,7 +112,7 @@ export class BrowserStore {
     if (this.state.notice.has(sessionId)) this.setNotice(sessionId, null);
     let state = this.state;
     const own = state.tabs.filter(tab => tab.sessionId === sessionId);
-    const existing = own.find(tab => tab.requestedUrl === url || tab.url === url);
+    const existing = own.find(tab => tab.url === url);
     if (existing) {
       this.activate(existing.id);
       return existing.id;

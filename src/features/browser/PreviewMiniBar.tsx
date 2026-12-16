@@ -1,5 +1,6 @@
 import { Globe, X } from 'lucide-react-native';
-import React, { useSyncExternalStore } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import React, { useLayoutEffect, useSyncExternalStore } from 'react';
 import { Keyboard, Text, View } from 'react-native';
 import { Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
@@ -17,6 +18,10 @@ export function BrowserNotice({ message }: { message?: string }) {
 export function PreviewMiniBar({ sessionId }: { sessionId: string | null }) {
   const { theme } = useTheme();
   const state = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
+  const focused = useIsFocused();
+  useLayoutEffect(() => {
+    if (focused && sessionId) return browserStore.registerPresence(sessionId);
+  }, [focused, sessionId]);
   if (!sessionId) return null;
   const tabs = state.tabs.filter(t => t.sessionId === sessionId);
   const tab = tabs.find(t => t.id === state.activeTabBySession.get(sessionId));

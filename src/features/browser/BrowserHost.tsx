@@ -1,12 +1,13 @@
 import { openBrowserAsync } from 'expo-web-browser';
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, RotateCw, Square, Trash2, X, type LucideIcon } from 'lucide-react-native';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, BackHandler, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, BackHandler, findNodeHandle, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
 import { PrimaryButton, Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { handlePageMessage, registerPageReader } from './bridge';
+import { nativeBrowser } from './native';
 import { blockedNavigation, pageTitle } from './navigation';
 import { BrowserNotice } from './PreviewMiniBar';
 import { browserStore, type BrowserTab } from './store';
@@ -58,12 +59,20 @@ function Header({ active, tabs }: { active: BrowserTab; tabs: readonly BrowserTa
   </>;
 }
 
+const blank = { uri: 'about:blank' };
+function newMount(key: number, uri: string) {
+  return { key, uri, source: nativeBrowser ? blank : { uri } };
+}
+
 function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   const { theme } = useTheme();
   const { id, sessionId, canGoBack, canGoForward } = tab;
   const web = useRef<WebView<object>>(null);
-  // Never feed navigation updates into source. Only a dead renderer needs a new WebView.
-  const [mount, setMount] = useState(() => ({ key: 0, source: { uri: tab.requestedUrl } }));
+  // Switch once from the neutral document to the requested URL. Navigation never drives source.
+  const [mount, setMount] = useState(() => newMount(0, tab.requestedUrl));
+  const hardening = useRef(-1);
+  const started = useRef(false);
+  const blocked = useRef(false);
   const [crashed, setCrashed] = useState(false);
   const [progress, setProgress] = useState(0);
   useEffect(() => registerPageReader(id, script => web.current?.injectJavaScript(script)), [id, mount]);
@@ -80,23 +89,45 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   function fail(error: string) {
     browserStore.patchTab(id, { error, loading: false });
   }
+  function initialBlank(url: string) {
+    return !started.current && url === blank.uri;
+  }
+  function allowNavigation(url: string) {
+    if (blocked.current || initialBlank(url)) return false;
+    const reason = blockedNavigation(url);
+    if (reason) {
+      blocked.current = true;
+      web.current?.stopLoading();
+      fail(reason);
+      browserStore.setNotice(sessionId, reason);
+      return false;
+    }
+    return mount.source !== blank;
+  }
   function reload() {
     browserStore.patchTab(id, { loading: true, error: null });
-    if (crashed) {
-      setMount({ key: mount.key + 1, source: { uri: tab.url } });
+    if (crashed || blocked.current || mount.source === blank) {
+      started.current = blocked.current = false;
+      setMount(newMount(mount.key + 1, tab.url));
       setCrashed(false);
     } else web.current?.reload();
   }
   function confirmClear() {
-    Alert.alert('ブラウザデータを消去', '内蔵ブラウザ全体のキャッシュ、このタブの履歴と現在のサイトのローカル・セッションストレージを消去し、再読み込みします。Cookie やログイン状態は残る場合があります。', [
+    const message = nativeBrowser
+      ? '内蔵ブラウザ全体の Cookie・ログイン状態・サイトデータ・キャッシュと、このタブの履歴を消去して再読み込みします。'
+      : 'キャッシュと保存データ（現在のサイトとこのタブの履歴）のみ消去して再読み込みします。Cookie はアプリ更新後に消去できます。';
+    Alert.alert('ブラウザデータを消去', message, [
       { text: 'キャンセル', style: 'cancel' },
-      { text: '消去', style: 'destructive', onPress: () => {
+      { text: '消去', style: 'destructive', onPress: async () => {
         const view = web.current;
         if (!view) return;
         view.clearCache(true);
         view.clearHistory?.();
         view.injectJavaScript('try{localStorage.clear();sessionStorage.clear()}catch(e){};true;');
-        reload();
+        try {
+          await nativeBrowser?.clearData();
+          if (web.current === view) reload();
+        } catch { browserStore.setNotice(sessionId, 'ブラウザデータを消去できませんでした'); }
       } },
     ]);
   }
@@ -108,20 +139,38 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
       <WebView<object> key={mount.key} ref={web} source={mount.source} incognito={false} javaScriptEnabled domStorageEnabled
         originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
         setSupportMultipleWindows={false} javaScriptCanOpenWindowsAutomatically={false} mixedContentMode="never"
+        onLayout={e => {
+          if (!nativeBrowser || mount.source !== blank || hardening.current === mount.key) return;
+          hardening.current = mount.key;
+          // WebView's imperative ref is not a host node. onLayout targets the Fabric RNCWebViewWrapper.
+          const tag = findNodeHandle(e.currentTarget);
+          const error = 'ブラウザの権限を制限できませんでした';
+          if (tag == null) return fail(error);
+          void nativeBrowser.harden(tag).then(() => {
+            setMount(current => current === mount ? { ...mount, source: { uri: mount.uri } } : current);
+          }, () => { if (hardening.current === mount.key) fail(error); });
+        }}
         onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
+          if (initialBlank(url)) return true;
+          if (blocked.current || mount.source === blank) return false;
           const reason = blockedNavigation(url, isTopFrame);
           if (reason) browserStore.setNotice(sessionId, reason);
           return !reason;
         }}
-        onNavigationStateChange={({ url, title, canGoBack, canGoForward }) =>
-          browserStore.patchTab(id, { url, title: title || '', canGoBack, canGoForward })}
-        onLoadStart={e => {
+        onNavigationStateChange={({ url, title, canGoBack, canGoForward }) => {
+          if (allowNavigation(url)) browserStore.patchTab(id, { url, title: title || '', canGoBack, canGoForward });
+        }}
+        onLoadStart={({ nativeEvent: { url, loading } }) => {
+          if (!allowNavigation(url)) return;
           // Android also reports history.pushState here, without a matching load end.
           setProgress(0);
-          browserStore.patchTab(id, { loading: e.nativeEvent.loading, error: null });
+          browserStore.patchTab(id, { url, loading: !started.current || loading, error: null });
+          started.current = true;
         }}
         onLoadProgress={e => setProgress(e.nativeEvent.progress)}
-        onLoadEnd={() => browserStore.patchTab(id, { loading: false })}
+        onLoadEnd={({ nativeEvent: { url } }) => {
+          if (allowNavigation(url)) browserStore.patchTab(id, { url, loading: false });
+        }}
         onError={e => { e.preventDefault(); fail('ページを読み込めませんでした'); }}
         onHttpError={e => fail(`ページを読み込めませんでした（HTTP ${e.nativeEvent.statusCode}）`)}
         onRenderProcessGone={() => {
@@ -141,14 +190,14 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
       borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.line }}>
       <Action icon={ChevronLeft} label="戻る" disabled={!canGoBack} onPress={() => web.current?.goBack()} />
       <Action icon={ChevronRight} label="進む" disabled={!canGoForward} onPress={() => web.current?.goForward()} />
-      {tab.loading ? <Action icon={Square} label="停止" onPress={() => {
+      {tab.loading ? <Action icon={Square} label="停止" disabled={!started.current} onPress={() => {
         web.current?.stopLoading();
         browserStore.patchTab(id, { loading: false });
       }} /> : <Action icon={RotateCw} label="再読み込み" onPress={reload} />}
       <Action icon={ExternalLink} label="外部ブラウザで開く" onPress={() => {
         void openBrowserAsync(tab.url).catch(() => browserStore.setNotice(sessionId, '外部ブラウザを開けませんでした'));
       }} />
-      <Action icon={Trash2} label="ブラウザデータを消去" disabled={crashed} onPress={confirmClear} />
+      <Action icon={Trash2} label="ブラウザデータを消去" disabled={crashed || mount.source === blank} onPress={confirmClear} />
     </View>}
   </View>;
 }

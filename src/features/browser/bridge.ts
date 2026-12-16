@@ -17,14 +17,22 @@ export function handlePageMessage(tabId: string, raw: string) {
   for (const receive of messages) receive(tabId, raw);
 }
 
-interface Dependencies { token: () => string; timeoutMs?: number }
+interface Dependencies { token: () => string; timeoutMs?: number; clearData?: () => Promise<void> }
 const validSession = (id: unknown): id is string => typeof id === 'string' && !!id.trim();
 const RETRY = 'Page text is not available yet. Retry in a moment.';
 
 export function attachInAppBrowser(client: HermesClient, store: BrowserStore, deps: Dependencies) {
   const pending = new Map<string, () => void>();
   const abortAll = () => { for (const cancel of pending.values()) cancel(); };
-  const reset = () => { abortAll(); store.clearAll(); };
+  let clearing = false, clearFailed = false;
+  const reset = () => {
+    abortAll();
+    store.clearAll();
+    if (!deps.clearData || clearing) return;
+    clearing = true;
+    void deps.clearData().then(() => { clearFailed = false; }, () => { clearFailed = true; })
+      .finally(() => { clearing = false; });
+  };
   const off = [
     onAccountChange(reset),
     client.subscribe(() => {
@@ -33,8 +41,13 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       else if (state !== 'connected') abortAll();
     }),
     client.on('preview.open', ({ session_id, payload }) => {
-      if (validSession(session_id) && typeof payload?.url === 'string' &&
-          (payload.label === undefined || typeof payload.label === 'string')) store.open(session_id, payload.url, payload.label);
+      if (!validSession(session_id) || typeof payload?.url !== 'string' ||
+          (payload.label !== undefined && typeof payload.label !== 'string')) return;
+      if (clearing || clearFailed) {
+        store.setNotice(session_id, clearing ? 'ブラウザデータを消去中です。もう一度開いてください' : 'ブラウザデータを消去できないため開けません');
+        return;
+      }
+      store.open(session_id, payload.url, payload.label);
     }),
     client.on('preview.close', ({ session_id, payload }) => {
       if (validSession(session_id) && payload && typeof payload === 'object' && !Array.isArray(payload) &&
@@ -46,11 +59,11 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       const sessionId = params.session_id;
       if (request.method !== 'preview.read' || !validSession(sessionId)) return false;
       const tabId = store.getSnapshot().activeTabBySession.get(sessionId);
-      if (!tabId) return false;
+      if (!tabId || !store.isPresent(sessionId)) return false;
       if (pending.has(id)) return true;
       const range = { start: typeof params.start === 'number' ? params.start : undefined,
         count: typeof params.count === 'number' ? params.count : undefined };
-      let token: string | undefined;
+      let token: string | undefined, injectedUrl: string | undefined;
       const cancel = () => {
         pending.delete(id);
         clearTimeout(timer);
@@ -62,12 +75,13 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
         cancel();
         const own = store.getSnapshot().tabs.filter(t => t.sessionId === sessionId);
         const tab = own.find(t => t.id === tabId);
-        if (!tab) {
-          request.decline?.('The preview tab closed during the read.');
+        if (!tab || !store.isPresent(sessionId)) {
+          request.decline?.('The preview is no longer shown.');
           return;
         }
+        if (page && (tab.url !== injectedUrl || new URL(page.url).origin !== new URL(tab.url).origin)) page = undefined;
         const result = {
-          kind: 'url', url: page?.url ?? tab.url, title: page?.title || tab.title || tab.label,
+          kind: 'url', url: tab.url, title: page?.title || tab.title || tab.label,
           text: page?.text ?? '', start: page?.start ?? 0, end: page?.end ?? 0, total_chars: page?.total ?? 0,
           note: page ? undefined : note, active_tab_id: tabId,
           tabs: own.map(t => ({ id: t.id, kind: 'url', label: t.label, url: t.url })),
@@ -81,11 +95,12 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       };
       const check = () => {
         const tab = store.getSnapshot().tabs.find(t => t.id === tabId);
-        if (!tab) return finish();
+        if (!tab || !store.isPresent(sessionId) || tab.error || (token && tab.url !== injectedUrl)) return finish();
         if (tab.loading || token) return;
         const inject = readers.get(tabId);
-        if (!inject || tab.error) return finish();
+        if (!inject) return finish();
         try {
+          injectedUrl = tab.url;
           token = deps.token();
           messages.add(receive);
           inject(buildReadScript(token, range));
@@ -99,5 +114,5 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       return true;
     }),
   ];
-  return () => { for (const unsubscribe of off) unsubscribe(); reset(); };
+  return () => { for (const unsubscribe of off) unsubscribe(); abortAll(); store.clearAll(); };
 }

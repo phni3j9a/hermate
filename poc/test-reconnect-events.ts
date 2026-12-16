@@ -38,6 +38,7 @@ mock.module('react', () => ({
 }));
 mock.module('@react-navigation/native', () => ({ useFocusEffect: (fn: Effect) => { focus = fn; } }));
 mock.module('react-native', () => ({
+  NativeModules: {},
   AppState: { currentState: 'active', addEventListener: (name: string, fn: () => void) => ({ remove: listen(name, fn) }) },
   Linking: { addEventListener: () => ({ remove: noop }), getInitialURL: async () => null },
   RefreshControl: noop, ScrollView: noop, Text: noop, View: noop,

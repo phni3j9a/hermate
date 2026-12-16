@@ -29,6 +29,10 @@ assert.equal(previous.tabs.length, 1);
 store.show('s');
 store.patchTab(first, { url: url + 'redirect' });
 assert.equal(previous.tabs[0].url, url);
+const reopened = store.open('s', 'https://EXAMPLE.ORG')!;
+assert.notEqual(reopened, first);
+assert.equal(snap().activeTabBySession.get('s'), reopened);
+assert.equal(store.open('s', url + 'redirect'), first);
 store.close('s', url + 'redirect');
 assert.equal(snap().shownSessionId, 's');
 store.close('s', '');
@@ -102,7 +106,11 @@ const client = new HermesClient({
   createSocket: (url, protocols) => new WebSocket(url, protocols),
 });
 const connect = () => client.connectDevAttach({ url: `ws://127.0.0.1:${gateway.port}`, ticket: 'test' });
-const detach = attachInAppBrowser(client, store, { token: () => crypto.randomUUID(), timeoutMs: 120 });
+let finishClear: (() => void) | undefined;
+const detach = attachInAppBrowser(client, store, {
+  token: () => crypto.randomUUID(), timeoutMs: 120,
+  clearData: () => new Promise<void>(resolve => { finishClear = resolve; }),
+});
 const event = (type: string, payload: unknown, session_id?: string) => send({ method: 'event', params: { type, payload, session_id } });
 const request = (id: string, method = 'preview.read') => send({ id, method, params: { session_id: 's', start: 2, count: 4 } });
 async function until(test: () => boolean) {
@@ -131,6 +139,11 @@ try {
   event('preview.open', { url }, 'other');
   await until(() => snap().tabs.length === 2);
   const tab = snap().activeTabBySession.get('s')!;
+  request('hidden');
+  assert.equal((await reply('hidden')).error.code, 4404);
+  const hide = store.registerPresence('s'), hideAgain = store.registerPresence('s');
+  hide();
+  hide();
   request('loading');
   const loading = JSON.parse((await reply('loading')).result.value);
   assert.match(loading.note, /loading/);
@@ -138,6 +151,30 @@ try {
   store.patchTab(tab, { loading: false });
   request('no-reader');
   assert.match(JSON.parse((await reply('no-reader')).result.value).note, /Retry/);
+  const early: string[] = [];
+  const stopEarly = registerPageReader(tab, script => early.push(script));
+  request('blur');
+  await until(() => early.length === 1);
+  hideAgain();
+  handlePageMessage(tab, run(early[0], body));
+  assert.equal((await reply('blur')).error.code, 4404);
+  const hideChat = store.registerPresence('s');
+  for (const [id, reportedUrl] of [['origin', 'https://other.example/'], ['path', url + 'reported'], ['changed', url]]) {
+    const index = early.length;
+    request(id);
+    await until(() => early.length > index);
+    if (id === 'changed') store.patchTab(tab, { url: url + 'navigated' });
+    handlePageMessage(tab, JSON.stringify({ ...JSON.parse(run(early[index], body)), url: reportedUrl }));
+    const result = JSON.parse((await reply(id)).result.value);
+    assert.equal(result.url, id === 'changed' ? url + 'navigated' : url);
+    if (id === 'path') assert.equal(result.text, 'C\n\nD');
+    else {
+      assert.match(result.note, /Retry/);
+      assert.equal(result.text, '');
+    }
+  }
+  store.patchTab(tab, { url });
+  stopEarly();
   const scripts: string[] = [];
   const unregister = registerPageReader(tab, script => scripts.push(script));
   store.patchTab(tab, { loading: true });
@@ -183,7 +220,17 @@ try {
   handlePageMessage(next, run(scripts[5], body));
   leave();
   off();
+  hideChat();
+  assert(finishClear);
+  event('preview.open', { url }, 's');
+  await until(() => snap().notice.has('s'));
+  assert.equal(snap().tabs.length, 0);
+  finishClear();
+  await Bun.sleep(0);
+  event('preview.open', { url }, 's');
+  await until(() => snap().tabs.length === 1);
   await Bun.sleep(160);
+  assert.equal(replies.filter(r => r.id === 'blur').length, 1);
   assert.deepEqual(replies.filter(r => ['account', 'cancel', 'disconnect'].includes(r.id)), []);
   assert.equal(replies.filter(r => r.id === 'success').length, 1);
 } finally {

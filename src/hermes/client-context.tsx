@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pushEnabled } from '../config/release';
 import { sweepCache } from '../features/artifacts/files';
 import { attachInAppBrowser } from '../features/browser/bridge';
+import { nativeBrowser } from '../features/browser/native';
 import { browserStore } from '../features/browser/store';
 import { currentAccount, switchAccount } from '../storage/account-data';
 import { scopeOf } from '../storage/account-scope';
@@ -35,6 +36,7 @@ export function HermesClientProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     let mounted = true, restoring = false;
     const detachBrowser = attachInAppBrowser(client, browserStore, {
+      clearData: nativeBrowser?.clearData.bind(nativeBrowser),
       token: () => (require('expo-crypto') as typeof import('expo-crypto')).randomUUID(),
     });
     // A connecting username is trusted only when it came from secure storage.
