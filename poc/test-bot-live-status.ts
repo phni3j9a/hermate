@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { frameTail, liveItem, completeTail, type Tail } from '../src/features/bots/chat-tail';
 import { liveStatusText, steadyStatus, toolStatusText } from '../src/features/bots/live-status';
 import { liveFrame, newLive, type Loose } from '../src/features/bots/live-turn';
-import { buildChatItems } from '../src/hermes/bots/canonical-chat';
+import { buildChatItems, readChatPage } from '../src/hermes/bots/canonical-chat';
 
 const workspace = 'ワークスペースを確認中', testing = 'テストを実行中', delegated = '別のエージェントで調査中';
 const secret = { path: '/home/private/file', query: '給与明細', command: 'echo sk-secret', token: 'sk-secret' };
@@ -43,6 +43,7 @@ frame('tool.progress', { tool_id: '2' }, workspace);
 frame('tool.complete', { tool_id: '1' }, '対応中');
 frame('status.update', { kind: 'compacting', text: 'private' }, '会話を整理中');
 frame('status.update', { kind: 'heartbeat' }, '会話を整理中');
+frame('status.update', { kind: 'compacted' }, '対応中');
 for (const event of ['spawn_requested', 'start', 'thinking', 'tool', 'progress']) {
   frame('subagent.' + event, { subagent_id: 'a' }, delegated);
 }
@@ -77,6 +78,26 @@ assert(l.done && !liveItem(l)?.live && !liveItem(l)?.status);
 assert.equal(liveItem(l)?.text, l.text);
 assert.equal(liveFrame(l, 'tool.start', { tool_id: 'late' }), l);
 
+// A partial prefix is replaced by the full resend, not kept as a separate paragraph.
+l = newLive('partial', 1);
+frame('message.start', { turn_id: 'a' });
+frame('message.interim', interim);
+frame('message.delta', delta);
+frame('message.delta', { text: null });
+frame('message.interim', { turn_id: 'a', segment: 1, already_streamed: false, text: '🔍確認しました' });
+frame('message.delta', delta);
+frame('message.delta', { turn_id: 'a', segment: 2, offset: 0, text: '回答' });
+assert.equal(l.text, '調べます\n\n🔍確認しました\n\n回答');
+
+// A late join discarded the delta but can display the complete interim.
+l = newLive('late', 1);
+frame('message.delta', delta);
+assert.equal(l.text, '');
+frame('message.interim', { ...delta, already_streamed: true });
+frame('message.interim', { ...delta, already_streamed: true });
+frame('message.interim', { turn_id: 'a', segment: 2, already_streamed: true, text: '続き' });
+assert.equal(l.text, '🔍確認\n\n続き');
+
 // Unstamped commentary still separates paragraphs, without deduping by text alone.
 l = newLive('b', 1);
 frame('message.start', {});
@@ -95,13 +116,15 @@ assert.deepEqual(steadyStatus(shown, testing, 1400), { text: testing, since: 140
 assert.deepEqual(steadyStatus(shown, workspace, 1400), shown);
 
 let tail: Tail[] = [];
+assert.equal(frameTail(tail, 'first', 'status.update', { kind: 'compacted' }, 0), tail);
 assert.equal(frameTail(tail, undefined, 'subagent.start', {}, 0), tail);
 for (const id of ['first', 'second', 'third']) tail = frameTail(tail, id, 'message.start', {}, 1);
 tail = completeTail(tail, 'third');
-tail = frameTail(tail, undefined, 'subagent.start', {}, 2);
+assert.equal(frameTail(tail, undefined, 'subagent.start', {}, 2), tail);
+tail = frameTail(tail, 'second', 'subagent.start', {}, 2);
 assert.deepEqual(tail.map((x) => x.t === 'live' && liveItem(x)?.status), ['対応中', delegated, undefined]);
 assert(tail[2].t === 'live' && liveItem(tail[2]) === null);
-assert.deepEqual(completeTail(tail).map((x) => x.t === 'live' && x.done), [false, true, true]);
+assert.deepEqual(completeTail(tail, 'second').map((x) => x.t === 'live' && x.done), [false, true, true]);
 const now = new Date(2026, 5, 2), timestamp = now.getTime() / 1000;
 const hidden = [{ role: 'assistant', reasoning: 'private', text: ' ', timestamp: timestamp - 1 },
   { role: 'assistant', tool_calls: [{ id: '1' }], timestamp: timestamp - 1 }, { role: 'tool', text: 'private', timestamp: timestamp - 1 }];
@@ -109,4 +132,16 @@ assert.deepEqual(buildChatItems(hidden, now), []);
 assert.deepEqual(buildChatItems([...hidden, { role: 'assistant', row_id: 4, text: '回答', timestamp }], now), [
   { kind: 'day', key: 'day:4', label: '今日' }, { kind: 'bot', key: '4', ts: timestamp, text: '回答' },
 ]);
+const cursors: (string | undefined)[] = [];
+const earlier = [{ role: 'user', text: '質問' }];
+const page = await readChatPage(async (cursor) => {
+  cursors.push(cursor);
+  if (!cursor) return { rows: hidden, next_cursor: 'older' };
+  if (cursor === 'older') return { rows: [hidden[0]], next_cursor: 'question' };
+  return { rows: earlier, next_cursor: 'more' };
+});
+assert.deepEqual(cursors, [undefined, 'older', 'question']);
+assert.deepEqual(page, { rows: [...earlier, hidden[0], ...hidden], cursor: 'more' });
+assert.deepEqual(await readChatPage(async () => ({ rows: hidden, next_cursor: null })), { rows: hidden, cursor: null });
+await assert.rejects(readChatPage(async () => ({ rows: hidden, next_cursor: 'loop' })), /Repeated transcript cursor/);
 console.log('bot live status tests passed');

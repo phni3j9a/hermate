@@ -2,7 +2,7 @@
 interface Tool { id: string; name: string; args?: unknown; done: boolean }
 export interface Live {
   id: string; text: string; started: boolean; done: boolean; ts: number;
-  turnId?: string; segment: number; offset: number; paragraph?: boolean;
+  turnId?: string; segment: number; segStart: number; offset: number; paragraph?: boolean;
   tools: Tool[]; generating?: string; compacting?: boolean; subagents: string[];
 }
 export interface Loose {
@@ -14,7 +14,7 @@ export interface Loose {
 }
 
 export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', started: false, done: false,
-  segment: 0, offset: 0, tools: [], subagents: [] });
+  segment: 0, segStart: 0, offset: 0, tools: [], subagents: [] });
 
 function paragraph(text: string) {
   return text && !text.endsWith('\n\n') ? text + '\n\n' : text;
@@ -27,9 +27,14 @@ function reply(l: Live, p: Loose, interim: boolean): Live {
   const segment = p.segment ?? l.segment;
   if (segment < l.segment) return l;
   const turnId = p.turn_id ?? l.turnId;
+  const segStart = segment === l.segment ? l.segStart : l.text.length;
   if (interim) {
-    const text = !p.already_streamed && typeof p.text === 'string' && p.text.trim() ? paragraph(l.text) + p.text : l.text;
-    return { ...l, text, turnId, segment: segment + 1, offset: 0, paragraph: true };
+    // Hermes resends the full segment after a partial stream. A late join may have seen none of it.
+    let text = l.text;
+    if ((!p.already_streamed || segStart === text.length) && typeof p.text === 'string' && p.text.trim()) {
+      text = paragraph(text.slice(0, segStart)) + p.text;
+    }
+    return { ...l, text, turnId, segment: segment + 1, segStart: text.length, offset: 0, paragraph: true };
   }
   if (p.text === null) return { ...l, paragraph: true };
   if (!l.started || typeof p.text !== 'string') return l; // joined midway: no partial answer
@@ -37,19 +42,21 @@ function reply(l: Live, p: Loose, interim: boolean): Live {
   const chunk = p.text.slice(Math.max(0, offset - start));
   if (!chunk) return l;
   const text = (l.paragraph || segment > l.segment ? paragraph(l.text) : l.text) + chunk;
-  return { ...l, text, turnId, segment, offset: start + p.text.length, paragraph: false };
+  return { ...l, text, turnId, segment, segStart, offset: start + p.text.length, paragraph: false };
 }
 
 export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
   if (l.done) return l;
-  if (type === 'status.update') return p.kind === 'compacting' ? { ...l, compacting: true } : l;
-  // Compaction has no dedicated end frame. Resume the ordinary phrase on the next activity.
+  if (type === 'status.update') {
+    if (p.kind === 'compacting') return { ...l, compacting: true };
+    return p.kind === 'compacted' && l.compacting ? { ...l, compacting: false } : l;
+  }
   if (l.compacting) l = { ...l, compacting: false };
   if (l.generating && type.startsWith('message.')) l = { ...l, generating: undefined };
   switch (type) {
     case 'message.start':
       if (p.turn_id && p.turn_id === l.turnId && l.started) return l;
-      return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, offset: 0, paragraph: true };
+      return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, segStart: l.text.length, offset: 0, paragraph: true };
     case 'reasoning.delta': case 'thinking.delta': return l;
     case 'message.interim': case 'message.delta':
       return reply(l, p, type === 'message.interim');

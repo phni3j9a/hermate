@@ -12,7 +12,7 @@ import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, type ChatItem } from '../../hermes/bots/canonical-chat';
+import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { markSeen } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -157,24 +157,31 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setOwn(null);
     setTail((t) => t.map((x) => (x.t === 'mine' && x.key === o.submission ? { ...x, done: true } : x)));
   }, [setOwn]);
+  const readPage = useCallback((id: string, owner: string | null, cursor?: string) => readChatPage(async (before) => {
+    const res = await client.readRpc<StoredTranscriptResult>('session.transcript', {
+      session_id: id, ...(before && { cursor: before }), limit: PAGE, order: 'latest', profile,
+    });
+    if (!alive.current || id !== sid.current || owner !== storedSid.current) return;
+    return { rows: res.rows as TranscriptMessage[], next_cursor: res.next_cursor };
+  }, cursor), [client, profile]);
   /** The newest page. An open replaces the list; a reload merges it over the loaded rows (or replaces them when
    *  they no longer meet) and drops the live turns that had ended before the read: their rows are in it now. */
   const load = useCallback(async (id: string, fresh: boolean) => {
     const owner = storedSid.current;
     const settled = new Set(tailRef.current.filter((x) => 'done' in x && x.done).map(tailKey));
-    const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, limit: PAGE, order: 'latest', profile });
-    if (id !== sid.current || owner !== storedSid.current) return;
-    const page = res.rows as TranscriptMessage[];
+    const res = await readPage(id, owner);
+    if (!res) return;
+    const page = res.rows;
     const first = page.find((r) => r.row_id != null)?.row_id;
     setHistory((old) => {
       if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
         return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page] };
-      return { rows: page, cursor: res.next_cursor, sessionId: owner };
+      return { ...res, sessionId: owner };
     });
     setTail((t) => settleTail(t, page, settled, fresh));
     // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
     if (navigation.isFocused()) markRead();
-  }, [client, profile, markRead, navigation]);
+  }, [readPage, markRead, navigation]);
   // back in view: what loaded meanwhile is read now (the first open reads from load, once the transcript is in)
   useFocusEffect(useCallback(() => { if (phaseRef.current === 'ready') markRead(); }, [markRead]));
 
@@ -183,15 +190,15 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (!id || !cursor || older || history.sessionId !== storedSid.current) return;
     setOlder(true);
     try {
-      const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, cursor, limit: PAGE, order: 'latest', profile });
-      if (id !== sid.current || history.sessionId !== storedSid.current) return;
+      const res = await readPage(id, history.sessionId, cursor);
+      if (!res) return;
       setHistory((old) => {
         const have = new Set(old.rows.map((r) => r.row_id));
-        const earlier = (res.rows as TranscriptMessage[]).filter((r) => r.row_id == null || !have.has(r.row_id));
-        return { ...old, rows: [...earlier, ...old.rows], cursor: res.next_cursor };
+        const earlier = res.rows.filter((r) => r.row_id == null || !have.has(r.row_id));
+        return { ...old, rows: [...earlier, ...old.rows], cursor: res.cursor };
       });
     } catch { /* reaching the top again retries */ } finally { setOlder(false); }
-  }, [client, profile, cursor, older, history.sessionId]);
+  }, [readPage, cursor, older, history.sessionId]);
 
   // A reservation never owns the stop button. Only a started input in this session's ledger can take it.
   const publishPending = useCallback((session: string, list: CanonicalPendingAdmission[], running: boolean) => {
@@ -384,8 +391,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       }
       case 'message.complete':
         setBusy(false);
-        if (id) ended.current.add(id);
-        setTail((t) => completeTail(t, id));
+        if (id) { ended.current.add(id); setTail((t) => completeTail(t, id)); }
         if (o && (!id || o.admission === id)) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');

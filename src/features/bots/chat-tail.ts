@@ -17,12 +17,13 @@ export type Tail = ({ t: 'live' } & Live) | Mine
   | { t: 'sent'; key: string; text: string; wire?: string; submission?: string };
 export const tailKey = (x: Tail) => x.t === 'command' ? x.item.id : x.t === 'live' ? 'l:' + x.id : x.t + ':' + x.key;
 
-/** Background subagent events can lack an admission. Never create a turn for an unscoped frame. */
+/** Background subagents outlive their turn. Don't attribute unscoped frames to another admission. */
 export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number): Tail[] {
-  const i = tail.findLastIndex((x) => x.t === 'live' && (id ? x.id === id : !x.done));
+  if (!id) return tail;
+  const i = tail.findIndex((x) => x.t === 'live' && x.id === id);
   const previous = tail[i];
   if (previous?.t !== 'live') {
-    if (!id || (type === 'status.update' && p.kind !== 'compacting')) return tail;
+    if (type === 'status.update' && p.kind !== 'compacting') return tail;
     return [...tail, { ...liveFrame(newLive(id, ts), type, p), t: 'live' }];
   }
   const next = liveFrame(previous, type, p);
@@ -122,12 +123,7 @@ export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, start
 }
 
 /** A provisional prompt belongs to its answer even when a different device owns the stop button. */
-export function completeTail(tail: Tail[], admission?: string): Tail[] {
-  if (!admission) {
-    const running = tail.findLast((x) => x.t === 'live' && !x.done);
-    if (running?.t !== 'live') return tail;
-    admission = running.id;
-  }
+export function completeTail(tail: Tail[], admission: string): Tail[] {
   return tail.map((x) => {
     if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', {}), t: 'live' };
     return x.t === 'mine' && x.admission === admission ? { ...x, done: true } : x;

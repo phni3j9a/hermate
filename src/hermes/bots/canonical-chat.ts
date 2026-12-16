@@ -57,6 +57,26 @@ export function classifyRow(r: TranscriptMessage): 'user' | 'assistant' | 'routi
   }
   return r.role === 'assistant' && rowText(r).trim() ? 'assistant' : 'skip';
 }
+/** A page of hidden tool activity can't trigger the list's onEndReached. Read through to a visible row. */
+export async function readChatPage(read: (cursor?: string) => Promise<{
+  rows: TranscriptMessage[]; next_cursor: string | null;
+} | undefined>, cursor?: string) {
+  const pages: TranscriptMessage[][] = [];
+  const seen = new Set<string>();
+  for (;;) {
+    const page = await read(cursor);
+    if (!page) return;
+    pages.push(page.rows);
+    const next = page.next_cursor;
+    if (!next || page.rows.some((r) => classifyRow(r) !== 'skip')) {
+      return { rows: pages.reverse().flat(), cursor: next };
+    }
+    if (seen.has(next)) throw Error('Repeated transcript cursor');
+    seen.add(next);
+    cursor = next;
+  }
+}
+
 export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[] {
   const items: ChatItem[] = [];
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
