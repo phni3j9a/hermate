@@ -107,10 +107,13 @@ function ResultList(props: ListProps & { connectors: Results }) {
     if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'bots', { screen: 'BotChat', params: target }));
     if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'bots', { screen: 'Group', params: target }));
     if ('slug' in target) return navigation.navigate('AppDetail', target);
+    if ('id' in target) return navigation.navigate('VaultItem', target);
     navigation.navigate('McpDetail', target);
   };
   const mark = (parts: ReturnType<typeof highlight>) => parts.map((p, i) => p.hit ?
     <Text key={i} style={{ color: theme.fg, backgroundColor: theme.blue_t, ...fontStyle('600') }}>{p.text}</Text> : p.text);
+  // Local matches fold width (matchesQuery), so highlight with the folded query too.
+  const hl = query.normalize('NFKC');
   return (
     <SectionList key={`${category}:${query}`} sections={searchSections(category, query, props)} stickySectionHeadersEnabled={false}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
@@ -129,14 +132,14 @@ function ResultList(props: ListProps & { connectors: Results }) {
         </View>
       ) : null}
       renderItem={({ item }) => {
-        const line = item.snippet ? snippetParts(item.snippet, query) : [];
+        const line = item.snippet ? snippetParts(item.snippet, hl) : [];
         return (
           <PressableRow onPress={() => open(item.target)} accessibilityLabel={[item.title, item.subtitle, line.map(p => p.text).join('')].filter(Boolean).join('、')}
             style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: 10, paddingHorizontal: 16, gap: 12 }}>
             <AppIcon name={item.icon} size={21} color={theme.fg2} />
             <View style={{ flex: 1, gap: 3 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text numberOfLines={1} style={{ flex: 1, color: theme.fg, fontSize: 16, ...fontStyle('500') }}>{mark(highlight(item.title, query))}</Text>
+                <Text numberOfLines={1} style={{ flex: 1, color: theme.fg, fontSize: 16, ...fontStyle('500') }}>{mark(highlight(item.title, hl))}</Text>
                 {!!item.subtitle && <Text numberOfLines={1} style={{ maxWidth: '45%', color: theme.fg2, fontSize: 12, ...fontStyle() }}>{item.subtitle}</Text>}
               </View>
               {!!line.length && <Text numberOfLines={2} style={{ color: theme.fg2, fontSize: 14, ...fontStyle() }}>{mark(line)}</Text>}

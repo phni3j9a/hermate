@@ -84,7 +84,8 @@ export function useHubSearch(active: boolean, query: string, category: Category)
 export function useConnectorResults(query: string): Results {
   const apps = useApps(), mcp = useMcpServers(), vault = useVault(), sources = useVaultSources(), keys = useEnvKeys();
   const remotes = [apps, mcp, vault, sources, keys];
-  const { set, available } = apiKeyGroups(keys.data ?? []);
+  // ApiKeys lists only keys that are set, so unset suggestions would open an empty screen.
+  const { set } = apiKeyGroups(keys.data ?? []);
   return {
     loading: remotes.some(r => r.connected && !r.data && !r.error),
     warning: !apps.connected ? offline : remotes.some(r => r.error) ? '一部のコネクタを読み込めませんでした' : undefined,
@@ -94,10 +95,10 @@ export function useConnectorResults(query: string): Results {
       ...(mcp.data?.servers ?? []).filter(s => matchesQuery(query, s.name) || query.normalize('NFKC').toLowerCase() === 'mcp').map(({ name }): Result =>
         ({ key: `mcp:${name}`, title: name, icon: 'server', subtitle: 'MCP', target: { name } })),
       ...(vault.data ?? []).filter(e => matchesQuery(query, e.label, e.host, e.identifier)).map((e): Result =>
-        ({ key: `vault:${e.backend}:${e.id}`, title: e.label, icon: 'lock', subtitle: '保管庫', snippet: e.host, target: 'Vault' })),
+        ({ key: `vault:${e.backend}:${e.id}`, title: e.label, icon: 'lock', subtitle: '保管庫', snippet: e.host, target: { id: e.id } })),
       ...(sources.data ?? []).filter(s => s.external && matchesQuery(query, s.displayName, s.name)).map((s): Result =>
         ({ key: `source:${s.name}`, title: s.displayName, icon: 'lock', subtitle: 'パスワード管理', target: 'Managers' })),
-      ...[...set, ...available].filter(k => matchesQuery(query, k.name, keyUse(k), k.description)).map((k): Result =>
+      ...set.filter(k => matchesQuery(query, k.name, keyUse(k), k.description)).map((k): Result =>
         ({ key: `env:${k.name}`, title: k.name, icon: 'key-round', subtitle: 'API キー', snippet: keyUse(k), target: 'ApiKeys' })),
     ],
   };

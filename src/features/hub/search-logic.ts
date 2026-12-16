@@ -12,7 +12,7 @@ export interface Result {
   icon: IconName;
   subtitle?: string;
   snippet?: string;
-  target: Shortcut | { storedSessionId: string } | { profile: string } | { groupId: string } | { slug: string } | { name: string };
+  target: Shortcut | { storedSessionId: string } | { profile: string } | { groupId: string } | { slug: string } | { name: string } | { id: string };
 }
 export interface Results { data: Result[]; loading?: boolean; warning?: string }
 
