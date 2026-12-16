@@ -41,6 +41,8 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     // A switch can arrive while a native clear or owner write is still in flight.
     const task = (clearing ?? Promise.resolve()).then(async () => {
       if (await owner.read() === scope) return;
+      // Real scopes start with acct1|. A failed or interrupted clear must survive a same-account login.
+      await owner.write('dirty');
       await clearData();
       await owner.write(scope);
     }).then(() => { clearFailed = false; }, () => { clearFailed = true; });
@@ -88,10 +90,15 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       const finish = (page?: PageText, note = RETRY) => {
         if (!pending.has(id)) return;
         cancel();
-        const own = store.getSnapshot().tabs.filter(t => t.sessionId === sessionId);
-        const tab = own.find(t => t.id === tabId);
+        const { tabs, activeTabBySession } = store.getSnapshot();
+        const own = tabs.filter(t => t.sessionId === sessionId);
+        const tab = own.find(t => t.id === activeTabBySession.get(sessionId));
         if (!tab || !store.isPresent(sessionId)) {
           request.decline?.('The preview is no longer shown.');
+          return;
+        }
+        if (tab.id !== tabId) {
+          request.respond({ value: JSON.stringify({ note: RETRY, text: '' }) });
           return;
         }
         if (page && (tab.url !== injectedUrl || new URL(page.url).origin !== new URL(tab.url).origin)) page = undefined;
@@ -109,7 +116,9 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
         if (data) finish('error' in data ? undefined : data);
       };
       const check = () => {
-        const tab = store.getSnapshot().tabs.find(t => t.id === tabId);
+        const { tabs, activeTabBySession } = store.getSnapshot();
+        if (activeTabBySession.get(sessionId) !== tabId) return finish();
+        const tab = tabs.find(t => t.id === tabId);
         if (!tab || !store.isPresent(sessionId) || tab.error || (token && tab.url !== injectedUrl)) return finish();
         if (tab.loading || token) return;
         const inject = readers.get(tabId);

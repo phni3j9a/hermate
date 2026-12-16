@@ -1,9 +1,10 @@
 import { Globe, X } from 'lucide-react-native';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useLayoutEffect, useSyncExternalStore } from 'react';
-import { Keyboard, Text, View } from 'react-native';
+import { AppState, Keyboard, Text, View } from 'react-native';
 import { Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
+import { useLockCovered } from '../lock/lock-store';
 import { pageTitle } from './navigation';
 import { browserStore } from './store';
 
@@ -19,9 +20,21 @@ export function PreviewMiniBar({ sessionId }: { sessionId: string | null }) {
   const { theme } = useTheme();
   const state = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
   const focused = useIsFocused();
+  const covered = useLockCovered();
   useLayoutEffect(() => {
-    if (focused && sessionId) return browserStore.registerPresence(sessionId);
-  }, [focused, sessionId]);
+    if (!focused || covered || !sessionId) return;
+    let withdraw: (() => void) | undefined;
+    const sync = () => {
+      if (AppState.currentState === 'active') withdraw ??= browserStore.registerPresence(sessionId);
+      else {
+        withdraw?.();
+        withdraw = undefined;
+      }
+    };
+    const subscription = AppState.addEventListener('change', sync);
+    sync();
+    return () => { subscription.remove(); withdraw?.(); };
+  }, [focused, covered, sessionId]);
   if (!sessionId) return null;
   const tabs = state.tabs.filter(t => t.sessionId === sessionId);
   const tab = tabs.find(t => t.id === state.activeTabBySession.get(sessionId));

@@ -133,10 +133,12 @@ export class BrowserStore {
     return id;
   }
   close(sessionId: string, input?: string) {
-    const target = input ? validateBrowserUrl(input) : null;
-    if (target && 'reason' in target) return;
-    this.update(without(this.state, tab => tab.sessionId === sessionId &&
-      (!target || tab.requestedUrl === target.url || tab.url === target.url)));
+    if (!input) return this.update(without(this.state, tab => tab.sessionId === sessionId));
+    const target = validateBrowserUrl(input);
+    if ('reason' in target) return;
+    const own = this.state.tabs.filter(tab => tab.sessionId === sessionId);
+    const match = own.find(tab => tab.url === target.url) ?? own.find(tab => tab.requestedUrl === target.url);
+    if (match) this.closeTab(match.id);
   }
   closeTab(tabId: string) { this.update(without(this.state, tab => tab.id === tabId)); }
   private touch(tabId: string) {

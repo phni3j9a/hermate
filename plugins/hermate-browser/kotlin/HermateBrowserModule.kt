@@ -5,7 +5,9 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.WebStorage
+import android.webkit.WebView
 import android.webkit.WebViewDatabase
+import android.widget.Toast
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
@@ -30,6 +32,13 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
   fun clearData(promise: Promise) {
     reactApplicationContext.runOnUiQueueThread {
       try {
+        // WebView's HTTP cache is shared across all instances, unlike the tab lifecycle.
+        val temporary = WebView(reactApplicationContext)
+        try {
+          temporary.clearCache(true)
+        } finally {
+          temporary.destroy()
+        }
         WebStorage.getInstance().deleteAllData()
         WebViewDatabase.getInstance(reactApplicationContext).apply {
           clearHttpAuthUsernamePassword()
@@ -58,6 +67,9 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
         val manager = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, viewTag)
         val wrapper = manager?.resolveView(viewTag) as? RNCWebViewWrapper
         val view = requireNotNull(wrapper).webView
+        view.setDownloadListener { _, _, _, _, _ ->
+          Toast.makeText(view.context, "ダウンロードはブロックしました。外部ブラウザで開いてください", Toast.LENGTH_LONG).show()
+        }
         view.webChromeClient?.onHideCustomView()
         // RNCWebView's setter also installs its progress filter.
         view.webChromeClient = object : RNCWebChromeClient(view) {
