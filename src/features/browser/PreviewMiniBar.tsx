@@ -35,6 +35,12 @@ export function PreviewMiniBar({ sessionId }: { sessionId: string | null }) {
     sync();
     return () => { subscription.remove(); withdraw?.(); };
   }, [focused, covered, sessionId]);
+  useLayoutEffect(() => {
+    if (!focused || !sessionId) return;
+    return () => {
+      if (browserStore.getSnapshot().shownSessionId === sessionId) browserStore.show(null);
+    };
+  }, [focused, sessionId]);
   if (!sessionId) return null;
   const tabs = state.tabs.filter(t => t.sessionId === sessionId);
   const tab = tabs.find(t => t.id === state.activeTabBySession.get(sessionId));

@@ -1,5 +1,6 @@
 import type { HermesClient } from '../../hermes/transport/client';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
+import { scopeOf } from '../../storage/account-scope';
 import { buildReadScript, parseReadMessage, type PageText } from './reader';
 import type { BrowserStore } from './store';
 
@@ -33,36 +34,55 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     abortAll();
     store.clearAll();
   };
-  let clearing: Promise<void> | undefined, clearFailed = false;
-  const ensureOwner = () => {
-    const { scope, demo } = currentAccount();
+  let clearing: Promise<void> | undefined, verifiedScope: string | null = null, mustClear = false;
+  const ensureOwner = (scope: string | null) => {
     const { clearData, owner } = deps;
-    if (demo || !clearData) return;
+    if (!clearData) return;
     // A switch can arrive while a native clear or owner write is still in flight.
     const task = (clearing ?? Promise.resolve()).then(async () => {
-      if (await owner.read() === scope) return;
+      if (!mustClear && await owner.read() === scope) return;
       // Real scopes start with acct1|. A failed or interrupted clear must survive a same-account login.
       await owner.write('dirty');
       await clearData();
       await owner.write(scope);
-    }).then(() => { clearFailed = false; }, () => { clearFailed = true; });
+      mustClear = false;
+    }).then(() => { verifiedScope = scope; }, () => {
+      verifiedScope = null;
+      mustClear = true; // Even the dirty marker may have failed to persist.
+    });
     clearing = task;
     void task.then(() => { if (clearing === task) clearing = undefined; });
   };
+  store.setGatewayOrigin(client.getSnapshot().origin);
   const off = [
-    onAccountChange(() => { reset(); ensureOwner(); }),
+    onAccountChange(() => {
+      reset();
+      const { scope, demo } = currentAccount();
+      if (!demo) ensureOwner(scope);
+    }),
     client.subscribe(() => {
-      const { state } = client.getSnapshot();
+      const { state, origin } = client.getSnapshot();
+      store.setGatewayOrigin(origin);
       if (state === 'signed_out' || state === 'auth_expired') reset();
       else if (state !== 'connected') abortAll();
     }),
     client.on('preview.open', ({ session_id, payload }) => {
       if (!validSession(session_id) || typeof payload?.url !== 'string' ||
           (payload.label !== undefined && typeof payload.label !== 'string')) return;
-      if (clearing || clearFailed) {
-        store.setNotice(session_id, clearing ? 'ブラウザデータを消去中です。もう一度開いてください' : 'ブラウザデータを消去できないため開けません');
-        if (!clearing) ensureOwner();
-        return;
+      if (deps.clearData) {
+        // Socket events can precede the account-change notification during sign-in.
+        const snapshot = client.getSnapshot();
+        if (snapshot.demo) return;
+        const scope = scopeOf(snapshot);
+        if (clearing || !scope || scope !== verifiedScope) {
+          const failed = mustClear && !clearing;
+          if (!clearing && scope) {
+            reset();
+            ensureOwner(scope);
+          }
+          store.setNotice(session_id, failed ? 'ブラウザデータを消去できないため開けません' : 'ブラウザデータを消去中です。もう一度開いてください');
+          return;
+        }
       }
       store.open(session_id, payload.url, payload.label);
     }),

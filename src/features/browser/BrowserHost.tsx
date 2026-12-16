@@ -94,7 +94,7 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   }
   function allowNavigation(url: string) {
     if (blocked.current || initialBlank(url)) return false;
-    const reason = blockedNavigation(url);
+    const reason = blockedNavigation(url, true, browserStore.blockedHost);
     if (reason) {
       blocked.current = true;
       web.current?.stopLoading();
@@ -153,7 +153,7 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
         onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
           if (initialBlank(url)) return true;
           if (blocked.current || mount.source === blank) return false;
-          const reason = blockedNavigation(url, isTopFrame);
+          const reason = blockedNavigation(url, isTopFrame, browserStore.blockedHost);
           if (reason) browserStore.setNotice(sessionId, reason);
           return !reason;
         }}

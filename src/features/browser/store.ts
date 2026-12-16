@@ -1,10 +1,15 @@
-export function validateBrowserUrl(input: string): { url: string } | { reason: string } {
+const normalizeHost = (host: string) => host.toLowerCase().replace(/\.+$/, '');
+
+export function validateBrowserUrl(input: string, blockedHost = ''): { url: string } | { reason: string } {
   const invalid = { reason: 'この URL はアプリ内ブラウザで開けません（http/https のみ対応）' };
   if (!/^https?:\/\/[^/\\\s]/i.test(input.trim())) return invalid;
   try {
     const url = new URL(input.trim());
-    const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+    const host = normalizeHost(url.hostname);
     if (!host || url.username || url.password) return invalid;
+    if (host === normalizeHost(blockedHost)) {
+      return { reason: 'Gateway のページはアプリ内ブラウザでは開けません（外部ブラウザで開いてください）' };
+    }
     // WHATWG URL canonicalizes short, decimal and hex IPv4 forms before this check.
     if (host === 'localhost' || host.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(host) ||
         host === '0.0.0.0' || host === '[::1]' || host === '[::]' || /^\[::ffff:(7f..:\w+|0:0)\]$/.test(host)) {
@@ -61,7 +66,21 @@ export class BrowserStore {
   private listeners = new Set<() => void>();
   private noticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private presence = new Map<string, number>();
-  isPresent(sessionId: string) { return this.presence.has(sessionId); }
+  private gatewayHost = '';
+  get blockedHost() { return this.gatewayHost; }
+  setGatewayOrigin(origin: string | null) {
+    let host = '';
+    try { if (origin) host = normalizeHost(new URL(origin).hostname); }
+    catch { return; } // A corrupt stored origin must not interrupt client subscribers.
+    if (host === this.gatewayHost) return;
+    this.gatewayHost = host;
+    if (host) this.update(without(this.state, tab =>
+      [tab.url, tab.requestedUrl].some(url => normalizeHost(new URL(url).hostname) === host)));
+  }
+  isPresent(sessionId: string) {
+    const shown = this.state.shownSessionId;
+    return this.presence.has(sessionId) && (shown === null || shown === sessionId);
+  }
   registerPresence(sessionId: string) {
     this.presence.set(sessionId, (this.presence.get(sessionId) ?? 0) + 1);
     let registered = true;
@@ -103,7 +122,7 @@ export class BrowserStore {
   }
   /** Focus within the requesting session, never take over another chat's full screen. */
   open(sessionId: string, input: string, label?: string): string | null {
-    const result = validateBrowserUrl(input);
+    const result = validateBrowserUrl(input, this.blockedHost);
     if ('reason' in result) {
       this.setNotice(sessionId, result.reason);
       return null;
@@ -159,7 +178,7 @@ export class BrowserStore {
     const tab = this.state.tabs.find(t => t.id === tabId);
     if (!tab) return;
     if (patch.url !== undefined) {
-      const result = validateBrowserUrl(patch.url);
+      const result = validateBrowserUrl(patch.url, this.blockedHost);
       if ('reason' in result) return this.setNotice(tab.sessionId, result.reason);
       patch = { ...patch, url: result.url };
     }

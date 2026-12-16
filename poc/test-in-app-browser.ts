@@ -6,6 +6,7 @@ import { attachInAppBrowser, handlePageMessage, registerPageReader } from '../sr
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
 import { APP_VERSION } from '../src/features/settings/app-info';
 import { HermesClient } from '../src/hermes/transport/client';
+import { accountScopeKey } from '../src/storage/account-scope';
 import { enterDemoAccount, switchAccount } from '../src/storage/account-data';
 
 const url = 'https://example.org/';
@@ -107,19 +108,30 @@ const client = new HermesClient({
   storage: { load: async () => null, save: async () => {}, clear: async () => {} },
   createSocket: (url, protocols) => new WebSocket(url, protocols),
 });
+// Dev attach supplies the real socket but has no identity. Model the live account independently of switchAccount.
+const origin = 'https://Gateway.Example.:8443';
+const scope = (subject: string) => accountScopeKey({ origin, subject });
+const aScope = scope('a'), bScope = scope('b'), cScope = scope('c'), dScope = scope('d');
+const snapshot = client.getSnapshot.bind(client);
+let username: string | null = 'a', demo = false, connecting = false;
+client.getSnapshot = () => ({ ...snapshot(), origin, username, demo, state: connecting ? 'connecting' : snapshot().state });
 const connect = () => client.connectDevAttach({ url: `ws://127.0.0.1:${gateway.port}`, ticket: 'test' });
 const changeAccount = (scope: string | null) => switchAccount(scope, {
   storage: { getAllKeys: async () => [], multiRemove: async () => {} },
   drafts: { retain: async () => {} }, sweepCache() {},
 });
-let owner: string | null = 'a', reads = 0, clears = 0;
+let owner: string | null = aScope, reads = 0, clears = 0, failDirty = false;
 const writes: (string | null)[] = [];
 let finishClear: (() => void) | undefined, pause = false, fail = false;
 const detach = attachInAppBrowser(client, store, {
   token: () => crypto.randomUUID(), timeoutMs: 120,
   owner: {
     async read() { reads++; return owner; },
-    async write(scope) { writes.push(scope); owner = scope; },
+    async write(scope) {
+      writes.push(scope);
+      if (failDirty && scope === 'dirty') throw Error('dirty write failed');
+      owner = scope;
+    },
   },
   async clearData() {
     clears++;
@@ -141,7 +153,7 @@ try {
   await client.signOut();
   await client.signOut();
   assert.deepEqual([reads, clears], [0, 0]); // signed_out snapshots alone
-  await changeAccount('a'); // cold start with a persisted owner
+  await changeAccount(aScope); // cold start with a persisted owner
   await Bun.sleep(0);
   assert.deepEqual([reads, clears, writes], [1, 0, []]);
   await connect();
@@ -151,6 +163,9 @@ try {
     request(method, method);
     assert.equal((await reply(method)).error.code, 4404);
   }
+  event('preview.open', { url: 'http://gateway.example:9000/' }, 'gateway');
+  await until(() => snap().notice.has('gateway'));
+  assert.match(snap().notice.get('gateway')!, /Gateway のページ/);
   event('preview.open', { url });
   event('preview.open', { url: 1 }, 's');
   event('preview.open', { url: 'http://localhost' }, 's');
@@ -166,6 +181,12 @@ try {
   const hide = store.registerPresence('s'), hideAgain = store.registerPresence('s');
   hide();
   hide();
+  store.show('other');
+  request('covered');
+  assert.equal((await reply('covered')).error.code, 4404);
+  store.show('s');
+  assert(store.isPresent('s'));
+  store.show(null);
   request('loading');
   const loading = JSON.parse((await reply('loading')).result.value);
   assert.match(loading.note, /loading/);
@@ -257,10 +278,12 @@ try {
   await Bun.sleep(0);
   assert.deepEqual([reads, clears, writes], [2, 0, []]);
   pause = true;
-  await changeAccount('b');
+  username = 'b';
+  await changeAccount(bScope);
   await until(() => !!finishClear);
   assert.equal(owner, 'dirty');
-  await changeAccount('c');
+  username = 'c';
+  await changeAccount(cScope);
   assert.equal(clears, 1);
   event('preview.open', { url }, 's');
   await until(() => snap().notice.has('s'));
@@ -268,12 +291,13 @@ try {
   pause = false;
   finishClear!();
   await Bun.sleep(0);
-  assert.deepEqual([clears, writes, owner], [2, ['dirty', 'b', 'dirty', 'c'], 'c']);
+  assert.deepEqual([clears, writes, owner], [2, ['dirty', bScope, 'dirty', cScope], cScope]);
   await changeAccount(null);
   await Bun.sleep(0);
-  assert.deepEqual([clears, writes, owner], [3, ['dirty', 'b', 'dirty', 'c', 'dirty', null], null]);
+  assert.deepEqual([clears, writes, owner], [3, ['dirty', bScope, 'dirty', cScope, 'dirty', null], null]);
   fail = true;
-  await changeAccount('d');
+  username = 'd';
+  await changeAccount(dScope);
   await Bun.sleep(0);
   assert.deepEqual([clears, owner], [4, 'dirty']);
   fail = false;
@@ -281,7 +305,7 @@ try {
   await until(() => snap().notice.has('s'));
   assert.match(snap().notice.get('s')!, /消去できない/);
   assert.equal(snap().tabs.length, 0);
-  assert.deepEqual([clears, owner], [5, 'd']);
+  assert.deepEqual([clears, owner], [5, dScope]);
   event('preview.open', { url }, 's');
   await until(() => snap().tabs.length === 1);
   fail = true;
@@ -289,9 +313,51 @@ try {
   await Bun.sleep(0);
   assert.deepEqual([clears, owner], [6, 'dirty']);
   fail = false;
-  await changeAccount('d');
+  await changeAccount(dScope);
   await Bun.sleep(0);
-  assert.deepEqual([clears, owner], [7, 'd']);
+  assert.deepEqual([clears, owner], [7, dScope]);
+
+  failDirty = true;
+  await changeAccount(null);
+  await Bun.sleep(0);
+  assert.deepEqual([clears, owner], [7, dScope]);
+  failDirty = false;
+  pause = true;
+  await changeAccount(dScope);
+  await until(() => clears === 8);
+  event('preview.open', { url }, 's');
+  await until(() => snap().notice.has('s'));
+  assert.equal(snap().tabs.length, 0);
+  finishClear!();
+  await until(() => owner === dScope);
+  event('preview.open', { url }, 's');
+  await until(() => snap().tabs.length === 1);
+
+  connecting = true;
+  demo = true;
+  event('preview.open', { url }, 'demo');
+  request('sync-demo');
+  await reply('sync-demo');
+  assert(!snap().notice.has('demo'));
+  demo = false;
+  username = null;
+  event('preview.open', { url }, 'unknown');
+  await until(() => snap().notice.has('unknown'));
+  assert.deepEqual([snap().tabs.length, clears], [1, 8]);
+  username = 'a'; // New socket, still before switchAccount.
+  event('preview.open', { url }, 'early');
+  await until(() => clears === 9);
+  assert(snap().notice.has('early'));
+  assert.equal(snap().tabs.length, 0);
+  await changeAccount(bScope); // A later account change wins even while the early clear is pending.
+  username = 'b';
+  pause = false;
+  finishClear!();
+  await until(() => owner === bScope);
+  assert.equal(clears, 10);
+  event('preview.open', { url }, 'early');
+  await until(() => snap().tabs.length === 1);
+  connecting = false;
   await Bun.sleep(160);
   assert.equal(replies.filter(r => r.id === 'blur').length, 1);
   assert.deepEqual(replies.filter(r => ['account', 'cancel', 'disconnect'].includes(r.id)), []);
@@ -301,7 +367,15 @@ try {
   client.dispose();
   gateway.stop(true);
 }
+store.setGatewayOrigin('https://another.example');
+assert(store.open('s', 'https://gateway.example:8080/'));
+store.show('s');
+store.setGatewayOrigin(origin);
+assert.equal(snap().tabs.length, 0);
+assert.equal(snap().shownSessionId, null);
 for (const top of [true, false, undefined]) {
+  assert.match(blockedNavigation('http://GATEWAY.EXAMPLE.:1234/', top, store.blockedHost)!, /Gateway のページ/);
+  assert.equal(blockedNavigation('https://other.gateway.example/', top, store.blockedHost), null);
   for (const input of [url, 'http://example.org/']) assert.equal(blockedNavigation(input, top), null);
   for (const input of ['intent://app', 'market://details', 'mailto:a@example.org', 'tel:123', 'javascript:void(0)',
     'file:///bad', 'data:text/html,hello', 'http://localhost/', 'https://127.1/']) assert(blockedNavigation(input, top), input);
