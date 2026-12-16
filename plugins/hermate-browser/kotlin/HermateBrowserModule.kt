@@ -14,6 +14,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.websocket.WebSocketModule
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.ViewManager
 import com.reactnativecommunity.webview.RNCWebChromeClient
@@ -26,6 +27,17 @@ class HermateBrowserPackage : ReactPackage {
 }
 
 class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  private companion object {
+    // RN constructs legacy ReactPackage modules before JS can open the first Gateway WebSocket.
+    init {
+      WebSocketModule.setCustomClientBuilder { builder ->
+        builder.addInterceptor { chain ->
+          chain.proceed(chain.request().newBuilder().removeHeader("Cookie").build())
+        }
+      }
+    }
+  }
+
   override fun getName() = "HermateBrowser"
 
   @ReactMethod
