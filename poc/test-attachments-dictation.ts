@@ -2,6 +2,8 @@
 // and labels, the Hermes v0.23.6 staging flow (image.attach_bytes / file-upload + file.attach / prompt.submit
 // attachments), attachments named by stored rows, transcription, and the TEST_PROFILE_ONLY HTTP guard.
 import assert from 'node:assert/strict';
+import { installFormDataPatch } from '../node_modules/expo/src/winter/FormData';
+import { convertFormDataAsync } from '../node_modules/expo/src/winter/fetch/convertFormData';
 import * as A from '../src/features/chat/logic/attachments';
 import { dayLabel } from '../src/features/chat/logic/history';
 import * as D from '../src/features/chat/logic/dictation';
@@ -60,7 +62,47 @@ function fakeTransport({ http = true, status = 200 } = {}) {
   };
   return { t, writes, posts };
 }
-const io: A.AttachIO = { base64: async (uri) => Buffer.from('bytes of ' + uri).toString('base64') };
+const io: A.AttachIO = {
+  bytes: async (uri) => Buffer.from('bytes of ' + uri),
+  base64: async (uri) => Buffer.from('bytes of ' + uri).toString('base64'),
+};
+{
+  // Bun can't parse RN's Flow source. Supply only its storage; Expo installs append and entries.
+  const original = globalThis.FormData;
+  class NativeFormData { _parts = []; }
+  installFormDataPatch(NativeFormData as typeof FormData);
+  globalThis.FormData = NativeFormData as typeof FormData;
+  try {
+    const json = Buffer.from(JSON.stringify({ text: 'あ'.repeat(109_495) + '!' }));
+    assert.equal(json.length, 328_497);
+    for (const [name, mime, data] of [
+      ['会話ログ.json', 'application/json', json],
+      ['notes.txt', 'text/plain', Buffer.from('メモ\r\n')],
+    ] as const) {
+      const file = { ...att('file', name, data.length, mime), uri: 'file:///cache/random-id' };
+      const { t } = fakeTransport();
+      const post = t.requestHttp;
+      let multipart: Uint8Array | undefined;
+      t.requestHttp = async (path, init) => {
+        assert(init?.body instanceof FormData);
+        multipart = (await convertFormDataAsync(init.body, 'test-boundary')).body;
+        return post(path, init);
+      };
+      const staged = await A.stageAttachments(t, TEST_PROFILE, 'sess', [file], {
+        ...io, bytes: async (uri) => { assert.equal(uri, file.uri); return data; },
+      });
+      assert(multipart);
+      assert.deepEqual(Buffer.from(multipart), Buffer.concat([
+        Buffer.from(`--test-boundary\r\ncontent-disposition: form-data; name="file"; filename="${encodeURIComponent(name)}"\r\ncontent-type: ${mime}\r\n\r\n`),
+        data, Buffer.from('\r\n--test-boundary--\r\n'),
+      ]));
+      assert.equal(A.promptText('', staged), `@file:attachments/${name}`);
+      assert.equal(A.promptText('要約して', staged), `@file:attachments/${name}\n\n要約して`);
+    }
+  } finally {
+    globalThis.FormData = original;
+  }
+}
 {
   const { t, writes, posts } = fakeTransport();
   const staged = await A.stageAttachments(t, TEST_PROFILE, 'sess', [att('image', 'p.jpg'), att('file', 'build.log')], io);

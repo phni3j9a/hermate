@@ -269,6 +269,7 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | `src/features/chat/thread/` | `InputBar.tsx`、`Attachments.tsx`（写真/カメラ/ファイル選択とプレビュー・拡大表示）、`DictateBar.tsx`（録音波形・経過時間・文字起こし確定）、`pickers.ts` |
 
 - 通常チャット・Home・Bot Chat のすべてで画像・ファイル添付と音声文字起こしに対応。マイクボタンは文字起こし専用（音声会話 `D-ChatVoice` は対象外）。
+- 画像以外のファイルは、選択時のファイル名と MIME タイプを付けて Expo fetch でバイト列を multipart 送信する。HTTP セッションがない場合は `file.attach` の `data_url` を使う。
 - 送信の成否が不明な再試行では初回アップロード結果を再利用し、二重実行を防ぐ。
 - **成果物（S-5）**: 返信の `MEDIA:` 参照を `src/hermes/artifacts/` で取得する（`/api/fs/download`、画像は先に `/api/media` を試す、上限 25 MiB）。`src/features/artifacts/` で閲覧・保存・他のアプリで開く操作に対応。Android は保存先を SAF で選び、外部ビューアは `File.preview`、ほかの OS は `Share.share` を使う。実行形式や MIME 不一致のファイルは保存のみ。
 

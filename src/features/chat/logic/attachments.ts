@@ -22,6 +22,7 @@ export interface Attachment {
 }
 export type StageTransport = Pick<HermesClient, 'writeRpc' | 'requestHttp'>;
 export interface AttachIO {
+  bytes(uri: string): Promise<Uint8Array<ArrayBuffer>>;
   /** The file's bytes as bare base64 (no data: prefix). */
   base64(uri: string): Promise<string>;
 }
@@ -91,10 +92,11 @@ export function admit(current: Attachment[], picked: Attachment[]): { items: Att
 const noHttp = (e: unknown) => String(e).includes('No HTTP session');
 const statusOf = (e: unknown) => (e as { status?: number })?.status;
 
-async function uploadFile(t: StageTransport, profile: string, a: Attachment) {
+async function uploadFile(t: StageTransport, profile: string, a: Attachment, io: AttachIO) {
   const form = new FormData();
-  // React Native's FormData streams a { uri, name, type } part from disk.
-  form.append('file', { uri: a.uri, name: a.name, type: a.mime } as unknown as Blob);
+  // Expo fetch reads bytes(), not a URI; keep the picked name instead of the cache file's name.
+  const part: Pick<File, 'name' | 'type' | 'bytes'> = { name: a.name, type: a.mime, bytes: () => io.bytes(a.uri) };
+  form.append('file', part as File);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
   try {
@@ -135,7 +137,7 @@ export async function stageAttachments(
       }
       let source: Record<string, unknown>;
       try {
-        source = { staged_upload: await uploadFile(t, profile, a) };
+        source = { staged_upload: await uploadFile(t, profile, a, io) };
       } catch (e) {
         if (!noHttp(e)) throw e;
         // dev-attach has no HTTP session: the same RPC takes the bytes inline
