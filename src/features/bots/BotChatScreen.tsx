@@ -12,7 +12,7 @@ import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, type ChatItem } from '../../hermes/bots/canonical-chat';
+import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { markSeen } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -42,10 +42,9 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
-import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
+import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
-import { completeTail, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -55,8 +54,7 @@ import { reportAttention, updateBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
 import { liveBotSession, useBot } from './use-bot';
-import { liveFrame, newLive, type DetailTool, type Live, type Loose } from './live-turn';
-import { toggleToolKeys } from './tool-summary';
+import type { Loose } from './live-turn';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -92,8 +90,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
   }>({ rows: [], cursor: null, sessionId: null });
   const { rows, cursor } = history;
-  const [expandedTools, setExpandedTools] = useState(() => new Set<string>());
-  const toggleTools = useCallback((keys: string[]) => setExpandedTools((old) => toggleToolKeys(old, keys)), []);
   const [liveStoredId, setLiveStoredId] = useState<string | null>(null);
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
@@ -135,7 +131,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
   const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
-  const openSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
+  const openSeq = useRef(0), loadSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
@@ -161,24 +157,34 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setOwn(null);
     setTail((t) => t.map((x) => (x.t === 'mine' && x.key === o.submission ? { ...x, done: true } : x)));
   }, [setOwn]);
+  const readPage = useCallback((id: string, owner: string | null, cursor?: string) => readChatPage(async (before) => {
+    const res = await client.readRpc<StoredTranscriptResult>('session.transcript', {
+      session_id: id, ...(before && { cursor: before }), limit: PAGE, order: 'latest', profile,
+    });
+    if (!alive.current || id !== sid.current || owner !== storedSid.current) return;
+    return { rows: res.rows as TranscriptMessage[], next_cursor: res.next_cursor };
+  }, cursor), [client, profile]);
   /** The newest page. An open replaces the list; a reload merges it over the loaded rows (or replaces them when
    *  they no longer meet) and drops the live turns that had ended before the read: their rows are in it now. */
   const load = useCallback(async (id: string, fresh: boolean) => {
     const owner = storedSid.current;
     const settled = new Set(tailRef.current.filter((x) => 'done' in x && x.done).map(tailKey));
-    const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, limit: PAGE, order: 'latest', profile });
-    if (id !== sid.current || owner !== storedSid.current) return;
-    const page = res.rows as TranscriptMessage[];
+    const seq = ++loadSeq.current;
+    const res = await readPage(id, owner);
+    // reading through hidden pages takes a while: a newer load that finished first must not be overwritten
+    if (!res || seq !== loadSeq.current) return;
+    const page = res.rows;
     const first = page.find((r) => r.row_id != null)?.row_id;
     setHistory((old) => {
       if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
-        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page] };
-      return { rows: page, cursor: res.next_cursor, sessionId: owner };
+        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page],
+          cursor: old.rows.some((r) => r.row_id != null && r.row_id < first) ? old.cursor : res.cursor };
+      return { ...res, sessionId: owner };
     });
     setTail((t) => settleTail(t, page, settled, fresh));
     // under the tab bar this chat stays mounted behind other tabs: what arrives there is not read until it shows
     if (navigation.isFocused()) markRead();
-  }, [client, profile, markRead, navigation]);
+  }, [readPage, markRead, navigation]);
   // back in view: what loaded meanwhile is read now (the first open reads from load, once the transcript is in)
   useFocusEffect(useCallback(() => { if (phaseRef.current === 'ready') markRead(); }, [markRead]));
 
@@ -187,15 +193,15 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (!id || !cursor || older || history.sessionId !== storedSid.current) return;
     setOlder(true);
     try {
-      const res = await client.readRpc<StoredTranscriptResult>('session.transcript', { session_id: id, cursor, limit: PAGE, order: 'latest', profile });
-      if (id !== sid.current || history.sessionId !== storedSid.current) return;
+      const res = await readPage(id, history.sessionId, cursor);
+      if (!res) return;
       setHistory((old) => {
         const have = new Set(old.rows.map((r) => r.row_id));
-        const earlier = (res.rows as TranscriptMessage[]).filter((r) => r.row_id == null || !have.has(r.row_id));
-        return { ...old, rows: [...earlier, ...old.rows], cursor: res.next_cursor };
+        const earlier = res.rows.filter((r) => r.row_id == null || !have.has(r.row_id));
+        return { ...old, rows: [...earlier, ...old.rows], cursor: res.cursor };
       });
     } catch { /* reaching the top again retries */ } finally { setOlder(false); }
-  }, [client, profile, cursor, older, history.sessionId]);
+  }, [readPage, cursor, older, history.sessionId]);
 
   // A reservation never owns the stop button. Only a started input in this session's ledger can take it.
   const publishPending = useCallback((session: string, list: CanonicalPendingAdmission[], running: boolean) => {
@@ -297,7 +303,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // Keep the old transcript visible but inert until a page for the new session arrives.
         sid.current = id;
         storedSid.current = owner;
-        setExpandedTools(new Set());
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
         setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
@@ -341,14 +346,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     }
   }, [cards, profile]);
 
-  const live = useCallback((id: string, fn: (l: Live) => Live) => setTail((t) => {
-    const i = t.findIndex((x) => x.t === 'live' && x.id === id);
-    if (i < 0) return [...t, { ...fn(newLive(id, Date.now() / 1000)), t: 'live' }];
-    const next = t.slice();
-    next[i] = { ...fn(t[i] as Live), t: 'live' };
-    return next;
-  }), []);
-
   useEffect(() => client.onEvent((e) => {
     if (e.profile && e.profile !== profile) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
@@ -382,17 +379,19 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (Array.isArray(p.pending)) publishPending(sid.current, p.pending, e.seq !== undefined && p.running !== false);
     }
     switch (e.type) {
-      case 'message.start': case 'message.delta': case 'reasoning.delta':
-      case 'tool.start': case 'tool.progress': case 'tool.complete':
-        if (id && (!e.type.startsWith('tool.') || p.tool_id)) {
-          if (e.type === 'message.start' && !ended.current.has(id)) {
-            setPending((list) => claimPending(list, id, e.execution_generation));
-            setBusy(true);
-          }
-          const at = Date.now(), type = e.type;
-          live(id, (l) => liveFrame(l, type, p, at));
+      case 'message.start': case 'message.delta': case 'message.interim': case 'reasoning.delta': case 'thinking.delta':
+      case 'tool.generating': case 'tool.start': case 'tool.progress': case 'tool.complete': case 'status.update':
+      case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
+      case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {
+        if (id && ended.current.has(id)) break;
+        if (id && e.type === 'message.start') {
+          setPending((list) => claimPending(list, id, e.execution_generation));
+          setBusy(true);
         }
+        const ts = Date.now() / 1000;
+        setTail((t) => frameTail(t, id, type, p, ts));
         break;
+      }
       case 'message.complete':
         setBusy(false);
         if (id) { ended.current.add(id); setTail((t) => completeTail(t, id)); }
@@ -418,7 +417,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         void openRef.current();
         break;
     }
-  }), [client, profile, live, finish, load, setOwn, setBusy, publishPending, toast]);
+  }), [client, profile, finish, load, setOwn, setBusy, publishPending, toast]);
 
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
@@ -663,26 +662,17 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         list.splice(i < 0 ? olderCommands++ : i, 0, { kind: 'command', key: x.item.id, item: x.item });
         continue;
       }
-      list.push(x.t === 'mine' ? { kind: 'user', key: 'mine:' + x.key, text: x.text, wire: x.wire, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) }
-        : { kind: 'bot', key: 'live:' + x.id, ts: x.ts, text: x.started ? x.text : '', tools: x.tools, live: !x.done,
-          thinking: x.thinking, thinkingDone: x.thinkingDone || x.done });
+      if (x.t === 'mine') {
+        list.push({ kind: 'user', key: 'mine:' + x.key, text: x.text, wire: x.wire, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) });
+      } else {
+        const item = liveItem(x);
+        if (item) list.push(item);
+      }
     }
     for (const n of notes) list.push({ kind: 'notice', key: n.key, text: n.text });
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
     return list.reverse(); // newest first for the inverted list
   }, [base, tail, notes, cards]);
-  const [toolKey, setToolKey] = useState<string | null>(null);
-  const detail = useMemo((): ToolPart | null => {
-    if (toolKey) for (const row of data) {
-      const t: DetailTool | undefined = row.kind === 'bot' ? row.tools.find((v) => v.key === toolKey) : undefined;
-      if (t) return { type: 'tool', toolId: t.key, name: t.name, args: t.args, preview: t.label, progress: t.progress ?? '',
-        output: t.output ?? '', exitCode: t.exitCode, startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null, status: !t.done ? 'running' : t.failed ? 'error' : 'done' };
-    }
-    return null;
-  }, [data, toolKey]);
-  // Persisting a turn replaces live tool IDs with transcript row IDs; keep its open detail until dismissed.
-  const lastDetail = useRef<ToolPart | null>(null);
-  useEffect(() => { if (detail || !toolKey) lastDetail.current = detail; }, [detail, toolKey]);
   const list = useRef<FlatList<Row>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, data, phase === 'ready', search);
@@ -748,11 +738,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
         const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
-        return <BotTurn profile={profile} sessionId={sessionId} expanded={item.tools.some((tool) => expandedTools.has(tool.key))} onToggleTools={toggleTools}
-          highlighted={item.key === highlight} onTool={setToolKey} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        return <BotTurn profile={profile} sessionId={sessionId}
+          highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, expandedTools, toggleTools, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
   const typed = text.trim() !== '';
@@ -887,7 +877,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         </Tap>)}
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
-      <ToolDetailSheet tool={detail ?? (toolKey === lastDetail.current?.toolId ? lastDetail.current : null)} onClose={() => setToolKey(null)} />
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />

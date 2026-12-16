@@ -3,7 +3,8 @@ import type { CanonicalPendingAdmission, CanonicalSnapshot, TranscriptMessage } 
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import type { Confirmation } from '../chat/logic/submission';
 import { claimPending, queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
-import { liveFrame, type Live, type Loose } from './live-turn';
+import { liveFrame, newLive, type Live, type Loose } from './live-turn';
+import { liveStatusText } from './live-status';
 
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
  *  answer was lost (uncertain: retried only by hand, as the same submission) or the server refused it (failed). */
@@ -15,6 +16,28 @@ export type Tail = ({ t: 'live' } & Live) | Mine
   /** a prompt of ours settled onto its stored row `key`: the row is taken, and a skill keeps its display and body */
   | { t: 'sent'; key: string; text: string; wire?: string; submission?: string };
 export const tailKey = (x: Tail) => x.t === 'command' ? x.item.id : x.t === 'live' ? 'l:' + x.id : x.t + ':' + x.key;
+
+/** Background subagents outlive their turn. Don't attribute unscoped frames to another admission. */
+export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number): Tail[] {
+  if (!id) return tail;
+  const i = tail.findIndex((x) => x.t === 'live' && x.id === id);
+  const previous = tail[i];
+  if (previous?.t !== 'live') {
+    if (type === 'status.update' && p.kind !== 'compacting') return tail;
+    return [...tail, { ...liveFrame(newLive(id, ts), type, p), t: 'live' }];
+  }
+  const next = liveFrame(previous, type, p);
+  if (next === previous) return tail;
+  const result = tail.slice();
+  result[i] = { ...next, t: 'live' };
+  return result;
+}
+
+export function liveItem(l: Live) {
+  if (l.done && !l.text.trim()) return null;
+  return { kind: 'bot' as const, key: 'live:' + l.id, ts: l.ts, text: l.text, live: !l.done,
+    status: l.done ? undefined : liveStatusText(l) };
+}
 
 /** A complete pending list replaces reservations. message.start can precede the started row, so insert
  *  the prompt before its own live response, not at the end of the previous turn. */
@@ -102,7 +125,7 @@ export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, start
 /** A provisional prompt belongs to its answer even when a different device owns the stop button. */
 export function completeTail(tail: Tail[], admission: string): Tail[] {
   return tail.map((x) => {
-    if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', {}, 0), t: 'live' };
+    if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', {}), t: 'live' };
     return x.t === 'mine' && x.admission === admission ? { ...x, done: true } : x;
   });
 }

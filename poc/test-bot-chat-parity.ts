@@ -1,15 +1,13 @@
 // #75 S-6 / S-7: Bot Chat parity with the normal chat, against a fake gateway. A lost prompt.submit answer stays
 // uncertain and is never resent by itself; a reconnect matches it by pending[].input_id or asks prompt.receipt by
-// admission; a manual retry replays the same submission id, text and staged attachment refs. Reasoning is folded
-// only as delivered (reasoning.delta) or stored; usage / breakdown / compaction are routed to the Bot's profile and
+// admission; a manual retry replays the same submission id, text and staged attachment refs. Bot history hides
+// reasoning and tools; usage / breakdown / compaction are routed to the Bot's profile and
 // present the session's revision and generation.
 import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/api';
 import * as C from '../src/features/chat/logic/context';
 import * as S from '../src/features/chat/logic/submission';
 import * as T from '../src/features/chat/logic/thread';
-import { liveFrame, newLive, type Live } from '../src/features/bots/live-turn';
-import { summarizeBotTools, toggleToolKeys } from '../src/features/bots/tool-summary';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import type { TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
 
@@ -162,30 +160,8 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   assert.equal(st.items.length, 0, 'the resume drops the confirmed row: the transcript holds it');
 }
 
-// --- S-7: reasoning folded only as delivered, and as stored ---
+// #130: the first visible assistant text anchors the turn, not its private reasoning or tools.
 {
-  let l: Live = newLive('ad-1', 1);
-  l = liveFrame(l, 'reasoning.delta', { text: 'half' }, 0);
-  assert.equal(l.thinking, '', 'a turn joined midway shows no half reasoning');
-  l = liveFrame(l, 'message.start', {}, 0);
-  l = liveFrame(l, 'thinking.delta', { text: '(•‿•) pondering...' }, 0);
-  assert.equal(l.thinking, '', 'the spinner line is not reasoning');
-  l = liveFrame(l, 'reasoning.delta', { text: 'まず' }, 0);
-  l = liveFrame(l, 'reasoning.delta', { text: '調べる' }, 0);
-  assert.deepEqual([l.thinking, l.thinkingDone], ['まず調べる', false]);
-  l = liveFrame(l, 'tool.start', { tool_id: 't1', name: 'terminal', args_text: 'ls' }, 5);
-  assert(l.thinkingDone, 'a tool closes the fold');
-  assert.equal(l.tools[0].startedAt, 5);
-  l = liveFrame(l, 'reasoning.delta', { text: '次に' }, 0);
-  assert.deepEqual([l.thinking, l.thinkingDone], ['まず調べる\n\n次に', false]);
-  l = liveFrame(l, 'message.delta', { text: '答え' }, 0);
-  assert.deepEqual([l.text, l.thinkingDone], ['答え', true]);
-  l = liveFrame(l, 'tool.complete', { tool_id: 't1', result_text: 'ok' }, 9);
-  assert(l.tools[0].done && l.tools[0].output === 'ok' && l.tools[0].endedAt === 9);
-  assert.equal(liveFrame(l, 'tool.progress', {}, 0), l, 'a tool frame without its id changes nothing');
-  l = liveFrame(l, 'message.complete', {}, 0);
-  assert(l.done);
-  // stored reasoning (session.transcript's assistant sidecar) folds under the stored turn
   const rows = [
     { row_id: 1, role: 'user', text: 'やって', timestamp: 100 },
     { row_id: 2, role: 'assistant', text: '', reasoning: '計画', tool_calls: [{ id: 'c', function: { name: 'terminal' } }], timestamp: 101 },
@@ -195,12 +171,10 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   ] as unknown as TranscriptMessage[];
   const bot = buildChatItems(rows, new Date(104_000)).find((x) => x.kind === 'bot');
   assert(bot?.kind === 'bot');
-  assert.equal(bot.thinking, '計画\n\n確認');
+  assert.equal(bot.key, '4');
+  assert(!('thinking' in bot) && !('tools' in bot));
   assert.equal(bot.text, 'できた\n\nok');
-  // a row of reasoning alone (the projection keeps no tool_calls) is not dropped
-  const alone = buildChatItems([{ row_id: 1, role: 'assistant', text: '', reasoning: '考え中', timestamp: 100 }] as unknown as TranscriptMessage[], new Date(100_000));
-  assert.deepEqual(alone.flatMap((x) => (x.kind === 'bot' ? [x.thinking] : [])), ['考え中']);
-  // the normal chat's reducer agrees: the spinner line is not folded
+  // The normal chat's spinner line is still not folded.
   let st = T.threadReducer(T.initialThread, { type: 'snapshot', snapshot: { session_id: 's', running: true } });
   const ev = (type: string, payload: Params) => (st = T.threadReducer(st, { type: 'event', event: { type, session_id: 's', payload } as never }));
   ev('message.start', {}); ev('thinking.delta', { text: '(•‿•) pondering...' }); ev('message.delta', { text: 'x' });
@@ -208,18 +182,8 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   assert(turn?.type === 'assistant' && turn.parts.every((p) => p.type !== 'thinking'));
 }
 
-// #115: single tools open directly, multiple tools fold even during execution.
+// #130: even failed tools have no visible history.
 {
-  const a = { key: 'a', name: 'search', label: '検索', done: false };
-  const b = { ...a, key: 'b', label: 'メールを確認' }, done = { ...a, done: true }, bad = { ...done, failed: true };
-  assert.equal(summarizeBotTools([]), null);
-  assert.equal(summarizeBotTools([a]), null);
-  assert.deepEqual(summarizeBotTools([a, b]), { label: b.label, progress: '0/2 件完了', running: 2, failed: 0, total: 2 });
-  assert.equal(summarizeBotTools([b, done])?.progress, '1/2 件完了');
-  assert.deepEqual(summarizeBotTools([done, { ...b, done: true }]), { label: '2 件の操作', progress: '', running: 0, failed: 0, total: 2 });
-  assert.equal(summarizeBotTools([bad, { ...b, done: true }])?.progress, '1 件失敗');
-  assert.deepEqual(summarizeBotTools([bad, b]), { label: b.label, progress: '1/2 件完了 · 1 件失敗', running: 1, failed: 1, total: 2 });
-
   const page: TranscriptMessage[] = [
     { row_id: 1, role: 'assistant', tool_calls: [{ id: 'a', function: { name: 'terminal', arguments: '{"command":"ls"}' } },
       { id: 'b', function: { arguments: 'ignored' } }] },
@@ -228,22 +192,7 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
     { row_id: 4, role: 'tool', is_error: true }, { row_id: 5, role: 'tool', error: 'offline' },
     { row_id: 6, role: 'tool', status: 'timeout' }, { row_id: 7, role: 'tool', exit_code: 2 },
   ];
-  const bot = buildChatItems(page, new Date()).find((x) => x.kind === 'bot');
-  assert(bot?.kind === 'bot');
-  assert.deepEqual(bot.tools.map((t) => t.failed), [false, true, true, true, true, true]);
-  assert.deepEqual(bot.tools[0].args, { query: 'x' }); assert.equal(bot.tools[0].output, 'ok');
-  assert.equal(bot.tools[1].args, '{"command":"ls"}'); assert.equal(bot.tools[1].name, 'terminal');
-  assert.equal(bot.tools[1].output, page[2].text); assert.equal(bot.tools[1].exitCode, 3);
-  assert.equal(bot.tools[3].output, 'offline');
-  const live = liveFrame(newLive('l', 1), 'tool.complete', { tool_id: 't', name: 'terminal', result: { exit_code: 3 } }, 2);
-  assert(live.tools[0].failed && live.tools[0].exitCode === 3);
-
-  const closed = new Set(['old']);
-  const open = toggleToolKeys(closed, [a.key, b.key]);
-  assert.deepEqual(open, new Set(['old', 'a', 'b']));
-  assert(bot.tools.some((tool) => open.has(tool.key)));
-  assert.deepEqual(toggleToolKeys(open, bot.tools.map((tool) => tool.key)), closed);
-  assert.deepEqual(closed, new Set(['old']));
+  assert.deepEqual(buildChatItems(page, new Date()), []);
 }
 
 // Projected tool rows have no row_id. Only the assistant anchors the turn, even across midnight.
@@ -255,10 +204,10 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
     const turns = buildChatItems([{ ...tool, timestamp }, reply], now).filter((item) => item.kind === 'bot');
     assert.equal(turns.length, 1);
     assert.equal(turns[0].key, '42'); assert.equal(turns[0].ts, midnight);
-    assert.equal(turns[0].text, 'ok'); assert.equal(turns[0].tools[0].key, 't');
+    assert.equal(turns[0].text, 'ok');
   }
   const next = buildChatItems([tool, { role: 'user', text: 'next' }, reply], now);
-  assert.deepEqual(next.filter((item) => item.kind === 'bot').map((item) => item.tools), [[]]);
+  assert.deepEqual(next.filter((item) => item.kind === 'bot').map((item) => item.text), ['ok']);
 }
 
 // --- S-7: usage (ring, estimate, warning colour tier) and the breakdown, on the Bot's profile ---

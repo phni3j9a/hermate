@@ -4,8 +4,8 @@ Hermes Agent をスマートフォンから使うためのパーソナル AI ア
 
 **Phase 0〜Phase 2 と Wave 1〜5（S-1〜S-7・A-1〜A-8）を実装。本番プロファイル（`default` および全 Bot）を解禁済み**（`TEST_PROFILE_ONLY = false`）。
 
-- 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（二重送信防止・再接続時の状態復元）。
-- 通常 Chat と Bot Chat でストリーミング・Markdown・ツール詳細・承認/質問・モデル選択・画像/ファイル添付・音声入力・推論表示・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
+- 通常 Chat（履歴の追加読み込み・検索は最大 100 件・会話内検索・アーカイブ・会話の分岐と入力修正）、Bot 一覧（クイック送信）・詳細/編集・アバター・スキル/ツール/MCP、正規 Bot Chat（応答中だけの 1 行進捗・二重送信防止・再接続時の状態復元）。
+- 通常 Chat と Bot Chat でストリーミング・Markdown・承認/質問・モデル選択・画像/ファイル添付・音声入力・コンテキスト内訳と圧縮・スラッシュコマンドとスキル・実行中の補足と送信予約・成果物の閲覧/保存/共有。ツール詳細・推論表示は通常 Chat のみ。グループチャットは添付の送信と再取得・会話内検索に対応。下書きと読書位置は会話ごとに復元する。
 - ルーティン（一覧・作成・編集・詳細設定・今すぐ実行・今回の実行を中止・実行履歴）、受信トレイ（既読共有・承認待ち）、任意の Android Push（ソースビルドのみ・`app.hermate`・自前 FCM HTTP v1 リレー・アプリ終了中の E2E 復号・Bot 別ミュート・通知から該当する承認/質問へ移動）。
 - サインイン（パスワード・外部ログイン・セッショントークン）、アプリロック・重要操作の生体認証、コネクタ・MCP サーバーの追加、資格情報保管庫（Vault）・パスワード管理・AI プロバイダー・API キー、Computer Use 画面ビューア、設定・オフライン画面。Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外。
 
@@ -71,7 +71,8 @@ bun poc/test-brand-motion.ts    # ブランドマーク: legible() が build.py 
 bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール・実行履歴と、受信トレイの既読・承認
 bun poc/test-routines-management.ts  # ルーティンの編集・今すぐ実行/中止・詳細設定・配信先と HTTP 書き込みガード
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
-bun poc/test-bot-chat-parity.ts  # Bot Chat の送信照合・同一 ID での再試行・推論・ツール要約と履歴復元・コンテキスト・圧縮
+bun poc/test-bot-chat-parity.ts  # Bot Chat の送信照合・同一 ID での再試行・履歴復元・コンテキスト・圧縮
+bun poc/test-bot-live-status.ts  # Bot Chat の進捗文・表示時間・途中コメントの重複防止・完了時と履歴の表示
 bun poc/test-bot-slash.ts  # Bot Chat のコマンド補完・正規セッションへの振り分け・スキル実行と履歴の照合
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 bun poc/test-busy-queue.ts  # 実行中の補足・予約の編集/昇格/取消・拒否と再接続時の照合
@@ -233,8 +234,8 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 - Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
 - 一覧の入力欄で送り先の Bot を選んでクイック送信できる。画像/ファイル添付と音声入力は Bot Chat の入力欄で使う。
 - 通信が切れたら再接続時に `pending[].input_id` と `submission_id` を照合し、見つからず `admission_id` が分かる場合は `prompt.receipt` で受付状態を復元する（S-6）。成否不明のままなら自動再送せず、同じ `submission_id`・本文・添付参照で手動再試行する。
-- Bot Chat のツール操作は実行中も完了後も既定で 1 行表示。1 件ならタップで詳細を開き、複数なら進捗や失敗件数を示す要約をタップして各操作を展開する。保存履歴でもサーバーが返した引数・出力・失敗状態を確認できる。承認・質問は別のカードに表示する。
-- Bot Chat の推論は配信・保存された内容を折りたたんで表示する。コンテキストの使用率・内訳を確認し、応答中でなければ会話を圧縮できる（S-7）。
+- Bot Chat は応答中だけ本文の下に「対応中」「ファイルを確認中」などの進捗を 1 行で表示する。進捗文にはコマンド・パス・検索語などの引数を含めない。途中コメント（`message.interim`）は配信済みの本文と重複させずに段落として表示する。
+- 完了後と保存履歴には回答本文を残し、進捗・推論・個々のツール操作や失敗は表示しない。承認・質問は別のカードに表示する。コンテキストの使用率・内訳を確認し、応答中でなければ会話を圧縮できる（S-7）。
 - **N-3**: cron の `deliver: bot-chat` の結果は、Bot Chat に `role: user`・`display_kind: internal_notification` の行（本文が `[Cronjob "<ジョブ名>" output — scheduled job, not the user. …]`）として入る。hermate はこれを利用者の発言として出さず、ルーティン名のバッジ（タップでルーティン一覧）を付けた Bot 側の返答としてまとめる。
 - アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。
 - Bot の思考は `BotDetail` / `BotEdit` で選ぶ。読み取りは `config.get {key: reasoning, profile}`、この接続が受け持たない Profile（`4001 profile_mismatch`。作ったばかりの Bot など）では HTTP `GET /api/config?profile=` の `agent.reasoning_effort` を Hermes の `parse_reasoning_effort` と同じに読む（`none` / `false` / `disabled` / `{enabled: false}` はオフ、未設定や不明な語は `medium`。モデル別の `reasoning_overrides` は見ない）。書き込みは `BotChat` を開いていれば `config.set {key: reasoning, profile, scope: global, session_id}` で実行中のエージェントにもすぐ反映し、セッションが無い・古い・Profile を受け持たない（`invalid_params` / `profile_mismatch` / `not_found` など）ときは HTTP `PUT /api/config?profile=` に `{config: {agent: {reasoning_effort}}}` を送って config.yaml へ深くマージし、読み戻して反映を確かめる（管理者が固定したキーは `{ok: true}` のまま保存から外れるため）。`permission_denied` など経路以外の拒否は HTTP で回り込まずに失敗にする。HTTP は `?profile=current` を自分の Profile と読むので、`current` という名前の Bot には使わない。

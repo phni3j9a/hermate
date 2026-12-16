@@ -1,16 +1,15 @@
-// D-BotChat: Markdown turns, live tool rows, attachments and approval / clarification cards.
+// D-BotChat: Markdown turns, live status, attachments and approval / clarification cards.
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import Terminal from 'lucide-react-native/icons/terminal';
-import { hapticSuccess, SecondaryButton, Spinner, Tap, useReducedMotion } from '../../components';
+import { hapticSuccess, SecondaryButton, Tap, useReducedMotion } from '../../components';
 import type { Attachment } from '../chat/logic/attachments';
 import { Fill } from '../chat/thread/Fill';
 import { AssistantText } from '../artifacts/Artifacts';
 import { MessageAttachments } from '../chat/thread/Attachments';
 import { SendProblem } from '../chat/thread/Messages';
-import { ThinkingBlock } from '../chat/thread/TurnParts';
 import type { BotMeta } from '../../hermes/bots/bot-meta';
 import type { ChatItem } from '../../hermes/bots/canonical-chat';
 import { timeLabel } from '../../hermes/bots/roster';
@@ -19,7 +18,7 @@ import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contrac
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
-import { summarizeBotTools } from './tool-summary';
+import { steadyStatus } from './live-status';
 
 export type BotItem = Extract<ChatItem, { kind: 'bot' }>;
 export type Prompt = CanonicalPendingPrompt;
@@ -68,27 +67,6 @@ export function Notice({ text }: { text: string }) {
   );
 }
 
-function ToolRow({ label, running, failed, progress, expanded, onPress }: {
-  label: string; running: boolean; failed?: boolean; progress?: string; expanded?: boolean; onPress: () => void;
-}) {
-  const { theme } = useTheme();
-  const color = failed && expanded !== undefined ? theme.red : theme.fg2;
-  const text = { ...fontStyle(), fontSize: 14, lineHeight: 20, color };
-  return (
-    <Tap onPress={onPress} accessibilityRole="button" accessibilityState={expanded === undefined ? undefined : { expanded }}
-      accessibilityHint={expanded === undefined ? '詳細を開く' : expanded ? '操作を折りたたむ' : '操作を展開する'}
-      accessibilityLabel={[label, running ? '実行中' : failed && !progress ? '失敗' : '', progress].filter(Boolean).join('、')}
-      style={{ alignSelf: 'flex-start', maxWidth: '100%', height: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      {failed ? <BotIcon name="x" size={16} strokeWidth={2.6} color={theme.red} />
-        : running ? <Spinner size={16} />
-        : <BotIcon name="check" size={16} strokeWidth={2.6} color={theme.green} />}
-      <Text numberOfLines={1} style={[text, { flexShrink: 1 }]}>{label}</Text>
-      {progress ? <Text numberOfLines={1} style={[text, TABULAR_NUMS]}>· {progress}</Text> : null}
-      <BotIcon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} color={theme.fg2} />
-    </Tap>
-  );
-}
-
 /** [[copybtn]]: copy 18 → a green tick for 1.5 s. */
 function CopyButton({ text }: { text: string }) {
   const { theme } = useTheme();
@@ -108,26 +86,35 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function Pulse() {
+function LiveStatus({ target }: { target: string }) {
   const { theme } = useTheme();
-  const reduced = useReducedMotion(), v = useSharedValue(1);
+  const [shown, setShown] = useState(() => ({ text: target, since: Date.now() }));
   useEffect(() => {
-    const timing = { duration: 550, easing: Easing.inOut(Easing.ease) };
-    v.value = reduced ? 1 : withRepeat(withSequence(withTiming(0, timing), withTiming(1, timing)), -1);
-    return () => cancelAnimation(v);
-  }, [reduced, v]);
-  const motion = useAnimatedStyle(() => ({ opacity: 0.35 + 0.65 * v.value, transform: [{ scale: 0.7 + 0.3 * v.value }] }));
-  return <Animated.View accessible accessibilityRole="progressbar" accessibilityLabel="応答を生成しています"
-    style={[{ width: 10, height: 10, marginVertical: 4, marginLeft: 2, borderRadius: 5, backgroundColor: theme.fg }, motion]} />;
+    if (shown.text === target) return;
+    const now = Date.now(), next = steadyStatus(shown, target, now);
+    if (!next.wakeAt) { setShown(next); return; }
+    const timer = setTimeout(() => setShown({ text: target, since: Date.now() }), next.wakeAt - now);
+    return () => clearTimeout(timer);
+  }, [shown, target]);
+  const reduced = useReducedMotion(), opacity = useSharedValue(1);
+  useEffect(() => {
+    opacity.value = reduced ? 1 : withRepeat(withTiming(0.7, { duration: 1100, easing: Easing.inOut(Easing.ease) }), -1, true);
+    return () => cancelAnimation(opacity);
+  }, [reduced, opacity]);
+  const motion = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return <Animated.View accessible accessibilityRole="progressbar" accessibilityLabel={shown.text} accessibilityLiveRegion="polite"
+    style={[{ flexDirection: 'row', alignItems: 'center', gap: 6 }, motion]}>
+    <BotIcon name="bot" size={16} color={theme.fg2} />
+    <Text numberOfLines={1} style={{ ...fontStyle(), flexShrink: 1, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{shown.text}</Text>
+  </Animated.View>;
 }
 
-export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, expanded, onToggleTools, onTool, onRegen, onRoutine }: {
-  profile: string; sessionId: string | null; expanded: boolean; onToggleTools: (keys: string[]) => void;
-  highlighted: boolean; onTool: (key: string) => void; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
+export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, onRegen, onRoutine }: {
+  profile: string; sessionId: string | null;
+  highlighted: boolean; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
 }) {
   const { theme } = useTheme();
   const title = item.routine?.title;
-  const summary = summarizeBotTools(item.tools);
   return (
     <View style={{ gap: 6 }}>
       <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -145,15 +132,11 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
           </View>
         </Tap>
       ) : null}
-      {item.thinking ? <ThinkingBlock text={item.thinking} done={!item.live || item.thinkingDone !== false} /> : null}
-      {summary && <ToolRow label={summary.label} running={!!summary.running} failed={!!summary.failed} progress={summary.progress}
-        expanded={expanded} onPress={() => onToggleTools(item.tools.map((tool) => tool.key))} />}
-      {(!summary || expanded) && item.tools.map((t) => <ToolRow key={t.key} label={t.label} running={!t.done} failed={t.failed} onPress={() => onTool(t.key)} />)}
       {item.text ? <View>
         {highlighted && <Fill radius={8} color={theme.blue_t} />}
         <AssistantText text={item.text} complete={!item.live} profile={profile} sessionId={sessionId} />
       </View> : null}
-      {item.live && <Pulse />}
+      {item.live && item.status && <LiveStatus target={item.status} />}
       {actions && (item.text || onRegen) ? (
         <View style={{ flexDirection: 'row', marginTop: -4, marginBottom: -8, marginLeft: -13 }}>
           {item.text ? <CopyButton text={item.text} /> : null}
