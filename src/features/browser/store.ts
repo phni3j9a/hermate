@@ -41,10 +41,13 @@ export interface BrowserSnapshot {
   readonly tabs: readonly BrowserTab[];
   readonly activeTabBySession: ReadonlyMap<string, string>;
   readonly shownSessionId: string | null;
+  readonly acting: ReadonlyMap<string, string>;
+  readonly actPaused: ReadonlySet<string>;
   readonly notice: ReadonlyMap<string, string>;
 }
 
-const empty = (): BrowserSnapshot => ({ tabs: [], activeTabBySession: new Map(), shownSessionId: null, notice: new Map() });
+const empty = (): BrowserSnapshot => ({ tabs: [], activeTabBySession: new Map(), shownSessionId: null,
+  notice: new Map(), acting: new Map(), actPaused: new Set() });
 let nextId = 0; // Never reuse a mounted WebView's key, even across accounts.
 
 function without(state: BrowserSnapshot, remove: (tab: BrowserTab) => boolean): BrowserSnapshot {
@@ -65,6 +68,8 @@ export class BrowserStore {
   private state = empty();
   private listeners = new Set<() => void>();
   private noticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private acts = new Map<string, Set<{ label: string }>>();
+  private actTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private presence = new Map<string, number>();
   private gatewayHost = '';
   get blockedHost() { return this.gatewayHost; }
@@ -91,7 +96,7 @@ export class BrowserStore {
       if (remaining) this.presence.set(sessionId, remaining);
       else {
         this.presence.delete(sessionId);
-        // Wake pending reads before the chat's passive session.detach cleanup.
+        // Wake pending reads and acts before the chat's passive session.detach cleanup.
         for (const listener of this.listeners) listener();
       }
     };
@@ -107,6 +112,51 @@ export class BrowserStore {
     if (state === this.state) return;
     this.state = state;
     for (const listener of this.listeners) listener();
+  }
+  private clearActTimer(sessionId: string) {
+    clearTimeout(this.actTimers.get(sessionId));
+    this.actTimers.delete(sessionId);
+  }
+  private showAct(sessionId: string, label?: string) {
+    if (this.state.acting.get(sessionId) === label) return;
+    const acting = new Map(this.state.acting);
+    if (label === undefined) acting.delete(sessionId);
+    else acting.set(sessionId, label);
+    this.update({ ...this.state, acting });
+  }
+  beginAct(sessionId: string, label: string) {
+    if (this.isActPaused(sessionId)) return () => {};
+    this.clearActTimer(sessionId);
+    const jobs = this.acts.get(sessionId) ?? new Set<{ label: string }>();
+    const job = { label };
+    jobs.add(job);
+    this.acts.set(sessionId, jobs);
+    if (jobs.size === 1) this.showAct(sessionId, label);
+    return (linger = true) => {
+      if (this.acts.get(sessionId) !== jobs || !jobs.delete(job)) return;
+      const next = jobs.values().next().value;
+      if (next) return this.showAct(sessionId, next.label);
+      this.acts.delete(sessionId);
+      if (!linger) return this.showAct(sessionId);
+      // Keep Stop reachable between consecutive tool calls.
+      this.actTimers.set(sessionId, setTimeout(() => {
+        this.actTimers.delete(sessionId);
+        this.showAct(sessionId);
+      }, 4000));
+    };
+  }
+  isActPaused(sessionId: string) { return this.state.actPaused.has(sessionId); }
+  pauseActs(sessionId: string) {
+    this.clearActTimer(sessionId);
+    this.acts.delete(sessionId);
+    const acting = new Map(this.state.acting);
+    acting.delete(sessionId);
+    this.update({ ...this.state, acting, actPaused: new Set(this.state.actPaused).add(sessionId) });
+  }
+  resumeActs(sessionId: string) {
+    const actPaused = new Set(this.state.actPaused);
+    actPaused.delete(sessionId);
+    this.update({ ...this.state, actPaused });
   }
   setNotice(sessionId: string, message: string | null) {
     const notice = new Map(this.state.notice);
@@ -187,6 +237,9 @@ export class BrowserStore {
   clearAll() {
     for (const timer of this.noticeTimers.values()) clearTimeout(timer);
     this.noticeTimers.clear();
+    for (const timer of this.actTimers.values()) clearTimeout(timer);
+    this.actTimers.clear();
+    this.acts.clear();
     this.update(empty());
   }
 }

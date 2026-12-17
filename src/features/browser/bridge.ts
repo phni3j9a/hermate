@@ -1,21 +1,29 @@
 import type { HermesClient } from '../../hermes/transport/client';
+import type { ServerRequest } from '../../hermes/vendor/json-rpc-channel';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { scopeOf } from '../../storage/account-scope';
+import { actLabels, parseActMessage, toActAction } from './act';
+import { buildActScript, PREVIEW_ORIGIN_CHANGED, type PreviewActResult } from './act-engine';
 import { buildReadScript, parseReadMessage, type PageText } from './reader';
 import type { BrowserStore } from './store';
 
-const readers = new Map<string, (script: string) => void>();
-const messages = new Set<(tabId: string, raw: string) => void>();
+interface PageController {
+  inject(script: string): void;
+  goBack(): void;
+  goForward(): void;
+  reload(): void;
+}
+const pages = new Map<string, PageController>();
+const messages = new Set<(tabId: string, raw: string, sourceUrl?: string) => void>();
 
-/** Mount once per WebView. Pass its injectJavaScript wrapper, not the navigation state. */
-export function registerPageReader(tabId: string, inject: (script: string) => void) {
-  readers.set(tabId, inject);
-  return () => { if (readers.get(tabId) === inject) readers.delete(tabId); };
+export function registerPageController(tabId: string, page: PageController) {
+  pages.set(tabId, page);
+  return () => { if (pages.get(tabId) === page) pages.delete(tabId); };
 }
 
-/** Forward only nativeEvent.data, using the host tab's id (never an id from the page). */
-export function handlePageMessage(tabId: string, raw: string) {
-  for (const receive of messages) receive(tabId, raw);
+/** Tab id and source URL come from the native host, never from the payload. */
+export function handlePageMessage(tabId: string, raw: string, sourceUrl?: string) {
+  for (const receive of messages) receive(tabId, raw, sourceUrl);
 }
 
 interface Dependencies {
@@ -27,11 +35,138 @@ interface Dependencies {
 const validSession = (id: unknown): id is string => typeof id === 'string' && !!id.trim();
 const RETRY = 'Page text is not available yet. Retry in a moment.';
 
+const NOTHING_OPEN = 'No live page is open in the in-app browser — open one with open_preview first.';
+const NAVIGATED = 'The page stopped answering right after — it is probably navigating. Call elements to see where you landed.';
+const UNANSWERED = 'The page did not answer in time. Call elements to see whether it is still the same page.';
+const INTERRUPTED = 'The connection dropped while this action was running, so it may already have happened. Call elements to check the page before retrying.';
+const failure = (error: string): PreviewActResult => ({ success: false, error });
+
 export function attachInAppBrowser(client: HermesClient, store: BrowserStore, deps: Dependencies) {
   const pending = new Map<string, () => void>();
-  const abortAll = () => { for (const cancel of pending.values()) cancel(); };
+  // Gateway open_requests can replay an already injected action after disconnect.
+  const executed = new Map<string, string>();
+  const replayKey = (sessionId: string, id: string) => JSON.stringify([sessionId, id]);
+  const needsFull = new Set<string>();
+  const queues = new Map<string, Set<() => void>>();
+  const abortAll = () => {
+    queues.clear(); // Ending one act must not start the next during teardown.
+    for (const cancel of pending.values()) cancel();
+  };
+  function acceptAct(request: ServerRequest, sessionId: string, tabId: string) {
+    const deadline = Date.now() + (deps.timeoutMs ?? 8000);
+    const { id } = request;
+    const key = replayKey(sessionId, id);
+    const respond = (result: PreviewActResult) => {
+      const value = JSON.stringify(result);
+      if (executed.has(key)) executed.set(key, value);
+      return request.respond({ value }) !== false;
+    };
+    const parsed = toActAction(request.params);
+    if ('error' in parsed) return respond(failure(parsed.error));
+    if (store.isActPaused(sessionId)) return respond(failure('The user paused agent control until they tap 再開.'));
+    const verb = 'nav' in parsed ? parsed.nav : parsed.action.kind;
+    const queue = queues.get(sessionId) ?? new Set<() => void>();
+    queues.set(sessionId, queue);
+    const end = store.beginAct(sessionId, actLabels[verb]);
+    let sent = false, sawLoad = false;
+    let token: string | undefined, injectedUrl: string | undefined, navigatedUrl: string | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const markSent = () => {
+      sent = true;
+      executed.set(key, JSON.stringify(failure(INTERRUPTED)));
+      if (executed.size > 100) executed.delete(executed.keys().next().value!);
+    };
+    const finish = (result?: PreviewActResult, outcome?: 'answered' | 'decline') => {
+      if (!queue.has(check)) return;
+      pending.delete(id);
+      unsubscribe();
+      messages.delete(receive);
+      clearTimeout(timer);
+      clearTimeout(grace);
+      const delivered = !!result && respond(result) && outcome === 'answered';
+      if (delivered && result.elements) needsFull.delete(tabId);
+      if (sent && token && !delivered) {
+        // The page may already have advanced its delta baseline without the agent seeing it.
+        needsFull.add(tabId);
+        const { tabs } = store.getSnapshot();
+        for (const id of needsFull) if (!tabs.some(t => t.id === id)) needsFull.delete(id);
+      }
+      if (outcome === 'decline') request.decline?.('The preview is no longer shown.');
+      // Keep our place until end() has notified the store, avoiding reentrant execution of the next act.
+      end(delivered);
+      queue.delete(check);
+      if (!queue.size) queues.delete(sessionId);
+      else if (queues.has(sessionId)) queueMicrotask(() => queue.values().next().value?.());
+    };
+    const receive = (source: string, raw: string, sourceUrl?: string) => {
+      if (source !== tabId || !token || !injectedUrl) return;
+      if (Date.now() >= deadline) return timeout();
+      const result = parseActMessage(raw, token);
+      if (!result) return;
+      // The guard runs on the new origin. Only return our fixed error, never its page data.
+      if (!result.success && result.error === PREVIEW_ORIGIN_CHANGED) return finish(failure(PREVIEW_ORIGIN_CHANGED));
+      const origin = new URL(injectedUrl).origin;
+      if (navigatedUrl && new URL(navigatedUrl).origin !== origin) return;
+      try {
+        if (sourceUrl !== undefined && new URL(sourceUrl).origin !== origin) return;
+        if (result.url && new URL(result.url).origin !== origin) return;
+      } catch { return; }
+      finish(result, 'answered');
+    };
+    const timeout = () => finish(navigatedUrl ? { success: true, acted: verb, note: NAVIGATED, url: navigatedUrl }
+      : failure(sent ? UNANSWERED : 'The page is still loading. Retry in a moment.'));
+    const check = () => {
+      if (queues.get(sessionId) !== queue || !queue.has(check)) return;
+      if (store.isActPaused(sessionId)) return finish(failure('ユーザーが操作を停止しました'));
+      const { tabs, activeTabBySession } = store.getSnapshot();
+      const tab = tabs.find(t => t.id === tabId);
+      if (!tab || activeTabBySession.get(sessionId) !== tabId || !store.isPresent(sessionId)) {
+        // A decline can cause another viewer to execute the same input again.
+        return sent ? finish(failure('The preview is no longer shown.')) : finish(undefined, 'decline');
+      }
+      if (Date.now() >= deadline) return timeout();
+      if (queue.values().next().value !== check) return;
+      if (sent) {
+        if (tab.loading) sawLoad = true;
+        if (injectedUrl && (tab.url !== injectedUrl || (sawLoad && !tab.loading && !tab.error))) {
+          navigatedUrl = tab.url;
+          grace ??= setTimeout(timeout, 350); // Allow a pushState + settled inventory to answer first.
+        }
+        return;
+      }
+      if ('action' in parsed && tab.loading) return;
+      const page = pages.get(tabId);
+      if (!page || ('action' in parsed && tab.error)) return finish(failure(NOTHING_OPEN));
+      try {
+        if ('nav' in parsed) {
+          const { nav } = parsed;
+          if ((nav === 'back' && !tab.canGoBack) || (nav === 'forward' && !tab.canGoForward)) {
+            return finish(failure(`Cannot go ${nav} from this page.`));
+          }
+          markSent();
+          if (nav === 'back') page.goBack();
+          else if (nav === 'forward') page.goForward();
+          else page.reload();
+          return finish({ success: true, acted: nav, note: 'Page is loading — call elements to see what is on it.' }, 'answered');
+        }
+        injectedUrl = tab.url;
+        token = deps.token();
+        messages.add(receive);
+        if (needsFull.has(tabId)) parsed.action.full = true;
+        markSent();
+        page.inject(buildActScript(token, parsed.action, new URL(tab.url).origin));
+      } catch { finish(failure('Could not perform the preview action.')); }
+    };
+    const timer = setTimeout(timeout, Math.max(0, deadline - Date.now()));
+    const unsubscribe = store.subscribe(check);
+    pending.set(id, () => finish());
+    queue.add(check);
+    check();
+  }
   const reset = () => {
     abortAll();
+    executed.clear();
+    needsFull.clear();
     store.clearAll();
   };
   let clearing: Promise<void> | undefined, verifiedScope: string | null = null, mustClear = false;
@@ -62,9 +197,9 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     }),
     client.subscribe(() => {
       const { state, origin } = client.getSnapshot();
-      store.setGatewayOrigin(origin);
       if (state === 'signed_out' || state === 'auth_expired') reset();
       else if (state !== 'connected') abortAll();
+      store.setGatewayOrigin(origin);
     }),
     client.on('preview.open', ({ session_id, payload }) => {
       if (!validSession(session_id) || typeof payload?.url !== 'string' ||
@@ -94,10 +229,19 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     client.onServerRequest(request => {
       const { id, params } = request;
       const sessionId = params.session_id;
-      if (request.method !== 'preview.read' || !validSession(sessionId)) return false;
+      if ((request.method !== 'preview.read' && request.method !== 'preview.act') || !validSession(sessionId)) return false;
+      if (pending.has(id)) return true;
+      const previous = request.method === 'preview.act' && executed.get(replayKey(sessionId, id));
+      if (previous) {
+        request.respond({ value: previous });
+        return true;
+      }
       const tabId = store.getSnapshot().activeTabBySession.get(sessionId);
       if (!tabId || !store.isPresent(sessionId)) return false;
-      if (pending.has(id)) return true;
+      if (request.method === 'preview.act') {
+        acceptAct(request, sessionId, tabId);
+        return true;
+      }
       const range = { start: typeof params.start === 'number' ? params.start : undefined,
         count: typeof params.count === 'number' ? params.count : undefined };
       let token: string | undefined, injectedUrl: string | undefined;
@@ -141,7 +285,7 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
         const tab = tabs.find(t => t.id === tabId);
         if (!tab || !store.isPresent(sessionId) || tab.error || (token && tab.url !== injectedUrl)) return finish();
         if (tab.loading || token) return;
-        const inject = readers.get(tabId);
+        const inject = pages.get(tabId)?.inject;
         if (!inject) return finish();
         try {
           injectedUrl = tab.url;
@@ -158,5 +302,5 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       return true;
     }),
   ];
-  return () => { for (const unsubscribe of off) unsubscribe(); abortAll(); store.clearAll(); };
+  return () => { for (const unsubscribe of off) unsubscribe(); reset(); };
 }
