@@ -1,73 +1,53 @@
+import { setStringAsync } from 'expo-clipboard';
 import { openBrowserAsync } from 'expo-web-browser';
-import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, RotateCw, Square, Trash2, X, type LucideIcon } from 'lucide-react-native';
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, BackHandler, DeviceEventEmitter, findNodeHandle, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, BackHandler, DeviceEventEmitter, findNodeHandle, Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
-import { PrimaryButton, Spinner, Tap } from '../../components';
-import { fontStyle, useTheme } from '../../theme';
+import { hapticLight } from '../../components';
+import { useTheme } from '../../theme';
+import { BrowserDock, BrowserHeader, PageError, TabSheet } from './BrowserChrome';
 import { handlePageMessage, registerPageController } from './bridge';
 import { nativeBrowser } from './native';
-import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle,
+import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory,
   type BrowserView, type HistoryPhase } from './navigation';
 import { ActStatus, BrowserNotice } from './PreviewMiniBar';
-import { browserStore, type BrowserTab } from './store';
+import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
 
 function minimize() {
   Keyboard.dismiss();
   browserStore.show(null);
 }
 
-function Action({ visible, icon: Icon, label, onPress, disabled = false }: {
-  visible: boolean; icon: LucideIcon; label: string; onPress: () => void; disabled?: boolean;
-}) {
-  const { theme } = useTheme();
-  return <Tap focusable={visible && !disabled} accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} haptic="light" onPress={onPress}
-    style={{ width: 48, height: 48, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.35 : 1 }}>
-    <Icon size={22} color={theme.fg} />
-  </Tap>;
-}
-
-function Header({ active, tabs, visible }: { active: BrowserTab; tabs: readonly BrowserTab[]; visible: boolean }) {
-  const { theme } = useTheme();
-  return <>
-    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4 }}>
-      <Action visible={visible} icon={ChevronDown} label="チャットに戻る" onPress={minimize} />
-      <View style={{ flex: 1, paddingHorizontal: 6 }}>
-        <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 16, color: theme.fg }}>{pageTitle(active)}</Text>
-        <Text numberOfLines={1} ellipsizeMode="middle" style={{ ...fontStyle(), fontSize: 12, color: theme.fg2 }}>{new URL(active.url).origin}</Text>
-      </View>
-      {active.loading && <Spinner />}
-      <Action visible={visible} icon={X} label="タブを閉じる" onPress={() => browserStore.closeTab(active.id)} />
-    </View>
-    {tabs.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
-      contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
-      {tabs.map(tab => {
-        const selected = tab.id === active.id;
-        return <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 18,
-          backgroundColor: selected ? theme.inv : theme.fill }}>
-          <Tap focusable={visible} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={pageTitle(tab)} haptic="selection"
-            onPress={() => browserStore.activate(tab.id)} style={{ minHeight: 40, maxWidth: 156, justifyContent: 'center', paddingLeft: 14 }}>
-            <Text numberOfLines={1} style={{ ...fontStyle('500'), fontSize: 13, color: selected ? theme.invfg : theme.fg }}>{pageTitle(tab)}</Text>
-          </Tap>
-          <Tap focusable={visible} accessibilityLabel={`${pageTitle(tab)} のタブを閉じる`} onPress={() => browserStore.closeTab(tab.id)}
-            style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-            <X size={16} color={selected ? theme.invfg : theme.fg2} />
-          </Tap>
-        </View>;
-      })}
-    </ScrollView>}
-  </>;
-}
+const downloadNotice = 'ダウンロードはブロックしました。外部ブラウザで開いてください';
 
 const blank = { uri: 'about:blank' };
 function newMount(key: number, uri: string) {
   return { key, uri, source: nativeBrowser ? blank : { uri } };
 }
 
-function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
-  const { theme } = useTheme();
-  const { id, sessionId, canGoBack, canGoForward } = tab;
+function Page({ tab, state, visible, expanded, showTabs }: {
+  tab: BrowserTab; state: BrowserSnapshot; visible: boolean; expanded: boolean; showTabs: () => void;
+}) {
+  const { id, sessionId, canGoBack } = tab;
+  const count = state.tabs.filter(t => t.sessionId === sessionId).length;
+  const notice = state.notice.get(sessionId);
+  const duplicate = notice === tab.error || (notice === downloadNotice && tab.error === downloadBlocked(false).error);
+  const [copyNote, setCopyNote] = useState<string | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (!visible) setCopyNote(null);
+    return () => clearTimeout(copyTimer.current);
+  }, [visible]);
+  async function copy() {
+    const copied = await setStringAsync(tab.url).catch(() => false);
+    const current = browserStore.getSnapshot();
+    if (current.shownSessionId !== sessionId || current.activeTabBySession.get(sessionId) !== id) return;
+    if (copied) hapticLight();
+    setCopyNote(copied ? 'URL をコピーしました' : 'URL をコピーできませんでした');
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyNote(null), 1600);
+  }
   const web = useRef<WebView<object>>(null);
   // Switch once from the neutral document to the requested URL. Navigation never drives source.
   const [mount, setMount] = useState(() => newMount(0, tab.requestedUrl));
@@ -83,7 +63,7 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
       if (viewTag !== currentView.current?.tag) return;
       if (!started.current) blocked.current = true;
       browserStore.patchTab(id, downloadBlocked(started.current));
-      browserStore.setNotice(sessionId, 'ダウンロードはブロックしました。外部ブラウザで開いてください');
+      browserStore.setNotice(sessionId, downloadNotice);
     });
     return () => { currentView.current = null; sub.remove(); };
   }, [id, sessionId]);
@@ -166,6 +146,8 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
 
   return <View style={[StyleSheet.absoluteFill, { opacity: visible ? 1 : 0 }]} pointerEvents={visible ? 'auto' : 'none'}
     importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'} accessibilityElementsHidden={!visible}>
+    <BrowserHeader tab={tab} visible={visible} progress={progress} minimize={minimize} copy={copy}
+      openExternal={openExternal} confirmClear={confirmClear} clearDisabled={crashed || mount.source === blank} />
     <View style={{ flex: 1 }}>
       {/* WebView sends non-whitelisted schemes to Linking before our callback; route ALL schemes through it. */}
       <WebView<object> key={mount.key} ref={web} source={mount.source} incognito={false} javaScriptEnabled domStorageEnabled
@@ -220,54 +202,40 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
           browserStore.patchTab(id, { loading: false, canGoBack: false, canGoForward: false, error: 'ページの表示が中断されました' });
         }}
         onMessage={e => handlePageMessage(id, e.nativeEvent.data, e.nativeEvent.url ?? '')} />
-      {visible && tab.loading && <View pointerEvents="none" style={{ position: 'absolute', top: 0, height: 2,
-        width: `${progress * 100}%`, backgroundColor: theme.blue }} />}
-      {visible && tab.error && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center',
-        backgroundColor: theme.bg, padding: 24, gap: 16 }]}>
-        <Text accessibilityRole="alert" style={{ ...fontStyle('500'), fontSize: 15, color: theme.fg }}>{tab.error}</Text>
-        <PrimaryButton label="再読み込み" onPress={reload} style={{ paddingHorizontal: 24 }} />
-        <PrimaryButton label="外部ブラウザで開く" tone="quiet" onPress={openExternal} style={{ paddingHorizontal: 24 }} />
+      {visible && tab.error && <PageError error={tab.error} reload={reload} openExternal={openExternal} />}
+      {visible && <View pointerEvents="box-none" style={{ position: 'absolute', top: 8, left: 16, right: 16, alignItems: 'center' }}>
+        <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 360, alignItems: 'center', gap: 6 }}>
+          <ActStatus sessionId={sessionId} state={state} />
+          <BrowserNotice message={duplicate ? copyNote : notice ?? copyNote} />
+        </View>
       </View>}
     </View>
-    <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 4,
-      borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.line }}>
-      <Action visible={visible} icon={ChevronLeft} label="戻る" disabled={!canGoBack} onPress={() => web.current?.goBack()} />
-      <Action visible={visible} icon={ChevronRight} label="進む" disabled={!canGoForward} onPress={() => web.current?.goForward()} />
-      {tab.loading ? <Action visible={visible} icon={Square} label="停止" disabled={!started.current} onPress={() => {
+    <BrowserDock tab={tab} visible={visible} started={started.current} count={count} expanded={expanded} showTabs={showTabs}
+      back={() => web.current?.goBack()} forward={() => web.current?.goForward()} reload={reload} stop={() => {
         web.current?.stopLoading();
         browserStore.patchTab(id, { loading: false });
-      }} /> : <Action visible={visible} icon={RotateCw} label="再読み込み" onPress={reload} />}
-      <Action visible={visible} icon={ExternalLink} label="外部ブラウザで開く" onPress={openExternal} />
-      <Action visible={visible} icon={Trash2} label="ブラウザデータを消去" disabled={crashed || mount.source === blank} onPress={confirmClear} />
-    </View>
+      }} />
   </View>;
 }
 
 export function BrowserHost() {
   const { theme } = useTheme();
   const state = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
-  const lastSession = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (state.shownSessionId) lastSession.current = state.shownSessionId;
-  }, [state.shownSessionId]);
+  const session = state.shownSessionId;
+  const [sheetSession, setSheetSession] = useState<string | null>(null);
+  useLayoutEffect(() => { setSheetSession(null); }, [session]);
   if (!state.tabs.length) return null;
-  // Keep the same chrome while minimized so Chromium doesn't reflow the page.
-  const session = state.shownSessionId ?? lastSession.current;
-  const header = state.tabs.find(tab => session && tab.id === state.activeTabBySession.get(session)) ?? state.tabs[0];
-  const tabs = state.tabs.filter(tab => tab.sessionId === header.sessionId);
-  const active = state.shownSessionId ? header : undefined;
-  return <SafeAreaView style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, backgroundColor: theme.bg }]}
+  const active = session && state.activeTabBySession.get(session);
+  const expanded = !!session && sheetSession === session;
+  // Every tab keeps its own fixed header and dock, even when hidden, so Chromium never reflows.
+  return <SafeAreaView edges={['top', 'left', 'right']} style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, backgroundColor: theme.bg }]}
     pointerEvents={active ? 'auto' : 'none'} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
     accessibilityElementsHidden={!active}>
-    <Header active={header} tabs={tabs} visible={!!active} />
     <View style={{ flex: 1 }}>
-      {state.tabs.map(tab => <Page key={tab.id} tab={tab} visible={active?.id === tab.id} />)}
-      {active && <View pointerEvents="box-none" style={{ position: 'absolute', bottom: 60, left: 0, right: 0 }}>
-        <ActStatus sessionId={active.sessionId} state={state} />
-      </View>}
-      {active && <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
-        <BrowserNotice message={state.notice.get(active.sessionId)} />
-      </View>}
+      {state.tabs.map(tab => <Page key={tab.id} tab={tab} state={state} visible={active === tab.id}
+        expanded={expanded && active === tab.id} showTabs={() => setSheetSession(tab.sessionId)} />)}
     </View>
+    {active && <TabSheet key={session} active={active} tabs={state.tabs.filter(tab => tab.sessionId === session)}
+      visible={expanded} onClose={() => setSheetSession(null)} />}
   </SafeAreaView>;
 }

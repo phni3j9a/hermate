@@ -94,10 +94,13 @@ function PreviewMiniBar({ sessionId, top, pillVisible }: { sessionId: string; to
     previous.current = message;
   }, [message, flash]);
   const insets = useSafeAreaInsets(), { width } = useWindowDimensions();
-  const margin = Math.max(16, (width - insets.left - insets.right - 304) / 2);
+  if (!tab && (!note || note !== message)) return null;
+  const margin = Math.max(16, (width - insets.left - insets.right - 360) / 2);
   return <View pointerEvents="box-none" style={{ position: 'absolute', top, left: insets.left + margin, right: insets.right + margin,
     zIndex: 4, alignItems: 'center', gap: 6 }}>
-    {tab && <BrowserPill tab={tab} state={state} />}
+    {tab && <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 304, alignItems: 'center' }}>
+      <BrowserPill tab={tab} state={state} />
+    </View>}
     <BrowserNotice message={note === message ? note : null} live={false} />
   </View>;
 }
