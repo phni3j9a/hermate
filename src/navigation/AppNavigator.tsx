@@ -145,6 +145,7 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
 
 function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   useFeatureOwnership(props);
+  const { theme } = useTheme();
   const hidden = useKeyboardHeight() > 0;
   const { mode, setMode } = useContext(LayoutEdit);
   const travel = TAB_ROW + useDockFoot() + (mode === 'tabs' ? 56 : 16);
@@ -166,7 +167,7 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   return (
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={hidden} style={[StyleSheet.absoluteFill, mode !== 'tabs' && { top: undefined, height: travel }, motion]}>
-      {mode === 'tabs' && <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
+      {mode === 'tabs' && <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim, opacity: 0.5 }]} accessibilityRole="button"
         accessibilityLabel="並べ替えを終了" onPress={() => setMode(null)} />}
       <FloatingTabBar {...props} dockedRoutes={mode === 'cards' ? [] : DOCKED} />
     </Animated.View>

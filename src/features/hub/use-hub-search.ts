@@ -7,11 +7,11 @@ import { apiKeyGroups, keyUse } from '../../hermes/vault/providers-api';
 import { currentAccount } from '../../storage/account-data';
 import { searchBotMessages } from '../bots/search-messages';
 import { searchSessions } from '../chat/logic/api';
-import { sessionTitle } from '../chat/logic/history';
+import { dayLabel } from '../chat/logic/history';
 import { useApps, useMcpServers } from '../connectors/use-connectors';
 import { useGroups } from '../groups/group-parts';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
-import { limitedSearch, searchGeneration, shouldLoadConnectors, type Category, type Result, type Results } from './search-logic';
+import { chatResult, limitedSearch, searchGeneration, shouldLoadConnectors, type Category, type Result, type Results } from './search-logic';
 
 function useSearchTask<T>(enabled: boolean, load: (current: () => boolean) => Promise<{ data: T[]; failed?: boolean }>, delay = 250) {
   const owner = currentAccount();
@@ -46,8 +46,7 @@ export function useHubSearch(active: boolean, query: string, category: Category)
     data: await searchSessions(client, query),
   }), [client, query]));
   const chat: Results = {
-    data: sessions.data.map(row => ({ key: row.id, title: sessionTitle(row).replace(/>>>|<<</g, ''), icon: 'message-circle',
-      snippet: row.preview, target: { storedSessionId: row.id } })),
+    data: sessions.data.map(row => chatResult(row, query)),
     loading: sessions.loading,
     warning: !connected ? offline : sessions.failed ? 'チャットを検索できませんでした' : undefined,
   };
@@ -67,12 +66,12 @@ export function useHubSearch(active: boolean, query: string, category: Category)
   const bots: Results = {
     data: !query || category === 'chat' || category === 'connectors' ? [] : [
       ...people.filter(p => matchesQuery(query, p.name, p.tag, p.row.name)).map(({ row, name, tag }): Result =>
-        ({ key: `bot:${row.name}`, icon: 'face', title: name, subtitle: tag, target: { profile: row.name } })),
+        ({ key: `bot:${row.name}`, bot: row, title: name, subtitle: tag, target: { profile: row.name } })),
       ...rooms.data.filter(r => matchesQuery(query, r.name, ...r.members.flatMap(m => [m.display_name, m.profile])))
         .map((r): Result => ({ key: `group:${r.room_id}`, icon: 'bot', title: r.name, subtitle: 'グループ',
           snippet: r.members.map(m => m.display_name || m.profile).join('、'), target: { groupId: r.room_id } })),
-      ...messages.data.map(({ row, key, snippet }): Result => ({ key: `message:${key}`, icon: 'message-circle', title: displayName(row),
-        snippet, target: { profile: row.name } })),
+      ...messages.data.map(({ row, key, snippet, at }): Result => ({ key: `message:${key}`, bot: row, title: displayName(row),
+        snippet, subtitle: dayLabel(at * 1000), target: { profile: row.name } })),
     ],
     loading: rooms.loading || messages.loading,
     warning: !connected ? offline : rooms.failed || messages.failed ? 'グループや本文の一部を検索できませんでした' : undefined,
@@ -91,9 +90,9 @@ export function useConnectorResults(query: string): Results {
     warning: !apps.connected ? offline : remotes.some(r => r.error) ? '一部のコネクタを読み込めませんでした' : undefined,
     data: [
       ...filterCatalog(apps.data?.items ?? [], query).map((app): Result => ({ key: `app:${app.slug}`, title: app.name,
-        icon: 'plug', subtitle: 'アプリ', snippet: app.description, target: { slug: app.slug } })),
+        logoUrl: app.logoUrl, subtitle: 'アプリ', snippet: app.description, target: { slug: app.slug } })),
       ...(mcp.data?.servers ?? []).filter(s => matchesQuery(query, s.name) || query.normalize('NFKC').toLowerCase() === 'mcp').map(({ name }): Result =>
-        ({ key: `mcp:${name}`, title: name, icon: 'server', subtitle: 'MCP', target: { name } })),
+        ({ key: `mcp:${name}`, title: name, subtitle: 'MCP', target: { name } })),
       ...(vault.data ?? []).filter(e => matchesQuery(query, e.label, e.host, e.identifier)).map((e): Result =>
         ({ key: `vault:${e.backend}:${e.id}`, title: e.label, icon: 'lock', subtitle: '保管庫', snippet: e.host, target: { id: e.id } })),
       ...(sources.data ?? []).filter(s => s.external && matchesQuery(query, s.displayName, s.name)).map((s): Result =>

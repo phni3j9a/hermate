@@ -14,6 +14,7 @@ import { HubSearch } from './HubSearch';
 import { CardPlaceholder, ReorderCell, useReorder } from './ReorderCell';
 
 const GAP = 12;
+const LABEL_HEIGHT = 22;
 
 const onMove = (from: number, to: number) => moveLayout('hubCardOrder', from, to);
 
@@ -30,9 +31,9 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const open = (id: FeatureId) => navigation.navigate('Main', featureLink(pinnedTabs, id));
   const done = () => setMode(null);
   // Use the tallest measured label for every row; invalidate it when wrapping changes.
-  const [measure, setMeasure] = useState({ width, fontScale, height: 24 });
-  const labelHeight = measure.width === width && measure.fontScale === fontScale ? measure.height : 24;
-  const cardWidth = (width - 32 - GAP) / 2, cardHeight = 96 + labelHeight;
+  const [measure, setMeasure] = useState({ width, fontScale, height: LABEL_HEIGHT });
+  const labelHeight = measure.width === width && measure.fontScale === fontScale ? measure.height : LABEL_HEIGHT;
+  const cardWidth = (width - 32 - GAP) / 2, cardHeight = 86 + labelHeight;
   const [dragging, setDragging] = useState(false);
   const scroll = useNativeGesture();
   const drag = useReorder(editing, hubCardOrder, cardWidth + GAP, cardHeight + GAP, onMove, setDragging);
@@ -50,24 +51,22 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
             const waiting = id === 'bots' && attention;
             const label = `${feature.label}${pinned ? '、ピン留め済み' : ''}${waiting ? '、要対応あり' : ''}`;
             const card = (
-                <Card>
-                  <View style={{ padding: 16, gap: 20, minHeight: cardHeight, justifyContent: 'space-between' }}>
-                    <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: theme.blue_t, alignItems: 'center', justifyContent: 'center' }}>
-                      <View>
-                        <AppIcon name={feature.rest} size={24} strokeWidth={2} color={theme.blue} />
-                        {waiting && <AttentionDot border={theme.blue_t} />}
-                      </View>
+              <Card style={{ boxShadow: editing ? undefined : theme.elevSoft }}>
+                <View style={{ padding: 16, minHeight: cardHeight, justifyContent: 'space-between' }}>
+                  <Text style={{ color: theme.fg, fontSize: 16, lineHeight: LABEL_HEIGHT, ...fontStyle('600') }}
+                    onLayout={({ nativeEvent: { layout: { height } } }) => setMeasure(prev => ({ width, fontScale,
+                      height: Math.max(height, prev.width === width && prev.fontScale === fontScale ? prev.height : LABEL_HEIGHT) }))}>
+                    {feature.label}
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <View>
+                      <AppIcon name={feature.rest} size={24} strokeWidth={1.85} color={theme.fg2} />
+                      {waiting && <AttentionDot border={theme.surface} />}
                     </View>
-                    {(editing || pinned) && <View style={{ position: 'absolute', top: 14, right: 14 }}>
-                      <AppIcon name={editing ? 'grip-horizontal' : 'pin'} size={editing ? 18 : 16} color={theme.fg2} />
-                    </View>}
-                    <Text style={{ color: theme.fg, fontSize: 16, lineHeight: 24, ...fontStyle('600') }}
-                      onLayout={({ nativeEvent: { layout: { height } } }) => setMeasure(prev => ({ width, fontScale,
-                        height: Math.max(height, prev.width === width && prev.fontScale === fontScale ? prev.height : 24) }))}>
-                      {feature.label}
-                    </Text>
+                    {editing && <AppIcon name="grip-horizontal" size={18} color={theme.fg2} />}
                   </View>
-                </Card>
+                </View>
+              </Card>
             );
             return editing ? (
               <ReorderCell key={id} drag={drag} index={index} width={cardWidth} height={cardHeight} scroll={scroll}

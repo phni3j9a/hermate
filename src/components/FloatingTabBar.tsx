@@ -2,15 +2,15 @@
 // with a single soft active pill gliding between tabs on the UI thread via Reanimated springs.
 // Plus the attention flag of a tab and the room screens leave for the dock.
 import React, { useContext, useEffect, useRef, useSyncExternalStore } from 'react';
-import { View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { useTheme } from '../theme';
+import { fontStyle, useTheme } from '../theme';
 import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from '../features/hub/HubControls';
 import { ReorderCell, useReorder } from '../features/hub/ReorderCell';
-import { featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
+import { MAX_TAB_WIDTH, featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
 import { LayoutEdit } from '../navigation/hub-mode';
 import { usePrefs } from '../storage/prefs-store';
 import { AppIcon } from './AppIcon';
@@ -107,6 +107,12 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
     else place();
   }, [active, pillWidth, cellWidth, selectedPin]); // a cell laid out later places it from onLayout
   const pill = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateX: x.value }] }));
+  const { held, target } = drag;
+  const placeholder = useAnimatedStyle(() => ({
+    opacity: held.value ? 1 : 0,
+    transform: [{ translateX: target.value * cellWidth + (cellWidth - pillWidth) / 2 }],
+  }));
+  const pillShape = { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: pillWidth, height: PILL_H, borderRadius: PILL_H / 2 } as const;
   return (
     <View
       pointerEvents="box-none"
@@ -122,7 +128,9 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
           : { backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }),
       }}
     >
-      {editing && <View onStartShouldSetResponder={() => true} style={{ height: 56, justifyContent: 'center', alignItems: 'center' }}>
+      {editing && <View onStartShouldSetResponder={() => true} style={{ height: 56, width: '100%', maxWidth: MAX_TAB_WIDTH,
+        alignSelf: 'center', flexDirection: 'row', paddingHorizontal: 16, gap: 12, alignItems: 'center' }}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: theme.fg }}>タブを並べ替え</Text>
         <PillButton label="完了" onPress={() => setMode(null)} />
       </View>}
       <View
@@ -137,12 +145,15 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
         <Animated.View
           pointerEvents="none"
           style={[
-            { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: pillWidth, height: PILL_H },
-            { borderRadius: PILL_H / 2, backgroundColor: theme.navpill, display: carried ? 'none' : 'flex' },
+            pillShape,
+            { backgroundColor: theme.navpill, display: carried ? 'none' : 'flex' },
             pill,
           ]}
         />
-        {editing && <View pointerEvents="none" style={{ flex: pinnedTabs.length }} />}
+        {editing && <>
+          <Animated.View pointerEvents="none" style={[pillShape, { backgroundColor: theme.fill }, placeholder]} />
+          <View pointerEvents="none" style={{ flex: pinnedTabs.length }} />
+        </>}
         {visible.map((route, i) => {
           const id = featureOfRoute(route.name);
           const tab = id ? FEATURES[id] : HUB;

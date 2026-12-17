@@ -50,14 +50,14 @@ assert.deepEqual(moveItem([], 0, 5), []);
 assert.deepEqual(moveItem(full, -1, 99), ['bots', 'settings', 'rateLimits', 'chat']);
 assert.deepEqual(full, ['chat', 'bots', 'settings', 'rateLimits']);
 
-const grid = (x: number, y: number) => dragSlotAt(x, y, 186.5, 132, 5);
+const grid = (x: number, y: number) => dragSlotAt(x, y, 186.5, 120, 5);
 assert.equal(grid(-500, -500), 0);
-assert.equal(grid(93, 65), 0);
-assert.equal(grid(94, 65), 1);
-assert.equal(grid(-1, 67), 2);
-assert.equal(grid(500, 132), 3);
-assert.equal(grid(0, 264), 4);
-assert.equal(grid(186.5, 264), 4); // empty sixth slot
+assert.equal(grid(93, 59), 0);
+assert.equal(grid(94, 59), 1);
+assert.equal(grid(-1, 61), 2);
+assert.equal(grid(500, 120), 3);
+assert.equal(grid(0, 240), 4);
+assert.equal(grid(186.5, 240), 4); // empty sixth slot
 assert.equal(grid(500, 500), 4);
 for (const pinned of [1, 2, 3, 4]) {
   const { cellWidth } = tabBarGeometry(pinned + 1, 393);
@@ -83,7 +83,14 @@ assert.equal(hubAttention(defaults, { bots: true }), false);
 assert.equal(hubAttention(['chat'], { bots: false }), false);
 assert.equal(hubAttention(['chat'], { bots: true }), true);
 
-for (const width of [320, 393, 768]) {
+for (const width of [768, 800, 1024]) {
+  for (let n = 2; n <= 5; n++) {
+    const { marginHorizontal, cellWidth } = tabBarGeometry(n, width);
+    assert.equal(cellWidth * n, 480);
+    assert.equal(marginHorizontal, (width - 480) / 2);
+  }
+}
+for (const width of [320, 393]) {
   const three = tabBarGeometry(3, width);
   assert.equal(three.marginHorizontal, 38);
   assert.equal(three.pillWidth, 68);

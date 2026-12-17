@@ -79,10 +79,10 @@ function Row({ icon, label, onPress, hint, disabled, expanded, accessibilityLabe
   return (
     <PressableRow onPress={onPress} disabled={disabled} accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, expanded }}
       style={{ minHeight: 48, borderRadius: 16, flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 6, alignItems: 'center', gap: 12 }}>
-      <AppIcon name={icon} size={20} color={color} />
+      <AppIcon name={icon} size={20} color={theme.fg2} />
       <View style={{ flex: 1 }}>
         <Text style={{ color, fontSize: 15, lineHeight: 22, ...fontStyle('500') }}>{label}</Text>
-        {hint && <Text style={{ color, fontSize: 12, lineHeight: 18, ...fontStyle() }}>{hint}</Text>}
+        {hint && <Text style={{ color: theme.fg2, fontSize: 12, lineHeight: 18, ...fontStyle('400') }}>{hint}</Text>}
       </View>
       {expanded !== undefined && <Animated.View style={rotation}><AppIcon name="chevron-down" size={16} color={theme.fg2} /></Animated.View>}
     </PressableRow>
@@ -103,8 +103,9 @@ function LayoutMenu({ id, anchor, align, visible, kind, close }: Menu & { kind: 
     void updatePrefs(p => ({ pinnedTabs: patch(p.pinnedTabs) })).catch(() => {});
   };
   return (
-    <FloatingPopover visible={visible} anchor={anchor} align={align} onClose={dismiss} accessibilityLabel={FEATURES[id].label}>
-      <ScrollView contentContainerStyle={{ padding: 6 }}>
+    <FloatingPopover visible={visible} anchor={anchor} align={kind === 'tabs' ? 'center' : align} width={expanded ? 260 : 248}
+      expandable={card.kind === 'replace'} onClose={dismiss} accessibilityLabel={FEATURES[id].label}>
+      <ScrollView style={expanded && { maxHeight: 288 }} contentContainerStyle={{ padding: 6 }}>
         {card.kind === 'pinned' ? (
           <Row icon="pin-off" label="タブバーから外す" disabled={!card.canUnpin} hint={card.canUnpin ? undefined : 'ピン留めは最低1つ必要です'}
             onPress={() => change(list => unpinFeature(list, id))} />

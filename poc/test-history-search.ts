@@ -1,8 +1,43 @@
 import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/api';
-import { mergeSessions, normalizeHttpSession } from '../src/features/chat/logic/history';
+import { highlight, mergeSessions, normalizeHttpSession, snippetParts } from '../src/features/chat/logic/history';
 import { moveHit, threadHits } from '../src/features/chat/logic/thread-search';
 import { buildRows } from '../src/features/chat/thread/rows';
+
+assert.deepEqual(highlight('㍿ＡＢＣ例', 'abc'), [
+  { text: '㍿', hit: false }, { text: 'ＡＢＣ', hit: true }, { text: '例', hit: false },
+]);
+assert.deepEqual(snippetParts('>>>[**検索**](https://example.org)<<<', '別'), [{ text: '検索', hit: true }]);
+
+const markedTexts = (raw: string, query: string) => snippetParts(raw, query).filter(p => p.hit).map(p => p.text);
+assert.deepEqual(markedTexts('Use `*.ts` here', '*.ts'), ['*.ts']);
+assert.deepEqual(markedTexts('[公式](https://example.org)', 'example.org'), ['example.org']);
+assert.deepEqual(markedTexts('[>>>公式](https://example.org<<<) and >>>別<<<', '別'), ['公式 https://example.org', '別']);
+assert.equal(snippetParts('Error:\\n# Details', 'Details').map(p => p.text).join(''), 'Error: Details');
+const path = 'C:\\Program Files\\nodejs\\tools';
+assert.equal(snippetParts(path, 'nodejs', 24).map(p => p.text).join(''), path);
+assert.deepEqual(markedTexts(path, 'nodejs'), ['nodejs']);
+const start = performance.now();
+assert.deepEqual(markedTexts('start' + '\\n'.repeat(20_000) + 'target', 'target'), ['target']);
+assert(performance.now() - start < 100, 'Markdown cleanup should not rescan blank lines');
+const links = performance.now();
+assert.deepEqual(markedTexts('[x](\\n'.repeat(12_500) + 'target', 'target'), ['target']);
+assert.deepEqual(markedTexts('[x]('.repeat(12_500) + 'target', 'target'), ['target']);
+assert(performance.now() - links < 100, 'Unclosed links should not rescan the rest of the text');
+assert.deepEqual(markedTexts('C:\\Program Files (x86)\\resources\\README', 'resources'), ['resources']);
+assert.deepEqual(markedTexts('src\\router.ts', 'router'), ['router']);
+assert.deepEqual(markedTexts('[2025. Release](url)', '2025'), ['2025']);
+
+const { Segmenter } = Intl;
+try {
+  Object.assign(Intl, { Segmenter: undefined });
+  const fallback = await import('../src/features/chat/logic/history.ts?fallback');
+  const england = '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}';
+  const tail = 'a'.repeat(31) + england;
+  assert.equal(fallback.snippetParts(`hit${tail}x`, 'hit').at(-1)?.text, `${tail}…`);
+} finally {
+  Object.assign(Intl, { Segmenter });
+}
 
 const session = (id: string, title = id) => normalizeHttpSession({ id, title });
 const head = [session('a'), session('b')];

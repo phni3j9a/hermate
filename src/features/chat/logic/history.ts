@@ -88,36 +88,118 @@ export function relativeTime(ms: number, now = new Date()) {
         ? `${Math.floor(mins / 60)}時間前`
         : new Date(ms).toLocaleDateString('ja-JP');
 }
-export function highlight(text: string, query: string) {
-  const parts: { text: string; hit: boolean }[] = [];
-  let i = 0;
-  if (query.trim())
-    for (const m of text.matchAll(new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'))) {
-      if (m.index > i) parts.push({ text: text.slice(i, m.index), hit: false });
-      parts.push({ text: m[0], hit: true });
-      i = m.index + m[0].length;
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
+function graphemes(text: string) {
+  if (segmenter) return Array.from(segmenter.segment(text), s => s.segment);
+  const chars: string[] = [];
+  for (const ch of text) {
+    const last = chars.at(-1);
+    if (last && (last.endsWith('\u200d') || /[\p{M}\u200d\uff9e\uff9f\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]/u.test(ch)
+      || (/^\p{Regional_Indicator}$/u.test(last) && /\p{Regional_Indicator}/u.test(ch)))) chars[chars.length - 1] += ch;
+    else chars.push(ch);
+  }
+  return chars;
+}
+
+type Range = { start: number; end: number };
+const fold = (s: string) => s.normalize('NFKC').toLowerCase();
+function matches(chars: string[], query: string, marked: Range[] = []) {
+  // Map raw FTS offsets or folded UTF-16 units back to whole graphemes, even for expansions like ㍿.
+  const text = marked.length ? chars.join('') : fold(chars.join(''));
+  const index: number[] = [];
+  chars.forEach((ch, i) => {
+    const length = marked.length ? ch.length : fold(ch).length;
+    for (let j = 0; j < length; j++) index.push(i);
+  });
+  // NFKC can compose adjacent graphemes (ㄱ + ㅏ → 가). Map via their decomposed units instead.
+  const ends: number[] = [];
+  if (index.length !== text.length) {
+    index.length = 0;
+    const units: number[] = [];
+    chars.forEach((ch, i) => {
+      for (const _ of fold(ch).normalize('NFKD')) units.push(i);
+    });
+    let offset = 0;
+    for (const ch of text) {
+      const start = units[offset];
+      offset += Array.from(ch.normalize('NFKD')).length;
+      for (let j = 0; j < ch.length; j++) {
+        index.push(start);
+        ends.push(units[offset - 1]);
+      }
     }
-  if (i < text.length) parts.push({ text: text.slice(i), hit: false });
+  }
+  const hits: Range[] = [];
+  const add = (from: number, to: number) => {
+    const start = index[from], end = (ends[to - 1] ?? index[to - 1]) + 1;
+    const last = hits.at(-1);
+    if (last && start < last.end) last.end = end;
+    else hits.push({ start, end });
+  };
+  const needle = fold(query.trim());
+  if (marked.length) marked.forEach(m => add(m.start, m.end));
+  else if (needle) {
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) add(at, at + needle.length);
+  }
+  return hits;
+}
+
+function partsFor(chars: string[], hits: Range[], from = 0, to = chars.length) {
+  const parts: { text: string; hit: boolean }[] = [];
+  let i = from;
+  const plain = (end: number) => {
+    const text = (i === from && from ? '…' : '') + chars.slice(i, end).join('') + (end === to && to < chars.length ? '…' : '');
+    if (text) parts.push({ text, hit: false });
+  };
+  for (const { start, end } of hits) {
+    if (start >= to) break;
+    plain(start);
+    i = Math.min(end, to);
+    parts.push({ text: chars.slice(start, i).join(''), hit: true });
+  }
+  plain(to);
   return parts;
 }
 
-/** Prefer Hermes' FTS markers; otherwise start a little before the first match. */
-export function snippetParts(raw: string, query: string) {
-  const text = raw.replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
-  if (text.includes('>>>')) {
-    const parts: { text: string; hit: boolean }[] = [];
-    let i = 0;
-    for (const m of text.matchAll(/>>>([\s\S]*?)<<</g)) {
-      if (m.index > i) parts.push({ text: text.slice(i, m.index), hit: false });
-      if (m[1]) parts.push({ text: m[1], hit: true });
-      i = m.index + m[0].length;
-    }
-    if (i < text.length) parts.push({ text: text.slice(i), hit: false });
-    return parts;
-  }
-  const at = text.toLowerCase().indexOf(query.trim().toLowerCase());
-  const from = at > 16 ? at - 12 : 0;
-  return highlight((from ? '…' : '') + text.slice(from), query);
+export function highlight(text: string, query: string) {
+  const chars = graphemes(text);
+  return partsFor(chars, matches(chars, query));
+}
+
+export function snippetParts(raw: string, query: string, before = 12) {
+  const literals: string[] = [];
+  const keep = (value: string) => `\u0000${literals.push(value) - 1}\u0000`;
+  const restore = (value: string) => value.replace(/\u0000(\d+)\u0000/g, (_, i) => literals[i]);
+  const needle = fold(query.trim());
+  const markdown = raw.replace(/>>>([\s\S]*?)<<</g, '\u0001$1\u0002')
+    .replace(/\u0000|`([^`\n]+)`/g, (token, code) => keep(code ?? token))
+    // A drive starts at a word boundary; extend paths across a space only before another segment with a backslash.
+    // shortcut: a lone `\r` stays literal and relative paths like `src\nodes` still lose `\n`; upgrade if such paths show up in results.
+    .replace(/(?:\b|\\r\\n|\\[nt])([A-Za-z]:\\\S*(?: [^\s\\]+\\\S*)*)|\\\\\S*|\\r\\n|\\[nt]/g,
+      (token, path) => path ? (token === path ? path : `\n${path}`) : token.startsWith('\\\\') ? token : '\n')
+    // Line-start syntax before links, so a link label like `[2025. Release]` is not read as a list item.
+    .replace(/^[ \t]*(?:>+[ \t]*)?(?:#{1,6}|[-+*]|\d+[.)])[ \t]+|^[ \t]*>+[ \t]*/gm, '')
+    // The destination stops at brackets/whitespace so unclosed `[x](` runs stay linear.
+    .replace(/!?\[([^\[\]\n]*)\]\(([^()\[\]\s]*)\)/g, (_, label, destination) => {
+      const url = restore(destination);
+      return /[\u0001\u0002]/.test(url) || (needle && fold(url).includes(needle)) ? `${label} ${keep(url)}` : label;
+    })
+    .replace(/^(?=[ |:\t-]*---)[ |:\t-]+$/gm, ' ').replace(/\|/g, ' ')
+    .replace(/[`*]|~~|__|\b_([^_\n]+)_\b/g, '$1');
+  const cleaned = restore(markdown).replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
+  // Remove markers before segmenting: a server match can end inside a combining sequence.
+  const marked: Range[] = [];
+  let removed = 0;
+  const text = cleaned.replace(/\u0001(.*?)\u0002/g, (_, hit, offset) => {
+    const start = offset - removed;
+    if (hit) marked.push({ start, end: start + hit.length });
+    removed += 2;
+    return hit;
+  });
+  const chars = graphemes(text);
+  const hits = matches(chars, query, marked);
+  const first = hits[0];
+  return partsFor(chars, hits, first ? Math.max(0, first.start - before) : 0, first ? first.end + 32 : 44);
 }
 
 export function snippetAround(text: string, query: string, radius = 36) {
