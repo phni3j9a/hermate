@@ -39,7 +39,8 @@ assert.deepEqual(snippetParts('...a\n>>>答え<<<...', '別'), [
 ]);
 assert.deepEqual(snippetParts('A+B', 'a+b'), [{ text: 'A+B', hit: true }]);
 
-for (const [text, query] of [['ＡＢＣ', 'abc'], ['abc', 'ＡＢＣ'], ['ﾎﾞｯﾄ', 'ボット'], ['㍿', '株式会社']]) {
+for (const [text, query] of [['ＡＢＣ', 'abc'], ['abc', 'ＡＢＣ'], ['ﾎﾞｯﾄ', 'ボット'], ['㍿', '株式会社'], ['ΟΣ', 'ΟΣ'], ['ㄱㅏ', '가']]) {
+  assert(matchesQuery(query, text));
   assert.deepEqual(highlight(`🎵${text}!`, query).filter(p => p.hit), [{ text, hit: true }]);
   assert.deepEqual(snippetParts(text, query), [{ text, hit: true }]);
 }
@@ -55,6 +56,9 @@ const session = normalizeHttpSession({ id: 'a', title: ' ', snippet: '**>>>答�
 const untitled = chatResult(session, '答え');
 assert.equal(untitled.title, '答え');
 assert.equal(untitled.snippet, undefined);
+const pinned = chatResult({ ...session, pinned: true, preview: '前'.repeat(30) + '答え' }, '答え');
+assert.deepEqual(pinned.titleParts, [{ text: '…前前前前前前', hit: false }, { text: '答え', hit: true }]);
+assert.equal(pinned.snippet, undefined);
 assert.equal(chatResult({ ...session, title: '会話' }, '答え').snippet, session.preview);
 
 const run = limitedSearch(3), generation = searchGeneration();

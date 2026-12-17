@@ -94,7 +94,7 @@ function graphemes(text: string) {
   const chars: string[] = [];
   for (const ch of text) {
     const last = chars.at(-1);
-    if (last && (last.endsWith('\u200d') || /[\p{M}\u200d\uff9e\uff9f\u{1f3fb}-\u{1f3ff}]/u.test(ch)
+    if (last && (last.endsWith('\u200d') || /[\p{M}\u200d\uff9e\uff9f\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]/u.test(ch)
       || (/^\p{Regional_Indicator}$/u.test(last) && /\p{Regional_Indicator}/u.test(ch)))) chars[chars.length - 1] += ch;
     else chars.push(ch);
   }
@@ -105,15 +105,33 @@ type Range = { start: number; end: number };
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 function matches(chars: string[], query: string, marked: Range[] = []) {
   // Map raw FTS offsets or folded UTF-16 units back to whole graphemes, even for expansions like ㍿.
+  const text = marked.length ? chars.join('') : fold(chars.join(''));
   const index: number[] = [];
-  let text = '';
   chars.forEach((ch, i) => {
-    text += marked.length ? ch : fold(ch);
-    while (index.length < text.length) index.push(i);
+    const length = marked.length ? ch.length : fold(ch).length;
+    for (let j = 0; j < length; j++) index.push(i);
   });
+  // NFKC can compose adjacent graphemes (ㄱ + ㅏ → 가). Map via their decomposed units instead.
+  const ends: number[] = [];
+  if (index.length !== text.length) {
+    index.length = 0;
+    const units: number[] = [];
+    chars.forEach((ch, i) => {
+      for (const _ of fold(ch).normalize('NFKD')) units.push(i);
+    });
+    let offset = 0;
+    for (const ch of text) {
+      const start = units[offset];
+      offset += Array.from(ch.normalize('NFKD')).length;
+      for (let j = 0; j < ch.length; j++) {
+        index.push(start);
+        ends.push(units[offset - 1]);
+      }
+    }
+  }
   const hits: Range[] = [];
   const add = (from: number, to: number) => {
-    const start = index[from], end = index[to - 1] + 1;
+    const start = index[from], end = (ends[to - 1] ?? index[to - 1]) + 1;
     const last = hits.at(-1);
     if (last && start < last.end) last.end = end;
     else hits.push({ start, end });
@@ -149,13 +167,23 @@ export function highlight(text: string, query: string) {
 }
 
 export function snippetParts(raw: string, query: string, before = 12) {
-  const cleaned = raw.replace(/>>>([\s\S]*?)<<</g, '\u0001$1\u0002')
-    // Decode escaped whitespace except inside drive/UNC paths or doubled backslashes.
-    .replace(/[A-Za-z]:\\\S+|\\\\\S*|\\r\\n|\\[nt]/g, token => token.startsWith('\\\\') || token[1] === ':' ? token : '\n')
-    .replace(/^\s*(?:>+\s*)?(?:#{1,6}|[-+*]|\d+[.)])\s+|^\s*>+\s*/gm, '')
-    .replace(/!?\[([^\]\n]*)\]\(([^)\n]*)\)/g, (_, label, url) => url.includes('\u0001') ? `${label} ${url}` : label)
+  const literals: string[] = [];
+  const keep = (value: string) => `\u0000${literals.push(value) - 1}\u0000`;
+  const restore = (value: string) => value.replace(/\u0000(\d+)\u0000/g, (_, i) => literals[i]);
+  const needle = fold(query.trim());
+  const markdown = raw.replace(/>>>([\s\S]*?)<<</g, '\u0001$1\u0002')
+    .replace(/\u0000|`([^`\n]+)`/g, (token, code) => keep(code ?? token))
+    .replace(/!?\[([^\[\]\n]*)\]\(([^)\n]*)\)/g, (_, label, destination) => {
+      const url = restore(destination);
+      return /[\u0001\u0002]/.test(url) || (needle && fold(url).includes(needle)) ? `${label} ${keep(url)}` : label;
+    })
+    // A drive starts at a word boundary; extend paths across a space only before another segment with a backslash.
+    .replace(/(?:\b|\\r\\n|\\[ntr])([A-Za-z]:\\\S*(?: [^\s\\]+\\\S*)*)|\\\\\S*|\\r\\n|\\[ntr]/g,
+      (token, path) => path ? (token === path ? path : `\n${path}`) : token.startsWith('\\\\') ? token : '\n')
+    .replace(/^[ \t]*(?:>+[ \t]*)?(?:#{1,6}|[-+*]|\d+[.)])[ \t]+|^[ \t]*>+[ \t]*/gm, '')
     .replace(/^(?=[ |:\t-]*---)[ |:\t-]+$/gm, ' ').replace(/\|/g, ' ')
-    .replace(/[`*]|~~|__|\b_([^_\n]+)_\b/g, '$1').replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
+    .replace(/[`*]|~~|__|\b_([^_\n]+)_\b/g, '$1');
+  const cleaned = restore(markdown).replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
   // Remove markers before segmenting: a server match can end inside a combining sequence.
   const marked: Range[] = [];
   let removed = 0;

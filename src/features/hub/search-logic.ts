@@ -23,7 +23,7 @@ export interface Results { data: Result[]; loading?: boolean; warning?: string }
 
 export function chatResult(row: SessionSummary, query: string): Result {
   const named = !!row.title.trim();
-  const titleParts = named ? [] : snippetParts(row.preview, query, 6); // one line beside the date
+  const titleParts = named ? [] : snippetParts(row.preview, query, 6);
   const title = sessionTitle({ title: row.title.replace(/>>>|<<</g, ''), preview: titleParts.map(p => p.text).join('') });
   return { key: row.id, title, titleParts: titleParts.length ? titleParts : undefined, snippet: named ? row.preview : undefined,
     subtitle: row.pinned ? 'ピン留め' : dayLabel(row.lastActive), target: { storedSessionId: row.id } };

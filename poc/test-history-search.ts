@@ -9,6 +9,29 @@ assert.deepEqual(highlight('㍿ＡＢＣ例', 'abc'), [
 ]);
 assert.deepEqual(snippetParts('>>>[**検索**](https://example.org)<<<', '別'), [{ text: '検索', hit: true }]);
 
+const markedTexts = (raw: string, query: string) => snippetParts(raw, query).filter(p => p.hit).map(p => p.text);
+assert.deepEqual(markedTexts('Use `*.ts` here', '*.ts'), ['*.ts']);
+assert.deepEqual(markedTexts('[公式](https://example.org)', 'example.org'), ['example.org']);
+assert.deepEqual(markedTexts('[>>>公式](https://example.org<<<) and >>>別<<<', '別'), ['公式 https://example.org', '別']);
+assert.equal(snippetParts('Error:\\n# Details', 'Details').map(p => p.text).join(''), 'Error: Details');
+const path = 'C:\\Program Files\\nodejs\\tools';
+assert.equal(snippetParts(path, 'nodejs', 24).map(p => p.text).join(''), path);
+assert.deepEqual(markedTexts(path, 'nodejs'), ['nodejs']);
+const start = performance.now();
+assert.deepEqual(markedTexts('start' + '\\n'.repeat(20_000) + 'target', 'target'), ['target']);
+assert(performance.now() - start < 100, 'Markdown cleanup should not rescan blank lines');
+
+const { Segmenter } = Intl;
+try {
+  Object.assign(Intl, { Segmenter: undefined });
+  const fallback = await import('../src/features/chat/logic/history.ts?fallback');
+  const england = '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}';
+  const tail = 'a'.repeat(31) + england;
+  assert.equal(fallback.snippetParts(`hit${tail}x`, 'hit').at(-1)?.text, `${tail}…`);
+} finally {
+  Object.assign(Intl, { Segmenter });
+}
+
 const session = (id: string, title = id) => normalizeHttpSession({ id, title });
 const head = [session('a'), session('b')];
 const merged = mergeSessions(head, [session('b', 'old'), session('c'), session('c')], true);

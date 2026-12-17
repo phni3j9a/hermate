@@ -124,7 +124,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
       ListEmptyComponent={status === 'idle' ? (
         <EmptyState icon="search" title="ハブから検索" body={'チャットやボット、コネクタ、\n設定をまとめて検索できます。'} />
       ) : status === 'loading' ? (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
+        <View accessible accessibilityLabel="検索しています" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
       ) : <EmptyState icon="search" title="見つかりませんでした" />}
       renderSectionHeader={({ section }) => (
         <View style={{ paddingHorizontal: 16, height: 40, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -144,7 +144,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
               : item.icon ? <AppIcon name={item.icon} size={20} color={theme.fg2} /> : null}
             <View style={{ flex: 1, gap: 3 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text numberOfLines={1} style={{ flex: 1, color: theme.fg, fontSize: 16, lineHeight: 22, ...fontStyle('600') }}>{mark(item.titleParts ?? highlight(item.title, query))}</Text>
+                <Text numberOfLines={item.titleParts ? 2 : 1} style={{ flex: 1, color: theme.fg, fontSize: 16, lineHeight: 22, ...fontStyle('600') }}>{mark(item.titleParts ?? highlight(item.title, query))}</Text>
                 {!!item.subtitle && <Text numberOfLines={1} style={{ maxWidth: '45%', color: theme.fg2, fontSize: 12, lineHeight: 22, ...TABULAR_NUMS, ...fontStyle() }}>{item.subtitle}</Text>}
               </View>
               {!!line.length && <Text numberOfLines={2} style={{ color: theme.fg2, fontSize: 14, lineHeight: 22, ...fontStyle() }}>{mark(line)}</Text>}
