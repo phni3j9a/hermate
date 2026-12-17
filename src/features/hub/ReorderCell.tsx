@@ -99,10 +99,12 @@ export function ReorderCell({ drag, index, width, height, scroll, pillWidth, chi
     return { zIndex: lifted ? 1 : 0, transform: [
       { translateX: lifted ? x.value : withSpring((grid ? slot % 2 : slot) * stepX, spring) },
       { translateY: lifted ? y.value : withSpring(Math.floor(slot / 2) * stepY, spring) },
-      { scale: withSpring(lifted ? grid ? 1.04 : 1.06 : 1, SPRING_SNAPPY) },
+      { scale: withSpring(lifted ? grid ? 1.03 : 1.04 : 1, SPRING_SNAPPY) },
     ] };
   });
-  const lift = useAnimatedStyle(() => ({ opacity: held.value === id ? 1 : 0 }));
+  const lift = useAnimatedStyle(() => grid
+    ? { boxShadow: held.value === id ? theme.elev2 : theme.elevSoft }
+    : { opacity: held.value === id ? 1 : 0 });
   const pill = { position: 'absolute', alignSelf: 'center', top: 6, width: pillWidth, height: 40, borderRadius: 20,
     backgroundColor: selected ? theme.navpill : theme.surface } as const;
   return (
@@ -110,7 +112,7 @@ export function ReorderCell({ drag, index, width, height, scroll, pillWidth, chi
       <Animated.View style={[{ position: 'absolute', top: 0, left: 0, width, height }, position]}>
         {selected && <View pointerEvents="none" style={pill} />}
         <Animated.View pointerEvents="none" style={[grid
-          ? { position: 'absolute', width, height, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev2 }
+          ? { position: 'absolute', width, height, borderRadius: 22, backgroundColor: theme.surface }
           : { ...pill, boxShadow: theme.elev }, lift]} />
         <View accessible {...accessibility} {...moveActions(index, order.length, onMove)}
           style={{ flex: 1, alignItems: grid ? 'stretch' : 'center', justifyContent: 'center' }}>{children}</View>

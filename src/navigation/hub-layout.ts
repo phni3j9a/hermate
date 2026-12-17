@@ -103,6 +103,7 @@ export function hubAttention(pinned: readonly FeatureId[], flags: { bots: boolea
   return flags.bots && !pinned.includes('bots');
 }
 
+export const MAX_TAB_WIDTH = 480;
 // [horizontal margin, preferred pill width] for 2–5 visible tabs, including Hub.
 const TAB_SIZES = [[72, 72], [38, 68], [24, 64], [16, 56]] as const;
 
@@ -111,7 +112,8 @@ export function tabBarGeometry(count: number, width: number) {
   const [margin, pill] = TAB_SIZES[tabs - 2];
   const available = Number.isFinite(width) ? Math.max(0, width) : 0;
   // Preserve 44dp touch targets before spending space on margins.
-  const marginHorizontal = Math.min(margin, Math.max(0, (available - tabs * 44) / 2));
+  const phoneMargin = Math.min(margin, Math.max(0, (available - tabs * 44) / 2));
+  const marginHorizontal = Math.max(phoneMargin, (available - MAX_TAB_WIDTH) / 2);
   const cellWidth = (available - 2 * marginHorizontal) / tabs;
   return { marginHorizontal, pillWidth: Math.max(0, Math.min(pill, cellWidth - 8)), cellWidth };
 }

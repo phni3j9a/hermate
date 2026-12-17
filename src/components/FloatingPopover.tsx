@@ -16,29 +16,36 @@ export interface FloatingPopoverProps {
   onClose: () => void;
   /** The control it hangs from, in window coordinates (measureInWindow). Centred on the screen without one. */
   anchor?: Box;
-  /** The panel edge that lines up with the same edge of the anchor. */
-  align?: 'left' | 'right';
+  align?: 'left' | 'center' | 'right';
+  /** Reserve the roomier side from the start so expanding content never flips the panel. */
+  expandable?: boolean;
   width?: number;
   children: React.ReactNode;
   accessibilityLabel?: string;
 }
 
 const MARGIN = 12;
-const GAP = 6;
+const GAP = 8;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
 
 /** Where a `w`×`h` panel goes inside the room [top0, bottom0] of a `screenW` wide screen: under the anchor when it
  * fits there, else on the side with more room, clamped 12 dp inside; `originX` is the anchor's middle on the panel. */
-function place(anchor: Box | undefined, align: 'left' | 'right', w: number, h: number, screenW: number, screenH: number, top0: number, bottom0: number) {
+function place(anchor: Box | undefined, align: FloatingPopoverProps['align'], w: number, h: number, screenW: number, expandable: boolean, top0: number, bottom0: number) {
   if (!anchor) return { left: (screenW - w) / 2, top: Math.max(top0, top0 + (bottom0 - top0 - h) / 2), below: true, originX: w / 2 };
-  const left = clamp(align === 'right' ? anchor.x + anchor.width - w : anchor.x, MARGIN, screenW - w - MARGIN);
-  const under = anchor.y + anchor.height + GAP;
-  const below = under + h <= bottom0 || bottom0 - under >= anchor.y - GAP - top0;
-  const top = clamp(below ? under : anchor.y - GAP - h, top0, bottom0 - h);
-  return { left, top, below, originX: clamp(anchor.x + anchor.width / 2 - left, 0, w) };
+  const offset = align === 'right' ? 1 : align === 'center' ? 0.5 : 0;
+  const left = clamp(anchor.x + (anchor.width - w) * offset, MARGIN, screenW - w - MARGIN);
+  const originX = clamp(anchor.x + anchor.width / 2 - left, 0, w);
+  const under = Math.max(top0, anchor.y + anchor.height + GAP);
+  const over = Math.min(bottom0, anchor.y - GAP);
+  const room = Math.max(bottom0 - under, over - top0);
+  // On very short screens, overlap the anchor rather than leave less than one usable row.
+  const reserve = expandable && room >= 60;
+  const below = (!expandable && under + h <= bottom0) || bottom0 - under >= over - top0;
+  if (reserve) return { left, originX, below, maxHeight: room, top: below ? under : undefined, bottomEdge: below ? undefined : over };
+  return { left, originX, below, top: clamp(below ? under : over - h, top0, bottom0 - h) };
 }
 
-export function FloatingPopover({ visible, onClose, anchor, align = 'left', width = 272, children, accessibilityLabel }: FloatingPopoverProps) {
+export function FloatingPopover({ visible, onClose, anchor, align = 'left', expandable = false, width = 272, children, accessibilityLabel }: FloatingPopoverProps) {
   const { theme } = useTheme();
   const hidden = useLockCovered();
   const win = useWindowDimensions();
@@ -53,7 +60,7 @@ export function FloatingPopover({ visible, onClose, anchor, align = 'left', widt
   const w = Math.min(width, win.width - 2 * MARGIN);
   const top0 = insets.top + MARGIN;
   const bottom0 = win.height - insets.bottom - MARGIN;
-  const { left, top, below, originX } = place(anchor, align, w, h, win.width, win.height, top0, bottom0);
+  const { left, top, bottomEdge, maxHeight, below, originX } = place(anchor, align, w, h, win.width, expandable, top0, bottom0);
   const lift = below ? -6 : 6;
   const pop = useAnimatedStyle(() => ({
     opacity: Math.min(progress.value, 1),
@@ -74,11 +81,10 @@ export function FloatingPopover({ visible, onClose, anchor, align = 'left', widt
               position: 'absolute',
               left,
               top,
+              bottom: bottomEdge === undefined ? undefined : win.height - bottomEdge,
               width: w,
-              maxHeight: bottom0 - top0,
+              maxHeight: maxHeight ?? bottom0 - top0,
               borderRadius: 20,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: theme.line,
               backgroundColor: theme.surface,
               boxShadow: theme.elev2,
               transformOrigin: [originX, below ? 0 : h, 0],
