@@ -153,12 +153,12 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 
 | パス | 内容 |
 | --- | --- |
-| `src/features/browser/` | `store.ts`（セッション別タブ・URL 検証）、`navigation.ts`（遷移制限・表示名）、`bridge.ts`（Gateway 連携）、`reader.ts`（本文抽出）、`BrowserHost.tsx`（常駐 WebView・全画面操作）、`PreviewMiniBar.tsx`（チャット内のミニバー） |
+| `src/features/browser/` | `store.ts`（セッション別タブ・URL 検証）、`navigation.ts`（遷移制限・履歴・ダウンロード拒否時の表示・表示名）、`bridge.ts`（Gateway 連携）、`reader.ts`（本文抽出）、`BrowserHost.tsx`（常駐 WebView・全画面操作）、`PreviewMiniBar.tsx`（チャット内のミニバー） |
 
 - `preview.open` で実行中のセッションにタブを開き、`preview.close` で指定 URL の1タブ（現在の URL を優先し、なければ開いたときの URL で照合）を閉じます。URL が空または省略された場合は同セッションの全タブを閉じます。通常 Chat / Bot Chat の入力欄上のミニバーから全画面に切り替えられます。チャットに戻っても画面を移動しても、開いているタブは WebView を維持します。
 - `preview.read` は対象の通常 Chat / Bot Chat を表示中（ブラウザ全画面を含む）に限り、選択中のタブから URL・タイトル・本文を返します。チャットを離れたとき、アプリが非アクティブになったとき、アプリロックで画面が隠れたときは進行中の要求も辞退します。本文は `start` / `count` で範囲指定でき、既定・上限は 24,000 文字です。Gateway に `clientIdentity` の `kind: 'mobile'` を通知し、対象タブがない場合や未対応の要求は `4404` で辞退します。
 - URL は HTTP / HTTPS のみ受け付け、localhost は拒否します。Android のネットワーク設定が平文 HTTP を制限するため、公開ページには HTTPS を使ってください。Gateway の認証情報（`credentials: 'omit'` と SecureStore）は WebView に渡しません。`preview.act`、localhost・ローカルファイルのプレビューは第2弾以降の対象です。
-- Android ではサイトへのマイク・カメラ・位置情報の許可を拒否し、ダウンロードはブロックして通知します。別アカウントへの切替時・サインアウト時・ブラウザデータの所有者が不明な場合に Cookie・サイトデータ・HTTP キャッシュを消去します。同じアカウントでの再起動や再認証では保持します。消去中の `preview.open` は通知して破棄するため、完了後に再度開いてください。
+- Android ではサイトへのマイク・カメラ・位置情報の許可を拒否し、ダウンロードはブロックして通知します。タブで最初に開いた URL がダウンロードの場合は、エラー画面から外部ブラウザで開くか再読み込みできます。閲覧中のリンクがダウンロードの場合は元のページに留まります。別アカウントへの切替時・サインアウト時・ブラウザデータの所有者が不明な場合に Cookie・サイトデータ・HTTP キャッシュを消去します。同じアカウントでの再起動や再認証では保持します。消去中の `preview.open` は通知して破棄するため、完了後に再度開いてください。
 
 ### 既知の制限
 

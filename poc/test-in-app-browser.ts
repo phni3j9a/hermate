@@ -1,6 +1,6 @@
 // bun poc/test-in-app-browser.ts — the only network peer is the ephemeral gateway below.
 import assert from 'node:assert/strict';
-import { blockedNavigation, pageTitle } from '../src/features/browser/navigation';
+import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageReader } from '../src/features/browser/bridge';
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
@@ -18,6 +18,29 @@ for (const input of ['javascript:void(0)', 'file:///etc', 'data:text/plain,test'
     '[::1]', '[::]', '[::ffff:127.0.0.1]'].map(host => 'http://' + host)]) {
   assert('reason' in validateBrowserUrl(input), input);
 }
+
+const view = { key: 0, tag: 17 };
+assert(isCurrentView(view, view));
+assert(!isCurrentView(null, view)); // closed while harden was pending
+assert(!isCurrentView({ ...view, key: 1 }, view));
+assert(!isCurrentView({ ...view, tag: 19 }, view));
+
+const stale = { canGoBack: true, canGoForward: true };
+const neither = { canGoBack: false, canGoForward: false };
+assert.deepEqual(navigationHistory('dirty', stale), { phase: 'dirty', ...neither });
+const cleared = navigationHistory('cleared', stale); // initial onLoadStart
+assert.deepEqual(cleared, { phase: 'cleared', ...neither });
+assert.deepEqual(navigationHistory(cleared.phase, stale), cleared); // pushState before onLoadEnd
+const ended = navigationHistory('ending', stale); // onLoadEnd followed by the same event
+assert.deepEqual(ended, { phase: 'trusted', ...neither });
+for (const canGoBack of [true, false]) {
+  const flags = { canGoBack, canGoForward: !canGoBack };
+  assert.deepEqual(navigationHistory(ended.phase, flags), { phase: 'trusted', ...flags });
+}
+const initialDownload = downloadBlocked(false);
+assert.equal(initialDownload.loading, false);
+assert.match(initialDownload.error!, /ダウンロード/);
+assert.deepEqual(downloadBlocked(true), { loading: false }); // preserve the displayed URL, title and error
 
 const store = new BrowserStore(), snap = store.getSnapshot;
 const first = store.open('s', url)!;

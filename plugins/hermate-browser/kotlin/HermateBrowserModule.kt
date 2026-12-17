@@ -1,14 +1,15 @@
 package __APP_PACKAGE__.browser
 
 import android.graphics.Bitmap
+import android.view.Choreographer
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
-import android.widget.Toast
 import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -74,13 +75,24 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
 
   @ReactMethod
   fun harden(viewTag: Int, promise: Promise) {
-    reactApplicationContext.runOnUiQueueThread {
-      try {
+    fun attempt(remaining: Int) {
+      // Fabric can deliver onLayout before the wrapper is resolvable.
+      val wrapper = try {
         val manager = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, viewTag)
-        val wrapper = manager?.resolveView(viewTag) as? RNCWebViewWrapper
-        val view = requireNotNull(wrapper).webView
+        manager?.resolveView(viewTag) as? RNCWebViewWrapper
+      } catch (_: Exception) { null }
+      if (wrapper == null) {
+        if (remaining > 0) Choreographer.getInstance().postFrameCallback { attempt(remaining - 1) }
+        else promise.reject("E_BROWSER_HARDEN", "Unable to resolve browser view")
+        return
+      }
+      try {
+        val view = wrapper.webView
         view.setDownloadListener { _, _, _, _, _ ->
-          Toast.makeText(view.context, "ダウンロードはブロックしました。外部ブラウザで開いてください", Toast.LENGTH_LONG).show()
+          view.stopLoading()
+          reactApplicationContext.emitDeviceEvent("HermateBrowserDownloadBlocked", Arguments.createMap().apply {
+            putInt("viewTag", viewTag)
+          })
         }
         view.webChromeClient?.onHideCustomView()
         // RNCWebView's setter also installs its progress filter.
@@ -98,5 +110,6 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
         promise.reject("E_BROWSER_HARDEN", "Unable to secure browser view")
       }
     }
+    reactApplicationContext.runOnUiQueueThread { attempt(120) }
   }
 }
