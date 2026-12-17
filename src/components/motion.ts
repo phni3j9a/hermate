@@ -58,8 +58,9 @@ export function useSpringPresence(visible: boolean, spring: WithSpringConfig = S
 }
 
 // ---- the older JS-driven helpers (feature screens) ----
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
+/** `initial`: the value until the system answers (e.g. Reanimated's launch snapshot). */
+export function useReducedMotion(initial = false): boolean {
+  const [reduced, setReduced] = useState(initial);
   useEffect(() => {
     let live = true;
     void AccessibilityInfo.isReduceMotionEnabled().then((v) => live && setReduced(v));

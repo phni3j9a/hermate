@@ -75,7 +75,8 @@ bun poc/test-routines-inbox.ts  # ルーティンの命名・スケジュール�
 bun poc/test-routines-management.ts  # ルーティンの編集・今すぐ実行/中止・詳細設定・配信先と HTTP 書き込みガード
 bun poc/test-bots-logic.ts      # BotMeta の CAS 再試行、一覧のセクション分け・絞り込み・未読、正規 Bot Chat の開き方、ルーティン配信の判定（N-3）
 bun poc/test-bot-chat-parity.ts  # Bot Chat の送信照合・同一 ID での再試行・履歴復元・コンテキスト・圧縮
-bun poc/test-bot-live-status.ts  # Bot Chat の進捗文・表示時間・途中コメントの重複防止・完了時と履歴の表示
+bun poc/test-bot-live-status.ts  # Bot Chat の進捗文（ツール分類・ファイル名/ホスト名の安全化・連携アプリ・進捗率・サブエージェント）・表示時間・途中コメントの重複防止・完了時と履歴の表示
+bun poc/test-bot-avatar-motion.ts  # 実行中アバターの動き（振幅・ループの継ぎ目・まばたき・顔ごとの目の中心）
 bun poc/test-bot-slash.ts  # Bot Chat のコマンド補完・正規セッションへの振り分け・スキル実行と履歴の照合
 bun poc/test-chat-logic.ts      # 通常 Chat の Markdown 解析・履歴グループ分け・スレッド状態・承認/質問・再接続・submission 冪等性
 bun poc/test-busy-queue.ts  # 実行中の補足・予約の編集/昇格/取消・拒否と再接続時の照合
@@ -255,13 +256,13 @@ Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象�
 | `src/hermes/bots/` | React Native に依存しない Bot のロジック。`bot-meta.ts`（`ui_meta["hermes-bots"]` の BotMeta。Desktop の `types.ts` と互換。`profiles.configure` の CAS 保存は競合したら `profiles.list` を読み直して 1 回だけ再試行し、`applied.ui_meta` で成否を判定）、`roster.ts`（お気に入り / フォルダ / 未分類 / 非表示への振り分け、実行中・要対応の絞り込み、時刻の表示）、`local-state.ts`（端末だけに置くフォルダの一覧と順序、Bot ごとの通知、未読の基準、セクションの開閉、最近の検索）、`canonical-chat.ts`（正規 Bot Chat を開く手順と、履歴の行の判定） |
 | `src/features/bots/` | `Bots`（一覧・長押しメニュー・フォルダ・`QuickSendDock`）、`BotSearch`、`BotChat`、`BotDetail`、`BotEdit`（作成と編集）、`Avatar`、`Skills` の画面と、Bot 用の部品・フック（`bots-store.ts`、`bot-actions.ts`、`use-bot.ts` など） |
 
-- 一覧は `profiles.list`。実行中は Bot ごとの `session.list`（`include_hidden`）で正規 Bot Chat の `running` を見る。要対応は 1D の `useInbox()` の承認待ちと、Bot Chat で見た承認・質問のイベントを合わせる。ヘッダーの「実行中 / 要対応」は受信トレイを開く。
+- 一覧は `profiles.list`。実行中は Bot ごとの `session.list`（`include_hidden`）で正規 Bot Chat の `running` を見る。実行中の Bot のアバター（Bot 一覧・受信トレイ・Bot Chat）は Reanimated で伸び縮み・浮遊・傾き・視線移動・まばたきをし（`face-motion.ts`）、止まると元の形に戻る。視差効果を減らす設定では動かさない。要対応は 1D の `useInbox()` の承認待ちと、Bot Chat で見た承認・質問のイベントを合わせる。ヘッダーの「実行中 / 要対応」は受信トレイを開く。
 - 作成済み Bot のモデルとプロバイダーは `model.options {profile}` を優先し、編集画面では `profiles.describe` の `model.default` と `model.provider` も参照する。Hermes v0.23.6 では接続先以外の Bot の `profiles.list` に空文字が入るため、一覧だけで「アプリの既定に合わせる」とは判定しない。保存後に再取得できないときも保存した選択を表示し、モデル選択画面から再読み込みできる。
 - フォルダの所属・お気に入り・非表示は BotMeta（`sectionId` / `sectionName` / `pinned` / `hidden`）としてサーバーに保存し、Desktop と共有する。空のフォルダと並び順は Desktop と同じく端末だけに保存する（OPEN-07）。Bot Chat の未読は端末だけで数える（開いた時点の `canonical_session.message_count` を基準にする）。
 - Bot Chat は `canonical_session.resolved_id || id` を `session.resume`、無ければ `session.create {title: "Bot Chat", hidden, follow_profile_config}`（"already in use" なら一覧を読み直して勝者を開く）。履歴は `session.transcript`（最新 50 件、上にスクロールで続きを読む）。自分の送信は `admission_id` でストリーミングと停止を絞り、ほかの端末やルーティンのターンは完了時に履歴を読み直して表示する。
 - 一覧の入力欄で送り先の Bot を選んでクイック送信できる。画像/ファイル添付と音声入力は Bot Chat の入力欄で使う。
 - 通信が切れたら再接続時に `pending[].input_id` と `submission_id` を照合し、見つからず `admission_id` が分かる場合は `prompt.receipt` で受付状態を復元する（S-6）。成否不明のままなら自動再送せず、同じ `submission_id`・本文・添付参照で手動再試行する。
-- Bot Chat は応答中だけ本文の下に「対応中」「ファイルを確認中」などの進捗を 1 行で表示する。進捗文にはコマンド・パス・検索語などの引数を含めない。途中コメント（`message.interim`）は配信済みの本文と重複させずに段落として表示する。
+- Bot Chat は応答中だけ本文の下に「対応しています。」「README.md を読んでいます。」「github.com の内容を確認しています。」「Notion を確認しています。」「テストを実行しています。」などの進捗を 1 行で表示する（`live-status.ts`）。Hermes の主要ツール・ブラウザ/プレビュー・MCP/コネクタ（`labels` と `mcp__` / `connectors__` 名、既知ブランドだけ名前を出す）・サブエージェントの使用ツール（`subagent.tool` の `tool_name`）・`tool.progress` の `percent`（「…しています（65%）。」）を反映する。出すのはファイルのベース名（ディレクトリを除き、`.env`・`secret`・`token`・`key`・`cred`・`password`・鍵ファイルなどに見える名前、制御文字や 40 文字超は伏せる）と公開ホスト名（http(s) のみ。IP・`localhost`・`.local` などの内部名・ユーザー情報・ポート・パス・クエリは出さない）だけで、コマンド・フルパス・検索語・ラベルの本文・アカウント名・サブエージェントの目的・進捗メッセージは含めない。生の引数は状態に残さず、受信時に文言へ変換する。途中コメント（`message.interim`）は配信済みの本文と重複させずに段落として表示する。
 - 完了後と保存履歴には回答本文を残し、進捗・推論・個々のツール操作や失敗は表示しない。承認・質問は別のカードに表示する。コンテキストの使用率・内訳を確認し、応答中でなければ会話を圧縮できる（S-7）。
 - **N-3**: cron の `deliver: bot-chat` の結果は、Bot Chat に `role: user`・`display_kind: internal_notification` の行（本文が `[Cronjob "<ジョブ名>" output — scheduled job, not the user. …]`）として入る。hermate はこれを利用者の発言として出さず、ルーティン名のバッジ（タップでルーティン一覧）を付けた Bot 側の返答としてまとめる。
 - アイコンは `profiles.set_asset`（PNG、2,000,000 バイト以下に縮小）。BotMeta に画像は入れない。生成は `image.generate`、写真は `expo-image-picker`（15 MB まで）→ `expo-image-manipulator`。
