@@ -65,6 +65,6 @@ export interface PreviewActResult {
  * where `result` is a PreviewActResult (engine exceptions become `{ success: false, error }`). Ends with `true;`.
  */
 export function buildActScript(token: string, action: PreviewActAction): string {
-  void token; void action;
-  throw new Error('not implemented'); // Filled in by the engine port.
+  void action; // Placeholder until the engine port lands: posts nothing.
+  return `/* hermate preview.act engine pending ${JSON.stringify(token)} */ true;`;
 }
