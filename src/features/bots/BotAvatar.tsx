@@ -13,18 +13,17 @@ import { useBotAvatar } from './use-bot';
 export function BotAvatar({ row, meta, size, box, running }: { row?: ProfileRow; meta?: BotMeta; size: number; box?: number; running?: boolean }) {
   const uri = useBotAvatar(row, meta);
   const face = faceKeyOf(row ?? { name: '', path: '' }, meta);
-  const reduced = useReducedMotion();
   const [moving, setMoving] = useState(false);
   const props = { name: running && face === 'ren' ? 'ren-thinking' : face, size: uri && box ? box : size, uri };
-  const img = !reduced && (running || moving)
+  const img = running || moving
     ? <MovingFace {...props} running={!!running} setMoving={setMoving} />
     : <BotFace {...props} />;
   return box ? <View style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}>{img}</View> : img;
 }
 
 function MovingFace({ running, setMoving, ...props }: BotFaceProps & { running: boolean; setMoving: (moving: boolean) => void }) {
-  // Reanimated's useReducedMotion is a launch snapshot. Listen for changes only while moving.
-  const reduced = useLiveReducedMotion();
+  // Reanimated's useReducedMotion is a launch snapshot; listen for changes (only while running) on top of it.
+  const reduced = useLiveReducedMotion(useReducedMotion());
   const clock = useSharedValue(0), amplitude = useSharedValue(0);
   useEffect(() => {
     if (reduced) { clock.value = 0; return; }

@@ -45,7 +45,8 @@ check('patch', JSON.stringify({ file_path: 'private/記事.md' }), '記事.md �
 check('search_files', { path: 'README.md', pattern: '給与明細' }, workspace);
 for (const file of ['', '.', '..', 'private/', 'private\\', 'x'.repeat(41), 'name\r.txt', 'name\n', 'name\u202e.txt', 'x\u2066',
   '.env', '.env.production', 'SECRET.txt', 'access_token', 'api_key', 'keys.json', 'x.pem', 'x.key', 'x.p12', 'x.pfx', 'x.keystore',
-  'credentials.json', 'password', 'passwd.bak', 'id_rsa.pub', 'id_ed25519', '.npmrc', '.netrc', '.pgpass', 'auth.json', 'cookies.txt']) {
+  'credentials.json', 'password', 'passwd.bak', 'id_rsa.pub', 'id_ed25519', '.npmrc', '.netrc', '.pgpass', 'auth.json', 'cookies.txt',
+  'finance.ppk', 'Payroll.kdbx', 'x.p8', 'x.gpg', 'vpn.ovpn', 'service-account.json']) {
   check('read_file', { path: `/private/${file}` }, read);
   check('patch', { path: file }, write);
 }
@@ -53,7 +54,8 @@ check('web_extract', { url: 'https://www.GitHub.com:8443/private?query=給与明
 check('web_extract', { urls: ['http://localhost', 'http://docs.example.org/sk-secret', 'https://github.com'] }, 'docs.example.org の内容を確認しています。');
 for (const url of ['http://127.0.0.1', 'http://[::1]:1234', 'https://0x7f.0.0.1', 'http://localhost', 'http://x.local', 'http://x.internal',
   'http://private', 'http://private:sk-secret@github.com', 'https://@github.com', 'file:///private', 'javascript:sk-secret', 'https://xn--abc.com',
-  'https://sk-secret.example.com', 'https://日本.com', 'https://exa_mple.com', 'https://a..com', 'https://a.com:99999', 'https://a.com\\@private', 'https://a.com\n']) {
+  'https://sk-secret.example.com', 'https://日本.com', 'https://exa_mple.com', 'https://a..com', 'https://a.com:99999', 'https://a.com\\@private', 'https://a.com\n',
+  'https://payroll.corp/q?a=b', 'http://nas.localdomain', 'https://x.example', 'https://x.alt', 'http://router.home.arpa']) {
   check('web_extract', { urls: [null, url] }, pageCheck);
 }
 

@@ -12,7 +12,7 @@ function basename(path: unknown) {
   if (typeof path !== 'string' || /[\p{Cc}\p{Cf}]/u.test(path)) return;
   const file = path.split(/[\\/]/).at(-1);
   if (!file || file.length > 40 || !/^[\p{L}\p{N}_. -]+$/u.test(file) || !/[^. ]/.test(file)) return;
-  if (/\.env|secret|token|key|cred|passw(or)?d|id_(rsa|ed25519|dsa|ecdsa)|\.(pem|p12|pfx|npmrc|netrc|pgpass)|auth\.json|private|cookie|\.jks|\.htpass|\.gitconfig|\.dockerconfig/i.test(file)) return;
+  if (/\.env|secret|token|key|cred|passw(or)?d|id_(rsa|ed25519|dsa|ecdsa)|service.?account|\.(pem|p12|p8|pfx|ppk|kdbx?|gpg|pgp|asc|ovpn|keychain|npmrc|netrc|pgpass)|auth\.json|private|cookie|\.jks|\.htpass|\.gitconfig|\.dockerconfig/i.test(file)) return;
   return file;
 }
 
@@ -22,7 +22,7 @@ function hostname(url: unknown) {
   const match = /^https?:\/\/([a-z0-9.-]+)(?::(\d{1,5}))?(?:[/?#]|$)/i.exec(url);
   if (!match || Number(match[2]) > 65535) return;
   const host = match[1].toLowerCase().replace(/^www\./, '');
-  if (host.length > 60 || /secret|token|password|private/.test(host) || !/\.[a-z]{2,}$/.test(host) || /\.(local|localhost|internal|lan|home|intranet|test|invalid|onion|arpa)$/.test(host)) return;
+  if (host.length > 60 || /secret|token|password|private/.test(host) || !/\.[a-z]{2,}$/.test(host) || /\.(local|localhost|localdomain|internal|intranet|lan|home|corp|private|test|example|invalid|onion|alt|arpa)$/.test(host)) return;
   if (host.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(part) && !part.startsWith('xn--'))) return host;
 }
 
