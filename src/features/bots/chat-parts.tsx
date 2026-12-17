@@ -118,9 +118,9 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
   const liveStatus = item.live && item.status ? item.status : undefined;
   return (
     <View style={{ gap: 6 }}>
-      {hasContent || !liveStatus ? (
+      {!liveStatus ? (
         <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running={item.live && !liveStatus} /></View>
+          <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running={item.live} /></View>
           <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{who.name}</Text>
           {item.ts ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{timeLabel(item.ts, new Date(item.ts * 1000))}</Text> : null}
         </View>
