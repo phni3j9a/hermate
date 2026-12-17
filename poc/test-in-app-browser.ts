@@ -520,7 +520,8 @@ try {
   handlePageMessage(tab, answer(lastToken, inventory));
   await reply('after-send-failure');
   stopActs();
-  for (const code of ['success', 'E_BROWSER_TAP', 'E_BROWSER_TAP_UNAVAILABLE', 'paused', 'finished', 'late', 'navigated']) {
+  const moved = { success: false, error: 'The page navigated before the click could be sent. Call elements to see the current page.' };
+  for (const code of ['success', 'E_BROWSER_TAP', 'E_BROWSER_TAP_UNAVAILABLE', 'paused', 'finished', 'late', 'navigated', 'cross-origin']) {
     const id = `tap-${code}`;
     const injections: string[] = [], taps: number[][] = [];
     let rejectLate: () => void;
@@ -534,14 +535,15 @@ try {
     assert.match(injections[0], /"nativeTap":true/);
     const original = lastToken, msg = tapRequest(original);
     handlePageMessage('other', msg, url);
-    handlePageMessage(tab, msg, 'https://other.example');
+    handlePageMessage(tab, tapRequest('wrong-token'), url);
     assert.equal(taps.length, 0);
+    if (code === 'cross-origin') handlePageMessage(tab, msg, 'https://other.example');
     if (code === 'paused') store.pauseActs('s');
     if (code === 'finished') handlePageMessage(tab, answer(original, ok));
     if (code === 'navigated') store.patchTab(tab, { loading: true }); // a stale request must not tap the next page
     handlePageMessage(tab, msg, url);
     handlePageMessage(tab, msg, url);
-    assert.deepEqual(taps, ['paused', 'finished', 'navigated'].includes(code) ? [] : [[0.25, 0.75]]);
+    assert.deepEqual(taps, ['paused', 'finished', 'navigated', 'cross-origin'].includes(code) ? [] : [[0.25, 0.75]]);
     if (code === 'E_BROWSER_TAP_UNAVAILABLE') {
       await until(() => injections.length === 2);
       assert.notEqual(lastToken, original);
@@ -552,7 +554,7 @@ try {
     handlePageMessage(tab, answer(lastToken, ok));
     if (code === 'late') rejectLate!();
     assert.deepEqual(await resultOf(id), code === 'paused' ? { success: false, error: paused }
-      : code === 'navigated' ? { success: false, error: 'The page navigated before the click could be sent. Call elements to see the current page.' } : ok);
+      : ['navigated', 'cross-origin'].includes(code) ? moved : ok);
     assert.equal(injections.length, code === 'E_BROWSER_TAP_UNAVAILABLE' ? 2 : 1);
     if (code === 'paused') store.resumeActs('s');
     if (code === 'navigated') store.patchTab(tab, { loading: false });

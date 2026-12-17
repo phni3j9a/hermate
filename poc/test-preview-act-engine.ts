@@ -221,7 +221,8 @@ $('a').addEventListener('click', () => {
 assert.match((await act({kind:'click',selector:'a'})).note!, /re-read/);
 document.querySelectorAll = queryAll;
 document.body.innerHTML = '<button><b>Tap</b></button><select></select><input><textarea></textarea><div contenteditable="true"></div>' +
-  '<p id="card" onclick=""><a href="#">Inner</a><embed></p><i id="other">Other</i>';
+  '<p id="card" onclick=""><a href="#">Inner</a><embed><label><input type="checkbox" id="box"><s>Box</s>' +
+  '<a href="#" id="terms">Terms</a></label></p><i id="other">Other</i>';
 let hits = 0, downs = 0;
 document.addEventListener('click', () => hits++);
 document.addEventListener('mousedown', () => downs++);
@@ -231,7 +232,8 @@ const hitTest = (selector?: string) => Object.defineProperty(document, 'elementF
 for (const [selector,hit,nativeTap] of [
   ['button',undefined,true], ['button','button',false], ['button','input',true], ['select','select',true],
   ['input','input',true], ['textarea','textarea',true], ['div','div',true],
-  ['#card','#card embed',true], ['#card','#card a',true], // frames and nested controls are not the target
+  // Frames, nested controls and labels of nested controls are not the target.
+  ['#card','#card embed',true], ['#card','#card a',true], ['#card','s',true], ['#box','#terms',true],
 ] as const) {
   hitTest(hit);
   const before = hits;
@@ -265,6 +267,7 @@ const trustedClick = () => {
 };
 $('button').dispatchEvent(new MouseEvent('click',{bubbles:true}));
 $('#other').dispatchEvent(trustedClick());
+$('#terms').dispatchEvent(trustedClick());
 await sleep(260);
 assert.ok(JSON.parse(messages.at(-1)!).tap); // untrusted or unrelated clicks are ignored
 $('b').dispatchEvent(trustedClick());
@@ -273,6 +276,15 @@ beforeTap[0] = hits;
 const tapped = parseActMessage(messages.at(-1),'native')!;
 assert.match(tapped.acted!,/^clicked /);
 assert.ok(tapped.success && tapped.elements);
+hitTest('s'); // label text activates the checkbox it wraps
+(0,eval)(buildActScript('label',{kind:'click',selector:'#box',nativeTap:true},location.origin));
+await sleep(50);
+assert.ok(JSON.parse(messages.at(-1)!).tap);
+$('s').dispatchEvent(trustedClick());
+await sleep(260);
+assert.match(parseActMessage(messages.at(-1),'label')!.acted!,/^clicked /);
+hitTest('b');
+beforeTap[0] = hits;
 await startTap('leave');
 window.dispatchEvent(new Event('pagehide'));
 assert.match(parseActMessage(messages.at(-1),'leave')!.note!,/navigated/);

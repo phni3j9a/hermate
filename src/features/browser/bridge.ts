@@ -105,24 +105,29 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     const receive = (source: string, raw: string, sourceUrl?: string) => {
       if (source !== tabId || !token || !injectedUrl || !messages.has(receive)) return;
       if (Date.now() >= deadline) return timeout();
-      const tap = tapPage && parseTapRequest(raw, token);
-      const result = tap ? null : parseActMessage(raw, token);
-      if (!result && !tap) return;
-      // The guard runs on the new origin. Only return our fixed error, never its page data.
-      if (result && !result.success && result.error === PREVIEW_ORIGIN_CHANGED) return finish(failure(PREVIEW_ORIGIN_CHANGED));
       const origin = new URL(injectedUrl).origin;
+      const tap = tapPage && parseTapRequest(raw, token);
+      if (tap) return requestTap(tap, origin, sourceUrl);
+      const result = parseActMessage(raw, token);
+      if (!result) return;
+      // The guard runs on the new origin. Only return our fixed error, never its page data.
+      if (!result.success && result.error === PREVIEW_ORIGIN_CHANGED) return finish(failure(PREVIEW_ORIGIN_CHANGED));
       if (navigatedUrl && new URL(navigatedUrl).origin !== origin) return;
       try {
         if (sourceUrl !== undefined && new URL(sourceUrl).origin !== origin) return;
-        if (result?.url && new URL(result.url).origin !== origin) return;
+        if (result.url && new URL(result.url).origin !== origin) return;
       } catch { return; }
-      if (result) return finish(result, 'answered');
+      finish(result, 'answered');
+    };
+    const requestTap = (tap: { x: number; y: number }, origin: string, sourceUrl?: string) => {
       const page = tapPage;
-      if (!tap || !page?.tap || pages.get(tabId) !== page || store.isActPaused(sessionId) || !('action' in parsed)) return;
       tapPage = undefined;
+      if (!page?.tap || pages.get(tabId) !== page || store.isActPaused(sessionId) || !('action' in parsed)) return;
       const current = store.getSnapshot().tabs.find(t => t.id === tabId);
-      // A request that crossed a navigation would land on the new page at the old coordinates.
-      if (navigatedUrl || sawLoad || current?.url !== injectedUrl || current.loading) return finish(failure(MOVED));
+      let moved = !!navigatedUrl || sawLoad || current?.url !== injectedUrl || !!current?.loading;
+      try { moved ||= sourceUrl !== undefined && new URL(sourceUrl).origin !== origin; } catch { moved = true; }
+      // Only our token asks for a tap. One that crossed a navigation would hit the next page at the old coordinates.
+      if (moved) return finish(failure(MOVED));
       void page.tap(tap.x, tap.y).catch(error => {
         // A partially delivered gesture must never be repeated.
         if (error?.code !== 'E_BROWSER_TAP_UNAVAILABLE' || !messages.has(receive) ||

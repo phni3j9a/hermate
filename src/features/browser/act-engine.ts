@@ -483,6 +483,8 @@ const engine = String.raw`async function (token, action, origin) {
       }
       return false;
     }
+    // Every label activates its control, with or without a for attribute.
+    const controls = candidates + ',label';
     async function nativeClick(el,description,result) {
       await new Promise(resolve => window.requestAnimationFrame(resolve));
       if (location.origin !== origin) return fail(${JSON.stringify(PREVIEW_ORIGIN_CHANGED)});
@@ -497,9 +499,9 @@ const engine = String.raw`async function (token, action, origin) {
       const y = (point.y - (vp?.offsetTop ?? 0)) / (vp?.height ?? window.innerHeight);
       const hit = x >= 0 && x < 1 && y >= 0 && y < 1 && doc.elementFromPoint?.(point.x,point.y);
       // A real touch reaches whatever is on top: never frames, nor a separate control nested in the target.
-      const owner = hit && hit.closest(candidates);
-      const reaches = hit && !/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(hit.tagName) &&
-        ((el.contains(hit) && (!owner || owner === el || !el.contains(owner))) || hit.closest('label')?.control === el);
+      const owner = hit && hit.closest(controls);
+      const reaches = hit && !/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(hit.tagName) && (el.contains(hit)
+        ? !owner || owner === el || !el.contains(owner) : owner?.tagName === 'LABEL' && owner.control === el);
       if (!reaches) return synthetic(el,result);
 
       // Once posted, only the bridge can determine that dispatch never started.
@@ -511,8 +513,9 @@ const engine = String.raw`async function (token, action, origin) {
           resolve(result);
         };
         const click = event => {
-          const path = event.composedPath?.() || [];
-          if (event.isTrusted && path.some(n => n === el || (n.tagName === 'LABEL' && n.control === el))) done();
+          if (!event.isTrusted) return;
+          const owner = (event.composedPath?.() || []).find(n => n === el || n.matches?.(controls));
+          if (owner === el || (owner?.tagName === 'LABEL' && owner.control === el)) done();
         };
         const leave = () => {
           done();
