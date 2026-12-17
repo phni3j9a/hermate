@@ -788,7 +788,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + (search ? 116 : browser.pillVisible ? 112 + (connectionPill ? 48 : 0) : 72) }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + (search ? 116 : browser.reservePillSpace ? 112 + (connectionPill ? 48 : 0) : 72) }}
           ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
         />
       ) : phase === 'ready' ? (

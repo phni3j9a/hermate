@@ -24,16 +24,18 @@ export interface HeaderCircleButtonProps {
   strokeWidth?: number;
   /** e.g. `{ expanded }` for a button that opens a menu. */
   accessibilityState?: AccessibilityState;
+  accessible?: boolean;
   focusable?: boolean;
 }
 
-export function HeaderCircleButton({ icon, label, onPress, variant = 'surface', iconSize = 22, strokeWidth = 2, accessibilityState, focusable }: HeaderCircleButtonProps) {
+export function HeaderCircleButton({ icon, label, onPress, variant = 'surface', iconSize = 22, strokeWidth = 2, accessibilityState, accessible, focusable }: HeaderCircleButtonProps) {
   const { theme } = useTheme();
   const inv = variant === 'inv';
   return (
     <Tap
       accessibilityLabel={label}
       accessibilityState={accessibilityState}
+      accessible={accessible}
       focusable={focusable}
       onPress={onPress}
       style={{

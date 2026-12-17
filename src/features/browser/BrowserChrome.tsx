@@ -37,8 +37,8 @@ export function BrowserHeader({ tab, visible, progress, minimize, copy, openExte
   const single = title === host || fontScale > 1.15;
   return <View style={{ height: HEADER_GAP, flexShrink: 0, paddingTop: 6, paddingBottom: 12, paddingHorizontal: 12,
     flexDirection: 'row', gap: 8, backgroundColor: theme.bg }}>
-    <HeaderCircleButton focusable={visible} icon="chevron-down" label="チャットに戻る" onPress={minimize} />
-    <Tap focusable={visible} onPress={copy} accessibilityLabel={`URL をコピー、${title === host ? host : `${title}、${host}`}`}
+    <HeaderCircleButton accessible={visible} focusable={visible} icon="chevron-down" label="チャットに戻る" onPress={minimize} />
+    <Tap accessible={visible} focusable={visible} onPress={copy} accessibilityLabel={`URL をコピー、${title === host ? host : `${title}、${host}`}`}
       style={{ flex: 1, minWidth: 0, height: 44, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }}>
       <View style={{ flex: 1, borderRadius: 22, overflow: 'hidden', paddingHorizontal: 14, paddingBottom: 2,
         flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -56,20 +56,20 @@ export function BrowserHeader({ tab, visible, progress, minimize, copy, openExte
       </View>
     </Tap>
     <View ref={button} collapsable={false}>
-      <HeaderCircleButton focusable={visible} icon="ellipsis" label="メニュー" onPress={openMenu} accessibilityState={{ expanded: menuOpen }} />
+      <HeaderCircleButton accessible={visible} focusable={visible} icon="ellipsis" label="メニュー" onPress={openMenu} accessibilityState={{ expanded: menuOpen }} />
     </View>
     {visible && <FloatingPopover visible={menuOpen} anchor={anchor} onClose={() => setMenuOpen(false)}
       align="right" width={272} accessibilityLabel="ブラウザメニュー">
       <ScrollView contentContainerStyle={{ padding: 6 }} keyboardShouldPersistTaps="handled">
-        <PopRow icon="copy" label="URL をコピー" onPress={() => choose(copy)} />
-        <PopRow icon="external-link" label="外部ブラウザで開く" onPress={() => choose(openExternal)} />
-        <PopRow icon="x" label="このタブを閉じる" onPress={() => choose(() => browserStore.closeTab(tab.id))} />
+        <PopRow multiline icon="copy" label="URL をコピー" onPress={() => choose(copy)} />
+        <PopRow multiline icon="external-link" label="外部ブラウザで開く" onPress={() => choose(openExternal)} />
+        <PopRow multiline icon="x" label="このタブを閉じる" onPress={() => choose(() => browserStore.closeTab(tab.id))} />
         <View style={{ height: 1, backgroundColor: theme.line, marginHorizontal: 12, marginVertical: 6 }} />
         <RoundRow radius={16} disabled={clearDisabled} accessibilityState={{ disabled: clearDisabled }} accessibilityLabel="ブラウザデータを消去"
-          onPress={() => choose(confirmClear)} style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row',
+          onPress={() => choose(confirmClear)} style={{ minHeight: 48, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row',
             alignItems: 'center', gap: 12, opacity: clearDisabled ? 0.35 : 1 }}>
           <AppIcon name="trash-2" size={19} color={theme.red} />
-          <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ブラウザデータを消去</Text>
+          <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ブラウザデータを消去</Text>
         </RoundRow>
       </ScrollView>
     </FloatingPopover>}
@@ -79,7 +79,7 @@ export function BrowserHeader({ tab, visible, progress, minimize, copy, openExte
 function DockAction({ visible, disabled = false, label, onPress, children, count, expanded }: {
   visible: boolean; disabled?: boolean; label: string; onPress: () => void; children: React.ReactNode; count?: number; expanded?: boolean;
 }) {
-  return <Tap focusable={visible && !disabled} disabled={disabled} accessibilityLabel={label} accessibilityState={{ disabled, expanded }}
+  return <Tap accessible={visible} focusable={visible && !disabled} disabled={disabled} accessibilityLabel={label} accessibilityState={{ disabled, expanded }}
     accessibilityValue={count ? { text: `${count} タブ` } : undefined} haptic="light" onPress={onPress}
     style={{ flex: 1, minWidth: 44, height: TAB_ROW, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.35 : 1 }}>
     {children}
@@ -101,7 +101,7 @@ export function BrowserDock({ tab, visible, started, count, expanded, back, forw
       </DockAction>
       <DockAction visible={visible} label="タブ一覧" count={count} expanded={expanded} onPress={showTabs}>
         <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: theme.fg, alignItems: 'center', justifyContent: 'center' }}>
-          <Text maxFontSizeMultiplier={1.1} style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 16, color: theme.fg }}>{count}</Text>
+          <Text allowFontScaling={false} style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 16, color: theme.fg }}>{count}</Text>
         </View>
       </DockAction>
     </View>

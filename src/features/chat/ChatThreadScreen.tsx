@@ -382,7 +382,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     </View>
   );
   const head = (
-    <View style={{ paddingTop: topRoom + (browser.pillVisible ? (where ? 44 : 28) : 0), alignItems: 'center' }}>
+    <View style={{ paddingTop: topRoom + (browser.reservePillSpace ? (where ? 44 : 28) : 0), alignItems: 'center' }}>
       {where ? (
         <View style={{ marginTop: -6, marginBottom: -4 }}>
           <ProjectLabel tag={where} />

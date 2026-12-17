@@ -74,9 +74,10 @@ function BrowserPill({ tab, state }: { tab: BrowserTab; state: BrowserSnapshot }
         <ActDot paused={status === '停止中'} />
         <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg }}>{status}</Text>
       </> : tab.loading ? <Spinner size={14} /> : tab.error ? <CircleAlert size={16} color={theme.red} /> : <Globe size={16} color={theme.fg2} />}
-      <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{title}</Text>
+      <Text numberOfLines={1} ellipsizeMode={title === new URL(tab.url).host ? 'middle' : 'tail'}
+        style={{ minWidth: 0, flexShrink: 1, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{title}</Text>
       {count > 1 && <View style={{ minWidth: 20, height: 20, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: theme.fill2 }}>
-        <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 16, color: theme.fg }}>{count}</Text>
+        <Text allowFontScaling={false} style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 16, color: theme.fg }}>{count}</Text>
       </View>}
       <ChevronRight size={15} strokeWidth={2.4} color={theme.fg2} />
     </View>
@@ -128,10 +129,10 @@ export function useBrowserPreview(sessionId: string | null, searching: boolean, 
       if (browserStore.getSnapshot().shownSessionId === sessionId) browserStore.show(null);
     };
   }, [focused, sessionId]);
-  // Only visibility affects the list's oldest end. Page updates stay local to the floating pill.
+  // Keep the inverted list's oldest end stable while the full-screen browser covers it.
   const shown = useSyncExternalStore(browserStore.subscribe, () => browserStore.getSnapshot().shownSessionId);
   const hasTab = useSyncExternalStore(browserStore.subscribe, () => !!sessionId && browserStore.getSnapshot().activeTabBySession.has(sessionId));
   const visible = focused && !covered && !shown && !!sessionId;
-  const pillVisible = visible && hasTab && !searching;
-  return { pillVisible, overlay: visible ? <PreviewMiniBar key={sessionId} sessionId={sessionId} top={top} pillVisible={pillVisible} /> : null };
+  const reservePillSpace = hasTab && !searching;
+  return { reservePillSpace, overlay: visible ? <PreviewMiniBar key={sessionId} sessionId={sessionId} top={top} pillVisible={reservePillSpace} /> : null };
 }

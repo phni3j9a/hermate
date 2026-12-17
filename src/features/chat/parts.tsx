@@ -95,7 +95,8 @@ export function StarToggle({ model, on, label }: { model: ModelRef; on: boolean;
 }
 
 /** A row of a popover menu (poprow): 48 dp, icon then words. */
-export function PopRow({ icon, iconColor, label, onPress, trailing, accessibilityLabel }: {
+export function PopRow({ icon, iconColor, label, onPress, trailing, accessibilityLabel, multiline }: {
+  multiline?: boolean;
   icon?: ChatIconName;
   iconColor?: string;
   label: string;
@@ -106,9 +107,9 @@ export function PopRow({ icon, iconColor, label, onPress, trailing, accessibilit
   const { theme } = useTheme();
   return (
     <RoundRow radius={16} accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
-      style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      style={{ minHeight: 48, paddingVertical: multiline ? 8 : 0, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       {icon ? <ChatIcon name={icon} size={19} strokeWidth={2} color={iconColor ?? theme.fg} /> : null}
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>{label}</Text>
+      <Text numberOfLines={multiline ? 2 : 1} style={{ flex: 1, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>{label}</Text>
       {trailing}
     </RoundRow>
   );

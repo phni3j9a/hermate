@@ -206,7 +206,7 @@ function Page({ tab, state, visible, expanded, showTabs }: {
       {visible && <View pointerEvents="box-none" style={{ position: 'absolute', top: 8, left: 16, right: 16, alignItems: 'center' }}>
         <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 360, alignItems: 'center', gap: 6 }}>
           <ActStatus sessionId={sessionId} state={state} />
-          <BrowserNotice message={duplicate ? copyNote : notice ?? copyNote} />
+          <BrowserNotice message={copyNote ?? (duplicate ? null : notice)} />
         </View>
       </View>}
     </View>
