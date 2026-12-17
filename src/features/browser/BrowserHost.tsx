@@ -6,11 +6,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
 import { PrimaryButton, Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
-import { handlePageMessage, registerPageReader } from './bridge';
+import { handlePageMessage, registerPageController } from './bridge';
 import { nativeBrowser } from './native';
 import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle,
   type BrowserView, type HistoryPhase } from './navigation';
-import { BrowserNotice } from './PreviewMiniBar';
+import { ActStatus, BrowserNotice } from './PreviewMiniBar';
 import { browserStore, type BrowserTab } from './store';
 
 function minimize() {
@@ -87,7 +87,14 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
     });
     return () => { currentView.current = null; sub.remove(); };
   }, [id, sessionId]);
-  useEffect(() => registerPageReader(id, script => web.current?.injectJavaScript(script)), [id, mount]);
+  const latestReload = useRef(reload);
+  useLayoutEffect(() => { latestReload.current = reload; });
+  useLayoutEffect(() => registerPageController(id, {
+    inject: script => web.current?.injectJavaScript(script),
+    goBack: () => web.current?.goBack(),
+    goForward: () => web.current?.goForward(),
+    reload: () => latestReload.current(),
+  }), [id]);
   useEffect(() => {
     if (!visible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -209,7 +216,7 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
           setCrashed(true);
           browserStore.patchTab(id, { loading: false, canGoBack: false, canGoForward: false, error: 'ページの表示が中断されました' });
         }}
-        onMessage={e => handlePageMessage(id, e.nativeEvent.data)} />
+        onMessage={e => handlePageMessage(id, e.nativeEvent.data, e.nativeEvent.url ?? '')} />
       {visible && tab.loading && <View pointerEvents="none" style={{ position: 'absolute', top: 0, height: 2,
         width: `${progress * 100}%`, backgroundColor: theme.blue }} />}
       {visible && tab.error && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center',
@@ -252,6 +259,9 @@ export function BrowserHost() {
     <Header active={header} tabs={tabs} visible={!!active} />
     <View style={{ flex: 1 }}>
       {state.tabs.map(tab => <Page key={tab.id} tab={tab} visible={active?.id === tab.id} />)}
+      {active && <View pointerEvents="box-none" style={{ position: 'absolute', bottom: 60, left: 0, right: 0 }}>
+        <ActStatus sessionId={active.sessionId} state={state} />
+      </View>}
       {active && <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
         <BrowserNotice message={state.notice.get(active.sessionId)} />
       </View>}

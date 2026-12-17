@@ -149,22 +149,26 @@ bash scripts/dev-attach.sh      # 開発用: `adb reverse`（9120 と、リレ�
 
 Bot ライブラリ（`D-Library`）と音声会話（`D-ChatVoice`）は対象外のため、ルートも入口も作っていない。
 
-## 内蔵ブラウザ（`desktop_preview` 第1弾）
+## 内蔵ブラウザ（`desktop_preview`・`drive_preview`・`annotate_preview`）
 
 | パス | 内容 |
 | --- | --- |
-| `src/features/browser/` | `store.ts`（セッション別タブ・URL 検証）、`navigation.ts`（遷移制限・履歴・ダウンロード拒否時の表示・表示名）、`bridge.ts`（Gateway 連携）、`reader.ts`（本文抽出）、`BrowserHost.tsx`（常駐 WebView・全画面操作）、`PreviewMiniBar.tsx`（チャット内のミニバー） |
+| `src/features/browser/` | `store.ts`（セッション別タブ・URL 検証）、`navigation.ts`（遷移制限・履歴・ダウンロード拒否時の表示・表示名）、`bridge.ts`（Gateway 連携）、`reader.ts`（本文抽出）、`act.ts`（操作・応答の検証）、`act-engine.ts`（ページ内操作）、`BrowserHost.tsx`（常駐 WebView・全画面操作）、`PreviewMiniBar.tsx`（チャット内のミニバー） |
 
 - `preview.open` で実行中のセッションにタブを開き、`preview.close` で指定 URL の1タブ（現在の URL を優先し、なければ開いたときの URL で照合）を閉じます。URL が空または省略された場合は同セッションの全タブを閉じます。通常 Chat / Bot Chat の入力欄上のミニバーから全画面に切り替えられます。チャットに戻っても画面を移動しても、開いているタブは WebView を維持します。
 - `preview.read` は対象の通常 Chat / Bot Chat を表示中（ブラウザ全画面を含む）に限り、選択中のタブから URL・タイトル・本文を返します。チャットを離れたとき、アプリが非アクティブになったとき、アプリロックで画面が隠れたときは進行中の要求も辞退します。本文は `start` / `count` で範囲指定でき、既定・上限は 24,000 文字です。Gateway に `clientIdentity` の `kind: 'mobile'` を通知し、対象タブがない場合や未対応の要求は `4404` で辞退します。
-- URL は HTTP / HTTPS のみ受け付け、localhost は拒否します。Android のネットワーク設定が平文 HTTP を制限するため、公開ページには HTTPS を使ってください。Gateway の認証情報（`credentials: 'omit'` と SecureStore）は WebView に渡しません。`preview.act`、localhost・ローカルファイルのプレビューは第2弾以降の対象です。
+- `preview.act` も `preview.read` と同じ表示条件で受け付けます。対象外なら `4404` で辞退し、操作を送った後は二重実行を避けるため、画面が隠れても辞退せずエラーを返します。`drive_preview` は `elements`（最大120件・差分対応）、`click` / `type` / `press` / `hover` / `scroll` / `back` / `forward` / `reload`、`annotate_preview` は `strobe` / `pin` / `hold` / `unpin` に対応します。
+- 全画面とミニバーに操作状況を表示します。「停止」で実行中の応答待ちと待機中の操作を中止し、タブを開き直しても同じセッションでは「再開」まで操作を拒否します。すでにページに送った操作は取り消せません。
+- 要素一覧・差分にパスワードなどの機密入力値を含めません。ページからの応答はタブ・トークン・送信元オリジン・型・サイズを検証します。`vault` による自動入力・任意スクリプトの実行は非対応です。
+- URL は HTTP / HTTPS のみ受け付け、localhost は拒否します。Android のネットワーク設定が平文 HTTP を制限するため、公開ページには HTTPS を使ってください。Gateway の認証情報（`credentials: 'omit'` と SecureStore）は WebView に渡しません。localhost・ローカルファイルのプレビューは非対応です。
 - Android ではサイトへのマイク・カメラ・位置情報の許可を拒否し、ダウンロードはブロックして通知します。タブで最初に開いた URL がダウンロードの場合は、エラー画面から外部ブラウザで開くか再読み込みできます。閲覧中のリンクがダウンロードの場合は元のページに留まります。別アカウントへの切替時・サインアウト時・ブラウザデータの所有者が不明な場合に Cookie・サイトデータ・HTTP キャッシュを消去します。同じアカウントでの再起動や再認証では保持します。消去中の `preview.open` は通知して破棄するため、完了後に再度開いてください。
 
 ### 既知の制限
 
+- 操作対象はトップ文書のみで、iframe 内は対象外です。Electron の `sendInputEvent` ではなく DOM イベントを使うため、`isTrusted` を確認するサイトでは操作が無視される場合があります。
 - Android アプリを再ビルドしてインストールすると、Gateway の WebSocket 接続に WebView の Cookie を送信しません。旧ビルドにはこの保護がありません。接続先 Gateway と同じホストのページはポートを問わず引き続きブロックするため、外部ブラウザで開いてください。
 - このブロックは内蔵ブラウザ専用です。コンピューター画面（`ComputerScreen`）の Gateway 用 WebView は独自の遷移制限を使うため対象外です。
-- 他のチャットイベントと同様、タブと読み取りは実行時のセッション ID のみで管理します。Gateway の ID はプロファイル内でのみ一意のため、異なるプロファイルの同一 ID を区別できません。
+- 他のチャットイベントと同様、タブ・読み取り・操作は実行時のセッション ID のみで管理します。Gateway の ID はプロファイル内でのみ一意のため、異なるプロファイルの同一 ID を区別できません。
 - URL 制限は `onShouldStartLoadWithRequest` と遷移開始後の停止に依存し、ネイティブ側で送信前に遮断していません。Android で判定を通らないフォームの POST やライブラリの JS 判定タイムアウト（250 ms）では、停止前に禁止ホストへ通信が届く場合があります。
 - 権限拒否・ダウンロードのブロック・データ消去には `HermateBrowser` を含むアプリの再ビルドが必要です。モジュールのない旧版では消去はキャッシュとストレージに限られ、権限とダウンロードはライブラリの既定動作になります。
 

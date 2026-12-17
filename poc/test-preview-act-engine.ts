@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { parseActMessage } from '../src/features/browser/act';
+import { buildActScript, PREVIEW_ACT_MESSAGE, type PreviewActAction, type PreviewActResult } from '../src/features/browser/act-engine';
+
+GlobalRegistrator.register({ url: 'https://example.org/' });
+Element.prototype.getBoundingClientRect = function () {
+  return new DOMRect(0, 0, parseFloat(getComputedStyle(this).width) || 40, 40);
+};
+Object.defineProperty(document, 'elementFromPoint', { value: undefined, configurable: true });
+const messages: string[] = [];
+Object.assign(window, { ReactNativeWebView: { postMessage: (s: string) => messages.push(s) } });
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const $ = (s: string) => document.querySelector<HTMLElement>(s)!;
+const input = (s: string) => $(s) as HTMLInputElement;
+async function act(action: PreviewActAction, success = true): Promise<PreviewActResult> {
+  const n = messages.length;
+  const token = `tok"\n');throw Error();//${n}`;
+  const script = buildActScript(token, action);
+  assert.ok(script.endsWith('true;'));
+  assert.equal((0, eval)(script), true);
+  if (messages.length === n) await sleep(260);
+  assert.equal(messages.length, n + 1, JSON.stringify(action));
+  const posted = JSON.parse(messages[n]);
+  assert.equal(posted.type, PREVIEW_ACT_MESSAGE);
+  assert.equal(posted.token, token);
+  assert.equal(posted.result.success, success, JSON.stringify({ action, result: posted.result }));
+  // Every engine answer must pass the RN-side validator unchanged (no stripped or rejected fields).
+  assert.deepEqual(parseActMessage(messages[n], token), posted.result);
+  return posted.result;
+}
+const elements = () => act({ kind: 'elements' });
+
+document.body.innerHTML = `<button id="go">Sign in</button><input placeholder="Email"><a href="#">News</a>
+  <button>Inbox</button><button>Account</button><button>Quit</button><button style="width:1px">Tiny</button>
+  <button hidden>Hidden</button><div inert><button>Ignore</button></div>`;
+assert.deepEqual((await elements()).elements!.map(e => e.ref),
+  ['btn-sign-in', 'inp-email', 'lnk-news', 'btn-inbox', 'btn-account', 'btn-quit']);
+input('input').value = 'hello';
+$('a').remove();
+document.body.insertAdjacentHTML('beforeend', '<button>Help</button>');
+assert.deepEqual((await elements()).delta, {
+  same: 4, added: [{role:'button',label:'Help',ref:'btn-help'}],
+  changed: [{ref:'inp-email',value:'hello'}], removed: ['lnk-news'],
+});
+$('#go').outerHTML = '<button id="go">Login</button>';
+assert.deepEqual((await elements()).delta, {same:5, rebound:['btn-sign-in']});
+assert.equal((await act({kind:'elements', max:1, full:true})).elements!.length, 1);
+assert.deepEqual((await elements()).delta, {same:6});
+history.pushState({}, '', '/new');
+assert.match((await act({kind:'click',ref:'btn-sign-in'},false)).error!, /navigated.*elements/i);
+document.body.innerHTML = '<button>Go</button>'.repeat(130);
+assert.equal((await act({kind:'elements',max:500})).elements!.length,120);
+assert.match((await act({kind:'click', selector:'[bad='}, false)).error!, /selector/);
+
+document.body.innerHTML = `<label for="pass">Copy hushbox</label><input type="password" id="pass" value="hushbox" aria-label="hushbox" placeholder="Password">
+  <input type="hidden" value="invisible42"><button>invisible42</button><input name="api_token" value="private99" title="private99">
+  <textarea data-secret>protected11</textarea><input autocomplete="one-time-code" value="another55"><button>Send <b data-secret>protected12</b></button>`;
+const firstSecret = messages.length;
+assert.equal((await elements()).elements!.find(e => e.selector === '#pass')!.value, 'filled');
+input('#pass').type = 'text';
+const holder = Symbol.for('hermate.preview.act');
+assert.equal(Object.getOwnPropertyDescriptor(window,holder)?.enumerable,false);
+Reflect.set(window,holder,{ book:[null] });
+await act({kind:'elements',full:true});
+await act({kind:'click',selector:'#pass'});
+await act({kind:'type',selector:'#pass',text:'changed77'});
+assert.doesNotMatch(messages.slice(firstSecret).join(''), /hushbox|invisible42|private99|protected1[12]|another55|changed77/i);
+
+document.body.innerHTML = `<button>Button</button><a href="#link">Link</a><input type="checkbox" id="box"><label for="box">Toggle</label>
+  <form><input id="field" placeholder="Field"><textarea placeholder="Memo"></textarea></form><div contenteditable="true">old</div>
+  <select><option value="a">Alpha</option><option value="b">Beta</option></select>`;
+let clicks = 0;
+for (const el of document.querySelectorAll('button,a')) el.addEventListener('click', e => { e.preventDefault(); clicks++; });
+const events: string[] = [];
+for (const name of ['pointerdown','mousedown','pointerup','mouseup','pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove']) {
+  $('button').addEventListener(name, () => events.push(name));
+}
+await elements();
+assert.deepEqual((await act({kind:'click',ref:'btn-button'})).point, {x:20,y:20});
+await act({kind:'click',selector:'a'});
+assert.equal(clicks,2);
+await act({kind:'click',selector:'#box'});
+assert.equal(input('#box').checked,true);
+await act({kind:'click',selector:'label'});
+assert.equal(input('#box').checked,false);
+await act({kind:'hover',selector:'button'});
+assert.deepEqual(events, ['pointerdown','mousedown','pointerup','mouseup','pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove']);
+const field = input('#field');
+let tracked = false, submits = 0;
+const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!;
+Object.defineProperty(field,'value',{get:native.get,set:() => {tracked = true;}});
+field.form!.requestSubmit = () => { submits++; };
+const changes: string[] = [];
+field.addEventListener('input', e => changes.push((e as InputEvent).data!));
+field.addEventListener('change', () => changes.push('change'));
+const text = `'); throw Error(); //`;
+await act({kind:'type',selector:'#field',text,submit:true});
+assert.equal(tracked,false);
+assert.equal(field.value,text);
+assert.deepEqual(changes,[text,'change']);
+assert.equal(submits,1);
+await act({kind:'type',selector:'textarea',text:'Memo text'});
+assert.equal(input('textarea').value,'Memo text');
+await act({kind:'type',selector:'[contenteditable]',text:'New'});
+assert.equal($('[contenteditable]').textContent,'New');
+await act({kind:'type',selector:'select',text:'Beta'});
+assert.equal(input('select').value,'b');
+await act({kind:'type',selector:'select',text:'a'});
+assert.equal(input('select').value,'a');
+const press = (key:string,selector='#field') => act({kind:'press',selector,key});
+await press('Enter');
+assert.equal(submits,2);
+field.addEventListener('keydown', e => e.preventDefault(), {once:true});
+await press('Enter');
+assert.equal(submits,2);
+await press('Tab');
+assert.ok(document.activeElement === $('textarea'));
+await press('Shift+Tab','textarea');
+assert.ok(document.activeElement === field);
+field.setSelectionRange(1,1);
+await press('Backspace');
+await press('Delete');
+assert.equal(field.value,text.slice(2));
+await press('Space','button');
+assert.equal(clicks,3);
+assert.match((await act({kind:'press',selector:'body',key:'x'},false)).error!, /allowShortcut/);
+await act({kind:'press',selector:'body',key:'x',allowShortcut:true});
+const scrolls: number[] = [];
+Object.assign(window,{scrollBy:({top}:ScrollToOptions) => scrolls.push(top!)});
+Object.assign($('form'),{scrollBy:({top}:ScrollToOptions) => scrolls.push(2 * top!)});
+await act({kind:'scroll',to:'top'});
+await act({kind:'scroll',to:'bottom'});
+await act({kind:'scroll',amount:-120});
+await act({kind:'scroll',selector:'form',amount:42});
+assert.deepEqual(scrolls,[-1e7,1e7,-120,84]);
+const overlay = () => document.documentElement.querySelector<HTMLElement>(':scope > div[aria-hidden="true"]');
+const count = (await act({kind:'elements',full:true})).elements!.length;
+assert.match((await act({kind:'pin',selector:'button',text:'<input>'})).acted!,/^pinned/);
+assert.equal(overlay()!.style.pointerEvents,'none');
+assert.equal((await act({kind:'elements',full:true})).elements!.length,count);
+await act({kind:'unpin',selector:'button'});
+assert.ok(!overlay());
+assert.equal((await act({kind:'hold'})).acted,'held the field');
+assert.ok(overlay());
+assert.equal((await act({kind:'unpin'})).acted,'cleared every pin');
+assert.ok(!overlay());
+assert.equal((await act({kind:'strobe'})).acted,'strobed the field');
+assert.ok(overlay());
+await sleep(1800);
+assert.ok(!overlay());
+await act({kind:'pin',selector:'button'});
+$('button').remove();
+await sleep(60);
+assert.ok(!overlay());
+const queryAll = document.querySelectorAll;
+$('a').addEventListener('click', () => {
+  document.querySelectorAll = () => { throw Error('simulated settle failure'); };
+}, {once:true});
+assert.match((await act({kind:'click',selector:'a'})).note!, /re-read/);
+document.querySelectorAll = queryAll;
+const long = '界'.repeat(900);
+document.body.innerHTML = Array.from({length:120}, (_,i) => `<input id="${long}${i}" placeholder="${long}" value="${long}">`).join('');
+const large = (await act({kind:'elements',full:true})).elements!;
+assert.equal(large.length,120);
+assert.equal(large[0].label.length,80);
+assert.equal(large[0].value!.length,60);
+assert.ok(new TextEncoder().encode(messages.at(-1)).length < 220000);
+await GlobalRegistrator.unregister();
+console.log('preview.act engine OK');

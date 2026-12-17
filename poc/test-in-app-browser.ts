@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
-import { attachInAppBrowser, handlePageMessage, registerPageReader } from '../src/features/browser/bridge';
+import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
+import { parseActMessage, toActAction } from '../src/features/browser/act';
+import { PREVIEW_ACT_MESSAGE } from '../src/features/browser/act-engine';
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
 import { APP_VERSION } from '../src/features/settings/app-info';
 import { HermesClient } from '../src/hermes/transport/client';
@@ -82,6 +84,26 @@ assert(!snap().tabs.some(t => t.id === b));
 assert.equal(snap().tabs.filter(t => t.sessionId === 's').length, 5);
 store.clearAll();
 
+const endFirst = store.beginAct('s', 'first'), endSecond = store.beginAct('s', 'second');
+assert.equal(snap().acting.get('s'), 'first');
+endFirst(); endFirst();
+assert.equal(snap().acting.get('s'), 'second');
+endSecond();
+assert.equal(snap().acting.get('s'), 'second'); // Stop remains available between calls.
+const endOld = store.beginAct('s', 'old');
+store.pauseActs('s');
+store.open('s', url);
+store.close('s');
+assert(store.isActPaused('s') && !snap().acting.has('s'));
+store.resumeActs('s');
+assert(!store.isActPaused('s'));
+store.beginAct('s', 'new')();
+endOld();
+assert.equal(snap().acting.get('s'), 'new');
+store.pauseActs('t');
+store.clearAll();
+assert(!snap().acting.size && !snap().actPaused.size);
+
 function run(script: string, innerText: string) {
   let raw = '';
   const window = { ReactNativeWebView: { postMessage(data: string) { raw = data; } } };
@@ -102,6 +124,45 @@ for (const bad of ['invalid', 'null', '[]', raw + ' '.repeat(230000), ...[
   { end: 9 }, { total: -1 }, { total: 8.1 }, { total: 7 }, { error: true },
 ].map(patch => JSON.stringify({ ...JSON.parse(raw), ...patch }))]) assert.equal(parseReadMessage(bad, token), null);
 assert.equal(parseReadMessage(raw, token, { count: 1 }), null);
+
+for (const action of ['back', 'forward', 'reload']) assert.deepEqual(toActAction({ action }), { nav: action });
+for (const action of ['hold', 'strobe']) {
+  assert.deepEqual(toActAction({ action, ref: 'ignored', selector: 'ignored' }), { action: { kind: action } });
+}
+assert.deepEqual(toActAction({ action: 'unpin' }), { action: { kind: 'unpin' } });
+assert.deepEqual(toActAction({ action: 'type', selector: '#id', text: '', submit: true }),
+  { action: { kind: 'type', selector: '#id', text: '', submit: true } });
+assert.deepEqual(toActAction({ action: 'press', ref: 'a', key: 'a', allow_shortcut: true }),
+  { action: { kind: 'press', ref: 'a', key: 'a', allowShortcut: true } });
+for (const [max, clamped] of [[0, 1], [12, 12], [121, 120]]) {
+  assert.deepEqual(toActAction({ action: 'elements', full: false, max }), { action: { kind: 'elements', full: false, max: clamped } });
+}
+for (const action of ['pin', 'type', 'press', 'hover', 'click', 'constructor', '__proto__']) {
+  assert('error' in toActAction({ action, key: 'x', text: 'x' }));
+}
+for (const fields of [{ amount: Infinity }, { amount: 1e9 }, { amount: '3' }, { max: 0.2 }, { max: NaN }, { full: 1 },
+  { allow_shortcut: 'true' }, { submit: [] }, { to: 'left' }, { ref: 3 }, { text: 'a'.repeat(10001) },
+  { ref: 'a'.repeat(201) }, { selector: 'a'.repeat(1001) }, { key: 'a'.repeat(65) }]) {
+  assert('error' in toActAction({ action: 'scroll', ...fields }));
+}
+const answer = (token: string, result: unknown) => JSON.stringify({ type: PREVIEW_ACT_MESSAGE, token, result });
+const ok = { success: true }, validAnswer = answer(token, ok);
+for (const bad of [null, {}, 'malformed', '[]', 'null', answer('other', ok), validAnswer.replace(PREVIEW_ACT_MESSAGE, 'other'),
+  validAnswer + ' '.repeat(262144), answer(token, { ...ok, extra: 'あ'.repeat(90000) })]) assert.equal(parseActMessage(bad, token), null);
+const button = { ref: 'btn-send', role: 'button', label: 'Send', selector: '#send', disabled: false };
+const clean = { ...ok, elements: [button], point: { x: 2, y: 4 }, delta: { added: [button], changed: [{ ref: 'x', value: 'v' }],
+  removed: ['a'], rebound: ['b'], same: 1 } };
+assert.deepEqual(parseActMessage(answer(token, { ...clean, extra: true, url: 'file:///bad', elements: [{ ...button, extra: 1 }],
+  point: { ...clean.point, z: 9 }, delta: { ...clean.delta, extra: 2, changed: [{ ref: 'x', value: 'v', extra: true }] } }), token), clean);
+for (const patch of [{ success: 1 }, { point: { x: 2, y: '4' } }, { typable: 1 }, { url: url + 'a'.repeat(8192) },
+  { acted: 'a'.repeat(301) }, { title: 'a'.repeat(4097) }, { tag: 'a'.repeat(65) }, { error: 'a'.repeat(1001) },
+  { elements: Array(121).fill(button) }, { elements: [{ ...button, disabled: 'no' }] }, { elements: [{ ref: 'x' }] },
+  { elements: [{ ...button, value: 'x'.repeat(201) }] }, { delta: { added: Array(121).fill(button) } },
+  { delta: { same: -1 } }, { delta: { same: 1e16 } }, { delta: { removed: [3] } }, { delta: { rebound: Array(1001).fill('x') } },
+  { delta: { changed: Array(501).fill({ ref: 'x' }) } }]) {
+  assert.deepEqual(parseActMessage(answer(token, { ...ok, ...patch }), token),
+    { success: false, error: 'The page answered with an invalid result.' });
+}
 
 Object.assign(globalThis, { __DEV__: true });
 let send: (frame: object) => void, drop: () => void;
@@ -146,8 +207,9 @@ const changeAccount = (scope: string | null) => switchAccount(scope, {
 let owner: string | null = aScope, reads = 0, clears = 0, failDirty = false;
 const writes: (string | null)[] = [];
 let finishClear: (() => void) | undefined, pause = false, fail = false;
+let lastToken = '', timeoutMs = 120;
 const detach = attachInAppBrowser(client, store, {
-  token: () => crypto.randomUUID(), timeoutMs: 120,
+  token: () => lastToken = crypto.randomUUID(), get timeoutMs() { return timeoutMs; },
   owner: {
     async read() { reads++; return owner; },
     async write(scope) {
@@ -164,6 +226,11 @@ const detach = attachInAppBrowser(client, store, {
 });
 const event = (type: string, payload: unknown, session_id?: string) => send({ method: 'event', params: { type, payload, session_id } });
 const request = (id: string, method = 'preview.read') => send({ id, method, params: { session_id: 's', start: 2, count: 4 } });
+const act = (id: string, action = 'elements', fields = {}) => send({ id, method: 'preview.act', params: { session_id: 's', action, ...fields } });
+const resultOf = async (id: string) => JSON.parse((await reply(id)).result.value);
+const navigation: string[] = [];
+const controller = (scripts: string[]) => ({ inject: (script: string) => scripts.push(script),
+  goBack: () => navigation.push('back'), goForward: () => navigation.push('forward'), reload: () => navigation.push('reload') });
 async function until(test: () => boolean) {
   const end = Date.now() + 2000;
   while (!test()) { assert(Date.now() < end, 'timed out'); await Bun.sleep(3); }
@@ -199,26 +266,36 @@ try {
   event('preview.open', { url }, 'other');
   await until(() => snap().tabs.length === 2);
   const tab = snap().activeTabBySession.get('s')!;
+  act('hidden-act');
+  assert.equal((await reply('hidden-act')).error.code, 4404);
+  act('invalid-session', 'elements', { session_id: ' ' });
+  assert.equal((await reply('invalid-session')).error.code, 4404);
   request('hidden');
   assert.equal((await reply('hidden')).error.code, 4404);
   const hide = store.registerPresence('s'), hideAgain = store.registerPresence('s');
   hide();
   hide();
   store.show('other');
+  act('covered-act');
+  assert.equal((await reply('covered-act')).error.code, 4404);
   request('covered');
   assert.equal((await reply('covered')).error.code, 4404);
   store.show('s');
   assert(store.isPresent('s'));
   store.show(null);
+  act('loading-act');
+  assert.match((await resultOf('loading-act')).error, /still loading/);
   request('loading');
   const loading = JSON.parse((await reply('loading')).result.value);
   assert.match(loading.note, /loading/);
   assert.deepEqual([loading.start, loading.end, loading.total_chars, loading.text], [0, 0, 0, '']);
   store.patchTab(tab, { loading: false });
+  act('no-controller', 'reload');
+  assert.match((await resultOf('no-controller')).error, /No live page/);
   request('no-reader');
   assert.match(JSON.parse((await reply('no-reader')).result.value).note, /Retry/);
   const early: string[] = [];
-  const stopEarly = registerPageReader(tab, script => early.push(script));
+  const stopEarly = registerPageController(tab, controller(early));
   request('blur');
   await until(() => early.length === 1);
   hideAgain();
@@ -250,8 +327,125 @@ try {
   }
   store.patchTab(tab, { url });
   stopEarly();
+  const acts: string[] = [];
+  const stopActs = registerPageController(tab, controller(acts));
+  for (const [id, action, fields, pattern] of [
+    ['vault-act', 'vault', {}, /vault/], ['vault-field', 'elements', { vault: { operation: 'evaluate', expression: 'bad' } }, /vault/],
+    ['unknown-act', 'other', {}, /elements.*unpin/], ['bad-type', 'type', { ref: 'field' }, /text/],
+    ['bad-press', 'press', { ref: 'field' }, /key/], ['bad-click', 'click', {}, /ref/],
+    ['no-back', 'back', {}, /back/], ['no-forward', 'forward', {}, /forward/],
+  ] as const) {
+    act(id, action, fields);
+    const result = await resultOf(id);
+    assert.equal(result.success, false);
+    assert.match(result.error, pattern);
+  }
+  assert.deepEqual([acts, navigation], [[], []]);
+  store.patchTab(tab, { canGoBack: true, canGoForward: true });
+  for (const nav of ['back', 'forward', 'reload']) {
+    act(nav, nav);
+    assert.deepEqual(await resultOf(nav), { success: true, acted: nav, note: 'Page is loading — call elements to see what is on it.' });
+  }
+  assert.deepEqual(navigation, ['back', 'forward', 'reload']);
+  act('click', 'click', { ref: 'btn-send' });
+  act('click', 'click', { ref: 'btn-send' }); // Duplicate delivery while pending.
+  act('queued');
+  act('barrier', 'unknown');
+  await reply('barrier');
+  assert.equal(acts.length, 1);
+  assert.equal(snap().acting.get('s'), 'クリック中');
+  const clickToken = lastToken;
+  const wrong = answer(clickToken, { success: false });
+  handlePageMessage('other', wrong);
+  handlePageMessage(tab, wrong, 'https://other.example');
+  handlePageMessage(tab, answer(clickToken, { ...ok, url: 'https://other.example/' }), url);
+  handlePageMessage(tab, answer('different', ok));
+  handlePageMessage(tab, answer(clickToken, clean), url);
+  assert.deepEqual(await resultOf('click'), clean);
+  await until(() => acts.length === 2);
+  handlePageMessage(tab, wrong); // Late duplicate cannot answer the queued request.
+  handlePageMessage(tab, answer(lastToken, ok));
+  assert.deepEqual(await resultOf('queued'), ok);
+  assert.equal(snap().acting.get('s'), 'ページを確認中');
+
+  act('stop-now');
+  act('stop-queued', 'reload');
+  act('stop-sync', 'unknown');
+  await reply('stop-sync');
+  assert.equal(acts.length, 3);
+  store.pauseActs('s');
+  handlePageMessage(tab, answer(lastToken, ok));
+  for (const id of ['stop-now', 'stop-queued']) {
+    assert.deepEqual(await resultOf(id), { success: false, error: 'ユーザーが操作を停止しました' });
+  }
+  act('paused', 'reload');
+  assert.match((await resultOf('paused')).error, /再開/);
+  assert.equal(navigation.length, 3);
+  store.resumeActs('s');
+  act('cancel-act');
+  act('cancel-queued');
+  act('resumed');
+  await until(() => acts.length === 4);
+  const cancelled = lastToken;
+  for (const id of ['cancel-queued', 'cancel-act']) event('request.cancel', { id, method: 'preview.act', reason: 'cancelled' });
+  await until(() => acts.length === 5);
+  handlePageMessage(tab, answer(cancelled, { success: false }));
+  handlePageMessage(tab, answer(lastToken, ok));
+  assert.deepEqual(await resultOf('resumed'), ok);
+
+  act('budget-first');
+  act('budget-second');
+  await until(() => acts.length === 6);
+  await Bun.sleep(75);
+  assert.equal(acts.length, 6);
+  handlePageMessage(tab, answer(lastToken, ok));
+  assert.deepEqual(await resultOf('budget-first'), ok);
+  await until(() => acts.length === 7);
+  await Bun.sleep(75); // Past arrival + 120ms, before injection + 120ms.
+  handlePageMessage(tab, answer(lastToken, ok));
+  assert.match((await resultOf('budget-second')).error, /did not answer/);
+  timeoutMs = 3000; // Longer than reply()'s limit: navigation must finish early.
+  act('navigated', 'click', { selector: 'a' });
+  await until(() => acts.length === 8);
+  store.patchTab(tab, { url: url + 'nav' });
+  const navigated = await resultOf('navigated');
+  assert.deepEqual([navigated.success, navigated.acted, navigated.url], [true, 'click', url + 'nav']);
+  assert.match(navigated.note, /probably navigating/);
+  timeoutMs = 120;
+  act('spa');
+  await until(() => acts.length === 9);
+  store.patchTab(tab, { url });
+  handlePageMessage(tab, answer(lastToken, { ...ok, url }));
+  assert.deepEqual(await resultOf('spa'), { ...ok, url });
+  act('same-url');
+  await until(() => acts.length === 10);
+  store.patchTab(tab, { loading: true });
+  store.patchTab(tab, { loading: false });
+  assert.match((await resultOf('same-url')).note, /probably navigating/);
+  store.patchTab(tab, { loading: true });
+  act('switch-before');
+  act('switch-sync', 'unknown');
+  await reply('switch-sync');
+  const temporary = store.open('s', url + 'temporary')!;
+  assert.equal((await reply('switch-before')).error.code, 4404);
+  assert.equal(acts.length, 10);
+  store.patchTab(temporary, { loading: false });
+  const offTemporary = registerPageController(temporary, controller(acts));
+  act('closed-act');
+  await until(() => acts.length === 11);
+  store.closeTab(temporary);
+  handlePageMessage(temporary, answer(lastToken, ok));
+  assert.equal((await resultOf('closed-act')).success, false);
+  offTemporary();
+  store.patchTab(tab, { loading: false });
+  act('blur-after');
+  await until(() => acts.length === 12);
+  store.show('other');
+  assert.equal((await resultOf('blur-after')).success, false);
+  store.show(null);
+  stopActs();
   const scripts: string[] = [];
-  const unregister = registerPageReader(tab, script => scripts.push(script));
+  const unregister = registerPageController(tab, controller(scripts));
   store.patchTab(tab, { loading: true });
   request('success');
   event('preview.open', { url: url + 'sync' }, 'other');
@@ -277,22 +471,33 @@ try {
   handlePageMessage(tab, run(scripts[2], body));
   event('preview.close', {}, 's');
   assert.equal((await reply('closed')).error.code, 4404);
+  act('no-tab');
+  assert.equal((await reply('no-tab')).error.code, 4404);
   unregister();
   const next = store.open('s', url)!;
   store.patchTab(next, { loading: false });
-  const off = registerPageReader(next, script => scripts.push(script));
+  const off = registerPageController(next, controller(scripts));
   request('disconnect');
   await until(() => scripts.length === 5);
+  act('disconnect-act');
+  act('disconnect-queued', 'reload');
+  await until(() => scripts.length === 6);
   drop!();
   await until(() => client.getSnapshot().state === 'offline');
   assert.equal(snap().activeTabBySession.get('s'), next);
   await connect();
   request('account');
-  await until(() => scripts.length === 6);
+  await until(() => scripts.length === 7);
+  act('account-act');
+  await until(() => scripts.length === 8);
+  const accountToken = lastToken;
   handlePageMessage(next, run(scripts[4], body));
   const leave = enterDemoAccount();
   assert.equal(snap().tabs.length, 0);
-  handlePageMessage(next, run(scripts[5], body));
+  handlePageMessage(next, run(scripts[6], body));
+  handlePageMessage(next, answer(accountToken, ok));
+  assert(!snap().acting.size);
+  assert.equal(navigation.length, 3);
   await Bun.sleep(0);
   assert.deepEqual([reads, clears, writes], [1, 0, []]); // demo never touches ownership
   leave();
@@ -383,8 +588,10 @@ try {
   connecting = false;
   await Bun.sleep(160);
   assert.equal(replies.filter(r => r.id === 'blur').length, 1);
-  assert.deepEqual(replies.filter(r => ['account', 'cancel', 'disconnect'].includes(r.id)), []);
-  assert.equal(replies.filter(r => r.id === 'success').length, 1);
+  assert.deepEqual(replies.filter(r => ['account', 'cancel', 'disconnect', 'account-act', 'cancel-act', 'cancel-queued', 'disconnect-act', 'disconnect-queued'].includes(r.id)), []);
+  for (const id of ['success', 'click', 'closed-act', 'stop-now', 'budget-second']) {
+    assert.equal(replies.filter(r => r.id === id).length, 1);
+  }
 } finally {
   detach();
   client.dispose();
@@ -409,4 +616,4 @@ const page = snap().tabs[0];
 assert.equal(pageTitle({ ...page, url: 'https://redirect.example:8000/long' }), 'redirect.example:8000');
 assert.equal(pageTitle({ ...page, label: 'Example' }), 'Example');
 assert.equal(pageTitle({ ...page, label: 'Example', title: 'Page' }), 'Page');
-console.log('In-app browser navigation, store, WebView read bridge and Gateway protocol passed');
+console.log('In-app browser navigation, store, WebView read/act bridge and Gateway protocol passed');
