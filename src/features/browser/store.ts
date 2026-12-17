@@ -132,11 +132,12 @@ export class BrowserStore {
     jobs.add(job);
     this.acts.set(sessionId, jobs);
     if (jobs.size === 1) this.showAct(sessionId, label);
-    return () => {
+    return (linger = true) => {
       if (this.acts.get(sessionId) !== jobs || !jobs.delete(job)) return;
       const next = jobs.values().next().value;
       if (next) return this.showAct(sessionId, next.label);
       this.acts.delete(sessionId);
+      if (!linger) return this.showAct(sessionId);
       // Keep Stop reachable between consecutive tool calls.
       this.actTimers.set(sessionId, setTimeout(() => {
         this.actTimers.delete(sessionId);

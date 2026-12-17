@@ -13,10 +13,10 @@ Object.assign(window, { ReactNativeWebView: { postMessage: (s: string) => messag
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const $ = (s: string) => document.querySelector<HTMLElement>(s)!;
 const input = (s: string) => $(s) as HTMLInputElement;
-async function act(action: PreviewActAction, success = true): Promise<PreviewActResult> {
+async function act(action: PreviewActAction, success = true, origin = location.origin): Promise<PreviewActResult> {
   const n = messages.length;
   const token = `tok"\n');throw Error();//${n}`;
-  const script = buildActScript(token, action);
+  const script = buildActScript(token, action, origin);
   assert.ok(script.endsWith('true;'));
   assert.equal((0, eval)(script), true);
   if (messages.length === n) await sleep(260);
@@ -34,6 +34,10 @@ const elements = () => act({ kind: 'elements' });
 document.body.innerHTML = `<button id="go">Sign in</button><input placeholder="Email"><a href="#">News</a>
   <button>Inbox</button><button>Account</button><button>Quit</button><button style="width:1px">Tiny</button>
   <button hidden>Hidden</button><div inert><button>Ignore</button></div>`;
+assert.deepEqual(await act({kind:'type',selector:'input',text:'wrong page'},false,'https://other.example'),
+  {success:false,error:'The page changed before the action ran. Call elements to see the current page.'});
+assert.equal(input('input').value,'');
+assert.equal(Reflect.has(window,Symbol.for('hermate.preview.act')),false);
 assert.deepEqual((await elements()).elements!.map(e => e.ref),
   ['btn-sign-in', 'inp-email', 'lnk-news', 'btn-inbox', 'btn-account', 'btn-quit']);
 input('input').value = 'hello';
@@ -54,7 +58,7 @@ assert.equal((await act({kind:'elements',max:500})).elements!.length,120);
 assert.match((await act({kind:'click', selector:'[bad='}, false)).error!, /selector/);
 
 document.body.innerHTML = `<label for="pass">Copy hushbox</label><input type="password" id="pass" value="hushbox" aria-label="hushbox" placeholder="Password">
-  <input type="hidden" value="invisible42"><button>invisible42</button><input name="api_token" value="private99" title="private99">
+  <input type="hidden" name="csrf_token" value="invisible42"><button>invisible42</button><input name="api_token" value="private99" title="private99">
   <textarea data-secret>protected11</textarea><input autocomplete="one-time-code" value="another55"><button>Send <b data-secret>protected12</b></button>`;
 const firstSecret = messages.length;
 assert.equal((await elements()).elements!.find(e => e.selector === '#pass')!.value, 'filled');
@@ -65,7 +69,17 @@ Reflect.set(window,holder,{ book:[null] });
 await act({kind:'elements',full:true});
 await act({kind:'click',selector:'#pass'});
 await act({kind:'type',selector:'#pass',text:'changed77'});
-assert.doesNotMatch(messages.slice(firstSecret).join(''), /hushbox|invisible42|private99|protected1[12]|another55|changed77/i);
+document.body.innerHTML = '<input type="password" id="pw" value="hidden44"><input type="password" name="pw2" value="hidden55">';
+await elements();
+document.body.innerHTML = '<input type="text" id="pw" value="hidden44"><input type="text" name="pw2" value="hidden55">';
+assert.deepEqual((await act({kind:'elements',full:true})).elements!.map(e => e.value),['filled','filled']);
+assert.doesNotMatch(messages.slice(firstSecret).join(''), /hushbox|invisible42|private99|protected1[12]|another55|changed77|hidden44|hidden55/i);
+
+document.body.innerHTML = `<input type="hidden" value="1"><input type="hidden" value="Continue">
+  <input data-secret value="123" aria-label="123"><button>Step 1: Continue 123</button>`;
+const short = (await act({kind:'elements',full:true})).elements!;
+assert.deepEqual(short.map(e => e.label),['','Step 1: Continue 123']);
+assert.equal(short[0].value,'filled');
 
 document.body.innerHTML = `<button>Button</button><a href="#link">Link</a><input type="checkbox" id="box"><label for="box">Toggle</label>
   <form><input id="field" placeholder="Field"><textarea placeholder="Memo"></textarea></form><div contenteditable="true">old</div>
@@ -76,8 +90,11 @@ const events: string[] = [];
 for (const name of ['pointerdown','mousedown','pointerup','mouseup','pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove']) {
   $('button').addEventListener(name, () => events.push(name));
 }
-await elements();
-assert.deepEqual((await act({kind:'click',ref:'btn-button'})).point, {x:20,y:20});
+const baseline = (await act({kind:'elements',full:true})).elements;
+const settled = await act({kind:'click',ref:'btn-button',full:true});
+assert.deepEqual(settled.point, {x:20,y:20});
+assert.deepEqual(settled.elements,baseline);
+assert.equal(settled.delta,undefined);
 await act({kind:'click',selector:'a'});
 assert.equal(clicks,2);
 await act({kind:'click',selector:'#box'});
@@ -114,6 +131,23 @@ assert.equal(submits,2);
 field.addEventListener('keydown', e => e.preventDefault(), {once:true});
 await press('Enter');
 assert.equal(submits,2);
+const memo = input('textarea'), editor = $('[contenteditable]');
+const lineBreaks: string[] = [];
+for (const el of [memo,editor]) el.addEventListener('input', e => lineBreaks.push((e as InputEvent).inputType));
+memo.setSelectionRange(4,5);
+await press('Enter','textarea');
+assert.deepEqual([memo.value,memo.selectionStart,memo.selectionEnd],['Memo\ntext',5,5]);
+const selection = window.getSelection()!;
+selection.collapse(editor.firstChild,1);
+await press('Enter','[contenteditable]');
+assert.equal(editor.textContent,'N\new');
+assert.deepEqual(lineBreaks,['insertLineBreak','insertLineBreak']);
+$('form').appendChild($('select'));
+let keyUps = 0;
+$('select').addEventListener('keyup', () => keyUps++);
+await press('Enter','select');
+assert.equal(keyUps,1);
+assert.equal(submits,2);
 await press('Tab');
 assert.ok(document.activeElement === $('textarea'));
 await press('Shift+Tab','textarea');
@@ -136,13 +170,20 @@ await act({kind:'scroll',selector:'form',amount:42});
 assert.deepEqual(scrolls,[-1e7,1e7,-120,84]);
 const overlay = () => document.documentElement.querySelector<HTMLElement>(':scope > div[aria-hidden="true"]');
 const count = (await act({kind:'elements',full:true})).elements!.length;
-assert.match((await act({kind:'pin',selector:'button',text:'<input>'})).acted!,/^pinned/);
+const pinned = await act({kind:'pin',selector:'button',text:'<input>',full:true});
+assert.match(pinned.acted!,/^pinned/);
+assert.equal(pinned.elements!.length,count);
 assert.equal(overlay()!.style.pointerEvents,'none');
 assert.equal((await act({kind:'elements',full:true})).elements!.length,count);
 await act({kind:'unpin',selector:'button'});
 assert.ok(!overlay());
 assert.equal((await act({kind:'hold'})).acted,'held the field');
 assert.ok(overlay());
+await act({kind:'pin',selector:'button'});
+await act({kind:'unpin',selector:'button'});
+const marks = Reflect.get(window,holder);
+assert.ok(!marks.hold.has($('button')) && !marks.pins.has($('button')) && marks.hold.has($('a')));
+await act({kind:'unpin',selector:'button'},false);
 assert.equal((await act({kind:'unpin'})).acted,'cleared every pin');
 assert.ok(!overlay());
 assert.equal((await act({kind:'strobe'})).acted,'strobed the field');

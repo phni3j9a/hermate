@@ -4,6 +4,7 @@
 /** Wire tag of the single message the injected script posts back. */
 export const PREVIEW_ACT_MESSAGE = 'hermate.preview.act';
 export const PREVIEW_ACT_MAX_ELEMENTS = 120;
+export const PREVIEW_ORIGIN_CHANGED = 'The page changed before the action ran. Call elements to see the current page.';
 
 export type PreviewActKind = 'elements' | 'click' | 'type' | 'press' | 'hover' | 'scroll' | 'strobe' | 'pin' | 'hold' | 'unpin';
 
@@ -64,13 +65,13 @@ export interface PreviewActResult {
  * `JSON.stringify({ type: PREVIEW_ACT_MESSAGE, token, result })` through window.ReactNativeWebView.postMessage,
  * where `result` is a PreviewActResult (engine exceptions become `{ success: false, error }`). Ends with `true;`.
  */
-export function buildActScript(token: string, action: PreviewActAction): string {
-  return `(${engine})(${JSON.stringify(token)},${JSON.stringify(action)});true;`;
+export function buildActScript(token: string, action: PreviewActAction, origin: string): string {
+  return `(${engine})(${JSON.stringify(token)},${JSON.stringify(action)},${JSON.stringify(origin)});true;`;
 }
 
 // Adapted from Hermes Desktop preview-act and preview-secret (MIT, Nous Research).
 // Hermes on RN cannot stringify function bodies. Keep all page code in this literal.
-const engine = String.raw`function (token, action) {
+const engine = String.raw`function (token, action, origin) {
   'use strict';
   let sent = false;
   function finish(result) {
@@ -96,6 +97,7 @@ const engine = String.raw`function (token, action) {
   }
 
   try {
+    if (location.origin !== origin) return finish({success:false, error:${JSON.stringify(PREVIEW_ORIGIN_CHANGED)}});
     const cap = ${PREVIEW_ACT_MAX_ELEMENTS};
     const { kind } = action;
     const doc = document;
@@ -119,6 +121,12 @@ const engine = String.raw`function (token, action) {
       if (window[boxes] instanceof WeakSet) passwords = window[boxes];
       else Object.defineProperty(window, boxes, { configurable: true, value: passwords });
     } catch {}
+    let passwordKeys = new Set();
+    try {
+      const keys = Symbol.for('hermate.preview.password-keys');
+      if (window[keys] instanceof Set) passwordKeys = window[keys];
+      else Object.defineProperty(window, keys, { configurable: true, value: passwordKeys });
+    } catch {}
     const clamp = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
     const flat = s => s.trim().replace(/\s+/g, ' ').toLowerCase();
     const credential = /key|token|secret|password|auth|session|credential|one-time-code/i;
@@ -127,23 +135,30 @@ const engine = String.raw`function (token, action) {
       guarded = new Set();
       held ??= new Set();
       for (const el of doc.querySelectorAll('input,textarea,select,[data-secret],[autocomplete]')) {
-        if (el instanceof HTMLInputElement && el.type === 'password') passwords.add(el);
-        if (passwords.has(el) || el.type === 'hidden' || el.closest('[data-secret]') ||
+        if (el instanceof HTMLInputElement) {
+          if (el.type === 'password') {
+            if (el.id) passwordKeys.add(el.id);
+            if (el.name) passwordKeys.add(el.name);
+            passwords.add(el);
+          } else if (passwordKeys.has(el.id) || passwordKeys.has(el.name)) passwords.add(el);
+        }
+        if (passwords.has(el) || el.closest('[data-secret]') ||
             credential.test(el.getAttribute('autocomplete') || '') ||
             (el.matches('input,textarea,select') && (credential.test(el.name) || credential.test(el.id)))) {
           guarded.add(el);
           const value = flat(typeof el.value === 'string' ? el.value : el.textContent || '');
           if (value) held.add(value);
           if (typeof el.defaultValue === 'string' && flat(el.defaultValue)) held.add(flat(el.defaultValue));
-        }
+        } else if (el.type === 'hidden') guarded.add(el);
       }
     }
     // Check complete candidates before truncating or coining refs, including copies
     // in separate labels, outputs and hints, even if the page omitted the ARIA tie.
-    function safe(s) {
+    function safe(s, el) {
       if (!s || !held.size) return s;
       const text = flat(s);
-      for (const value of held) if (text.includes(value)) return '';
+      const own = el && secret(el) ? [el.value,el.defaultValue].filter(v => typeof v === 'string').map(flat) : [];
+      for (const value of held) if ((value.length >= 4 || own.includes(value)) && text.includes(value)) return '';
       return s;
     }
     function secret(el) {
@@ -163,9 +178,9 @@ const engine = String.raw`function (token, action) {
       return text.trim().replace(/\s+/g, ' ');
     }
     function labelOf(el) {
-      const attr = name => safe(el.getAttribute(name));
+      const attr = name => safe(el.getAttribute(name),el);
       const source = doc.getElementById(el.getAttribute('aria-labelledby') || '') || el;
-      return clamp(attr('aria-label') || safe(textOf(source)) || attr('placeholder') || attr('title') ||
+      return clamp(attr('aria-label') || safe(textOf(source),el) || attr('placeholder') || attr('title') ||
         attr('alt') || attr('name') || (!secret(el) && attr('value')) || '', 80);
     }
     function valueOf(el) {
@@ -259,7 +274,7 @@ const engine = String.raw`function (token, action) {
         const entry = { role, label };
         if (value) entry.value = value;
         if (disabled) entry.disabled = true;
-        const selector = safe(el.id) ? '#' + CSS.escape(el.id) : safe(testId) ? '[data-testid="' + CSS.escape(testId) + '"]' : '';
+        const selector = safe(el.id,el) ? '#' + CSS.escape(el.id) : safe(testId,el) ? '[data-testid="' + CSS.escape(testId) + '"]' : '';
         if (selector && selector.length <= 1000) entry.selector = selector;
         const old = known.get(el);
         if (old) {
@@ -402,6 +417,28 @@ const engine = String.raw`function (token, action) {
       el.setSelectionRange(start,start);
       input(el,null,back ? 'deleteContentBackward' : 'deleteContentForward');
     }
+    const isEditable = el => el.isContentEditable || el.matches('[contenteditable]:not([contenteditable="false"])');
+    function newline(el) {
+      if (el.tagName === 'TEXTAREA') {
+        if (el.readOnly) return;
+        const start = el.selectionStart;
+        setValue(el,el.value.slice(0,start) + '\n' + el.value.slice(el.selectionEnd));
+        el.setSelectionRange(start+1,start+1);
+      } else {
+        const selection = window.getSelection();
+        let range = selection.rangeCount && selection.getRangeAt(0);
+        if (!range || !el.contains(range.commonAncestorContainer)) {
+          range = doc.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+        }
+        range.deleteContents();
+        const line = doc.createTextNode('\n');
+        range.insertNode(line);
+        selection.collapse(line,1);
+      }
+      input(el,null,'insertLineBreak');
+    }
     function press(el, raw) {
       const shiftKey = raw === 'Shift+Tab';
       const key = shiftKey ? 'Tab' : raw === 'Space' ? ' ' : raw;
@@ -421,9 +458,12 @@ const engine = String.raw`function (token, action) {
         tabs.sort((a,b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
         const i = tabs.indexOf(el);
         tabs[((i < 0 && shiftKey ? 0 : i) + (shiftKey ? -1 : 1) + tabs.length) % tabs.length]?.focus();
+      } else if (key === 'Enter' && (el.tagName === 'TEXTAREA' || isEditable(el))) {
+        newline(el);
       } else if ((key === 'Enter' || key === ' ') && el.matches('button,a[href],[role="button"],[role="link"],input[type="submit"],input[type="button"]')) {
         el.click();
-      } else if (key === 'Enter' && el.form) {
+      } else if (key === 'Enter' && el.form && el.tagName === 'INPUT' &&
+          /^(text|search|email|url|tel|password|number|date|month|week|time|datetime-local)$/.test(el.type)) {
         const form = el.form;
         if (typeof form.requestSubmit === 'function') form.requestSubmit();
         else form.querySelector('button:not([type]),button[type="submit"],input[type="submit"]')?.click();
@@ -469,7 +509,10 @@ const engine = String.raw`function (token, action) {
       el.scrollIntoView?.({behavior:'instant',block:'center',inline:'nearest'});
       if (kind === 'pin' || kind === 'unpin') {
         if (kind === 'pin') state.pins.set(el,clamp(action.text || '',60));
-        else state.pins.delete(el);
+        else {
+          const pinned = state.pins.delete(el);
+          if (!state.hold.delete(el) && !pinned) return fail('This element is not pinned or held.');
+        }
         drawMarks();
         return {success:true, acted:(kind === 'pin' ? 'pinned ' : 'unpinned ') + description};
       }
@@ -477,7 +520,7 @@ const engine = String.raw`function (token, action) {
       const r = el.getBoundingClientRect();
       const point = {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};
       const tag = el.tagName.slice(0,64);
-      const editable = el.isContentEditable || el.matches('[contenteditable]:not([contenteditable="false"])');
+      const editable = isEditable(el);
       const typable = tag === 'INPUT' || tag === 'TEXTAREA' || editable;
       let acted;
       if (kind === 'hover' || kind === 'click') {
@@ -531,11 +574,14 @@ const engine = String.raw`function (token, action) {
           window.removeEventListener('pagehide',leave);
           if (sent) return;
           readSecrets();
-          Object.assign(result,survey(),metadata());
+          Object.assign(result,survey(cap,action.full),metadata());
         } catch { result.note = 'The page changed before it could be re-read. Call elements again.'; }
         finish(result);
       },220);
-    } else finish(result);
+    } else {
+      if (result.success && action.full && !result.elements) Object.assign(result,survey(cap,true),metadata());
+      finish(result);
+    }
   } catch {
     finish({success:false, error:'The preview action could not run on this page.'});
   }

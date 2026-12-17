@@ -4,7 +4,7 @@ import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, p
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
 import { parseActMessage, toActAction } from '../src/features/browser/act';
-import { PREVIEW_ACT_MESSAGE } from '../src/features/browser/act-engine';
+import { PREVIEW_ACT_MESSAGE, PREVIEW_ORIGIN_CHANGED } from '../src/features/browser/act-engine';
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
 import { APP_VERSION } from '../src/features/settings/app-info';
 import { HermesClient } from '../src/hermes/transport/client';
@@ -167,6 +167,7 @@ for (const patch of [{ success: 1 }, { point: { x: 2, y: '4' } }, { typable: 1 }
 Object.assign(globalThis, { __DEV__: true });
 let send: (frame: object) => void, drop: () => void;
 const replies: any[] = [], identities: unknown[] = [];
+const openRequests: object[] = [];
 const gateway = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   fetch(req, server) {
@@ -182,7 +183,7 @@ const gateway = Bun.serve({
       const msg = JSON.parse(String(frame));
       if (!msg.method) { replies.push(msg); return; }
       if (msg.method === 'client.capabilities' && msg.params.client) identities.push(msg.params.client);
-      const result = msg.method === 'client.capabilities' ? { declines_not_shown: true } :
+      const result = msg.method === 'client.capabilities' ? { declines_not_shown: true, open_requests: openRequests.splice(0) } :
         msg.method === 'runtime.describe' ? { profile_id: '/profiles/default' } : { profiles: [] };
       ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
     },
@@ -354,6 +355,7 @@ try {
   await reply('barrier');
   assert.equal(acts.length, 1);
   assert.equal(snap().acting.get('s'), 'クリック中');
+  assert.ok(acts[0].endsWith(',"https://example.org");true;'));
   const clickToken = lastToken;
   const wrong = answer(clickToken, { success: false });
   handlePageMessage('other', wrong);
@@ -386,9 +388,11 @@ try {
   act('cancel-queued');
   act('resumed');
   await until(() => acts.length === 4);
+  assert.match(acts[3], /"full":true/); // Stop discarded the previous inventory.
   const cancelled = lastToken;
   for (const id of ['cancel-queued', 'cancel-act']) event('request.cancel', { id, method: 'preview.act', reason: 'cancelled' });
   await until(() => acts.length === 5);
+  assert.match(acts[4], /"full":true/); // Cancellation discarded the next one too.
   handlePageMessage(tab, answer(cancelled, { success: false }));
   handlePageMessage(tab, answer(lastToken, ok));
   assert.deepEqual(await resultOf('resumed'), ok);
@@ -396,6 +400,7 @@ try {
   act('budget-first');
   act('budget-second');
   await until(() => acts.length === 6);
+  assert.doesNotMatch(acts[5], /"full":true/);
   await Bun.sleep(75);
   assert.equal(acts.length, 6);
   handlePageMessage(tab, answer(lastToken, ok));
@@ -407,6 +412,7 @@ try {
   timeoutMs = 3000; // Longer than reply()'s limit: navigation must finish early.
   act('navigated', 'click', { selector: 'a' });
   await until(() => acts.length === 8);
+  assert.match(acts[7], /"full":true/); // Timeout, then a non-elements verb.
   store.patchTab(tab, { url: url + 'nav' });
   const navigated = await resultOf('navigated');
   assert.deepEqual([navigated.success, navigated.acted, navigated.url], [true, 'click', url + 'nav']);
@@ -414,6 +420,7 @@ try {
   timeoutMs = 120;
   act('spa');
   await until(() => acts.length === 9);
+  assert.match(acts[8], /"full":true/); // Navigation grace elapsed.
   store.patchTab(tab, { url });
   handlePageMessage(tab, answer(lastToken, { ...ok, url }));
   assert.deepEqual(await resultOf('spa'), { ...ok, url });
@@ -428,21 +435,38 @@ try {
   await reply('switch-sync');
   const temporary = store.open('s', url + 'temporary')!;
   assert.equal((await reply('switch-before')).error.code, 4404);
+  assert(!snap().acting.has('s'));
   assert.equal(acts.length, 10);
   store.patchTab(temporary, { loading: false });
   const offTemporary = registerPageController(temporary, controller(acts));
   act('closed-act');
   await until(() => acts.length === 11);
+  assert.doesNotMatch(acts[10], /"full":true/); // A different tab has its own baseline.
   store.closeTab(temporary);
+  assert(!snap().acting.has('s'));
   handlePageMessage(temporary, answer(lastToken, ok));
   assert.equal((await resultOf('closed-act')).success, false);
   offTemporary();
   store.patchTab(tab, { loading: false });
   act('blur-after');
   await until(() => acts.length === 12);
+  assert.match(acts[11], /"full":true/);
   store.show('other');
   assert.equal((await resultOf('blur-after')).success, false);
+  assert(!snap().acting.has('s'));
   store.show(null);
+  act('cancel-only');
+  await until(() => acts.length === 13);
+  assert.match(acts[12], /"full":true/);
+  event('request.cancel', { id: 'cancel-only', method: 'preview.act', reason: 'cancelled' });
+  act('cancel-sync', 'unknown');
+  await reply('cancel-sync');
+  assert(!snap().acting.has('s'));
+  act('origin-guard', 'click', { selector: 'button' });
+  await until(() => acts.length === 14);
+  const guard = { success: false, error: PREVIEW_ORIGIN_CHANGED };
+  handlePageMessage(tab, answer(lastToken, { ...guard, title: 'new page' }), 'https://other.example/');
+  assert.deepEqual(await resultOf('origin-guard'), guard);
   stopActs();
   const scripts: string[] = [];
   const unregister = registerPageController(tab, controller(scripts));
@@ -479,17 +503,32 @@ try {
   const off = registerPageController(next, controller(scripts));
   request('disconnect');
   await until(() => scripts.length === 5);
-  act('disconnect-act');
+  act('disconnect-act', 'click', { selector: 'button' });
   act('disconnect-queued', 'reload');
   await until(() => scripts.length === 6);
   drop!();
   await until(() => client.getSnapshot().state === 'offline');
   assert.equal(snap().activeTabBySession.get('s'), next);
+  assert(!snap().acting.has('s'));
+  store.show('other');
+  openRequests.push({ id: 'disconnect-act', method: 'preview.act', params: { session_id: 's', action: 'click', selector: 'button' } });
   await connect();
+  assert.deepEqual(await resultOf('disconnect-act'), { success: false,
+    error: 'The connection dropped while this action was running, so it may already have happened. Call elements to check the page before retrying.' });
+  store.show(null);
+  for (const id of ['reload', 'click']) {
+    const original = await reply(id);
+    act(id, id, { ref: 'btn-send' });
+    await until(() => replies.filter(r => r.id === id).length === 2);
+    assert.deepEqual(replies.filter(r => r.id === id)[1], original);
+  }
+  assert.equal(navigation.length, 3);
+  assert.equal(scripts.length, 6);
   request('account');
   await until(() => scripts.length === 7);
   act('account-act');
   await until(() => scripts.length === 8);
+  assert.match(scripts[7], /"full":true/); // Disconnect.
   const accountToken = lastToken;
   handlePageMessage(next, run(scripts[4], body));
   const leave = enterDemoAccount();
@@ -500,6 +539,9 @@ try {
   assert.equal(navigation.length, 3);
   await Bun.sleep(0);
   assert.deepEqual([reads, clears, writes], [1, 0, []]); // demo never touches ownership
+  act('reload', 'reload');
+  await until(() => replies.filter(r => r.id === 'reload').length === 3);
+  assert.equal(replies.filter(r => r.id === 'reload')[2].error.code, 4404); // No replay cache across accounts.
   leave();
   off();
   hideChat();
@@ -588,8 +630,8 @@ try {
   connecting = false;
   await Bun.sleep(160);
   assert.equal(replies.filter(r => r.id === 'blur').length, 1);
-  assert.deepEqual(replies.filter(r => ['account', 'cancel', 'disconnect', 'account-act', 'cancel-act', 'cancel-queued', 'disconnect-act', 'disconnect-queued'].includes(r.id)), []);
-  for (const id of ['success', 'click', 'closed-act', 'stop-now', 'budget-second']) {
+  assert.deepEqual(replies.filter(r => ['account', 'cancel', 'disconnect', 'account-act', 'cancel-act', 'cancel-queued', 'cancel-only', 'disconnect-queued'].includes(r.id)), []);
+  for (const id of ['success', 'disconnect-act', 'closed-act', 'stop-now', 'budget-second']) {
     assert.equal(replies.filter(r => r.id === id).length, 1);
   }
 } finally {
