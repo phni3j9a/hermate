@@ -114,16 +114,17 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
 }) {
   const { theme } = useTheme();
   const title = item.routine?.title;
-  const compact = item.live && !item.text && !title ? item.status : undefined;
+  const hasContent = !!(item.text || title);
+  const liveStatus = item.live && item.status ? item.status : undefined;
   return (
     <View style={{ gap: 6 }}>
-      <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: compact ? 8 : 6 }}>
-        <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running={item.live} /></View>
-        {compact ? <LiveStatus target={compact} /> : <>
+      {hasContent || !liveStatus ? (
+        <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running={item.live && !liveStatus} /></View>
           <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{who.name}</Text>
           {item.ts ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{timeLabel(item.ts, new Date(item.ts * 1000))}</Text> : null}
-        </>}
-      </View>
+        </View>
+      ) : null}
       {title ? (
         <Tap accessibilityRole="link" accessibilityLabel={`ルーティン「${title}」の結果。ルーティンを開く`} onPress={onRoutine}
           style={{ alignSelf: 'flex-start', maxWidth: '100%', height: 44, marginVertical: -6, justifyContent: 'center' }}>
@@ -138,8 +139,13 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
         {highlighted && <Fill radius={8} color={theme.blue_t} />}
         <AssistantText text={item.text} complete={!item.live} profile={profile} sessionId={sessionId} />
       </View> : null}
-      {!compact && item.live && item.status && <LiveStatus target={item.status} />}
-      {!compact && actions && (item.text || onRegen) ? (
+      {liveStatus ? (
+        <View style={{ height: 28, marginTop: hasContent ? 2 : 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running /></View>
+          <LiveStatus target={liveStatus} />
+        </View>
+      ) : null}
+      {!liveStatus && actions && (item.text || onRegen) ? (
         <View style={{ flexDirection: 'row', marginTop: -4, marginBottom: -8, marginLeft: -13 }}>
           {item.text ? <CopyButton text={item.text} /> : null}
           {onRegen ? (
