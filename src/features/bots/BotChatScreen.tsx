@@ -25,7 +25,7 @@ import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { compressSession, runCommand, uuid } from '../chat/logic/api';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
-import { PreviewMiniBar } from '../browser/PreviewMiniBar';
+import { useBrowserPreview } from '../browser/PreviewMiniBar';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -748,6 +748,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
 
   const room = dockH + 8 + dockBottom;
+  const connectionPill = phase !== 'error' && !online && !search;
+  const browser = useBrowserPreview(runtimeSessionId, search, top + (search || connectionPill ? 112 : 64));
   const typed = text.trim() !== '';
   const slashLine = routeSlash(text.trimStart()) ? text.trim() : null;
   // Completion uses the canonical live session, not its current stored transcript segment.
@@ -786,7 +788,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + (search ? 116 : 72) }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + (search ? 116 : browser.pillVisible ? 112 + (connectionPill ? 48 : 0) : 72) }}
           ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
         />
       ) : phase === 'ready' ? (
@@ -811,7 +813,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
-        <PreviewMiniBar sessionId={runtimeSessionId} />
         {canWrite && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
         {canWrite ? (
@@ -841,7 +842,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
       ) : null}
 
-      {phase !== 'error' && !online && !search ? (
+      {browser.overlay}
+      {connectionPill ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 4, top: top + 60, left: 0, right: 0, alignItems: 'center' }}>
           <Tap accessibilityRole={reconnecting ? 'text' : 'button'} accessibilityLiveRegion="polite" disabled={reconnecting}
             onPress={() => navigation.navigate('Offline', { reason: auth.state === 'auth_expired' ? 'auth' : 'down' })}

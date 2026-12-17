@@ -1,6 +1,7 @@
 // bun poc/test-in-app-browser.ts — the only network peer is the ephemeral gateway below.
 import assert from 'node:assert/strict';
 import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
+import { pillStatus, siteInitial } from '../src/features/browser/presentation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
 import { parseActMessage, parseTapRequest, toActAction } from '../src/features/browser/act';
@@ -51,6 +52,14 @@ assert.deepEqual(downloadBlocked(true), { loading: false }); // preserve the dis
 const store = new BrowserStore(), snap = store.getSnapshot;
 const first = store.open('s', url)!;
 const previous = snap();
+assert.equal(siteInitial('www.example.org'), 'E');
+for (const host of ['192.0.2.1', '[2001:db8::1]', 'www.xn--r8jz45g.jp', '123.example']) assert.equal(siteInitial(host), null);
+const loadingTab = previous.tabs[0];
+assert.equal(pillStatus(previous, loadingTab), '読み込み中');
+assert.equal(pillStatus(previous, { ...loadingTab, loading: false, error: 'HTTP 404' }), 'エラー');
+const acting = { ...previous, acting: new Map([['s', 'click']]) };
+assert.equal(pillStatus(acting, loadingTab), '操作中');
+assert.equal(pillStatus({ ...acting, actPaused: new Set(['s']) }, loadingTab), '停止中');
 const other = store.open('t', url)!;
 store.open('s', url + '2');
 assert.equal(store.open('s', 'https://EXAMPLE.org'), first);

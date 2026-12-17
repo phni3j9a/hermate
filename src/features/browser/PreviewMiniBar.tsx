@@ -1,19 +1,41 @@
-import { Globe, X } from 'lucide-react-native';
 import { useIsFocused } from '@react-navigation/native';
-import React, { useLayoutEffect, useSyncExternalStore } from 'react';
-import { AppState, Keyboard, Text, View } from 'react-native';
-import { Spinner, Tap } from '../../components';
-import { fontStyle, useTheme } from '../../theme';
+import { Check, ChevronRight, CircleAlert, Globe, Info } from 'lucide-react-native';
+import React, { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { Animated, AppState, Easing, Keyboard, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Spinner, StatusDot, Tap, useReducedMotion } from '../../components';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useFlash } from '../chat/thread/InputBar';
 import { useLockCovered } from '../lock/lock-store';
 import { pageTitle } from './navigation';
-import { browserStore, type BrowserSnapshot } from './store';
+import { pillStatus } from './presentation';
+import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
 
-export function BrowserNotice({ message }: { message?: string }) {
+function ActDot({ paused }: { paused: boolean }) {
+  const reduced = useReducedMotion(), v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced || paused) return void v.setValue(0);
+    const ease = Easing.inOut(Easing.ease);
+    const step = (toValue: number) => Animated.timing(v, { toValue, duration: 700, easing: ease, useNativeDriver: true, isInteraction: false });
+    const loop = Animated.loop(Animated.sequence([step(1), step(0)]));
+    loop.start();
+    return () => loop.stop();
+  }, [paused, reduced, v]);
+  return <Animated.View style={{ opacity: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] }),
+    transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0.7] }) }] }}>
+    <StatusDot tone={paused ? 'attention' : 'busy'} />
+  </Animated.View>;
+}
+
+export function BrowserNotice({ message, live = true }: { message?: string | null; live?: boolean }) {
   const { theme } = useTheme();
   if (!message) return null;
-  return <Text accessibilityLiveRegion="polite" style={{ ...fontStyle('500'), fontSize: 13, lineHeight: 19,
-    backgroundColor: theme.warnbg, color: theme.warnfg, paddingHorizontal: 14, paddingVertical: 8,
-    marginHorizontal: 14, marginBottom: 6, borderRadius: 14 }}>{message}</Text>;
+  const Icon = message === 'URL をコピーしました' ? Check : message.includes('消去中') ? Info : CircleAlert;
+  return <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, borderRadius: 18,
+    backgroundColor: theme.surface, boxShadow: theme.elev, paddingHorizontal: 14, paddingVertical: 8 }}>
+    <Icon size={16} strokeWidth={Icon === Check ? 2.6 : 2} color={Icon === Check ? theme.green : Icon === Info ? theme.fg2 : theme.red} />
+    <Text accessibilityLiveRegion={live ? 'polite' : 'none'} style={{ flexShrink: 1, ...fontStyle('500'), fontSize: 13, lineHeight: 20, color: theme.fg }}>{message}</Text>
+  </View>;
 }
 
 export function ActStatus({ sessionId, state }: { sessionId: string; state: BrowserSnapshot }) {
@@ -21,22 +43,66 @@ export function ActStatus({ sessionId, state }: { sessionId: string; state: Brow
   const paused = state.actPaused.has(sessionId), label = state.acting.get(sessionId);
   if (!paused && !label) return null;
   const button = paused ? '再開' : '停止';
-  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 6,
-    paddingLeft: 14, borderRadius: 22, backgroundColor: theme.warnbg, boxShadow: theme.elev }}>
-    <Text accessibilityLiveRegion="polite" style={{ flex: 1, ...fontStyle('500'), fontSize: 13, lineHeight: 19, color: theme.warnfg }}>
-      {paused ? 'エージェントの操作を一時停止中' : `エージェントが操作中…（${label}）`}
+  return <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44,
+    paddingLeft: 14, paddingRight: 6, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+    <View pointerEvents="none"><ActDot paused={paused} /></View>
+    <Text pointerEvents="none" numberOfLines={1} accessibilityLiveRegion="polite"
+      style={{ flexShrink: 1, ...fontStyle('500'), fontSize: 13, lineHeight: 19, color: theme.fg }}>
+      {paused ? '自動操作を停止中' : `操作中 · ${label}`}
     </Text>
-    <Tap accessibilityRole="button" accessibilityLabel={`エージェントの操作を${button}`} haptic="light"
+    <Tap accessibilityLabel={`エージェントの操作を${button}`} haptic="light"
       onPress={() => paused ? browserStore.resumeActs(sessionId) : browserStore.pauseActs(sessionId)}
-      style={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 22, backgroundColor: theme.inv }}>
-      <Text style={{ ...fontStyle('600'), fontSize: 14, color: theme.invfg }}>{button}</Text>
+      style={{ height: 44, minWidth: 50, justifyContent: 'center' }}>
+      <View style={{ height: 32, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 16, backgroundColor: paused ? theme.fill2 : theme.blue_t }}>
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg }}>{button}</Text>
+      </View>
     </Tap>
   </View>;
 }
 
-export function PreviewMiniBar({ sessionId }: { sessionId: string | null }) {
+function BrowserPill({ tab, state }: { tab: BrowserTab; state: BrowserSnapshot }) {
   const { theme } = useTheme();
+  const { sessionId } = tab, title = pageTitle(tab), status = pillStatus(state, tab);
+  const count = state.tabs.filter(t => t.sessionId === sessionId).length;
+  return <Tap accessibilityLabel={['ブラウザを開く', status, title, `${count} タブ`].filter(Boolean).join('、')}
+    accessibilityState={{ busy: tab.loading || status === '操作中' }} haptic="light"
+    onPress={() => { Keyboard.dismiss(); browserStore.show(sessionId); }}
+    style={{ maxWidth: '100%', height: 44, justifyContent: 'center' }}>
+    <View style={{ height: 36, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 12, paddingRight: 10,
+      borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+      {status === '停止中' || status === '操作中' ? <>
+        <ActDot paused={status === '停止中'} />
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg }}>{status}</Text>
+      </> : tab.loading ? <Spinner size={14} /> : tab.error ? <CircleAlert size={16} color={theme.red} /> : <Globe size={16} color={theme.fg2} />}
+      <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{title}</Text>
+      {count > 1 && <View style={{ minWidth: 20, height: 20, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: theme.fill2 }}>
+        <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 16, color: theme.fg }}>{count}</Text>
+      </View>}
+      <ChevronRight size={15} strokeWidth={2.4} color={theme.fg2} />
+    </View>
+  </Tap>;
+}
+
+// Mounted only over the current chat. Don't replay a notice already present on return from the browser.
+function PreviewMiniBar({ sessionId, top, pillVisible }: { sessionId: string; top: number; pillVisible: boolean }) {
   const state = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
+  const tab = pillVisible && state.tabs.find(t => t.id === state.activeTabBySession.get(sessionId));
+  const message = state.notice.get(sessionId), previous = useRef(message);
+  const { note, flash } = useFlash();
+  useEffect(() => {
+    if (message && message !== previous.current) flash(message);
+    previous.current = message;
+  }, [message, flash]);
+  const insets = useSafeAreaInsets(), { width } = useWindowDimensions();
+  const margin = Math.max(16, (width - insets.left - insets.right - 304) / 2);
+  return <View pointerEvents="box-none" style={{ position: 'absolute', top, left: insets.left + margin, right: insets.right + margin,
+    zIndex: 4, alignItems: 'center', gap: 6 }}>
+    {tab && <BrowserPill tab={tab} state={state} />}
+    <BrowserNotice message={note === message ? note : null} live={false} />
+  </View>;
+}
+
+export function useBrowserPreview(sessionId: string | null, searching: boolean, top: number) {
   const focused = useIsFocused();
   const covered = useLockCovered();
   useLayoutEffect(() => {
@@ -59,26 +125,10 @@ export function PreviewMiniBar({ sessionId }: { sessionId: string | null }) {
       if (browserStore.getSnapshot().shownSessionId === sessionId) browserStore.show(null);
     };
   }, [focused, sessionId]);
-  if (!sessionId) return null;
-  const tabs = state.tabs.filter(t => t.sessionId === sessionId);
-  const tab = tabs.find(t => t.id === state.activeTabBySession.get(sessionId));
-  return <>
-    <BrowserNotice message={state.notice.get(sessionId)} />
-    {tab && <ActStatus sessionId={sessionId} state={state} />}
-    {tab && <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, marginBottom: 6,
-      borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elev }}>
-      <Tap accessibilityLabel="ブラウザを開く" accessibilityHint={pageTitle(tab)} haptic="light"
-        onPress={() => { Keyboard.dismiss(); browserStore.show(sessionId); }}
-        style={{ flex: 1, minHeight: 44, paddingLeft: 14, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-        <Globe size={17} color={theme.fg2} />
-        <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('600'), fontSize: 14, color: theme.fg }}>{pageTitle(tab)}</Text>
-        {tab.loading && <Spinner size={14} />}
-        {tabs.length > 1 && <Text style={{ ...fontStyle('500'), fontSize: 12, color: theme.fg2 }}>{tabs.length} タブ</Text>}
-      </Tap>
-      <Tap accessibilityLabel="タブを閉じる" haptic="light" onPress={() => browserStore.closeTab(tab.id)}
-        style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-        <X size={18} color={theme.fg2} />
-      </Tap>
-    </View>}
-  </>;
+  // Only visibility affects the list's oldest end. Page updates stay local to the floating pill.
+  const shown = useSyncExternalStore(browserStore.subscribe, () => browserStore.getSnapshot().shownSessionId);
+  const hasTab = useSyncExternalStore(browserStore.subscribe, () => !!sessionId && browserStore.getSnapshot().activeTabBySession.has(sessionId));
+  const visible = focused && !covered && !shown && !!sessionId;
+  const pillVisible = visible && hasTab && !searching;
+  return { pillVisible, overlay: visible ? <PreviewMiniBar key={sessionId} sessionId={sessionId} top={top} pillVisible={pillVisible} /> : null };
 }
