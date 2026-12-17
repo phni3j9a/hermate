@@ -191,7 +191,18 @@ const gateway = Bun.serve({
 });
 const client = new HermesClient({
   storage: { load: async () => null, save: async () => {}, clear: async () => {} },
-  createSocket: (url, protocols) => new WebSocket(url, protocols),
+  createSocket: (url, protocols) => {
+    const socket = new WebSocket(url, protocols);
+    const send = socket.send.bind(socket);
+    socket.send = frame => {
+      if (typeof frame === 'string' && JSON.parse(frame).id === 'failed-send') {
+        socket.send = send;
+        throw Error('simulated send failure');
+      }
+      send(frame);
+    };
+    return socket;
+  },
 });
 // Dev attach supplies the real socket but has no identity. Model the live account independently of switchAccount.
 const origin = 'https://Gateway.Example.:8443';
@@ -394,8 +405,9 @@ try {
   await until(() => acts.length === 5);
   assert.match(acts[4], /"full":true/); // Cancellation discarded the next one too.
   handlePageMessage(tab, answer(cancelled, { success: false }));
-  handlePageMessage(tab, answer(lastToken, ok));
-  assert.deepEqual(await resultOf('resumed'), ok);
+  const inventory = { ...ok, elements: [] };
+  handlePageMessage(tab, answer(lastToken, inventory));
+  assert.deepEqual(await resultOf('resumed'), inventory);
 
   act('budget-first');
   act('budget-second');
@@ -467,6 +479,33 @@ try {
   const guard = { success: false, error: PREVIEW_ORIGIN_CHANGED };
   handlePageMessage(tab, answer(lastToken, { ...guard, title: 'new page' }), 'https://other.example/');
   assert.deepEqual(await resultOf('origin-guard'), guard);
+  act('stale-ref', 'click', { ref: 'gone' });
+  await until(() => acts.length === 15);
+  assert.match(acts[14], /"full":true/);
+  handlePageMessage(tab, answer(lastToken, { success: false, error: 'stale ref' }));
+  assert.equal((await resultOf('stale-ref')).success, false);
+  act('recover');
+  await until(() => acts.length === 16);
+  assert.match(acts[15], /"full":true/); // A failed act didn't deliver the inventory.
+  handlePageMessage(tab, answer(lastToken, inventory));
+  assert.deepEqual(await resultOf('recover'), inventory);
+  act('recover', 'elements', { session_id: 'unshown' });
+  await until(() => replies.filter(r => r.id === 'recover').length === 2);
+  assert.equal(replies.filter(r => r.id === 'recover')[1].error.code, 4404);
+
+  act('failed-send');
+  await until(() => acts.length === 17);
+  assert.doesNotMatch(acts[16], /"full":true/);
+  handlePageMessage(tab, answer(lastToken, inventory));
+  assert(!snap().acting.has('s'));
+  act('failed-send');
+  assert.deepEqual(await resultOf('failed-send'), inventory);
+  assert.equal(acts.length, 17); // Replay returns the cached answer without injecting again.
+  act('after-send-failure');
+  await until(() => acts.length === 18);
+  assert.match(acts[17], /"full":true/);
+  handlePageMessage(tab, answer(lastToken, inventory));
+  await reply('after-send-failure');
   stopActs();
   const scripts: string[] = [];
   const unregister = registerPageController(tab, controller(scripts));

@@ -114,6 +114,7 @@ const engine = String.raw`function (token, action, origin) {
       state = { book: [], coins: new Map(), pins: new Map(), hold: new Map(), strobe: new Map() };
       try { Object.defineProperty(window, key, { configurable: true, writable: true, value: state }); } catch {}
     }
+    const generation = state.generation = (state.generation || 0) + 1;
     // Keep password history independent of the ref book (including navigation and resets).
     let passwords = new WeakSet();
     try {
@@ -130,6 +131,7 @@ const engine = String.raw`function (token, action, origin) {
     const clamp = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
     const flat = s => s.trim().replace(/\s+/g, ' ').toLowerCase();
     const credential = /key|token|secret|password|auth|session|credential|one-time-code/i;
+    const secretValue = el => flat(typeof el.value === 'string' ? el.value : el.textContent || '');
     let guarded, held;
     function readSecrets() {
       guarded = new Set();
@@ -146,7 +148,7 @@ const engine = String.raw`function (token, action, origin) {
             credential.test(el.getAttribute('autocomplete') || '') ||
             (el.matches('input,textarea,select') && (credential.test(el.name) || credential.test(el.id)))) {
           guarded.add(el);
-          const value = flat(typeof el.value === 'string' ? el.value : el.textContent || '');
+          const value = secretValue(el);
           if (value) held.add(value);
           if (typeof el.defaultValue === 'string' && flat(el.defaultValue)) held.add(flat(el.defaultValue));
         } else if (el.type === 'hidden') guarded.add(el);
@@ -155,10 +157,13 @@ const engine = String.raw`function (token, action, origin) {
     // Check complete candidates before truncating or coining refs, including copies
     // in separate labels, outputs and hints, even if the page omitted the ARIA tie.
     function safe(s, el) {
-      if (!s || !held.size) return s;
+      if (!s) return s;
       const text = flat(s);
-      const own = el && secret(el) ? [el.value,el.defaultValue].filter(v => typeof v === 'string').map(flat) : [];
-      for (const value of held) if ((value.length >= 4 || own.includes(value)) && text.includes(value)) return '';
+      if (el && secret(el)) {
+        const own = secretValue(el), initial = typeof el.defaultValue === 'string' && flat(el.defaultValue);
+        if ((own && text.includes(own)) || (initial && text.includes(initial))) return '';
+      }
+      for (const value of held) if (value.length >= 4 && text.includes(value)) return '';
       return s;
     }
     function secret(el) {
@@ -188,7 +193,7 @@ const engine = String.raw`function (token, action, origin) {
       if (['checkbox','radio','switch'].includes(el.getAttribute('role'))) {
         return el.getAttribute('aria-checked') === 'true' ? 'checked' : 'unchecked';
       }
-      if (secret(el)) return el.value ? 'filled' : '';
+      if (secret(el)) return secretValue(el) ? 'filled' : '';
       return typeof el.value === 'string' ? clamp(safe(el.value), 60) : '';
     }
     function metadata() {
@@ -261,7 +266,7 @@ const engine = String.raw`function (token, action, origin) {
         if (elements.length >= Math.max(1, Math.min(cap, Math.floor(max)))) break;
         if (!visible(el)) continue;
         const tag = el.tagName.toLowerCase();
-        const role = (safe(el.getAttribute('role')) || (tag === 'input' ? 'input:' + el.type : tag)).slice(0,64);
+        const role = (safe(el.getAttribute('role'),el) || (tag === 'input' ? 'input:' + el.type : tag)).slice(0,64);
         const label = labelOf(el), value = valueOf(el), name = label || value;
         if (!name) continue;
         const disabled = !!el.disabled;
@@ -431,11 +436,15 @@ const engine = String.raw`function (token, action, origin) {
           range = doc.createRange();
           range.selectNodeContents(el);
           range.collapse(false);
+          selection.removeAllRanges();
+          selection.addRange(range);
         }
+        try { if (doc.execCommand?.('insertLineBreak')) return; } catch {}
         range.deleteContents();
-        const line = doc.createTextNode('\n');
+        const line = doc.createElement('br');
         range.insertNode(line);
-        selection.collapse(line,1);
+        range.setStartAfter(line);
+        selection.collapse(range.startContainer,range.startOffset);
       }
       input(el,null,'insertLineBreak');
     }
@@ -556,12 +565,12 @@ const engine = String.raw`function (token, action, origin) {
         input(el,text,'insertText');
         el.dispatchEvent(new Event('change',{bubbles:true}));
         const submitted = action.submit && press(el,'Enter');
-        acted = 'typed into ' + (safe(description) || tag.toLowerCase()) + (submitted ? ' and submitted' : '');
+        acted = 'typed into ' + (safe(description,el) || tag.toLowerCase()) + (submitted ? ' and submitted' : '');
       } else if (kind === 'press') {
         if (!action.key) return fail('Pass the key to press, e.g. Enter or Escape.');
         const outcome = press(el,action.key);
         if (outcome?.error) return outcome;
-        acted = 'pressed ' + clamp(safe(action.key),64) + ' on ' + description;
+        acted = 'pressed ' + clamp(safe(action.key,el),64) + ' on ' + description;
       } else return fail('Unknown preview action.');
       return {success:true, acted, tag, typable, point};
     }
@@ -573,6 +582,7 @@ const engine = String.raw`function (token, action, origin) {
         try {
           window.removeEventListener('pagehide',leave);
           if (sent) return;
+          if (generation !== state.generation) return finish({...result, note:'A newer action started before the page could be re-read.'});
           readSecrets();
           Object.assign(result,survey(cap,action.full),metadata());
         } catch { result.note = 'The page changed before it could be re-read. Call elements again.'; }

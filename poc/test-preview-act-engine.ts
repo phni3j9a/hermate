@@ -51,6 +51,14 @@ $('#go').outerHTML = '<button id="go">Login</button>';
 assert.deepEqual((await elements()).delta, {same:5, rebound:['btn-sign-in']});
 assert.equal((await act({kind:'elements', max:1, full:true})).elements!.length, 1);
 assert.deepEqual((await elements()).delta, {same:6});
+// The host cancelled the click and injected a fresh survey before its settle timer fired.
+(0, eval)(buildActScript('superseded', {kind:'click',selector:'#go'}, location.origin));
+await act({kind:'elements',full:true});
+document.body.insertAdjacentHTML('beforeend','<button>Later</button>');
+await sleep(260);
+const superseded = parseActMessage(messages.at(-1)!, 'superseded')!;
+assert.ok(superseded.success && superseded.note && !superseded.elements && !superseded.delta);
+assert.equal((await elements()).delta!.added![0].label,'Later');
 history.pushState({}, '', '/new');
 assert.match((await act({kind:'click',ref:'btn-sign-in'},false)).error!, /navigated.*elements/i);
 document.body.innerHTML = '<button>Go</button>'.repeat(130);
@@ -80,6 +88,13 @@ document.body.innerHTML = `<input type="hidden" value="1"><input type="hidden" v
 const short = (await act({kind:'elements',full:true})).elements!;
 assert.deepEqual(short.map(e => e.label),['','Step 1: Continue 123']);
 assert.equal(short[0].value,'filled');
+document.body.innerHTML = '<div data-secret contenteditable aria-label="PIN 839">839</div>';
+const pin = (await act({kind:'elements',full:true})).elements![0];
+assert.deepEqual([pin.label,pin.value],['','filled']);
+assert.doesNotMatch(pin.ref,/839/);
+document.body.innerHTML = '<input type="hidden" value="521" title="PIN 521">';
+assert.equal((await act({kind:'pin',selector:'input'})).acted,'pinned input');
+await act({kind:'unpin'});
 
 document.body.innerHTML = `<button>Button</button><a href="#link">Link</a><input type="checkbox" id="box"><label for="box">Toggle</label>
   <form><input id="field" placeholder="Field"><textarea placeholder="Memo"></textarea></form><div contenteditable="true">old</div>
@@ -140,7 +155,8 @@ assert.deepEqual([memo.value,memo.selectionStart,memo.selectionEnd],['Memo\ntext
 const selection = window.getSelection()!;
 selection.collapse(editor.firstChild,1);
 await press('Enter','[contenteditable]');
-assert.equal(editor.textContent,'N\new');
+assert.equal(editor.innerHTML,'N<br>ew');
+assert.ok(selection.isCollapsed && selection.anchorNode === editor && selection.anchorOffset === 2);
 assert.deepEqual(lineBreaks,['insertLineBreak','insertLineBreak']);
 $('form').appendChild($('select'));
 let keyUps = 0;
