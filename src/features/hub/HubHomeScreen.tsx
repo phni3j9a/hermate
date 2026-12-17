@@ -22,8 +22,8 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const { theme } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const { mode, setMode } = useContext(LayoutEdit);
-  const top = useHeaderPad(), bottom = useDockPad(mode ? 'dockt' : 'dock');
   const editing = mode === 'cards';
+  const top = useHeaderPad(editing ? undefined : 20), bottom = useDockPad(mode ? 'dockt' : 'dock');
   const [reset, setReset] = useState(false);
   const { pinnedTabs, hubCardOrder } = usePrefs();
   const attention = hubAttention(pinnedTabs, useTabAttention());
@@ -80,7 +80,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
         {editing && <TextButton label="初期設定に戻す" style={{ alignSelf: 'center', height: 48, marginTop: 8 }} onPress={() => setReset(true)} />}
       </ScrollView>
       </GestureDetector>
-      <ScreenHeader title={editing ? '並べ替え' : 'ハブ'} right={editing ? <PillButton label="完了" onPress={done} /> : null} />
+      {editing && <ScreenHeader title="並べ替え" right={<PillButton label="完了" onPress={done} />} />}
       </HubSearch>
       {menu.popover}
       <ConfirmDialog visible={reset && editing} title="配置を戻しますか？" body={'タブをチャット、ボット、ハブに、\nカードを最初の順番に戻します。'}
