@@ -9,7 +9,7 @@ import { fontStyle, useTheme } from '../../theme';
 import { handlePageMessage, registerPageReader } from './bridge';
 import { nativeBrowser } from './native';
 import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle,
-  type BrowserView, type HistoryPhase, type LoadedPage } from './navigation';
+  type BrowserView, type HistoryPhase } from './navigation';
 import { BrowserNotice } from './PreviewMiniBar';
 import { browserStore, type BrowserTab } from './store';
 
@@ -18,27 +18,27 @@ function minimize() {
   browserStore.show(null);
 }
 
-function Action({ icon: Icon, label, onPress, disabled = false }: {
-  icon: LucideIcon; label: string; onPress: () => void; disabled?: boolean;
+function Action({ visible, icon: Icon, label, onPress, disabled = false }: {
+  visible: boolean; icon: LucideIcon; label: string; onPress: () => void; disabled?: boolean;
 }) {
   const { theme } = useTheme();
-  return <Tap accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} haptic="light" onPress={onPress}
+  return <Tap focusable={visible && !disabled} accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} haptic="light" onPress={onPress}
     style={{ width: 48, height: 48, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.35 : 1 }}>
     <Icon size={22} color={theme.fg} />
   </Tap>;
 }
 
-function Header({ active, tabs }: { active: BrowserTab; tabs: readonly BrowserTab[] }) {
+function Header({ active, tabs, visible }: { active: BrowserTab; tabs: readonly BrowserTab[]; visible: boolean }) {
   const { theme } = useTheme();
   return <>
     <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4 }}>
-      <Action icon={ChevronDown} label="チャットに戻る" onPress={minimize} />
+      <Action visible={visible} icon={ChevronDown} label="チャットに戻る" onPress={minimize} />
       <View style={{ flex: 1, paddingHorizontal: 6 }}>
         <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 16, color: theme.fg }}>{pageTitle(active)}</Text>
         <Text numberOfLines={1} ellipsizeMode="middle" style={{ ...fontStyle(), fontSize: 12, color: theme.fg2 }}>{new URL(active.url).origin}</Text>
       </View>
       {active.loading && <Spinner />}
-      <Action icon={X} label="タブを閉じる" onPress={() => browserStore.closeTab(active.id)} />
+      <Action visible={visible} icon={X} label="タブを閉じる" onPress={() => browserStore.closeTab(active.id)} />
     </View>
     {tabs.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
       contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
@@ -46,11 +46,11 @@ function Header({ active, tabs }: { active: BrowserTab; tabs: readonly BrowserTa
         const selected = tab.id === active.id;
         return <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 18,
           backgroundColor: selected ? theme.inv : theme.fill }}>
-          <Tap accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={pageTitle(tab)} haptic="selection"
+          <Tap focusable={visible} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={pageTitle(tab)} haptic="selection"
             onPress={() => browserStore.activate(tab.id)} style={{ minHeight: 40, maxWidth: 156, justifyContent: 'center', paddingLeft: 14 }}>
             <Text numberOfLines={1} style={{ ...fontStyle('500'), fontSize: 13, color: selected ? theme.invfg : theme.fg }}>{pageTitle(tab)}</Text>
           </Tap>
-          <Tap accessibilityLabel={`${pageTitle(tab)} のタブを閉じる`} onPress={() => browserStore.closeTab(tab.id)}
+          <Tap focusable={visible} accessibilityLabel={`${pageTitle(tab)} のタブを閉じる`} onPress={() => browserStore.closeTab(tab.id)}
             style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
             <X size={16} color={selected ? theme.invfg : theme.fg2} />
           </Tap>
@@ -73,7 +73,6 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   const [mount, setMount] = useState(() => newMount(0, tab.requestedUrl));
   const currentView = useRef<BrowserView | null>(null);
   const history = useRef<HistoryPhase>(nativeBrowser ? 'dirty' : 'trusted');
-  const committed = useRef<LoadedPage | null>(null);
   const started = useRef(false);
   const blocked = useRef(false);
   const [crashed, setCrashed] = useState(false);
@@ -82,8 +81,8 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
     if (!nativeBrowser) return;
     const sub = DeviceEventEmitter.addListener('HermateBrowserDownloadBlocked', ({ viewTag }: { viewTag: number }) => {
       if (viewTag !== currentView.current?.tag) return;
-      if (!committed.current) blocked.current = true;
-      browserStore.patchTab(id, downloadBlocked(committed.current));
+      if (!started.current) blocked.current = true;
+      browserStore.patchTab(id, downloadBlocked(started.current));
       browserStore.setNotice(sessionId, 'ダウンロードはブロックしました。外部ブラウザで開いてください');
     });
     return () => { currentView.current = null; sub.remove(); };
@@ -119,7 +118,7 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   }
   function reload() {
     if (crashed || blocked.current || mount.source === blank) {
-      currentView.current = committed.current = null;
+      currentView.current = null;
       history.current = nativeBrowser ? 'dirty' : 'trusted';
       started.current = blocked.current = false;
       browserStore.patchTab(id, { loading: true, error: null, canGoBack: false, canGoForward: false });
@@ -187,6 +186,11 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
         }}
         onLoadStart={({ nativeEvent: { url, loading } }) => {
           if (!allowNavigation(url)) return;
+          // Android has committed the first page here; waiting for load end could erase a later pushState.
+          if (history.current === 'dirty') {
+            web.current?.clearHistory?.();
+            history.current = 'cleared';
+          }
           // Android also reports history.pushState here, without a matching load end.
           setProgress(0);
           browserStore.patchTab(id, { url, loading: !started.current || loading, error: null });
@@ -194,13 +198,9 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
         }}
         onLoadProgress={e => setProgress(e.nativeEvent.progress)}
         onLoadEnd={({ nativeEvent }) => {
-          const { url, title } = nativeEvent;
+          const { url } = nativeEvent;
           if ('code' in nativeEvent || !allowNavigation(url)) return;
-          if (history.current === 'dirty') {
-            web.current?.clearHistory?.();
-            history.current = 'cleared';
-          }
-          committed.current = { url, title: title || '' };
+          if (history.current === 'cleared') history.current = 'ending';
           browserStore.patchTab(id, { url, loading: false });
         }}
         onError={e => { e.preventDefault(); fail('ページを読み込めませんでした'); }}
@@ -221,14 +221,14 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
     </View>
     <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 4,
       borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.line }}>
-      <Action icon={ChevronLeft} label="戻る" disabled={!canGoBack} onPress={() => web.current?.goBack()} />
-      <Action icon={ChevronRight} label="進む" disabled={!canGoForward} onPress={() => web.current?.goForward()} />
-      {tab.loading ? <Action icon={Square} label="停止" disabled={!started.current} onPress={() => {
+      <Action visible={visible} icon={ChevronLeft} label="戻る" disabled={!canGoBack} onPress={() => web.current?.goBack()} />
+      <Action visible={visible} icon={ChevronRight} label="進む" disabled={!canGoForward} onPress={() => web.current?.goForward()} />
+      {tab.loading ? <Action visible={visible} icon={Square} label="停止" disabled={!started.current} onPress={() => {
         web.current?.stopLoading();
         browserStore.patchTab(id, { loading: false });
-      }} /> : <Action icon={RotateCw} label="再読み込み" onPress={reload} />}
-      <Action icon={ExternalLink} label="外部ブラウザで開く" onPress={openExternal} />
-      <Action icon={Trash2} label="ブラウザデータを消去" disabled={crashed || mount.source === blank} onPress={confirmClear} />
+      }} /> : <Action visible={visible} icon={RotateCw} label="再読み込み" onPress={reload} />}
+      <Action visible={visible} icon={ExternalLink} label="外部ブラウザで開く" onPress={openExternal} />
+      <Action visible={visible} icon={Trash2} label="ブラウザデータを消去" disabled={crashed || mount.source === blank} onPress={confirmClear} />
     </View>
   </View>;
 }
@@ -249,7 +249,7 @@ export function BrowserHost() {
   return <SafeAreaView style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, backgroundColor: theme.bg }]}
     pointerEvents={active ? 'auto' : 'none'} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
     accessibilityElementsHidden={!active}>
-    <Header active={header} tabs={tabs} />
+    <Header active={header} tabs={tabs} visible={!!active} />
     <View style={{ flex: 1 }}>
       {state.tabs.map(tab => <Page key={tab.id} tab={tab} visible={active?.id === tab.id} />)}
       {active && <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>

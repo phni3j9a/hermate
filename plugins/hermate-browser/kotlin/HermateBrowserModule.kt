@@ -88,11 +88,10 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
       }
       try {
         val view = wrapper.webView
-        view.setDownloadListener { url, _, _, _, _ ->
+        view.setDownloadListener { _, _, _, _, _ ->
           view.stopLoading()
           reactApplicationContext.emitDeviceEvent("HermateBrowserDownloadBlocked", Arguments.createMap().apply {
             putInt("viewTag", viewTag)
-            putString("url", url)
           })
         }
         view.webChromeClient?.onHideCustomView()

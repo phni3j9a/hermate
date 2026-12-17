@@ -28,17 +28,19 @@ assert(!isCurrentView({ ...view, tag: 19 }, view));
 const stale = { canGoBack: true, canGoForward: true };
 const neither = { canGoBack: false, canGoForward: false };
 assert.deepEqual(navigationHistory('dirty', stale), { phase: 'dirty', ...neither });
-const cleared = navigationHistory('cleared', stale); // onLoadEnd followed by the same event
-assert.deepEqual(cleared, { phase: 'trusted', ...neither });
+const cleared = navigationHistory('cleared', stale); // initial onLoadStart
+assert.deepEqual(cleared, { phase: 'cleared', ...neither });
+assert.deepEqual(navigationHistory(cleared.phase, stale), cleared); // pushState before onLoadEnd
+const ended = navigationHistory('ending', stale); // onLoadEnd followed by the same event
+assert.deepEqual(ended, { phase: 'trusted', ...neither });
 for (const canGoBack of [true, false]) {
   const flags = { canGoBack, canGoForward: !canGoBack };
-  assert.deepEqual(navigationHistory(cleared.phase, flags), { phase: 'trusted', ...flags });
+  assert.deepEqual(navigationHistory(ended.phase, flags), { phase: 'trusted', ...flags });
 }
-const initialDownload = downloadBlocked(null);
+const initialDownload = downloadBlocked(false);
 assert.equal(initialDownload.loading, false);
 assert.match(initialDownload.error!, /ダウンロード/);
-const loaded = { url, title: 'Loaded' };
-assert.deepEqual(downloadBlocked(loaded), { ...loaded, error: null, loading: false });
+assert.deepEqual(downloadBlocked(true), { loading: false }); // preserve the displayed URL, title and error
 
 const store = new BrowserStore(), snap = store.getSnapshot;
 const first = store.open('s', url)!;

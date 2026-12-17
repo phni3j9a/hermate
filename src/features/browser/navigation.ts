@@ -14,21 +14,19 @@ export function isCurrentView(current: BrowserView | null, view: BrowserView) {
   return current?.key === view.key && current.tag === view.tag;
 }
 
-export type HistoryPhase = 'dirty' | 'cleared' | 'trusted';
+export type HistoryPhase = 'dirty' | 'cleared' | 'ending' | 'trusted';
 
-// WebViewShared reports the same pre-clear snapshot again after onLoadEnd.
+// Even the navigation snapshot WebViewShared repeats after onLoadEnd may predate the native clear.
 export function navigationHistory(phase: HistoryPhase, event: Pick<BrowserTab, 'canGoBack' | 'canGoForward'>) {
   return {
-    phase: phase === 'cleared' ? 'trusted' as const : phase,
+    phase: phase === 'ending' ? 'trusted' as const : phase,
     canGoBack: phase === 'trusted' && event.canGoBack,
     canGoForward: phase === 'trusted' && event.canGoForward,
   };
 }
 
-export type LoadedPage = Pick<BrowserTab, 'url' | 'title'>;
-
-export function downloadBlocked(page: LoadedPage | null) {
-  return page ? { ...page, loading: false, error: null }
+export function downloadBlocked(started: boolean) {
+  return started ? { loading: false }
     : { loading: false, error: 'このページはダウンロードのため内蔵ブラウザで表示できません' };
 }
 
