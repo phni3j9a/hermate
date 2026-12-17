@@ -60,7 +60,6 @@ function Header({ active, tabs, visible }: { active: BrowserTab; tabs: readonly 
   </>;
 }
 
-const tap = nativeBrowser?.tap;
 const blank = { uri: 'about:blank' };
 function newMount(key: number, uri: string) {
   return { key, uri, source: nativeBrowser ? blank : { uri } };
@@ -92,10 +91,10 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   useLayoutEffect(() => { latestReload.current = reload; });
   useLayoutEffect(() => registerPageController(id, {
     inject: script => web.current?.injectJavaScript(script),
-    tap: tap && (async (x, y) => {
+    tap: nativeBrowser?.tap && (async (x, y) => {
       const tag = currentView.current?.tag;
       if (tag == null) throw Object.assign(Error('No browser view'), { code: 'E_BROWSER_TAP_UNAVAILABLE' });
-      await tap(tag, x, y);
+      await nativeBrowser!.tap!(tag, x, y); // Keep the native module as the call receiver.
     }),
     goBack: () => web.current?.goBack(),
     goForward: () => web.current?.goForward(),
