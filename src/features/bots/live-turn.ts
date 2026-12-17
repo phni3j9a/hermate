@@ -1,13 +1,17 @@
-// Bot Chat keeps the reply and just enough activity to select a fixed progress phrase.
-interface Tool { id: string; name: string; args?: unknown; done: boolean }
+import type { ToolLabel } from '../../hermes/vendor/gateway-contract.generated';
+import { toolStatusText } from './live-status';
+
+// Keep only sanitized phrases. Completed IDs suppress late progress frames.
+interface Tool { id: string; text?: string; percent?: number }
 export interface Live {
   id: string; text: string; started: boolean; done: boolean; ts: number;
   turnId?: string; segment: number; segStart: number; offset: number; paragraph?: boolean;
-  tools: Tool[]; generating?: string; compacting?: boolean; subagents: string[];
+  tools: Tool[]; generating?: string; compacting?: boolean; subagents: { id: string; text?: string }[];
 }
 export interface Loose {
   text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
   tool_id?: string; name?: string; args?: unknown; args_text?: string | null; kind?: string; status?: string | null;
+  labels?: ToolLabel[] | null; percent?: unknown; tool_name?: string | null;
   subagent_id?: string | null; delegation_id?: string | null; task_index?: number;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
   running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null;
@@ -66,17 +70,26 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
       const id = p.tool_id;
       if (!id) return l;
       const prev = l.tools.find((t) => t.id === id);
-      if (prev?.done) return l;
-      const name = p.name || prev?.name || l.generating || 'tool', done = type === 'tool.complete';
-      const tool = { id, name, done, args: !done && name === 'terminal' ? p.args ?? p.args_text ?? prev?.args : undefined };
+      if (prev && !prev.text) return l;
+      const name = p.name || (!prev && l.generating) || 'tool';
+      const tool: Tool = { id };
+      if (type !== 'tool.complete') {
+        tool.text = type === 'tool.progress' && prev ? prev.text : toolStatusText(name, p.args ?? p.args_text, p.labels);
+        if (type === 'tool.progress' && typeof p.percent === 'number' && p.percent >= 0 && p.percent <= 100) {
+          tool.percent = Math.round(p.percent);
+        }
+      }
       const tools = prev ? l.tools.map((t) => t === prev ? tool : t) : [...l.tools, tool];
       return { ...l, tools, generating: name === l.generating ? undefined : l.generating };
     }
     case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
     case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {
-      const key = p.subagent_id || `${p.delegation_id ?? ''}:${p.task_index ?? 0}`;
-      if (type === 'subagent.complete') return { ...l, subagents: l.subagents.filter((id) => id !== key) };
-      return l.subagents.includes(key) ? l : { ...l, subagents: [...l.subagents, key] };
+      const id = p.subagent_id || `${p.delegation_id ?? ''}:${p.task_index ?? 0}`;
+      const prev = l.subagents.find((s) => s.id === id);
+      if (type === 'subagent.complete') return { ...l, subagents: l.subagents.filter((s) => s !== prev) };
+      if (prev && !p.tool_name && type !== 'subagent.tool') return l;
+      const text = p.tool_name ? toolStatusText(p.tool_name) : undefined;
+      return { ...l, subagents: [...l.subagents.filter((s) => s !== prev), { id, text }] };
     }
     case 'message.complete':
       return { ...l, done: true, tools: [], generating: undefined, subagents: [] };
