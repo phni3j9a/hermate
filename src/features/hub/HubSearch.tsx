@@ -1,22 +1,24 @@
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { BackHandler, Keyboard, ScrollView, SectionList, Text, View } from 'react-native';
+import { BackHandler, Keyboard, SectionList, Text, useWindowDimensions, View } from 'react-native';
 import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs } from '../../storage/prefs-store';
-import { fontStyle, useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { BotAvatar } from '../bots/BotAvatar';
 import { chatProfile } from '../chat/logic/api';
 import { insertTranscript } from '../chat/logic/dictation';
 import { highlight, snippetParts } from '../chat/logic/history';
 import { MicButton } from '../chat/thread/Attachments';
 import { DictateBar } from '../chat/thread/DictateBar';
-import { FlashNote, useComposerDraft, useFlash } from '../chat/thread/InputBar';
-import { Chip, SearchField } from '../connectors/parts';
+import { composerShadow, FlashNote, useComposerDraft, useFlash } from '../chat/thread/InputBar';
+import { Logo, McpTile, SearchField } from '../connectors/parts';
 import { SearchDockFrame } from '../connectors/SearchDock';
-import { FILTERS, searchSections, type Category, type Result, type Results } from './search-logic';
+import { SearchTabs } from './SearchTabs';
+import { searchSections, type Category, type Result, type Results } from './search-logic';
 import { useConnectorResults, useHubSearch } from './use-hub-search';
 
 export function HubSearch({ editing, children }: { editing: boolean; children: React.ReactNode }) {
@@ -43,14 +45,14 @@ export function HubSearch({ editing, children }: { editing: boolean; children: R
   return (
     <>
       {active && !editing ? <SearchBody query={query.trim()} focused={focused} /> : children}
-      {focused && !editing && <SearchDockFrame>
+      {focused && !editing && <SearchDockFrame extended={active}>
         <FlashNote note={note} />
         {active && dictating ? (
-          <View style={{ height: 50, paddingHorizontal: 3, borderRadius: 25, backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row' }}>
+          <View style={{ height: 50, paddingHorizontal: 3, borderRadius: 25, backgroundColor: theme.surface, boxShadow: composerShadow(theme.dark), flexDirection: 'row' }}>
             <DictateBar profile={chatProfile()} onText={text => setQuery(insertTranscript(query, text))} onClose={endDictation} />
           </View>
         ) : (
-          <SearchField value={query} onChangeText={setQuery} placeholder="検索" height={50} onFocus={() => setActive(true)}
+          <SearchField value={query} onChangeText={setQuery} placeholder="検索" height={50} style={{ boxShadow: composerShadow(theme.dark) }} onFocus={() => setActive(true)}
             left={active ? <Tap accessibilityLabel="検索を終了" onPress={exit} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
               <AppIcon name="arrow-left" size={21} color={theme.fg} />
             </Tap> : null}
@@ -69,14 +71,7 @@ function SearchBody({ query, focused }: { query: string; focused: boolean }) {
   return (
     <>
       {includeConnectors ? <WithConnectors {...props} /> : <ResultList {...props} connectors={{ data: [] }} />}
-      <ScreenHeader left={false} right={false} center={
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: 44 }}
-          contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 6 }}>
-          {(Object.keys(FILTERS) as Category[]).map(key => (
-            <Chip key={key} role="button" label={FILTERS[key]} on={category === key} onPress={() => setCategory(key)} />
-          ))}
-        </ScrollView>
-      } />
+      <ScreenHeader left={false} right={false} center={<SearchTabs category={category} onChange={setCategory} />} />
     </>
   );
 }
@@ -92,6 +87,9 @@ function ResultList(props: ListProps & { connectors: Results }) {
   const navigation = useNavigation();
   const { theme } = useTheme();
   const top = useHeaderPad();
+  const { width, fontScale } = useWindowDimensions();
+  // Leave the second line for the match even with large type and a 44 dp logo.
+  const before = Math.max(0, Math.min(12, Math.floor((width - 32 - 44 - 12) / (14 * fontScale)) - 2));
   const open = (target: Result['target']) => {
     Keyboard.dismiss();
     const { pinnedTabs } = getPrefs();
@@ -112,37 +110,44 @@ function ResultList(props: ListProps & { connectors: Results }) {
   };
   const mark = (parts: ReturnType<typeof highlight>) => parts.map((p, i) => p.hit ?
     <Text key={i} style={{ color: theme.fg, backgroundColor: theme.blue_t, ...fontStyle('600') }}>{p.text}</Text> : p.text);
-  // Local matches fold width (matchesQuery), so highlight with the folded query too.
-  const hl = query.normalize('NFKC');
+  const { sections, status, warning } = searchSections(category, query, props);
   return (
-    <SectionList key={`${category}:${query}`} sections={searchSections(category, query, props)} stickySectionHeadersEnabled={false}
+    <SectionList key={`${category}:${query}`} sections={sections} stickySectionHeadersEnabled={false}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: props.bottom }}
-      ListEmptyComponent={<EmptyState icon="search" title="ハブから検索" body="チャットやボット、コネクタ、設定を検索できます。" />}
+      ListHeaderComponent={warning ? (
+        <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <AppIcon name="circle-alert" size={16} color={theme.fg2} />
+          <Text style={{ color: theme.fg2, flex: 1, fontSize: 14, lineHeight: 22, ...fontStyle() }}>{warning}</Text>
+        </View>
+      ) : undefined}
+      ListEmptyComponent={status === 'idle' ? (
+        <EmptyState icon="search" title="ハブから検索" body={'チャットやボット、コネクタ、\n設定をまとめて検索できます。'} />
+      ) : status === 'loading' ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
+      ) : <EmptyState icon="search" title="見つかりませんでした" />}
       renderSectionHeader={({ section }) => (
         <View style={{ paddingHorizontal: 16, height: 40, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text accessibilityRole="header" style={{ color: theme.fg2, fontSize: 13, ...fontStyle('600') }}>{section.title}</Text>
           {section.loading && <Spinner size={14} />}
         </View>
       )}
-      renderSectionFooter={({ section }) => section.warning || (!section.loading && !section.data.length) ? (
-        <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {section.warning && <AppIcon name="circle-alert" size={16} color={theme.fg2} />}
-          <Text style={{ color: theme.fg2, flex: 1, fontSize: 14, ...fontStyle() }}>{section.warning ?? '見つかりませんでした'}</Text>
-        </View>
-      ) : null}
       renderItem={({ item }) => {
-        const line = item.snippet ? snippetParts(item.snippet, hl) : [];
+        const line = item.snippet ? snippetParts(item.snippet, query, before) : [];
+        const target = typeof item.target === 'object' ? item.target : null;
         return (
           <PressableRow onPress={() => open(item.target)} accessibilityLabel={[item.title, item.subtitle, line.map(p => p.text).join('')].filter(Boolean).join('、')}
-            style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: 10, paddingHorizontal: 16, gap: 12 }}>
-            <AppIcon name={item.icon} size={21} color={theme.fg2} />
+            style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingTop: 10, paddingBottom: 12, paddingHorizontal: 16, gap: 12 }}>
+            {item.bot ? <BotAvatar row={item.bot} size={32} />
+              : target && 'slug' in target ? <Logo bare slug={target.slug} name={item.title} url={item.logoUrl} />
+              : target && 'name' in target ? <McpTile bare name={target.name} />
+              : item.icon ? <AppIcon name={item.icon} size={20} color={theme.fg2} /> : null}
             <View style={{ flex: 1, gap: 3 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text numberOfLines={1} style={{ flex: 1, color: theme.fg, fontSize: 16, ...fontStyle('500') }}>{mark(highlight(item.title, hl))}</Text>
-                {!!item.subtitle && <Text numberOfLines={1} style={{ maxWidth: '45%', color: theme.fg2, fontSize: 12, ...fontStyle() }}>{item.subtitle}</Text>}
+                <Text numberOfLines={1} style={{ flex: 1, color: theme.fg, fontSize: 16, lineHeight: 22, ...fontStyle('600') }}>{mark(item.titleParts ?? highlight(item.title, query))}</Text>
+                {!!item.subtitle && <Text numberOfLines={1} style={{ maxWidth: '45%', color: theme.fg2, fontSize: 12, lineHeight: 22, ...TABULAR_NUMS, ...fontStyle() }}>{item.subtitle}</Text>}
               </View>
-              {!!line.length && <Text numberOfLines={2} style={{ color: theme.fg2, fontSize: 14, ...fontStyle() }}>{mark(line)}</Text>}
+              {!!line.length && <Text numberOfLines={2} style={{ color: theme.fg2, fontSize: 14, lineHeight: 22, ...fontStyle() }}>{mark(line)}</Text>}
             </View>
           </PressableRow>
         );

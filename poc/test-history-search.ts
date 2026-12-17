@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/api';
-import { mergeSessions, normalizeHttpSession } from '../src/features/chat/logic/history';
+import { highlight, mergeSessions, normalizeHttpSession, snippetParts } from '../src/features/chat/logic/history';
 import { moveHit, threadHits } from '../src/features/chat/logic/thread-search';
 import { buildRows } from '../src/features/chat/thread/rows';
+
+assert.deepEqual(highlight('㍿ＡＢＣ例', 'abc'), [
+  { text: '㍿', hit: false }, { text: 'ＡＢＣ', hit: true }, { text: '例', hit: false },
+]);
+assert.deepEqual(snippetParts('>>>[**検索**](https://example.org)<<<', '別'), [{ text: '検索', hit: true }]);
 
 const session = (id: string, title = id) => normalizeHttpSession({ id, title });
 const head = [session('a'), session('b')];

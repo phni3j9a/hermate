@@ -1,8 +1,8 @@
 // bun poc/test-hub-search.ts — 横断検索の対象・順序・強調と非同期処理
 import assert from 'node:assert/strict';
 import { matchesQuery } from '../src/hermes/connectors/connectors-format';
-import { snippetParts } from '../src/features/chat/logic/history';
-import { limitedSearch, searchGeneration, searchSections, shouldLoadConnectors, type Result } from '../src/features/hub/search-logic';
+import { highlight, normalizeHttpSession, snippetParts } from '../src/features/chat/logic/history';
+import { chatResult, limitedSearch, searchGeneration, searchSections, shouldLoadConnectors, type Result } from '../src/features/hub/search-logic';
 
 assert(matchesQuery('　ｂＯｔ  ', 'My Bot'));
 assert(matchesQuery('ボット', 'ﾎﾞｯﾄ'));
@@ -13,22 +13,49 @@ for (const category of ['all', 'connectors'] as const) assert(shouldLoadConnecto
 
 const data: Result[] = Array.from({ length: 8 }, (_, i) => ({ key: String(i), title: 'Bot', icon: 'face', target: { profile: String(i) } }));
 const results = { bots: { data, warning: '一部失敗' }, chat: { data: [], loading: true }, connectors: { data: [] } };
-assert.deepEqual(searchSections('all', '　', results), []);
+assert.deepEqual(searchSections('all', '　', results), { status: 'idle', sections: [], warning: '' });
 const all = searchSections('all', 'BOT', results);
-assert.deepEqual(all.map(s => s.title), ['チャット', 'ボットとグループ', 'コネクタ', '機能と設定']);
-assert(all[0].loading);
-assert.deepEqual(all[1].data, data.slice(0, 5));
-assert.equal(all[1].warning, '一部失敗');
-assert.deepEqual(searchSections('bots', 'Bot', results)[0].data, data);
-assert.equal(searchSections('chat', 'Bot', results).length, 1);
-assert.equal(searchSections('connectors', 'APIキー', results)[1].data[0].target, 'ApiKeys');
+assert.equal(all.status, 'results');
+assert.deepEqual(all.sections.map(s => s.title), ['チャット', 'ボットとグループ', '機能と設定']);
+assert(all.sections[0].loading);
+assert.deepEqual(all.sections[1].data, data.slice(0, 5));
+assert.equal(all.warning, '一部失敗');
+assert.deepEqual(searchSections('bots', 'Bot', results).sections[0].data, data);
+assert.deepEqual(searchSections('chat', 'Bot', results), { status: 'loading', sections: [], warning: '' });
+assert.equal(searchSections('connectors', 'APIキー', results).sections[0].data[0].target, 'ApiKeys');
+const offline = { data: [], warning: 'オフライン' };
+const disconnected = { chat: offline, bots: offline, connectors: offline };
+assert.deepEqual(searchSections('all', 'xyz', disconnected), { status: 'empty', sections: [], warning: 'オフライン' });
+const local = searchSections('all', '設定', disconnected);
+assert.equal(local.status, 'results');
+assert.equal(local.warning, offline.warning);
+assert.deepEqual(local.sections.map(s => s.title), ['機能と設定']);
+assert.equal(searchSections('all', 'xyz', { ...disconnected, chat: results.chat }).status, 'loading');
 for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['アーカイブ', 'Archive']]) {
-  assert(searchSections('all', q, results).at(-1)?.data.some(r => r.target === target));
+  assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target));
 }
 assert.deepEqual(snippetParts('...a\n>>>答え<<<...', '別'), [
   { text: '…a ', hit: false }, { text: '答え', hit: true }, { text: '…', hit: false },
 ]);
 assert.deepEqual(snippetParts('A+B', 'a+b'), [{ text: 'A+B', hit: true }]);
+
+for (const [text, query] of [['ＡＢＣ', 'abc'], ['abc', 'ＡＢＣ'], ['ﾎﾞｯﾄ', 'ボット'], ['㍿', '株式会社']]) {
+  assert.deepEqual(highlight(`🎵${text}!`, query).filter(p => p.hit), [{ text, hit: true }]);
+  assert.deepEqual(snippetParts(text, query), [{ text, hit: true }]);
+}
+const clean = snippetParts('# 見出し\n- **本文**\\n1. [説明](url)\\r\\n| `コード` |\\tC:\\new\\test', '本文');
+assert.equal(clean.map(p => p.text).join(''), '見出し 本文 説明 コード C:\\new\\test');
+const family = '👨‍👩‍👧‍👦', accent = 'e\u0301';
+assert.deepEqual(snippetParts(`答え${family.repeat(20)}**>>>答え<<<**${accent.repeat(45)}`, '答え'), [
+  { text: `…${family.repeat(12)}`, hit: false }, { text: '答え', hit: true }, { text: `${accent.repeat(32)}…`, hit: false },
+]);
+assert.deepEqual(snippetParts('>>>e<<<\u0301', 'e'), [{ text: accent, hit: true }]);
+assert.deepEqual(snippetParts('長い文章ＡＢＣ', 'abc', 0), [{ text: '…', hit: false }, { text: 'ＡＢＣ', hit: true }]);
+const session = normalizeHttpSession({ id: 'a', title: ' ', snippet: '**>>>答え<<<**' });
+const untitled = chatResult(session, '答え');
+assert.equal(untitled.title, '答え');
+assert.equal(untitled.snippet, undefined);
+assert.equal(chatResult({ ...session, title: '会話' }, '答え').snippet, session.preview);
 
 const run = limitedSearch(3), generation = searchGeneration();
 let peak = 0, active = 0;
