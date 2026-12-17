@@ -4,4 +4,5 @@ import { NativeModules } from 'react-native';
 export const nativeBrowser = NativeModules.HermateBrowser as {
   clearData(): Promise<void>;
   harden(viewTag: number): Promise<void>;
+  tap?(viewTag: number, xRatio: number, yRatio: number): Promise<void>;
 } | undefined;

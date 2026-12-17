@@ -91,18 +91,30 @@ function delta(value: unknown): PreviewActDelta {
   return out;
 }
 
-/** Ignore unrelated messages; a malformed answer to this request must never be forwarded as-is. */
-export function parseActMessage(raw: unknown, token: string): PreviewActResult | null {
+function envelope(raw: unknown, token: string) {
   const limit = 256 * 1024;
   if (typeof raw !== 'string' || raw.length > limit ||
       (raw.length > limit / 3 && new TextEncoder().encode(raw).length > limit)) return null;
-  let value: unknown;
   try {
-    const data = JSON.parse(raw);
+    const data: unknown = JSON.parse(raw);
     object(data);
-    if (data.type !== PREVIEW_ACT_MESSAGE || data.token !== token) return null;
-    value = data.result;
+    return data.type === PREVIEW_ACT_MESSAGE && data.token === token ? data : null;
   } catch { return null; }
+}
+
+export function parseTapRequest(raw: unknown, token: string) {
+  const data = envelope(raw, token);
+  if (!data || 'result' in data || !data.tap || typeof data.tap !== 'object' || Array.isArray(data.tap)) return null;
+  const { x, y } = data.tap as Fields;
+  const ratio = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
+  return ratio(x) && ratio(y) ? { x, y } : null;
+}
+
+/** Ignore unrelated messages; a malformed answer to this request must never be forwarded as-is. */
+export function parseActMessage(raw: unknown, token: string): PreviewActResult | null {
+  const data = envelope(raw, token);
+  if (!data || 'tap' in data) return null;
+  const value = data.result;
   try {
     object(value);
     valid(typeof value.success === 'boolean');

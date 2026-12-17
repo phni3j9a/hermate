@@ -186,7 +186,11 @@ await act({kind:'scroll',selector:'form',amount:42});
 assert.deepEqual(scrolls,[-1e7,1e7,-120,84]);
 const overlay = () => document.documentElement.querySelector<HTMLElement>(':scope > div[aria-hidden="true"]');
 const count = (await act({kind:'elements',full:true})).elements!.length;
+const attachShadow = Element.prototype.attachShadow;
+Element.prototype.attachShadow = function () { return attachShadow.call(this,{mode:'open'}); };
 const pinned = await act({kind:'pin',selector:'button',text:'<input>',full:true});
+Element.prototype.attachShadow = attachShadow;
+assert.equal(overlay()!.shadowRoot!.querySelector('span')!.style.top,'42px');
 assert.match(pinned.acted!,/^pinned/);
 assert.equal(pinned.elements!.length,count);
 assert.equal(overlay()!.style.pointerEvents,'none');
@@ -216,6 +220,82 @@ $('a').addEventListener('click', () => {
 }, {once:true});
 assert.match((await act({kind:'click',selector:'a'})).note!, /re-read/);
 document.querySelectorAll = queryAll;
+document.body.innerHTML = '<button><b>Tap</b></button><select></select><input><textarea></textarea><div contenteditable="true"></div>' +
+  '<p id="card" onclick=""><a href="#">Inner</a><embed><label><input type="checkbox" id="box"><s>Box</s>' +
+  '<a href="#" id="terms">Terms</a></label></p><i id="other">Other</i>';
+let hits = 0, downs = 0;
+document.addEventListener('click', () => hits++);
+document.addEventListener('mousedown', () => downs++);
+const hitTest = (selector?: string) => Object.defineProperty(document, 'elementFromPoint', {
+  value: selector ? () => $(selector) : undefined, configurable: true,
+});
+for (const [selector,hit,nativeTap] of [
+  ['button',undefined,true], ['button','button',false], ['button','input',true], ['select','select',true],
+  ['input','input',true], ['textarea','textarea',true], ['div','div',true],
+  // Frames, nested controls and labels of nested controls are not the target.
+  ['#card','#card embed',true], ['#card','#card a',true], ['#card','s',true], ['#box','#terms',true],
+] as const) {
+  hitTest(hit);
+  const before = hits;
+  await act({kind:'click',selector,nativeTap});
+  assert.equal(hits,before + 1);
+}
+hitTest('b');
+const raf = window.requestAnimationFrame;
+const beforeFallback = hits;
+Reflect.set(window,'requestAnimationFrame',undefined);
+await act({kind:'click',selector:'button',nativeTap:true});
+window.requestAnimationFrame = raf;
+Object.defineProperty(window,'visualViewport',{value:{offsetLeft:30,offsetTop:0,width:40,height:30},configurable:true});
+await act({kind:'click',selector:'button',nativeTap:true});
+assert.equal(hits,beforeFallback+2);
+Object.defineProperty(window,'visualViewport',{value:{offsetLeft:10,offsetTop:5,width:40,height:30},configurable:true});
+const beforeTap = [hits,downs];
+const startTap = async (token: string) => {
+  const n = messages.length;
+  (0,eval)(buildActScript(token,{kind:'click',selector:'button',nativeTap:true,full:true},location.origin));
+  await sleep(50);
+  assert.equal(messages.length,n+1);
+  assert.deepEqual(JSON.parse(messages[n]),{type:PREVIEW_ACT_MESSAGE,token,tap:{x:0.25,y:0.5}});
+  assert.deepEqual([hits,downs],beforeTap);
+};
+await startTap('native');
+const trustedClick = () => {
+  const event = new MouseEvent('click',{bubbles:true});
+  Object.defineProperty(event,'isTrusted',{value:true});
+  return event;
+};
+$('button').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+$('#other').dispatchEvent(trustedClick());
+$('#terms').dispatchEvent(trustedClick());
+await sleep(260);
+assert.ok(JSON.parse(messages.at(-1)!).tap); // untrusted or unrelated clicks are ignored
+$('b').dispatchEvent(trustedClick());
+await sleep(260);
+beforeTap[0] = hits;
+const tapped = parseActMessage(messages.at(-1),'native')!;
+assert.match(tapped.acted!,/^clicked /);
+assert.ok(tapped.success && tapped.elements);
+hitTest('s'); // label text activates the checkbox it wraps
+(0,eval)(buildActScript('label',{kind:'click',selector:'#box',nativeTap:true},location.origin));
+await sleep(50);
+assert.ok(JSON.parse(messages.at(-1)!).tap);
+$('s').dispatchEvent(trustedClick());
+await sleep(260);
+assert.match(parseActMessage(messages.at(-1),'label')!.acted!,/^clicked /);
+hitTest('b');
+beforeTap[0] = hits;
+await startTap('leave');
+window.dispatchEvent(new Event('pagehide'));
+assert.match(parseActMessage(messages.at(-1),'leave')!.note!,/navigated/);
+await startTap('miss');
+await sleep(1800);
+const missed = parseActMessage(messages.at(-1),'miss')!;
+assert.ok(missed.success && missed.elements);
+assert.match(missed.note!,/no click/);
+assert.deepEqual([hits,downs],beforeTap);
+hitTest();
+Reflect.deleteProperty(window,'visualViewport');
 const long = '界'.repeat(900);
 document.body.innerHTML = Array.from({length:120}, (_,i) => `<input id="${long}${i}" placeholder="${long}" value="${long}">`).join('');
 const large = (await act({kind:'elements',full:true})).elements!;

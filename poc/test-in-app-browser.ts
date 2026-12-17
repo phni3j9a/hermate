@@ -1,9 +1,9 @@
 // bun poc/test-in-app-browser.ts — the only network peer is the ephemeral gateway below.
 import assert from 'node:assert/strict';
-import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
+import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
-import { parseActMessage, toActAction } from '../src/features/browser/act';
+import { parseActMessage, parseTapRequest, toActAction } from '../src/features/browser/act';
 import { PREVIEW_ACT_MESSAGE, PREVIEW_ORIGIN_CHANGED } from '../src/features/browser/act-engine';
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
 import { APP_VERSION } from '../src/features/settings/app-info';
@@ -30,7 +30,11 @@ assert(!isCurrentView({ ...view, tag: 19 }, view));
 const stale = { canGoBack: true, canGoForward: true };
 const neither = { canGoBack: false, canGoForward: false };
 assert.deepEqual(navigationHistory('dirty', stale), { phase: 'dirty', ...neither });
-const cleared = navigationHistory('cleared', stale); // initial onLoadStart
+assert.equal(historyOnLoadStart('dirty'), 'cleared');
+assert.equal(historyOnLoadStart('cleared'), 'cleared');
+assert.equal(historyOnLoadStart('trusted'), 'trusted');
+assert.deepEqual(navigationHistory(historyOnLoadStart('ending'), stale), { phase: 'trusted', ...stale });
+const cleared = navigationHistory(historyOnLoadStart('dirty'), stale); // initial onLoadStart
 assert.deepEqual(cleared, { phase: 'cleared', ...neither });
 assert.deepEqual(navigationHistory(cleared.phase, stale), cleared); // pushState before onLoadEnd
 const ended = navigationHistory('ending', stale); // onLoadEnd followed by the same event
@@ -147,6 +151,15 @@ for (const fields of [{ amount: Infinity }, { amount: 1e9 }, { amount: '3' }, { 
 }
 const answer = (token: string, result: unknown) => JSON.stringify({ type: PREVIEW_ACT_MESSAGE, token, result });
 const ok = { success: true }, validAnswer = answer(token, ok);
+assert.deepEqual(toActAction({ action: 'click', selector: 'a', nativeTap: true }), { action: { kind: 'click', selector: 'a' } });
+const tapRequest = (token: string, x: unknown = 0.25, y: unknown = 0.75) => JSON.stringify({ type: PREVIEW_ACT_MESSAGE, token, tap: { x, y } });
+assert.deepEqual(parseTapRequest(tapRequest(token, 0, 1), token), { x: 0, y: 1 });
+assert.equal(parseActMessage(tapRequest(token), token), null);
+for (const raw of [tapRequest('other'), tapRequest(token, -1), tapRequest(token, 1, 1.1), tapRequest(token, '1'),
+  tapRequest(token, null), tapRequest(token).replace('0.25', '1e999'), tapRequest(token) + ' '.repeat(262144), validAnswer]) {
+  assert.equal(parseTapRequest(raw, token), null);
+}
+const paused = 'ユーザーが操作を停止しました（「再開」をタップするまで操作できません）';
 for (const bad of [null, {}, 'malformed', '[]', 'null', answer('other', ok), validAnswer.replace(PREVIEW_ACT_MESSAGE, 'other'),
   validAnswer + ' '.repeat(262144), answer(token, { ...ok, extra: 'あ'.repeat(90000) })]) assert.equal(parseActMessage(bad, token), null);
 const button = { ref: 'btn-send', role: 'button', label: 'Send', selector: '#send', disabled: false };
@@ -389,10 +402,10 @@ try {
   store.pauseActs('s');
   handlePageMessage(tab, answer(lastToken, ok));
   for (const id of ['stop-now', 'stop-queued']) {
-    assert.deepEqual(await resultOf(id), { success: false, error: 'ユーザーが操作を停止しました' });
+    assert.deepEqual(await resultOf(id), { success: false, error: paused });
   }
   act('paused', 'reload');
-  assert.match((await resultOf('paused')).error, /再開/);
+  assert.equal((await resultOf('paused')).error, paused);
   assert.equal(navigation.length, 3);
   store.resumeActs('s');
   act('cancel-act');
@@ -507,6 +520,46 @@ try {
   handlePageMessage(tab, answer(lastToken, inventory));
   await reply('after-send-failure');
   stopActs();
+  const moved = { success: false, error: 'The page navigated before the click could be sent. Call elements to see the current page.' };
+  for (const code of ['success', 'E_BROWSER_TAP', 'E_BROWSER_TAP_UNAVAILABLE', 'paused', 'finished', 'late', 'navigated', 'cross-origin']) {
+    const id = `tap-${code}`;
+    const injections: string[] = [], taps: number[][] = [];
+    let rejectLate: () => void;
+    const offTap = registerPageController(tab, { ...controller(injections), async tap(x, y) {
+      taps.push([x, y]);
+      if (code === 'late') await new Promise<void>((_, reject) => { rejectLate = () => reject({ code: 'E_BROWSER_TAP_UNAVAILABLE' }); });
+      if (code !== 'success') throw { code };
+    } });
+    act(id, 'click', { selector: 'a' });
+    await until(() => injections.length === 1);
+    assert.match(injections[0], /"nativeTap":true/);
+    const original = lastToken, msg = tapRequest(original);
+    handlePageMessage('other', msg, url);
+    handlePageMessage(tab, tapRequest('wrong-token'), url);
+    assert.equal(taps.length, 0);
+    if (code === 'cross-origin') handlePageMessage(tab, msg, 'https://other.example');
+    if (code === 'paused') store.pauseActs('s');
+    if (code === 'finished') handlePageMessage(tab, answer(original, ok));
+    if (code === 'navigated') store.patchTab(tab, { loading: true }); // a stale request must not tap the next page
+    handlePageMessage(tab, msg, url);
+    handlePageMessage(tab, msg, url);
+    assert.deepEqual(taps, ['paused', 'finished', 'navigated', 'cross-origin'].includes(code) ? [] : [[0.25, 0.75]]);
+    if (code === 'E_BROWSER_TAP_UNAVAILABLE') {
+      await until(() => injections.length === 2);
+      assert.notEqual(lastToken, original);
+      assert.match(injections[1], /"nativeTap":false/);
+      handlePageMessage(tab, answer(original, { success: false }));
+    }
+    await Promise.resolve();
+    handlePageMessage(tab, answer(lastToken, ok));
+    if (code === 'late') rejectLate!();
+    assert.deepEqual(await resultOf(id), code === 'paused' ? { success: false, error: paused }
+      : ['navigated', 'cross-origin'].includes(code) ? moved : ok);
+    assert.equal(injections.length, code === 'E_BROWSER_TAP_UNAVAILABLE' ? 2 : 1);
+    if (code === 'paused') store.resumeActs('s');
+    if (code === 'navigated') store.patchTab(tab, { loading: false });
+    offTap();
+  }
   const scripts: string[] = [];
   const unregister = registerPageController(tab, controller(scripts));
   store.patchTab(tab, { loading: true });
