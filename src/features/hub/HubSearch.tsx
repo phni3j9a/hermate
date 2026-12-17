@@ -122,7 +122,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
         </View>
       ) : undefined}
       ListEmptyComponent={status === 'idle' ? (
-        <EmptyState icon="search" title="ハブから検索" body={'チャットやボット、コネクタ、\n設定をまとめて検索できます。'} />
+        <EmptyState icon="search" title="まとめて検索" body={'チャットやボット、コネクタ、\n設定を探せます。'} />
       ) : status === 'loading' ? (
         <View accessible accessibilityLabel="検索しています" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
       ) : <EmptyState icon="search" title="見つかりませんでした" />}
