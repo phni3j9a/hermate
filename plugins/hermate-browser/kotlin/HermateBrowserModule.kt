@@ -1,7 +1,10 @@
 package __APP_PACKAGE__.browser
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.Choreographer
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -69,6 +72,48 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
         }
       } catch (_: Exception) {
         promise.reject("E_BROWSER_CLEAR", "Unable to clear browser data")
+      }
+    }
+  }
+
+  @ReactMethod
+  fun tap(viewTag: Int, xRatio: Double, yRatio: Double, promise: Promise) {
+    reactApplicationContext.runOnUiQueueThread {
+      var dispatchStarted = false
+      try {
+        require(xRatio.isFinite() && xRatio in 0.0..1.0 && yRatio.isFinite() && yRatio in 0.0..1.0)
+        val manager = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, viewTag)
+        val wrapper = requireNotNull(manager?.resolveView(viewTag) as? RNCWebViewWrapper)
+        val view = wrapper.webView
+        require(view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0)
+        val finger = MotionEvent.PointerProperties().apply {
+          id = 0
+          toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val point = MotionEvent.PointerCoords().apply {
+          x = (view.width * xRatio).toFloat().coerceIn(0f, view.width - 1f)
+          y = (view.height * yRatio).toFloat().coerceIn(0f, view.height - 1f)
+          pressure = 1f
+          size = 1f
+        }
+        val downTime = SystemClock.uptimeMillis()
+        fun dispatch(action: Int, time: Long) {
+          val event = MotionEvent.obtain(downTime, time, action, 1, arrayOf(finger), arrayOf(point),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+          try {
+            dispatchStarted = true
+            view.dispatchTouchEvent(event)
+          } finally {
+            event.recycle()
+          }
+        }
+        dispatch(MotionEvent.ACTION_DOWN, downTime)
+        dispatch(MotionEvent.ACTION_UP, SystemClock.uptimeMillis())
+        promise.resolve(null)
+      } catch (_: Exception) {
+        // Only retry in JavaScript if even ACTION_DOWN could not have reached the page.
+        if (dispatchStarted) promise.reject("E_BROWSER_TAP", "Unable to complete browser tap")
+        else promise.reject("E_BROWSER_TAP_UNAVAILABLE", "Browser tap unavailable")
       }
     }
   }

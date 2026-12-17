@@ -1,7 +1,7 @@
 // Shared contract between the in-page preview.act engine (built here) and the RN bridge (act.ts).
 // Mirrors Hermes Desktop apps/desktop/src/lib/preview-act/types.ts (MIT, Nous Research).
 
-/** Wire tag of the single message the injected script posts back. */
+/** Wire tag of messages the injected script posts back. */
 export const PREVIEW_ACT_MESSAGE = 'hermate.preview.act';
 export const PREVIEW_ACT_MAX_ELEMENTS = 120;
 export const PREVIEW_ORIGIN_CHANGED = 'The page changed before the action ran. Call elements to see the current page.';
@@ -44,6 +44,7 @@ export interface PreviewActAction {
   amount?: number;
   max?: number;
   allowShortcut?: boolean;
+  nativeTap?: boolean; // Bridge capability, never taken from agent parameters.
 }
 
 export interface PreviewActResult {
@@ -61,7 +62,7 @@ export interface PreviewActResult {
 }
 
 /**
- * One self-contained script for WebView.injectJavaScript. It runs `action` in the page and posts exactly one
+ * One self-contained script for WebView.injectJavaScript. It may request a native tap, then posts exactly one final
  * `JSON.stringify({ type: PREVIEW_ACT_MESSAGE, token, result })` through window.ReactNativeWebView.postMessage,
  * where `result` is a PreviewActResult (engine exceptions become `{ success: false, error }`). Ends with `true;`.
  */
@@ -71,7 +72,7 @@ export function buildActScript(token: string, action: PreviewActAction, origin: 
 
 // Adapted from Hermes Desktop preview-act and preview-secret (MIT, Nous Research).
 // Hermes on RN cannot stringify function bodies. Keep all page code in this literal.
-const engine = String.raw`function (token, action, origin) {
+const engine = String.raw`async function (token, action, origin) {
   'use strict';
   let sent = false;
   function finish(result) {
@@ -360,7 +361,7 @@ const engine = String.raw`function (token, action, origin) {
             if (text) {
               const badge = doc.createElement('span');
               badge.style.cssText = 'position:absolute;pointer-events:none;color:white;white-space:nowrap;font:bold 11px/16px sans-serif;padding:0 3px;background:' + color;
-              badge.style.top = r.top >= 18 ? '-18px' : '0';
+              badge.style.top = r.top >= 22 ? '-18px' : Math.max(0,Math.min(r.bottom + 2,window.innerHeight - 16)) - r.top + 'px';
               badge.textContent = text;
               box.appendChild(badge);
             }
@@ -482,6 +483,61 @@ const engine = String.raw`function (token, action, origin) {
       }
       return false;
     }
+    async function nativeClick(el,description,result) {
+      await new Promise(resolve => window.requestAnimationFrame(resolve));
+      if (location.origin !== origin) return fail(${JSON.stringify(PREVIEW_ORIGIN_CHANGED)});
+      if (generation !== state.generation || !doc.contains(el)) return fail('The page changed. Call elements again.');
+      if (el.disabled || el.matches(':disabled')) return fail(description + ' is disabled.');
+      const r = el.getBoundingClientRect();
+      const point = result.point;
+      point.x = r.left + r.width/2;
+      point.y = r.top + r.height/2;
+      const vp = window.visualViewport;
+      const x = (point.x - (vp?.offsetLeft ?? 0)) / (vp?.width ?? window.innerWidth);
+      const y = (point.y - (vp?.offsetTop ?? 0)) / (vp?.height ?? window.innerHeight);
+      const hit = x >= 0 && x < 1 && y >= 0 && y < 1 && doc.elementFromPoint?.(point.x,point.y);
+      if (!hit || !(el.contains(hit) || (hit.tagName === 'LABEL' && hit.control === el))) return synthetic(el,result);
+
+      // Once posted, only the bridge can determine that dispatch never started.
+      return new Promise(resolve => {
+        const done = () => {
+          clearTimeout(timer);
+          window.removeEventListener('click',click,true);
+          window.removeEventListener('pagehide',leave);
+          resolve(result);
+        };
+        const click = event => { if (event.isTrusted) done(); };
+        const leave = () => {
+          done();
+          finish({...result,note:'The page navigated before it could be re-read.'});
+        };
+        const timer = setTimeout(() => {
+          result.acted = 'sent a tap to ' + description;
+          result.note = 'Tap sent but no click was observed. Call elements to check the page.';
+          done();
+        },1500);
+        window.addEventListener('click',click,true);
+        window.addEventListener('pagehide',leave,{once:true});
+        window.ReactNativeWebView.postMessage(JSON.stringify({type:'${PREVIEW_ACT_MESSAGE}',token,tap:{x,y}}));
+      });
+    }
+    function synthetic(el,result) {
+      const {point} = result;
+      const events = kind === 'hover' ? ['pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove'] :
+        ['pointerdown','mousedown','pointerup','mouseup'];
+      for (const name of events) {
+        const ctor = name.startsWith('pointer') ? window.PointerEvent : window.MouseEvent;
+        if (!ctor) continue;
+        const accepted = el.dispatchEvent(new ctor(name,{bubbles:!name.endsWith('enter'),cancelable:true,
+          clientX:point.x,clientY:point.y,buttons:name.endsWith('down') ? 1 : 0,pointerType:'mouse',isPrimary:true}));
+        if (accepted && name === 'mousedown') el.focus?.();
+      }
+      if (kind === 'click') {
+        if (typeof el.click === 'function') el.click();
+        else el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:point.x,clientY:point.y}));
+      }
+      return result;
+    }
     function act() {
       if (state.markUrl && state.markUrl !== doc.location.href) clearMarks();
       readSecrets();
@@ -533,20 +589,13 @@ const engine = String.raw`function (token, action, origin) {
       const typable = tag === 'INPUT' || tag === 'TEXTAREA' || editable;
       let acted;
       if (kind === 'hover' || kind === 'click') {
-        const events = kind === 'hover' ? ['pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove'] :
-          ['pointerdown','mousedown','pointerup','mouseup'];
-        for (const name of events) {
-          const ctor = name.startsWith('pointer') ? window.PointerEvent : window.MouseEvent;
-          if (!ctor) continue;
-          const accepted = el.dispatchEvent(new ctor(name,{bubbles:!name.endsWith('enter'),cancelable:true,
-            clientX:point.x,clientY:point.y,buttons:name.endsWith('down') ? 1 : 0,pointerType:'mouse',isPrimary:true}));
-          if (accepted && name === 'mousedown') el.focus?.();
+        const result = {success:true, acted:(kind === 'click' ? 'clicked ' : 'hovered over ') + description, tag, typable, point};
+        const textField = editable || tag === 'TEXTAREA' || (tag === 'INPUT' && /^(text|search|tel|url|email|password|number)$/.test(el.type));
+        if (kind === 'click' && action.nativeTap && tag !== 'SELECT' && !textField &&
+            typeof window.requestAnimationFrame === 'function' && typeof doc.elementFromPoint === 'function') {
+          return nativeClick(el,description,result);
         }
-        if (kind === 'click') {
-          if (typeof el.click === 'function') el.click();
-          else el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:point.x,clientY:point.y}));
-        }
-        acted = (kind === 'click' ? 'clicked ' : 'hovered over ') + description;
+        return synthetic(el,result);
       } else if (kind === 'type') {
         const text = action.text ?? '';
         if (!typable && tag !== 'SELECT') return fail(description + ' is not a text field.');
@@ -574,7 +623,9 @@ const engine = String.raw`function (token, action, origin) {
       } else return fail('Unknown preview action.');
       return {success:true, acted, tag, typable, point};
     }
-    const result = act();
+    let result = act();
+    if (result instanceof Promise) result = await result;
+    if (sent) return;
     if (result.success && ['click','type','press','hover','scroll'].includes(kind)) {
       const leave = () => finish({...result, note:'The page navigated before it could be re-read.'});
       window.addEventListener('pagehide',leave,{once:true});

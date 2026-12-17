@@ -16,6 +16,11 @@ export function isCurrentView(current: BrowserView | null, view: BrowserView) {
 
 export type HistoryPhase = 'dirty' | 'cleared' | 'ending' | 'trusted';
 
+// A new start is itself a fresh snapshot, even if the previous end had no navigation callback.
+export function historyOnLoadStart(phase: HistoryPhase): HistoryPhase {
+  return phase === 'dirty' ? 'cleared' : phase === 'ending' ? 'trusted' : phase;
+}
+
 // Even the navigation snapshot WebViewShared repeats after onLoadEnd may predate the native clear.
 export function navigationHistory(phase: HistoryPhase, event: Pick<BrowserTab, 'canGoBack' | 'canGoForward'>) {
   return {

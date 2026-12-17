@@ -2,13 +2,14 @@ import type { HermesClient } from '../../hermes/transport/client';
 import type { ServerRequest } from '../../hermes/vendor/json-rpc-channel';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { scopeOf } from '../../storage/account-scope';
-import { actLabels, parseActMessage, toActAction } from './act';
+import { actLabels, parseActMessage, parseTapRequest, toActAction } from './act';
 import { buildActScript, PREVIEW_ORIGIN_CHANGED, type PreviewActResult } from './act-engine';
 import { buildReadScript, parseReadMessage, type PageText } from './reader';
 import type { BrowserStore } from './store';
 
 interface PageController {
   inject(script: string): void;
+  tap?(x: number, y: number): Promise<void>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -35,6 +36,7 @@ interface Dependencies {
 const validSession = (id: unknown): id is string => typeof id === 'string' && !!id.trim();
 const RETRY = 'Page text is not available yet. Retry in a moment.';
 
+const PAUSED = 'ユーザーが操作を停止しました（「再開」をタップするまで操作できません）';
 const NOTHING_OPEN = 'No live page is open in the in-app browser — open one with open_preview first.';
 const NAVIGATED = 'The page stopped answering right after — it is probably navigating. Call elements to see where you landed.';
 const UNANSWERED = 'The page did not answer in time. Call elements to see whether it is still the same page.';
@@ -63,7 +65,7 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     };
     const parsed = toActAction(request.params);
     if ('error' in parsed) return respond(failure(parsed.error));
-    if (store.isActPaused(sessionId)) return respond(failure('The user paused agent control until they tap 再開.'));
+    if (store.isActPaused(sessionId)) return respond(failure(PAUSED));
     const verb = 'nav' in parsed ? parsed.nav : parsed.action.kind;
     const queue = queues.get(sessionId) ?? new Set<() => void>();
     queues.set(sessionId, queue);
@@ -98,26 +100,41 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       if (!queue.size) queues.delete(sessionId);
       else if (queues.has(sessionId)) queueMicrotask(() => queue.values().next().value?.());
     };
+    let tapPage: PageController | undefined;
     const receive = (source: string, raw: string, sourceUrl?: string) => {
-      if (source !== tabId || !token || !injectedUrl) return;
+      if (source !== tabId || !token || !injectedUrl || !messages.has(receive)) return;
       if (Date.now() >= deadline) return timeout();
-      const result = parseActMessage(raw, token);
-      if (!result) return;
+      const tap = tapPage && parseTapRequest(raw, token);
+      const result = tap ? null : parseActMessage(raw, token);
+      if (!result && !tap) return;
       // The guard runs on the new origin. Only return our fixed error, never its page data.
-      if (!result.success && result.error === PREVIEW_ORIGIN_CHANGED) return finish(failure(PREVIEW_ORIGIN_CHANGED));
+      if (result && !result.success && result.error === PREVIEW_ORIGIN_CHANGED) return finish(failure(PREVIEW_ORIGIN_CHANGED));
       const origin = new URL(injectedUrl).origin;
       if (navigatedUrl && new URL(navigatedUrl).origin !== origin) return;
       try {
         if (sourceUrl !== undefined && new URL(sourceUrl).origin !== origin) return;
-        if (result.url && new URL(result.url).origin !== origin) return;
+        if (result?.url && new URL(result.url).origin !== origin) return;
       } catch { return; }
-      finish(result, 'answered');
+      if (result) return finish(result, 'answered');
+      const page = tapPage;
+      if (!tap || !page?.tap || pages.get(tabId) !== page || store.isActPaused(sessionId) || !('action' in parsed)) return;
+      tapPage = undefined;
+      void page.tap(tap.x, tap.y).catch(error => {
+        // A partially delivered gesture must never be repeated.
+        if (error?.code !== 'E_BROWSER_TAP_UNAVAILABLE' || !messages.has(receive) ||
+            store.isActPaused(sessionId) || pages.get(tabId) !== page || navigatedUrl || sawLoad) return;
+        if (Date.now() >= deadline) return timeout();
+        try {
+          token = deps.token();
+          page.inject(buildActScript(token, { ...parsed.action, nativeTap: false }, origin));
+        } catch { finish(failure('Could not perform the preview action.')); }
+      });
     };
     const timeout = () => finish(navigatedUrl ? { success: true, acted: verb, note: NAVIGATED, url: navigatedUrl }
       : failure(sent ? UNANSWERED : 'The page is still loading. Retry in a moment.'));
     const check = () => {
       if (queues.get(sessionId) !== queue || !queue.has(check)) return;
-      if (store.isActPaused(sessionId)) return finish(failure('ユーザーが操作を停止しました'));
+      if (store.isActPaused(sessionId)) return finish(failure(PAUSED));
       const { tabs, activeTabBySession } = store.getSnapshot();
       const tab = tabs.find(t => t.id === tabId);
       if (!tab || activeTabBySession.get(sessionId) !== tabId || !store.isPresent(sessionId)) {
@@ -154,7 +171,9 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
         messages.add(receive);
         if (needsFull.has(tabId)) parsed.action.full = true;
         markSent();
-        page.inject(buildActScript(token, parsed.action, new URL(tab.url).origin));
+        if (parsed.action.kind === 'click' && page.tap) tapPage = page;
+        const action = tapPage ? { ...parsed.action, nativeTap: true } : parsed.action;
+        page.inject(buildActScript(token, action, new URL(tab.url).origin));
       } catch { finish(failure('Could not perform the preview action.')); }
     };
     const timer = setTimeout(timeout, Math.max(0, deadline - Date.now()));

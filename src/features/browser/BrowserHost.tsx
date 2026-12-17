@@ -8,7 +8,7 @@ import { PrimaryButton, Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { handlePageMessage, registerPageController } from './bridge';
 import { nativeBrowser } from './native';
-import { blockedNavigation, downloadBlocked, isCurrentView, navigationHistory, pageTitle,
+import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle,
   type BrowserView, type HistoryPhase } from './navigation';
 import { ActStatus, BrowserNotice } from './PreviewMiniBar';
 import { browserStore, type BrowserTab } from './store';
@@ -60,6 +60,7 @@ function Header({ active, tabs, visible }: { active: BrowserTab; tabs: readonly 
   </>;
 }
 
+const tap = nativeBrowser?.tap;
 const blank = { uri: 'about:blank' };
 function newMount(key: number, uri: string) {
   return { key, uri, source: nativeBrowser ? blank : { uri } };
@@ -91,6 +92,11 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
   useLayoutEffect(() => { latestReload.current = reload; });
   useLayoutEffect(() => registerPageController(id, {
     inject: script => web.current?.injectJavaScript(script),
+    tap: tap && (async (x, y) => {
+      const tag = currentView.current?.tag;
+      if (tag == null) throw Object.assign(Error('No browser view'), { code: 'E_BROWSER_TAP_UNAVAILABLE' });
+      await tap(tag, x, y);
+    }),
     goBack: () => web.current?.goBack(),
     goForward: () => web.current?.goForward(),
     reload: () => latestReload.current(),
@@ -194,10 +200,8 @@ function Page({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
         onLoadStart={({ nativeEvent: { url, loading } }) => {
           if (!allowNavigation(url)) return;
           // Android has committed the first page here; waiting for load end could erase a later pushState.
-          if (history.current === 'dirty') {
-            web.current?.clearHistory?.();
-            history.current = 'cleared';
-          }
+          if (history.current === 'dirty') web.current?.clearHistory?.();
+          history.current = historyOnLoadStart(history.current);
           // Android also reports history.pushState here, without a matching load end.
           setProgress(0);
           browserStore.patchTab(id, { url, loading: !started.current || loading, error: null });
