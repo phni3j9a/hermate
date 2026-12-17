@@ -33,7 +33,7 @@ import { canStop, type PendingPrompt, type ToolPart } from './logic/thread';
 import { BANNER_ROOM, ChatBanner, InlineNotice, type BannerKind } from './thread/ChatBanner';
 import { DictationStatus } from './thread/DictateBar';
 import { AttachMenu } from './thread/Attachments';
-import { PreviewMiniBar } from '../browser/PreviewMiniBar';
+import { useBrowserPreview } from '../browser/PreviewMiniBar';
 import { BusyQueue } from './thread/BusyQueue';
 import { isQuotaError } from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
@@ -197,6 +197,10 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   const modelName = model ? shortModelName(model) : '既定のモデル';
   const loading = !!storedSessionId && state.sessionId === null && !chat.error;
   const empty = !rows.length && !initialPrompt && !initialAttachments.length && !storedSessionId;
+  const [searchHeight, setSearchHeight] = useState(0);
+  const browser = useBrowserPreview(state.sessionId, searching, searching
+    ? Math.max(searchHeight, insets.top + (bannerKind ? 172 : 104)) + 8
+    : insets.top + (bannerKind ? 112 : 64));
   const topRoom = (searching ? 12 : insets.top + TOP_ROOM) + (bannerKind ? BANNER_ROOM : 0);
   // where it runs: the session's project, else the project or folder its cwd is in, else (sent, no answer yet) the pick
   const where = empty ? null
@@ -378,7 +382,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
     </View>
   );
   const head = (
-    <View style={{ paddingTop: topRoom, alignItems: 'center' }}>
+    <View style={{ paddingTop: topRoom + (browser.reservePillSpace ? (where ? 44 : 28) : 0), alignItems: 'center' }}>
       {where ? (
         <View style={{ marginTop: -6, marginBottom: -4 }}>
           <ProjectLabel tag={where} />
@@ -395,9 +399,11 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
   return (
     <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       {searching ? (
-        <ThreadSearch key={`${snap.origin}|${snap.username}`} search={search}
-          sessionId={connected && !snap.devAttach ? savedId : undefined}
-          onGlobal={() => navigation.navigate('ChatSearch')} onOlder={state.olderCursor ? onOlder : undefined} older={older} />
+        <View onLayout={e => setSearchHeight(e.nativeEvent.layout.height)}>
+          <ThreadSearch key={`${snap.origin}|${snap.username}`} search={search}
+            sessionId={connected && !snap.devAttach ? savedId : undefined}
+            onGlobal={() => navigation.navigate('ChatSearch')} onOlder={state.olderCursor ? onOlder : undefined} older={older} />
+        </View>
       ) : null}
       <FlatList
         ref={list}
@@ -460,7 +466,6 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         onHeight={setDock}
         notice={<>
           {notice ? <InlineNotice message={notice} onDismiss={() => setDismissed(chat.error)} /> : null}
-          <PreviewMiniBar sessionId={state.sessionId} />
           <BusyQueue queue={queue} text={typed} hasAttachments={!!draft.items.length} canSend={canSend}
             onReserve={submit} onSteered={() => { setText(''); showFlash('実行中の依頼に補足しました'); }} />
           {edit ? (
@@ -492,6 +497,7 @@ export function ChatThreadScreen({ navigation, route }: ChatStackScreenProps<'Ch
         />
       ) : null}
 
+      {browser.overlay}
       {!searching ? <ScreenHeader
         left={<HeaderCircleButton icon="menu-2" label="チャット履歴を開く" onPress={() => setDrawer(true)} />}
         center={
