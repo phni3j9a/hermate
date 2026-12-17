@@ -496,7 +496,11 @@ const engine = String.raw`async function (token, action, origin) {
       const x = (point.x - (vp?.offsetLeft ?? 0)) / (vp?.width ?? window.innerWidth);
       const y = (point.y - (vp?.offsetTop ?? 0)) / (vp?.height ?? window.innerHeight);
       const hit = x >= 0 && x < 1 && y >= 0 && y < 1 && doc.elementFromPoint?.(point.x,point.y);
-      if (!hit || !(el.contains(hit) || (hit.tagName === 'LABEL' && hit.control === el))) return synthetic(el,result);
+      // A real touch reaches whatever is on top: never frames, nor a separate control nested in the target.
+      const owner = hit && hit.closest(candidates);
+      const reaches = hit && !/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(hit.tagName) &&
+        ((el.contains(hit) && (!owner || owner === el || !el.contains(owner))) || hit.closest('label')?.control === el);
+      if (!reaches) return synthetic(el,result);
 
       // Once posted, only the bridge can determine that dispatch never started.
       return new Promise(resolve => {
@@ -506,7 +510,10 @@ const engine = String.raw`async function (token, action, origin) {
           window.removeEventListener('pagehide',leave);
           resolve(result);
         };
-        const click = event => { if (event.isTrusted) done(); };
+        const click = event => {
+          const path = event.composedPath?.() || [];
+          if (event.isTrusted && path.some(n => n === el || (n.tagName === 'LABEL' && n.control === el))) done();
+        };
         const leave = () => {
           done();
           finish({...result,note:'The page navigated before it could be re-read.'});
@@ -624,7 +631,8 @@ const engine = String.raw`async function (token, action, origin) {
       return {success:true, acted, tag, typable, point};
     }
     let result = act();
-    if (result instanceof Promise) result = await result;
+    // Pages such as Zone.js apps replace window.Promise, so instanceof would miss the async click.
+    if (typeof result?.then === 'function') result = await result;
     if (sent) return;
     if (result.success && ['click','type','press','hover','scroll'].includes(kind)) {
       const leave = () => finish({...result, note:'The page navigated before it could be re-read.'});

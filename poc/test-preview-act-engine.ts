@@ -220,7 +220,8 @@ $('a').addEventListener('click', () => {
 }, {once:true});
 assert.match((await act({kind:'click',selector:'a'})).note!, /re-read/);
 document.querySelectorAll = queryAll;
-document.body.innerHTML = '<button><b>Tap</b></button><select></select><input><textarea></textarea><div contenteditable="true"></div>';
+document.body.innerHTML = '<button><b>Tap</b></button><select></select><input><textarea></textarea><div contenteditable="true"></div>' +
+  '<p id="card" onclick=""><a href="#">Inner</a><embed></p><i id="other">Other</i>';
 let hits = 0, downs = 0;
 document.addEventListener('click', () => hits++);
 document.addEventListener('mousedown', () => downs++);
@@ -230,6 +231,7 @@ const hitTest = (selector?: string) => Object.defineProperty(document, 'elementF
 for (const [selector,hit,nativeTap] of [
   ['button',undefined,true], ['button','button',false], ['button','input',true], ['select','select',true],
   ['input','input',true], ['textarea','textarea',true], ['div','div',true],
+  ['#card','#card embed',true], ['#card','#card a',true], // frames and nested controls are not the target
 ] as const) {
   hitTest(hit);
   const before = hits;
@@ -256,13 +258,18 @@ const startTap = async (token: string) => {
   assert.deepEqual([hits,downs],beforeTap);
 };
 await startTap('native');
-window.dispatchEvent(new MouseEvent('click'));
+const trustedClick = () => {
+  const event = new MouseEvent('click',{bubbles:true});
+  Object.defineProperty(event,'isTrusted',{value:true});
+  return event;
+};
+$('button').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+$('#other').dispatchEvent(trustedClick());
 await sleep(260);
-assert.ok(JSON.parse(messages.at(-1)!).tap); // untrusted click ignored
-const trusted = new MouseEvent('click');
-Object.defineProperty(trusted,'isTrusted',{value:true});
-window.dispatchEvent(trusted);
+assert.ok(JSON.parse(messages.at(-1)!).tap); // untrusted or unrelated clicks are ignored
+$('b').dispatchEvent(trustedClick());
 await sleep(260);
+beforeTap[0] = hits;
 const tapped = parseActMessage(messages.at(-1),'native')!;
 assert.match(tapped.acted!,/^clicked /);
 assert.ok(tapped.success && tapped.elements);

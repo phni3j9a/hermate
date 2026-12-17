@@ -39,6 +39,7 @@ const RETRY = 'Page text is not available yet. Retry in a moment.';
 const PAUSED = 'ユーザーが操作を停止しました（「再開」をタップするまで操作できません）';
 const NOTHING_OPEN = 'No live page is open in the in-app browser — open one with open_preview first.';
 const NAVIGATED = 'The page stopped answering right after — it is probably navigating. Call elements to see where you landed.';
+const MOVED = 'The page navigated before the click could be sent. Call elements to see the current page.';
 const UNANSWERED = 'The page did not answer in time. Call elements to see whether it is still the same page.';
 const INTERRUPTED = 'The connection dropped while this action was running, so it may already have happened. Call elements to check the page before retrying.';
 const failure = (error: string): PreviewActResult => ({ success: false, error });
@@ -119,6 +120,9 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       const page = tapPage;
       if (!tap || !page?.tap || pages.get(tabId) !== page || store.isActPaused(sessionId) || !('action' in parsed)) return;
       tapPage = undefined;
+      const current = store.getSnapshot().tabs.find(t => t.id === tabId);
+      // A request that crossed a navigation would land on the new page at the old coordinates.
+      if (navigatedUrl || sawLoad || current?.url !== injectedUrl || current.loading) return finish(failure(MOVED));
       void page.tap(tap.x, tap.y).catch(error => {
         // A partially delivered gesture must never be repeated.
         if (error?.code !== 'E_BROWSER_TAP_UNAVAILABLE' || !messages.has(receive) ||
