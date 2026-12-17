@@ -20,6 +20,13 @@ assert.deepEqual(markedTexts(path, 'nodejs'), ['nodejs']);
 const start = performance.now();
 assert.deepEqual(markedTexts('start' + '\\n'.repeat(20_000) + 'target', 'target'), ['target']);
 assert(performance.now() - start < 100, 'Markdown cleanup should not rescan blank lines');
+const links = performance.now();
+assert.deepEqual(markedTexts('[x](\\n'.repeat(12_500) + 'target', 'target'), ['target']);
+assert.deepEqual(markedTexts('[x]('.repeat(12_500) + 'target', 'target'), ['target']);
+assert(performance.now() - links < 100, 'Unclosed links should not rescan the rest of the text');
+assert.deepEqual(markedTexts('C:\\Program Files (x86)\\resources\\README', 'resources'), ['resources']);
+assert.deepEqual(markedTexts('src\\router.ts', 'router'), ['router']);
+assert.deepEqual(markedTexts('[2025. Release](url)', '2025'), ['2025']);
 
 const { Segmenter } = Intl;
 try {

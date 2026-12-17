@@ -173,14 +173,17 @@ export function snippetParts(raw: string, query: string, before = 12) {
   const needle = fold(query.trim());
   const markdown = raw.replace(/>>>([\s\S]*?)<<</g, '\u0001$1\u0002')
     .replace(/\u0000|`([^`\n]+)`/g, (token, code) => keep(code ?? token))
-    .replace(/!?\[([^\[\]\n]*)\]\(([^)\n]*)\)/g, (_, label, destination) => {
+    // A drive starts at a word boundary; extend paths across a space only before another segment with a backslash.
+    // shortcut: a lone `\r` stays literal and relative paths like `src\nodes` still lose `\n`; upgrade if such paths show up in results.
+    .replace(/(?:\b|\\r\\n|\\[nt])([A-Za-z]:\\\S*(?: [^\s\\]+\\\S*)*)|\\\\\S*|\\r\\n|\\[nt]/g,
+      (token, path) => path ? (token === path ? path : `\n${path}`) : token.startsWith('\\\\') ? token : '\n')
+    // Line-start syntax before links, so a link label like `[2025. Release]` is not read as a list item.
+    .replace(/^[ \t]*(?:>+[ \t]*)?(?:#{1,6}|[-+*]|\d+[.)])[ \t]+|^[ \t]*>+[ \t]*/gm, '')
+    // The destination stops at brackets/whitespace so unclosed `[x](` runs stay linear.
+    .replace(/!?\[([^\[\]\n]*)\]\(([^()\[\]\s]*)\)/g, (_, label, destination) => {
       const url = restore(destination);
       return /[\u0001\u0002]/.test(url) || (needle && fold(url).includes(needle)) ? `${label} ${keep(url)}` : label;
     })
-    // A drive starts at a word boundary; extend paths across a space only before another segment with a backslash.
-    .replace(/(?:\b|\\r\\n|\\[ntr])([A-Za-z]:\\\S*(?: [^\s\\]+\\\S*)*)|\\\\\S*|\\r\\n|\\[ntr]/g,
-      (token, path) => path ? (token === path ? path : `\n${path}`) : token.startsWith('\\\\') ? token : '\n')
-    .replace(/^[ \t]*(?:>+[ \t]*)?(?:#{1,6}|[-+*]|\d+[.)])[ \t]+|^[ \t]*>+[ \t]*/gm, '')
     .replace(/^(?=[ |:\t-]*---)[ |:\t-]+$/gm, ' ').replace(/\|/g, ' ')
     .replace(/[`*]|~~|__|\b_([^_\n]+)_\b/g, '$1');
   const cleaned = restore(markdown).replace(/\s+/g, ' ').trim().replace(/^\.\.\./, '…').replace(/\.\.\.$/, '…');
