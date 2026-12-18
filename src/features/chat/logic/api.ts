@@ -4,7 +4,9 @@ import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
   ModelOptionsResult,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
+  ProjectInfo, ProjectsPayload,
 } from '../../../hermes/vendor/gateway-contract.generated';
+import { JSON_RPC_METHOD_NOT_FOUND } from '../../../hermes/vendor/json-rpc-channel';
 import { currentAccount, onAccountChange } from '../../../storage/account-data';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
@@ -211,7 +213,7 @@ export async function sessionMeta(
   t: ChatTransport,
   id: string,
   profile = chatProfile(),
-): Promise<{ archived: boolean | null; title?: string }> {
+): Promise<{ archived: boolean | null; title?: string; cwd?: string }> {
   try {
     const r = await t.requestJson<Wire>(
       `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
@@ -219,7 +221,8 @@ export async function sessionMeta(
     const v = r?.archived;
     const archived = typeof v === 'boolean' ? v : v === 0 || v === 1 ? v === 1 : null;
     const rawTitle = typeof r?.title === 'string' ? r.title.trim() : '';
-    return { archived, ...(rawTitle ? { title: rawTitle } : {}) };
+    const rawCwd = typeof r?.cwd === 'string' ? r.cwd.trim() : '';
+    return { archived, ...(rawTitle ? { title: rawTitle } : {}), ...(rawCwd ? { cwd: rawCwd } : {}) };
   } catch (e) {
     const status = (e as { status?: number })?.status;
     if (noHttp(e) || status === 404 || /HTTP 404/.test(String(e))) return { archived: null };
@@ -257,14 +260,14 @@ const unknownOutcome = (e: unknown) => {
 export async function mutateSession(
   t: ChatTransport,
   id: string,
-  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress' | 'branch',
+  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'workspace' | 'compress' | 'branch',
   payload: Wire,
   f: Fence = {},
   timeoutMs?: number,
   profile = chatProfile(),
 ) {
   const owner = currentAccount();
-  const fenced = ['delete', 'model', 'reasoning', 'compress', 'branch'].includes(operation);
+  const fenced = ['delete', 'model', 'reasoning', 'workspace', 'compress', 'branch'].includes(operation);
   const key = operation === 'branch' ? JSON.stringify([profile, id, operation, payload]) : '';
   const replay = key && pendingBranches.get(key);
   if (replay) {
@@ -328,6 +331,28 @@ export const branchSession = async (
 };
 export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence, profile = chatProfile()) =>
   mutateSession(t, id, 'rename', { title }, f, undefined, profile);
+/** Session workspace (cwd) move: `session.mutate workspace` needs `expected_generation` like compress. */
+export const setSessionWorkspace = (t: ChatTransport, id: string, cwd: string, f?: Fence, profile = chatProfile()) =>
+  mutateSession(t, id, 'workspace', { cwd }, f, undefined, profile);
+export type ProjectsListResult = { supported: true; projects: ProjectInfo[] } | { supported: false };
+const isMethodNotFoundError = (e: unknown): boolean => {
+  if ((e as { code?: unknown } | null)?.code === JSON_RPC_METHOD_NOT_FOUND) return true;
+  const message = e instanceof Error ? e.message : typeof e === 'string' ? e : String((e as { message?: unknown } | null)?.message ?? '');
+  return /method not found|-32601/i.test(message);
+};
+/** Projects (for the workspace picker). An older gateway without `projects.list` answers -32601 → unsupported. */
+export async function listProjects(t: ChatTransport, profile = chatProfile()): Promise<ProjectsListResult> {
+  try {
+    const raw = await t.readRpc<ProjectsPayload>('projects.list', routed({}, profile));
+    const projects = Array.isArray(raw?.projects)
+      ? raw.projects.filter((p): p is ProjectInfo => !!p && typeof p === 'object' && typeof p.id === 'string' && !!p.id && typeof p.name === 'string')
+      : [];
+    return { supported: true, projects };
+  } catch (e) {
+    if (isMethodNotFoundError(e)) return { supported: false };
+    throw e;
+  }
+}
 export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence, profile = chatProfile()) =>
   mutateSession(t, id, 'sidebar', { pinned }, f, undefined, profile);
 export const setArchived = (t: ChatTransport, id: string, archived: boolean, f?: Fence, profile = chatProfile()) =>

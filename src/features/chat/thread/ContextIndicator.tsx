@@ -1,5 +1,5 @@
 // The context window's fill (#57) beside the model pill: a ring in a 44 dp header circle with the percent inside,
-// quiet until 70 %, yellow to 90 %, red past it. `~` marks an estimate. Tapping it opens the context sheet.
+// quiet until 70 %, yellow to 90 %, red past it. `~` marks an estimate. Tapping it opens session settings.
 import React from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -28,17 +28,18 @@ export function ContextRing({ percent, color, size, stroke }: { percent: number;
   );
 }
 
-export function ContextIndicator({ usage, onPress }: {
-  usage: ContextUsage | null; onPress: () => void;
+export function ContextIndicator({ usage, expanded, onPress }: {
+  usage: ContextUsage | null; expanded: boolean; onPress: () => void;
 }) {
   const { theme } = useTheme();
   const tier = contextTier(usage?.percent ?? 0);
   return (
     <Tap
       accessibilityRole="button"
+      accessibilityState={{ expanded }}
       accessibilityLabel={usage
-        ? `コンテキスト使用率 ${usage.estimated ? '約' : ''}${usage.percent}%${tierWords[tier]}（${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン）。使用状況を開く`
-        : 'コンテキスト使用率は未取得。使用状況を開く'}
+        ? `セッション設定を開く。コンテキスト使用率 ${usage.estimated ? '約' : ''}${usage.percent}%${tierWords[tier]}（${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン）`
+        : 'セッション設定を開く。コンテキスト使用率は未取得'}
       onPress={onPress}
       style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
         alignItems: 'center', justifyContent: 'center' }}>

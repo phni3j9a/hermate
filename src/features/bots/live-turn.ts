@@ -22,6 +22,7 @@ export interface Loose {
   subagent_id?: string | null; delegation_id?: string | null; task_index?: number;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
   running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null; model?: string | null;
+  title?: string; operation?: string;
 }
 
 export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', started: false, done: false,
