@@ -8,7 +8,7 @@ import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
 export type BotsStackParamList = {
   BotsHome: undefined;
-  BotChat: { profile: string; sessionId?: string; draftId?: string; searchQuery?: string };
+  BotChat: { profile: string; sessionId?: string; draftId?: string; searchQuery?: string; openSidebar?: boolean };
   Group: { groupId: string; profile?: string };
 };
 

@@ -27,11 +27,11 @@ mock.module('react-native', () => ({
   Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop,
 }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop, mix: noop }));
 mock.module('../src/components', () => ({
   Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
   EmptyState: noop, BotFace: noop, FloatingPopover: noop, HeaderCircleButton: noop, HeaderBack: noop, SectionLabel: noop,
-  PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, Tap: noop,
+  PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, StatusDot: noop, Tap: noop,
   TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero, useKeyboardHeight: zero, useReducedMotion: noop,
 }));
 const snap = { state: 'offline', profiles: [] };
@@ -56,7 +56,8 @@ mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/BotMenuSheet', () => ({ BotMenuSheet: noop }));
 mock.module('../src/features/bots/QuickSendDock', () => ({ QuickSendDock: noop }));
 mock.module('../src/features/bots/bots-store', () => ({
-  useBotsLocal: () => ({ folders: [], seen: {} }), useRosterStatus: () => ({}), updateBotsLocal: noop,
+  useBotsLocal: () => ({ folders: [], seen: {}, collapsed: {} }), useRosterStatus: () => ({}), useHomeSideChats: () => ({}),
+  refreshHomeSideChats: async () => {}, updateBotsLocal: noop,
 }));
 mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => ({ items: [], approvals: [] }) }));
 const { BotsScreen } = await import('../src/features/bots/BotsScreen');
@@ -100,6 +101,31 @@ await Bun.sleep(0);
 view = bots();
 assert.equal(view.title, 'Agent はまだありません');
 assert.equal(view.children.props.label, 'Agent を作成');
+
+// A missing or empty home snapshot adds no height. Cached rows keep their actions and accessible status.
+const { SideChatTree } = await import('../src/features/bots/SideChatTree');
+const taps: string[] = [];
+const tree = { agent: 'ルナ', onOpen: (id: string) => taps.push(id), onSeeAll: () => taps.push('all') };
+assert.equal(SideChatTree({ ...tree, chats: undefined }), null);
+assert.equal(SideChatTree({ ...tree, chats: { rows: [], hasMore: false } }), null);
+const rows = [
+  { id: 'a', title: '星見会', running: true, unread: true },
+  { id: 'b', title: '月面図書館', running: false, unread: false },
+];
+const labels = ['サイドチャット「星見会」を開く、未読あり、実行中', 'サイドチャット「月面図書館」を開く', 'ルナのサイドチャットをすべて見る'];
+for (const [count, hasMore] of [[1, false], [2, false], [2, true]] as const) {
+  const [chats, more] = SideChatTree({ ...tree, chats: { rows: rows.slice(0, count), hasMore } })!.props.children;
+  const branches = more ? [...chats, more] : chats;
+  assert.equal(branches.length, count + Number(hasMore));
+  for (const [index, branch] of branches.entries()) {
+    assert.equal(branch.props.last, index === branches.length - 1);
+    const button = branch.type(branch.props).props.children[0].props;
+    assert.equal(button.accessibilityRole, 'button');
+    assert.equal(button.accessibilityLabel, labels[index]);
+    button.onPress();
+  }
+}
+assert.deepEqual(taps, ['a', 'a', 'b', 'a', 'b', 'all']);
 
 // MCP manual setup needs no initial read. A valid draft survives reconnect and requires step-up before writing.
 slots.length = 0;

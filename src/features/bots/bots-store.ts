@@ -5,8 +5,15 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { CanonicalSessionListRow } from '../../hermes/vendor/gateway-contract.generated';
 import { onAccountChange } from '../../storage/account-data';
-import { createLocalStore } from '../../hermes/bots/local-state';
+import { baselineSessionSeen, createLocalStore } from '../../hermes/bots/local-state';
 import { canonicalIds, liveBotStatus, type BotStatus } from '../../hermes/bots/roster';
+import type { SessionSummary } from '../chat/logic/history';
+import {
+  copyHomeSideEntries, createSingleFlight, emptyHomeSideEntries, fetchHomeSideChats, HOME_SIDE_CHAT_CONCURRENCY,
+  mergeHomeSideEntries, readHomeSideEntry, runPool, toHomeSideChats,
+  type HomeSideChats, type HomeSideEntries,
+} from './home-side-chats';
+export type { HomeSideChat, HomeSideChats } from './home-side-chats';
 
 const local = createLocalStore(AsyncStorage);
 export const loadBotsLocal = local.load, updateBotsLocal = local.update;
@@ -23,7 +30,15 @@ type AttentionOwner = { profile: string; main: boolean; key: string };
 // live session ids → profile/main/key, so approval events from side chats still reach their Agent row.
 const sessionOwners = new Map<string, AttentionOwner[]>();
 let attentionOwner: string | undefined;
-onAccountChange(() => { attention = {}; sessionOwners.clear(); attentionOwner = undefined; });
+let homeSideCache: { owner: string; entries: HomeSideEntries } = { owner: '', entries: emptyHomeSideEntries() };
+let homeSideGeneration = 0;
+let homeSideRefresh: () => Promise<void> = async () => {};
+/** Refetch the mounted Agents home side-chat tree (pull-to-refresh); resolves when the refresh finishes. */
+export function refreshHomeSideChats(): Promise<void> {
+  return homeSideRefresh();
+}
+const noHomeEntries: HomeSideEntries = emptyHomeSideEntries();
+onAccountChange(() => { attention = {}; sessionOwners.clear(); attentionOwner = undefined; homeSideCache = { owner: '', entries: emptyHomeSideEntries() }; homeSideGeneration++; });
 const noPrompts: Record<string, Record<string, AttentionNote>> = {};
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
@@ -119,7 +134,7 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & 
     }
     void refresh();
     const off = client.onEvent(e => {
-      if (!['message.complete', 'sessions.changed', 'approval.request', 'clarify.request'].includes(e.type) && !e.type.endsWith('.settled')) return;
+      if (!['message.complete', 'sessions.changed', 'session.title', 'approval.request', 'clarify.request'].includes(e.type) && !e.type.endsWith('.settled')) return;
       clearTimeout(timer); timer = setTimeout(refresh, 800);
     });
     return () => { generation++; clearTimeout(timer); off(); };
@@ -137,4 +152,99 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & 
       question: list.some(n => n.question), attentionSessionId: key && key !== MAIN_ATTENTION_KEY ? key : undefined,
     }];
   })), [rows, prompts, status]);
+}
+
+/** Up to 2 recent side chats per displayed Agent for the home L-tree; hidden Agents must not be passed in. */
+export function useHomeSideChats(rows: ProfileRow[]): Record<string, HomeSideChats> {
+  const client = useHermesClient();
+  const local = useBotsLocal();
+  const auth = useAuthState();
+  // Cache is per profile for instant returns to home; a changed sign-in / gateway instance starts empty.
+  const owner = JSON.stringify([auth.origin, auth.username, auth.runtime?.instance_id]);
+  const targetKey = rows.map((row) => `${row.name}\u0000${canonicalIds(row).join('\u0000')}`).join('\n');
+  const targets = useMemo(() => rows.map((row) => ({ name: row.name, ids: canonicalIds(row) })), [targetKey]);
+  const [store, setStore] = useState<{ owner: string; entries: HomeSideEntries }>(() => ({
+    owner, entries: homeSideCache.owner === owner ? copyHomeSideEntries(homeSideCache.entries) : emptyHomeSideEntries(),
+  }));
+  const entries = store.owner === owner ? store.entries : noHomeEntries;
+  const [accountEpoch, setAccountEpoch] = useState(0);
+
+  // Account switches / demo entry clear cached rows even if the auth identity string happens to be unchanged.
+  useEffect(() => onAccountChange(() => {
+    setStore({ owner: '', entries: emptyHomeSideEntries() });
+    setAccountEpoch((epoch) => epoch + 1);
+  }), []);
+
+  useEffect(() => {
+    if (homeSideCache.owner && homeSideCache.owner !== owner) homeSideCache = { owner: '', entries: emptyHomeSideEntries() };
+    if (store.owner !== owner) {
+      setStore({ owner, entries: homeSideCache.owner === owner ? copyHomeSideEntries(homeSideCache.entries) : emptyHomeSideEntries() });
+    }
+  }, [owner, store.owner]);
+
+  useFocusEffect(useCallback(() => {
+    if (auth.state !== 'connected' || !targets.length) return;
+    let active = true, generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    const effectAccount = homeSideGeneration;
+    const stale = (g: number, account: number) => !active || g !== generation || account !== homeSideGeneration;
+    async function runRefresh() {
+      const g = generation;
+      const account = homeSideGeneration;
+      const list = targets;
+      if (stale(g, account)) return;
+      const results = await runPool(
+        list.map(({ name, ids }) => () => fetchHomeSideChats(client, name, ids)),
+        HOME_SIDE_CHAT_CONCURRENCY,
+        () => !stale(g, account),
+      );
+      if (stale(g, account)) return;
+      const updates = emptyHomeSideEntries();
+      const observed: [string, SessionSummary[]][] = [];
+      for (let i = 0; i < list.length; i++) {
+        const result = results[i];
+        if (!result || result.status !== 'fulfilled') continue; // keep the previous value for this profile
+        const [name, fetched] = [list[i].name, result.value] as const;
+        updates[name] = { rows: fetched.rows, hasMore: fetched.hasMore };
+        if (fetched.observed.length) observed.push([name, fetched.observed]);
+      }
+      // Newly observed side chats start read, as in BotChatScreen; existing marks are left untouched.
+      if (observed.length) {
+        void updateBotsLocal((state) => {
+          let next = state;
+          for (const [name, rows] of observed) next = baselineSessionSeen(next, name, rows, Date.now());
+          return next;
+        }).catch(() => {});
+      }
+      const nextEntries = mergeHomeSideEntries(homeSideCache.owner === owner ? homeSideCache.entries : noHomeEntries, updates);
+      homeSideCache = { owner, entries: nextEntries };
+      setStore((prev) => ({
+        owner,
+        entries: mergeHomeSideEntries(prev.owner === owner ? prev.entries : nextEntries, updates),
+      }));
+    }
+    // Single-flight: an event or manual refresh during a run queues one trailing run instead of cancelling it.
+    const refresh = createSingleFlight(runRefresh, () => active && generation === 0 && homeSideGeneration === effectAccount);
+    homeSideRefresh = refresh;
+    void refresh();
+    const off = client.onEvent((event) => {
+      if (!['message.complete', 'sessions.changed', 'session.title'].includes(event.type) && !event.type.endsWith('.settled')) return;
+      clearTimeout(timer); timer = setTimeout(() => void refresh(), 800);
+    });
+    return () => {
+      active = false;
+      generation++;
+      clearTimeout(timer);
+      off();
+      if (homeSideRefresh === refresh) homeSideRefresh = async () => {};
+    };
+  }, [client, targets, auth.state, owner, accountEpoch]));
+
+  return useMemo(() => {
+    const out = Object.create(null) as Record<string, HomeSideChats>;
+    for (const { name } of targets) {
+      const entry = readHomeSideEntry(entries, name);
+      if (entry) out[name] = toHomeSideChats(entry, local, name);
+    }
+    return out;
+  }, [targets, entries, local]);
 }
