@@ -10,7 +10,7 @@ import type { DisplayLease, DisplayLeasePayload, DisplayStatus } from '../../her
 import { useTheme } from '../../theme';
 import { useBot } from '../bots/use-bot';
 import { useStepUp } from '../lock/use-step-up';
-import { closeDecision, displayTexts, mergeStatus, parseRfbEvent, streamPlan, type DisplaySource } from './display-logic';
+import { closeDecision, displayTexts, mergeStatus, parseRfbEvent, streamPlan, takeOverOutcome, type DisplaySource } from './display-logic';
 
 export interface DisplayViewerOptions {
   profile: string;
@@ -40,6 +40,8 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   const [mods, setMods] = useState({ ctrl: false, alt: false });
   const [expanded, setExpanded] = useState(false);
   const web = useRef<WebView<object>>(null), alive = useRef(true), retries = useRef(0), lock = useRef(false);
+  const engagedRef = useRef(engaged);
+  engagedRef.current = engaged;
   const viewer = useRef({ id: '', digest: '' }), current = useRef<DisplayStatus | undefined>(undefined);
   const session = useRef('');
   const running = !!status?.running, human = status?.lease.holder === 'human';
@@ -177,11 +179,12 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   }
   async function runTakeOver() {
     if (!status?.running || restricted || lost || (mode !== 'bot' && mode !== 'other-human')) return false;
-    const id = viewer.current.id, activeSession = session.current;
-    if (!await authorize('Computer Use の操作を引き継ぐ', () =>
-      alive.current && activeSession === session.current && id === viewer.current.id)) return false;
+    const id = viewer.current.id;
+    const keep = () => takeOverOutcome({ alive: alive.current, engaged: engagedRef.current,
+      viewerId: viewer.current.id, acquiredViewerId: id }) === 'keep';
+    if (!await authorize('Computer Use の操作を引き継ぐ', keep)) return false;
     const result = await api.displayAcquire(client, profile, id);
-    if (!alive.current || activeSession !== session.current) { await api.displayRelease(client, profile, id); return false; }
+    if (!keep()) { await api.displayRelease(client, profile, id); return false; }
     lease(result.lease);
     return true;
   }

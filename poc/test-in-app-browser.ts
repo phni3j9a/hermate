@@ -169,6 +169,30 @@ ds.setGatewayOrigin('https://another.example');
 assert.equal(dsnap().dock?.sessionId, 'e'); // Unaffected tabs keep their dock.
 assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'e', tabId: eTab, rect });
 
+// Docked session tabs are protected from the global 8-tab eviction; becoming docked refreshes the active tab.
+{
+  const es = new BrowserStore(), esnap = es.getSnapshot;
+  const oldest = es.open('ea', url + 'a1')!;
+  const dockOld = es.open('eb', url + 'b1')!;
+  const dockActive = es.open('eb', url + 'b2')!;
+  const ec = Array.from({ length: 5 }, (_, i) => es.open('ec', url + `c${i}`)!);
+  assert.equal(esnap().tabs.length, 8);
+  const before = esnap().tabs.find(t => t.id === dockActive)!.lastUsedAt;
+  es.dock('eb', { x: 0, y: 100, width: 320, height: 284 });
+  const docked = esnap();
+  assert.ok(docked.tabs.find(t => t.id === dockActive)!.lastUsedAt > before);
+  assert.deepEqual(docked.dock, { sessionId: 'eb', rect: { x: 0, y: 100, width: 320, height: 284 } });
+  es.dock('eb', { x: 0, y: 100, width: 320, height: 284 });
+  assert.equal(esnap(), docked); // Identical rect update neither churns nor touches lastUsedAt.
+  es.open('ed', url + 'd1');
+  assert.equal(esnap().tabs.length, 8);
+  assert(!esnap().tabs.some(t => t.id === oldest)); // Oldest non-docked tab evicted instead.
+  assert(esnap().tabs.some(t => t.id === dockOld)); // Docked session's oldest tab kept.
+  assert(esnap().tabs.some(t => t.id === dockActive));
+  assert(ec.every(id => esnap().tabs.some(t => t.id === id)));
+  assert.equal(esnap().dock?.sessionId, 'eb');
+}
+
 function run(script: string, innerText: string) {
   let raw = '';
   const window = { ReactNativeWebView: { postMessage(data: string) { raw = data; } } };
@@ -622,28 +646,39 @@ try {
     offTap();
   }
   const pauseScripts: string[] = [];
-  const pauseTab = store.open('r', url)!;
-  store.patchTab(pauseTab, { loading: false });
+  const pauseTab = store.open('r', url + '?code=secret')!;
+  store.patchTab(pauseTab, { loading: false, title: 'Paused Secret Title' });
   const offPause = registerPageController(pauseTab, controller(pauseScripts));
   const offPausePresence = store.registerPresence('r');
   const readPause = (id: string) => send({ id, method: 'preview.read', params: { session_id: 'r', start: 0, count: 50 } });
+  const assertPausedRead = (raw: string, id: string) => {
+    const result = JSON.parse(raw);
+    assert.match(result.note, /paused/i);
+    assert.deepEqual(result, { note: result.note, text: '' });
+    // No page-derived metadata may leak while paused (url, title, tab label/urls, text).
+    assert.ok(!raw.includes('code=secret') && !raw.includes('Paused Secret Title') && !raw.includes('Example'), id);
+    return result;
+  };
   store.pauseActs('r');
   readPause('paused-new');
-  const pausedNew = JSON.parse((await reply('paused-new')).result.value);
-  assert.match(pausedNew.note, /paused/i);
-  assert.deepEqual([pausedNew.text, pausedNew.start, pausedNew.end, pausedNew.total_chars], ['', 0, 0, 0]);
-  assert.notEqual(pausedNew.title, 'Page');
+  assertPausedRead((await reply('paused-new')).result.value, 'paused-new');
   assert.equal(pauseScripts.length, 0); // Suppressed reads never inject a script.
   store.resumeActs('r');
   readPause('paused-pending');
   await until(() => pauseScripts.length === 1);
   store.pauseActs('r');
-  const pausedPending = JSON.parse((await reply('paused-pending')).result.value);
-  assert.match(pausedPending.note, /paused/i);
-  assert.equal(pausedPending.text, '');
+  assertPausedRead((await reply('paused-pending')).result.value, 'paused-pending');
   handlePageMessage(pauseTab, run(pauseScripts[0], body)); // Late page answer is ignored.
   await Bun.sleep(20);
   assert.equal(replies.filter(r => r.id === 'paused-pending').length, 1);
+  // A tab switch while paused also answers with the fixed paused payload only.
+  const pauseExtra = store.open('r', url + '?code=secret2')!;
+  store.patchTab(pauseExtra, { loading: false, title: 'Changed Secret Title' });
+  readPause('paused-tab-changed');
+  const changedRaw = (await reply('paused-tab-changed')).result.value;
+  assertPausedRead(changedRaw, 'paused-tab-changed');
+  assert.ok(!changedRaw.includes('Changed Secret Title') && !changedRaw.includes('code=secret2'));
+  store.closeTab(pauseExtra);
   store.resumeActs('r');
   readPause('paused-resumed');
   await until(() => pauseScripts.length === 2);

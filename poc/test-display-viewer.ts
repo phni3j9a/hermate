@@ -1,6 +1,6 @@
 // bun poc/test-display-viewer.ts — pure Bot Screen viewer logic shared by ComputerScreen and the chat panel.
 import assert from 'node:assert/strict';
-import { closeDecision, displayMountKey, displayTexts, mergeStatus, parseRfbEvent, selectDisplayOrigin, splitLabel, streamPlan } from '../src/features/computer/display-logic';
+import { closeDecision, displayMountKey, displayTexts, mergeStatus, parseRfbEvent, selectDisplayOrigin, splitLabel, streamPlan, takeOverOutcome } from '../src/features/computer/display-logic';
 import { RFB_PAUSE_CLOSE, rfbHtml } from '../src/hermes/computer/rfb-html';
 import type { DisplayStatus } from '../src/hermes/vendor/gateway-contract.generated';
 
@@ -86,6 +86,18 @@ assert.deepEqual(closeDecision({ kind: 'error', reason: '画面を読み込め�
   assert.equal(p(false, true, true, false, true), 'stop');
   assert.equal(p(true, true, false, false, true), 'stop');
   assert.equal(p(true, true, true, true, true), 'stop');
+}
+
+// ---- late take-over result: keep while engaged with the same viewer id (minimize/switch pauses the stream),
+// release when the viewer disengaged/unmounted or the viewer id changed
+{
+  const o = (alive: boolean, engaged: boolean, viewerId: string, acquiredViewerId = 'v1') =>
+    takeOverOutcome({ alive, engaged, viewerId, acquiredViewerId });
+  assert.equal(o(true, true, 'v1'), 'keep');
+  assert.equal(o(true, true, 'v2'), 'release');
+  assert.equal(o(false, true, 'v1'), 'release');
+  assert.equal(o(true, false, 'v1'), 'release');
+  assert.equal(o(true, true, ''), 'release');
 }
 
 // ---- origin selection and remount key

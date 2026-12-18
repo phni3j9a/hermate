@@ -162,11 +162,21 @@ export interface InputBarProps {
   busySend?: boolean;
   canStop?: boolean;
   onStop?: () => void;
+  /** Reports TextInput focus changes (used to suppress overlapping live-panel docks only for composer typing). */
+  onFocusChange?: (focused: boolean) => void;
 }
 
-export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, busySend, canStop, onStop }: InputBarProps) {
+export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, busySend, canStop, onStop, onFocusChange }: InputBarProps) {
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
+  const focusChange = useRef(onFocusChange);
+  focusChange.current = onFocusChange;
+  useEffect(() => () => focusChange.current?.(false), []);
+  useEffect(() => {
+    if (!draft.dictating) return;
+    setFocused(false);
+    focusChange.current?.(false);
+  }, [draft.dictating]);
   const hasDraft = value.trim() !== '' || (!textOnly && draft.items.length > 0);
   const showCenteredPlaceholder = !value && !focused;
   return (
@@ -195,8 +205,8 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
                 editable={!locked}
                 value={value}
                 onChangeText={onChangeText}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
+                onFocus={() => { setFocused(true); focusChange.current?.(true); }}
+                onBlur={() => { setFocused(false); focusChange.current?.(false); }}
                 multiline
                 placeholder={focused ? placeholder : ''}
                 placeholderTextColor={theme.fg2}

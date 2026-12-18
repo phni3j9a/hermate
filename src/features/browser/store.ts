@@ -206,9 +206,11 @@ export class BrowserStore {
       state = without(state, tab => tab === oldest);
     }
     if (state.tabs.length >= 8) {
-      const candidates = state.tabs.filter(tab => tab.sessionId !== state.shownSessionId);
-      const oldest = candidates.reduce((a, b) => a.lastUsedAt < b.lastUsedAt ? a : b);
-      state = without(state, tab => tab === oldest);
+      // Keep the full-screen session and the docked session visible until their own limits apply.
+      const docked = state.dock?.sessionId;
+      const candidates = state.tabs.filter(tab => tab.sessionId !== state.shownSessionId && tab.sessionId !== docked);
+      const oldest = candidates.length ? candidates.reduce((a, b) => a.lastUsedAt < b.lastUsedAt ? a : b) : undefined;
+      if (oldest) state = without(state, tab => tab === oldest);
     }
     const id = `preview-${++nextId}`, now = this.tick();
     const tab: BrowserTab = { id, sessionId, requestedUrl: url, url, label: label?.trim() || url, title: '',
@@ -240,11 +242,14 @@ export class BrowserStore {
     this.update({ ...this.state, shownSessionId: sessionId, tabs: id ? this.touch(id) : this.state.tabs });
   }
   dock(sessionId: string, rect: BrowserRect) {
-    if (!this.state.activeTabBySession.has(sessionId)) return;
+    const activeId = this.state.activeTabBySession.get(sessionId);
+    if (!activeId) return;
     const current = this.state.dock;
     if (current?.sessionId === sessionId && current.rect.x === rect.x && current.rect.y === rect.y &&
         current.rect.width === rect.width && current.rect.height === rect.height) return;
-    this.update({ ...this.state, dock: { sessionId, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } } });
+    // Becoming docked protects the active tab from the global 8-tab eviction; same-session rect updates don't.
+    const tabs = current?.sessionId === sessionId ? this.state.tabs : this.touch(activeId);
+    this.update({ ...this.state, tabs, dock: { sessionId, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } } });
   }
   undock(sessionId: string) {
     if (this.state.dock?.sessionId !== sessionId) return;

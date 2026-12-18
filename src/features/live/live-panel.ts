@@ -24,6 +24,37 @@ export interface LiveAvailability {
 export const AUTO_OPEN_COOLDOWN_MS = 60_000;
 /** Dock card: 44 header + 180 surface + 4 + 52 action row + 4 = 284 dp. */
 export const LIVE_DOCK_HEIGHT = 284;
+
+/** Per-conversation manual-minimize timestamps survive chat remounts (conversation switches) for the cooldown. */
+const minimizedByConversation = new Map<string, number>();
+
+function pruneMinimized(store: Map<string, number>, now: number, cooldownMs: number) {
+  for (const [key, at] of store) if (now - at >= cooldownMs) store.delete(key);
+}
+
+export function rememberMinimize(conversation: string, at: number, store = minimizedByConversation): void {
+  pruneMinimized(store, at, AUTO_OPEN_COOLDOWN_MS);
+  store.set(conversation, at);
+}
+
+export function lastMinimizeAt(conversation: string, now: number, store = minimizedByConversation): number | null {
+  pruneMinimized(store, now, AUTO_OPEN_COOLDOWN_MS);
+  return store.get(conversation) ?? null;
+}
+
+/** Yield the dock to slash completions, or to the focused chat composer while the keyboard is open and the
+ *  space between the panel top and the composer top cannot fit the dock. Keying on composer focus excludes
+ *  keyboards opened by the docked preview WebView or the Bot Screen RFB keyboard. */
+export function liveDockSuppressed(input: {
+  slashCompletions: boolean;
+  composerFocused: boolean;
+  keyboard: number;
+  panelTop: number;
+  composerTop: number;
+}): boolean {
+  if (input.slashCompletions) return true;
+  return input.composerFocused && input.keyboard > 0 && input.composerTop - input.panelTop < LIVE_DOCK_HEIGHT;
+}
 export const LIVE_DOCK_SURFACE_HEIGHT = 180;
 export const BOT_CONTINUE_MESSAGE = '操作が終わりました。続きをお願いします。';
 export const PREVIEW_CONTINUE_MESSAGE = 'ブラウザでの操作が終わりました。続きをお願いします。';

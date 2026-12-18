@@ -10,7 +10,7 @@
 // turn, and the header's context ring opens the normal chat's context sheet (breakdown, compaction).
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
+import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -29,7 +29,7 @@ import { branchSession, compressSession, createChat, detachChat, mutateSession, 
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
-import { LIVE_DOCK_HEIGHT, liveWatermark } from '../live/live-panel';
+import { LIVE_DOCK_HEIGHT, liveDockSuppressed, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -416,6 +416,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const promoted = useRef(false);
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
+  const { height: winH } = useWindowDimensions();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const dockBottom = keyboard || TAB_ROW + foot;
@@ -463,6 +464,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
+  const [composerFocused, setComposerFocused] = useState(false);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
@@ -1486,7 +1488,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
   const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu;
-  const live = useChatLivePanel({ sessionId: runtimeSessionId, online });
+  const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
   const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending
     && !compacting && !branching && !edit && !own;
@@ -1495,8 +1497,16 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (!canContinueRef.current) return;
     void send(message, false, []);
   }, [send]);
-  const panelShown = live.engaged && !suppressed;
-  const dockVisible = panelShown && live.panel?.view === 'dock'
+  const panelShown = live.engaged && !live.covered && !suppressed;
+  const panelTop = top + (search || connectionPill ? 112 : 64);
+  const dockSuppressed = liveDockSuppressed({
+    slashCompletions: writable && completions.length > 0,
+    composerFocused,
+    keyboard,
+    panelTop,
+    composerTop: winH - (dockBottom + dockH),
+  });
+  const dockVisible = panelShown && !dockSuppressed && live.panel?.view === 'dock'
     && (live.panel.target === 'bot' ? live.botAvailable : live.previewAvailable);
   const pillsVisible = panelShown && live.panel?.view === 'pill'
     && (live.previewAvailable || (live.botAvailable && !!live.botSummary.pillText));
@@ -1590,7 +1600,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
               else if (running) queue.choose();
               else submit();
             }} canSend={canSend} busySend={!edit}
-            running={running && !slashLine} canStop={stoppable} onStop={() => void stop()} />
+            running={running && !slashLine} canStop={stoppable} onStop={() => void stop()}
+            onFocusChange={setComposerFocused} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -1612,8 +1623,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         live={live}
         profile={profile}
         botName={bot.name}
-        panelTop={top + (search || connectionPill ? 112 : 64)}
+        panelTop={panelTop}
         suppressed={suppressed}
+        dockSuppressed={dockSuppressed}
         keyboard={keyboard}
         canContinue={canContinue}
         onContinue={continueSend}

@@ -21,8 +21,8 @@ import { BarButton, Pulse, Tool } from '../computer/display-ui';
 import { BotLivePanel, EMPTY_BOT_SUMMARY, sameBotSummary, type BotLiveSummary } from './BotLivePanel';
 import {
   BOT_CONTINUE_MESSAGE, LIVE_DOCK_SURFACE_HEIGHT, LIVE_TARGET_OPTIONS, PREVIEW_CONTINUE_MESSAGE,
-  autoOpenPanel, continueAfterResume, expandPanel, collapsePanel, minimizePanel, openPanel,
-  reconcilePanel, samePanel, switchPanelTarget,
+  autoOpenPanel, continueAfterResume, expandPanel, collapsePanel, lastMinimizeAt, minimizePanel, openPanel,
+  reconcilePanel, rememberMinimize, samePanel, switchPanelTarget,
   type AutoOpenInput, type LiveAvailability, type LivePanelState, type LiveTarget, type LiveView,
 } from './live-panel';
 
@@ -30,6 +30,8 @@ export interface ChatLivePanelOptions {
   /** The chat's runtime session id (the same id preview.open / useBrowserPreview uses). */
   sessionId: string | null;
   online: boolean;
+  /** Stable conversation identity keying the auto-open cooldown across conversation remounts. */
+  conversationId: string;
 }
 
 export type ChatLivePanelAutoInput =
@@ -55,22 +57,21 @@ export interface ChatLivePanelController {
   maybeAutoOpen: (input: ChatLivePanelAutoInput) => boolean;
 }
 
-export function useChatLivePanel({ sessionId, online }: ChatLivePanelOptions): ChatLivePanelController {
+export function useChatLivePanel({ sessionId, online, conversationId }: ChatLivePanelOptions): ChatLivePanelController {
   const { focused, covered, snapshot, hasTab } = usePreviewPresence(sessionId);
   const [panelRaw, setPanelRaw] = useState<LivePanelState | null>(null);
   const [botSummary, setBotSummary] = useState<BotLiveSummary>(EMPTY_BOT_SUMMARY);
   const onBotSummary = useCallback((next: BotLiveSummary) => {
     setBotSummary(prev => sameBotSummary(prev, next) ? prev : next);
   }, []);
-  const engaged = focused && !covered;
+  // Engaged tracks navigation focus only so a held lease survives app-lock coverage; coverage pauses the stream.
+  const engaged = focused;
   const botAvailable = botSummary.available && online;
   const previewAvailable = hasTab && !!sessionId;
   const avail = useMemo<LiveAvailability>(() => ({ botAvailable, previewAvailable }), [botAvailable, previewAvailable]);
   const panel = reconcilePanel(panelRaw, avail);
-  const stateRef = useRef({ panel, avail, engaged });
-  stateRef.current = { panel, avail, engaged };
-  // Per-conversation cooldown survives availability fallback to null (synthetic pill state for the policy).
-  const lastMinimized = useRef<number | null>(null);
+  const stateRef = useRef({ panel, avail, engaged, covered });
+  stateRef.current = { panel, avail, engaged, covered };
 
   // Commit availability fallbacks (target switch / collapse full → dock / nothing) after render.
   useEffect(() => {
@@ -106,11 +107,11 @@ export function useChatLivePanel({ sessionId, online }: ChatLivePanelOptions): C
     setPanelRaw(prev => {
       const cur = reconcilePanel(prev, stateRef.current.avail);
       if (!cur) return prev;
-      lastMinimized.current = at;
+      rememberMinimize(conversationId, at);
       const next = minimizePanel(cur, stateRef.current.avail, at, true);
       return samePanel(prev, next) ? prev : next;
     });
-  }, []);
+  }, [conversationId]);
   const switchTarget = useCallback((target: LiveTarget) => {
     setPanelRaw(prev => {
       const cur = reconcilePanel(prev, stateRef.current.avail);
@@ -120,18 +121,19 @@ export function useChatLivePanel({ sessionId, online }: ChatLivePanelOptions): C
   }, []);
   const maybeAutoOpen = useCallback((input: ChatLivePanelAutoInput) => {
     const cur = stateRef.current;
-    if (!cur.engaged) return false;
-    const last = lastMinimized.current;
+    if (!cur.engaged || cur.covered) return false;
+    const now = input.now ?? Date.now();
+    const last = lastMinimizeAt(conversationId, now);
     const state = cur.panel
       ? { ...cur.panel, minimizedAt: cur.panel.minimizedAt ?? last }
       : last != null ? { target: 'bot' as const, view: 'pill' as const, minimizedAt: last } : null;
     const decision = autoOpenPanel({
       ...input,
       prefEnabled: getPrefs().liveAutoOpen,
-      focused: cur.engaged,
+      focused: cur.engaged && !cur.covered,
       state,
       botAvailable: cur.avail.botAvailable,
-      now: input.now ?? Date.now(),
+      now,
     });
     if (!decision.open) return false;
     setPanelRaw(prev => {
@@ -144,7 +146,7 @@ export function useChatLivePanel({ sessionId, online }: ChatLivePanelOptions): C
       return samePanel(prev, next) ? prev : next;
     });
     return true;
-  }, []);
+  }, [conversationId]);
 
   return {
     sessionId, panel, botSummary, onBotSummary, focused, covered, engaged, snapshot, hasTab,
@@ -160,19 +162,22 @@ export interface ChatLivePanelProps {
   panelTop: number;
   /** Search or an in-tree overlay/drawer is open: hide the panel, keep its state. */
   suppressed: boolean;
+  /** Slash completions or the focused composer leave no room for the dock: hide/undock it, keeping state. */
+  dockSuppressed: boolean;
   keyboard: number;
   canContinue: boolean;
   onContinue: (message: string) => void;
 }
 
-export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, keyboard, canContinue, onContinue }: ChatLivePanelProps) {
+export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, dockSuppressed, keyboard, canContinue, onContinue }: ChatLivePanelProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const auth = useAuthState();
   const origin = displayOrigin(auth.origin, auth.devAttach);
   const botKey = displayMountKey(profile, origin, auth.username, auth.state);
-  const { panel, snapshot, engaged, sessionId } = live;
+  const { panel, snapshot, engaged, covered, sessionId } = live;
+  const shown = engaged && !covered;
 
   // ---- browser notice flash (per chat session) ----
   const message = sessionId ? snapshot.notice.get(sessionId) : undefined;
@@ -180,9 +185,9 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, ke
   const { note, flash } = useFlash();
   const fullPanel = panel?.view === 'full';
   useEffect(() => {
-    if (message && message !== previous.current && engaged && !suppressed && !fullPanel) flash(message);
+    if (message && message !== previous.current && shown && !suppressed && !fullPanel) flash(message);
     previous.current = message;
-  }, [message, engaged, suppressed, fullPanel, flash]);
+  }, [message, shown, suppressed, fullPanel, flash]);
 
   // ---- preview target: tab, dock measurement and lifecycle ----
   const tab = sessionId && live.previewAvailable
@@ -191,7 +196,8 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, ke
   const previewView: LiveView | null = previewTarget ? panel!.view : null;
   // Full screen preview keeps the dock registered so minimizing the browser returns to it; the card stays
   // mounted (opacity 0) so its placeholder still measures the rect. Search/blur/overlays undock.
-  const previewCardShown = previewTarget && (previewView === 'dock' || previewView === 'full') && engaged && !suppressed;
+  const previewCardShown = previewTarget && (previewView === 'dock' || previewView === 'full') && shown && !suppressed
+    && !(previewView === 'dock' && dockSuppressed);
   const previewInteractive = previewCardShown && previewView === 'dock';
   const dockWanted = previewCardShown;
 
@@ -296,7 +302,7 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, ke
   ) : null;
 
   // ---- pill row ----
-  const pillsVisible = engaged && !suppressed && panel?.view === 'pill';
+  const pillsVisible = shown && !suppressed && panel?.view === 'pill';
   const pillsNode = pillsVisible ? (
     <View pointerEvents="box-none" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
       {tab ? <BrowserPill tab={tab} state={snapshot} onPress={() => { Keyboard.dismiss(); live.openTarget('preview'); }} /> : null}
@@ -315,11 +321,11 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, ke
     </View>
   ) : null;
 
-  const noticeNode = engaged && !suppressed && panel?.view !== 'full' && note && note === message
+  const noticeNode = shown && !suppressed && panel?.view !== 'full' && note && note === message
     ? <BrowserNotice message={note} live={false} /> : null;
 
-  const fullBot = engaged && !suppressed && panel?.target === 'bot' && panel.view === 'full';
-  const hidden = !engaged || suppressed;
+  const fullBot = shown && !suppressed && panel?.target === 'bot' && panel.view === 'full';
+  const hidden = !shown || suppressed;
   const rootStyle: StyleProp<ViewStyle> = fullBot
     ? { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 20, backgroundColor: theme.bg }
     : { position: 'absolute', top: panelTop, left: insets.left + 16, right: insets.right + 16, zIndex: 4, alignItems: 'center',
@@ -337,7 +343,9 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, ke
         origin={origin}
         online={auth.state === 'connected'}
         engaged={engaged}
+        covered={covered}
         suppressed={suppressed}
+        dockSuppressed={dockSuppressed}
         panelTarget={panel?.target ?? null}
         panelView={panel?.view ?? 'pill'}
         bothTargets={live.botAvailable && live.previewAvailable}

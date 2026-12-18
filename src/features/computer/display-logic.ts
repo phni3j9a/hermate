@@ -91,3 +91,13 @@ export function streamPlan(input: { engaged: boolean; visible: boolean; running:
   if (input.visible) return 'observe';
   return input.holding ? 'pause' : 'stop';
 }
+
+/**
+ * After display.lease.acquire resolves, keep the lease while this viewer is still engaged with the same viewer id.
+ * Minimizing / switching the chat panel (visible=false, session cleared) pauses the stream but keeps both; leaving
+ * the host (blur / unmount) or observing as a different viewer still releases the acquired lease.
+ */
+export type TakeOverOutcome = 'keep' | 'release';
+export function takeOverOutcome(input: { alive: boolean; engaged: boolean; viewerId: string; acquiredViewerId: string }): TakeOverOutcome {
+  return input.alive && input.engaged && input.viewerId === input.acquiredViewerId ? 'keep' : 'release';
+}

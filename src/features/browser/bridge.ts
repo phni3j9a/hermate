@@ -284,8 +284,13 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
         if (!pending.has(id)) return;
         cancel();
         const snapshot = store.getSnapshot();
+        // A paused preview answers with only the fixed note: never leak page-derived metadata (url, title,
+        // tabs, text), including when a pending read finishes after pause or the active tab changed.
+        if (snapshot.actPaused.has(sessionId)) {
+          request.respond({ value: JSON.stringify({ note: PAUSED_READ, text: '' }) });
+          return;
+        }
         const { tabs, activeTabBySession } = snapshot;
-        const paused = snapshot.actPaused.has(sessionId);
         const own = tabs.filter(t => t.sessionId === sessionId);
         const tab = own.find(t => t.id === activeTabBySession.get(sessionId));
         if (!tab || !store.isPresent(sessionId)) {
@@ -293,10 +298,9 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
           return;
         }
         if (tab.id !== tabId) {
-          request.respond({ value: JSON.stringify({ note: paused ? PAUSED_READ : RETRY, text: '' }) });
+          request.respond({ value: JSON.stringify({ note: RETRY, text: '' }) });
           return;
         }
-        if (paused) { page = undefined; note = PAUSED_READ; }
         if (page && (tab.url !== injectedUrl || new URL(page.url).origin !== new URL(tab.url).origin)) page = undefined;
         const result = {
           kind: 'url', url: tab.url, title: page?.title || tab.title || tab.label,

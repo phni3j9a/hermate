@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import {
   AUTO_OPEN_COOLDOWN_MS, BOT_CONTINUE_MESSAGE, LIVE_DOCK_HEIGHT, LIVE_TARGET_OPTIONS, PREVIEW_CONTINUE_MESSAGE,
-  autoOpenPanel, collapsePanel, continueAfterRelease, continueAfterResume, expandPanel, isLiveToolName, liveWatermark,
-  minimizePanel, openPanel, reconcilePanel, samePanel, switchPanelTarget, type LiveAvailability, type LivePanelState,
+  autoOpenPanel, collapsePanel, continueAfterRelease, continueAfterResume, expandPanel, isLiveToolName, lastMinimizeAt,
+  liveDockSuppressed, liveWatermark, minimizePanel, openPanel, reconcilePanel, rememberMinimize, samePanel,
+  switchPanelTarget, type LiveAvailability, type LivePanelState,
 } from '../src/features/live/live-panel';
 import { BrowserStore } from '../src/features/browser/store';
 
@@ -68,6 +69,34 @@ assert.equal(LIVE_TARGET_OPTIONS[1].label, 'ブラウザ');
 assert.equal(BOT_CONTINUE_MESSAGE, '操作が終わりました。続きをお願いします。');
 assert.equal(PREVIEW_CONTINUE_MESSAGE, 'ブラウザでの操作が終わりました。続きをお願いします。');
 assert.equal(LIVE_DOCK_HEIGHT, 284);
+
+// ---- per-conversation auto-open cooldown survives remounts and prunes past 60 s ----
+{
+  const store = new Map<string, number>();
+  rememberMinimize('main:bot', 100_000, store);
+  rememberMinimize('session:bot:s1', 110_000, store);
+  assert.equal(lastMinimizeAt('main:bot', 100_001, store), 100_000);
+  assert.equal(lastMinimizeAt('session:bot:s1', 100_002, store), 110_000); // another conversation is untouched
+  assert.equal(lastMinimizeAt('draft:bot:d1', 100_003, store), null);
+  // At the cooldown boundary the entry is pruned; older sibling entries prune too.
+  assert.equal(lastMinimizeAt('main:bot', 159_999, store), 100_000);
+  assert.equal(lastMinimizeAt('main:bot', 160_000, store), null);
+  assert.equal(lastMinimizeAt('session:bot:s1', 160_000, store), 110_000);
+  rememberMinimize('draft:bot:d1', 200_000, store);
+  assert.deepEqual([...store.keys()], ['draft:bot:d1']); // session entry (110_000) pruned on write
+}
+
+// ---- dock yields to slash completions, or to the focused composer with the keyboard open when too cramped ----
+{
+  const fit = { slashCompletions: false, composerFocused: false, keyboard: 0, panelTop: 80, composerTop: 900 };
+  assert.equal(liveDockSuppressed(fit), false);
+  assert.equal(liveDockSuppressed({ ...fit, slashCompletions: true }), true); // completions show without focus too
+  // Composer focused with keyboard open: suppress only when the space between panel top and composer top < dock.
+  assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, composerTop: 80 + LIVE_DOCK_HEIGHT }), false);
+  assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, composerTop: 80 + LIVE_DOCK_HEIGHT - 1 }), true);
+  // Keyboard opened by the preview WebView / Bot RFB keyboard: composer not focused, never suppress for space.
+  assert.equal(liveDockSuppressed({ ...fit, composerFocused: false, keyboard: 300, composerTop: 100 }), false);
+}
 
 const baseAuto = {
   prefEnabled: true,

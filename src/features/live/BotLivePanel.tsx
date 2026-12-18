@@ -12,7 +12,7 @@ import Minimize2 from 'lucide-react-native/icons/minimize-2';
 import Power from 'lucide-react-native/icons/power';
 import RotateCw from 'lucide-react-native/icons/rotate-cw';
 import WifiOff from 'lucide-react-native/icons/wifi-off';
-import { SegmentedControl, Spinner, StatusDot, Tap, useKeyboardHeight } from '../../components';
+import { SegmentedControl, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { DisplaySurface } from '../computer/DisplaySurface';
 import { BarButton, DisplayKeys, Pulse, Tool } from '../computer/display-ui';
@@ -42,10 +42,14 @@ export interface BotLivePanelProps {
   botName: string;
   origin: string | null;
   online: boolean;
-  /** Chat focused and not covered by the app lock. */
+  /** Chat navigation-focused: false releases the human lease like ComputerScreen. */
   engaged: boolean;
+  /** App lock coverage: pause the stream without releasing the human lease. */
+  covered: boolean;
   /** Search or an in-tree overlay/drawer is hiding the chat panel. */
   suppressed: boolean;
+  /** Slash completions or the focused composer leave no room for the dock: pause it, keeping its state. */
+  dockSuppressed: boolean;
   panelTarget: LiveTarget | null;
   panelView: LiveView;
   bothTargets: boolean;
@@ -71,15 +75,19 @@ function ToolbarTextAction({ label, icon: Icon, busy, onPress }: {
 
 export function BotLivePanel(props: BotLivePanelProps) {
   const {
-    profile, botName, origin, online, engaged, suppressed, panelTarget, panelView, bothTargets, canContinue,
+    profile, botName, origin, online, engaged, covered, suppressed, dockSuppressed, panelTarget, panelView, bothTargets, canContinue,
     onSummary, onSwitchTarget, onExpand, onCollapseFull, onMinimize, onContinue,
   } = props;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
-  // Requirement: visible = engaged && target === bot && view !== pill && not suppressed. Availability is checked
-  // for the visual surface and for the hook's stream plan below (visible also requires available).
-  const requestedVisible = engaged && panelTarget === 'bot' && panelView !== 'pill' && !suppressed;
+  const foot = useDockFoot();
+  // Same offset as the chat composer: the tab bar is under the surface/toolbar when the keyboard is closed.
+  const dockBottom = keyboard || TAB_ROW + foot;
+  // visible = engaged && not covered && target === bot && view !== pill && not suppressed && dock has room.
+  // Availability is checked for the visual surface and for the hook's stream plan (visible also requires available).
+  const requestedVisible = engaged && !covered && panelTarget === 'bot' && panelView !== 'pill' && !suppressed
+    && !(dockSuppressed && panelView === 'dock');
   const viewer = useDisplayViewer({ profile, origin, engaged, visible: requestedVisible });
   const available = !!viewer.statusKnown && !!viewer.status?.supported && !!viewer.status?.installed
     && !viewer.restricted && !viewer.statusFailed && online && !viewer.unavailable;
@@ -177,12 +185,12 @@ export function BotLivePanel(props: BotLivePanelProps) {
         <View style={showDock ? undefined : { display: 'none' }}>{header}</View>
         <DisplaySurface key="surface" viewer={viewer} expanded={showFull} onExpand={showDock ? onExpand : undefined}
           height={LIVE_DOCK_SURFACE_HEIGHT} radius={0} elevated={false}
-          style={showFull ? { marginTop: insets.top, marginBottom: keyboard || insets.bottom } : undefined} />
+          style={showFull ? { marginTop: insets.top, marginBottom: dockBottom } : undefined} />
         <View style={showDock ? undefined : { display: 'none' }}>{actionsRow}</View>
       </View>
       {showFull ? (
         <>
-          <View style={{ position: 'absolute', alignSelf: 'center', bottom: keyboard ? keyboard + 56 : insets.bottom + 12,
+          <View style={{ position: 'absolute', alignSelf: 'center', bottom: keyboard ? keyboard + 56 : dockBottom + 12,
             maxWidth: '100%', paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface + 'eb',
             borderRadius: 26, boxShadow: theme.elev2 }}>
             <View accessible accessibilityLabel={viewer.label} style={{ paddingHorizontal: 8 }}>{statusMark}</View>
