@@ -24,7 +24,7 @@ export interface WorkspaceGuardInput extends TitleGuardInput {
   running: boolean;
   busy: boolean;
   compacting: boolean;
-  /** `projects.list` answered method-not-found: workspace editing is not offered. */
+  /** `session.mutate workspace` failed as method-not-found / unsupported operation: editing is not offered. */
   unsupported: boolean;
 }
 
@@ -38,7 +38,7 @@ export function titleEditGuard(s: TitleGuardInput): EditGuard {
   return { enabled: true };
 }
 
-/** Workspace (cwd) editing is allowed only for an idle, writable, online side chat on a supporting server. */
+/** Workspace (cwd) editing is allowed only for an idle, writable, online side chat whose workspace mutation is supported. */
 export function workspaceEditGuard(s: WorkspaceGuardInput): EditGuard {
   if (s.kind === 'main') return { enabled: false, reason: 'メインチャットの Workspace は変更できません' };
   if (s.kind === 'draft') return { enabled: false, reason: '送信後に Workspace を変更できます' };
@@ -219,6 +219,11 @@ export function sessionDisplayKey(profile: string, sessionId: string): string {
   return JSON.stringify([profile, sessionId]);
 }
 
+/** Per-conversation display overrides need a profile + stored session id; drafts/unresolved sessions have no key. */
+export function sessionDisplayEditable(profile: string | null | undefined, sessionId: string | null | undefined): boolean {
+  return typeof profile === 'string' && profile.length > 0 && typeof sessionId === 'string' && sessionId.length > 0;
+}
+
 export function sanitizeDisplayOverride(value: unknown): DisplayOverride | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
@@ -284,17 +289,30 @@ export function isStaleSessionError(error: unknown): boolean {
     || /revision[ _]conflict|stale_generation|セッションが更新されました/i.test(text);
 }
 
+/** True when `session.mutate` (or the requested operation) is unavailable on this server: JSON-RPC -32601, an
+ *  unknown/unsupported operation refusal (reason or message/detail), e.g. a gateway without workspace moves. */
+export function isUnsupportedMutationError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === -32601) return true;
+  const data = errorData(error);
+  const reason = typeof data.reason === 'string' ? data.reason.toLowerCase().trim() : '';
+  if (/^(?:unknown|unsupported)(?:[_-]?(?:method|operation|mutation))?$/.test(reason)
+    || reason === 'method_not_found' || reason === 'not_implemented') return true;
+  const detail = typeof data.detail === 'string' ? data.detail : '';
+  const text = `${errorMessage(error)} ${detail}`.toLowerCase();
+  return /method[ _-]?not[ _-]?found|-32601|unknown[ _-]?(?:method|operation|mutation)|unsupported[ _-]?(?:method|operation|mutation)|(?:operation|mutation|method)[^.]{0,24}not[ _-]?(?:supported|implemented)|not[ _-]?(?:supported|implemented)[^.]{0,24}(?:operation|mutation|method)/.test(text);
+}
+
 /** Map session.mutate / projects.list failures to a short Japanese message for the Session Settings sheet. */
 export function sessionSettingErrorMessage(error: unknown, kind: 'title' | 'workspace'): string {
   const data = errorData(error);
   const reason = typeof data.reason === 'string' ? data.reason.toLowerCase() : '';
   const field = typeof data.field === 'string' ? data.field.toLowerCase() : '';
   const detail = typeof data.detail === 'string' ? data.detail.toLowerCase() : '';
-  const code = (error as { code?: unknown } | null)?.code;
   const message = errorMessage(error);
   const text = `${message} ${detail}`.toLowerCase();
 
-  if (code === -32601 || /method not found|-32601|unknown_method/.test(text)) {
+  if (isUnsupportedMutationError(error)) {
     return kind === 'workspace' ? 'このサーバーでは Workspace を変更できません' : 'このサーバーでは名前を変更できません';
   }
   if (reason === 'canonical_title_locked' || /canonical bot chat|orphan/.test(text)) {

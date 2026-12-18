@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 import {
-  displayOptionsOf, effectiveDisplay, isStaleSessionError, normalizeWorkspacePath, parseSessionDisplay,
-  projectForCwd, projectOptions, putSessionDisplay, resolveSessionProject, sanitizeSessionDisplay,
-  sessionDisplayKey, sessionSettingErrorMessage, SESSION_DISPLAY_MAX, titleEditGuard, validateSessionTitle,
-  workspaceEditGuard, type DisplayOverride, type SessionDisplayMap,
+  displayOptionsOf, effectiveDisplay, isStaleSessionError, isUnsupportedMutationError, normalizeWorkspacePath,
+  parseSessionDisplay, projectForCwd, projectOptions, putSessionDisplay, resolveSessionProject,
+  sanitizeSessionDisplay, sessionDisplayEditable, sessionDisplayKey, sessionSettingErrorMessage,
+  SESSION_DISPLAY_MAX, titleEditGuard, validateSessionTitle, workspaceEditGuard,
+  type DisplayOverride, type SessionDisplayMap,
 } from '../src/features/bots/session-settings';
 import { sheetInfoOf } from '../src/features/bots/model-sheet';
 import {
@@ -49,6 +50,7 @@ for (const [name, patch] of [
 assert.match(titleEditGuard({ ...sessionBase, kind: 'main' }).reason!, /メイン/);
 assert.match(titleEditGuard({ ...sessionBase, archived: true }).reason!, /アーカイブ/);
 
+// `unsupported` here means `session.mutate workspace` itself was refused, never `projects.list` support.
 const workspaceBase = { ...sessionBase, running: false, busy: false, compacting: false, unsupported: false };
 assert.deepEqual(workspaceEditGuard(workspaceBase), { enabled: true });
 for (const [name, patch] of [
@@ -140,6 +142,10 @@ assert.deepEqual(effectiveDisplay({ toolCalls: true, thinking: true }, off), {
 assert.deepEqual(displayOptionsOf(effectiveDisplay({ thinking: true }, off)), { showToolCalls: false, showThinking: true });
 assert.deepEqual(displayOptionsOf(effectiveDisplay(undefined, on)), { showToolCalls: true, showThinking: true });
 
+assert.equal(sessionDisplayEditable('default', 's1'), true);
+for (const [profile, sessionId] of [[null, 's1'], ['default', null], ['', 's1'], ['default', ''], [undefined, undefined]] as const) {
+  assert.equal(sessionDisplayEditable(profile, sessionId), false);
+}
 const sKey = sessionDisplayKey('default', 's1');
 assert.deepEqual(putSessionDisplay({}, sKey, { toolCalls: true }), { [sKey]: { toolCalls: true } });
 assert.deepEqual(putSessionDisplay({ [sKey]: { toolCalls: true, thinking: true } }, sKey, { thinking: false }),
@@ -182,6 +188,21 @@ assert.match(sessionSettingErrorMessage(rpcError('invalid_params', { field: 'cwd
 const notFoundErr = new JsonRpcGatewayError('Method not found', { code: -32601 });
 assert.equal(sessionSettingErrorMessage(notFoundErr, 'workspace'), 'このサーバーでは Workspace を変更できません');
 assert.equal(sessionSettingErrorMessage(notFoundErr, 'title'), 'このサーバーでは名前を変更できません');
+// Unsupported session.mutate shapes: -32601 or an unknown/unsupported operation reason/message/detail.
+for (const e of [
+  notFoundErr, { code: -32601 }, Error('Method not found'),
+  rpcError('unknown_operation'), rpcError('unsupported_operation'),
+  rpcError('invalid_params', { detail: 'unknown operation: workspace' }),
+  Error('Unsupported mutation: workspace'),
+]) assert.equal(isUnsupportedMutationError(e), true);
+for (const e of [
+  rpcError('invalid_params', { field: 'cwd' }), rpcError('session_busy'), rpcError('title_conflict'),
+  rpcError('revision_conflict'), Error('network down'),
+]) assert.equal(isUnsupportedMutationError(e), false);
+assert.equal(sessionSettingErrorMessage(rpcError('unknown_operation'), 'workspace'),
+  'このサーバーでは Workspace を変更できません');
+assert.equal(sessionSettingErrorMessage(rpcError('invalid_params', { detail: 'unknown operation: workspace' }), 'workspace'),
+  'このサーバーでは Workspace を変更できません');
 assert.match(sessionSettingErrorMessage(rpcError('revision_conflict'), 'workspace'), /更新されました/);
 assert.equal(isStaleSessionError(rpcError('stale_generation')), true);
 assert.equal(isStaleSessionError(rpcError('invalid_params', { field: 'cwd' })), false);
@@ -494,6 +515,107 @@ await assert.rejects(listProjects(brokenProjects, 'default'), /network down/);
   const compressed = await compressSession(transport, 'demo-books', '',
     { revision: after.revision, generation: after.execution_generation }, 'default');
   assert.equal(compressed.status, 'compressed');
+}
+
+// ---------------------------------------------------------------- hook: workspace support independent of projects.list
+{
+  type Slot = { kind: string; value?: unknown; deps?: unknown[]; cleanup?: unknown };
+  const slots: Slot[] = [];
+  let hookIndex = 0;
+  const changed = (a?: unknown[], b?: unknown[]) =>
+    !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]));
+  const hooks = {
+    useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] {
+      const pos = hookIndex++;
+      if (!slots[pos]) slots[pos] = { kind: 'state', value: typeof initial === 'function' ? (initial as () => T)() : initial };
+      const slot = slots[pos];
+      return [slot.value as T, (next) => {
+        slot.value = typeof next === 'function' ? (next as (prev: T) => T)(slot.value as T) : next;
+      }];
+    },
+    useRef<T>(initial: T): { current: T } {
+      const pos = hookIndex++;
+      if (!slots[pos]) slots[pos] = { kind: 'ref', value: { current: initial } };
+      return slots[pos].value as { current: T };
+    },
+    useMemo<T>(fn: () => T, deps: unknown[]): T {
+      const pos = hookIndex++;
+      const prev = slots[pos];
+      if (!prev || prev.kind !== 'memo' || changed(prev.deps, deps)) slots[pos] = { kind: 'memo', value: fn(), deps };
+      return slots[pos].value as T;
+    },
+    useCallback<T>(fn: T, deps: unknown[]): T {
+      const pos = hookIndex++;
+      const prev = slots[pos];
+      if (!prev || prev.kind !== 'callback' || changed(prev.deps, deps)) slots[pos] = { kind: 'callback', value: fn, deps };
+      return slots[pos].value as T;
+    },
+    useEffect(effect: () => void | (() => void), deps: unknown[]): void {
+      const pos = hookIndex++;
+      const prev = slots[pos];
+      if (!prev || prev.kind !== 'effect' || changed(prev.deps, deps)) {
+        if (typeof prev?.cleanup === 'function') (prev.cleanup as () => void)();
+        slots[pos] = { kind: 'effect', deps, cleanup: effect() };
+      }
+    },
+    useSyncExternalStore(_subscribe: unknown, get: () => unknown): unknown {
+      return get();
+    },
+  };
+  mock.module('react', () => hooks);
+  let listCalls = 0, mutateCalls = 0;
+  const hookTransport = {
+    async readRpc(method: string) {
+      if (method === 'projects.list') {
+        listCalls++;
+        throw new JsonRpcGatewayError('Method not found', { code: -32601 });
+      }
+      throw Error(`unexpected read ${method}`);
+    },
+    async writeRpc(method: string) {
+      if (method === 'session.mutate') {
+        mutateCalls++;
+        throw new JsonRpcGatewayError('Method not found', { code: -32601 });
+      }
+      throw Error(`unexpected write ${method}`);
+    },
+    async requestJson() { throw Error('No HTTP session'); },
+    async requestHttp() { throw Error('No HTTP session'); },
+    getSnapshot() { return {}; },
+    onEvent() { return () => {}; },
+  } as unknown as ChatTransport;
+  const { useSessionSettings } = await import('../src/features/bots/useSessionSettings');
+  const input: Parameters<typeof useSessionSettings>[0] = {
+    profile: 'default', kind: 'session', sessionId: 's-hook', title: '設定テスト',
+    live: { cwd: '/demo/moon-library' }, setLive: () => {}, fallbackCwd: null,
+    writable: true, archived: false, online: true, running: false, compacting: false,
+    takenTitles: [], client: hookTransport, fence: { current: { revision: 3, generation: 2 } },
+  };
+  const render = () => { hookIndex = 0; return useSessionSettings(input); };
+  const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  let view = render();
+  await flush();
+  view = render();
+  assert.equal(view.kind, 'session');
+  assert.equal(listCalls, 1);
+  assert.equal(view.projects.state, 'unsupported');
+  assert.deepEqual(view.workspaceEdit, { enabled: true }); // projects.list unsupported does not disable workspace edits
+  assert.equal(view.display.editable, true);
+
+  const moveResult = await view.setWorkspace('/demo/observatory');
+  assert.equal(mutateCalls, 1);
+  assert.deepEqual(moveResult, { ok: false, message: 'このサーバーでは Workspace を変更できません' });
+  view = render();
+  assert.equal(view.workspaceEdit.enabled, false);
+  assert.match(view.workspaceEdit.reason ?? '', /Workspace/);
+  assert.equal(view.projects.state, 'unsupported');
+
+  // A draft / unresolved session has no stored-session key, so display edits are not offered.
+  input.kind = 'draft';
+  input.sessionId = null;
+  view = render();
+  assert.equal(view.kind, 'draft');
+  assert.equal(view.display.editable, false);
 }
 
 console.log('session settings: display overrides, guards, projects, API and demo OK');

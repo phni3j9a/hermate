@@ -4,6 +4,7 @@
  * Final view-model shape returned by `useSessionSettings` (the sheet component only renders it):
  *
  * {
+ *   kind: 'main' | 'session' | 'draft';         // conversation kind (a promoted draft is 'session')
  *   title: string;                              // current conversation title (trimmed, '' when unknown)
  *   titleEdit: { enabled: boolean; reason?: string };
  *   rename(title: string): Promise<{ ok: true } | { ok: false; message: string }>;
@@ -19,6 +20,7 @@
  *   setWorkspace(cwd: string): Promise<{ ok: true } | { ok: false; message: string }>;
  *   profileName: string;                        // Bot profile name for the Profile row / BotDetail link
  *   display: {                                  // effective per-conversation display (override ?? global prefs)
+ *     editable: boolean;                        // false without a stored-session key (draft/unresolved: setDisplay is a no-op)
  *     toolCalls: { value: boolean; overridden: boolean };
  *     thinking: { value: boolean; overridden: boolean };
  *   };
@@ -35,7 +37,9 @@
  * - `rename` / `setWorkspace` re-check their guards before writing, update the CAS `fence` from the mutation
  *   result and call the screen callbacks so the header title / cwd / project update (screen state / list refresh).
  * - `titleEdit` is enabled only for a writable, online, non-archived side chat; `workspaceEdit` additionally
- *   requires no running/busy/compacting turn and `projects.list` not known-unsupported.
+ *   requires no running/busy/compacting turn and that `session.mutate workspace` is not known-unsupported
+ *   (`-32601` / unknown-operation refusal). `projects.list` support only affects `projects` (the picker):
+ *   when it is unsupported the user can still move the workspace to an entered absolute folder path.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
@@ -46,9 +50,9 @@ import { usePrefs } from '../../storage/prefs-store';
 import type { SheetLiveInfo } from './model-sheet';
 import { sessionDisplayStore } from './session-display-store';
 import {
-  displayOptionsOf, effectiveDisplay, isStaleSessionError, normalizeWorkspacePath, projectOptions,
-  resolveSessionProject, sessionDisplayKey, sessionSettingErrorMessage, titleEditGuard, validateSessionTitle,
-  workspaceEditGuard,
+  displayOptionsOf, effectiveDisplay, isStaleSessionError, isUnsupportedMutationError, normalizeWorkspacePath,
+  projectOptions, resolveSessionProject, sessionDisplayEditable, sessionDisplayKey, sessionSettingErrorMessage,
+  titleEditGuard, validateSessionTitle, workspaceEditGuard,
   type DisplayKey, type EditGuard, type ProjectOption, type SessionKind, type SessionProject,
 } from './session-settings';
 
@@ -63,6 +67,8 @@ export interface ProjectsView {
 }
 
 export interface SessionSettingsDisplay {
+  /** False when there is no stored-session key yet (draft/unresolved): `setDisplay`/`resetDisplay` are no-ops. */
+  editable: boolean;
   toolCalls: { value: boolean; overridden: boolean };
   thinking: { value: boolean; overridden: boolean };
 }
@@ -73,6 +79,7 @@ export interface SessionSettingsPending {
 }
 
 export interface SessionSettings {
+  kind: SessionKind;
   title: string;
   titleEdit: EditGuard;
   rename(title: string): Promise<SessionSettingsResult>;
@@ -150,6 +157,7 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
 
   const [projectState, setProjectState] = useState<InternalProjectsState>({ state: 'idle' });
   const [projectList, setProjectList] = useState<ProjectInfo[]>([]);
+  const [workspaceUnsupported, setWorkspaceUnsupported] = useState(false);
   const projectStateRef = useRef(projectState);
   projectStateRef.current = projectState;
   const projectRequest = useRef(0);
@@ -201,13 +209,13 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
   const stateRef = useRef({
     kind, sessionId, title: title ?? '', cwd, writable, archived, online, running,
     busy: !!busy || pendingRef.current, compacting,
-    unsupported: projectState.state === 'unsupported',
+    unsupported: workspaceUnsupported,
     takenTitles: takenTitles ?? [],
   });
   stateRef.current = {
     kind, sessionId, title: title ?? '', cwd, writable, archived, online, running,
     busy: !!busy || pendingRef.current, compacting,
-    unsupported: projectState.state === 'unsupported',
+    unsupported: workspaceUnsupported,
     takenTitles: takenTitles ?? [],
   };
   const callbacks = useRef({ onTitleChanged, onWorkspaceChanged, refreshSession });
@@ -222,9 +230,9 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
       kind, writable, archived, online, running,
       busy: !!busy || pending.rename || pending.workspace,
       compacting,
-      unsupported: projectState.state === 'unsupported',
+      unsupported: workspaceUnsupported,
     }),
-    [kind, writable, archived, online, running, busy, pending.rename, pending.workspace, compacting, projectState.state],
+    [kind, writable, archived, online, running, busy, pending.rename, pending.workspace, compacting, workspaceUnsupported],
   );
 
   const rename = useCallback(async (raw: string): Promise<SessionSettingsResult> => {
@@ -284,6 +292,10 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
       callbacks.current.onWorkspaceChanged?.(nextCwd);
       return { ok: true };
     } catch (e) {
+      if (isUnsupportedMutationError(e)) {
+        stateRef.current.unsupported = true;
+        if (mounted.current) setWorkspaceUnsupported(true);
+      }
       if (isStaleSessionError(e)) callbacks.current.refreshSession?.();
       return { ok: false, message: sessionSettingErrorMessage(e, 'workspace') };
     } finally {
@@ -292,19 +304,20 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
     }
   }, [client, profile, fence, setLive]);
 
-  const overrideKey = sessionId ? sessionDisplayKey(profile, sessionId) : null;
+  const displayEditable = sessionDisplayEditable(profile, sessionId);
+  const overrideKey = displayEditable && sessionId ? sessionDisplayKey(profile, sessionId) : null;
   const override = overrideKey ? displayMap[overrideKey] : undefined;
-  const display = effectiveDisplay(override, prefs);
+  const display: SessionSettingsDisplay = { ...effectiveDisplay(override, prefs), editable: displayEditable };
 
   const setDisplay = useCallback((key: DisplayKey, value: boolean) => {
     const id = stateRef.current.sessionId;
-    if (!id) return;
+    if (!id || !sessionDisplayEditable(profile, id)) return;
     void sessionDisplayStore.setDisplay(profile, id, key, value).catch(() => {});
   }, [profile]);
 
   const resetDisplay = useCallback(() => {
     const id = stateRef.current.sessionId;
-    if (!id) return;
+    if (!id || !sessionDisplayEditable(profile, id)) return;
     void sessionDisplayStore.resetDisplay(profile, id).catch(() => {});
   }, [profile]);
 
@@ -315,6 +328,7 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
   }), [projectState.state, projectState.message, items]);
 
   return {
+    kind,
     title: (title ?? '').trim(),
     titleEdit,
     rename,
