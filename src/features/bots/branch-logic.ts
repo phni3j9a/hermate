@@ -65,6 +65,42 @@ export function branchTitleFor(isMain: boolean, text: string): string | undefine
   return branchTitle(text) || undefined;
 }
 
+/** `base` made unique by appending ` (2)`, ` (3)`, … when another known title already holds it. */
+export function uniqueBranchTitle(base: string, taken: Iterable<string>): string {
+  const used = new Set(Array.from(taken, (title) => String(title ?? '').trim()).filter(Boolean));
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const candidate = `${base} (${n})`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+/** The gateway refuses an explicit duplicate title (`Title '…' is already in use by session …`, plain ValueError over
+ *  the RPC; newer gateways may name `title_conflict`). */
+export function isDuplicateTitleError(error: unknown): boolean {
+  const e = (error ?? {}) as { message?: unknown; data?: { reason?: unknown; detail?: unknown } };
+  const text = [e.message, e.data?.reason, e.data?.detail].filter((v): v is string => typeof v === 'string').join(' ');
+  return /already in use|title[_ ]conflict|duplicate title/i.test(text);
+}
+
+/** Run a titled branch, retrying with the next free suffix when the gateway refuses a duplicate title.
+ *  `base` is the raw branch title; `knownTitles` are the titles already visible on this client. */
+export async function branchWithUniqueTitle<T>(
+  base: string, knownTitles: Iterable<string>, create: (title: string) => Promise<T>, retries = 3,
+): Promise<T> {
+  const used = new Set(Array.from(knownTitles, (title) => String(title ?? '').trim()).filter(Boolean));
+  let title = uniqueBranchTitle(base, used);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await create(title);
+    } catch (e) {
+      if (attempt >= retries || !isDuplicateTitleError(e)) throw e;
+      used.add(title);
+      title = uniqueBranchTitle(base, used);
+    }
+  }
+}
+
 export type BranchAction =
   | { kind: 'branch'; through: number; generation: number; title?: string }
   | { kind: 'edit-draft'; initialPrompt: string }

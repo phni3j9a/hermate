@@ -56,6 +56,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   const [openedAt, setOpenedAt] = useState(0);
   const [other, setOther] = useState<{ profile: string; sessionId: string } | null>(null);
   const [roster, setRoster] = useState<string>();
+  const [rosterSession, setRosterSession] = useState<string>();
   const [entry, setEntry] = useState<InboxEntry | null>(null);
   const [answering, setAnswering] = useState<InboxChoice | 'clarify' | null>(null);
   const [output, setOutput] = useState<{ id: string; text: string } | null>(null);
@@ -99,24 +100,28 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     let live = true;
     setOpen(null);
     setNote(null);
-    // a roster question is the Bot's own chat's (bots-store); without its id nothing is resumed and BotChat opens
+    // a roster question names its session (the main chat or the side chat that reported it); without a side-chat id
+    // the Bot's own canonical chat is used.
     const rows = client.getSnapshot().profiles;
-    const own = roster ? canonicalIds(rows.find(p => p.name === roster) ?? { name: roster, path: '' })[0] : undefined;
+    const own = roster
+      ? rosterSession ?? canonicalIds(rows.find(p => p.name === roster) ?? { name: roster, path: '' })[0]
+      : undefined;
     const lookup = tap ? locatePrompt(client, { ...tap, profile: scope }, rows.map(p => p.name), heldByBotChat)
       : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own, prompted: true }, [roster!], heldByBotChat);
     void lookup.then(result => {
       if (!live) return;
       if (tap) navigation.setParams({ open: undefined });
       setRoster(undefined);
+      setRosterSession(undefined);
       if (result.status === 'found') showPrompt(result.card);
-      else if (!tap && roster) navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile: roster } }));
+      else if (!tap && roster) navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: botChatParams(roster, own) }));
       else if (result.status === 'other') {
         setOther(result);
         setOpen('other');
       } else if (result.status === 'gone') say('この依頼は、すでに対応済みでした');
     });
     return () => { live = false; };
-  }, [client, connected, tap, scope, roster, answering, navigation]);
+  }, [client, connected, tap, scope, roster, rosterSession, answering, navigation]);
 
   useEffect(() => {
     if (open !== 'ask' || !card || answering || !resolvedElsewhere(card, openedAt, inbox)) return;
@@ -221,7 +226,8 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           const label = `${p.display_name || p.name}からの質問`;
           const question = status[p.name].attentionText || 'チャットで質問を確認してください。';
           return (
-            <PressableRow key={p.name} accessibilityLabel={`${label}、${question}`} onPress={() => setRoster(p.name)}
+            <PressableRow key={p.name} accessibilityLabel={`${label}、${question}`}
+              onPress={() => { setRoster(p.name); setRosterSession(status[p.name]?.attentionSessionId); }}
               style={{ minHeight: 68, paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <BotAvatar row={p} size={54} box={48} />
               <View style={{ flex: 1, gap: 2 }}>
@@ -416,7 +422,9 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
             onPress={() => {
               setOpen(null);
               const profile = entry.bot ?? entry.profile;
-              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: botChatParams(profile, entry.session_id) }));
+              // entry.bot is a job-name tag; a foreign tagged profile must not receive this profile's session id.
+              const sessionId = profile === entry.profile ? entry.session_id : undefined;
+              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: botChatParams(profile, sessionId) }));
             }} />
         </BottomSheet>
       ) : null}

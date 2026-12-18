@@ -389,3 +389,80 @@ const mutation = (calls: Rec[], index: number) => {
   assert.equal(takeSessionModelSwitch(), null);
 }
 console.log('agent conversation foundation: all assertions passed');
+
+// --- subscription leases (#156 review): main/side/draft acquisitions share one registry ---
+{
+  const calls: { m: string; p: Record<string, unknown> }[] = [];
+  const t = {
+    async writeRpc(method: string, params: Record<string, unknown>) {
+      calls.push({ m: method, p: params });
+      if (method === 'session.resume' || method === 'session.create')
+        return { session_id: 'rt', stored_session_id: 'st', subscription_id: 'sub-1', revision: 1, execution_generation: 0 };
+      if (method === 'session.detach') return {};
+      throw Error('unexpected ' + method);
+    },
+    async readRpc() { throw Error('unused'); },
+    async requestJson() { throw Error('unused'); },
+    async requestHttp() { throw Error('unused'); },
+    async getSnapshot() { return {}; },
+  } as unknown as A.ChatTransport;
+  // BotConversation's canonical main chat: openCanonicalChat talks to the socket directly, then registers its lease.
+  const snap = await t.writeRpc<{ session_id: string; subscription_id?: string }>('session.resume', { session_id: 'canon', profile: P });
+  A.retainChatLease(t, snap.subscription_id);
+  // Long-press snapshot: resumeChat (+1) then detachChat (-1) must leave the canonical holder subscribed.
+  const fresh = await A.readChatSnapshot(t, 'canon', P);
+  assert.equal(fresh.subscription_id, 'sub-1');
+  assert.equal(calls.filter((c) => c.m === 'session.detach').length, 0, 'readChatSnapshot must not kill the main lease');
+  // A second holder (e.g. an old ChatThread on the same default-profile session) reuses the same subscription id.
+  await A.resumeChat(t, 'canon', P); // count 2
+  await A.detachChat(t, 'rt', 'sub-1', P); // 2 → 1: still held
+  assert.equal(calls.filter((c) => c.m === 'session.detach').length, 0);
+  await A.detachChat(t, 'rt', 'sub-1', P); // 1 → 0: last release detaches once
+  assert.equal(calls.filter((c) => c.m === 'session.detach').length, 1);
+  assert.deepEqual(calls.filter((c) => c.m === 'session.detach')[0].p, { session_id: 'rt', subscription_id: 'sub-1', profile: P });
+}
+{
+  // Draft first send: createChat's lease + the in-flight extra lease survive the screen's release until submit ends.
+  const calls: { m: string; p: Record<string, unknown> }[] = [];
+  const t = {
+    async writeRpc(method: string, params: Record<string, unknown>) {
+      calls.push({ m: method, p: params });
+      if (method === 'session.create') return { session_id: 'rt-draft', stored_session_id: 'st-draft', subscription_id: 'sub-draft', revision: 1 };
+      if (method === 'session.detach') return {};
+      throw Error('unexpected ' + method);
+    },
+    async readRpc() { throw Error('unused'); },
+    async requestJson() { throw Error('unused'); },
+    async requestHttp() { throw Error('unused'); },
+    async getSnapshot() { return {}; },
+  } as unknown as A.ChatTransport;
+  const snap = await A.createChat(t, { profile: P });
+  A.retainChatLease(t, snap.subscription_id); // in-flight submission's extra lease
+  // The screen switched away during session.create: its cleanup releases the adopted acquisition (count 2 → 1).
+  await A.detachChat(t, 'rt-draft', 'sub-draft', P);
+  assert.equal(calls.filter((c) => c.m === 'session.detach').length, 0);
+  // The submission completes and releases its own lease (1 → 0): one detach.
+  await A.detachChat(t, 'rt-draft', 'sub-draft', P);
+  assert.equal(calls.filter((c) => c.m === 'session.detach').length, 1);
+}
+
+// --- single-session archived lookup (external opens) ---
+{
+  const requests: string[] = [];
+  const transport = (handler: (path: string) => unknown) => ({
+    async requestJson(path: string) { requests.push(path); return handler(path); },
+  } as unknown as A.ChatTransport);
+  assert.equal(await A.sessionArchived(transport(() => ({ archived: true })), 's 1', P), true);
+  assert.equal(new URL(requests.at(-1)!, 'https://gw.test').pathname, '/api/sessions/s%201');
+  assert.equal(new URL(requests.at(-1)!, 'https://gw.test').searchParams.get('profile'), P);
+  assert.equal(await A.sessionArchived(transport(() => ({ archived: 1 })), 's1', P), true);
+  assert.equal(await A.sessionArchived(transport(() => ({ archived: 0 })), 's1', P), false);
+  assert.equal(await A.sessionArchived(transport(() => ({ archived: false })), 's1', P), false);
+  assert.equal(await A.sessionArchived(transport(() => ({})), 's1', P), null);
+  assert.equal(await A.sessionArchived(transport(() => { throw Error('No HTTP session'); }), 's1', P), null);
+  assert.equal(await A.sessionArchived(transport(() => { throw Object.assign(Error('HTTP 404'), { status: 404 }); }), 's1', P), null);
+  await assert.rejects(A.sessionArchived(transport(() => { throw Error('HTTP 500'); }), 's1', P), /HTTP 500/);
+  await A.sessionArchived(transport(() => ({ archived: false })), 's1');
+  assert.equal(new URL(requests.at(-1)!, 'https://gw.test').searchParams.get('profile'), 'default');
+}
+console.log('agent conversation foundation: lease, archive-lookup and profile assertions passed');

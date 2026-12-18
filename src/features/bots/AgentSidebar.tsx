@@ -36,9 +36,9 @@ export interface SidebarSessions {
   hasMore: boolean;
   loadingMore: boolean;
   loadMore: () => void;
-  rename: (id: string, title: string) => Promise<void>;
-  setArchived: (id: string, value: boolean) => Promise<void>;
-  remove: (id: string) => Promise<void>;
+  rename: (id: string, title: string) => Promise<boolean>;
+  setArchived: (id: string, value: boolean) => Promise<boolean>;
+  remove: (id: string) => Promise<boolean>;
 }
 
 export interface AgentSidebarProps {
@@ -63,8 +63,12 @@ export interface AgentSidebarProps {
   onNewDraft: () => void;
   onOpenSettings: () => void;
   onSearchInConversation: () => void;
-  /** The open conversation was archived or deleted: switch back to main. */
-  onCurrentGone: () => void;
+  /** A mutation succeeded for this stored session id; the shell leaves it for main when it is still open. */
+  onSessionGone: (storedSessionId: string) => void;
+  /** An archived side chat was restored; the shell reopens it writable when it is still the current conversation. */
+  onArchivedRestored: (storedSessionId: string) => Promise<void> | void;
+  /** Titles currently loaded in the archive list, for unique branch names. */
+  onArchivedTitles: (titles: readonly string[]) => void;
 }
 
 type Box = NonNullable<FloatingPopoverProps['anchor']>;
@@ -89,7 +93,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
 }
 
 function Drawer({ visible, onClose, profile, bot, conversation, archived, canonical, sessions, sideRows, local, onOpenMain,
-  onOpenSession, onNewDraft, onOpenSettings, onSearchInConversation, onCurrentGone, progress }: AgentSidebarProps & { progress: SharedValue<number> }) {
+  onOpenSession, onNewDraft, onOpenSettings, onSearchInConversation, onSessionGone, onArchivedRestored, onArchivedTitles, progress }: AgentSidebarProps & { progress: SharedValue<number> }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
@@ -107,11 +111,9 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
   const [draft, setDraft] = useState('');
   const [deleting, setDeleting] = useState<SessionSummary | null>(null);
-  const [leaving, setLeaving] = useState<{ id: string; done: boolean } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const currentId = conversation.kind === 'session' ? conversation.storedSessionId : undefined;
-  const isCurrent = (id: string) => currentId === id;
 
   const pan = usePanGesture({
     enabled: visible && !menu.open && !renaming && !deleting,
@@ -130,10 +132,6 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
   });
 
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
-  const trackGone = (id: string, done: Promise<void>) => {
-    setLeaving({ id, done: false });
-    void done.then(() => setLeaving((l) => (l?.id === id ? { ...l, done: true } : l)));
-  };
   const askRename = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
     setDraft(sessionTitle(row));
@@ -145,10 +143,11 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
     if (title !== sessionTitle(renaming)) void sessions.rename(renaming.id, title);
     setRenaming(null);
   };
+  // The shell compares the mutated id against the conversation still on screen when the write resolves, so
+  // closing this drawer before that cannot leave a deleted/archived chat open.
   const archiveRow = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
-    const done = sessions.setArchived(row.id, true);
-    if (isCurrent(row.id)) trackGone(row.id, done);
+    void sessions.setArchived(row.id, true);
     AccessibilityInfo.announceForAccessibility('アーカイブしました');
   };
   const askDelete = (row: SessionSummary) => {
@@ -159,24 +158,7 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
     const row = deleting;
     setDeleting(null);
     if (!row) return;
-    const done = sessions.remove(row.id);
-    if (isCurrent(row.id)) trackGone(row.id, done);
-  };
-  // deleting or archiving the conversation on screen leaves for main once the server has taken it (a failure puts
-  // the row back and shows the error instead)
-  useEffect(() => {
-    if (!leaving?.done) return;
-    setLeaving(null);
-    if (!sessions.rows.some((r) => r.id === leaving.id)) onCurrentGone();
-  }, [leaving, sessions.rows, onCurrentGone]);
-
-  // restoring an archived side chat refreshes the active list; restoring the one on screen reopens it writable
-  const onArchivedRestored = (id: string) => {
-    void sessions.refresh();
-    if (conversation.kind === 'session' && conversation.storedSessionId === id && archived) {
-      onClose();
-      onOpenSession(id, false);
-    }
+    void sessions.remove(row.id);
   };
 
   // a write that failed: a short line above the foot
@@ -306,10 +288,10 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
                     <ArchivedSection
                       profile={profile}
                       canonical={canonical}
-                      currentId={currentId}
                       onOpen={openArchived}
                       onRestored={onArchivedRestored}
-                      onCurrentGone={onCurrentGone}
+                      onSessionGone={onSessionGone}
+                      onArchivedTitles={onArchivedTitles}
                     />
                   ) : null}
                 </>
@@ -561,13 +543,13 @@ function ArchiveToggle({ open, onPress }: { open: boolean; onPress: () => void }
 }
 
 /** Mounted only while the archive section is expanded: its own archived list subscribes only then. */
-function ArchivedSection({ profile, canonical, currentId, onOpen, onRestored, onCurrentGone }: {
+function ArchivedSection({ profile, canonical, onOpen, onRestored, onSessionGone, onArchivedTitles }: {
   profile: string;
   canonical: readonly string[];
-  currentId?: string;
   onOpen: (storedSessionId: string) => void;
-  onRestored: (storedSessionId: string) => void;
-  onCurrentGone: () => void;
+  onRestored: (storedSessionId: string) => Promise<void> | void;
+  onSessionGone: (storedSessionId: string) => void;
+  onArchivedTitles: (titles: readonly string[]) => void;
 }) {
   const { theme } = useTheme();
   const a = useSessions({ archived: true, profile });
@@ -577,21 +559,19 @@ function ArchivedSection({ profile, canonical, currentId, onOpen, onRestored, on
   const connected = snap.state === 'connected';
   const [menu, setMenu] = useState<Menu>({ open: false, row: null });
   const [deleting, setDeleting] = useState<SessionSummary | null>(null);
-  const [acting, setActing] = useState<{ id: string; kind: 'restore' | 'delete'; done: boolean } | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   useEffect(() => {
     if (!a.error) setDismissed(null);
   }, [a.error]);
+  useEffect(() => {
+    onArchivedTitles(rows.map((r) => r.title));
+  }, [rows, onArchivedTitles]);
 
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
-  const track = (id: string, kind: 'restore' | 'delete', done: Promise<void>) => {
-    setActing({ id, kind, done: false });
-    void done.then(() => setActing((p) => (p?.id === id ? { ...p, done: true } : p)));
-  };
   const restore = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
-    track(row.id, 'restore', a.setArchived(row.id, false));
     AccessibilityInfo.announceForAccessibility('履歴に戻しました');
+    void a.setArchived(row.id, false).then((ok) => { if (ok) void onRestored(row.id); });
   };
   const askDelete = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
@@ -601,15 +581,8 @@ function ArchivedSection({ profile, canonical, currentId, onOpen, onRestored, on
     const row = deleting;
     setDeleting(null);
     if (!row) return;
-    track(row.id, 'delete', a.remove(row.id));
+    void a.remove(row.id).then((ok) => { if (ok) onSessionGone(row.id); });
   };
-  useEffect(() => {
-    if (!acting?.done) return;
-    setActing(null);
-    if (a.rows.some((r) => r.id === acting.id)) return; // failed: the row came back and `a.error` is shown
-    if (acting.kind === 'restore') onRestored(acting.id);
-    else if (acting.id === currentId) onCurrentGone();
-  }, [acting, a.rows, currentId, onRestored, onCurrentGone]);
 
   const actions: RowActionSpec[] = [
     { name: 'restore', label: '履歴に戻す', run: restore },

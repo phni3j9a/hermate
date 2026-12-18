@@ -73,15 +73,16 @@ function ownerFor(
   targets: readonly { name: string; ids: string[] }[],
 ): AttentionOwner | undefined {
   const mapped = sessionId ? sessionOwners.get(sessionId) : undefined;
-  const hit = mapped?.find(o => !profile || o.profile === profile) ?? mapped?.[0];
+  // An event's own profile wins over another profile that happens to cache the same session id.
+  const hit = profile ? mapped?.find(o => o.profile === profile) : mapped?.[0];
   if (hit) return hit;
-  const target = sessionId ? targets.find(t => t.ids.includes(sessionId)) : undefined;
+  const target = sessionId ? targets.find(t => t.ids.includes(sessionId) && (!profile || t.name === profile)) : undefined;
   if (target) return { profile: target.name, main: true, key: MAIN_ATTENTION_KEY };
   if (!profile) return undefined;
   return { profile, main: false, key: sessionId || MAIN_ATTENTION_KEY };
 }
 /** BotStatus per Bot, plus `question`: what it waits on is a question (clarify) rather than an approval. */
-export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & { question?: boolean }> {
+export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & { question?: boolean; attentionSessionId?: string }> {
   const client = useHermesClient();
   const { origin, username } = useAuthState();
   const owner = JSON.stringify([origin, username]);
@@ -125,8 +126,15 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & 
   }, [client, targets]));
   return useMemo(() => Object.fromEntries(rows.map(({ name }) => {
     const notes = prompts[name];
-    const list = notes ? Object.values(notes) : [];
-    const note = list.find(n => n.question) ?? notes?.[MAIN_ATTENTION_KEY] ?? list[0];
-    return [name, { ...status[name], attention: !!note, attentionText: note?.text || undefined, question: list.some(n => n.question) }];
+    const entries = notes ? Object.entries(notes) : [];
+    const picked = entries.find(([, note]) => note.question)
+      ?? (notes?.[MAIN_ATTENTION_KEY] ? [MAIN_ATTENTION_KEY, notes[MAIN_ATTENTION_KEY]] as const : undefined)
+      ?? entries[0];
+    const [key, note] = picked ?? [];
+    const list = entries.map(([, value]) => value);
+    return [name, {
+      ...status[name], attention: !!note, attentionText: note?.text || undefined,
+      question: list.some(n => n.question), attentionSessionId: key && key !== MAIN_ATTENTION_KEY ? key : undefined,
+    }];
   })), [rows, prompts, status]);
 }

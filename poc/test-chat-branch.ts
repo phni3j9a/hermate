@@ -3,7 +3,8 @@ import { branchSession, chatProfile, readChatSnapshot, type ChatTransport } from
 import { branchError, branchTarget } from '../src/features/chat/logic/branch';
 import { transcript, type ChatSnapshot, type ThreadItem, type Wire } from '../src/features/chat/logic/thread';
 import {
-  branchAction, branchBlockReason, branchItems, branchRowId, branchTitleFor, editAction,
+  branchAction, branchBlockReason, branchItems, branchRowId, branchTitleFor, branchWithUniqueTitle, editAction,
+  isDuplicateTitleError, uniqueBranchTitle,
 } from '../src/features/bots/branch-logic';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 
@@ -248,3 +249,53 @@ for (const response of [{}, { branched_session_id: 3 }, { branched_session_id: '
   assert.equal(writes[1].profile, 'work-bot');
 }
 console.log('chat branch: ok');
+
+// --- #156 review: unique branch titles (explicit duplicate titles are refused by the gateway) ---
+{
+  assert.equal(uniqueBranchTitle('案', []), '案');
+  assert.equal(uniqueBranchTitle('案', ['別']), '案');
+  assert.equal(uniqueBranchTitle('案', ['案']), '案 (2)');
+  assert.equal(uniqueBranchTitle('案', ['案', '案 (2)']), '案 (3)');
+  assert.equal(isDuplicateTitleError(new Error("handler error: Title '案' is already in use by session child")), true);
+  assert.equal(isDuplicateTitleError(Object.assign(Error('refused'), { data: { reason: 'title_conflict' } })), true);
+  assert.equal(isDuplicateTitleError(Object.assign(Error('refused'), { data: { reason: 'revision_conflict' } })), false);
+  {
+    const seen: string[] = [];
+    const result = await branchWithUniqueTitle('案', ['案'], async (title) => { seen.push(title); return title; });
+    assert.equal(result, '案 (2)');
+    assert.deepEqual(seen, ['案 (2)']);
+  }
+  {
+    const seen: string[] = [];
+    const result = await branchWithUniqueTitle('案', [], async (title) => {
+      seen.push(title);
+      if (title === '案') throw new Error("Title '案' is already in use by session old");
+      return title;
+    });
+    assert.equal(result, '案 (2)');
+    assert.deepEqual(seen, ['案', '案 (2)']);
+  }
+  {
+    // a known suffix is skipped and a hidden archived duplicate advances to the next free suffix
+    const seen: string[] = [];
+    const result = await branchWithUniqueTitle('案', ['案 (2)'], async (title) => {
+      seen.push(title);
+      if (title !== '案 (3)') throw new Error('Title is already in use');
+      return title;
+    });
+    assert.equal(result, '案 (3)');
+    assert.deepEqual(seen, ['案', '案 (3)']);
+  }
+  {
+    let calls = 0;
+    await assert.rejects(branchWithUniqueTitle('案', [], async () => {
+      calls++;
+      throw Object.assign(Error('busy'), { data: { reason: 'session_busy' } });
+    }), /busy/);
+    assert.equal(calls, 1, 'non-title failures are not retried');
+    calls = 0;
+    await assert.rejects(branchWithUniqueTitle('案', [], async () => { calls++; throw new Error('already in use'); }, 2), /already in use/);
+    assert.equal(calls, 3, 'gives up after the retry budget');
+  }
+}
+console.log('chat branch: unique title retries passed');

@@ -115,13 +115,14 @@ export function useSessions({
       clearInterval(timer);
     };
   }, [busy, profile, auth.state, auth.origin, auth.username, auth.runtime?.instance_id, archived, client]);
+  /** Resolves true when the server write succeeded (even if this hook unmounted meanwhile), false on failure. */
   async function edit(
     id: string,
     patch: Partial<SessionSummary> | null,
     write: (row: SessionSummary) => Promise<unknown>,
-  ) {
+  ): Promise<boolean> {
     const before = rows.find((r) => r.id === id);
-    if (!before) return;
+    if (!before) return false;
     const current = epoch.current;
     const leaving = !patch || (patch.archived !== undefined && patch.archived !== archived);
     ++seq.current;
@@ -140,12 +141,14 @@ export function useSessions({
     );
     try {
       await write(before);
-      if (current !== epoch.current) return;
+      // The write landed even if this list was reset/unmounted while it ran; callers still need its outcome.
+      if (current !== epoch.current) return true;
       // re-read the same range: a pin Hermes appends past the page never counted in the offset
       paging.current.editing--;
       await refresh();
+      return true;
     } catch (e) {
-      if (current !== epoch.current) return;
+      if (current !== epoch.current) return false;
       const page = paging.current;
       page.editing--;
       setRows((list) => [...list.filter((r) => r.id !== id), before]);
@@ -154,6 +157,7 @@ export function useSessions({
       if (page.again) setHasMore(false);
       page.again = false;
       setError(String(e));
+      return false;
     }
   }
   const sections = useMemo(() => (archived ? [] : groupSessions(rows)), [archived, rows]);

@@ -139,13 +139,16 @@ export async function messagesAround(t: ChatTransport, id: string, entry: Timeli
 }
 // Hermes reuses a subscription on the same socket; temporary counter reads must not detach a pane.
 const leases = new WeakMap<ChatTransport, Map<string, number>>();
+/** Count one lease on an already-acquired subscription (e.g. a canonical chat opened outside these helpers). */
+export function retainChatLease(t: ChatTransport, subscriptionId: string | null | undefined) {
+  if (!subscriptionId) return;
+  const map = leases.get(t) ?? new Map<string, number>();
+  map.set(subscriptionId, (map.get(subscriptionId) ?? 0) + 1);
+  leases.set(t, map);
+}
 function lease(t: ChatTransport, v: ChatSnapshot) {
   if (!v.session_id) throw Error('セッション情報が不正です');
-  if (v.subscription_id) {
-    const map = leases.get(t) ?? new Map<string, number>();
-    map.set(v.subscription_id, (map.get(v.subscription_id) ?? 0) + 1);
-    leases.set(t, map);
-  }
+  retainChatLease(t, v.subscription_id);
   return v;
 }
 export function createChat(
@@ -243,6 +246,22 @@ export async function readChatSnapshot(t: ChatTransport, id: string, profile = c
     return s;
   } finally {
     if (s.subscription_id) await detachChat(t, s.session_id, s.subscription_id, profile);
+  }
+}
+/** One session's archived flag from the profile-scoped HTTP detail read; null when unavailable or missing. */
+export async function sessionArchived(t: ChatTransport, id: string, profile = chatProfile()): Promise<boolean | null> {
+  try {
+    const r = await t.requestJson<Wire>(
+      `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
+    );
+    const v = r?.archived;
+    if (typeof v === 'boolean') return v;
+    if (v === 0 || v === 1) return v === 1;
+    return null;
+  } catch (e) {
+    const status = (e as { status?: number })?.status;
+    if (noHttp(e) || status === 404 || /HTTP 404/.test(String(e))) return null;
+    throw e;
   }
 }
 export type Fence = { revision?: number | null; generation?: number | null };

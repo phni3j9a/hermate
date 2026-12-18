@@ -42,7 +42,7 @@ export function ArchiveScreen({ navigation }: RootScreenProps<'Archive'>) {
   // "…を履歴に戻しました" once the server has taken it; a failure puts the row back and shows the error instead
   const [pending, setPending] = useState<Pending | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const act = (row: SessionSummary, word: string, run: (id: string) => Promise<void>) => {
+  const act = (row: SessionSummary, word: string, run: (id: string) => Promise<unknown>) => {
     setSheetOpen(false);
     setPending({ id: row.id, note: `「${sessionTitle(row)}」を${word}`, done: false });
     void run(row.id).then(() => setPending((p) => (p?.id === row.id ? { ...p, done: true } : p)));
