@@ -71,7 +71,7 @@ import { conversationDraftKey, conversationFromParams, conversationKey, conversa
 import { useSessions } from '../chat/hooks/useSessions';
 import { JUMP_BUTTON_GAP, JUMP_BUTTON_SIZE, JumpToLatest, useJumpToLatest } from '../chat/thread/JumpToLatest';
 import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
-import { orderPinnedSideChats } from './sidebar-logic';
+import { openSidebarRequest, orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { DetailTool, Loose } from './live-turn';
 import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
@@ -138,7 +138,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [literalPrompt, setLiteralPrompt] = useState(false);
   const [pendingSearch, setPendingSearch] = useState<string | undefined>(() => route.params.searchQuery?.trim() || undefined);
   const [searchRequest, setSearchRequest] = useState<{ id: number; query?: string }>({ id: 0 });
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => openSidebarRequest(route.params).open);
   const [draftModel, setDraftModel] = useState<ConversationDraftModel | undefined>(undefined);
   const [archivedTitles, setArchivedTitles] = useState<readonly string[]>([]);
   // An external route-param open by session id waits for its one archived lookup before mounting writable.
@@ -269,6 +269,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   useEffect(() => {
     const search = route.params.searchQuery?.trim() || undefined;
+    const wantSidebar = openSidebarRequest(route.params).open;
     const paramsChanged = route.params !== lastRouteParams.current;
     lastRouteParams.current = route.params;
     if (routeKey === lastRouteKey.current) {
@@ -295,7 +296,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       setDraftModel(undefined);
       setPendingSearch(search);
       remount();
-      setSidebarOpen(false);
+      if (!wantSidebar) setSidebarOpen(false);
       if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
     };
     if (next.kind !== 'session') return apply(false);
@@ -313,6 +314,15 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   useEffect(() => {
     if (route.params.searchQuery !== undefined) navigation.setParams({ searchQuery: undefined });
   }, [navigation, route.params.searchQuery]);
+
+  // A fresh openSidebar param (「すべて見る」) opens the right sidebar once, on mount or already open,
+  // then clears so a later render or conversation switch cannot reopen it.
+  useEffect(() => {
+    const request = openSidebarRequest({ openSidebar: route.params.openSidebar });
+    if (!request.consume) return;
+    if (request.open) setSidebarOpen(true);
+    navigation.setParams({ openSidebar: undefined });
+  }, [navigation, route.params.openSidebar]);
 
   // A newly observed side chat starts read, so old sessions do not all look unread.
   useEffect(() => {
