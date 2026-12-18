@@ -94,6 +94,62 @@ export const inboxFixtures: DemoInboxFixture[] = [
   { session_id: 'demo-library-run', job_id: 'demo-library-notice', job_name: libraryJobName, profile: 'default', unread: false },
 ];
 
+// #184: per-profile plugin fixtures for `plugins.manage` (fresh arrays per profile; toggles mutate one profile).
+export interface DemoPluginRow {
+  name: string;
+  key: string;
+  version: string;
+  description: string;
+  source: string;
+  status: string;
+  portable: boolean;
+  install_dir: string;
+  has_desktop_half: boolean;
+  servers: { name: string; state: string; sentence: string }[];
+  tools: string[];
+  update_available: boolean;
+}
+
+const DEMO_PLUGIN_SEEDS: readonly Omit<DemoPluginRow, 'install_dir'>[] = [
+  { name: 'moon-library-kit', key: 'moon-library-kit', version: '1.2.0',
+    description: '月面図書館の蔵書検索と金曜の読み聞かせ会の案内を追加します。', source: 'bundled',
+    status: 'enabled', portable: false, has_desktop_half: false, servers: [],
+    tools: ['library_search'], update_available: false },
+  { name: 'observatory-log', key: 'observatory-log', version: '0.9.3',
+    description: '月面天文台の観測記録を保存し、星図のメモをまとめます。', source: 'bundled',
+    status: 'enabled', portable: false, has_desktop_half: false, servers: [],
+    tools: ['observation_log', 'star_chart'], update_available: false },
+  { name: 'kitchen-timer', key: 'kitchen-timer', version: '1.0.1',
+    description: '月面基地の調理タイマーと朝の献立メモを追加します。', source: 'bundled',
+    status: 'not enabled', portable: false, has_desktop_half: false,
+    servers: [{ name: 'kitchen', state: 'no_interactive_session', sentence: '調理タイマーはまだ有効になっていません。' }],
+    tools: ['kitchen_timer'], update_available: false },
+  { name: 'slack-bridge', key: 'slack-bridge', version: '2.1.0',
+    description: 'Slack のメンションを通知と受信トレイへ転送します。', source: 'user',
+    status: 'enabled', portable: false, has_desktop_half: false, servers: [],
+    tools: ['slack_notify'], update_available: false },
+  { name: 'notion-sync', key: 'notion-sync', version: '1.4.2',
+    description: 'Notion のメモを取り込んで会話から参照できるようにします。', source: 'user',
+    status: 'disabled', portable: false, has_desktop_half: false, servers: [],
+    tools: ['notion_search', 'notion_read'], update_available: true },
+  { name: 'star-chart-viewer', key: 'star-chart-viewer', version: '0.4.0',
+    description: '星図をチャット内に表示するサンプルのエントリープラグインです。', source: 'entrypoint',
+    status: 'enabled', portable: false, has_desktop_half: false, servers: [],
+    tools: ['render_star_chart'], update_available: false },
+];
+
+/** Fresh mutable plugin rows for one demo profile. */
+export function demoPluginFixtures(): DemoPluginRow[] {
+  return DEMO_PLUGIN_SEEDS.map((plugin) => ({
+    ...plugin,
+    servers: plugin.servers.map((server) => ({ ...server })),
+    tools: [...plugin.tools],
+    install_dir: plugin.source === 'bundled'
+      ? `demo/plugins/bundled/${plugin.key}` : `demo/plugins/user/${plugin.key}`,
+  }));
+}
+
+
 export function fixtures() {
   const approval = conversation('demo-approval', '星見会の予定を登録', ['月面基地のカレンダーに星見会を追加して。'], 'default', false, 120);
   approval.prompt = { kind: 'approval', prompt_id: 'demo-calendar', execution_generation: 1, choices: ['once', 'deny'],
@@ -123,6 +179,28 @@ export function fixtures() {
     args: picnicMemoryArgs, timestamp: picnic.started_at + 3, text: JSON.stringify({ success: true, done: true, target: 'memory',
       message: 'Entry added.', entry_count: 4, usage: { memory: 62 }, note: 'Write saved.' }) });
   appendRow(picnic, { role: 'assistant', text: '持ち物をメモに保存しました。', timestamp: picnic.started_at + 4 });
+  // #184: assistant message containing every artifact kind the Artifacts hub derives in demo mode.
+  const artifactsShowcase = conversation('demo-artifacts', '成果物サンプル', [
+    'サンプルのファイル・画像・コード・データ・リンクをまとめて。',
+    [
+      '月面図書館の案内資料と観測データのサンプルです。',
+      '',
+      'MEDIA:/demo/moon-library/monthly-guide.pdf',
+      'MEDIA:/demo/moon-library/star-map.png',
+      'MEDIA:/demo/observatory/observations.csv',
+      '',
+      '```python',
+      'def greet(name: str) -> str:',
+      '    return f"こんにちは、{name}さん"',
+      '```',
+      '',
+      '```json',
+      '{"theme": "moon", "readings": 3}',
+      '```',
+      '',
+      '詳しくは[月面天文台の観測記録](https://observatory.example.org/moon-map)と https://observatory.example.org/notes をご覧ください。',
+    ].join('\n'),
+  ], 'default', false, 12 * 86400);
   const chats = [
     // default — 月面図書館
     approval,
@@ -131,6 +209,7 @@ export function fixtures() {
       '夜の読み聞かせ会はありますか？', '毎週金曜の夜に月の石のランタンの下で開いています。',
     ], 'default', false, 600),
     picnic,
+    artifactsShowcase,
     conversation('demo-archive-shelf', '月面書架の整理メモ', [
       '返却期限の過ぎた本は？', '『月のうさぎの手紙』と『銀河鉄道の栞』を書架に戻しましょう。',
     ], 'default', false, 3 * 86400, { archived: true }),

@@ -50,6 +50,9 @@ export type RootStackParamList = {
   Avatar: { profile: string };
   Skills: { profile: string };
   MemoryLearning: { profile: string };
+  // #184: cross-Agent artifact hub and per-profile plugin management.
+  AgentArtifacts: { profile: string };
+  Plugins: { profile: string };
   // 1D Routines & Inbox. Routines without a profile lists every Bot's routines.
   Routines: { profile?: string } | undefined;
   RoutineNew: { profile?: string; jobId?: string } | undefined;
