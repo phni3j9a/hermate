@@ -324,6 +324,83 @@ const initialItems: PluginItem[] = [
   state = pluginsReducer(state, { type: 'toggleFailure', connectionKey: 'key-A', key: 'kitchen-timer', message: '失敗' });
   assert.deepEqual(state.toggleError, { key: 'kitchen-timer', message: '失敗' });
 }
+// Same-name plugins in different categories are matched by canonical key, never by bare name.
+{
+  const cat1 = plugin({ key: 'cat1/foo', name: 'foo', status: 'enabled' });
+  const cat2 = plugin({ key: 'cat2/foo', name: 'foo', status: 'disabled' });
+  let state = pluginsReducer(initialPluginsState('k'), {
+    type: 'loadSuccess', connectionKey: 'k', items: [cat1, cat2],
+  });
+  state = pluginsReducer(state, { type: 'toggleStart', connectionKey: 'k', key: 'cat2/foo', enable: true });
+  state = pluginsReducer(state, {
+    type: 'toggleSuccess', connectionKey: 'k', key: 'cat2/foo',
+    result: { ok: true, unchanged: false, restartRequired: false, gatewayReloaded: true, name: 'cat2/foo',
+      plugin: { ...cat2, enabled: true, status: 'enabled' } },
+  });
+  assert.deepEqual(state.items.map((item) => [item.key, item.name, item.enabled]), [
+    ['cat1/foo', 'foo', true],
+    ['cat2/foo', 'foo', true],
+  ]);
+  assert.equal(new Set(state.items.map((item) => item.key)).size, 2);
+
+  // If action.key is absent, fall back to the server-returned canonical key (still never name).
+  const diverged = pluginsReducer(
+    pluginsReducer(initialPluginsState('k'), { type: 'loadSuccess', connectionKey: 'k', items: [cat1, cat2] }),
+    { type: 'toggleSuccess', connectionKey: 'k', key: 'alias/foo',
+      result: { ok: true, unchanged: false, restartRequired: false, gatewayReloaded: true, name: 'cat2/foo',
+        plugin: { ...cat2, enabled: true, status: 'enabled' } } },
+  );
+  assert.deepEqual(diverged.items.map((item) => [item.key, item.enabled]), [
+    ['cat1/foo', true],
+    ['cat2/foo', true],
+  ]);
+}
+// A list result resolving while a toggle is pending re-applies pending overrides and keeps restartPending.
+{
+  let state = pluginsReducer(initialPluginsState('k'), {
+    type: 'loadSuccess', connectionKey: 'k', items: initialItems,
+  });
+  state = pluginsReducer(state, { type: 'toggleStart', connectionKey: 'k', key: 'moon-library-kit', enable: false });
+  state = pluginsReducer(state, {
+    type: 'toggleSuccess', connectionKey: 'k', key: 'moon-library-kit',
+    result: { ok: true, unchanged: false, restartRequired: true, gatewayReloaded: false, name: 'moon-library-kit' },
+  });
+  assert.equal(state.restartPending, true);
+  const serverSnapshot = state.items.map((item) => ({ ...item }));
+  state = pluginsReducer(state, { type: 'toggleStart', connectionKey: 'k', key: 'notion-sync', enable: true });
+  assert.equal(state.items.find((item) => item.key === 'notion-sync')?.enabled, true);
+
+  state = pluginsReducer(state, { type: 'loadStart', connectionKey: 'k' });
+  assert.equal(state.refreshing, true);
+  state = pluginsReducer(state, { type: 'loadSuccess', connectionKey: 'k', items: serverSnapshot });
+  assert.equal(state.refreshing, false);
+  assert.equal(state.loaded, true);
+  assert.equal(state.restartPending, true, 'pending load keeps the sticky restart flag');
+  assert.equal(state.items.find((item) => item.key === 'notion-sync')?.enabled, true, 'optimistic row survives load');
+  assert.equal(state.items.find((item) => item.key === 'notion-sync')?.status, 'enabled');
+  assert.equal(state.items.find((item) => item.key === 'moon-library-kit')?.enabled, false);
+  assert.deepEqual(state.pending.map((entry) => entry.key), ['notion-sync']);
+
+  // Even an unavailable list failure while pending must keep optimistic rows and restartPending.
+  const unavailableDuringPending = pluginsReducer(state, {
+    type: 'loadFailure', connectionKey: 'k', message: PLUGINS_UNAVAILABLE_MESSAGE, unavailable: true,
+  });
+  assert.equal(unavailableDuringPending.unavailable, false);
+  assert.equal(unavailableDuringPending.error, PLUGINS_UNAVAILABLE_MESSAGE);
+  assert.equal(unavailableDuringPending.restartPending, true);
+  assert.deepEqual(unavailableDuringPending.pending.map((entry) => entry.key), ['notion-sync']);
+  assert.equal(unavailableDuringPending.items.find((item) => item.key === 'notion-sync')?.enabled, true);
+
+  // A stale list result (toggle started/settled during the fetch) only clears refreshing.
+  state = pluginsReducer(state, { type: 'loadStart', connectionKey: 'k' });
+  const beforeIgnored = state;
+  state = pluginsReducer(state, { type: 'loadIgnored', connectionKey: 'k' });
+  assert.equal(state.refreshing, false);
+  assert.deepEqual(state.items, beforeIgnored.items);
+  assert.deepEqual(state.pending, beforeIgnored.pending);
+  assert.equal(state.restartPending, true);
+  assert.equal(pluginsReducer(beforeIgnored, { type: 'loadIgnored', connectionKey: 'other' }), beforeIgnored);
+}
 // Stale profile/connection responses are ignored; reset starts a clean state for the new key.
 {
   let state = initialPluginsState('key-A');
@@ -372,6 +449,18 @@ const initialItems: PluginItem[] = [
   const fresh = pluginsReducer(initialPluginsState('m'), { type: 'offline', connectionKey: 'm', message: PLUGINS_OFFLINE_MESSAGE });
   assert.equal(fresh.error, PLUGINS_OFFLINE_MESSAGE);
   assert.equal(fresh.loaded, false);
+}
+// Disconnect during a refresh keeps loaded data but clears the spinner.
+{
+  let state = pluginsReducer(initialPluginsState('k'), { type: 'loadSuccess', connectionKey: 'k', items: initialItems });
+  state = pluginsReducer(state, { type: 'loadStart', connectionKey: 'k' });
+  assert.equal(state.refreshing, true);
+  state = pluginsReducer(state, { type: 'offline', connectionKey: 'k', message: PLUGINS_OFFLINE_MESSAGE });
+  assert.equal(state.refreshing, false);
+  assert.equal(state.loaded, true);
+  assert.deepEqual(state.items, initialItems);
+  assert.equal(state.error, null);
+  assert.equal(state.restartPending, false);
 }
 
 // ---------------------------------------------------------------- demo round trip

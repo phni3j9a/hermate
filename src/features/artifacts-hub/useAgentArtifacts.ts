@@ -1,9 +1,10 @@
 // React hook for the cross-Agent Artifacts hub (#184). Loads derived artifacts from the latest
 // sessions + assistant transcripts, guarded by connection identity + a request-generation gate
 // (same pattern as useMemoryLearning / usePlugins). Collected data lives in memory only.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { canonicalIds } from '../../hermes/bots/roster';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import {
   ArtifactsUnavailableError, collectArtifacts, isArtifactsUnavailableError, type ArtifactsClient,
@@ -11,7 +12,7 @@ import {
 } from './api';
 import {
   ARTIFACTS_OFFLINE_MESSAGE, ARTIFACTS_UNAVAILABLE_MESSAGE, artifactsConnectionKey, artifactsErrorMessage,
-  createRequestGate,
+  artifactsOfflineUpdate, createRequestGate,
 } from './logic';
 import type { ArtifactItem } from './types';
 
@@ -60,6 +61,12 @@ export function useAgentArtifacts(profile: string, options: UseAgentArtifactsOpt
   const owner = useSyncExternalStore(onAccountChange, currentAccount);
   const connected = auth.state === 'connected';
   const key = artifactsConnectionKey(auth, owner, profile);
+  // Profile rows arrive with the connection snapshot; pass the canonical main-chat ids so hidden
+  // main-chat transcripts are collected without an extra profiles.list fetch.
+  const canonicalSessionIds = useMemo(() => {
+    const row = auth.profiles.find((item) => item.name === profile);
+    return row ? canonicalIds(row) : [];
+  }, [auth.profiles, profile]);
   const gate = useRef(createRequestGate()).current;
   const mounted = useRef(true);
   const keyRef = useRef(key);
@@ -95,6 +102,7 @@ export function useAgentArtifacts(profile: string, options: UseAgentArtifactsOpt
     const myOwner = owner;
     const myClient: ArtifactsClient = client;
     const myProfile = profile;
+    const myCanonicalIds = canonicalSessionIds;
     const token = gate.begin();
     inFlight.current = token;
     const isCurrent = () => mounted.current && gate.isCurrent(token)
@@ -108,6 +116,7 @@ export function useAgentArtifacts(profile: string, options: UseAgentArtifactsOpt
         ...(maxSessions !== undefined ? { maxSessions } : {}),
         ...(pagesPerSession !== undefined ? { pagesPerSession } : {}),
         ...(concurrency !== undefined ? { concurrency } : {}),
+        canonicalSessionIds: myCanonicalIds,
         shouldContinue: isCurrent,
       });
       if (!isCurrent()) return;
@@ -132,7 +141,7 @@ export function useAgentArtifacts(profile: string, options: UseAgentArtifactsOpt
         return { ...base, error: message, refreshing: false };
       });
     }
-  }, [client, connected, owner, profile, key, gate, maxSessions, pagesPerSession, concurrency]);
+  }, [client, connected, owner, profile, key, gate, maxSessions, pagesPerSession, concurrency, canonicalSessionIds]);
 
   useEffect(() => {
     if (connected) void load(false);
@@ -144,15 +153,16 @@ export function useAgentArtifacts(profile: string, options: UseAgentArtifactsOpt
   }, [connected, load]);
   useFocusEffect(loadOnFocus);
 
-  // Offline with nothing loaded yet: surface a connection error instead of an endless spinner.
+  // Offline: keep already-loaded data (clearing any in-flight refresh spinner); with nothing loaded
+  // yet, surface a connection error instead of an endless spinner.
   useEffect(() => {
     if (connected) return;
     gate.invalidate();
     inFlight.current = null;
     setRaw((prev) => {
       const base = prev.key === key ? prev : emptyState(key);
-      if (base.loaded || base.unavailable || base.error === ARTIFACTS_OFFLINE_MESSAGE) return prev;
-      return { ...base, error: ARTIFACTS_OFFLINE_MESSAGE, refreshing: false };
+      const next = artifactsOfflineUpdate(base, ARTIFACTS_OFFLINE_MESSAGE);
+      return next === base ? prev : next;
     });
   }, [connected, key, gate]);
 

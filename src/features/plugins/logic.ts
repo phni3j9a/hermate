@@ -175,6 +175,7 @@ export type PluginsStateAction =
   | { type: 'reset'; connectionKey: string }
   | { type: 'loadStart'; connectionKey: string }
   | { type: 'loadSuccess'; connectionKey: string; items: PluginItem[] }
+  | { type: 'loadIgnored'; connectionKey: string }
   | { type: 'loadFailure'; connectionKey: string; message: string; unavailable?: boolean }
   | { type: 'offline'; connectionKey: string; message: string }
   | { type: 'toggleStart'; connectionKey: string; key: string; enable: boolean }
@@ -191,19 +192,41 @@ export function pluginsReducer(state: PluginsState, action: PluginsStateAction):
     case 'loadStart':
       return { ...state, refreshing: true, error: null, unavailable: false };
 
-    case 'loadSuccess':
+    case 'loadSuccess': {
+      // A list snapshot that resolves while toggles are pending must not undo the optimistic rows
+      // or clear a sticky restart flag; re-apply pending overrides on top of the loaded list.
+      let items = action.items;
+      if (state.pending.length) {
+        const overrides = new Map(state.pending.map((entry) => [entry.key, entry.next]));
+        items = action.items.map((item) => overrides.get(item.key) ?? item);
+        const known = new Set(items.map((item) => item.key));
+        for (const entry of state.pending) {
+          if (!known.has(entry.key)) {
+            items = [...items, entry.next];
+            known.add(entry.key);
+          }
+        }
+      }
       return {
         ...state,
-        items: action.items,
+        items,
         loaded: true,
         unavailable: false,
         error: null,
         refreshing: false,
-        restartPending: false,
+        restartPending: state.pending.length > 0 ? state.restartPending : false,
       };
+    }
+
+    case 'loadIgnored':
+      // A stale list result (a toggle started or settled while the list was in flight) was dropped:
+      // only stop the refresh spinner, leaving present rows, pending locks and restartPending intact.
+      return state.refreshing ? { ...state, refreshing: false } : state;
 
     case 'loadFailure':
       if (action.unavailable) {
+        // Never wipe optimistic/committed toggle state while a toggle is still pending.
+        if (state.pending.length > 0) return { ...state, error: action.message, refreshing: false };
         return {
           ...state,
           items: [],
@@ -219,7 +242,9 @@ export function pluginsReducer(state: PluginsState, action: PluginsStateAction):
       return { ...state, error: action.message, unavailable: false, refreshing: false };
 
     case 'offline':
-      if (state.loaded || state.unavailable) return state;
+      if (state.loaded || state.unavailable) {
+        return state.refreshing ? { ...state, refreshing: false } : state;
+      }
       if (state.error === action.message && !state.refreshing) return state;
       return { ...state, error: action.message, refreshing: false };
 
@@ -246,8 +271,11 @@ export function pluginsReducer(state: PluginsState, action: PluginsStateAction):
       let items = state.items;
       const replacement = action.result.plugin;
       if (replacement) {
-        const index = items.findIndex((item) =>
-          item.key === action.key || item.key === replacement.key || item.name === replacement.name);
+        // Match by canonical key only: different categories may share a plugin `name`.
+        let index = items.findIndex((item) => item.key === action.key);
+        if (index < 0 && replacement.key && replacement.key !== action.key) {
+          index = items.findIndex((item) => item.key === replacement.key);
+        }
         if (index >= 0) {
           items = items.map((item, i) => (i === index ? replacement : item));
         } else {

@@ -165,7 +165,7 @@ export function fixtures() {
     args: { path: '月面図書館/案内.md' }, text: '月面図書館は毎週金曜の夜に読み聞かせ会を開いています。' });
   appendRow(guide, { role: 'tool', tool_call_id: 'demo-guide-missing', name: 'terminal', context: '閉架目録を確認',
     args: { command: 'cat /moon/library/閉架目録.txt' }, text: '閉架目録は見つかりませんでした', is_error: true, exit_code: 2 });
-  appendRow(guide, { role: 'assistant', text: '金曜の夜は、月の石のランタンの下で読み聞かせ会が開かれます。閉架目録は見つかりませんでした。' });
+  appendRow(guide, { role: 'assistant', text: '金曜の夜は、月の石のランタンの下で読み聞かせ会が開かれます。閉架目録は見つかりませんでした。\n\nMEDIA:/demo/moon-library/reading-room/friday-reading.pdf' });
   // #182: a successful memory tool call in history so the inline "記憶を更新しました" note is demoable.
   const picnic = conversation('demo-picnic', '星空ピクニック', ['持ち物を教えて。', '星図、月の石のランタン、温かいココアを用意しましょう。'], 'default', false, 86400);
   const picnicMemoryArgs = {

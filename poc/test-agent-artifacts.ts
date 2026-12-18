@@ -5,10 +5,11 @@
 import assert from 'node:assert/strict';
 import {
   ARTIFACT_KINDS, ARTIFACT_KIND_LABELS, ARTIFACTS_OFFLINE_MESSAGE, ARTIFACTS_UNAVAILABLE_MESSAGE,
-  artifactFileRef, artifactIdentity, artifactsConnectionKey, artifactsErrorMessage, chatJumpParams,
-  classify, classifyFence, classifyFile, dedupeArtifacts, extractArtifacts, filterArtifacts, groupByKind,
-  matchesArtifactQuery, safeExternalUrl, sortArtifacts,
+  artifactFileRef, artifactIdentity, artifactsConnectionKey, artifactsErrorMessage, artifactsOfflineUpdate,
+  chatJumpParams, classify, classifyFence, classifyFile, dedupeArtifacts, extractArtifacts, filterArtifacts,
+  groupByKind, matchesArtifactQuery, safeExternalUrl, sortArtifacts,
 } from '../src/features/artifacts-hub/logic';
+import { canonicalIds } from '../src/hermes/bots/roster';
 import {
   ArtifactsRequestError, ArtifactsUnavailableError, collectArtifacts, isArtifactsUnavailableError,
   type ArtifactsClient,
@@ -117,6 +118,74 @@ assert.equal(unclosed.length, 1);
 assert.equal(unclosed[0].kind, 'code');
 assert.equal(unclosed[0].lang, 'bash');
 
+// Balanced parentheses in Markdown destinations survive; bare URLs only drop unmatched `)`.
+{
+  const markdownParens = extractArtifacts(
+    '[Functions](https://en.wikipedia.org/wiki/Function_(mathematics)) and ![plot](https://cdn.example.org/a_(b).png)',
+  );
+  assert.deepEqual(markdownParens.map((item) => [item.kind, item.url, item.title]), [
+    ['link', 'https://en.wikipedia.org/wiki/Function_(mathematics)', 'Functions'],
+    ['image', 'https://cdn.example.org/a_(b).png', 'plot'],
+  ]);
+  const bareParens = extractArtifacts(
+    'See https://en.wikipedia.org/wiki/Function_(mathematics) and https://example.org/notes). plus https://example.org/x))、',
+  );
+  assert.deepEqual(bareParens.map((item) => item.url), [
+    'https://en.wikipedia.org/wiki/Function_(mathematics)',
+    'https://example.org/notes',
+    'https://example.org/x',
+  ]);
+}
+
+// Fences follow CommonMark closing rules and the chat renderer's blockquote/list fence structure.
+{
+  const indented = extractArtifacts([
+    '```text',
+    '    ```',
+    'MEDIA:/demo/inside.pdf',
+    'https://inside.example/indented',
+    '```',
+    'https://outside.example/indented',
+  ].join('\n'));
+  assert.equal(indented.filter((item) => item.kind === 'code').length, 1);
+  assert.match(indented.find((item) => item.kind === 'code')?.code ?? '', /    ```\nMEDIA:\/demo\/inside\.pdf/);
+  assert.equal(indented.some((item) => item.ref?.path === '/demo/inside.pdf'), false);
+  assert.equal(indented.some((item) => item.url?.includes('/indented') && item.url.includes('inside')), false);
+  assert.equal(indented.some((item) => item.url === 'https://outside.example/indented'), true);
+
+  const tilde = extractArtifacts(['~~~~text', '```', 'https://inside.example/tilde', '~~~~'].join('\n'));
+  assert.equal(tilde.filter((item) => item.kind === 'code').length, 1);
+  assert.match(tilde.find((item) => item.kind === 'code')?.code ?? '', /```\nhttps:\/\/inside\.example\/tilde/);
+  assert.equal(tilde.some((item) => item.kind === 'link'), false);
+
+  const quoted = extractArtifacts([
+    '> ```text',
+    '> MEDIA:/demo/quoted.pdf',
+    '> https://quoted.example/inside',
+    '> ```',
+    '> https://quoted.example/outside',
+  ].join('\n'));
+  assert.equal(quoted.filter((item) => item.kind === 'code').length, 1);
+  assert.match(quoted.find((item) => item.kind === 'code')?.code ?? '', /MEDIA:\/demo\/quoted\.pdf/);
+  assert.equal(quoted.some((item) => item.ref?.path === '/demo/quoted.pdf'), false);
+  assert.equal(quoted.some((item) => item.url?.includes('/inside')), false);
+  assert.equal(quoted.some((item) => item.url === 'https://quoted.example/outside'), true);
+
+  const listed = extractArtifacts([
+    '- 項目',
+    '  ```json',
+    '  {"url": "https://listed.example/inside"}',
+    '  MEDIA:/demo/listed.pdf',
+    '  ```',
+    '  https://listed.example/outside',
+  ].join('\n'));
+  assert.equal(listed.filter((item) => item.kind === 'data').length, 1);
+  assert.match(listed.find((item) => item.kind === 'data')?.code ?? '', /listed\.example\/inside/);
+  assert.equal(listed.some((item) => item.ref?.path === '/demo/listed.pdf'), false);
+  assert.equal(listed.some((item) => item.url?.includes('/inside')), false);
+  assert.equal(listed.some((item) => item.url === 'https://listed.example/outside'), true);
+}
+
 // ---------------------------------------------------------------- safeExternalUrl
 assert.equal(safeExternalUrl('https://example.org/path?q=1#frag'), 'https://example.org/path?q=1#frag');
 assert.equal(safeExternalUrl('  http://example.org  '), 'http://example.org/');
@@ -212,6 +281,7 @@ assert.equal(artifactIdentity(itemCode), `code:code:${artifactIdentity(itemCode)
 assert.equal(artifactIdentity(itemCode), artifactIdentity(dupCodeNew));
 
 assert.deepEqual(chatJumpParams({ profile: 'research-bot', sessionId: 's2' }), { profile: 'research-bot', sessionId: 's2' });
+assert.deepEqual(chatJumpParams({ profile: 'research-bot', sessionId: 'main', isMain: true }), { profile: 'research-bot' });
 assert.equal(artifactFileRef(itemFile), itemFile.ref);
 assert.equal(artifactFileRef(itemLink), null);
 
@@ -232,6 +302,20 @@ assert.equal(artifactsErrorMessage(Error('weird')), '成果物を読み込めま
   assert.notEqual(artifactsConnectionKey(baseAuth, owner, 'research-bot'), key);
   assert.notEqual(artifactsConnectionKey({ ...baseAuth, origin: 'https://other.example' }, owner, 'default'), key);
   assert.notEqual(artifactsConnectionKey(baseAuth, { demo: false, scope: 'acct-2' }, 'default'), key);
+}
+
+// Disconnect while refreshing keeps loaded data but clears the spinner.
+{
+  const loaded = { loaded: true, unavailable: false, error: null, refreshing: true, items: ['keep'] };
+  const offline = artifactsOfflineUpdate(loaded, ARTIFACTS_OFFLINE_MESSAGE);
+  assert.deepEqual(offline, { loaded: true, unavailable: false, error: null, refreshing: false, items: ['keep'] });
+  assert.equal(artifactsOfflineUpdate(offline, ARTIFACTS_OFFLINE_MESSAGE), offline);
+  const fresh = artifactsOfflineUpdate({ loaded: false, unavailable: false, error: null, refreshing: false }, ARTIFACTS_OFFLINE_MESSAGE);
+  assert.deepEqual(fresh, { loaded: false, unavailable: false, error: ARTIFACTS_OFFLINE_MESSAGE, refreshing: false });
+  assert.equal(artifactsOfflineUpdate(fresh, ARTIFACTS_OFFLINE_MESSAGE), fresh);
+  const unavailable = artifactsOfflineUpdate({ loaded: false, unavailable: true, error: 'x', refreshing: true }, 'offline');
+  assert.equal(unavailable.refreshing, false);
+  assert.equal(unavailable.unavailable, true);
 }
 
 // ---------------------------------------------------------------- collectArtifacts: fake client
@@ -338,6 +422,81 @@ const transcriptCalls = (calls: RecordedCall[]) => calls.filter((call) => call.m
   assert.equal(s1Calls[0].params?.profile, 'default');
   assert.equal(s1Calls[0].params?.cursor, undefined);
   assert.equal(s1Calls[1].params?.cursor, 'page-2');
+}
+
+// Canonical main chat is collected even when hidden from /api/sessions; jump omits sessionId.
+{
+  const { client, calls } = fakeClient({
+    http: () => ({ sessions: [], total: 0 }),
+    rpc: (method, params) => {
+      if (method === 'session.list') return { sessions: [] };
+      if (params.session_id === 'main-tip') return { session_id: 'main-tip', rows: [
+        { role: 'assistant', text: 'MEDIA:/demo/main.pdf\nhttps://main.example/doc', row_id: 1, timestamp: 1_700_000_600 },
+      ], next_cursor: null, reset: false };
+      throw Error('unexpected session ' + String(params.session_id));
+    },
+  });
+  const result = await collectArtifacts(client, 'default', { canonicalSessionIds: ['main-tip', 'main-root'] });
+  assert.equal(result.truncated, false);
+  assert.deepEqual(result.items.map((item) => item.kind).sort(), ['file', 'link']);
+  assert.ok(result.items.every((item) => item.isMain === true && item.sessionTitle === 'メインチャット'));
+  assert.ok(result.items.every((item) => item.sessionId === 'main-tip'));
+  const file = result.items.find((item) => item.kind === 'file')!;
+  assert.deepEqual(file.ref, {
+    kind: 'gateway-file', path: '/demo/main.pdf', name: 'main.pdf', mime: 'application/pdf',
+    profile: 'default', sessionId: 'main-tip',
+  });
+  assert.deepEqual(chatJumpParams(result.items[0]), { profile: 'default' });
+  assert.deepEqual(transcriptCalls(calls).map((call) => call.params?.session_id), ['main-tip']);
+}
+
+// A listed row matching canonical ids (e.g. compressed main chat via lineageRoot) dedupes the main candidate.
+{
+  const sessions = [
+    { id: 'main-v3', lineage_root: 'main-root', title: 'Bot Chat', message_count: 1, last_active: 1_700_000_900, source: 'gui' },
+    { id: 'side-1', title: 'サイド1', message_count: 1, last_active: 1_700_000_800, source: 'gui' },
+  ];
+  const { client, calls } = fakeClient({
+    http: () => ({ sessions: sessions.map((row) => ({ ...row })), total: sessions.length }),
+    rpc: (method, params) => {
+      if (method === 'session.list') return { sessions: [] };
+      return { session_id: String(params.session_id), rows: [
+        { role: 'assistant', text: `https://example.org/${String(params.session_id)}`, row_id: 1 },
+      ], next_cursor: null, reset: false };
+    },
+  });
+  const result = await collectArtifacts(client, 'default', { canonicalSessionIds: ['main-tip', 'main-root'] });
+  assert.deepEqual(transcriptCalls(calls).map((call) => call.params?.session_id).sort(), ['main-v3', 'side-1']);
+  const main = result.items.find((item) => item.sessionId === 'main-v3')!;
+  assert.equal(main.isMain, true);
+  assert.equal(main.sessionTitle, 'メインチャット');
+  const side = result.items.find((item) => item.sessionId === 'side-1')!;
+  assert.equal(side.isMain, undefined);
+  assert.equal(side.sessionTitle, 'サイド1');
+  assert.deepEqual(chatJumpParams(side), { profile: 'default', sessionId: 'side-1' });
+  assert.equal(result.items.some((item) => item.sessionId === 'main-tip'), false);
+}
+
+// Session cap keeps the hidden main chat first and marks truncation when a listed session is displaced.
+{
+  const sessions = [1, 2].map((n) => ({
+    id: `s${n}`, title: `S${n}`, message_count: 1, last_active: 1_700_000_000 + n, source: 'gui',
+  }));
+  const { client, calls } = fakeClient({
+    http: () => ({ sessions, total: sessions.length }),
+    rpc: (method, params) => {
+      if (method === 'session.list') return { sessions: [] };
+      return { session_id: String(params.session_id), rows: [
+        { role: 'assistant', text: `https://example.org/${String(params.session_id)}`, row_id: 1 },
+      ], next_cursor: null, reset: false };
+    },
+  });
+  const result = await collectArtifacts(client, 'default', { maxSessions: 2, canonicalSessionIds: ['main-tip'] });
+  assert.equal(result.truncated, true);
+  assert.deepEqual(transcriptCalls(calls).map((call) => call.params?.session_id).sort(), ['main-tip', 's1']);
+  assert.equal(result.items.length, 2);
+  assert.ok(result.items.find((item) => item.sessionId === 'main-tip')?.isMain);
+  assert.ok(result.items.find((item) => item.sessionId === 's1'));
 }
 
 // Session cap → truncated, only maxSessions transcripts requested.
@@ -529,13 +688,22 @@ const transcriptCalls = (calls: RecordedCall[]) => calls.filter((call) => call.m
   const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
   await client.startDemo(new DemoBackend());
   try {
-    const result = await collectArtifacts(client, 'default');
+    const defaultRow = client.getSnapshot().profiles.find((row) => row.name === 'default')!;
+    assert(defaultRow.canonical_session, 'demo default profile exposes canonical_session');
+    const result = await collectArtifacts(client, 'default', { canonicalSessionIds: canonicalIds(defaultRow) });
     assert.equal(result.truncated, false);
     assert.deepEqual(result.failedSessions, []);
     const kinds = new Set(result.items.map((item) => item.kind));
     for (const kind of ['code', 'data', 'link', 'image', 'file'] as const) {
       assert.equal(kinds.has(kind), true, `demo artifacts include ${kind}`);
     }
+    // The hidden canonical main chat (`bot-default`) is collected and jumps without sessionId.
+    const mainItems = result.items.filter((item) => item.sessionId === 'bot-default');
+    assert.equal(mainItems.length, 1, 'demo main chat artifact included');
+    assert.equal(mainItems[0].isMain, true);
+    assert.equal(mainItems[0].sessionTitle, 'メインチャット');
+    assert.equal(mainItems[0].ref?.path, '/demo/moon-library/reading-room/friday-reading.pdf');
+    assert.deepEqual(chatJumpParams(mainItems[0]), { profile: 'default' });
     const showcase = result.items.filter((item) => item.sessionId === 'demo-artifacts');
     assert.ok(showcase.length >= 5);
     assert.ok(showcase.every((item) => item.sessionTitle === '成果物サンプル'));

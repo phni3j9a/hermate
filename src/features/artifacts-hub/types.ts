@@ -15,6 +15,8 @@ export interface ArtifactItem {
   profile: string;
   sessionId: string;
   sessionTitle: string;
+  /** True for artifacts from the Agent's canonical main chat (jump-to-chat omits `sessionId`). */
+  isMain?: boolean;
   /** Milliseconds: source message timestamp, else the session's last activity. */
   at: number;
   /** Present for `MEDIA:` files/images/data (already tied to profile + sessionId). */

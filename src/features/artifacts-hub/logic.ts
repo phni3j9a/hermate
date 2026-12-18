@@ -107,39 +107,150 @@ function codeTitle(lang: string, code: string): string {
 }
 
 interface FenceBlock { lang: string; code: string }
+interface SourceLine { text: string; raw: number }
 
-function splitFences(text: string): { fences: FenceBlock[]; prose: string } {
-  const fences: FenceBlock[] = [];
-  const prose: string[] = [];
-  let open: { char: string; length: number; lang: string; lines: string[] } | null = null;
-  for (const line of text.split(/\r?\n/)) {
-    if (!open) {
-      const m = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/.exec(line);
-      if (m) {
-        open = { char: m[1][0], length: m[1].length, lang: normalizeLang(m[2]), lines: [] };
-        continue;
+// Mirrors `parseMarkdown` (src/features/chat/logic/markdown.ts): fences are recognised at the top
+// level, inside blockquotes (after stripping `>`), and inside list items (after stripping the item
+// indentation), with CommonMark closing rules (≤3 spaces, same char, length ≥ opening).
+const FENCE_OPEN_RE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
+const LIST_LINE_RE = /^( *)([-+*]|\d+\.)\s+(.*)$/;
+const BLOCKQUOTE_RE = /^\s*>/;
+const BLOCKQUOTE_PREFIX_RE = /^\s*> ?/;
+
+function scanFenceBlocks(lines: readonly SourceLine[], depth: number, fences: FenceBlock[], excluded: Set<number>): void {
+  if (depth >= 32) return;
+  let i = 0;
+  while (i < lines.length) {
+    const s = lines[i].text;
+    if (!s.trim()) { i++; continue; }
+    const open = FENCE_OPEN_RE.exec(s);
+    if (open) {
+      const char = open[1][0];
+      const close = new RegExp(`^ {0,3}${char}{${open[1].length},}\\s*$`);
+      const lang = normalizeLang(open[2].trim().split(/\s/)[0] ?? '');
+      const content: string[] = [];
+      excluded.add(lines[i].raw);
+      i++;
+      while (i < lines.length && !close.test(lines[i].text)) {
+        excluded.add(lines[i].raw);
+        content.push(lines[i].text);
+        i++;
       }
-      prose.push(line);
+      if (i < lines.length) {
+        excluded.add(lines[i].raw);
+        i++;
+      }
+      fences.push({ lang, code: content.join('\n') });
       continue;
     }
-    const trimmed = line.trim();
-    if (trimmed.length >= open.length && trimmed[0] === open.char
-      && [...trimmed].every((ch) => ch === open!.char)) {
-      fences.push({ lang: open.lang, code: open.lines.join('\n') });
-      open = null;
-    } else {
-      open.lines.push(line);
+    if (BLOCKQUOTE_RE.test(s)) {
+      const body: SourceLine[] = [];
+      while (i < lines.length && BLOCKQUOTE_RE.test(lines[i].text)) {
+        body.push({ text: lines[i].text.replace(BLOCKQUOTE_PREFIX_RE, ''), raw: lines[i].raw });
+        i++;
+      }
+      scanFenceBlocks(body, depth + 1, fences, excluded);
+      continue;
     }
+    const listMatch = LIST_LINE_RE.exec(s);
+    if (listMatch) {
+      const ordered = /\d/.test(listMatch[2]);
+      const baseIndent = listMatch[1];
+      const scanItem = (marker: SourceLine, m: RegExpExecArray) => {
+        const body: SourceLine[] = [{ text: m[3], raw: marker.raw }];
+        const prefixWidth = m[1].length + m[2].length + 1;
+        while (i < lines.length) {
+          const indent = lines[i].text.match(/^ */)![0].length;
+          if (indent <= m[1].length) break;
+          body.push({ text: lines[i].text.slice(Math.min(prefixWidth, indent)), raw: lines[i].raw });
+          i++;
+        }
+        scanFenceBlocks(body, depth + 1, fences, excluded);
+      };
+      scanItem(lines[i++], listMatch);
+      while (i < lines.length) {
+        const next = LIST_LINE_RE.exec(lines[i].text);
+        if (!next || next[1] !== baseIndent || /\d/.test(next[2]) !== ordered) break;
+        const marker = lines[i++];
+        scanItem(marker, next);
+      }
+      continue;
+    }
+    i++;
   }
-  // An unclosed fence still runs to the end of the message (Markdown behavior).
-  if (open) fences.push({ lang: open.lang, code: open.lines.join('\n') });
-  return { fences: fences.filter((f) => f.code.trim()), prose: prose.join('\n') };
 }
 
-const MD_IMAGE_RE = /!\[([^\]]*)\]\(\s*(https?:\/\/[^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/gi;
-const MD_LINK_RE = /\[([^\]]+)\]\(\s*(https?:\/\/[^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/gi;
+function splitFences(text: string): { fences: FenceBlock[]; prose: string } {
+  const rawLines = text.replace(/\r\n?/g, '\n').split('\n');
+  const fences: FenceBlock[] = [];
+  const excluded = new Set<number>();
+  scanFenceBlocks(rawLines.map((line, raw) => ({ text: line, raw })), 0, fences, excluded);
+  const prose = rawLines.filter((_, index) => !excluded.has(index)).join('\n');
+  return { fences: fences.filter((f) => f.code.trim()), prose };
+}
+
 const BARE_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
-const TRAILING_URL_PUNCT = /[.,;:!?。、，．；：！？)\]}＞）』」】》]+$/u;
+// Trailing punctuation is always stripped from a bare URL; ASCII `)` is handled separately so
+// balanced parentheses (e.g. Wikipedia titles) survive.
+const TRAILING_URL_PUNCT = /[.,;:!?。、，．；：！？\]}＞）』」】》]+$/u;
+
+function trimBareUrl(raw: string): string {
+  let url = raw;
+  for (;;) {
+    const next = url.replace(TRAILING_URL_PUNCT, '');
+    if (next !== url) { url = next; continue; }
+    if (!url.endsWith(')')) return url;
+    let open = 0;
+    let close = 0;
+    for (const ch of url) {
+      if (ch === '(') open++;
+      else if (ch === ')') close++;
+    }
+    if (close <= open) return url;
+    url = url.slice(0, -1);
+  }
+}
+
+/** Parse a Markdown inline-link/image destination from just after `](`, honouring balanced parens. */
+function parseMarkdownDestination(text: string, start: number): { rawUrl: string; end: number } | null {
+  let i = start;
+  while (i < text.length && /\s/.test(text[i])) i++;
+  let rawUrl: string;
+  if (text[i] === '<') {
+    const close = text.indexOf('>', i + 1);
+    if (close < 0 || /[\r\n]/.test(text.slice(i + 1, close))) return null;
+    rawUrl = text.slice(i + 1, close);
+    i = close + 1;
+  } else {
+    const urlStart = i;
+    let depth = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (/\s/.test(ch)) break;
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        if (depth === 0) break;
+        depth--;
+      }
+      i++;
+    }
+    rawUrl = text.slice(urlStart, i);
+  }
+  let j = i;
+  while (j < text.length && /\s/.test(text[j])) j++;
+  if (text[j] === '"' || text[j] === "'") {
+    const quote = text[j++];
+    while (j < text.length && text[j] !== quote) {
+      if (text[j] === '\\' && j + 1 < text.length) j += 2;
+      else j++;
+    }
+    if (text[j] !== quote) return null;
+    j++;
+    while (j < text.length && /\s/.test(text[j])) j++;
+  }
+  if (text[j] !== ')') return null;
+  return { rawUrl, end: j + 1 };
+}
 
 function linkLabel(url: string): string {
   try {
@@ -228,29 +339,43 @@ export function extractArtifacts(text: string): ExtractedArtifact[] {
   }
 
   let rest = media.text;
-  rest = rest.replace(MD_IMAGE_RE, (_match, alt: string, rawUrl: string) => {
-    const url = safeExternalUrl(rawUrl);
+  const opener = /!?\[([^\]\n]*)\]\(/g;
+  const chunks: string[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = opener.exec(rest))) {
+    const image = match[0].startsWith('!');
+    const label = match[1];
+    if (!image && label.length === 0) continue;
+    const parsed = parseMarkdownDestination(rest, opener.lastIndex);
+    if (!parsed) continue;
+    opener.lastIndex = parsed.end;
+    const matched = rest.slice(match.index, parsed.end);
+    const url = safeExternalUrl(parsed.rawUrl);
     if (url) {
-      let fallback = '';
-      try {
-        const path = new URL(url).pathname;
-        fallback = baseName(path) || new URL(url).hostname;
-      } catch { /* ignore */ }
-      const title = truncate(collapse(alt) || fallback || linkLabel(url), 80);
-      push({ kind: 'image', title, url });
+      if (image) {
+        let fallback = '';
+        try {
+          const path = new URL(url).pathname;
+          fallback = baseName(path) || new URL(url).hostname;
+        } catch { /* ignore */ }
+        const title = truncate(collapse(label) || fallback || linkLabel(url), 80);
+        push({ kind: 'image', title, url });
+      } else {
+        push({ kind: 'link', title: truncate(collapse(label) || linkLabel(url), 80), url });
+      }
     }
-    return blankMatch(_match);
-  });
-  rest = rest.replace(MD_LINK_RE, (_match, label: string, rawUrl: string) => {
-    const url = safeExternalUrl(rawUrl);
-    if (url) push({ kind: 'link', title: truncate(collapse(label) || linkLabel(url), 80), url });
-    return blankMatch(_match);
-  });
-  rest.replace(BARE_URL_RE, (match) => {
-    const cleaned = match.replace(TRAILING_URL_PUNCT, '');
-    const url = safeExternalUrl(cleaned);
+    chunks.push(rest.slice(lastIndex, match.index), blankMatch(matched));
+    lastIndex = parsed.end;
+  }
+  if (chunks.length) {
+    chunks.push(rest.slice(lastIndex));
+    rest = chunks.join('');
+  }
+  rest.replace(BARE_URL_RE, (rawUrl) => {
+    const url = safeExternalUrl(trimBareUrl(rawUrl));
     if (url) push({ kind: 'link', title: linkLabel(url), url });
-    return match;
+    return rawUrl;
   });
   return drafts;
 }
@@ -327,9 +452,12 @@ export function groupByKind(items: readonly ArtifactItem[]): ArtifactGroup[] {
   });
 }
 
-/** Parameters for navigating to the originating BotChat (`BotChat` route accepts profile/sessionId). */
-export function chatJumpParams(item: Pick<ArtifactItem, 'profile' | 'sessionId'>): { profile: string; sessionId: string } {
-  return { profile: item.profile, sessionId: item.sessionId };
+/** Parameters for navigating to the originating BotChat. Main-chat items omit `sessionId` so
+ *  BotChat opens the canonical main chat, matching BotSearchScreen's main-chat hits. */
+export function chatJumpParams(
+  item: Pick<ArtifactItem, 'profile' | 'sessionId' | 'isMain'>,
+): { profile: string; sessionId?: string } {
+  return item.isMain ? { profile: item.profile } : { profile: item.profile, sessionId: item.sessionId };
 }
 
 /** The gateway file ref for a `MEDIA:` artifact (ready for `fetchGatewayFile` / the Artifact sheet). */
@@ -389,6 +517,24 @@ export function artifactsErrorMessage(error: unknown): string {
   if (/^(?:Failed to fetch|Network request failed|Not connected|Cancelled|request timed out|timeout)$/i.test(message)
     || /websocket closed|disconnected/i.test(message)) return ARTIFACTS_OFFLINE_MESSAGE;
   return ARTIFACTS_GENERIC_MESSAGE;
+}
+
+// ---------------------------------------------------------------- offline transition
+
+export interface ArtifactsOfflineState {
+  loaded: boolean;
+  unavailable: boolean;
+  error: string | null;
+  refreshing: boolean;
+}
+
+/** Connection-loss transition: loaded data is kept and `refreshing` is cleared; otherwise surface `message`. */
+export function artifactsOfflineUpdate<T extends ArtifactsOfflineState>(base: T, message: string): T {
+  if (base.loaded || base.unavailable) {
+    return base.refreshing ? ({ ...base, refreshing: false } as T) : base;
+  }
+  if (base.error === message && !base.refreshing) return base;
+  return { ...base, error: message, refreshing: false } as T;
 }
 
 // ---------------------------------------------------------------- connection identity

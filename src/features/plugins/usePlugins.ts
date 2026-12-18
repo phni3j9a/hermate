@@ -50,6 +50,8 @@ export function usePlugins(profile: string): UsePluginsResult {
   // Bumps on profile/account change and unmount; in-flight toggle responses from old epochs are dropped.
   const epochRef = useRef(0);
   const pendingRef = useRef<Set<string>>(new Set());
+  // Bumps when a toggle starts or settles: a list fetch spanning any toggle is stale for toggled rows.
+  const toggleSeqRef = useRef(0);
   const inFlight = useRef<number | null>(null);
   const [raw, setRaw] = useState<PluginsState>(() => initialPluginsState(key));
   const state = raw.connectionKey === key ? raw : initialPluginsState(key);
@@ -82,6 +84,7 @@ export function usePlugins(profile: string): UsePluginsResult {
     const myOwner = owner;
     const myClient: PluginsClient = client;
     const myProfile = profile;
+    const toggleSeq = toggleSeqRef.current;
     const token = loadGate.begin();
     inFlight.current = token;
     const isCurrent = () => mounted.current && loadGate.isCurrent(token)
@@ -94,6 +97,15 @@ export function usePlugins(profile: string): UsePluginsResult {
       const items = await fetchPlugins(myClient, myProfile);
       if (!isCurrent()) return;
       if (inFlight.current === token) inFlight.current = null;
+      if (toggleSeqRef.current !== toggleSeq) {
+        // A toggle started or settled while this list was in flight: drop the possibly stale list
+        // instead of overwriting optimistic/committed toggle state or restartPending.
+        setRaw((prev) => pluginsReducer(
+          prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
+          { type: 'loadIgnored', connectionKey: myKey },
+        ));
+        return;
+      }
       setRaw((prev) => pluginsReducer(
         prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
         { type: 'loadSuccess', connectionKey: myKey, items },
@@ -102,6 +114,14 @@ export function usePlugins(profile: string): UsePluginsResult {
       if (!isCurrent()) return;
       if (inFlight.current === token) inFlight.current = null;
       if (isPluginsUnavailable(error)) {
+        if (toggleSeqRef.current !== toggleSeq || pendingRef.current.size > 0) {
+          // Do not let a stale unavailable list response wipe optimistic/committed toggle state.
+          setRaw((prev) => pluginsReducer(
+            prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
+            { type: 'loadIgnored', connectionKey: myKey },
+          ));
+          return;
+        }
         const message = error instanceof Error && error.message ? error.message : PLUGINS_UNAVAILABLE_MESSAGE;
         setRaw((prev) => pluginsReducer(
           prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
@@ -153,6 +173,7 @@ export function usePlugins(profile: string): UsePluginsResult {
     if (pendingRef.current.has(pluginKey)) return false;
     if (!itemsRef.current.some((item) => item.key === pluginKey)) return false;
     pendingRef.current.add(pluginKey);
+    toggleSeqRef.current += 1;
     setRaw((prev) => pluginsReducer(
       prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
       { type: 'toggleStart', connectionKey: myKey, key: pluginKey, enable },
@@ -160,6 +181,7 @@ export function usePlugins(profile: string): UsePluginsResult {
     try {
       const result = await setPluginEnabled(myClient, myProfile, pluginKey, enable);
       if (!isCurrent()) return false; // stale profile/account response discarded
+      toggleSeqRef.current += 1;
       setRaw((prev) => pluginsReducer(
         prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
         { type: 'toggleSuccess', connectionKey: myKey, key: pluginKey, result },
@@ -167,6 +189,7 @@ export function usePlugins(profile: string): UsePluginsResult {
       return true;
     } catch (error) {
       if (!isCurrent()) return false;
+      toggleSeqRef.current += 1;
       setRaw((prev) => pluginsReducer(
         prev.connectionKey === myKey ? prev : initialPluginsState(myKey),
         { type: 'toggleFailure', connectionKey: myKey, key: pluginKey, message: pluginsErrorMessage(error) },

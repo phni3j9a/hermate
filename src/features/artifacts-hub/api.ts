@@ -49,12 +49,16 @@ export interface CollectArtifactsOptions {
   signal?: AbortSignal;
   /** Return false to stop starting new pages/sessions (profile switch / unmount). */
   shouldContinue?: () => boolean;
+  /** Canonical main-chat session ids for `profile` (`resolved_id` first, then `id`). Hermes creates
+   *  the main chat hidden, so `/api/sessions` omits it; it is prepended as a candidate explicitly. */
+  canonicalSessionIds?: readonly string[];
 }
 
 const DEFAULT_MAX_SESSIONS = 20;
 const DEFAULT_PAGES_PER_SESSION = 2;
 const DEFAULT_CONCURRENCY = 3;
 const TRANSCRIPT_LIMIT = 50;
+const MAIN_CHAT_TITLE = 'メインチャット';
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
@@ -151,8 +155,42 @@ export async function collectArtifacts(
     }
   }
 
-  sessions = sessions.filter((session) => session.id && session.messageCount !== 0);
-  if (!sessions.length || !active()) {
+  const mainIds = [...new Set((options.canonicalSessionIds ?? [])
+    .filter((id): id is string => typeof id === 'string' && !!id.trim())
+    .map((id) => id.trim()))];
+  const mainId = mainIds[0];
+  const isMainSession = (row: SessionSummary) =>
+    mainIds.some((id) => row.id === id || row.lineageRoot === id);
+
+  const listed = sessions.filter((session) => session.id && session.messageCount !== 0);
+  // Collapse any listed rows that belong to the canonical main chat into one candidate.
+  const listedMain = listed.filter(isMainSession).reduce<SessionSummary | undefined>((best, row) => {
+    if (!best || row.lastActive > best.lastActive
+      || (row.lastActive === best.lastActive && row.id === mainId && best.id !== mainId)) return row;
+    return best;
+  }, undefined);
+  const others = listed.filter((row) => row !== listedMain && !isMainSession(row));
+
+  type Candidate = { session: SessionSummary; isMain: boolean };
+  const mainCandidate: Candidate | undefined = listedMain
+    ? { session: listedMain, isMain: true }
+    : mainId
+      ? {
+          session: {
+            id: mainId, title: MAIN_CHAT_TITLE, preview: '', startedAt: 0, lastActive: 0, messageCount: 1,
+            pinned: false, archived: false, running: false, model: '', source: 'gui',
+            cwd: '', gitRepoRoot: '', gitBranch: '',
+          },
+          isMain: true,
+        }
+      : undefined;
+  const ordered: Candidate[] = [
+    ...(mainCandidate ? [mainCandidate] : []),
+    ...others.map((session) => ({ session, isMain: false })),
+  ];
+  if (ordered.length > maxSessions) truncated = true;
+  const candidates = ordered.slice(0, maxSessions);
+  if (!candidates.length || !active()) {
     return { items: [], truncated, failedSessions: [] };
   }
 
@@ -164,8 +202,9 @@ export async function collectArtifacts(
   };
 
   const runLimited = limitedSearch(concurrency);
-  const settled = await runLimited(sessions, async (session): Promise<SessionResult | undefined> => {
+  const settled = await runLimited(candidates, async (candidate): Promise<SessionResult | undefined> => {
     if (!active()) return undefined;
+    const { session, isMain } = candidate;
     const collected: ArtifactItem[] = [];
     let sessionTruncated = false;
     let cursor: string | undefined;
@@ -188,7 +227,7 @@ export async function collectArtifacts(
         const text = rowText(row);
         if (!text) continue;
         const at = rowTimestampMs(row.timestamp) ?? session.lastActive;
-        const title = sessionTitle(session);
+        const title = isMain ? MAIN_CHAT_TITLE : sessionTitle(session);
         const drafts = extractArtifacts(text);
         for (const draft of drafts) {
           const ref = draft.ref ? { ...draft.ref, profile, sessionId: session.id } : undefined;
@@ -201,6 +240,7 @@ export async function collectArtifacts(
             sessionId: session.id,
             sessionTitle: title,
             at,
+            ...(isMain ? { isMain: true } : {}),
             ...(ref ? { ref } : {}),
             ...(draft.url ? { url: draft.url } : {}),
             ...(draft.code !== undefined ? { code: draft.code } : {}),
@@ -228,7 +268,7 @@ export async function collectArtifacts(
         || isArtifactsMethodNotFound(reason)) {
         throw new ArtifactsUnavailableError();
       }
-      failedSessions.push(sessions[i].id);
+      failedSessions.push(candidates[i].session.id);
       continue;
     }
     const value = outcome.value;
