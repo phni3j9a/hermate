@@ -14,6 +14,8 @@ import { useExecution, useSubagentTail, type UseExecutionResult } from './useExe
 type Action = () => Promise<ActionResult>;
 type Confirmation = Pick<ConfirmDialogProps, 'title' | 'body' | 'confirmIcon' | 'confirmLabel'> & { action: Action };
 const PAUSE_NOTE = '全セッションが対象です。実行中のサブエージェントは停止しません。';
+const EMPTY_TITLE = '実行中のアクティビティはありません';
+const ACTIVE_AUTOMATION = ['active', 'running', 'executing', 'in_progress', 'waiting', 'awaiting', 'awaiting_response', 'queued'];
 
 function Section<T extends { id: string } | { kind: string }>({ title, section, retry, action, children }: {
   title: string; section: SectionState<T[]>; retry: () => void; action?: React.ReactNode; children: (item: T) => React.ReactNode;
@@ -40,28 +42,34 @@ function Overview({ execution, saving, openDetail, confirm, resume, retry }: {
 }) {
   const { theme } = useTheme();
   const { subagents, processes, automation, delegation } = execution;
+  const idle = !execution.running && subagents.status === 'ready' && processes.status === 'ready'
+    && (automation.status === 'unavailable' || (automation.status === 'ready'
+      && !automation.data?.some(row => ACTIVE_AUTOMATION.includes(row.status))));
+  const showSubagents = !idle || !!subagents.data?.length;
+  const showProcesses = !idle || !!processes.data?.length;
   const showAutomation = automation.status !== 'unavailable' && (automation.status !== 'ready' || !!automation.data?.length);
-  const empty = !showAutomation && subagents.status === 'ready' && !subagents.data?.length
-    && processes.status === 'ready' && !processes.data?.length;
+  const compact = showSubagents || showProcesses || showAutomation;
   const stopAll = processes.status === 'ready' && processes.data?.some(p => p.running)
     ? <StopButton target="この会話のプロセス" label="すべて停止" pending={execution.pendingStop} disabled={saving}
         onPress={() => confirm({ title: 'すべて停止しますか？', confirmIcon: 'square', confirmLabel: 'すべて停止',
           body: 'この会話のバックグラウンドプロセスをすべて停止します。\n非同期の委任も中断されます。', action: execution.stopAll })} /> : null;
   return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 4 }}>
-    {empty ? <EmptyState icon="activity" title="実行中のアクティビティはありません" body="この会話の委任やプロセスを表示します。"
-      style={{ flex: 0, paddingHorizontal: 0, paddingVertical: 36 }} /> : <>
-      <Section title="サブエージェント" section={subagents} retry={retry}>
-        {agent => <SubagentSummary agent={agent} onPress={() => openDetail(agent.id)} />}
-      </Section>
-      <Section title="バックグラウンドプロセス" section={processes} retry={retry} action={stopAll}>
-        {process => <ProcessRow process={process} pending={execution.pendingKill.has(process.id)} disabled={saving}
-          onStop={() => confirm({ title: 'プロセスを停止しますか？', confirmIcon: 'square', confirmLabel: '停止',
-            body: process.command, action: () => execution.killProcess(process.id) })} />}
-      </Section>
-      {showAutomation && <Section title="自動化" section={automation} retry={retry}>
-        {row => <AutomationItem row={row} />}
-      </Section>}
-    </>}
+    {idle && (compact ? <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+      style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg, textAlign: 'center', paddingVertical: 8 }}>
+      {EMPTY_TITLE}
+    </Text> : <EmptyState icon="activity" title={EMPTY_TITLE} body="この会話の委任やプロセスを表示します。"
+      style={{ flex: 0, paddingHorizontal: 0, paddingVertical: 36 }} />)}
+    {showSubagents && <Section title="サブエージェント" section={subagents} retry={retry}>
+      {agent => <SubagentSummary agent={agent} onPress={() => openDetail(agent.id)} />}
+    </Section>}
+    {showProcesses && <Section title="バックグラウンドプロセス" section={processes} retry={retry} action={stopAll}>
+      {process => <ProcessRow process={process} pending={execution.pendingKill.has(process.id)} disabled={saving}
+        onStop={() => confirm({ title: 'プロセスを停止しますか？', confirmIcon: 'square', confirmLabel: '停止',
+          body: process.command, action: () => execution.killProcess(process.id) })} />}
+    </Section>}
+    {showAutomation && <Section title="自動化" section={automation} retry={retry}>
+      {row => <AutomationItem row={row} />}
+    </Section>}
     {delegation.status === 'ready' && delegation.data ? <View style={{ paddingHorizontal: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Text style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>新規委任を一時停止</Text>
@@ -106,7 +114,6 @@ export function ExecutionButton({ profile, sessionId, busy, live, open, setOpen,
     try { await Promise.all([execution.refresh(), tail.refresh()]); }
     finally { setRefreshing(false); }
   };
-  // The hook's per-operation flags cover the write; keep controls disabled until its follow-up read settles too.
   const run = async (action: Action) => {
     if (saving) return false;
     setSaving(true);
