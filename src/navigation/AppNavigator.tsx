@@ -49,9 +49,9 @@ import { AboutScreen } from '../features/settings/AboutScreen';
 import { ApiKeysScreen } from '../features/settings/ApiKeysScreen';
 import { ModelManageScreen } from '../features/settings/ModelManageScreen';
 import { ProvidersScreen } from '../features/settings/ProvidersScreen';
-import { RateLimitsScreen } from '../features/settings/RateLimitsScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
+import { UsageScreen } from '../features/usage/UsageScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
 import { VaultScreen } from '../features/vault/VaultScreen';
@@ -92,7 +92,7 @@ function HubScreens() {
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
         <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubUsage" component={RateLimitsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubUsage" component={UsageScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
     </InHub.Provider>
@@ -180,7 +180,7 @@ function MainTabs() {
           {/* Keep the inbox monitor running even when Agents isn't pinned. */}
           <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
           <Tab.Screen name="Connectors" component={ConnectorsScreen} />
-          <Tab.Screen name="UsageTab" component={RateLimitsScreen} />
+          <Tab.Screen name="UsageTab" component={UsageScreen} />
           <Tab.Screen name="SettingsTab" component={SettingsScreen} />
           <Tab.Screen name="Hub" component={HubScreens} />
         </Tab.Navigator>
@@ -305,7 +305,7 @@ export function AppNavigator() {
             <Stack.Screen name="VaultItem" component={VaultItemScreen} />
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
-            <Stack.Screen name="Usage" component={RateLimitsScreen} options={{ title: 'Usage' }} />
+            <Stack.Screen name="Usage" component={UsageScreen} options={{ title: 'Usage' }} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
             <Stack.Screen name="GroupNew" component={GroupNewScreen} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />
