@@ -1,7 +1,8 @@
 // #182 shared pure logic for the inline "memory / skill updated" chat notes.
 // Detection is independent of the tool-call display toggle: buildChatItems (history) and
 // liveFrame/liveItem (live tail) both feed tool completions through memoryNoteFromTool and
-// only keep successful, already-applied writes (never failures or staged/pending approvals).
+// only keep explicitly successful, already-applied writes (never failures, staged/pending
+// approvals, or transcript rows whose result was omitted).
 
 export type MemoryNoteKind = 'memory' | 'skill';
 
@@ -115,16 +116,24 @@ function resultStaged(record: Rec): boolean {
   return false;
 }
 
+function resultSucceeded(record: Rec): boolean {
+  // Hermes memory_tool / skill_manager_tool success results are JSON with `"success": true`.
+  // Missing/empty tool results (e.g. compacted session.transcript tool rows) are not success.
+  return record.success === true || record.ok === true;
+}
+
 /**
  * Detect whether a completed tool call is a successful memory/skill update.
  * `result` may be a `tool.complete` event payload, a stored transcript tool row, a ToolItem-like
  * object, or a raw JSON result string. Returns 'memory' | 'skill' | null.
  *
- * Success requires: no existing toolResult failure flags (`is_error`, `error`, failed status,
- * non-zero exit code) and no JSON result with `success: false` / `ok: false`. Staged/pending
- * approval results (`staged: true`, `pending_id`, pending status) return null because nothing
- * was written yet. `args` is accepted for callers/future action-level filters; the current
- * decision is shape-independent (any successful memory / skill_manage action counts).
+ * Success requires an explicit `success: true` (or `ok: true`) in the result record(s), and no
+ * existing toolResult failure flags (`is_error`, `error`, failed status, non-zero exit code) or
+ * JSON result with `success: false` / `ok: false`. Staged/pending approval results (`staged: true`,
+ * `pending_id`, pending status) return null because nothing was written yet. A tool row without a
+ * result (Hermes' compact `session.transcript` omits `memory` tool output) also returns null.
+ * `args` is accepted for callers/future action-level filters; the current decision is
+ * shape-independent (any successful memory / skill_manage action counts).
  */
 export function memoryNoteFromTool(name: unknown, args: unknown, result: unknown): MemoryNoteKind | null {
   const kind = memoryToolKind(name);
@@ -136,7 +145,7 @@ export function memoryNoteFromTool(name: unknown, args: unknown, result: unknown
   for (const record of records) {
     if (resultFailed(record) || resultStaged(record)) return null;
   }
-  return kind;
+  return records.some(resultSucceeded) ? kind : null;
 }
 
 /** Build the deduped note for a completed tool call; `key` is `mem:<toolId>` (null without an id). */

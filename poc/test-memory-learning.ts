@@ -181,6 +181,19 @@ assert.deepEqual(degreesOf(graph.edges), {
   'moon-library-guide': 2, 'star-storytelling': 1,
   'memory:memory:0:abc123def456': 2, 'memory:profile:1:fff000fff000': 1,
 });
+// Ids that collide with Object.prototype keys are ordinary graph node ids.
+const protoDegrees = degreesOf([
+  { source: 'constructor', target: 'toString' },
+  { source: 'constructor', target: '__proto__' },
+  { source: '__proto__', target: 'normal' },
+]);
+assert.equal(protoDegrees.constructor, 2);
+assert.equal(protoDegrees.toString, 1);
+assert.equal(protoDegrees['__proto__'], 2);
+assert.equal(protoDegrees.normal, 1);
+assert.equal(protoDegrees.hasOwnProperty, undefined);
+assert.equal(Object.hasOwn(protoDegrees, '__proto__'), true);
+assert.deepEqual(degreesOf([]), {});
 assert.equal(adjacentEdges(graph.edges, 'moon-library-guide').length, 2);
 assert.equal(adjacentEdges(graph.edges, 'nope').length, 0);
 assert.deepEqual(clustersForItems(graph.items), [{ category: 'library', count: 2 }, { category: 'memory', count: 2 }]);
@@ -203,7 +216,7 @@ assert.equal(shouldRefreshAfterMemoryError(staleDetailErr), true);
 assert.equal(memoryGraphPath('default profile'), '/api/learning/graph?profile=default%20profile');
 assert.equal(memoryNodePath('default', 'a/b c'), '/api/learning/node?id=a%2Fb%20c&profile=default');
 
-interface RecordedCall { path: string; method: string; body?: unknown }
+interface RecordedCall { path: string; method: string; body?: unknown; headers?: Record<string, string> }
 function stubClient(handler: (path: string, init?: RequestInit) => unknown) {
   const calls: RecordedCall[] = [];
   const client = {
@@ -212,7 +225,9 @@ function stubClient(handler: (path: string, init?: RequestInit) => unknown) {
       if (typeof init?.body === 'string') {
         try { body = JSON.parse(init.body); } catch { body = init.body; }
       }
-      calls.push({ path, method: (init?.method ?? 'GET').toUpperCase(), body });
+      const headers = init?.headers === undefined ? undefined
+        : Object.fromEntries(new Headers(init.headers).entries());
+      calls.push({ path, method: (init?.method ?? 'GET').toUpperCase(), body, ...(headers && { headers }) });
       return handler(path, init);
     },
   };
@@ -229,23 +244,29 @@ function stubClient(handler: (path: string, init?: RequestInit) => unknown) {
   });
   const fetched = await fetchMemoryGraph(client as never, 'default');
   assert.equal(fetched.items.length, 4);
-  assert.deepEqual(calls.at(-1), { path: '/api/learning/graph?profile=default', method: 'GET', body: undefined });
+  assert.deepEqual(calls.at(-1), {
+    path: '/api/learning/graph?profile=default', method: 'GET', body: undefined,
+    headers: { 'cache-control': 'no-store', pragma: 'no-cache' },
+  });
   const detail = await fetchMemoryNode(client as never, 'default', 'moon-library-guide');
   assert.equal(detail.content, '# guide');
   assert.deepEqual(calls.at(-1), {
     path: '/api/learning/node?id=moon-library-guide&profile=default', method: 'GET', body: undefined,
+    headers: { 'cache-control': 'no-store', pragma: 'no-cache' },
   });
   const edited = await editMemoryNode(client as never, 'default', 'moon-library-guide', 'new content');
   assert.deepEqual(edited, { ok: true, message: 'done' });
   assert.deepEqual(calls.at(-1), {
     path: '/api/learning/node?profile=default', method: 'PUT',
     body: { id: 'moon-library-guide', content: 'new content', profile: 'default' },
+    headers: { 'content-type': 'application/json' },
   });
   const deleted = await deleteMemoryNode(client as never, 'default', 'moon-library-guide');
   assert.deepEqual(deleted, { ok: true, message: 'done' });
   assert.deepEqual(calls.at(-1), {
     path: '/api/learning/node?profile=default', method: 'DELETE',
     body: { id: 'moon-library-guide', profile: 'default' },
+    headers: { 'content-type': 'application/json' },
   });
 }
 
@@ -461,6 +482,16 @@ assert.equal(shouldRefreshAfterMemoryError({ status: 400 }), false);
     [node, 'PUT', JSON.stringify({ id: 'x', content: 'c', profile: 'default' })],
     [`${node}?profile=${T}`, 'PUT', 'not json'],
     [`${node}?profile=${T}`, 'PUT', '[]'],
+    // Non-string bodies (objects / binary / form data) are never valid JSON write bodies.
+    [`${node}?profile=${T}`, 'PUT', { id: 'x', content: 'c', profile: T }],
+    [`${node}?profile=${T}`, 'DELETE', { id: 'x', profile: T }],
+    [node, 'PUT', { id: 'x', content: 'c', profile: T }],
+    [`${node}?profile=${T}`, 'PUT', new Blob([putOk])],
+    [`${node}?profile=${T}`, 'PUT', new ArrayBuffer(8)],
+    [`${node}?profile=${T}`, 'PUT', new Uint8Array(8)],
+    [`${node}?profile=${T}`, 'PUT', new FormData()],
+    [`${node}?profile=${T}`, 'DELETE', new URLSearchParams({ profile: T })],
+    [`${node}?profile=${T}`, 'PUT', 42],
     [`${node}?profile=${T}`, 'POST', putOk],
     [`${node}?profile=${T}`, 'GET', undefined],
     [`${node}?profile=${T}&x=1`, 'PUT', putOk],
@@ -552,9 +583,33 @@ assert.equal(memoryNoteFromTool('memory', args, { result_text: memorySuccess }),
 assert.equal(memoryNoteFromTool('memory', args, { output: memorySuccess }), 'memory');
 assert.equal(memoryNoteFromTool('memory', args, { text: memorySuccess }), 'memory');
 assert.equal(memoryNoteFromTool('memory', args, { result: { success: true, done: true } }), 'memory');
+assert.equal(memoryNoteFromTool('memory', args, { result: { ok: true } }), 'memory');
+assert.equal(memoryNoteFromTool('memory', args, { result: memorySuccess }), 'memory');
 assert.equal(memoryNoteFromTool('skill_manage', {}, { result_text: skillSuccess }), 'skill');
+assert.equal(memoryNoteFromTool('skill_manage', {}, { result: { success: true, message: 'ok' } }), 'skill');
+// Real transcript projection includes `content` for skill_manage rows (memory rows omit it).
+assert.equal(memoryNoteFromTool('skill_manage', {}, {
+  role: 'tool', name: 'skill_manage', content: JSON.stringify({ success: true }),
+}), 'skill');
 assert.equal(memoryNoteFromTool('read_file', args, { result_text: memorySuccess }), null);
 assert.equal(memoryNoteFromTool('', args, { result_text: memorySuccess }), null);
+
+// Missing/empty tool results (e.g. Hermes' compact session.transcript omits memory results)
+// must not count as success: only an explicit success in the result produces a note.
+for (const omitted of [
+  undefined,
+  null,
+  {},
+  { role: 'tool', name: 'memory', tool_call_id: 'call-mem' },
+  { role: 'tool', name: 'memory', tool_call_id: 'call-mem', text: '' },
+  { role: 'tool', name: 'memory', tool_call_id: 'call-mem', text: 'Entry added.' },
+  { output: 'Entry added.' },
+  { result: {} },
+  { result: { message: 'Entry added.' } },
+]) {
+  assert.equal(memoryNoteFromTool('memory', args, omitted), null, `omitted ${String(omitted && JSON.stringify(omitted))}`);
+  assert.equal(memoryNoteFromTool('skill_manage', {}, omitted), null, `omitted skill ${String(omitted && JSON.stringify(omitted))}`);
+}
 
 // Failures: existing toolResult flags + success:false / ok:false / error.
 for (const failed of [
@@ -665,6 +720,24 @@ const failedBot = failedOn.filter((i) => i.kind === 'bot')[0];
 assert(failedBot.kind === 'bot');
 assert(!('memoryNotes' in failedBot));
 assert.deepEqual(failedOn.filter((i) => i.kind !== 'day').map((i) => i.key), ['20', '24']);
+
+// Real transcript projection omits memory tool results: that row yields no note, while a
+// skill_manage row whose content carries {"success":true} still notes.
+const omittedRows: TranscriptMessage[] = [
+  { row_id: 25, role: 'user', text: 'メモして', timestamp: ts },
+  { row_id: 26, role: 'assistant', text: '', timestamp: ts, tool_calls: [
+    { id: 'call-mem-omitted', function: { name: 'memory', arguments: JSON.stringify(args) } },
+    { id: 'call-skill-content', function: { name: 'skill_manage', arguments: '{}' } },
+  ] },
+  { row_id: 27, role: 'tool', tool_call_id: 'call-mem-omitted', name: 'memory', args, timestamp: ts },
+  { row_id: 28, role: 'tool', tool_call_id: 'call-skill-content', name: 'skill_manage',
+    args: {}, content: JSON.stringify({ success: true }), timestamp: ts },
+  { row_id: 29, role: 'assistant', text: 'メモしました。', timestamp: ts },
+];
+const omittedOn = buildChatItems(omittedRows, now, MEM);
+const omittedBot = omittedOn.filter((i) => i.kind === 'bot')[0];
+assert(omittedBot.kind === 'bot');
+assert.deepEqual(omittedBot.memoryNotes, [{ key: 'mem:call-skill-content', kind: 'skill' }]);
 
 // A tool activity-only turn (no answer text) becomes a metaOnly bot only when notes exist.
 const noteOnlyRows: TranscriptMessage[] = [
@@ -919,6 +992,16 @@ function demoMemoryClient(backend: DemoBackend) {
   const picnicSnap = backend.rpc('session.resume', { session_id: 'demo-picnic', profile: 'default' }) as {
     messages: TranscriptMessage[];
   };
+  // The last row is a normal assistant reply so the sidebar/list preview shows text, not tool JSON.
+  const lastPicnicRow = picnicSnap.messages.at(-1);
+  assert.equal(lastPicnicRow?.role, 'assistant');
+  assert.match(String(lastPicnicRow?.text ?? ''), /メモに保存/);
+  const sessionsBody = await backend.http('/api/sessions?profile=default').json() as {
+    sessions: { id: string; preview?: string }[];
+  };
+  const picnicSummary = sessionsBody.sessions.find((row) => row.id === 'demo-picnic');
+  assert.equal(picnicSummary?.preview, lastPicnicRow?.text);
+  assert.doesNotMatch(picnicSummary?.preview ?? '', /\{"success"/);
   const picnicOn = buildChatItems(picnicSnap.messages, new Date(), MEM);
   const picnicBot = picnicOn.filter((i) => i.kind === 'bot').at(-1);
   assert(picnicBot?.kind === 'bot');

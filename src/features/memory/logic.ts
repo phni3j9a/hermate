@@ -135,7 +135,8 @@ export function filterMemoryItems(
 
 /** Degree (number of incident edges) per node id; nodes without edges are omitted (treat as 0). */
 export function degreesOf(edges: readonly MemoryEdge[]): Record<string, number> {
-  const degrees: Record<string, number> = {};
+  // Null prototype so ids like "constructor" / "toString" / "__proto__" are ordinary keys.
+  const degrees: Record<string, number> = Object.create(null);
   for (const edge of edges) {
     degrees[edge.source] = (degrees[edge.source] ?? 0) + 1;
     degrees[edge.target] = (degrees[edge.target] ?? 0) + 1;

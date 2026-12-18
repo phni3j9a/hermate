@@ -99,6 +99,10 @@ function jsonInit(method: string, body: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
+// Keep Android OkHttp's disk cache from persisting (or serving stale) memory graph/detail bodies.
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store', Pragma: 'no-cache' } as const;
+const noStoreInit = (): RequestInit => ({ headers: { ...NO_STORE_HEADERS } });
+
 // ---------------------------------------------------------------- error helpers
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -482,7 +486,7 @@ function normalizeMutationResult(raw: unknown, context: 'edit' | 'delete'): Memo
 export async function fetchMemoryGraph(client: MemoryClient, profile: string): Promise<MemoryGraph> {
   let raw: unknown;
   try {
-    raw = await client.requestJson<unknown>(memoryGraphPath(profile));
+    raw = await client.requestJson<unknown>(memoryGraphPath(profile), noStoreInit());
   } catch (error) {
     if (isRouteUnavailable(error, 'graph')) {
       throw error instanceof MemoryUnavailableError ? error : new MemoryUnavailableError();
@@ -501,7 +505,7 @@ export async function fetchMemoryNode(
   if (!nodeId) throw new MemoryRequestError('validation', '項目を選択してください');
   let raw: unknown;
   try {
-    raw = await client.requestJson<unknown>(memoryNodePath(profile, nodeId));
+    raw = await client.requestJson<unknown>(memoryNodePath(profile, nodeId), noStoreInit());
   } catch (error) {
     if (isRouteUnavailable(error, 'detail')) {
       throw error instanceof MemoryUnavailableError ? error : new MemoryUnavailableError();

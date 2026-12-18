@@ -136,11 +136,13 @@ const isUpdatesBody = (body: unknown) => {
     return !!v && typeof v === 'object' && Object.keys(v).length === 1 && !!u && typeof u === 'object' && !Array.isArray(u);
   } catch { return false; }
 };
-/** The body's `profile` for a learning-node write: absent/null (query pins it), 'test' (same as TEST_PROFILE), or invalid. */
+/** The body's `profile` for a learning-node write: JSON-string object only (non-string bodies are invalid);
+ *  absent/null (query pins it), 'test' (same as TEST_PROFILE), or invalid. */
 const learningBodyProfile = (body: unknown): 'absent' | 'test' | 'invalid' => {
   if (body == null) return 'absent';
+  if (typeof body !== 'string') return 'invalid';
   try {
-    const v: unknown = typeof body === 'string' ? JSON.parse(body) : body;
+    const v: unknown = JSON.parse(body);
     if (!v || typeof v !== 'object' || Array.isArray(v)) return 'invalid';
     const profile = (v as { profile?: unknown }).profile;
     if (profile == null) return 'absent';
@@ -157,8 +159,9 @@ export function cronJobOfWrite(path: string): string | null {
  * - POST of `CHAT_UPLOAD_PATH?profile=<TEST_PROFILE>` and `AUDIO_TRANSCRIBE_PATH?profile=<TEST_PROFILE>`
  * - PUT of `CONFIG_PATH?profile=<TEST_PROFILE>` with a JSON object body that names no `profile`
  * - PUT/DELETE of `LEARNING_NODE_PATH` when the profile Hermes will use is `<TEST_PROFILE>`: the JSON
- *   body's `profile` is `<TEST_PROFILE>` (Hermes prefers body.profile over the query), or with no body
- *   profile a single `?profile=<TEST_PROFILE>` query; extra query params/conflicting profiles are refused
+ *   string body's `profile` is `<TEST_PROFILE>` (Hermes prefers body.profile over the query), or with no body
+ *   profile a single `?profile=<TEST_PROFILE>` query; extra query params/conflicting profiles and non-string
+ *   bodies (Blob/ArrayBuffer/FormData/...) are refused
  * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.

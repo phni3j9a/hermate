@@ -122,6 +122,7 @@ export function fixtures() {
   appendRow(picnic, { role: 'tool', tool_call_id: 'demo-picnic-memory', name: 'memory', context: '持ち物メモを保存',
     args: picnicMemoryArgs, timestamp: picnic.started_at + 3, text: JSON.stringify({ success: true, done: true, target: 'memory',
       message: 'Entry added.', entry_count: 4, usage: { memory: 62 }, note: 'Write saved.' }) });
+  appendRow(picnic, { role: 'assistant', text: '持ち物をメモに保存しました。', timestamp: picnic.started_at + 4 });
   const chats = [
     // default — 月面図書館
     approval,
