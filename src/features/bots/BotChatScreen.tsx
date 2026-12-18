@@ -14,7 +14,7 @@ import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } fro
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
+import { buildChatItems, mergeTranscriptPage, openCanonicalChat, readChatPage, type ChatDisplayOptions, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -22,6 +22,7 @@ import type { CanonicalPendingAdmission, CanonicalSnapshot, StoredTranscriptResu
 import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
+import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
@@ -51,9 +52,10 @@ import { SlashCompletions } from '../chat/thread/SlashCompletions';
 import { friendlyError } from '../chat/thread/format';
 import { useCopy } from '../chat/thread/hooks';
 import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-model-handoff';
-import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
+import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
+import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, stripTailDetails, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -69,7 +71,8 @@ import { JUMP_BUTTON_GAP, JUMP_BUTTON_SIZE, JumpToLatest, useJumpToLatest } from
 import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
 import { orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
-import type { Loose } from './live-turn';
+import type { DetailTool, Loose } from './live-turn';
+import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -410,6 +413,12 @@ interface BotConversationProps {
 
 function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
   const { profile } = conversation;
+  // #168: the two Settings display toggles; frames read the latest through a ref so the listener stays stable.
+  const prefs = usePrefs();
+  const displayOpts = useMemo<ChatDisplayOptions>(() => ({ showToolCalls: prefs.showToolCalls, showThinking: prefs.showThinking }),
+    [prefs.showToolCalls, prefs.showThinking]);
+  const displayOptsRef = useRef(displayOpts);
+  displayOptsRef.current = displayOpts;
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
   const initialKind = initial.kind;
@@ -439,6 +448,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     rows: TranscriptMessage[]; cursor: string | null; sessionId: string | null;
   }>({ rows: [], cursor: null, sessionId: null });
   const { rows, cursor } = history;
+  const [expandedTools, setExpandedTools] = useState(() => new Set<string>());
+  const toggleTools = useCallback((key: string) => setExpandedTools((old) => toggleToolKeys(old, [key])), []);
+  const [toolKey, setToolKey] = useState<{ itemKey: string; id: string } | null>(null);
+  const lastDetail = useRef<ToolPart | null>(null);
+  const openTool = useCallback((itemKey: string, tool: DetailTool) => {
+    lastDetail.current = toToolPart(tool);
+    setToolKey({ itemKey, id: tool.key });
+  }, []);
   const [liveStoredId, setLiveStoredId] = useState<string | null>(null);
   const [older, setOlder] = useState(false);
   const [tail, setTail] = useState<Tail[]>([]);
@@ -499,6 +516,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const canContinueRef = useRef(false);
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
+  // #168: toggles can change mid-turn; drop raw live detail for options now OFF so OFF never holds it.
+  useEffect(() => { setTail((t) => stripTailDetails(t, displayOpts)); }, [displayOpts]);
   const baseRef = useRef<ChatItem[]>([]);
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
@@ -555,11 +574,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     // reading through hidden pages takes a while: a newer load that finished first must not be overwritten
     if (!res || seq !== loadSeq.current) return;
     const page = res.rows;
-    const first = page.find((r) => r.row_id != null)?.row_id;
     setHistory((old) => {
-      if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
-        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page],
-          cursor: old.rows.some((r) => r.row_id != null && r.row_id < first) ? old.cursor : res.cursor };
+      if (!fresh && old.sessionId === owner) {
+        const merged = mergeTranscriptPage(old.rows, page);
+        if (merged) return { ...old, rows: merged.rows, cursor: merged.keptOlder ? old.cursor : res.cursor };
+      }
       return { ...res, sessionId: owner };
     });
     setTail((t) => settleTail(t, page, settled, fresh));
@@ -720,6 +739,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         sid.current = id;
         setRuntimeSessionId(writable ? id ?? null : null);
         storedSid.current = owner;
+        setExpandedTools(new Set());
+        setToolKey(null);
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
         setTail((t) => t.filter((x) => x.t !== 'live' && x.t !== 'sent'));
@@ -841,7 +862,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           setBusy(true);
         }
         const ts = Date.now() / 1000;
-        setTail((t) => frameTail(t, id, type, p, ts));
+        setTail((t) => frameTail(t, id, type, p, ts, displayOptsRef.current));
         break;
       }
       case 'message.complete':
@@ -1178,7 +1199,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     else setText((v) => v ? `${value}\n${v}` : value);
   }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash, literal]);
 
-  const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
+  const base = useMemo(() => buildChatItems(rows, new Date(), displayOpts), [rows, displayOpts]);
   baseRef.current = base;
 
   /** Open the long-press sheet for a user message; persisted rows resolve their boundary from a fresh resume
@@ -1307,13 +1328,29 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         list.push({ kind: 'user', key: 'mine:' + x.key, text: x.text, wire: x.wire, attachments: x.attachments, ...(x.problem && { problem: x.problem, sub: x.key }) });
       } else {
         const item = liveItem(x);
-        if (item) list.push(item);
+        if (!item) continue;
+        // Settings can change while this conversation is still mounted behind another tab.
+        if (!displayOpts.showToolCalls && item.tools) delete item.tools;
+        if (!displayOpts.showThinking && item.thinking) delete item.thinking;
+        // Active detail rows have their own progress. Keep independent status updates and the wait between calls.
+        if (!x.compacting && !x.generating && !x.subagents.length &&
+          (item.tools?.some((t) => !t.done) || (item.thinking && !item.thinkingDone))) item.status = undefined;
+        list.push(item);
       }
     }
     for (const n of notes) list.push({ kind: 'notice', key: n.key, text: n.text });
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
     return list.reverse(); // newest first for the inverted list
-  }, [base, tail, notes, cards]);
+  }, [base, tail, notes, cards, displayOpts]);
+  const detail = useMemo(() => {
+    if (!toolKey) return null;
+    // Tool IDs can be reused across turns: resolve newest-first (live tail before history) via a single pass.
+    const tool = findOpenTool(data, toolKey);
+    return tool ? toToolPart(tool) : null;
+  }, [data, toolKey]);
+  // The matching transcript row may arrive a frame after the live turn disappears.
+  useEffect(() => { if (detail || !toolKey) lastDetail.current = detail; }, [detail, toolKey]);
+  useEffect(() => { if (!displayOpts.showToolCalls) setToolKey(null); }, [displayOpts.showToolCalls]);
   const list = useRef<FlatList<Row>>(null);
   // A search query from global search seeds only this mount; conversation switches remount the body.
   const seeded = initialSearchQuery?.trim() ?? '';
@@ -1322,7 +1359,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const jump = useJumpToLatest(list, reading.props);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
+    return q ? data.flatMap((r, i) => ((r.kind === 'user' || (r.kind === 'bot' && !r.metaOnly)) && r.text.toLowerCase().includes(q) ? [i] : [])) : [];
   }, [query, data]);
   const pos = Math.min(hit, hits.length - 1), index = hits[pos], highlight = data[index]?.key;
   const retryScroll = useRef<ReturnType<typeof setTimeout>>(undefined), retries = useRef(0);
@@ -1351,8 +1388,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // The copy / regenerate row goes under the newest Bot turn once it has finished. A routine's result has no
   // prompt of the person's to send again.
   const { lastBot, regenFrom } = useMemo(() => {
-    const i = data.findIndex((x) => x.kind === 'bot');
-    const botItem = data[i], before = data.slice(i + 1).find((x) => x.kind === 'user' || x.kind === 'bot');
+    const i = data.findIndex((x) => x.kind === 'bot' && !x.metaOnly);
+    const botItem = data[i], before = data.slice(i + 1).find((x) => x.kind === 'user' || (x.kind === 'bot' && !x.metaOnly));
     return { lastBot: botItem?.kind === 'bot' && !botItem.live ? botItem.key : undefined,
       regenFrom: botItem?.kind === 'bot' && !botItem.routine && before?.kind === 'user' ? before : undefined };
   }, [data]);
@@ -1392,11 +1429,12 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
         const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
-        return <BotTurn profile={profile} sessionId={sessionId}
+        return <BotTurn profile={profile} sessionId={sessionId} expanded={expandedTools.has(item.key)}
+          onToggleTools={toggleTools} onTool={openTool}
           highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
+  }, [who, profile, liveStoredId, history.sessionId, expandedTools, toggleTools, openTool, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
@@ -1491,7 +1529,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
-  const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu;
+  const suppressed = search || sidebarOpen || !!selection || !!toolKey || contextOpen || modelChoiceOpen || draft.menu;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
   const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending
@@ -1699,6 +1737,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         </Tap>)}
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
+      {displayOpts.showToolCalls ? <ToolDetailSheet tool={toolKey ? detail ?? lastDetail.current : null} onClose={() => setToolKey(null)} /> : null}
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />

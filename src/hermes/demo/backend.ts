@@ -2,11 +2,17 @@
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import {
-  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
+  appendRow, bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
 } from './data';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
+interface DemoLiveTool {
+  id: string; name: string; label: string; args: Record<string, unknown>; output: string;
+  progress?: string; failed?: boolean; exitCode?: number;
+  started?: boolean; completed?: boolean;
+}
+interface DemoLiveScript { reasoning: string; emittedReasoning: string; tools: DemoLiveTool[] }
 const summary = (c: Conversation) => ({
   id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source,
   last_active: c.messages.at(-1)?.timestamp ?? c.started_at, started_at: c.started_at, message_count: c.messages.length,
@@ -55,6 +61,7 @@ export class DemoBackend {
   private timers = new Map<string, ReturnType<typeof setInterval>>();
   private profileState = new Map<string, ProfileState>();
   private reasoning = new Map<string, string>();
+  private scripts = new Map<string, DemoLiveScript>();
   private jobs: JobRecord[] = [];
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
@@ -91,6 +98,7 @@ export class DemoBackend {
   dispose() {
     for (const timer of this.timers.values()) clearInterval(timer);
     this.timers.clear();
+    this.scripts.clear();
     this.dispatch = () => {};
   }
   private chat(id: unknown) {
@@ -118,7 +126,21 @@ export class DemoBackend {
   private finish(c: Conversation, text: string, status: 'complete' | 'interrupted' = 'complete') {
     clearInterval(this.timers.get(c.id));
     this.timers.delete(c.id);
-    c.append('assistant', text);
+    const script = this.scripts.get(c.id);
+    this.scripts.delete(c.id);
+    if (script) {
+      const tools = script.tools.filter((tool) => tool.started);
+      if (script.emittedReasoning || tools.length) {
+        appendRow(c, { role: 'assistant', text: '', ...(script.emittedReasoning && { reasoning: script.emittedReasoning }),
+          ...(tools.length && { tool_calls: tools.map((tool) => ({ id: tool.id, function: { name: tool.name, arguments: JSON.stringify(tool.args) } })) }) });
+        for (const tool of tools) {
+          if (!tool.completed) continue;
+          appendRow(c, { role: 'tool', tool_call_id: tool.id, name: tool.name, context: tool.label, args: tool.args, text: tool.output,
+            ...(tool.failed && { is_error: true, exit_code: tool.exitCode ?? 1 }) });
+        }
+      }
+      appendRow(c, { role: 'assistant', text });
+    } else c.append('assistant', text);
     const admission_id = c.admission || undefined;
     c.admission = '';
     this.emit(c, { type: 'session.usage', payload: { provider, context_tokens: 128, context_length: 8192 } });
@@ -132,27 +154,74 @@ export class DemoBackend {
     c.append('user', text, submission);
     if (!c.title) c.title = text.slice(0, 32);
     const parts = ['メッセージを', '受け取りました。', '\n\nこれは', 'オフラインの', 'デモ返信です。', '会話は', 'デモを終了すると', '消えます。'];
+    // #168: demo turns stream reasoning + tool activity (one success, one failure), and finish() stores matching rows.
+    const stamp = `${c.id}-${c.generation}`;
+    const script: DemoLiveScript = {
+      reasoning: '月面図書館の案内板と蔵書目録を確認して、返事をまとめます。',
+      emittedReasoning: '',
+      tools: [
+        { id: `${stamp}-read`, name: 'read_file', label: '案内板を確認', args: { path: '月面図書館/案内.md' },
+          progress: '案内板を読んでいます', output: '月面図書館は毎週金曜の夜に読み聞かせ会を開いています。' },
+        { id: `${stamp}-missing`, name: 'terminal', label: '閉架目録を確認', args: { command: 'cat /moon/library/閉架目録.txt' },
+          output: '閉架目録は見つかりませんでした', failed: true, exitCode: 2 },
+      ],
+    };
+    this.scripts.set(c.id, script);
+    const steps: (() => void)[] = [];
+    const half = Math.ceil(script.reasoning.length / 2);
+    steps.push(() => {
+      const text = script.reasoning.slice(0, half);
+      script.emittedReasoning += text;
+      this.emit(c, { type: 'reasoning.delta', payload: { text } });
+    });
+    steps.push(() => this.emit(c, { type: 'thinking.delta', payload: { text: '(•‿•) pondering...' } }));
+    steps.push(() => {
+      const text = script.reasoning.slice(half);
+      script.emittedReasoning += text;
+      this.emit(c, { type: 'reasoning.delta', payload: { text } });
+    });
+    for (const tool of script.tools) {
+      const labels = [{ kind: 'tool' as const, app: '', action: '', emoji: '', text: tool.label, name: tool.name }];
+      steps.push(() => {
+        tool.started = true;
+        this.emit(c, { type: 'tool.start', payload: { tool_id: tool.id, name: tool.name, args: tool.args, labels } });
+      });
+      if (!tool.failed && tool.progress) {
+        steps.push(() => this.emit(c, { type: 'tool.progress', payload: { tool_id: tool.id, name: tool.name, message: tool.progress, percent: 50 } }));
+      }
+      steps.push(() => {
+        tool.completed = true;
+        this.emit(c, { type: 'tool.complete', payload: { tool_id: tool.id, name: tool.name, result_text: tool.output,
+          ...(tool.failed ? { result: { exit_code: tool.exitCode ?? 1, output: tool.output } } : {}) } });
+      });
+    }
     // Let the admission receipt reach both chat reducers before the first event.
-    let i = 0;
+    let step = 0;
     this.timers.set(c.id, setInterval(() => {
-      if (!i) {
+      if (!step) {
         this.emit(c, { type: 'session.title', payload: { session_id: c.id, title: c.title } });
         this.emit(c, { type: 'message.start', payload: {} });
       }
-      if (i < parts.length) this.emit(c, { type: 'message.delta', payload: { text: parts[i++] } });
-      else this.finish(c, parts.join(''));
+      if (step < steps.length) steps[step++]();
+      else if (step < steps.length + parts.length) {
+        const i = step++ - steps.length;
+        this.emit(c, { type: 'message.delta', payload: { text: parts[i] } });
+      } else this.finish(c, parts.join(''));
     }, 120));
     return { status: 'started', admission_id: c.admission, execution_generation: c.generation };
   }
   private compress(c: Conversation, data: Record<string, unknown>) {
     const focus = typeof data.focus === 'string' ? data.focus.trim() : '';
     const visible = c.messages.filter(m => m.row_kind !== 'compaction');
+    // Keep the newest turn from its last user prompt through the answer (a demo answer turn is 5 rows).
+    let keepStart = visible.length;
+    for (let i = visible.length - 1; i >= 0; i--) if (visible[i].role === 'user') { keepStart = i; break; }
+    if (keepStart === visible.length) keepStart = Math.max(0, visible.length - 2);
+    const older = visible.slice(0, keepStart), keep = visible.slice(keepStart);
     if (focus.startsWith('--preview')) {
-      const removed = Math.max(0, visible.length - 2);
-      return { status: 'preview', lines: [`${removed} 件の古いメッセージを要約して短くします。`, `直近 ${Math.min(2, visible.length)} 件はそのまま残ります。`] };
+      return { status: 'preview', lines: [`${older.length} 件の古いメッセージを要約して短くします。`, `直近 ${keep.length} 件はそのまま残ります。`] };
     }
-    if (visible.length < 4) return { status: 'noop', message_count: visible.length };
-    const older = visible.slice(0, -2), keep = visible.slice(-2);
+    if (older.length < 2) return { status: 'noop', message_count: visible.length };
     const lastOld = older[older.length - 1];
     const compaction = { row_kind: 'compaction', role: 'user', display_kind: 'hidden', timestamp: now(), display_metadata: undefined,
       row_id: typeof lastOld?.row_id === 'number' ? lastOld.row_id : Math.max(0, ...older.map(m => m.row_id ?? 0)),

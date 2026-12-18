@@ -1,6 +1,8 @@
 import type { ProfileRow } from '../transport/client';
 import type { CanonicalSnapshot, TranscriptMessage } from '../vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../../features/chat/logic/attachments';
+import { transcriptText } from '../../features/chat/logic/thread';
+import { terminalExitCode, toolArgs } from '../../features/chat/thread/format';
 import { canonicalIds } from './roster';
 
 export interface ChatDeps {
@@ -39,23 +41,53 @@ export function parseRoutineDelivery(text: string): RoutineDelivery | null {
   const jobName = /scheduled routine "([^"]+)"/i.exec(line)?.[1] ?? '';
   return { jobName, title: jobName || 'ルーティン', body: rest.join('\n').trim() };
 }
+/** The two independent Bot Chat display toggles (Settings > 表示). Defaults are both off. */
+export interface ChatDisplayOptions { showToolCalls: boolean; showThinking: boolean }
+export const DISPLAY_OFF: ChatDisplayOptions = { showToolCalls: false, showThinking: false };
+export interface ToolItem {
+  key: string; name: string; label: string; done: boolean; failed?: boolean;
+  args?: unknown; output?: string; exitCode?: number | null;
+}
+const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' ? v as Record<string, unknown> : {};
+/** Keeps the useful status of a stored or live tool result: output as shown, terminal exit code, failure. */
+export function toolResult(name: string, output: string, row: unknown) {
+  const fields = record(row), result = fields.result ?? output;
+  const data = record(typeof result === 'string' && result.trimStart().startsWith('{') ? toolArgs(result) : result);
+  const exitCode = terminalExitCode(fields) ?? terminalExitCode(data) ?? (name === 'terminal' && result !== output ? terminalExitCode(output) : null);
+  const failed = !!exitCode || [fields, data].some((v) => v.is_error || v.error || ['error', 'failed', 'failure', 'timeout'].includes(String(v.status).toLowerCase()));
+  return { output, exitCode, failed };
+}
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[]; /** shown as its invocation (`/work …`) */ skill?: true }
-  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; live?: boolean; status?: string }
+  // `tools` / `thinking` only exist when their toggle is on and the turn has content. `metaOnly`: no answer text at
+  // all (an interrupted tool/reasoning-only turn); `key` is `meta:<row>` and never a branch/regenerate anchor.
+  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools?: ToolItem[]; thinking?: string; thinkingDone?: boolean; metaOnly?: true; live?: boolean; status?: string }
   | { kind: 'notice'; key: string; text: string; ts?: number };
 function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
     ? r.content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '');
 }
-export function classifyRow(r: TranscriptMessage): 'user' | 'assistant' | 'routine' | 'notice' | 'skip' {
+/** An assistant row's stored reasoning sidecar (`reasoning` or `reasoning_content`), strings only. */
+export function rowReasoning(r: TranscriptMessage): string {
+  if (typeof r.reasoning === 'string' && r.reasoning) return r.reasoning;
+  return typeof r.reasoning_content === 'string' ? r.reasoning_content : '';
+}
+export function classifyRow(r: TranscriptMessage, opts: ChatDisplayOptions = DISPLAY_OFF): 'user' | 'assistant' | 'tool' | 'routine' | 'notice' | 'skip' {
+  const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
   if (r.row_kind === 'compaction') return 'skip';
   if (r.role === 'user') {
     const meta = r.display_metadata;
     if (r.display_kind === 'cron' || r.source === 'cron' || (meta && typeof meta === 'object' && 'source' in meta && meta.source === 'cron') || parseRoutineDelivery(rowText(r))) return 'routine';
     return MACHINERY_KINDS.has(r.display_kind ?? '') ? 'notice' : 'user';
   }
-  return r.role === 'assistant' && rowText(r).trim() ? 'assistant' : 'skip';
+  if (r.role === 'assistant') {
+    if (rowText(r).trim()) return 'assistant';
+    if (showTools && Array.isArray(r.tool_calls) && r.tool_calls.length) return 'assistant';
+    if (showThinking && rowReasoning(r)) return 'assistant';
+    return 'skip';
+  }
+  return r.role === 'tool' && showTools ? 'tool' : 'skip';
 }
 /** A page of hidden tool activity can't trigger the list's onEndReached. Read through to a visible row. */
 export async function readChatPage(read: (cursor?: string) => Promise<{
@@ -76,37 +108,149 @@ export async function readChatPage(read: (cursor?: string) => Promise<{
     cursor = next;
   }
 }
+/** Merge a refetched newest page over loaded history: keep the older prefix (including projected rows
+ *  without a row_id) up to the overlap boundary instead of filtering row by row. Null when they do not meet. */
+export function mergeTranscriptPage(oldRows: TranscriptMessage[], page: TranscriptMessage[]) {
+  const first = page.find((r) => r.row_id != null)?.row_id;
+  if (first == null) return null;
+  const boundary = oldRows.findIndex((r) => r.row_id != null && r.row_id >= first);
+  if (boundary < 0) return null;
+  return { rows: [...oldRows.slice(0, boundary), ...page], keptOlder: boundary > 0 };
+}
 
-export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[] {
+export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatDisplayOptions = DISPLAY_OFF): ChatItem[] {
+  const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
   const items: ChatItem[] = [];
+  const calls = new Map<string, Record<string, unknown>>();
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
   let lastDay = '', bot: Extract<ChatItem, { kind: 'bot' }> | undefined;
+  interface Turn { tools: ToolItem[]; thinking: string; firstKey?: string; firstTs?: number }
+  let turn: Turn = { tools: [], thinking: '' };
+  const markMetaRow = (key: string, ts?: number) => {
+    if (turn.firstKey !== undefined) return;
+    turn.firstKey = key;
+    if (ts !== undefined) turn.firstTs = ts;
+  };
+  const syncBot = () => {
+    if (!bot) return;
+    if (showTools && turn.tools.length) bot.tools = turn.tools;
+    if (showThinking && turn.thinking) bot.thinking = turn.thinking;
+  };
+  /** An unmatched call is done-without-output once any later row follows it; only a call at the end stays running. */
+  const finishUnmatched = () => {
+    if (!turn.tools.some((t) => !t.done)) return;
+    turn.tools = turn.tools.map((t) => t.done ? t : { ...t, done: true });
+    syncBot();
+  };
+  /** Close the current turn. At a real boundary, assistant tool calls with no stored tool row become done-without-output. */
+  const endTurn = (boundary: boolean) => {
+    if (boundary) finishUnmatched();
+    if (!bot && ((showTools && turn.tools.length) || (showThinking && turn.thinking))) {
+      const item: Extract<ChatItem, { kind: 'bot' }> = { kind: 'bot', key: `meta:${turn.firstKey ?? 'turn'}`, ts: turn.firstTs, text: '', metaOnly: true };
+      if (showTools && turn.tools.length) item.tools = turn.tools;
+      if (showThinking && turn.thinking) item.thinking = turn.thinking;
+      items.push(item);
+    } else if (bot) syncBot();
+    bot = undefined;
+    turn = { tools: [], thinking: '' };
+    calls.clear();
+  };
   rows.forEach((r, i) => {
-    const kind = classifyRow(r);
+    // Any later row means the previous row's unmatched tool calls are no longer at the tail.
+    finishUnmatched();
+    const kind = classifyRow(r, opts);
     if (kind === 'skip') return;
     const key = r.row_id == null ? `i:${i}` : String(r.row_id), ts = r.timestamp ?? undefined, text = rowText(r);
     if (ts !== undefined) {
       const d = new Date(ts*1000), day = d.toDateString();
       if (day !== lastDay) {
-        bot = undefined; lastDay = day;
+        endTurn(true);
+        lastDay = day;
         items.push({ kind: 'day', key: 'day:'+key, label: day === now.toDateString() ? '今日' : day === yesterday.toDateString() ? '昨日' : `${d.getMonth()+1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）` });
       }
     }
-    if (kind === 'assistant' || kind === 'routine') {
-      if (!bot || kind === 'routine') {
-        bot = { kind: 'bot', key, ts, text: '' }; items.push(bot);
-      }
-      if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
-      else bot.text += (bot.text ? '\n\n' : '') + text;
-    } else if (kind === 'user') {
-      bot = undefined;
+    if (kind === 'user') {
+      endTurn(true);
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names
       items.push({ kind, key, ts, text: v.text, ...(v.attachments.length && { attachments: v.attachments }),
         ...(r.display_kind === 'skill_invocation' && { skill: true as const }) });
-    } else {
-      bot = undefined; items.push({ kind, key, ts, text });
+      return;
     }
+    if (kind === 'notice') {
+      endTurn(true);
+      items.push({ kind, key, ts, text });
+      return;
+    }
+    if (kind === 'routine') {
+      endTurn(true);
+      bot = { kind: 'bot', key, ts, text: '' };
+      bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
+      items.push(bot);
+      return;
+    }
+    if (kind === 'tool') {
+      const call = typeof r.tool_call_id === 'string' && r.tool_call_id ? calls.get(r.tool_call_id) : undefined;
+      const toolKey = (typeof r.tool_call_id === 'string' && r.tool_call_id) || key;
+      const rowName = typeof r.name === 'string' && r.name ? r.name : undefined;
+      const toolName = typeof r.tool_name === 'string' && r.tool_name ? r.tool_name : undefined;
+      const callName = typeof call?.name === 'string' && call.name ? call.name : undefined;
+      const name = rowName || toolName || callName || 'tool';
+      const labelText = Array.isArray(r.labels) && typeof r.labels[0]?.text === 'string' && r.labels[0].text ? r.labels[0].text : '';
+      const context = typeof r.context === 'string' && r.context ? r.context : '';
+      const label = labelText || context || name;
+      const output = transcriptText(r) || (typeof r.output === 'string' && r.output) || (typeof r.error === 'string' && r.error) || '';
+      const args = r.args ?? call?.arguments;
+      const item: ToolItem = { key: toolKey, name, label, done: true, ...(args !== undefined && { args }), ...toolResult(name, output, r) };
+      const at = turn.tools.findIndex((t) => t.key === toolKey);
+      if (at < 0) turn.tools.push(item); else turn.tools[at] = item;
+      markMetaRow(key, ts);
+      syncBot();
+      return;
+    }
+    // assistant row
+    let contributed = false;
+    if (showTools && Array.isArray(r.tool_calls)) {
+      r.tool_calls.forEach((raw, j) => {
+        const call = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+        if (!call) return;
+        const fn = record(call.function);
+        const id = typeof call.id === 'string' && call.id ? call.id : undefined;
+        const name = typeof fn.name === 'string' && fn.name ? fn.name : undefined;
+        if (!id && !name) return;
+        if (id) calls.set(id, fn);
+        contributed = true;
+        const callKey = id || `${key}:${j}`;
+        const toolName = name || 'tool';
+        const args = fn.arguments;
+        const at = turn.tools.findIndex((t) => t.key === callKey);
+        if (at < 0) turn.tools.push({ key: callKey, name: toolName, label: toolName, done: false, ...(args !== undefined && { args }) });
+        else {
+          const prev = turn.tools[at], next = { ...prev };
+          if (next.name === 'tool' && toolName !== 'tool') next.name = toolName;
+          if (next.args === undefined && args !== undefined) next.args = args;
+          turn.tools[at] = next;
+        }
+      });
+    }
+    if (showThinking) {
+      const reasoning = rowReasoning(r);
+      if (reasoning) {
+        turn.thinking = turn.thinking ? `${turn.thinking}\n\n${reasoning}` : reasoning;
+        contributed = true;
+      }
+    }
+    if (contributed) markMetaRow(key, ts);
+    const hasText = text.trim() !== '';
+    if (hasText) {
+      if (!bot) {
+        bot = { kind: 'bot', key, ts, text: '' };
+        items.push(bot);
+      }
+      bot.text += (bot.text ? '\n\n' : '') + text;
+    }
+    syncBot();
   });
+  endTurn(false);
   return items;
 }
 export function isOwnTurnEvent(e: { session_id?: string; admission_id?: string }, sessionId: string, admissionId?: string) {

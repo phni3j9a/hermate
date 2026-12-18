@@ -1,4 +1,4 @@
-import type { CanonicalPendingPrompt, RuntimeDescribeResult } from '../vendor/gateway-contract.generated';
+import type { CanonicalPendingPrompt, RuntimeDescribeResult, TranscriptMessage } from '../vendor/gateway-contract.generated';
 
 export const runtime: RuntimeDescribeResult = {
   instance_id: 'demo', profile_id: 'demo/profiles/default', authority_epoch: 1, capabilities: [],
@@ -15,9 +15,20 @@ export const jobName = dailyJobName;
 export const researchJobName = '[bot:research-bot] 週次の観測まとめ';
 export const libraryJobName = '[bot:default] 月面図書館の開館だより';
 export const now = () => Math.floor(Date.now() / 1000);
-const message = (role: string, text: string, row_id: number, timestamp: number, submission_id?: string) => ({
+const message = (role: string, text: string, row_id: number, timestamp: number, submission_id?: string): DemoRow => ({
   row_kind: 'message', role, text, row_id, timestamp, display_metadata: submission_id ? { submission_id } : undefined,
 });
+export type DemoRow = TranscriptMessage & { row_kind: string; role: string; row_id: number; timestamp: number };
+export type DemoRowFields = { role: string; row_kind?: string; timestamp?: number; [key: string]: unknown };
+/** Append a transcript row with the next sequential row_id (branches and paging rely on the numbering). */
+export function appendRow(c: { messages: DemoRow[]; revision: number }, fields: DemoRowFields): DemoRow {
+  const row_id = c.messages.reduce((max, m) => Math.max(max, m.row_id), 0) + 1;
+  const { row_kind = 'message', timestamp = now(), ...rest } = fields;
+  const row = { row_kind, ...rest, row_id, timestamp } as DemoRow;
+  c.messages.push(row);
+  c.revision++;
+  return row;
+}
 export interface ConversationOptions {
   archived?: boolean;
   source?: string;
@@ -28,7 +39,7 @@ export function conversation(
   id: string, title: string, texts: string[], profile = 'default', hidden = false, age = 0, opts: ConversationOptions = {},
 ) {
   const started_at = now() - age;
-  const messages = texts.map((text, i) => message(i % 2 ? 'assistant' : 'user', text, i + 1, started_at + i));
+  const messages: DemoRow[] = texts.map((text, i) => message(i % 2 ? 'assistant' : 'user', text, i + 1, started_at + i));
   return {
     id, profile, title, hidden, started_at, messages, model, provider: opts.provider ?? provider, pinned: false,
     archived: !!opts.archived, source: opts.source ?? 'gui', revision: 1, generation: 1, seq: 0,
@@ -77,6 +88,18 @@ export function fixtures() {
   const approval = conversation('demo-approval', '星見会の予定を登録', ['月面基地のカレンダーに星見会を追加して。'], 'default', false, 120);
   approval.prompt = { kind: 'approval', prompt_id: 'demo-calendar', execution_generation: 1, choices: ['once', 'deny'],
     command: 'demo_calendar.add("星見会")', description: '架空のカレンダーに「星見会」を追加します。実際の予定は変更されません。' };
+  // #168: the default Agent's canonical history includes reasoning and one succeeded and one failed tool call.
+  const guide = conversation('bot-default', '案内所', ['ここはどこ？', '月面図書館へようこそ。架空のデータでチャットを試せます。'], 'default', true, 900);
+  appendRow(guide, { role: 'user', text: '金曜の夜の催しを調べて。' });
+  appendRow(guide, { role: 'assistant', text: '', reasoning: '月面図書館の案内板と蔵書目録を確認して、金曜の催しをまとめます。', tool_calls: [
+    { id: 'demo-guide-read', function: { name: 'read_file', arguments: JSON.stringify({ path: '月面図書館/案内.md' }) } },
+    { id: 'demo-guide-missing', function: { name: 'terminal', arguments: JSON.stringify({ command: 'cat /moon/library/閉架目録.txt' }) } },
+  ] });
+  appendRow(guide, { role: 'tool', tool_call_id: 'demo-guide-read', name: 'read_file', context: '案内板を確認',
+    args: { path: '月面図書館/案内.md' }, text: '月面図書館は毎週金曜の夜に読み聞かせ会を開いています。' });
+  appendRow(guide, { role: 'tool', tool_call_id: 'demo-guide-missing', name: 'terminal', context: '閉架目録を確認',
+    args: { command: 'cat /moon/library/閉架目録.txt' }, text: '閉架目録は見つかりませんでした', is_error: true, exit_code: 2 });
+  appendRow(guide, { role: 'assistant', text: '金曜の夜は、月の石のランタンの下で読み聞かせ会が開かれます。閉架目録は見つかりませんでした。' });
   const chats = [
     // default — 月面図書館
     approval,
@@ -88,7 +111,7 @@ export function fixtures() {
     conversation('demo-archive-shelf', '月面書架の整理メモ', [
       '返却期限の過ぎた本は？', '『月のうさぎの手紙』と『銀河鉄道の栞』を書架に戻しましょう。',
     ], 'default', false, 3 * 86400, { archived: true }),
-    conversation('bot-default', '案内所', ['ここはどこ？', '月面図書館へようこそ。架空のデータでチャットを試せます。'], 'default', true, 900),
+    guide,
     // research-bot — 架空の星の観測記録
     conversation('bot-research-bot', '観測日誌', ['わたあめ星の色は？', '夜明けには淡い桃色に見えます。'], 'research-bot', true, 800),
     conversation('demo-research-comet', 'ほうき星の観測メモ', [
