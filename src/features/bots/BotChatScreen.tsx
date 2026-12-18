@@ -65,7 +65,9 @@ import { useToast } from './Toast';
 import { holdBotSession, liveBotSession, releaseBotSession, useBot } from './use-bot';
 import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
 import { useSessions } from '../chat/hooks/useSessions';
+import { JUMP_BUTTON_GAP, JUMP_BUTTON_SIZE, JumpToLatest, useJumpToLatest } from '../chat/thread/JumpToLatest';
 import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
+import { orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { Loose } from './live-turn';
 
@@ -113,7 +115,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const canonical = useMemo(() => (bot.row ? canonicalIds(bot.row) : []), [bot.row]);
   const sessions = useSessions({ archived: false, profile });
   const { refresh: refreshSessions } = sessions;
-  const sideRows = useMemo(() => sideChatRows(sessions.rows, canonical), [sessions.rows, canonical]);
+  const sideRows = useMemo(() => orderPinnedSideChats(sideChatRows(sessions.rows, canonical)), [sessions.rows, canonical]);
   const local = useBotsLocal();
   const [initial] = useState<AgentConversation>(() => conversationFromParams(route.params));
   const [conversation, setConversation] = useState<AgentConversation>(initial);
@@ -1317,6 +1319,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const seeded = initialSearchQuery?.trim() ?? '';
   const [search, setSearch] = useState(!!seeded), [query, setQuery] = useState(seeded), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
+  const jump = useJumpToLatest(list, reading.props);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
@@ -1513,6 +1516,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const bottomPad = search ? top + 116 : liveInset ?? top + (connectionPill ? 160 : 72);
   // EmptyState centers its mark between the top and bottom paddings: reserve the panel height above it.
   const emptyTop = panelTop + (dockVisible ? LIVE_DOCK_HEIGHT : pillsVisible ? LIVE_PILL_HEIGHT : 0);
+  const jumpBottom = dockBottom + dockH + JUMP_BUTTON_GAP;
+  const panelBottom = dockVisible ? panelTop + LIVE_DOCK_HEIGHT : pillsVisible ? panelTop + LIVE_PILL_HEIGHT : 0;
+  const liveFull = panelShown && live.panel?.view === 'full';
+  // The dock stays top-anchored: never let the FAB overlap it or the full-screen panel, nor sit under either.
+  const jumpOverlapsPanel = (dockVisible || pillsVisible)
+    && winH - jumpBottom - JUMP_BUTTON_SIZE < panelBottom + JUMP_BUTTON_GAP;
+  const showJump = jump.visible && phase === 'ready' && data.length > 0 && !liveFull && !jumpOverlapsPanel
+    && completions.length === 0;
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
     setPhase('loading');
@@ -1525,6 +1536,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         <FlatList
           ref={list} inverted showsVerticalScrollIndicator={false}
           {...reading.props}
+          {...jump.scrollProps}
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
             if (reading.onFailed({ index: missed, averageItemLength })) return;
             if (missed !== index || retries.current++ >= 4) return;
@@ -1614,6 +1626,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           </View>
         )}
       </View>
+
+      <JumpToLatest visible={showJump} bottom={jumpBottom} onPress={jump.scrollToLatest} />
 
       {writable && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />

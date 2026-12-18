@@ -1,6 +1,6 @@
-// Pure helpers for the Bot Chat right sidebar (#156): row titles/previews, the unread flag, and how local
-// title/preview matches combine with server search hits (the Agent's main chat collapsed into one hit first).
-// No React Native imports so bun tests can import it.
+// Pure helpers for the Bot Chat right sidebar (#156, #165): row titles/previews, pinned ordering and pin toggle
+// wording, the unread flag, and how local title/preview matches combine with server search hits (the Agent's main
+// chat collapsed into one hit first). No React Native imports so bun tests can import it.
 import type { SessionSummary } from '../chat/logic/history';
 import { sessionUnread, type BotsLocalState } from '../../hermes/bots/local-state';
 import { sideChatRows } from './conversation';
@@ -8,6 +8,26 @@ import { sideChatRows } from './conversation';
 /** A side chat's title with the preview as fallback, then a neutral name for a row carrying neither. */
 export function sideChatTitle(row: Pick<SessionSummary, 'title' | 'preview'>): string {
   return row.title.trim() || row.preview.trim() || '新しいサイドチャット';
+}
+
+/** Pinned side chats first, keeping the authoritative order within each group. */
+export function orderPinnedSideChats<T extends Pick<SessionSummary, 'pinned'>>(rows: readonly T[]): T[] {
+  const pinned: T[] = [];
+  const rest: T[] = [];
+  for (const row of rows) (row.pinned ? pinned : rest).push(row);
+  return [...pinned, ...rest];
+}
+
+/** The pin / unpin menu item and accessibility action for a side chat's current state. */
+export function pinAction(row: Pick<SessionSummary, 'pinned'>): {
+  name: 'pin';
+  label: 'ピン留め' | 'ピン留め解除';
+  icon: 'pin' | 'pin-off';
+  next: boolean;
+} {
+  return row.pinned
+    ? { name: 'pin', label: 'ピン留め解除', icon: 'pin-off', next: false }
+    : { name: 'pin', label: 'ピン留め', icon: 'pin', next: true };
 }
 
 /** The preview line under a side chat's title ('' when there is none or it only repeats the title). */
