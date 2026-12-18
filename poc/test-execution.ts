@@ -6,8 +6,9 @@ import {
   automationKindLabel, automationStatusLabel, beginSection, canInterruptSubagent, canSteerSubagent, captureSection,
   createRequestGate, delegationPauseResultMessage, executionConnectionKey, executionErrorKind, executionErrorMessage,
   formatElapsed, idleSection, interruptResultMessage, isExecutionUnavailable, isMethodNotFound, isProcessRunning,
-  isSubagentRunning, killResultMessage, mergeSubagentList, processStatusLabel, sortProcesses, sortSubagents,
-  steerResultMessage, stopResultMessage, subagentStatusLabel, toEpochSeconds,
+  isSubagentRunning, killResultMessage, mergeSubagentList, processStatusLabel, shouldPollExecution,
+  shouldStartExecutionPollTick, sortProcesses, sortSubagents, steerResultMessage, stopResultMessage,
+  subagentStatusLabel, toEpochSeconds,
 } from '../src/features/execution/logic';
 import {
   fetchAutomation, fetchDelegationStatus, fetchProcessList, fetchSubagentList, fetchSubagentTail, interruptSubagent,
@@ -92,6 +93,22 @@ assert.equal(anyExecutionRunning([sub({ status: 'ended' })], [proc({ status: 'ex
 assert.equal(anyExecutionRunning([sub({ origin: 'delegation', status: 'failed' })], []), false);
 assert.equal(anyExecutionRunning(null, [proc({ status: 'running' })]), true);
 assert.equal(anyExecutionRunning([], null), false);
+
+// Auto-refresh timer condition: visible + busy/running, and ticks skip while a refresh is in flight.
+const pollBase = { active: true, connected: true, sessionId: 'sess', running: false, busy: false };
+assert.equal(shouldPollExecution({ ...pollBase, running: true }), true);
+assert.equal(shouldPollExecution({ ...pollBase, busy: true }), true);
+assert.equal(shouldPollExecution({ ...pollBase, running: true, busy: true }), true);
+assert.equal(shouldPollExecution(pollBase), false);
+assert.equal(shouldPollExecution({ ...pollBase, running: true, active: false }), false);
+assert.equal(shouldPollExecution({ ...pollBase, busy: true, active: false }), false);
+assert.equal(shouldPollExecution({ ...pollBase, running: true, connected: false }), false);
+assert.equal(shouldPollExecution({ ...pollBase, busy: true, sessionId: null }), false);
+assert.equal(shouldStartExecutionPollTick({ ...pollBase, running: true, refreshing: false }), true);
+assert.equal(shouldStartExecutionPollTick({ ...pollBase, busy: true, refreshing: false }), true);
+assert.equal(shouldStartExecutionPollTick({ ...pollBase, running: true, refreshing: true }), false);
+assert.equal(shouldStartExecutionPollTick({ ...pollBase, busy: true, refreshing: true }), false);
+assert.equal(shouldStartExecutionPollTick({ ...pollBase, active: false, running: true, refreshing: false }), false);
 
 assert.equal(canSteerSubagent(sub({ status: 'running', acceptingSteer: true })), true);
 assert.equal(canSteerSubagent(sub({ status: 'running', acceptingSteer: false })), false);
@@ -529,7 +546,7 @@ function fakeClient(handler: (method: string, params?: Record<string, unknown>) 
   assert.deepEqual(calls.map((c) => [c.kind, c.method]), [
     ['read', 'subagent.list'],
     ['read', 'process.list'],
-    ['read', 'session.control.read'],
+    ['write', 'session.control.read'],
     ['read', 'delegation.status'],
     ['write', 'subagent.tail'],
     ['write', 'subagent.steer'],

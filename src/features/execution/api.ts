@@ -343,7 +343,8 @@ export async function fetchAutomation(
   client: ExecutionClient, profile: string, sessionId: string,
 ): Promise<AutomationRow[]> {
   const params = { session_id: sessionId, profile } satisfies SessionControlReadParams;
-  return normalizeAutomation(await client.readRpc<SessionControlReadResult>('session.control.read', params));
+  // Read-only RPC, but client.ts's READ_ONLY guard excludes `.read` (e.g. inbox.read mutates), so send like subagent.tail.
+  return normalizeAutomation(await client.writeRpc<SessionControlReadResult>('session.control.read', params));
 }
 
 export async function fetchDelegationStatus(

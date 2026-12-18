@@ -14,7 +14,8 @@ import {
   EXECUTION_POLL_MS, NO_SESSION_MESSAGE, SUBAGENT_TAIL_POLL_MS, anyExecutionRunning, applySectionOutcome,
   beginSection, captureSection, createRequestGate, delegationPauseResultMessage, executionConnectionKey,
   executionErrorMessage, idleSection, interruptResultMessage, isExecutionUnavailable, killResultMessage,
-  mergeSubagentList, steerResultMessage, stopResultMessage,
+  mergeSubagentList, shouldPollExecution, shouldStartExecutionPollTick, steerResultMessage, stopResultMessage,
+  type SectionOutcome,
 } from './logic';
 import type {
   ActionResult, AutomationRow, DelegationView, ExecutionOptions, ProcessView, SectionState, SectionStatus,
@@ -97,8 +98,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
 
   const [raw, setRaw] = useState<ExecutionState>(() => emptyExecutionState(key));
   const state = raw.key === key ? raw : emptyExecutionState(key);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const loadRequest = useRef<number | null>(null);
 
   const [rawPending, setRawPending] = useState<PendingState>(() => emptyPending(key));
   const pending = rawPending.key === key ? rawPending : emptyPending(key);
@@ -126,6 +126,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     const myKey = keyRef.current;
     const myOwner = owner;
     const myRequest = gate.begin();
+    loadRequest.current = myRequest;
     const myClient: ExecutionClient = client;
     const mySession = sessionId;
     const myProfile = profile;
@@ -144,32 +145,47 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
       };
     });
 
-    const [subagents, processes, automation, delegation] = await Promise.all([
-      captureSection(() => fetchSubagentList(myClient, myProfile, mySession)),
-      captureSection(() => fetchProcessList(myClient, myProfile, mySession)),
-      captureSection(() => fetchAutomation(myClient, myProfile, mySession)),
-      captureSection(() => fetchDelegationStatus(myClient, myProfile)),
-    ]);
-    if (!isCurrent()) return;
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    setRaw((prev) => {
-      const base = prev.key === myKey ? prev : emptyExecutionState(myKey);
-      return {
-        ...base,
-        refreshing: false,
-        subagents: applySectionOutcome(base.subagents, subagents,
-          (old, fresh) => mergeSubagentList(old, fresh, { nowSeconds })),
-        processes: applySectionOutcome(base.processes, processes),
-        automation: applySectionOutcome(base.automation, automation),
-        delegation: applySectionOutcome(base.delegation, delegation, (_old, fresh) => fresh),
-      };
+    // Apply each section as soon as it settles; refreshing stays true until all four have settled.
+    let remaining = 4;
+    const applyOutcome = <T,>(
+      task: () => Promise<T>,
+      update: (base: ExecutionState, outcome: SectionOutcome<T>) => ExecutionState,
+    ): Promise<void> => captureSection(task).then((outcome) => {
+      if (!isCurrent()) return;
+      remaining -= 1;
+      const last = remaining === 0;
+      if (last && loadRequest.current === myRequest) loadRequest.current = null;
+      setRaw((prev) => {
+        const base = prev.key === myKey ? prev : emptyExecutionState(myKey);
+        const next = update(base, outcome);
+        return last ? { ...next, refreshing: false } : next;
+      });
     });
+
+    await Promise.all([
+      applyOutcome(() => fetchSubagentList(myClient, myProfile, mySession),
+        (base, outcome) => ({
+          ...base,
+          subagents: applySectionOutcome(base.subagents, outcome,
+            (old, fresh) => mergeSubagentList(old, fresh, { nowSeconds: Math.floor(Date.now() / 1000) })),
+        })),
+      applyOutcome(() => fetchProcessList(myClient, myProfile, mySession),
+        (base, outcome) => ({ ...base, processes: applySectionOutcome(base.processes, outcome) })),
+      applyOutcome(() => fetchAutomation(myClient, myProfile, mySession),
+        (base, outcome) => ({ ...base, automation: applySectionOutcome(base.automation, outcome) })),
+      applyOutcome(() => fetchDelegationStatus(myClient, myProfile),
+        (base, outcome) => ({
+          ...base,
+          delegation: applySectionOutcome(base.delegation, outcome, (_old, fresh) => fresh),
+        })),
+    ]);
   }, [client, connected, gate, key, owner, profile, sessionId]);
 
-  // Mount / session or profile change / sheet opening / turn start-end all refresh without background polling.
+  // Mount / session or profile change / connection change refresh; stale requests are invalidated.
   useEffect(() => {
     if (!connected || !sessionId) {
       gate.invalidate();
+      loadRequest.current = null;
       setRaw((prev) => (prev.key === keyRef.current && prev.refreshing ? { ...prev, refreshing: false } : prev));
       return;
     }
@@ -177,23 +193,40 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     return () => {
       gate.invalidate();
     };
-  }, [active, busy, connected, gate, load, sessionId]);
+  }, [connected, gate, load, sessionId]);
+
+  // Opening the sheet (false -> true) and chat-turn start/end refresh; closing the sheet does not.
+  const triggers = useRef({ key, active, busy });
+  useEffect(() => {
+    const previous = triggers.current;
+    triggers.current = { key, active, busy };
+    if (!connected || !sessionId) return;
+    const keyChanged = key !== previous.key;
+    const opened = active && !previous.active;
+    const busyChanged = busy !== previous.busy;
+    if ((opened || busyChanged) && !keyChanged) void load();
+  }, [active, busy, connected, key, load, sessionId]);
 
   const running = anyExecutionRunning(state.subagents.data, state.processes.data);
 
-  // Auto-refresh only while the sheet is visible AND something is running.
+  // Auto-refresh while the sheet is visible and something is running or a chat turn is in progress.
+  const pollConditions = { active, connected, sessionId, running, busy };
+  const pollConditionsRef = useRef(pollConditions);
+  pollConditionsRef.current = pollConditions;
   useEffect(() => {
-    if (!active || !connected || !sessionId || !running) return;
+    if (!shouldPollExecution(pollConditions)) return;
     const timer = setInterval(() => {
-      if (!stateRef.current.refreshing) void load();
+      const current = pollConditionsRef.current;
+      const refreshing = loadRequest.current !== null && gate.isCurrent(loadRequest.current);
+      if (shouldStartExecutionPollTick({ ...current, refreshing })) void load();
     }, EXECUTION_POLL_MS);
     return () => clearInterval(timer);
-  }, [active, connected, load, running, sessionId]);
+  }, [active, busy, connected, gate, load, running, sessionId]);
 
   const refresh = useCallback(() => load(), [load]);
 
-  const refreshAfterAction = useCallback(async (myKey: string, myOwner: typeof owner) => {
-    if (mounted.current && keyRef.current === myKey && currentAccount() === myOwner) await load();
+  const refreshAfterAction = useCallback((myKey: string, myOwner: typeof owner) => {
+    if (mounted.current && keyRef.current === myKey && currentAccount() === myOwner) void load();
   }, [load]);
 
   const steer = useCallback(async (subagentId: string, textValue: string): Promise<ActionResult> => {
@@ -214,7 +247,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     } finally {
       updatePending(myKey, (p) => ({ ...p, steer: p.steer.filter((value) => value !== id) }));
     }
-    await refreshAfterAction(myKey, myOwner);
+    refreshAfterAction(myKey, myOwner);
     return result;
   }, [client, key, owner, profile, refreshAfterAction, sessionId, updatePending]);
 
@@ -234,7 +267,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     } finally {
       updatePending(myKey, (p) => ({ ...p, interrupt: p.interrupt.filter((value) => value !== id) }));
     }
-    await refreshAfterAction(myKey, myOwner);
+    refreshAfterAction(myKey, myOwner);
     return result;
   }, [client, key, owner, profile, refreshAfterAction, sessionId, updatePending]);
 
@@ -255,7 +288,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     } finally {
       updatePending(myKey, (p) => ({ ...p, kill: p.kill.filter((value) => value !== id) }));
     }
-    await refreshAfterAction(myKey, myOwner);
+    refreshAfterAction(myKey, myOwner);
     return result;
   }, [client, key, owner, profile, refreshAfterAction, sessionId, updatePending]);
 
@@ -274,7 +307,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     } finally {
       updatePending(myKey, (p) => ({ ...p, stop: false }));
     }
-    await refreshAfterAction(myKey, myOwner);
+    refreshAfterAction(myKey, myOwner);
     return result;
   }, [client, key, owner, profile, refreshAfterAction, sessionId, updatePending]);
 
@@ -292,7 +325,7 @@ export function useExecution({ profile, sessionId, active, busy = false }: Execu
     } finally {
       updatePending(myKey, (p) => ({ ...p, delegation: false }));
     }
-    await refreshAfterAction(myKey, myOwner);
+    refreshAfterAction(myKey, myOwner);
     return result;
   }, [client, key, owner, profile, refreshAfterAction, updatePending]);
 
@@ -354,6 +387,7 @@ export function useSubagentTail({
   const key = [executionConnectionKey(auth, owner, profile, sessionId), subagentId ?? ''].join('\n');
   const gate = useRef(createRequestGate()).current;
   const mounted = useRef(true);
+  const inFlight = useRef<number | null>(null);
   const keyRef = useRef(key);
   keyRef.current = key;
 
@@ -377,6 +411,7 @@ export function useSubagentTail({
     const myKey = keyRef.current;
     const myOwner = owner;
     const myRequest = gate.begin();
+    inFlight.current = myRequest;
     const myClient: ExecutionClient = client;
     const mySession = sessionId;
     const mySubagent = subagentId;
@@ -409,6 +444,8 @@ export function useSubagentTail({
           return { ...base, status: 'error', error: message };
         });
       }
+    } finally {
+      if (inFlight.current === myRequest) inFlight.current = null;
     }
   }, [client, connected, gate, key, owner, profile, sessionId, subagentId]);
 
@@ -423,10 +460,11 @@ export function useSubagentTail({
   useEffect(() => {
     if (!active || !running || !connected || !sessionId || !subagentId) return;
     const timer = setInterval(() => {
-      void load();
+      // Skip ticks while a request is in flight so slow responses are not invalidated forever.
+      if (inFlight.current === null || !gate.isCurrent(inFlight.current)) void load();
     }, SUBAGENT_TAIL_POLL_MS);
     return () => clearInterval(timer);
-  }, [active, connected, load, running, sessionId, subagentId]);
+  }, [active, connected, gate, load, running, sessionId, subagentId]);
 
   return {
     status: state.status,

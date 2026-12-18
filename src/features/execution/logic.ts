@@ -139,6 +139,26 @@ export function anyExecutionRunning(
     || procs.some((p) => isProcessRunning(p));
 }
 
+export interface ExecutionPollConditions {
+  active: boolean;
+  connected: boolean;
+  sessionId: string | null;
+  running: boolean;
+  busy: boolean;
+}
+
+/** Auto-refresh timer condition: sheet visible while something is running or a chat turn is in progress. */
+export function shouldPollExecution({ active, connected, sessionId, running, busy }: ExecutionPollConditions): boolean {
+  return active && connected && !!sessionId && (running || busy);
+}
+
+/** A polling tick may refresh only while polling is appropriate and no refresh is already in flight. */
+export function shouldStartExecutionPollTick(
+  conditions: ExecutionPollConditions & { refreshing: boolean },
+): boolean {
+  return !conditions.refreshing && shouldPollExecution(conditions);
+}
+
 /** Can a live child be interrupted? (delegation rows and ended/terminal items are not addressable) */
 export function canInterruptSubagent(subagent: Pick<SubagentView, 'origin' | 'status'> | null | undefined): boolean {
   return !!subagent && subagent.origin === 'subagent' && (subagent.status === 'running' || subagent.status === 'queued');
