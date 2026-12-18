@@ -16,6 +16,7 @@ export type HubStackParamList = {
   HubHome: undefined;
   HubAgents: NavigatorScreenParams<BotsStackParamList> | undefined;
   HubConnectors: undefined;
+  HubKanban: undefined;
   HubUsage: undefined;
   HubSettings: undefined;
 };
@@ -23,6 +24,7 @@ export type HubStackParamList = {
 export type MainTabParamList = {
   Agents: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
+  KanbanTab: undefined;
   UsageTab: undefined;
   SettingsTab: undefined;
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;

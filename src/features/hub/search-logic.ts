@@ -48,6 +48,7 @@ export function shouldLoadConnectors(active: boolean, query: string, category: C
 const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
   ['agents', 'Agents', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups', 'agents'],
   ['connectors', 'Connectors', 'plug', 'connectors コネクタ アプリ apps MCP', 'connectors'],
+  ['kanban', 'Kanban', 'clipboard-list', 'kanban カンバン 看板 ボード board タスク tasks task 進捗 progress todo チケット'],
   ['usage', 'Usage', 'activity', 'usage 使用量 使用状況 レート制限 利用枠 利用状況 rate limits rate limit コスト cost 料金 トークン tokens token analytics セッション数 sessions api calls'],
   ['settings', 'Settings', 'settings', '設定 settings'],
   ['Server', 'サーバー', 'server', 'server 接続先'],

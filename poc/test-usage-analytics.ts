@@ -32,13 +32,14 @@ const usageDay = (day: string, patch: Partial<UsageDay> = {}): UsageDay => ({
 });
 
 // --- Part 1: Rate Limits → Usage migration and search aliases ---
-assert.deepEqual(FEATURE_IDS, ['agents', 'connectors', 'usage', 'settings']);
+assert.deepEqual(FEATURE_IDS, ['agents', 'connectors', 'kanban', 'usage', 'settings']);
 assert.deepEqual(normalizePinnedTabs(['rateLimits']), ['usage']);
 assert.deepEqual(normalizePinnedTabs(['rateLimits', 'usage']), ['usage']);
 assert.deepEqual(normalizePinnedTabs(['settings', 'rateLimits', 'agents']), ['settings', 'usage', 'agents']);
-assert.deepEqual(normalizeHubCardOrder(['rateLimits', 'usage']), ['usage', 'agents', 'connectors', 'settings']);
-assert.deepEqual(normalizeHubCardOrder(['agents', 'connectors', 'rateLimits', 'settings']), FEATURE_IDS);
-assert.deepEqual(visibleTabRoutes(FEATURE_IDS), ['Agents', 'Connectors', 'UsageTab', 'SettingsTab', 'Hub']);
+assert.deepEqual(normalizeHubCardOrder(['rateLimits', 'usage']), ['usage', 'agents', 'connectors', 'kanban', 'settings']);
+assert.deepEqual(normalizeHubCardOrder(['agents', 'connectors', 'rateLimits', 'settings']),
+  ['agents', 'connectors', 'usage', 'settings', 'kanban']);
+assert.deepEqual(visibleTabRoutes(FEATURE_IDS), ['Agents', 'Connectors', 'KanbanTab', 'UsageTab', 'SettingsTab', 'Hub']);
 
 const emptyResults = { agents: { data: [] }, connectors: { data: [] } } as const;
 for (const query of ['レート制限', '利用枠', 'rate limits', 'rate limit', '使用状況', 'usage', '使用量', 'コスト', 'cost',
