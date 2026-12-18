@@ -11,6 +11,8 @@ import {
   baselineSessionSeen, EMPTY_LOCAL, markSessionSeen, otherSideChatActivity,
 } from '../src/hermes/bots/local-state';
 import { resolvePushTarget } from '../src/hermes/push/deep-link';
+import { mergeSideSearch, sideChatPreview, sideChatTitle, sideRowUnread } from '../src/features/bots/sidebar-logic';
+import type { SessionSummary } from '../src/features/chat/logic/history';
 import type { ProfileRow } from '../src/hermes/transport/client';
 
 // --- conversation identity / params / draft keys ---
@@ -112,6 +114,53 @@ assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'haru', session_id:
   { screen: 'BotChat', params: { profile: 'haru', sessionId: 'side-1' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 'side-1' }, [botRow]),
   { screen: 'ChatThread', params: { storedSessionId: 'side-1' } });
+
+// --- sidebar rows / search merge ---
+const summary = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary => ({
+  id, title: '', preview: '', startedAt: 0, lastActive: 0, messageCount: 0, pinned: false, archived: null,
+  running: false, model: '', source: 'gui', cwd: '', gitRepoRoot: '', gitBranch: '', ...extra,
+});
+assert.equal(sideChatTitle(summary('t', { title: ' 題 ' })), '題');
+assert.equal(sideChatTitle(summary('t', { preview: ' プレビュー ' })), 'プレビュー');
+assert.equal(sideChatTitle(summary('t')), '新しいサイドチャット');
+assert.equal(sideChatPreview(summary('t', { title: '題', preview: '題' })), '');
+assert.equal(sideChatPreview(summary('t', { title: '題', preview: '中身' })), '中身');
+assert.equal(sideChatPreview(summary('t')), '');
+{
+  let seen = baselineSessionSeen(EMPTY_LOCAL, 'haru', [{ id: 's1', messageCount: 4 }, { id: 's2', messageCount: 2 }], 100);
+  assert.equal(sideRowUnread(seen, 'haru', { id: 's1', messageCount: 4 }), false);
+  assert.equal(sideRowUnread(seen, 'haru', { id: 's1', messageCount: 5 }), true);
+  assert.equal(sideRowUnread(seen, 'haru', { id: 's1', messageCount: 5 }, 's1'), false);
+  assert.equal(sideRowUnread(seen, 'haru', { id: 's1', messageCount: 5 }, 's2'), true);
+  assert.equal(sideRowUnread(seen, 'other', { id: 's1', messageCount: 5 }), false);
+  seen = markSessionSeen(seen, 'haru', 's1', 5, 200);
+  assert.equal(sideRowUnread(seen, 'haru', { id: 's1', messageCount: 5 }), false);
+}
+{
+  const activeRows = [
+    summary('local-hit', { title: 'Alpha', preview: 'first' }),
+    summary('by-preview', { title: 'Other', preview: 'contains alpha inside' }),
+    summary('miss', { title: 'Beta', preview: 'gamma' }),
+    summary('canon', { title: 'Alpha canon' }),
+    summary('cron', { title: 'Alpha cron', source: 'cron' }),
+  ];
+  const serverRows = [
+    summary('local-hit', { title: 'Alpha', preview: 'dup' }),
+    summary('server-hit', { title: 'Remote', preview: 'alpha match', archived: true }),
+    summary('server-active', { title: 'Alpha live', archived: false }),
+    summary('canon', { title: 'Alpha canon' }),
+    summary('cron', { title: 'Alpha cron', source: 'cron' }),
+  ];
+  assert.deepEqual(mergeSideSearch(activeRows, serverRows, ['canon'], '  '), []);
+  assert.deepEqual(mergeSideSearch(activeRows, serverRows, ['canon'], 'ALPHA').map((h) => [h.row.id, h.archived]), [
+    ['local-hit', false],
+    ['by-preview', false],
+    ['server-hit', true],
+    ['server-active', false],
+  ]);
+  assert.deepEqual(mergeSideSearch(activeRows, [], ['canon'], 'not found'), []);
+  assert.deepEqual(mergeSideSearch([], [], ['canon'], 'x'), []);
+}
 
 // --- API profile forwarding ---
 type Rec =

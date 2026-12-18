@@ -57,8 +57,9 @@ import { MAIN_ATTENTION_KEY, reportAttention, updateBotsLocal, useBotsLocal } fr
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
 import { holdBotSession, liveBotSession, releaseBotSession, useBot } from './use-bot';
-import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
+import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
 import { useSessions } from '../chat/hooks/useSessions';
+import { AgentSidebar } from './AgentSidebar';
 import type { Loose } from './live-turn';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
@@ -94,6 +95,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [draftModel, setDraftModel] = useState<ConversationDraftModel | undefined>(undefined);
 
+  // Incoming route.params from outside (Bots menu, Inbox, deep link, Quick Send → main) switch conversation. Params
+  // equal to the current conversation (including the echo of our own setParams) are a no-op. `lastRouteKey` is set
+  // synchronously before our own setParams so a params render that lands before the state update cannot re-apply
+  // the switch and remount (which would wipe initialPrompt).
+  const routeKey = conversationKey(conversationFromParams(route.params));
+  const lastRouteKey = useRef(routeKey);
+
   /** Switch the open conversation without growing the navigation history; the inner component remounts. */
   const switchTo = useCallback((next: AgentConversation, opts?: SwitchOptions) => {
     const nextArchived = next.kind === 'session' && !!opts?.archived;
@@ -104,11 +112,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setDraftModel(undefined);
     setMountKey((k) => k + 1);
     setSidebarOpen(false);
+    lastRouteKey.current = conversationKey(next);
     navigation.setParams(conversationParams(next));
   }, [archived, conversation, navigation]);
 
   const openSidebar = useCallback(() => setSidebarOpen(true), []);
-  /** B2's sidebar uses this to hand off its 「この会話内を検索」 row to the inner search bar. */
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  /** The sidebar's 「この会話内を検索」 row closes the drawer and hands off to the inner search bar. */
   const openSearch = useCallback(() => setSearchRequest((n) => n + 1), []);
 
   /** Draft → session after the first send: update the shell conversation and params, keep the mount key. */
@@ -118,8 +128,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setConversation(next);
     setArchived(false);
     setInitialPrompt(undefined);
+    lastRouteKey.current = conversationKey(next);
     navigation.setParams(conversationParams(next));
-  }, [conversation, navigation]);
+    // bring the promoted side chat into the shell's list so the sidebar and header subtitle see it
+    void refreshSessions();
+  }, [conversation, navigation, refreshSessions]);
 
   /** Restoring an archived side chat refreshes the list, then remounts the conversation writable in place. */
   const onRestored = useCallback(async () => {
@@ -128,10 +141,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setMountKey((k) => k + 1);
   }, [refreshSessions]);
 
-  // Incoming route.params from outside (Bots menu, Inbox, deep link, Quick Send → main) switch conversation. Params
-  // equal to the current conversation (including the echo of our own setParams) are a no-op.
-  const routeKey = conversationKey(conversationFromParams(route.params));
-  const lastRouteKey = useRef(routeKey);
   useEffect(() => {
     if (routeKey === lastRouteKey.current) return;
     lastRouteKey.current = routeKey;
@@ -167,13 +176,36 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     conversation.kind === 'session' ? conversation.storedSessionId : undefined), [local, profile, sideRows, conversation]);
   const sideTitle = currentRow ? (currentRow.title.trim() || currentRow.preview.trim() || undefined) : undefined;
 
+  const openMain = useCallback(() => switchTo({ kind: 'main', profile }), [switchTo, profile]);
+  const openSession = useCallback((storedSessionId: string, readOnly = false) =>
+    switchTo({ kind: 'session', profile, storedSessionId }, { archived: readOnly }), [switchTo, profile]);
+  const openNewDraft = useCallback(() => switchTo({ kind: 'draft', profile, draftId: newDraftId() }), [switchTo, profile]);
+  const openBotDetail = useCallback(() => navigation.navigate('BotDetail', { profile }), [navigation, profile]);
+
   return (
     <>
       <BotConversation key={mountKey} navigation={navigation} conversation={conversation} archived={archived}
         initialPrompt={initialPrompt} searchRequest={searchRequest} draftModel={draftModel}
         sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
         onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo} />
-      {/* B2: the AgentSidebar drawer mounts here using sidebarOpen/openSidebar/openSearch, sessions, sideRows and sideBadge. */}
+      <AgentSidebar
+        visible={sidebarOpen}
+        onClose={closeSidebar}
+        profile={profile}
+        bot={bot}
+        conversation={conversation}
+        archived={archived}
+        canonical={canonical}
+        sessions={sessions}
+        sideRows={sideRows}
+        local={local}
+        onOpenMain={openMain}
+        onOpenSession={openSession}
+        onNewDraft={openNewDraft}
+        onOpenSettings={openBotDetail}
+        onSearchInConversation={openSearch}
+        onCurrentGone={openMain}
+      />
     </>
   );
 }
