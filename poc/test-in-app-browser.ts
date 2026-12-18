@@ -1,7 +1,7 @@
 // bun poc/test-in-app-browser.ts — the only network peer is the ephemeral gateway below.
 import assert from 'node:assert/strict';
 import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
-import { hostLayout, pillStatus, siteInitial } from '../src/features/browser/presentation';
+import { pillStatus, siteInitial } from '../src/features/browser/presentation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
 import { parseActMessage, parseTapRequest, toActAction } from '../src/features/browser/act';
@@ -118,79 +118,59 @@ store.clearAll();
 assert(!snap().acting.size && !snap().actPaused.size);
 
 const ds = new BrowserStore(), dsnap = ds.getSnapshot;
-const rect = { x: 10, y: 20, width: 320, height: 480 };
 const a1 = ds.open('a', url)!, a2 = ds.open('a', url + '2')!, bTab = ds.open('b', url)!;
-ds.dock('missing', rect);
-assert.equal(dsnap().dock, null);
-ds.dock('a', rect);
-assert.deepEqual(dsnap().dock, { sessionId: 'a', rect });
-assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'a', tabId: a2, rect });
-const dockedSnap = dsnap();
-ds.dock('a', { ...rect });
-assert.equal(dsnap(), dockedSnap); // Same rect does not churn subscribers.
-ds.dock('a', { ...rect, width: 300 });
-assert.deepEqual(dsnap().dock, { sessionId: 'a', rect: { ...rect, width: 300 } });
-ds.dock('b', rect); // One dock at a time.
-assert.deepEqual(dsnap().dock, { sessionId: 'b', rect });
-ds.undock('a');
-assert.equal(dsnap().dock?.sessionId, 'b');
-ds.undock('b');
-assert.equal(dsnap().dock, null);
-ds.dock('a', rect);
-const offDockPresence = ds.registerPresence('a');
+// Presence is allowed while nothing is full screen or only the same session is full screen.
+const offPresence = ds.registerPresence('a');
+assert(ds.isPresent('a'));
 ds.show('b');
-assert.deepEqual(hostLayout(dsnap()), { mode: 'full', sessionId: 'b', tabId: bTab });
-assert.deepEqual(dsnap().dock, { sessionId: 'a', rect }); // Full screen keeps the dock for minimize.
-assert(!ds.isPresent('a')); // Another session's full screen takes presence from the dock.
+assert.equal(dsnap().shownSessionId, 'b');
+assert.equal(dsnap().activeTabBySession.get('b'), bTab);
+assert(!ds.isPresent('a')); // Another session's full screen takes presence.
 ds.show(null);
-assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'a', tabId: a2, rect });
-assert(ds.isPresent('a')); // Docked with registered presence while nothing is full screen.
-offDockPresence();
-ds.closeTab(a2); // Still has another tab for 'a'.
-assert.equal(dsnap().dock?.sessionId, 'a');
+assert.equal(dsnap().shownSessionId, null);
+assert(ds.isPresent('a')); // Nothing full screen.
+offPresence();
+assert(!ds.isPresent('a'));
+ds.show('missing'); // No active tab: ignored.
+assert.equal(dsnap().shownSessionId, null);
+ds.show('a');
+assert.equal(dsnap().activeTabBySession.get('a'), a2);
+ds.closeTab(a2);
+assert.equal(dsnap().activeTabBySession.get('a'), a1); // Falls back to the remaining tab.
 ds.closeTab(a1);
-assert.equal(dsnap().dock, null);
-assert.deepEqual(hostLayout(dsnap()), { mode: 'hidden', sessionId: null, tabId: null });
-ds.dock('a', rect);
-assert.equal(dsnap().dock, null); // No active tab to dock.
-ds.open('c', url);
-ds.dock('c', rect);
+assert.equal(dsnap().shownSessionId, null); // Shown session has no tab left.
 ds.clearAll();
-assert.equal(dsnap().dock, null);
 ds.open('d', 'https://gateway.example:8080/');
-ds.dock('d', rect);
-assert.equal(dsnap().dock?.sessionId, 'd');
+ds.show('d');
 ds.setGatewayOrigin('https://Gateway.Example.:8443');
-assert.equal(dsnap().dock, null);
 assert.equal(dsnap().tabs.length, 0);
+assert.equal(dsnap().shownSessionId, null);
 const eTab = ds.open('e', 'https://other.example/')!;
-ds.dock('e', rect);
+ds.show('e');
 ds.setGatewayOrigin('https://another.example');
-assert.equal(dsnap().dock?.sessionId, 'e'); // Unaffected tabs keep their dock.
-assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'e', tabId: eTab, rect });
+assert.equal(dsnap().shownSessionId, 'e'); // Unaffected tabs keep their full-screen state.
+assert.equal(dsnap().activeTabBySession.get('e'), eTab);
+ds.clearAll();
+assert.equal(dsnap().tabs.length, 0);
+assert.equal(dsnap().shownSessionId, null);
 
-// Docked session tabs are protected from the global 8-tab eviction; becoming docked refreshes the active tab.
+// Global 8-tab eviction protects the full-screen session and ignores duplicate tab opens.
 {
   const es = new BrowserStore(), esnap = es.getSnapshot;
-  const oldest = es.open('ea', url + 'a1')!;
-  const dockOld = es.open('eb', url + 'b1')!;
-  const dockActive = es.open('eb', url + 'b2')!;
-  const ec = Array.from({ length: 5 }, (_, i) => es.open('ec', url + `c${i}`)!);
+  const shownOld = es.open('shown', url + 's1')!;
+  const oldestOther = es.open('e1', url + 'o1')!;
+  const other2 = es.open('e2', url + 'o2')!;
+  const five = Array.from({ length: 5 }, (_, i) => es.open('e3', url + `f${i}`)!);
   assert.equal(esnap().tabs.length, 8);
-  const before = esnap().tabs.find(t => t.id === dockActive)!.lastUsedAt;
-  es.dock('eb', { x: 0, y: 100, width: 320, height: 284 });
-  const docked = esnap();
-  assert.ok(docked.tabs.find(t => t.id === dockActive)!.lastUsedAt > before);
-  assert.deepEqual(docked.dock, { sessionId: 'eb', rect: { x: 0, y: 100, width: 320, height: 284 } });
-  es.dock('eb', { x: 0, y: 100, width: 320, height: 284 });
-  assert.equal(esnap(), docked); // Identical rect update neither churns nor touches lastUsedAt.
-  es.open('ed', url + 'd1');
+  const before = esnap().tabs.find(t => t.id === shownOld)!.lastUsedAt;
+  es.show('shown');
+  assert.ok(esnap().tabs.find(t => t.id === shownOld)!.lastUsedAt > before); // show() refreshed it.
+  es.open('e4', url + 'o3');
   assert.equal(esnap().tabs.length, 8);
-  assert(!esnap().tabs.some(t => t.id === oldest)); // Oldest non-docked tab evicted instead.
-  assert(esnap().tabs.some(t => t.id === dockOld)); // Docked session's oldest tab kept.
-  assert(esnap().tabs.some(t => t.id === dockActive));
-  assert(ec.every(id => esnap().tabs.some(t => t.id === id)));
-  assert.equal(esnap().dock?.sessionId, 'eb');
+  assert(esnap().tabs.some(t => t.id === shownOld)); // The shown session's tab survives.
+  assert(!esnap().tabs.some(t => t.id === oldestOther)); // Oldest non-shown tab evicted instead.
+  assert(esnap().tabs.some(t => t.id === other2));
+  assert(five.every(id => esnap().tabs.some(t => t.id === id)));
 }
 
 function run(script: string, innerText: string) {

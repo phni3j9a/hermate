@@ -1,15 +1,85 @@
-import { Check, ChevronLeft, ChevronRight, Download, Globe, Lock, RotateCw, Square, X } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, Globe, Info, Lock, RotateCw, Square, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, FloatingPopover, type FloatingPopoverProps, HEADER_GAP, HeaderCircleButton,
-  PressableRow, PrimaryButton, TAB_ROW, Tap, useDockFoot } from '../../components';
+  PressableRow, PrimaryButton, StatusDot, TAB_ROW, Tap, useDockFoot, useReducedMotion } from '../../components';
 import { tabBarGeometry } from '../../navigation/hub-layout';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { PopRow, RoundRow } from '../chat/parts';
 import { downloadBlocked, pageTitle } from './navigation';
-import { siteInitial } from './presentation';
-import { browserStore, type BrowserTab } from './store';
+import { pillStatus, siteInitial } from './presentation';
+import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
+
+export function ActDot({ paused }: { paused: boolean }) {
+  const reduced = useReducedMotion(), v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced || paused) return void v.setValue(0);
+    const ease = Easing.inOut(Easing.ease);
+    const step = (toValue: number) => Animated.timing(v, { toValue, duration: 700, easing: ease, useNativeDriver: true, isInteraction: false });
+    const loop = Animated.loop(Animated.sequence([step(1), step(0)]));
+    loop.start();
+    return () => loop.stop();
+  }, [paused, reduced, v]);
+  return <Animated.View style={{ opacity: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] }),
+    transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0.7] }) }] }}>
+    <StatusDot tone={paused ? 'attention' : 'busy'} />
+  </Animated.View>;
+}
+
+export function BrowserNotice({ message, live = true }: { message?: string | null; live?: boolean }) {
+  const { theme } = useTheme();
+  if (!message) return null;
+  const Icon = message === 'URL をコピーしました' ? Check : message.includes('消去中') ? Info : CircleAlert;
+  return <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, borderRadius: 18,
+    backgroundColor: theme.surface, boxShadow: theme.elev, paddingHorizontal: 14, paddingVertical: 8 }}>
+    <Icon size={16} strokeWidth={Icon === Check ? 2.6 : 2} color={Icon === Check ? theme.green : Icon === Info ? theme.fg2 : theme.red} />
+    <Text accessibilityLiveRegion={live ? 'polite' : 'none'} style={{ flexShrink: 1, ...fontStyle('500'), fontSize: 13, lineHeight: 20, color: theme.fg }}>{message}</Text>
+  </View>;
+}
+
+export function ActStatus({ sessionId, state }: { sessionId: string; state: BrowserSnapshot }) {
+  const { theme } = useTheme();
+  const paused = state.actPaused.has(sessionId), label = state.acting.get(sessionId);
+  if (!paused && !label) return null;
+  const button = paused ? '再開' : '停止';
+  return <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44,
+    paddingLeft: 14, paddingRight: 6, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+    <View pointerEvents="none"><ActDot paused={paused} /></View>
+    <Text pointerEvents="none" numberOfLines={1} accessibilityLiveRegion="polite"
+      style={{ flexShrink: 1, ...fontStyle('500'), fontSize: 13, lineHeight: 19, color: theme.fg }}>
+      {paused ? '自動操作を停止中' : `操作中 · ${label}`}
+    </Text>
+    <Tap accessibilityLabel={`エージェントの操作を${button}`} haptic="light"
+      onPress={() => paused ? browserStore.resumeActs(sessionId) : browserStore.pauseActs(sessionId)}
+      style={{ height: 44, minWidth: 50, justifyContent: 'center' }}>
+      <View style={{ height: 32, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 16, backgroundColor: paused ? theme.fill2 : theme.blue_t }}>
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg }}>{button}</Text>
+      </View>
+    </Tap>
+  </View>;
+}
+
+/** Chat header button for a session that has an in-app browser tab: opens the fullscreen browser directly.
+ *  The small dot shows long-running preview state (paused / acting / error / loading). */
+export function BrowserHeaderButton({ sessionId, state }: { sessionId: string; state: BrowserSnapshot }) {
+  const { theme } = useTheme();
+  const tab = state.tabs.find(t => t.id === state.activeTabBySession.get(sessionId));
+  if (!tab) return null;
+  const paused = state.actPaused.has(sessionId), acting = state.acting.has(sessionId);
+  const status = pillStatus(state, tab);
+  const label = ['ブラウザを開く', status, pageTitle(tab)].filter(Boolean).join('、');
+  const dot = paused || acting ? <ActDot paused={paused} />
+    : tab.error ? <StatusDot tone="error" /> : tab.loading ? <StatusDot tone="busy" /> : null;
+  return (
+    <View style={{ position: 'relative' }}>
+      <HeaderCircleButton icon="globe" label={label} iconSize={19} onPress={() => { Keyboard.dismiss(); browserStore.show(sessionId); }}
+        accessibilityState={{ busy: tab.loading || acting }} />
+      {dot ? <View pointerEvents="none" style={{ position: 'absolute', top: 4, right: 4, width: 11, height: 11, borderRadius: 5.5,
+        backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center' }}>{dot}</View> : null}
+    </View>
+  );
+}
 
 export function BrowserHeader({ tab, visible, progress, minimize, copy, openExternal, confirmClear, clearDisabled }: {
   tab: BrowserTab; visible: boolean; progress: number; minimize: () => void; copy: () => void;

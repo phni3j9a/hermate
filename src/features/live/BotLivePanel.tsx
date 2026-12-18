@@ -7,20 +7,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Hand from 'lucide-react-native/icons/hand';
 import Keyboard from 'lucide-react-native/icons/keyboard';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
-import Maximize2 from 'lucide-react-native/icons/maximize-2';
 import Minimize2 from 'lucide-react-native/icons/minimize-2';
+import Minus from 'lucide-react-native/icons/minus';
 import Power from 'lucide-react-native/icons/power';
 import RotateCw from 'lucide-react-native/icons/rotate-cw';
 import WifiOff from 'lucide-react-native/icons/wifi-off';
-import { SegmentedControl, Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { DisplaySurface } from '../computer/DisplaySurface';
 import { BarButton, DisplayKeys, Pulse, Tool } from '../computer/display-ui';
 import { useDisplayViewer } from '../computer/use-display-viewer';
-import {
-  continueAfterRelease, LIVE_DOCK_SURFACE_HEIGHT, LIVE_TARGET_OPTIONS,
-  type LiveTarget, type LiveView,
-} from './live-panel';
+import { continueAfterRelease, LIVE_DOCK_SURFACE_HEIGHT, type LiveView } from './live-panel';
 
 export interface BotLiveSummary {
   /** Bot Screen target can be shown: status known, supported, installed, not restricted, online, not unavailable. */
@@ -50,12 +47,9 @@ export interface BotLivePanelProps {
   suppressed: boolean;
   /** Slash completions or the focused composer leave no room for the dock: pause it, keeping its state. */
   dockSuppressed: boolean;
-  panelTarget: LiveTarget | null;
   panelView: LiveView;
-  bothTargets: boolean;
   canContinue: boolean;
   onSummary: (summary: BotLiveSummary) => void;
-  onSwitchTarget: () => void;
   onExpand: () => void;
   onCollapseFull: () => void;
   onMinimize: () => void;
@@ -75,8 +69,8 @@ function ToolbarTextAction({ label, icon: Icon, busy, onPress }: {
 
 export function BotLivePanel(props: BotLivePanelProps) {
   const {
-    profile, botName, origin, online, engaged, covered, suppressed, dockSuppressed, panelTarget, panelView, bothTargets, canContinue,
-    onSummary, onSwitchTarget, onExpand, onCollapseFull, onMinimize, onContinue,
+    profile, botName, origin, online, engaged, covered, suppressed, dockSuppressed, panelView, canContinue,
+    onSummary, onExpand, onCollapseFull, onMinimize, onContinue,
   } = props;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -84,9 +78,9 @@ export function BotLivePanel(props: BotLivePanelProps) {
   const foot = useDockFoot();
   // Same offset as the chat composer: the tab bar is under the surface/toolbar when the keyboard is closed.
   const dockBottom = keyboard || TAB_ROW + foot;
-  // visible = engaged && not covered && target === bot && view !== pill && not suppressed && dock has room.
+  // visible = engaged && not covered && view !== pill && not suppressed && dock has room.
   // Availability is checked for the visual surface and for the hook's stream plan (visible also requires available).
-  const requestedVisible = engaged && !covered && panelTarget === 'bot' && panelView !== 'pill' && !suppressed
+  const requestedVisible = engaged && !covered && panelView !== 'pill' && !suppressed
     && !(dockSuppressed && panelView === 'dock');
   const viewer = useDisplayViewer({ profile, origin, engaged, visible: requestedVisible });
   const available = !!viewer.statusKnown && !!viewer.status?.supported && !!viewer.status?.installed
@@ -140,12 +134,7 @@ export function BotLivePanel(props: BotLivePanelProps) {
       <View pointerEvents="none" style={{ width: 16, alignItems: 'center' }}>{statusMark}</View>
       <Text numberOfLines={1} accessibilityLabel={viewer.label} accessibilityLiveRegion="polite"
         style={{ flex: 1, minWidth: 0, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{viewer.label}</Text>
-      {bothTargets ? (
-        <SegmentedControl<LiveTarget> compact label="ライブパネルの表示対象" track="seg" minWidth={44}
-          options={LIVE_TARGET_OPTIONS} value="bot" onChange={(target) => { if (target === 'preview') onSwitchTarget(); }} />
-      ) : null}
-      <Tool icon={Maximize2} label="全画面で表示" onPress={onExpand} />
-      <Tool icon={Minimize2} label="パネルを最小化" onPress={onMinimize} />
+      <Tool icon={Minus} label="パネルを最小化" onPress={onMinimize} />
     </View>
   );
 

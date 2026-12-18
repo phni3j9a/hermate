@@ -1,74 +1,67 @@
-// bun poc/test-live-panel.ts — chat live panel state/policy, preview/bot separation and continue ordering.
+// bun poc/test-live-panel.ts — chat Bot Screen live panel state/policy, preview pause separation and continue ordering.
 import assert from 'node:assert/strict';
 import {
-  AUTO_OPEN_COOLDOWN_MS, BOT_CONTINUE_MESSAGE, LIVE_DOCK_HEIGHT, LIVE_TARGET_OPTIONS, PREVIEW_CONTINUE_MESSAGE,
-  autoOpenPanel, collapsePanel, continueAfterRelease, continueAfterResume, expandPanel, isLiveToolName, lastMinimizeAt,
-  liveDockSuppressed, liveWatermark, minimizePanel, openPanel, reconcilePanel, rememberMinimize, samePanel,
-  switchPanelTarget, type LiveAvailability, type LivePanelState,
+  AUTO_OPEN_COOLDOWN_MS, BOT_CONTINUE_MESSAGE, LIVE_DOCK_CLEARANCE, LIVE_DOCK_HEIGHT, LIVE_PANEL_MARGIN, LIVE_PILL_HEIGHT,
+  autoOpenPanel, collapsePanel, continueAfterRelease, expandPanel, isLiveToolName, lastMinimizeAt,
+  liveDockSuppressed, livePanelInset, liveWatermark, minimizePanel, openPanel, reconcilePanel, rememberMinimize,
+  samePanel, type LivePanelState,
 } from '../src/features/live/live-panel';
 import { BrowserStore } from '../src/features/browser/store';
 
-const both: LiveAvailability = { botAvailable: true, previewAvailable: true };
-const botOnly: LiveAvailability = { botAvailable: true, previewAvailable: false };
-const previewOnly: LiveAvailability = { botAvailable: false, previewAvailable: true };
-const none: LiveAvailability = { botAvailable: false, previewAvailable: false };
+// ---- panel state transitions (Bot Screen only) ----
+assert.equal(reconcilePanel(null, false), null);
+assert.deepEqual(reconcilePanel(null, true), { view: 'pill', minimizedAt: null });
 
-// ---- panel state transitions ----
-assert.equal(reconcilePanel(null, none), null);
-assert.deepEqual(reconcilePanel(null, previewOnly), { target: 'preview', view: 'pill', minimizedAt: null });
-assert.deepEqual(reconcilePanel(null, botOnly), { target: 'bot', view: 'pill', minimizedAt: null });
-assert.deepEqual(reconcilePanel(null, both), { target: 'preview', view: 'pill', minimizedAt: null });
+const pill: LivePanelState = { view: 'pill', minimizedAt: null };
+assert.deepEqual(openPanel(pill, true), { view: 'dock', minimizedAt: null });
+assert.deepEqual(openPanel(null, true), { view: 'dock', minimizedAt: null });
+assert.equal(openPanel(pill, false), null);
+assert.equal(openPanel(null, false), null);
 
-const pill: LivePanelState = { target: 'preview', view: 'pill', minimizedAt: null };
-assert.deepEqual(openPanel(pill, both, 'bot'), { target: 'bot', view: 'dock', minimizedAt: null });
-assert.deepEqual(openPanel(pill, both, 'preview'), { target: 'preview', view: 'dock', minimizedAt: null });
-assert.deepEqual(openPanel(pill, previewOnly, 'preview'), { target: 'preview', view: 'dock', minimizedAt: null });
-assert.deepEqual(openPanel(pill, previewOnly, 'bot'), pill); // unavailable target keeps the reconciled state
-assert.equal(openPanel(pill, none, 'bot'), null);
-
-const dockBot: LivePanelState = { target: 'bot', view: 'dock', minimizedAt: null };
-assert.deepEqual(expandPanel(dockBot, both), { target: 'bot', view: 'full', minimizedAt: null });
-const fullBot: LivePanelState = { target: 'bot', view: 'full', minimizedAt: null };
-assert.deepEqual(collapsePanel(fullBot, both), dockBot);
-assert.deepEqual(collapsePanel(dockBot, both), dockBot); // no-op outside full
-assert.equal(expandPanel(null, both), null);
-
-// switch target keeps view (dock, full, pill)
-assert.deepEqual(switchPanelTarget(dockBot, both, 'preview'), { target: 'preview', view: 'dock', minimizedAt: null });
-assert.deepEqual(switchPanelTarget(fullBot, both, 'preview'), { target: 'preview', view: 'full', minimizedAt: null });
-assert.deepEqual(switchPanelTarget(pill, both, 'bot'), { target: 'bot', view: 'pill', minimizedAt: null });
-assert.deepEqual(switchPanelTarget(dockBot, botOnly, 'preview'), dockBot); // no preview target available
-assert.equal(switchPanelTarget(null, both, 'bot'), null);
+const dock: LivePanelState = { view: 'dock', minimizedAt: null };
+assert.deepEqual(expandPanel(dock, true), { view: 'full', minimizedAt: null });
+assert.deepEqual(expandPanel(null, true), null);
+assert.equal(expandPanel(dock, false), null);
+const full: LivePanelState = { view: 'full', minimizedAt: null };
+assert.deepEqual(collapsePanel(full, true), dock);
+assert.deepEqual(collapsePanel(dock, true), dock); // no-op outside full
+assert.equal(collapsePanel(full, false), null);
 
 // user minimize -> pill + timestamp; non-user minimize keeps old timestamp; cooldown base
-const minimized = minimizePanel(dockBot, both, 1000);
-assert.deepEqual(minimized, { target: 'bot', view: 'pill', minimizedAt: 1000 });
-assert.deepEqual(minimizePanel(dockBot, both, 5000, false), { target: 'bot', view: 'pill', minimizedAt: null });
-assert.equal(minimizePanel(null, both, 1000), null);
+const minimized = minimizePanel(dock, true, 1000);
+assert.deepEqual(minimized, { view: 'pill', minimizedAt: 1000 });
+assert.deepEqual(minimizePanel(dock, true, 5000, false), { view: 'pill', minimizedAt: null });
+assert.equal(minimizePanel(null, true, 1000), null);
+assert.equal(minimizePanel(dock, false, 1000), null);
 
-// availability loss falls back to the other target; a full-screen fallback drops to the dock
-assert.deepEqual(reconcilePanel(dockBot, previewOnly), { target: 'preview', view: 'dock', minimizedAt: null });
-assert.deepEqual(reconcilePanel(fullBot, previewOnly), { target: 'preview', view: 'dock', minimizedAt: null });
-assert.deepEqual(reconcilePanel(minimized, previewOnly), { target: 'preview', view: 'pill', minimizedAt: 1000 });
-assert.deepEqual(reconcilePanel(fullBot, botOnly), fullBot);
-assert.equal(reconcilePanel(dockBot, none), null);
-assert.deepEqual(reconcilePanel(dockBot, both), dockBot);
-assert(samePanel(dockBot, { ...dockBot }));
-assert(!samePanel(dockBot, fullBot));
-assert(!samePanel(dockBot, null));
+// availability loss drops the panel; available keeps the current view
+assert.equal(reconcilePanel(dock, false), null);
+assert.deepEqual(reconcilePanel(dock, true), dock);
+assert.deepEqual(reconcilePanel(full, true), full);
+assert.deepEqual(reconcilePanel(minimized, true), minimized);
+assert(samePanel(dock, { ...dock }));
+assert(!samePanel(dock, full));
+assert(!samePanel(dock, null));
 
-// ---- live tool names and auto-open policy ----
+// ---- live tool names, constants and list inset ----
 assert(isLiveToolName('computer_use'));
 assert(isLiveToolName('browser_navigate'));
 assert(isLiveToolName('browser_exec'));
 assert(!isLiveToolName('browser'));
 assert(!isLiveToolName('read_file'));
 assert(!isLiveToolName(null));
-assert.equal(LIVE_TARGET_OPTIONS[0].label, '画面');
-assert.equal(LIVE_TARGET_OPTIONS[1].label, 'ブラウザ');
 assert.equal(BOT_CONTINUE_MESSAGE, '操作が終わりました。続きをお願いします。');
-assert.equal(PREVIEW_CONTINUE_MESSAGE, 'ブラウザでの操作が終わりました。続きをお願いします。');
 assert.equal(LIVE_DOCK_HEIGHT, 284);
+assert.equal(LIVE_PILL_HEIGHT, 44);
+assert(LIVE_PANEL_MARGIN >= 20 && LIVE_PANEL_MARGIN <= 28);
+// The inverted list's visual top inset must clear the actual panel bottom with a margin.
+assert.equal(livePanelInset(80, 'dock'), 80 + LIVE_DOCK_HEIGHT + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN);
+// #162 left the date separator 48 dp under the dock and it still touched on a Pixel 3: keep that plus 20-28 dp.
+assert.ok(livePanelInset(80, 'dock')! >= 80 + LIVE_DOCK_HEIGHT + 48 + 20);
+assert.equal(livePanelInset(80, 'pill'), 80 + LIVE_PILL_HEIGHT + LIVE_PANEL_MARGIN);
+assert.ok(livePanelInset(80, 'pill')! >= 80 + LIVE_PILL_HEIGHT + 20);
+assert.equal(livePanelInset(80, 'full'), null);
+assert.equal(livePanelInset(80, null), null);
 
 // ---- per-conversation auto-open cooldown survives remounts and prunes past 60 s ----
 {
@@ -94,7 +87,7 @@ assert.equal(LIVE_DOCK_HEIGHT, 284);
   // Composer focused with keyboard open: suppress only when the space between panel top and composer top < dock.
   assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, composerTop: 80 + LIVE_DOCK_HEIGHT }), false);
   assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, composerTop: 80 + LIVE_DOCK_HEIGHT - 1 }), true);
-  // Keyboard opened by the preview WebView / Bot RFB keyboard: composer not focused, never suppress for space.
+  // Keyboard opened by the Bot RFB keyboard: composer not focused, never suppress for space.
   assert.equal(liveDockSuppressed({ ...fit, composerFocused: false, keyboard: 300, composerTop: 100 }), false);
 }
 
@@ -119,7 +112,7 @@ const openReason = (patch: Partial<typeof baseAuto>) => {
   return d.open ? 'open' : d.reason;
 };
 assert.equal(openReason({}), 'open');
-assert.deepEqual(autoOpenPanel(baseAuto), { open: true, state: { target: 'bot', view: 'dock', minimizedAt: null } });
+assert.deepEqual(autoOpenPanel(baseAuto), { open: true, state: { view: 'dock', minimizedAt: null } });
 // both tool.start and tool.generating trigger; other events / names do not
 assert.equal(openReason({ eventType: 'tool.generating' }), 'open');
 assert.equal(openReason({ eventType: 'tool.progress' }), 'not_tool_event');
@@ -143,19 +136,16 @@ assert.equal(openReason({ seq: 9 }), 'stale_seq');
 assert.equal(openReason({ replayEpoch: 'epoch-old' }), 'stale_epoch');
 assert.equal(openReason({ replayEpoch: null }), 'open'); // seq still advances
 assert.equal(openReason({ watermark: { epoch: null, seq: 10 } }), 'open');
-// never override full, never hijack a preview the user is viewing in dock/full
+// never override full or a dock the user is already viewing
 assert.equal(openReason({ state: null }), 'open'); // no panel yet counts like the pill
 assert.equal(openReason({ state: pill }), 'open');
-assert.equal(openReason({ state: { target: 'preview', view: 'pill', minimizedAt: null } }), 'open');
-assert.equal(openReason({ state: { target: 'bot', view: 'dock', minimizedAt: null } }), 'docked');
-assert.equal(openReason({ state: { target: 'preview', view: 'dock', minimizedAt: null } }), 'docked');
-assert.equal(openReason({ state: { target: 'bot', view: 'full', minimizedAt: null } }), 'full');
-assert.equal(openReason({ state: { target: 'preview', view: 'full', minimizedAt: null } }), 'full');
+assert.equal(openReason({ state: { view: 'dock', minimizedAt: null } }), 'docked');
+assert.equal(openReason({ state: { view: 'full', minimizedAt: null } }), 'full');
 // user-initiated minimize cooldown (60 s, per conversation state)
 assert.equal(openReason({ state: { ...pill, minimizedAt: 100_000 - (AUTO_OPEN_COOLDOWN_MS - 1) } }), 'cooldown');
 assert.equal(openReason({ state: { ...pill, minimizedAt: 100_000 - AUTO_OPEN_COOLDOWN_MS } }), 'open');
 assert.deepEqual(autoOpenPanel({ ...baseAuto, state: { ...pill, minimizedAt: 30_000 } }), {
-  open: true, state: { target: 'bot', view: 'dock', minimizedAt: 30_000 },
+  open: true, state: { view: 'dock', minimizedAt: 30_000 },
 });
 
 // watermark merge: snapshot is required; a newer frame seq in the same epoch advances it, an old epoch does not
@@ -166,7 +156,7 @@ assert.deepEqual(liveWatermark({ epoch: 'e1', seq: 10 }, { epoch: 'e1', seq: 9 }
 assert.deepEqual(liveWatermark({ epoch: 'e1', seq: 10 }, { epoch: 'e0', seq: 99 }), { epoch: 'e1', seq: 10 });
 assert.deepEqual(liveWatermark({ epoch: null, seq: 10 }, { epoch: null, seq: 11 }), { epoch: null, seq: 11 });
 
-// ---- continue ordering: hand back/resume first; never send when hand back fails ----
+// ---- continue ordering: hand back first; never send when hand back fails ----
 {
   const order: string[] = [];
   const failed = await continueAfterRelease(async () => { order.push('handBack'); return false; }, () => { order.push('send'); });
@@ -176,47 +166,40 @@ assert.deepEqual(liveWatermark({ epoch: null, seq: 10 }, { epoch: null, seq: 11 
   const ok = await continueAfterRelease(async () => { order.push('handBack'); return true; }, () => { order.push('send'); });
   assert.equal(ok, true);
   assert.deepEqual(order, ['handBack', 'send']);
-  order.length = 0;
-  continueAfterResume(() => { order.push('resume'); }, () => { order.push('send'); });
-  assert.deepEqual(order, ['resume', 'send']);
 }
 
-// ---- preview vs bot separation: preview actions only touch the chat session's browser state ----
+// ---- browser preview state stays independent of the Bot Screen panel ----
 {
   const store = new BrowserStore(), snap = store.getSnapshot;
   const url = 'https://example.org/';
   const chatTab = store.open('chat-session', url)!;
   const otherTab = store.open('other-session', url + 'other')!;
-  const rect = { x: 16, y: 120, width: 328, height: 180 };
-  // dock only for the chat session; undock of another session leaves it alone
-  store.dock('chat-session', rect);
-  store.undock('other-session');
-  assert.deepEqual(snap().dock, { sessionId: 'chat-session', rect });
-  store.dock('missing-session', rect); // ignored
-  assert.deepEqual(snap().dock, { sessionId: 'chat-session', rect });
-  // manual takeover pauses only the chat session's acts/reads
+  // manual takeover pauses only that session's acts/reads; each session resumes independently
   store.pauseActs('chat-session');
   store.pauseActs('other-session');
   assert(store.isActPaused('chat-session') && store.isActPaused('other-session'));
   store.resumeActs('chat-session');
   assert(!store.isActPaused('chat-session') && store.isActPaused('other-session'));
-  assert.equal(snap().tabs.find(t => t.id === otherTab)?.sessionId, 'other-session');
   assert.equal(snap().tabs.find(t => t.id === chatTab)?.sessionId, 'chat-session');
-  // switching the panel target is pure state; it never touches either session's protocol state
-  const before = snap();
-  const afterSwitch = switchPanelTarget({ target: 'preview', view: 'dock', minimizedAt: null }, both, 'bot');
-  assert.deepEqual(afterSwitch, { target: 'bot', view: 'dock', minimizedAt: null });
-  assert.equal(snap(), before);
+  assert.equal(snap().tabs.find(t => t.id === otherTab)?.sessionId, 'other-session');
+  // the chat header opens the browser full screen directly for its own session, then minimizes it
+  const tabsBefore = snap().tabs;
+  store.show('chat-session');
+  assert.equal(snap().shownSessionId, 'chat-session');
+  assert.deepEqual(snap().tabs.map(t => t.id), tabsBefore.map(t => t.id));
+  store.show(null);
+  assert.equal(snap().shownSessionId, null);
+  // presence is allowed while nothing else is full screen and withdrawn when another session takes over
+  const offPresence = store.registerPresence('chat-session');
+  assert(store.isPresent('chat-session'));
+  store.show('other-session');
+  assert(!store.isPresent('chat-session'));
+  store.show(null);
+  assert(store.isPresent('chat-session'));
+  offPresence();
+  assert(!store.isPresent('chat-session'));
   assert(store.isActPaused('other-session'));
-  // continue-after-resume only resumes the chat session, then sends
-  const order: string[] = [];
-  store.pauseActs('chat-session');
-  continueAfterResume(() => { store.resumeActs('chat-session'); order.push('resume'); }, () => order.push('send'));
-  assert.deepEqual(order, ['resume', 'send']);
-  assert(!store.isActPaused('chat-session'));
-  assert(store.isActPaused('other-session'));
-  store.undock('chat-session');
-  assert.equal(snap().dock, null);
+  store.resumeActs('other-session');
   assert.equal(snap().tabs.length, 2);
 }
 console.log('live-panel tests passed');
