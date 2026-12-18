@@ -64,6 +64,8 @@ export interface ModelThinkingSheetInput {
   refreshProfiles: () => Promise<unknown>;
   /** Re-read the open conversation when a CAS fence may have moved (same as branch conflicts). */
   refreshSession?: () => void;
+  /** Optional step-up auth guard (same policy as "always allow" tool approvals) before enabling session YOLO. */
+  authorizeApprove?: (message: string, valid: () => boolean) => Promise<boolean>;
 }
 
 const errorText = (e: unknown) => {
@@ -81,8 +83,10 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
   const {
     scope, available, profile, sessionId, model, provider, profileRow, options, live, setLive, favorites,
     draftModel, saveDraftModel, applyDraftModel, applySessionModel, openAllModels, onModelChange, fence, toast,
-    client, refreshProfiles, refreshSession,
+    client, refreshProfiles, refreshSession, authorizeApprove,
   } = input;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   const [open, setOpenState] = useState(false);
   const [confirm, setConfirm] = useState<SheetConfirm | null>(null);
   const [busy, setBusy] = useState(0);
@@ -328,7 +332,20 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
       message: 'この会話では、ツールを実行する前に確認せず、自動で承認するようになります。\n信頼できる操作にだけ使ってください。',
       confirmLabel: 'オンにする',
       destructive: true,
-      onConfirm: () => { setConfirm(null); run(() => writeSessionYolo(true)); },
+      onConfirm: () => {
+        setConfirm(null);
+        const targetSession = sessionIdRef.current;
+        run(async () => {
+          if (authorizeApprove) {
+            const ok = await authorizeApprove(
+              'この会話で自動承認（Approve）をオンにする',
+              () => !!targetSession && targetSession === sessionIdRef.current,
+            );
+            if (!ok) return;
+          }
+          await writeSessionYolo(true);
+        });
+      },
       onCancel: () => setConfirm(null),
     });
   }

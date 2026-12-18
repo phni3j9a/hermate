@@ -1399,6 +1399,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     client,
     refreshProfiles: () => client.refreshProfiles(),
     refreshSession: () => { void openRef.current(); },
+    authorizeApprove: authorize,
   });
 
   const data = useMemo(() => {
