@@ -130,7 +130,7 @@ function DetailSheet({ detail, now, close }: { detail: Detail | null; now: numbe
   );
 }
 
-export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLimits'> | MainTabScreenProps<'RateLimitsTab'> | HubStackScreenProps<'HubRateLimits'>) {
+export function RateLimitsScreen({ navigation, route }: RootScreenProps<'Usage'> | MainTabScreenProps<'UsageTab'> | HubStackScreenProps<'HubUsage'>) {
   const dockPad = useDockPad('dockt');
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
@@ -146,7 +146,7 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
   const update = () => { if (!offline && !loading && !refreshing) void refresh(); };
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={[{ paddingTop: top, paddingHorizontal: 16, paddingBottom: route.name === 'RateLimits' ? insets.bottom + 28 : dockPad, gap: 12 }, wide && centered]}
+      <ScrollView contentContainerStyle={[{ paddingTop: top, paddingHorizontal: 16, paddingBottom: route.name === 'Usage' ? insets.bottom + 28 : dockPad, gap: 12 }, wide && centered]}
         refreshControl={<RefreshControl refreshing={refreshing} enabled={!offline} onRefresh={update} progressViewOffset={top}
           colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
         {providers.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -169,8 +169,8 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
           {(selected ? [selected] : providers).map(p => <Provider key={p.slug} provider={p} {...layout} />)}
         </View>}
       </ScrollView>
-      <ScreenHeader title="Rate Limits" left={route.name === 'RateLimitsTab' ? null : <HeaderBack label={route.name === 'HubRateLimits' ? 'Hub に戻る' : undefined}
-        onPress={() => route.name === 'HubRateLimits' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />}
+      <ScreenHeader title="Rate Limits" left={route.name === 'UsageTab' ? null : <HeaderBack label={route.name === 'HubUsage' ? 'Hub に戻る' : undefined}
+        onPress={() => route.name === 'HubUsage' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />}
         right={<HeaderCircleButton icon="refresh-cw" label="使用状況を更新" accessibilityState={{ disabled: offline, busy: loading || refreshing }} onPress={update} />} />
       <DetailSheet detail={detail} now={now} close={() => setTarget(null)} />
     </View>

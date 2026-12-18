@@ -16,14 +16,14 @@ export type HubStackParamList = {
   HubHome: undefined;
   HubAgents: NavigatorScreenParams<BotsStackParamList> | undefined;
   HubConnectors: undefined;
-  HubRateLimits: undefined;
+  HubUsage: undefined;
   HubSettings: undefined;
 };
 
 export type MainTabParamList = {
   Agents: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
-  RateLimitsTab: undefined;
+  UsageTab: undefined;
   SettingsTab: undefined;
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
@@ -69,7 +69,7 @@ export type RootStackParamList = {
   VaultItem: { id?: string; profile?: string; initialKind?: VaultKind } | undefined;
   Managers: { profile?: string } | undefined;
   Providers: undefined;
-  RateLimits: { profile?: string; provider?: string } | undefined;
+  Usage: { profile?: string; provider?: string } | undefined;
   ApiKeys: undefined;
   // 2D Groups & Computer Use
   GroupNew: undefined;

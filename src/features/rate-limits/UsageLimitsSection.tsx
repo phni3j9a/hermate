@@ -31,7 +31,7 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
         </View>
         <Tap accessibilityRole="button" accessibilityLabel="使用状況とレート制限をすべて見る" onPress={() => {
           onClose();
-          navigation.navigate('RateLimits', routeParams);
+          navigation.navigate('Usage', routeParams);
         }} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 2 }}>
           <Text style={{ ...fontStyle('500'), fontSize: 13, color: theme.fg }}>すべて見る</Text>
           <AppIcon name="chevron-right" size={15} color={theme.fg2} />

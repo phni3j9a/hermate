@@ -92,7 +92,7 @@ function HubScreens() {
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
         <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubUsage" component={RateLimitsScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
     </InHub.Provider>
@@ -180,7 +180,7 @@ function MainTabs() {
           {/* Keep the inbox monitor running even when Agents isn't pinned. */}
           <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
           <Tab.Screen name="Connectors" component={ConnectorsScreen} />
-          <Tab.Screen name="RateLimitsTab" component={RateLimitsScreen} />
+          <Tab.Screen name="UsageTab" component={RateLimitsScreen} />
           <Tab.Screen name="SettingsTab" component={SettingsScreen} />
           <Tab.Screen name="Hub" component={HubScreens} />
         </Tab.Navigator>
@@ -305,7 +305,7 @@ export function AppNavigator() {
             <Stack.Screen name="VaultItem" component={VaultItemScreen} />
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
-            <Stack.Screen name="RateLimits" component={RateLimitsScreen} options={{ title: '使用状況とレート制限' }} />
+            <Stack.Screen name="Usage" component={RateLimitsScreen} options={{ title: 'Usage' }} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
             <Stack.Screen name="GroupNew" component={GroupNewScreen} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />
