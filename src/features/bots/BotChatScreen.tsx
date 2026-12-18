@@ -7,10 +7,10 @@
 // The + attaches photos and files (D-ChatRich) and the mic dictates into the box (D-ChatDictate, no voice chat).
 // S-6: a prompt whose answer was lost stays on screen as uncertain and is only ever retried by hand, as the same
 // submission (logic/submission.ts, shared with the normal chat). S-7: the reasoning as delivered folds under its
-// turn, and the header's context ring opens the normal chat's context sheet (breakdown, compaction).
+// turn, and the header's context ring opens session settings (including usage, breakdown and compaction).
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { BackHandler, FlatList, Keyboard, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -44,7 +44,6 @@ import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, t
 import { AttachMenu } from '../chat/thread/Attachments';
 import { useRestoredContext } from '../chat/hooks/useRestoredContext';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
-import { ContextSheet } from '../chat/thread/ContextSheet';
 import { isQuotaError } from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { DictationStatus } from '../chat/thread/DictateBar';
@@ -79,6 +78,7 @@ import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
 import { clampedThinking, deferredMutation, modelHandoffMode, sheetAvailable, sessionModelPayload, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
 import { useModelThinkingSheet } from './useModelThinkingSheet';
 import { useSessionSettings } from './useSessionSettings';
+import { SessionSettingsSheet } from './SessionSettingsSheet';
 import type { SessionKind } from './session-settings';
 import { ModelThinkingSheet, ModelThinkingTrigger } from './ModelThinkingSheet';
 
@@ -490,7 +490,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const [sending, setSending] = useState(false);
   const sendLock = useRef(false);
   const [compacting, setCompacting] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
   const [sessionTitle, setSessionTitle] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -1121,7 +1121,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
   // #180: Session Settings sheet controller (title / workspace / project / per-conversation display).
-  // The sheet component renders from this object; no visible UI is mounted here yet.
   const settingsKind: SessionKind = initialKind === 'main' ? 'main' : initialKind === 'draft' && !promoted.current ? 'draft' : 'session';
   const settingsSessionId = liveStoredId ?? (conversation.kind === 'session' ? conversation.storedSessionId
     : conversation.kind === 'main' && bot.row ? (canonicalIds(bot.row)[0] ?? null) : null);
@@ -1155,7 +1154,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   useEffect(() => { setTail((t) => stripTailDetails(t, displayOpts)); }, [displayOpts]);
   const contextSession = writable && phase === 'ready' ? sid.current ?? null : null;
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
-    sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
+    sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: settingsOpen,
   });
   const queue = useBusyQueue({
     transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
@@ -1678,7 +1677,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const executionSession = writable && online && !search && phase === 'ready' ? runtimeSessionId : null;
   const [executionOpen, setExecutionOpen] = useState(false);
   useEffect(() => setExecutionOpen(false), [executionSession]);
-  const suppressed = search || sidebarOpen || !!selection || !!toolKey || contextOpen || modelChoiceOpen || modelSheet.open || executionOpen || draft.menu;
+  const suppressed = search || sidebarOpen || !!selection || !!toolKey || settingsOpen || modelChoiceOpen || modelSheet.open || executionOpen || draft.menu;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   // Leave 44 dp per button and two Japanese glyphs in the Agent pill. The browser takes one extra slot.
   const titleRoom = width - (live.hasTab ? 52 : 0) - 30 * fontScale;
@@ -1853,7 +1852,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       <ScreenHeader
         left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Agent の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
-          // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: headerGap, marginHorizontal: headerGap }}>
             <Tap accessibilityLabel={`${bot.name}の詳細を開く${subtitle ? `、${subtitle}` : ''}`} onPress={() => navigation.navigate('BotDetail', { profile })}
               style={{ flexShrink: 1, minWidth: 44, height: 44, paddingLeft: 7, paddingRight: avatarOnly ? 7 : compactHeader ? 8 : 12,
@@ -1867,7 +1865,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
                 {subtitle && (!executionSession || fontScale <= 1.3) ? <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginTop: -1, fontSize: 11, ...fontStyle(), lineHeight: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
               </View>}
             </Tap>
-            {writable && !search && (conversation.kind !== 'draft' || !!runtimeSessionId) ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
+            {writable && !search && (conversation.kind !== 'draft' || !!runtimeSessionId) ? (
+              <ContextIndicator usage={displayUsage} expanded={settingsOpen} onPress={() => { Keyboard.dismiss(); setSettingsOpen(true); }} />
+            ) : null}
           </View>
         }
         right={
@@ -1897,7 +1897,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
       </View>}
       {displayOpts.showToolCalls ? <ToolDetailSheet tool={toolKey ? detail ?? lastDetail.current : null} onClose={() => setToolKey(null)} /> : null}
-      <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
+      <SessionSettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} settings={sessionSettings}
+        onProfile={() => navigation.navigate('BotDetail', { profile })} limits={limits} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
       <AttachMenu anchor={draft.anchor} visible={draft.menu && !edit} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
