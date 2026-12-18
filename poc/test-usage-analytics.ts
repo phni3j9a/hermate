@@ -122,7 +122,7 @@ assert.equal(empty.days.at(-1)?.day, '2025-05-03');
 assert.equal(empty.models.length, 0);
 for (const day of empty.days) for (const value of Object.values(day)) if (typeof value === 'number') assert.equal(value, 0);
 for (const value of Object.values(empty.totals)) assert.equal(value, 0);
-assert(Number.isFinite(usageMetricSeries(empty.days, 'cost').average));
+assert(Number.isFinite(usageMetricSeries(empty.days, 'cost', empty.periodDays).average));
 
 const nullRows = normalizeUsageAnalytics(rawResponse({
   period_days: 1,
@@ -167,13 +167,13 @@ assert.ok(Math.abs(sample.models.reduce((sum, m) => sum + m.costShare, 0) - 1) <
 assert.ok(Math.abs(sample.models.reduce((sum, m) => sum + m.tokenShare, 0) - 1) < 1e-12);
 
 // Metric series use estimated cost (never estimated + actual), input+output tokens, sessions and api calls.
-const cost = usageMetricSeries(sample.days, 'cost');
+const cost = usageMetricSeries(sample.days, 'cost', sample.periodDays);
 assert.deepEqual(cost, { metric: 'cost', values: [2, 0], total: 2, average: 1, peak: { day: '2025-03-01', value: 2 } });
-assert.deepEqual(usageMetricSeries(sample.days, 'tokens'),
+assert.deepEqual(usageMetricSeries(sample.days, 'tokens', sample.periodDays),
   { metric: 'tokens', values: [150, 0], total: 150, average: 75, peak: { day: '2025-03-01', value: 150 } });
-assert.deepEqual(usageMetricSeries(sample.days, 'sessions'),
+assert.deepEqual(usageMetricSeries(sample.days, 'sessions', sample.periodDays),
   { metric: 'sessions', values: [1, 0], total: 1, average: 0.5, peak: { day: '2025-03-01', value: 1 } });
-assert.deepEqual(usageMetricSeries(sample.days, 'apiCalls'),
+assert.deepEqual(usageMetricSeries(sample.days, 'apiCalls', sample.periodDays),
   { metric: 'apiCalls', values: [3, 0], total: 3, average: 1.5, peak: { day: '2025-03-01', value: 3 } });
 assert.equal(usageMetricValue(usageDay('x', { inputTokens: 8, outputTokens: 2, tokens: 10, cacheReadTokens: 5, reasoningTokens: 3 }),
   'tokens'), 10);
@@ -181,11 +181,29 @@ const ties = usageMetricSeries([
   usageDay('2025-01-01', { estimatedCost: 4 }),
   usageDay('2025-01-02', { estimatedCost: 4 }),
   usageDay('2025-01-03', { estimatedCost: 1 }),
-], 'cost');
+], 'cost', 3);
 assert.deepEqual(ties.peak, { day: '2025-01-01', value: 4 });
 assert.equal(ties.total, 9);
 assert.equal(ties.average, 3);
-assert.deepEqual(usageMetricSeries([], 'cost'), { metric: 'cost', values: [], total: 0, average: 0, peak: { day: '', value: 0 } });
+assert.deepEqual(usageMetricSeries([], 'cost', 7), { metric: 'cost', values: [], total: 0, average: 0, peak: { day: '', value: 0 } });
+// Daily average divides the period total by the server's periodDays, not the TZ-dependent zero-filled window.
+const serverWeek = rawResponse({
+  period_days: 7,
+  daily: [rawDay('2025-06-23', { estimated_cost: 3 }), rawDay('2025-06-30', { estimated_cost: 4 })],
+});
+const sameDayTz = normalizeUsageAnalytics(serverWeek, { today: '2025-06-30' });
+const nextDayTz = normalizeUsageAnalytics(serverWeek, { today: '2025-07-01' });
+assert.equal(sameDayTz.days.length, 8);
+assert.equal(nextDayTz.days.length, 9);
+const sameDaySeries = usageMetricSeries(sameDayTz.days, 'cost', sameDayTz.periodDays);
+const nextDaySeries = usageMetricSeries(nextDayTz.days, 'cost', nextDayTz.periodDays);
+assert.equal(sameDaySeries.total, 7);
+assert.equal(nextDaySeries.total, 7);
+assert.equal(sameDaySeries.average, 1);
+assert.equal(nextDaySeries.average, 1);
+assert.equal(usageMetricSeries(sample.days, 'cost', 4).average, 0.5);
+assert.equal(usageMetricSeries(sample.days, 'cost', 0).average, 0);
+assert.equal(usageMetricSeries(sample.days, 'cost', -2).average, 0);
 
 // --- API: unsupported vs transient ---
 const clientOf = (impl: (path: string) => Promise<unknown>) =>
@@ -247,6 +265,11 @@ const localDayOffset = (offset: number) => {
 };
 const demoProfiles = ['default', 'research-bot', 'daily-helper'] as const;
 const knownDemoModels = new Set(['Luna Mini', 'Luna Plus', 'Opus', 'Sonnet']);
+const demoAuxModels: Record<(typeof demoProfiles)[number], Set<string>> = {
+  default: new Set(['Opus']),
+  'research-bot': new Set(['Opus', 'Luna Mini']),
+  'daily-helper': new Set(['Sonnet']),
+};
 const demoCache = new Map<string, UsageAnalyticsResponse>();
 for (const profile of demoProfiles) {
   for (const days of [7, 30, 90] as const) {
@@ -290,9 +313,14 @@ for (const profile of demoProfiles) {
       assert(knownDemoModels.has(model.model), `known demo model ${model.model}`);
       assert.ok((model.input_tokens ?? 0) > 0 && (model.output_tokens ?? 0) > 0);
       assert.ok((model.estimated_cost ?? 0) > 0);
-      assert.ok((model.sessions ?? 0) > 0);
+      if (demoAuxModels[profile].has(model.model)) {
+        assert.equal(model.sessions, 0, `${profile}: aux-only ${model.model} has 0 sessions`);
+      } else {
+        assert.ok((model.sessions ?? 0) > 0);
+      }
       assert.ok((model.api_calls ?? 0) > 0);
     }
+    assert.equal(res.by_model.reduce((s, m) => s + (m.sessions ?? 0), 0), res.totals.total_sessions);
     const modelCost = res.by_model.reduce((s, m) => s + (m.estimated_cost ?? 0), 0);
     assert.ok(modelCost > (res.totals.total_estimated_cost ?? 0), 'aux usage is merged into by_model only');
     assert.deepEqual(await demoResponse(demo, days, profile), res, 'deterministic');
@@ -338,6 +366,7 @@ const makeClient = () => ({
 let client = makeClient();
 const cleanups: (() => void)[] = [];
 
+let focusEffect: (() => void | (() => void)) | null = null;
 mock.module('react', () => ({
   useSyncExternalStore: (subscribe: (listener: () => void) => () => void, read: () => unknown) => {
     const dispose = subscribe(() => {});
@@ -345,6 +374,15 @@ mock.module('react', () => ({
     return read();
   },
   useEffect: (effect: () => void | (() => void)) => {
+    const dispose = effect();
+    if (typeof dispose === 'function') cleanups.push(dispose);
+  },
+  useCallback: (fn: (...args: unknown[]) => unknown) => fn,
+}));
+mock.module('@react-navigation/native', () => ({
+  // Run on mount like a focused screen; retain the callback so tests can simulate refocus.
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    focusEffect = effect;
     const dispose = effect();
     if (typeof dispose === 'function') cleanups.push(dispose);
   },
@@ -478,6 +516,33 @@ assert.equal(hookTransientAgain.unsupported, false);
 assert.equal(hookTransientAgain.loading, false);
 assert.equal(hookTransientAgain.error, '使用量を取得できませんでした');
 assert.equal(hookTransientAgain.data, null);
+
+// Focus regains trigger a TTL-respecting auto load: no duplicate fetch on mount, refresh after >5 min.
+const realNow = Date.now;
+let fakeNow = realNow();
+Date.now = () => fakeNow;
+try {
+  const beforeFocus = requests.length;
+  const focused = useUsageAnalytics({ days: 7, profile: 'focus-profile' });
+  assert.equal(requests.length, beforeFocus + 1, 'mount effects + focus effect fetch once');
+  assert.equal(focused.loading, true);
+  requests.at(-1)!.resolve(rawResponse({ period_days: 7, totals: rawTotals({ total_input: 100 }) }));
+  await flush();
+  focusEffect?.();
+  assert.equal(requests.length, beforeFocus + 1, 'refocus within TTL does not refetch');
+  fakeNow += 5 * 60_000 + 1;
+  focusEffect?.();
+  assert.equal(requests.length, beforeFocus + 2, 'refocus after TTL refetches');
+  assert.equal(useUsageAnalytics({ days: 7, profile: 'focus-profile' }).refreshing, true);
+  requests.at(-1)!.resolve(rawResponse({ period_days: 7, totals: rawTotals({ total_input: 200 }) }));
+  await flush();
+  const refocused = useUsageAnalytics({ days: 7, profile: 'focus-profile' });
+  assert.equal(refocused.data?.totals.inputTokens, 200);
+  assert.equal(refocused.refreshing, false);
+  assert.equal(requests.length, beforeFocus + 2);
+} finally {
+  Date.now = realNow;
+}
 
 // Store-level stale refresh guard (request tokens) and owner guard.
 currentOwner = ownerA;

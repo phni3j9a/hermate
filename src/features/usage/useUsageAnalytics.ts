@@ -1,7 +1,8 @@
 // Usage analytics store + hook. Independent from the rate-limits store (a failure or missing route here never
 // touches `useRateLimits`). Requests are cached per account owner + auth origin/scope + profile + period, so
 // switching back is instant within the TTL and stale responses only ever update their own key.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { HermesClient, ProfileRow } from '../../hermes/transport/client';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
@@ -116,7 +117,10 @@ export function useUsageAnalytics(params: UsageAnalyticsParams = {}): UseUsageAn
   }
   const { data, pending, checkedAt, error, unsupported } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const offline = auth.state !== 'connected';
-  useEffect(() => { if (!offline) void store.load(); }, [offline, store]);
+  const loadOnFocus = useCallback(() => { if (!offline) void store.load(); }, [offline, store]);
+  useEffect(loadOnFocus, [loadOnFocus]);
+  // Tabs stay mounted: re-check the TTL when the screen regains focus (auto mode guards pending/fresh stores).
+  useFocusEffect(loadOnFocus);
   const loading = !offline && !data && !error && !unsupported;
   const refreshing = !offline && !!data && pending;
   return { data, loading, refreshing, error, unsupported, offline, checkedAt, refresh: store.refresh,

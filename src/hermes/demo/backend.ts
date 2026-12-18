@@ -171,7 +171,7 @@ function demoUsageAnalytics(profile: string, days: number, nowMs = Date.now()): 
     sessions: m.sessions, api_calls: m.apiCalls,
   }));
   // Auxiliary usage (vision/compression/...) is merged into `by_model` on the real server but never into the
-  // sessions-derived `daily` / `totals`; model bars can therefore sum above `totals`.
+  // sessions-derived `daily` / `totals`, and `_merge_aux_into_by_model` never adds sessions: aux-only rows have 0.
   plan.aux.forEach((model, i) => {
     const r = usageMix(seed, 900 + i * 17);
     const scale = days / 30;
@@ -180,7 +180,7 @@ function demoUsageAnalytics(profile: string, days: number, nowMs = Date.now()): 
     by_model.push({
       model, input_tokens: input, output_tokens: output,
       estimated_cost: roundCost(input * 2.1e-6 + output * 9e-6),
-      sessions: Math.max(1, Math.round((r % 4) * scale)),
+      sessions: 0,
       api_calls: Math.max(1, Math.round((2 + (r % 7)) * scale)),
     });
   });

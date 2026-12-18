@@ -180,7 +180,12 @@ export function usageMetricValue(day: UsageDay, metric: UsageMetricKey): number 
   }
 }
 
-export function usageMetricSeries(days: readonly UsageDay[], metric: UsageMetricKey): UsageMetricSeries {
+/**
+ * Series for a metric over the zero-filled window. The daily average divides the period total by the server's
+ * `periodDays`, not the window length: the window is the union with server days, so its length varies with the
+ * device time zone while the server period is always N days.
+ */
+export function usageMetricSeries(days: readonly UsageDay[], metric: UsageMetricKey, periodDays: number): UsageMetricSeries {
   const values = days.map((day) => usageMetricValue(day, metric));
   const total = values.reduce((sum, value) => sum + value, 0);
   let peakIndex = 0;
@@ -189,7 +194,7 @@ export function usageMetricSeries(days: readonly UsageDay[], metric: UsageMetric
     metric,
     values,
     total,
-    average: values.length ? total / values.length : 0,
+    average: values.length && Number.isFinite(periodDays) && periodDays > 0 ? total / periodDays : 0,
     peak: values.length ? { day: days[peakIndex].day, value: values[peakIndex] } : { day: '', value: 0 },
   };
 }

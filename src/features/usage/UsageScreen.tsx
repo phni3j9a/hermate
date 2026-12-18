@@ -3,9 +3,11 @@ import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, Card, EmptyState, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Spinner, Tap,
   useDockPad, useHeaderPad } from '../../components';
+import { useProfiles } from '../../hermes/client-context';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { chatProfile } from '../chat/logic/api';
 import { RateLimitsSection } from '../rate-limits/RateLimitsSection';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import type { UsageMetricKey, UsagePeriod } from './types';
@@ -23,11 +25,14 @@ export function UsageScreen({ navigation, route }: Props) {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
   const top = useHeaderPad(), dockPad = useDockPad('dockt'), insets = useSafeAreaInsets();
-  const [profile, setProfile] = useState(route.params?.profile);
+  const [selectedProfile, setProfile] = useState(route.params?.profile);
   const [days, setDays] = useState<UsagePeriod>(30);
   const [metric, setMetric] = useState<UsageMetricKey>('cost');
+  const profiles = useProfiles();
+  const profile = !profiles.length || profiles.some(p => p.name === selectedProfile) ? selectedProfile : undefined;
   const analytics = useUsageAnalytics({ profile, days });
-  const limits = useRateLimits({ profile: analytics.profile, provider: route.params?.provider });
+  const provider = analytics.profile === (route.params?.profile || chatProfile()) ? route.params?.provider : undefined;
+  const limits = useRateLimits({ profile: analytics.profile, provider });
   const { data, offline, loading, error, unsupported } = analytics;
   const refreshing = analytics.refreshing || limits.refreshing;
   const busy = loading || limits.loading || refreshing;
@@ -46,7 +51,7 @@ export function UsageScreen({ navigation, route }: Props) {
           gap: 8 }, width >= 600 && centered]}
         refreshControl={<RefreshControl refreshing={refreshing} enabled={!offline} onRefresh={update} progressViewOffset={top}
           colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
-        <UsageControls profiles={analytics.profiles} profile={analytics.profile} onProfile={setProfile}
+        <UsageControls profiles={profiles} profile={analytics.profile} onProfile={setProfile}
           days={unsupported && !data ? null : days} onDays={setDays} />
         {offline ? <FieldNote icon={<AppIcon name="cloud-off" size={16} color={theme.fg2} />}>オフラインです。接続後に更新してください。</FieldNote>
           : unsupported ? <FieldNote icon={<AppIcon name="info" size={16} color={theme.fg2} />}>このサーバーは期間別の使用量に対応していません</FieldNote>

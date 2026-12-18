@@ -77,7 +77,7 @@ export function UsageChart({ data, metric, onChange }: {
 }) {
   const { theme } = useTheme();
   const { days, periodDays, totals } = data;
-  const series = usageMetricSeries(days, metric);
+  const series = usageMetricSeries(days, metric, periodDays);
   const total = format(metric, metric === 'cost' ? totals.estimatedCost : totals[metric]);
   const average = format(metric, series.average);
   const hasPeak = series.peak.value > 0;
