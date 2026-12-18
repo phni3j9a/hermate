@@ -215,6 +215,9 @@ export interface ConfirmDialogProps {
 
 export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon, onConfirm, onCancel }: ConfirmDialogProps) {
   const { theme } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  // Allow room for five Japanese glyphs plus the icon; wrap whole buttons rather than splitting their labels.
+  const button = { flexBasis: 108 * fontScale, flexShrink: 1 };
   const { mounted, progress } = useSpringPresence(visible, SPRING_POPOVER);
   const shade = useAnimatedStyle(() => ({ opacity: Math.min(progress.value, 1) }));
   const pop = useAnimatedStyle(() => ({
@@ -243,9 +246,9 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
         >
           <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
           <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
-          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-            <SecondaryButton label="キャンセル" onPress={onCancel} />
-            <DangerButton label={confirmLabel} icon={confirmIcon}
+          <View style={{ marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <SecondaryButton label="キャンセル" style={button} onPress={onCancel} />
+            <DangerButton label={confirmLabel} icon={confirmIcon} style={button}
               onPress={() => {
                 hapticWarning();
                 onConfirm();

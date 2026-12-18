@@ -39,8 +39,16 @@ function demoLimits() {
   const weekly = { label: 'Weekly', used_percent: 43, resets_at: reset(4740) };
   return [
     { name: 'Moon Demo', slug: provider, authenticated: true, is_current: true, models: [model, 'Luna Plus'],
+      capabilities: {
+        [model]: { fast: true, reasoning: true },
+        'Luna Plus': { fast: false, reasoning: true, can_disable_reasoning: false },
+      },
       usage: { windows: [session, weekly] } },
     { name: 'Anthropic Demo', slug: 'anthropic-demo', authenticated: true, models: ['Opus', 'Sonnet'],
+      capabilities: {
+        Opus: { fast: true, reasoning: true },
+        Sonnet: { fast: false, reasoning: true, can_disable_reasoning: false },
+      },
       usage: { windows: [weekly, { label: 'Opus week', scope: 'model', used_percent: 100, resets_at: reset(960) }] },
       limit: { scope: 'models', models: { Opus: reset(960) } } },
     { name: 'Codex Demo', slug: 'codex-demo', authenticated: true, usage: { accounts: [
@@ -112,12 +120,21 @@ export class DemoBackend {
   private list(profile: string) {
     return [...this.chats.values()].filter(c => c.profile === profile);
   }
+  private liveInfo(c: Conversation) {
+    return { session_id: c.id, model: c.model, provider: c.provider,
+      reasoning_effort: c.reasoning ?? this.reasoning.get(c.profile) ?? 'medium',
+      service_tier: c.serviceTier, fast: c.serviceTier === 'fast' || c.serviceTier === 'ultrafast',
+      yolo: c.yolo, approval_mode: 'manual', revision: c.revision, execution_generation: c.generation };
+  }
   private snapshot(c: Conversation): CanonicalSnapshot {
+    const live = this.liveInfo(c);
+    const info = { desktop_protocol: 'hermes-gateway-v1' as const, title: c.title, model: c.model, provider: c.provider,
+      reasoning_effort: live.reasoning_effort, service_tier: live.service_tier, fast: live.fast,
+      yolo: live.yolo, approval_mode: live.approval_mode, context_length: 8192 };
     return { session_id: c.id, stored_session_id: c.id, subscription_id: 'sub-' + c.id, messages: [...c.messages],
       message_count: c.messages.length, running: !!(c.prompt || c.admission), authority_epoch: 1, replay_epoch: 'demo',
       last_sequence: c.seq, revision: c.revision, execution_generation: c.generation, pending: [], prompts: c.prompt ? [c.prompt] : [],
-      info: { desktop_protocol: 'hermes-gateway-v1', title: c.title, model: c.model, provider: c.provider,
-        reasoning_effort: c.reasoning ?? this.reasoning.get(c.profile) ?? 'medium', context_length: 8192 } };
+      info };
   }
   private emit(c: Conversation, event: GatewayEvent) {
     this.dispatch({ session_id: c.id, profile: c.profile, seq: ++c.seq, execution_generation: c.generation,
@@ -240,6 +257,7 @@ export class DemoBackend {
     if (!copied.length) throw Error('invalid_params');
     const requested = typeof data.title === 'string' ? data.title.trim() : '';
     const title = requested || (c.title.trim() ? `${c.title.trim()} の分岐` : '分岐したチャット');
+    // The route (model/provider/thinking) carries over; session-only Fast and YOLO do not (as on the gateway).
     const child = conversation('demo-branch-' + ++this.serial, title, [], c.profile, false, 0,
       { provider: c.provider, reasoning: c.reasoning });
     child.model = c.model;
@@ -411,6 +429,8 @@ export class DemoBackend {
             if (typeof data.model !== 'string' || !data.model.trim()) return unavailable();
             c.model = data.model;
             if (typeof data.provider === 'string' && data.provider) c.provider = data.provider;
+            // Like the gateway's ModelPick.reasoning: a thinking level picked with the model commits with it.
+            if (typeof data.reasoning === 'string' && data.reasoning) c.reasoning = data.reasoning;
             break;
           }
           case 'reasoning': {
@@ -439,6 +459,9 @@ export class DemoBackend {
           default: return unavailable();
         }
         c.revision++;
+        if (p.operation === 'reasoning' || p.operation === 'model') {
+          this.emit(c, { type: 'session.info', payload: this.liveInfo(c) });
+        }
         this.emit(c, { type: 'sessions.changed' });
         return { ...summary(c), operation: p.operation, revision: c.revision, execution_generation: c.generation };
       }
@@ -478,11 +501,41 @@ export class DemoBackend {
       case 'commands.catalog': return { pairs: [], commands: {} };
       case 'complete.slash': return { items: [] };
       case 'config.get': {
-        if (p.key !== 'reasoning') return unavailable();
-        const c = typeof p.session_id === 'string' ? this.chats.get(p.session_id) : undefined;
-        return { value: c?.reasoning ?? this.reasoning.get(profile) ?? 'medium' };
+        if (p.key === 'reasoning') {
+          const c = typeof p.session_id === 'string' ? this.chats.get(p.session_id) : undefined;
+          return { value: c?.reasoning ?? this.reasoning.get(profile) ?? 'medium' };
+        }
+        if (p.key === 'fast' || p.key === 'service_tier') {
+          const c = this.chat(p.session_id);
+          return { value: c.serviceTier ?? 'normal' };
+        }
+        if (p.key === 'yolo') {
+          const c = this.chat(p.session_id);
+          return { value: c.yolo ? '1' : '0' };
+        }
+        return unavailable();
       }
       case 'config.set': {
+        if (p.key === 'service_tier') {
+          if (typeof p.session_id !== 'string' || !p.session_id) return unavailable();
+          const c = this.chat(p.session_id);
+          const value = p.value === 'fast' || p.value === 'normal' ? p.value : unavailable();
+          c.serviceTier = value;
+          c.revision++;
+          this.emit(c, { type: 'session.info', payload: this.liveInfo(c) });
+          this.emit(c, { type: 'sessions.changed' });
+          return { key: 'service_tier', value, scope: 'session' };
+        }
+        if (p.key === 'yolo') {
+          if (typeof p.session_id !== 'string' || !p.session_id) return unavailable();
+          const c = this.chat(p.session_id);
+          const value = p.value === 'on' || p.value === 'off' ? p.value : unavailable();
+          c.yolo = value === 'on';
+          c.revision++;
+          this.emit(c, { type: 'session.info', payload: this.liveInfo(c) });
+          this.emit(c, { type: 'sessions.changed' });
+          return { key: 'yolo', value: c.yolo ? '1' : '0', scope: 'session' };
+        }
         if (p.key !== 'reasoning') return unavailable();
         const value = typeof p.value === 'string' ? p.value : unavailable();
         this.reasoning.set(profile, value);
@@ -490,8 +543,7 @@ export class DemoBackend {
           const c = this.chat(p.session_id);
           c.reasoning = value;
           c.revision++;
-          this.emit(c, { type: 'session.info', payload: { session_id: c.id, model: c.model, provider: c.provider,
-            reasoning_effort: value, revision: c.revision, execution_generation: c.generation } });
+          this.emit(c, { type: 'session.info', payload: this.liveInfo(c) });
           this.emit(c, { type: 'sessions.changed' });
         }
         return { key: 'reasoning', value };

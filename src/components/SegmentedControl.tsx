@@ -11,6 +11,7 @@ export interface SegmentedControlProps<T extends string> {
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
+  disabled?: boolean;
   /** The group's name for TalkBack. */
   label: string;
   /** `seg` on a card, `seg0` on the page background (default). */
@@ -24,7 +25,7 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 export function SegmentedControl<T extends string>({
-  options, value, onChange, label, track = 'seg0', minWidth = 44, stretch, compact,
+  options, value, onChange, disabled, label, track = 'seg0', minWidth = 44, stretch, compact,
 }: SegmentedControlProps<T>) {
   const { theme } = useTheme();
   // segment boxes by value (onLayout); the pill's x / width on the UI thread, hidden until first placed
@@ -60,7 +61,7 @@ export function SegmentedControl<T extends string>({
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Tap key={o.value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
+          <Tap key={o.value} accessibilityRole="radio" accessibilityState={{ checked: on, disabled }} accessibilityLabel={o.label} disabled={disabled}
             onPress={() => {
               if (!on) hapticSelection();
               onChange(o.value);

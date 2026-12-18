@@ -233,6 +233,66 @@ assert.equal(await chat.getProfileReasoning(client, 'research-bot', modelId), 'x
 assert.equal(await chat.getProfileReasoning(client, 'research-bot'), 'low');
 assert.equal((await chat.readChatSnapshot(client, modelId, 'research-bot')).info?.reasoning_effort, 'xhigh');
 
+// #170: session-only thinking wrapper, Fast (service_tier) and Approve (yolo) session config, model capabilities.
+const sessionReasonSnap = await chat.readChatSnapshot(client, modelId, 'research-bot');
+await chat.setSessionReasoning(client, modelId, 'medium',
+  { revision: sessionReasonSnap.revision, generation: sessionReasonSnap.execution_generation }, 'research-bot');
+assert.equal((await chat.readChatSnapshot(client, modelId, 'research-bot')).info?.reasoning_effort, 'medium');
+assert.equal(await chat.getProfileReasoning(client, 'research-bot'), 'low'); // the Agent default is untouched
+const baseSnap = await chat.readChatSnapshot(client, modelId, 'research-bot');
+assert.equal(baseSnap.info?.service_tier, 'normal');
+assert.equal(baseSnap.info?.fast, false);
+assert.equal(baseSnap.info?.approval_mode, 'manual');
+assert.equal(await chat.getSessionFast(client, modelId, 'research-bot'), 'normal');
+await chat.setSessionServiceTier(client, modelId, true, 'research-bot');
+assert.equal(await chat.getSessionFast(client, modelId, 'research-bot'), 'fast');
+const fastSnap = await chat.readChatSnapshot(client, modelId, 'research-bot');
+assert.equal(fastSnap.info?.service_tier, 'fast');
+assert.equal(fastSnap.info?.fast, true);
+await chat.setSessionServiceTier(client, modelId, false, 'research-bot');
+assert.equal(await chat.getSessionFast(client, modelId, 'research-bot'), 'normal');
+assert.equal((await chat.readChatSnapshot(client, modelId, 'research-bot')).info?.fast, false);
+assert.equal(await chat.getSessionYolo(client, modelId, 'research-bot'), false);
+await chat.setSessionYolo(client, modelId, true, 'research-bot');
+assert.equal(await chat.getSessionYolo(client, modelId, 'research-bot'), true);
+const yoloSnap = await chat.readChatSnapshot(client, modelId, 'research-bot');
+assert.equal(yoloSnap.info?.yolo, true);
+assert.equal(yoloSnap.info?.approval_mode, 'manual');
+// #170: a side-session model pick carries its clamped thinking in the same mutation (gateway ModelPick.reasoning).
+const mergeModel = await chat.mutateSession(client, modelId, 'model',
+  { model: 'Luna Plus', provider: 'moon-demo', reasoning: 'high' },
+  { revision: yoloSnap.revision, generation: yoloSnap.execution_generation }, undefined, 'research-bot');
+assert.equal(typeof mergeModel.revision, 'number');
+const mergedSnap = await chat.readChatSnapshot(client, modelId, 'research-bot');
+assert.equal(mergedSnap.info?.reasoning_effort, 'high');
+// #170: branching copies the route (model/provider/thinking) but not session-only Fast or YOLO.
+await chat.setSessionServiceTier(client, modelId, true, 'research-bot');
+const branchSrc = await chat.readChatSnapshot(client, modelId, 'research-bot');
+const branchSrcRow = branchSrc.messages[0].row_id!;
+const fastYoloChildId = await chat.branchSession(client, modelId, branchSrcRow,
+  { revision: branchSrc.revision, generation: branchSrc.execution_generation }, 'research-bot');
+const fastYoloChild = await chat.readChatSnapshot(client, fastYoloChildId, 'research-bot');
+assert.equal(fastYoloChild.info?.service_tier, 'normal');
+assert.equal(fastYoloChild.info?.fast, false);
+assert.equal(fastYoloChild.info?.yolo, false);
+assert.equal(await chat.getSessionFast(client, fastYoloChildId, 'research-bot'), 'normal');
+assert.equal(await chat.getSessionYolo(client, fastYoloChildId, 'research-bot'), false);
+const branchParent = await chat.readChatSnapshot(client, modelId, 'research-bot');
+assert.equal(branchParent.info?.fast, true);
+assert.equal(branchParent.info?.yolo, true);
+await chat.mutateSession(client, fastYoloChildId, 'delete', {}, undefined, undefined, 'research-bot');
+await chat.setSessionServiceTier(client, modelId, false, 'research-bot');
+await chat.setSessionYolo(client, modelId, false, 'research-bot');
+assert.equal(await chat.getSessionYolo(client, modelId, 'research-bot'), false);
+const demoModelOpts = await chat.modelOptions(client, undefined, 'default');
+const moonDemo = demoModelOpts.providers.find((p) => p.slug === 'moon-demo');
+assert.equal(moonDemo?.capabilities?.['Luna Mini']?.fast, true);
+assert.equal(moonDemo?.capabilities?.['Luna Mini']?.reasoning, true);
+assert.equal(moonDemo?.capabilities?.['Luna Plus']?.fast, false);
+const anthropicDemo = demoModelOpts.providers.find((p) => p.slug === 'anthropic-demo');
+assert.equal(anthropicDemo?.capabilities?.['Opus']?.fast, true);
+assert.equal(anthropicDemo?.capabilities?.['Sonnet']?.can_disable_reasoning, false);
+
 // --- side-chat creation: titled session.create and a draft that names itself from its first sent message.
 const titled = await chat.createChat(client, { profile: 'daily-helper', title: '夜の見回りメモ' });
 assert.equal(titled.info?.title, '夜の見回りメモ');

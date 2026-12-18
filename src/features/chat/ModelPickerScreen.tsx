@@ -17,8 +17,10 @@ import { isFavoriteModel, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from './hooks/useModelOptions';
 import { saveDefaultModel } from './default-model';
-import { setBotModel, shortModelName } from './logic/api';
+import { saveAgentModel } from './logic/agent-model';
+import { shortModelName } from './logic/api';
 import { resolveBotModel } from './logic/bot-model';
+import { liveBotSession } from '../bots/use-bot';
 import { partitionProviderModels, sortProviders } from './logic/model-list';
 import { ChatIcon, joinName, StarToggle, useSettled } from './parts';
 import { takeSessionModelSwitch } from './session-model-handoff';
@@ -89,10 +91,12 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         if (await switchModel(c.model, c.provider)) return void (navigation.isFocused() && navigation.goBack());
         return setFailure('このチャットのモデルを変更できませんでした');
       }
-      const result = bot ? await setBotModel(client, bot, c.model, c.provider, { confirmExpensive })
+      const result = bot
+        ? await saveAgentModel(client, bot, c, o, { confirmExpensive, sessionId: liveBotSession.get(bot) })
         : await saveDefaultModel(client, o, c.model, c.provider, confirmExpensive);
       if (!result.ok) { setConfirm({ choice: c, message: result.confirmMessage }); return; }
-      if ('effortFailed' in result && result.effortFailed) setFailure('モデルは変更しました。思考の設定は保存できませんでした');
+      if (result.effortFailed) setFailure(bot ? 'モデルは変更しました。思考の設定は変更できませんでした'
+        : 'モデルは変更しました。思考の設定は保存できませんでした');
       if (bot) {
         const reads = await Promise.allSettled([o.refreshAfterBotSave(c), client.refreshProfiles()]);
         if (reads.some(r => r.status === 'rejected')) setFailure('モデルは保存しました。Agent の情報を再読み込みできませんでした');
