@@ -163,8 +163,7 @@ type OpenTool = (itemKey: string, tool: DetailTool) => void;
 const ToolRow = memo(function ToolRow({ itemKey, tool, onTool }: { itemKey: string; tool: DetailTool; onTool: OpenTool }) {
   const { theme } = useTheme();
   const state = !tool.done ? '実行中' : tool.failed ? '失敗' : '完了';
-  const progress = !tool.done && tool.progress ? tool.progress : '';
-  const detail = /^\d{1,3}(\.\d+)?$/.test(progress) ? `${progress}%` : progress;
+  const detail = tool.done ? '' : tool.progress;
   const text = { ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 };
   return (
     <Tap accessibilityRole="button" accessibilityLabel={[tool.label, state, detail].filter(Boolean).join('、')}

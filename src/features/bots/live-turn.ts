@@ -18,7 +18,7 @@ export interface Loose {
   tool_id?: string; name?: string; args?: unknown; args_text?: string | null; kind?: string; status?: string | null;
   labels?: ToolLabel[] | null; percent?: unknown; tool_name?: string | null;
   context?: string | null; preview?: string; input?: unknown; result_text?: string; summary?: string;
-  result?: unknown; output?: unknown; message?: string; progress?: unknown; error?: string;
+  result?: unknown; output?: unknown; message?: string | null; progress?: unknown; total?: unknown; error?: string;
   subagent_id?: string | null; delegation_id?: string | null; task_index?: number;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
   running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null; model?: string | null;
@@ -68,6 +68,13 @@ function reply(l: Live, p: Loose, interim: boolean): Live {
   return { ...l, text, turnId, segment, segStart, offset: start + p.text.length, paragraph: false };
 }
 
+function toolProgressText({ message, percent, progress, total }: Loose): string {
+  if (typeof message === 'string' && message) return message;
+  if (typeof percent === 'number' && percent >= 0 && percent <= 100) return `${Math.round(percent)}%`;
+  if (!Number.isFinite(progress)) return '';
+  return typeof total === 'number' && Number.isFinite(total) && total > 0 ? `${progress}/${total}` : `${progress}`;
+}
+
 /** Add or update one live tool detail (kept only while the tool toggle is on). */
 export function upsertTool(tools: DetailTool[], p: Loose, type: string, at: number): DetailTool[] {
   const key = p.tool_id;
@@ -79,7 +86,7 @@ export function upsertTool(tools: DetailTool[], p: Loose, type: string, at: numb
     args: p.args ?? p.input ?? p.args_text ?? prev?.args,
     done: !!prev?.done };
   if (type === 'tool.start') next.startedAt = at;
-  if (type === 'tool.progress') next.progress = p.message || String(p.percent ?? p.progress ?? '');
+  if (type === 'tool.progress') next.progress = toolProgressText(p);
   if (type === 'tool.complete') {
     const output = p.output ?? p.result;
     next.done = true; next.endedAt = at;
