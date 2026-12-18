@@ -464,7 +464,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           </View>
         </View>
       </View>
-      <JumpToLatest visible={jump.visible} bottom={dockBottom + dockH + JUMP_BUTTON_GAP} onPress={jump.scrollToLatest} />
+      <JumpToLatest visible={jump.visible} bottom={dockBottom + dockH + JUMP_BUTTON_GAP} onPress={() => { reading.toLatest(); jump.scrollToLatest(); }} />
       <ScreenHeader
         right={<HeaderCircleButton icon="search" iconSize={21} label="この会話を検索" onPress={() => search ? closeSearch() : setSearch(true)} />}
         left={<HeaderBack onPress={search ? closeSearch : navigation.goBack} />}

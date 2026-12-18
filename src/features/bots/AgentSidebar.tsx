@@ -137,8 +137,9 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
   const togglePin = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
-    void sessions.setPinned(row.id, !row.pinned);
-    AccessibilityInfo.announceForAccessibility(row.pinned ? 'ピン留めを解除しました' : 'ピン留めしました');
+    void sessions.setPinned(row.id, !row.pinned).then((ok) => {
+      if (ok) AccessibilityInfo.announceForAccessibility(row.pinned ? 'ピン留めを解除しました' : 'ピン留めしました');
+    });
   };
   const askRename = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));

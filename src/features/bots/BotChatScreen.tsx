@@ -1627,7 +1627,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         )}
       </View>
 
-      <JumpToLatest visible={showJump} bottom={jumpBottom} onPress={jump.scrollToLatest} />
+      <JumpToLatest visible={showJump} bottom={jumpBottom} onPress={() => { reading.toLatest(); jump.scrollToLatest(); }} />
 
       {writable && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
