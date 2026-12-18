@@ -24,18 +24,18 @@
     <h3>通信と端末内の保存</h3>
     <p>アプリは、接続確認、認証情報、メッセージ、添付ファイル、音声、操作の要求を指定した Gateway に送ります。Gateway とその連携先（AI サービスなど）での処理・保存は各運用者の設定と方針に従います。外部ログインやサービス連携の認証画面、外部リンクを開くと、ブラウザはそのサイトに接続します。</p>
     <p>端末の SecureStore に Gateway の URL、ユーザー名などのアカウント情報、ロックと重要操作の認証設定、暗号鍵を保存します。サインイン方法に応じて、パスワード認証のセッション Cookie、外部ログイン（Native OAuth）のアクセストークンとリフレッシュトークン、またはセッショントークンも保存します。サインインのパスワードは保存しません。</p>
-    <p>AsyncStorage には設定、検索履歴、端末内の Bot の状態、暗号化した下書き・読書位置を保存します。アカウントごとに分けるため、Gateway の URL やユーザー名などの識別情報を暗号化せずに保存キーとして使います。添付ファイルや成果物などは一時的にキャッシュします。</p>
+    <p>AsyncStorage には設定、検索履歴、端末内の Agent の状態、暗号化した下書き・読書位置を保存します。アカウントごとに分けるため、Gateway の URL やユーザー名などの識別情報を暗号化せずに保存キーとして使います。添付ファイルや成果物などは一時的にキャッシュします。</p>
     <p>Gateway からのプレビュー要求などで内蔵ブラウザ（WebView）が開くと、表示先のサイトに直接接続し、Cookie、サイトデータ、キャッシュを端末に一時保存します。接続中の Gateway の要求に応じて、ページを操作したり、URL、タイトル、本文、操作できる項目とフォームの入力値（送信前のものを含み、パスワードなど秘密情報と判定したものを除く）、同じ会話のタブ一覧を Gateway に送ったりすることがあります。アカウントの切り替え時とサインアウト時に WebView のデータの消去を試みます。</p>
     <h3>端末の機能</h3>
-    <p>カメラと選択した写真はチャットへの添付と Bot の画像設定に、マイクは文字起こし用の音声入力に使います。Android 9 以前では撮影にストレージへの書き込み権限も使います。アプリロックと重要操作時の認証はそれぞれ任意で、端末の生体認証や PIN などを使います。アプリは認証結果だけを受け取り、生体情報や PIN は取得しません。重要操作時の認証が有効でも端末の画面ロックが未設定の場合は、代わりに確認画面を表示します。</p>
+    <p>カメラと選択した写真はチャットへの添付と Agent の画像設定に、マイクは文字起こし用の音声入力に使います。Android 9 以前では撮影にストレージへの書き込み権限も使います。アプリロックと重要操作時の認証はそれぞれ任意で、端末の生体認証や PIN などを使います。アプリは認証結果だけを受け取り、生体情報や PIN は取得しません。重要操作時の認証が有効でも端末の画面ロックが未設定の場合は、代わりに確認画面を表示します。</p>
     <h3>通知・解析・広告</h3>
     <p>Google Play 版は Firebase やプッシュ通知リレーと通信しません。利用分析、広告、トラッキングの機能はありません。受信トレイは Gateway から直接読み込みます。</p>
     <p>ソースビルドでは Firebase を設定し、自前のリレーと Google の Firebase Cloud Messaging（FCM）でプッシュ通知を利用できます。配信には端末トークン、イベント情報、暗号化した通知本文が使われます。「プッシュ通知」の「この端末への通知を止める」から端末の登録を解除できます。</p>
     <h3>データの削除</h3>
     <p>設定の「サインアウト」では、Cookie 認証の場合のみ Gateway でのログアウトを試みます。Bearer 認証（外部ログイン・セッショントークン）ではサーバー側のログアウトは行いません。トークンの失効は認証元または Gateway の管理者に依頼してください。</p>
-    <p>サインアウト時に、端末の認証情報、検索履歴、端末内の Bot の状態、すべての下書き・読書位置とその暗号鍵、成果物キャッシュ、内蔵ブラウザのデータの削除を試みます。プッシュ通知に対応したソースビルドでは、リレーからの端末登録の解除と、端末内の通知用の登録情報・復号設定・ミュート情報の削除も試みます。Gateway 側の通知ペアリングは自動では解除されません。</p>
+    <p>サインアウト時に、端末の認証情報、検索履歴、端末内の Agent の状態、すべての下書き・読書位置とその暗号鍵、成果物キャッシュ、内蔵ブラウザのデータの削除を試みます。プッシュ通知に対応したソースビルドでは、リレーからの端末登録の解除と、端末内の通知用の登録情報・復号設定・ミュート情報の削除も試みます。Gateway 側の通知ペアリングは自動では解除されません。</p>
     <p>通信や保存領域の障害で処理が完了しない場合があります。テーマ、アプリロック、重要操作の認証設定など、端末共通の設定は残ります。</p>
-    <p>端末内のアプリデータ全体を削除するには、Android の設定でアプリのストレージを消去するか、アンインストールしてください。Gateway 上の会話・Bot などや外部サービスの記録は消えません。削除については各運用者にお問い合わせください。</p>
+    <p>端末内のアプリデータ全体を削除するには、Android の設定でアプリのストレージを消去するか、アンインストールしてください。Gateway 上の会話・Agent などや外部サービスの記録は消えません。削除については各運用者にお問い合わせください。</p>
     <h3>子ども・変更・お問い合わせ</h3>
     <p>本アプリは子ども向けではありません。方針を変更した場合はこのページでお知らせします。お問い合わせは <a href="https://github.com/phni3j9a/hermate/issues">GitHub Issues</a> へ。公開の場に個人情報や認証情報を書かないでください。</p>
   </section>
@@ -45,18 +45,18 @@
     <h3>Connections and storage</h3>
     <p>The app sends connection checks, credentials, messages, attachments, audio and commands to your chosen Gateway. The Gateway and its integrations, such as AI services, process and retain data under their operators’ settings and policies. When you sign in through an external provider, open external links or authorize integrations, your browser connects to those sites.</p>
     <p>On your device, SecureStore holds the Gateway URL, account details such as your username, app lock and sensitive-action authentication settings, and encryption keys. Depending on how you sign in, it also holds session cookies for password sign-in, access and refresh tokens for external sign-in (Native OAuth), or a session token. The app does not save your sign-in password.</p>
-    <p>AsyncStorage holds preferences, search history, local Bot state, and encrypted drafts and reading positions. To keep accounts separate, it uses identifiers such as the Gateway URL and username, unencrypted, as storage keys. The app temporarily caches files such as attachments and artifacts.</p>
+    <p>AsyncStorage holds preferences, search history, local Agent state, and encrypted drafts and reading positions. To keep accounts separate, it uses identifiers such as the Gateway URL and username, unencrypted, as storage keys. The app temporarily caches files such as attachments and artifacts.</p>
     <p>When the in-app browser (WebView) opens, for example in response to a Gateway preview request, it connects directly to the target site and temporarily stores cookies, site data and cache files on your device. At the connected Gateway’s request, Hermate may interact with the page or send the Gateway its URL, title, text, interactive elements, form values (including unsubmitted input, except values detected as secrets such as passwords) and the list of tabs for that conversation. Hermate attempts to clear WebView data when you switch accounts or sign out.</p>
     <h3>Device features</h3>
-    <p>The camera and selected photos supply chat attachments and Bot images. On Android 9 and earlier, taking photos also requires storage write access. The microphone records speech for transcription. You can enable app lock and authentication for sensitive actions independently. Both use device authentication such as biometrics or a PIN. Hermate receives only the result, not biometric data or your PIN. If you enable authentication for sensitive actions without a screen lock, Hermate shows a confirmation prompt instead.</p>
+    <p>The camera and selected photos supply chat attachments and Agent images. On Android 9 and earlier, taking photos also requires storage write access. The microphone records speech for transcription. You can enable app lock and authentication for sensitive actions independently. Both use device authentication such as biometrics or a PIN. Hermate receives only the result, not biometric data or your PIN. If you enable authentication for sensitive actions without a screen lock, Hermate shows a confirmation prompt instead.</p>
     <h3>Notifications, analytics and ads</h3>
     <p>The Google Play build does not contact Firebase or a push relay and has no analytics, ads or tracking. The inbox reads directly from the Gateway.</p>
     <p>Source builds can be configured for optional push via a self-hosted relay and Google Firebase Cloud Messaging (FCM). Delivery uses device tokens, event details and encrypted notification content. You can unregister this device by stopping notifications for it in Push settings.</p>
     <h3>Deleting data</h3>
     <p>Signing out in Settings attempts to log out of the Gateway only for cookie sessions. It does not end Bearer sessions (external sign-in or session tokens) on the server. To revoke a token, contact your authentication provider or Gateway administrator.</p>
-    <p>Sign-out attempts to delete local credentials, search history, local Bot state, all drafts and reading positions and their encryption key, cached artifacts and in-app browser data. Push-enabled source builds also attempt to unregister this device from the relay and clear local push registration, decryption settings and mute data. Sign-out does not automatically remove push pairing on the Gateway.</p>
+    <p>Sign-out attempts to delete local credentials, search history, local Agent state, all drafts and reading positions and their encryption key, cached artifacts and in-app browser data. Push-enabled source builds also attempt to unregister this device from the relay and clear local push registration, decryption settings and mute data. Sign-out does not automatically remove push pairing on the Gateway.</p>
     <p>Network or storage failures can prevent cleanup from completing. Device-wide preferences such as the theme, app lock and sensitive-action authentication settings remain.</p>
-    <p>Clear app storage in Android settings or uninstall Hermate to remove all local app data. This does not erase conversations or Bots on the Gateway or records held by external services. Contact their operators for deletion.</p>
+    <p>Clear app storage in Android settings or uninstall Hermate to remove all local app data. This does not erase conversations or Agents on the Gateway or records held by external services. Contact their operators for deletion.</p>
     <h3>Children, changes and contact</h3>
     <p>Hermate is not directed at children. Changes to this policy will be posted here. Contact us through <a href="https://github.com/phni3j9a/hermate/issues">GitHub Issues</a>. Do not post personal information or credentials in public.</p>
     <a href="#ja" lang="ja">日本語</a>
