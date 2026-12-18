@@ -4,6 +4,7 @@ import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import type {
   UsageAnalyticsDailyRow, UsageAnalyticsModelRow, UsageAnalyticsResponse, UsageAnalyticsTotals,
 } from '../../features/usage/types';
+import { canSetStatus } from '../../features/kanban/logic';
 import {
   appendRow, bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
 } from './data';
@@ -188,6 +189,164 @@ function demoUsageAnalytics(profile: string, days: number, nowMs = Date.now()): 
   return { daily, by_model, totals, period_days: days };
 }
 
+// ---------------------------------------------------------------- Kanban demo state
+
+const KANBAN_DEMO_COLUMNS = ['triage', 'todo', 'scheduled', 'ready', 'running', 'blocked', 'review', 'done'] as const;
+const KANBAN_DEMO_ALL_COLUMNS = [...KANBAN_DEMO_COLUMNS, 'archived'];
+
+const kanbanHttpError = (status: number) => Object.assign(Error(`HTTP ${status}`), { status });
+
+interface DemoKanbanBoard {
+  slug: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  archived: boolean;
+}
+
+interface DemoKanbanTask {
+  id: string;
+  board: string;
+  title: string;
+  body: string | null;
+  assignee: string | null;
+  status: string;
+  priority: number;
+  created_by: string;
+  created_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+  scheduled_until: number | null;
+  result: string | null;
+  latest_summary: string | null;
+  current_run_started_at: number | null;
+  block_kind: string | null;
+  block_reason: string | null;
+  block_recurrences: number;
+  consecutive_failures: number;
+  last_failure_error: string | null;
+  idempotency_key: string | null;
+  tenant: string | null;
+}
+
+interface DemoKanbanComment {
+  id: number;
+  task_id: string;
+  author: string;
+  body: string;
+  created_at: number;
+}
+
+interface DemoKanbanRun {
+  id: number;
+  task_id: string;
+  profile: string | null;
+  status: string;
+  outcome: string | null;
+  summary: string | null;
+  error: string | null;
+  started_at: number;
+  ended_at: number | null;
+  max_runtime_seconds: number | null;
+}
+
+interface DemoKanbanEvent {
+  id: number;
+  task_id: string;
+  kind: string;
+  payload: Record<string, unknown> | null;
+  created_at: number;
+  run_id: number | null;
+}
+
+interface DemoKanbanState {
+  current: string;
+  boards: DemoKanbanBoard[];
+  tasks: DemoKanbanTask[];
+  comments: DemoKanbanComment[];
+  runs: DemoKanbanRun[];
+  events: DemoKanbanEvent[];
+  nextId: number;
+}
+
+function seedKanban(): DemoKanbanState {
+  const t = now();
+  const task = (patch: Partial<DemoKanbanTask> & Pick<DemoKanbanTask, 'id' | 'board' | 'title' | 'status'>): DemoKanbanTask => ({
+    body: null, assignee: null, priority: 0, created_by: 'demo', created_at: t - 3600, started_at: null,
+    completed_at: null, scheduled_until: null, result: null, latest_summary: null, current_run_started_at: null,
+    block_kind: null, block_reason: null, block_recurrences: 0, consecutive_failures: 0, last_failure_error: null,
+    idempotency_key: null, tenant: null, ...patch,
+  });
+  const boards: DemoKanbanBoard[] = [
+    { slug: 'default', name: '月面図書館', description: '月面図書館の業務ボード', icon: '', color: '', archived: false },
+    { slug: 'observatory', name: '観測所', description: '月面望遠鏡の観測タスク', icon: '', color: '', archived: false },
+  ];
+  const tasks: DemoKanbanTask[] = [
+    task({ id: 'demo-k-triage', board: 'default', title: '新しい展示の相談', status: 'triage', priority: 0,
+      body: '星の絵本コーナーの企画を相談したい。', created_at: t - 7200 }),
+    task({ id: 'demo-k-todo', board: 'default', title: '星図の分類を整理', status: 'todo', priority: 1,
+      assignee: 'research-bot', body: '観測所の星図データを分類する。', created_at: t - 10800 }),
+    task({ id: 'demo-k-scheduled', board: 'default', title: '夜間の点検を予約', status: 'scheduled', priority: 0,
+      assignee: 'daily-helper', body: '月面車と照明の点検を夜間に予約する。', scheduled_until: t + 3600, created_at: t - 15000 }),
+    task({ id: 'demo-k-ready', board: 'default', title: 'ほうき星の観測記録', status: 'ready', priority: 2,
+      assignee: 'research-bot', body: '昨夜のほうき星の尾の長さを記録する。', created_at: t - 21600 }),
+    task({ id: 'demo-k-running', board: 'default', title: '朝の予定表を作成', status: 'running', priority: 1,
+      assignee: 'daily-helper', body: '月面基地の朝の予定をまとめる。', created_at: t - 3000, started_at: t - 600,
+      current_run_started_at: t - 600 }),
+    task({ id: 'demo-k-blocked', board: 'default', title: '月面望遠鏡の調整', status: 'blocked', priority: 1,
+      assignee: 'research-bot', body: '冷却装置の交換後に光軸を合わせる。', created_at: t - 50000, started_at: t - 12000,
+      block_kind: 'needs_input', block_reason: '望遠鏡の部品待ち', block_recurrences: 1,
+      latest_summary: '望遠鏡の部品待ち' }),
+    task({ id: 'demo-k-review', board: 'default', title: '今週の観測まとめ', status: 'review', priority: 0,
+      assignee: 'research-bot', body: '今週の観測記録を1つのレポートにまとめる。', created_at: t - 40000,
+      started_at: t - 20000, latest_summary: '観測記録3件をまとめました' }),
+    task({ id: 'demo-k-done', board: 'default', title: '先月の観測記録を公開', status: 'done', priority: 0,
+      assignee: 'default', body: '先月分の観測記録を書架に公開する。', created_at: t - 200000,
+      started_at: t - 190000, completed_at: t - 180000, result: '公開済み',
+      latest_summary: '月面図書館の書架に公開しました' }),
+    task({ id: 'demo-o-todo', board: 'observatory', title: '望遠鏡の冷却スケジュール', status: 'todo', priority: 1,
+      assignee: 'daily-helper', body: '冷却装置の運転時刻を決める。', created_at: t - 9000 }),
+    task({ id: 'demo-o-ready', board: 'observatory', title: 'オーロラ観測の準備', status: 'ready', priority: 2,
+      assignee: 'research-bot', body: 'カメラと三脚を観測ドームへ運ぶ。', created_at: t - 18000 }),
+    task({ id: 'demo-o-done', board: 'observatory', title: '流星群レポートの共有', status: 'done', priority: 0,
+      assignee: 'research-bot', created_at: t - 100000, started_at: t - 95000, completed_at: t - 86400,
+      result: '共有済み', latest_summary: '観測所メンバーに共有しました' }),
+  ];
+  const comments: DemoKanbanComment[] = [
+    { id: 1, task_id: 'demo-k-ready', author: 'demo', body: '尾の長さは三日月の幅まで伸びていました。', created_at: t - 18000 },
+    { id: 2, task_id: 'demo-k-ready', author: 'research-bot', body: '星図アプリの記録も添えます。', created_at: t - 17000 },
+    { id: 3, task_id: 'demo-k-blocked', author: 'demo', body: '部品の到着予定は来週です。', created_at: t - 5000 },
+    { id: 4, task_id: 'demo-o-ready', author: 'daily-helper', body: '三脚は観測ドームの入口にあります。', created_at: t - 12000 },
+  ];
+  const runs: DemoKanbanRun[] = [
+    { id: 1, task_id: 'demo-k-done', profile: 'default', status: 'done', outcome: 'completed',
+      summary: '月面図書館の書架に公開しました', error: null, started_at: t - 190000, ended_at: t - 180000,
+      max_runtime_seconds: 3600 },
+    { id: 2, task_id: 'demo-k-review', profile: 'research-bot', status: 'review', outcome: 'completed',
+      summary: '観測記録3件をまとめました', error: null, started_at: t - 20000, ended_at: t - 19000,
+      max_runtime_seconds: 3600 },
+    { id: 3, task_id: 'demo-k-blocked', profile: 'research-bot', status: 'blocked', outcome: 'blocked',
+      summary: '望遠鏡の部品待ち', error: null, started_at: t - 12000, ended_at: t - 4000,
+      max_runtime_seconds: 3600 },
+    { id: 4, task_id: 'demo-k-running', profile: 'daily-helper', status: 'running', outcome: null,
+      summary: null, error: null, started_at: t - 600, ended_at: null, max_runtime_seconds: 3600 },
+    { id: 5, task_id: 'demo-o-done', profile: 'research-bot', status: 'done', outcome: 'completed',
+      summary: '観測所メンバーに共有しました', error: null, started_at: t - 95000, ended_at: t - 86400,
+      max_runtime_seconds: 3600 },
+  ];
+  const events: DemoKanbanEvent[] = [
+    { id: 1, task_id: 'demo-k-blocked', kind: 'blocked', payload: {
+      kind: 'needs_input', reason: '望遠鏡の部品待ち', source_status: 'ready' }, created_at: t - 4000, run_id: 3 },
+    { id: 2, task_id: 'demo-k-review', kind: 'review_requested', payload: {
+      summary: '観測記録3件をまとめました' }, created_at: t - 19000, run_id: 2 },
+    { id: 3, task_id: 'demo-k-done', kind: 'completed', payload: {
+      result: '公開済み', summary: '月面図書館の書架に公開しました' }, created_at: t - 180000, run_id: 1 },
+    { id: 4, task_id: 'demo-k-running', kind: 'claimed', payload: { profile: 'daily-helper' }, created_at: t - 600, run_id: 4 },
+  ];
+  return { current: 'default', boards, tasks, comments, runs, events, nextId: 100 };
+}
+
 export class DemoBackend {
   readonly runtime = runtime;
   private chats = fixtures();
@@ -199,6 +358,7 @@ export class DemoBackend {
   private jobs: JobRecord[] = [];
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
+  private kanban: DemoKanbanState = seedKanban();
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -722,11 +882,335 @@ export class DemoBackend {
     return this.jobRecord(job);
   }
 
+  // ---------------------------------------------------------------- Kanban plugin REST
+
+  private kanbanBoard(slug?: string | null): DemoKanbanBoard {
+    const wanted = (slug ?? '').trim() || this.kanban.current;
+    const board = this.kanban.boards.find((b) => b.slug === wanted && !b.archived);
+    if (!board) throw kanbanHttpError(404);
+    return board;
+  }
+
+  private kanbanTask(boardSlug: string, taskId: string): DemoKanbanTask {
+    const task = this.kanban.tasks.find((t) => t.board === boardSlug && t.id === taskId);
+    if (!task) throw kanbanHttpError(404);
+    return task;
+  }
+
+  private kanbanTaskRow(task: DemoKanbanTask, full = false) {
+    const nowSec = now();
+    const comments = this.kanban.comments.filter((c) => c.task_id === task.id).length;
+    const runs = this.kanban.runs.filter((r) => r.task_id === task.id).sort((a, b) => a.started_at - b.started_at || a.id - b.id);
+    const lastRunSummary = [...runs].reverse().find((r) => r.summary !== null)?.summary ?? null;
+    const summary = task.latest_summary ?? lastRunSummary;
+    const activeRun = runs.find((r) => r.ended_at === null && r.status === 'running') ?? null;
+    return {
+      id: task.id, title: task.title, body: task.body, assignee: task.assignee, status: task.status,
+      priority: task.priority, created_by: task.created_by, created_at: task.created_at,
+      started_at: task.started_at, completed_at: task.completed_at,
+      workspace_kind: 'scratch', workspace_path: null, claim_lock: null, claim_expires: null, tenant: task.tenant,
+      result: task.result, latest_summary: full ? summary : summary ? summary.slice(0, 200) : null,
+      current_run_started_at: task.current_run_started_at ?? activeRun?.started_at ?? null,
+      age: {
+        created_age_seconds: Math.max(0, nowSec - task.created_at),
+        started_age_seconds: task.started_at !== null ? Math.max(0, nowSec - task.started_at) : null,
+        time_to_complete_seconds: task.completed_at !== null
+          ? Math.max(0, task.completed_at - (task.started_at ?? task.created_at)) : null,
+      },
+      block_kind: task.block_kind, block_reason: task.block_reason, block_recurrences: task.block_recurrences,
+      scheduled_until: task.scheduled_until, consecutive_failures: task.consecutive_failures,
+      last_failure_error: task.last_failure_error,
+      link_counts: { parents: 0, children: 0 }, comment_count: comments, progress: null, goal_mode: false,
+    };
+  }
+
+  private kanbanAssignees(boardSlug: string) {
+    const tasks = this.kanban.tasks.filter((t) => t.board === boardSlug && t.status !== 'archived');
+    const names = new Set<string>(bots.map(([name]) => name));
+    for (const task of tasks) if (task.assignee) names.add(task.assignee);
+    return [...names].sort().map((name) => {
+      const counts: Record<string, number> = {};
+      for (const task of tasks) {
+        if (task.assignee === name) counts[task.status] = (counts[task.status] ?? 0) + 1;
+      }
+      return { name, on_disk: bots.some(([botName]) => botName === name), counts };
+    });
+  }
+
+  private kanbanDetail(task: DemoKanbanTask) {
+    const comments = this.kanban.comments.filter((c) => c.task_id === task.id)
+      .sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+    const events = this.kanban.events.filter((e) => e.task_id === task.id)
+      .sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+    const runs = this.kanban.runs.filter((r) => r.task_id === task.id)
+      .sort((a, b) => a.started_at - b.started_at || a.id - b.id);
+    return {
+      task: this.kanbanTaskRow(task, true),
+      comments: comments.map((c) => ({ ...c })),
+      events: events.map((e) => ({ ...e })),
+      attachments: [],
+      links: { parents: [], children: [] },
+      link_tasks: [],
+      child_results: [],
+      runs: runs.map((r) => ({
+        id: r.id, task_id: r.task_id, profile: r.profile, step_key: null, status: r.status,
+        claim_lock: null, claim_expires: null, worker_pid: null, max_runtime_seconds: r.max_runtime_seconds,
+        last_heartbeat_at: null, started_at: r.started_at, ended_at: r.ended_at, outcome: r.outcome,
+        summary: r.summary, metadata: null, error: r.error,
+      })),
+    };
+  }
+
+  private kanbanHttp(route: string, method: string, params: URLSearchParams, init?: RequestInit): unknown {
+    const base = '/api/plugins/kanban';
+    const parseBody = (): Record<string, unknown> => {
+      if (!init?.body) return {};
+      try {
+        const parsed: unknown = JSON.parse(String(init.body));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('bad body');
+        return parsed as Record<string, unknown>;
+      } catch {
+        throw kanbanHttpError(400);
+      }
+    };
+
+    if (route === `${base}/boards` && method === 'GET') {
+      const includeArchived = params.get('include_archived') === 'true';
+      const boards = this.kanban.boards.filter((b) => includeArchived || !b.archived).map((board) => {
+        const counts: Record<string, number> = {};
+        for (const task of this.kanban.tasks) {
+          if (task.board === board.slug && task.status !== 'archived') {
+            counts[task.status] = (counts[task.status] ?? 0) + 1;
+          }
+        }
+        return {
+          slug: board.slug, name: board.name, description: board.description, icon: board.icon, color: board.color,
+          archived: board.archived, is_current: board.slug === this.kanban.current, counts,
+          total: Object.values(counts).reduce((sum, n) => sum + n, 0),
+        };
+      });
+      return { boards, current: this.kanban.current };
+    }
+
+    if (route === `${base}/board` && method === 'GET') {
+      const board = this.kanbanBoard(params.get('board'));
+      const includeArchived = params.get('include_archived') === 'true';
+      const columns = (includeArchived ? KANBAN_DEMO_ALL_COLUMNS : KANBAN_DEMO_COLUMNS).map((name) => {
+        const rows = this.kanban.tasks.filter((task) => task.board === board.slug && task.status === name);
+        if (name === 'done') {
+          rows.sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0) || b.id.localeCompare(a.id));
+        } else {
+          rows.sort((a, b) => b.priority - a.priority || a.created_at - b.created_at || a.id.localeCompare(b.id));
+        }
+        return { name, tasks: rows.map((task) => this.kanbanTaskRow(task)) };
+      });
+      const latestEventId = this.kanban.events.reduce((max, event) => Math.max(max, event.id), 0);
+      return {
+        columns,
+        tenants: [],
+        assignees: this.kanbanAssignees(board.slug).map((entry) => entry.name),
+        latest_event_id: latestEventId,
+        now: now(),
+      };
+    }
+
+    if (route === `${base}/assignees` && method === 'GET') {
+      const board = this.kanbanBoard(params.get('board'));
+      return { assignees: this.kanbanAssignees(board.slug) };
+    }
+
+    if (route === `${base}/profiles` && method === 'GET') {
+      return {
+        profiles: bots.map(([name, , description]) => ({
+          name, is_default: name === 'default', model, provider, description,
+          description_auto: false, skill_count: 1,
+        })),
+      };
+    }
+
+    if (route === `${base}/tasks` && method === 'POST') {
+      const board = this.kanbanBoard(params.get('board'));
+      const payload = parseBody();
+      const title = typeof payload.title === 'string' ? payload.title.trim() : '';
+      if (!title) throw kanbanHttpError(400);
+      const idempotencyKey = typeof payload.idempotency_key === 'string' && payload.idempotency_key.trim()
+        ? payload.idempotency_key.trim() : null;
+      if (idempotencyKey) {
+        const existing = this.kanban.tasks.find((task) => task.board === board.slug
+          && task.idempotency_key === idempotencyKey && task.status !== 'archived');
+        if (existing) return { task: this.kanbanTaskRow(existing) };
+      }
+      const parents = Array.isArray(payload.parents)
+        ? payload.parents.filter((p): p is string => typeof p === 'string' && !!p) : [];
+      const parentTasks = parents.map((parentId) => {
+        const parent = this.kanban.tasks.find((task) => task.board === board.slug && task.id === parentId);
+        if (!parent) throw kanbanHttpError(400);
+        return parent;
+      });
+      const assignee = typeof payload.assignee === 'string' && payload.assignee.trim()
+        ? payload.assignee.trim().toLowerCase() : null;
+      const priority = typeof payload.priority === 'number' && Number.isFinite(payload.priority)
+        ? Math.trunc(payload.priority) : 0;
+      const triage = payload.triage === true;
+      const status = triage ? 'triage' : parentTasks.some((p) => p.status !== 'done') ? 'todo' : 'ready';
+      const createdAt = now();
+      const nextTask: DemoKanbanTask = {
+        id: `demo-t-${++this.kanban.nextId}`, board: board.slug, title,
+        body: typeof payload.body === 'string' ? payload.body : null,
+        assignee, status, priority,
+        created_by: typeof payload.created_by === 'string' && payload.created_by.trim() ? payload.created_by.trim() : 'demo',
+        created_at: createdAt, started_at: null, completed_at: null, scheduled_until: null, result: null,
+        latest_summary: null, current_run_started_at: null, block_kind: null, block_reason: null,
+        block_recurrences: 0, consecutive_failures: 0, last_failure_error: null,
+        idempotency_key: idempotencyKey,
+        tenant: typeof payload.tenant === 'string' && payload.tenant.trim() ? payload.tenant.trim() : null,
+      };
+      this.kanban.tasks.push(nextTask);
+      this.kanban.events.push({
+        id: ++this.kanban.nextId, task_id: nextTask.id, kind: 'created',
+        payload: { status, assignee, priority }, created_at: createdAt, run_id: null,
+      });
+      return { task: this.kanbanTaskRow(nextTask) };
+    }
+
+    const commentsMatch = new RegExp(`^${base}/tasks/([^/]+)/comments$`).exec(route);
+    if (commentsMatch && method === 'POST') {
+      const board = this.kanbanBoard(params.get('board'));
+      const task = this.kanbanTask(board.slug, decodeURIComponent(commentsMatch[1]));
+      const payload = parseBody();
+      const body = typeof payload.body === 'string' ? payload.body : '';
+      if (!body.trim()) throw kanbanHttpError(400);
+      const author = typeof payload.author === 'string' && payload.author.trim() ? payload.author.trim() : 'demo';
+      this.kanban.comments.push({
+        id: ++this.kanban.nextId, task_id: task.id, author, body, created_at: now(),
+      });
+      return { ok: true };
+    }
+
+    const taskMatch = new RegExp(`^${base}/tasks/([^/]+)$`).exec(route);
+    if (taskMatch) {
+      const taskId = decodeURIComponent(taskMatch[1]);
+      const board = this.kanbanBoard(params.get('board'));
+      if (method === 'GET') {
+        const task = this.kanbanTask(board.slug, taskId);
+        return this.kanbanDetail(task);
+      }
+      if (method === 'DELETE') {
+        const task = this.kanbanTask(board.slug, taskId);
+        this.kanban.tasks = this.kanban.tasks.filter((item) => item !== task);
+        this.kanban.comments = this.kanban.comments.filter((item) => item.task_id !== task.id);
+        this.kanban.runs = this.kanban.runs.filter((item) => item.task_id !== task.id);
+        this.kanban.events = this.kanban.events.filter((item) => item.task_id !== task.id);
+        return { deleted: true, task_id: task.id };
+      }
+      if (method === 'PATCH') {
+        const task = this.kanbanTask(board.slug, taskId);
+        const payload = parseBody();
+        const nowSec = now();
+        if (payload.title !== undefined && payload.title !== null) {
+          if (typeof payload.title !== 'string' || !payload.title.trim()) throw kanbanHttpError(400);
+        }
+        if (typeof payload.assignee === 'string') {
+          const next = payload.assignee.trim() ? payload.assignee.trim().toLowerCase() : null;
+          if (task.status === 'running' && next !== task.assignee) throw kanbanHttpError(409);
+          if (next !== task.assignee) {
+            task.assignee = next;
+            this.kanban.events.push({
+              id: ++this.kanban.nextId, task_id: task.id, kind: 'assigned',
+              payload: { assignee: next }, created_at: nowSec, run_id: null,
+            });
+          }
+        }
+        if (payload.status !== undefined && payload.status !== null) {
+          if (typeof payload.status !== 'string' || !payload.status.trim()) throw kanbanHttpError(400);
+          const next = payload.status.trim();
+          if (next === 'running') throw kanbanHttpError(400);
+          if (!(KANBAN_DEMO_ALL_COLUMNS as readonly string[]).includes(next)) throw kanbanHttpError(400);
+          const prev = task.status;
+          if (!canSetStatus(prev, next)) throw kanbanHttpError(409);
+          if (prev === 'running') {
+            // Leaving `running` closes its active run so board rows don't keep showing a live clock.
+            const runStatus = next === 'blocked' ? 'blocked'
+              : next === 'done' ? 'done'
+              : next === 'review' ? 'review'
+              : next === 'scheduled' ? 'scheduled' : 'reclaimed';
+            const runOutcome = next === 'blocked' ? 'blocked'
+              : next === 'done' || next === 'review' ? 'completed'
+              : next === 'scheduled' ? 'scheduled' : 'reclaimed';
+            const blockReason = typeof payload.block_reason === 'string' && payload.block_reason.trim()
+              ? payload.block_reason.trim() : null;
+            for (const run of this.kanban.runs) {
+              if (run.task_id !== task.id || run.ended_at !== null || run.status !== 'running') continue;
+              run.status = runStatus;
+              run.outcome = runOutcome;
+              run.ended_at = nowSec;
+              if (next === 'blocked' && blockReason) run.summary = blockReason;
+              else if (next === 'done' && typeof payload.summary === 'string' && payload.summary.trim()) {
+                run.summary = payload.summary;
+              }
+            }
+          }
+          if (next === 'blocked') {
+            task.status = 'blocked';
+            task.block_kind = typeof payload.block_kind === 'string' ? payload.block_kind : null;
+            task.block_reason = typeof payload.block_reason === 'string'
+              ? payload.block_reason : payload.block_reason === null ? null : null;
+            task.block_recurrences += 1;
+            task.completed_at = null;
+            task.current_run_started_at = null;
+            if (task.block_reason) task.latest_summary = task.block_reason;
+          } else if (next === 'done') {
+            task.status = 'done';
+            task.completed_at = nowSec;
+            task.block_kind = null;
+            task.block_reason = null;
+            task.current_run_started_at = null;
+            if (typeof payload.result === 'string') task.result = payload.result;
+            else if (payload.result === null) task.result = null;
+            if (typeof payload.summary === 'string') task.latest_summary = payload.summary;
+            else if (payload.summary === null) task.latest_summary = null;
+            else if (!task.latest_summary && task.result) task.latest_summary = task.result;
+          } else {
+            task.status = next;
+            task.block_kind = null;
+            task.block_reason = null;
+            task.current_run_started_at = null;
+            if (prev === 'done') task.completed_at = null;
+            if (next === 'scheduled' && typeof payload.scheduled_until === 'number' && Number.isFinite(payload.scheduled_until)) {
+              task.scheduled_until = Math.trunc(payload.scheduled_until);
+            }
+            if (next === 'review' && typeof payload.summary === 'string') task.latest_summary = payload.summary;
+          }
+          const kind = next === 'blocked' ? 'blocked' : next === 'done' ? 'completed' : next === 'review' ? 'review_requested' : 'status';
+          const eventPayload: Record<string, unknown> = next === 'blocked'
+            ? { kind: task.block_kind, reason: task.block_reason, source_status: prev }
+            : next === 'done' ? { result: task.result, summary: task.latest_summary }
+            : next === 'review' ? { summary: task.latest_summary }
+            : { status: next, requested_status: next };
+          this.kanban.events.push({
+            id: ++this.kanban.nextId, task_id: task.id, kind, payload: eventPayload, created_at: nowSec, run_id: null,
+          });
+        }
+        if (typeof payload.priority === 'number' && Number.isFinite(payload.priority)) {
+          task.priority = Math.trunc(payload.priority);
+        }
+        if (typeof payload.title === 'string') task.title = payload.title.trim();
+        if (typeof payload.body === 'string') task.body = payload.body;
+        return { task: this.kanbanTaskRow(task) };
+      }
+    }
+
+    throw kanbanHttpError(404);
+  }
+
   http(path: string, init?: RequestInit): Response {
     const method = (init?.method ?? 'GET').toUpperCase();
     const [route, query] = path.split('?'), params = new URLSearchParams(query);
     const profile = params.get('profile') ?? 'default';
     const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
+    if (route === '/api/plugins/kanban' || route.startsWith('/api/plugins/kanban/')) {
+      return json(this.kanbanHttp(route, method, params, init));
+    }
     if (method === 'PUT' && route === '/api/config') {
       const body = init?.body ? JSON.parse(String(init.body)) as { config?: { agent?: { reasoning_effort?: unknown } } } : undefined;
       const raw = body?.config?.agent?.reasoning_effort;
