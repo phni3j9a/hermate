@@ -1,7 +1,7 @@
 // The Bot Chat right sidebar (#156): the Agent's header, the main chat, its side chats (unread dot, running spinner,
 // long-press menu for rename / archive / delete), a collapsible archive (lazy-loaded with restore / delete), and a
-// bottom search field whose local title/preview filter merges with the server's session search, beside the
-// in-conversation search hand-off and the new side-chat button. Mirrors the side drawer's Modal + Reanimated spring,
+// bottom search field whose local title/preview filter merges with the server's session search (with an action row
+// to search the open conversation), beside the new side-chat button. Mirrors the side drawer's Modal + Reanimated spring,
 // anchored on the right and dragged right to close; no edge swipe opens it (the left edge is the back gesture).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -57,12 +57,11 @@ export interface AgentSidebarProps {
   /** `sessions.rows` with canonical ids and cron runs removed. */
   sideRows: SessionSummary[];
   local: BotsLocalState;
-  onOpenMain: () => void;
-  /** Open a side chat; `readOnly` opens the archived (read-only) view. */
-  onOpenSession: (storedSessionId: string, readOnly?: boolean) => void;
+  onOpenMain: (searchQuery?: string) => void;
+  /** Open a side chat; `readOnly` opens the archived (read-only) view; `searchQuery` opens its in-conversation search. */
+  onOpenSession: (storedSessionId: string, readOnly?: boolean, searchQuery?: string) => void;
   onNewDraft: () => void;
-  onOpenSettings: () => void;
-  onSearchInConversation: () => void;
+  onSearchInConversation: (query?: string) => void;
   /** A mutation succeeded for this stored session id; the shell leaves it for main when it is still open. */
   onSessionGone: (storedSessionId: string) => void;
   /** An archived side chat was restored; the shell reopens it writable when it is still the current conversation. */
@@ -93,7 +92,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
 }
 
 function Drawer({ visible, onClose, profile, bot, conversation, archived, canonical, sessions, sideRows, local, onOpenMain,
-  onOpenSession, onNewDraft, onOpenSettings, onSearchInConversation, onSessionGone, onArchivedRestored, onArchivedTitles, progress }: AgentSidebarProps & { progress: SharedValue<number> }) {
+  onOpenSession, onNewDraft, onSearchInConversation, onSessionGone, onArchivedRestored, onArchivedTitles, progress }: AgentSidebarProps & { progress: SharedValue<number> }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
@@ -187,6 +186,10 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
     onClose();
     onOpenSession(id, true);
   };
+  const openHit = (hit: SideSearchHit) => {
+    const to = hit.main ? () => onOpenMain(q) : () => onOpenSession(hit.row.id, hit.archived, q);
+    go(to)();
+  };
 
   const sideEmpty = (() => {
     if (sideRows.length) return null;
@@ -243,27 +246,39 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
               boxShadow: theme.elev2,
             }, panelStyle]}
           >
-            <View style={{ paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={{ flex: 1, minWidth: 0, paddingLeft: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
-                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>
-                  {bot.name}
-                </Text>
-              </View>
-              <HeaderCircleButton icon="settings" iconSize={20} label="Agent の詳細を開く" onPress={go(onOpenSettings)} />
+            <View style={{ paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
+              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>
+                {bot.name}
+              </Text>
             </View>
 
             <ScrollView
               style={{ flex: 1 }}
-              accessibilityLabel={q ? 'サイドチャットの検索結果' : 'チャット一覧'}
+              accessibilityLabel={q ? '検索結果' : 'チャット一覧'}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ flexGrow: 1, paddingTop: 8, paddingBottom: 12, paddingHorizontal: 8 }}
             >
               {q ? (
-                <SearchResults query={q} hits={hits} loading={search.loading} error={search.error} connected={connected}
-                  onRetry={search.retry} onOpen={(hit) => go(() => onOpenSession(hit.row.id, hit.archived))()} />
+                <>
+                  {conversation.kind !== 'draft' ? (
+                    <RoundRow radius={16} accessibilityLabel={`この会話内で「${q}」を検索`}
+                      onPress={go(() => onSearchInConversation(q))}
+                      style={{ height: 48, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <View style={{ width: 20, alignItems: 'center' }}>
+                        <ChatIcon name="text-search" size={17} strokeWidth={2} color={theme.fg2} />
+                      </View>
+                      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>
+                        {`この会話内で「${q}」を検索`}
+                      </Text>
+                      <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+                    </RoundRow>
+                  ) : null}
+                  <SearchResults query={q} hits={hits} loading={search.loading} error={search.error} connected={connected}
+                    mainCurrent={conversation.kind === 'main'} onRetry={search.retry} onOpen={openHit} />
+                </>
               ) : (
                 <>
                   <MainRow current={conversation.kind === 'main'} onPress={go(onOpenMain)} />
@@ -316,9 +331,9 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
                   <TextInput
                     value={search.query}
                     onChangeText={search.setQuery}
-                    placeholder="サイドチャットを検索"
+                    placeholder="検索"
                     placeholderTextColor={theme.fg2}
-                    accessibilityLabel="サイドチャットを検索"
+                    accessibilityLabel="チャットを検索"
                     returnKeyType="search"
                     cursorColor={theme.fg}
                     selectionColor={theme.badge}
@@ -333,12 +348,6 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
                 </View>
                 <HeaderCircleButton icon="square-pen" iconSize={20} label="新しいサイドチャット" onPress={go(onNewDraft)} />
               </View>
-              <Tap accessibilityLabel="この会話内を検索" onPress={go(onSearchInConversation)}
-                style={{ height: 44, marginTop: 2, paddingHorizontal: 4, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ChatIcon name="text-search" size={17} strokeWidth={2.2} color={theme.fg2} />
-                <Text style={{ flex: 1, ...fontStyle('500'), fontSize: 14, lineHeight: 20, color: theme.fg }}>この会話内を検索</Text>
-                <AppIcon name="chevron-right" size={15} strokeWidth={2.2} color={theme.fg2} />
-              </Tap>
             </View>
 
             <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={212}
@@ -483,12 +492,13 @@ function SideRow({ row, current, unread, archived, badge, onPress, onMenu, actio
   );
 }
 
-function SearchResults({ query, hits, loading, error, connected, onRetry, onOpen }: {
+function SearchResults({ query, hits, loading, error, connected, mainCurrent, onRetry, onOpen }: {
   query: string;
   hits: SideSearchHit[];
   loading: boolean;
   error: string | null;
   connected: boolean;
+  mainCurrent: boolean;
   onRetry: () => void;
   onOpen: (hit: SideSearchHit) => void;
 }) {
@@ -513,9 +523,9 @@ function SearchResults({ query, hits, loading, error, connected, onRetry, onOpen
           ) : null}
         </View>
       ) : null}
-      {hits.map((hit) => (
-        <SideRow key={hit.row.id} row={hit.row} archived={hit.archived} badge={hit.archived} onPress={() => onOpen(hit)} />
-      ))}
+      {hits.map((hit) => hit.main
+        ? <MainRow key="main" current={mainCurrent} onPress={() => onOpen(hit)} />
+        : <SideRow key={`side:${hit.row.id}`} row={hit.row} archived={hit.archived} badge={hit.archived} onPress={() => onOpen(hit)} />)}
       {!hits.length && !loading ? (
         <Text style={{ paddingVertical: 22, paddingHorizontal: 16, textAlign: 'center', ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
           {`「${query}」は見つかりませんでした`}

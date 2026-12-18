@@ -148,21 +148,34 @@ assert.equal(sideChatPreview(summary('t')), '');
     summary('cron', { title: 'Alpha cron', source: 'cron' }),
   ];
   const serverRows = [
+    summary('canon', { title: 'Alpha canon' }),
+    summary('tip', { title: 'Alpha tip' }),
     summary('local-hit', { title: 'Alpha', preview: 'dup' }),
     summary('server-hit', { title: 'Remote', preview: 'alpha match', archived: true }),
     summary('server-active', { title: 'Alpha live', archived: false }),
-    summary('canon', { title: 'Alpha canon' }),
     summary('cron', { title: 'Alpha cron', source: 'cron' }),
   ];
-  assert.deepEqual(mergeSideSearch(activeRows, serverRows, ['canon'], '  '), []);
-  assert.deepEqual(mergeSideSearch(activeRows, serverRows, ['canon'], 'ALPHA').map((h) => [h.row.id, h.archived]), [
-    ['local-hit', false],
-    ['by-preview', false],
-    ['server-hit', true],
-    ['server-active', false],
+  const canonical = ['canon', 'tip'];
+  assert.deepEqual(mergeSideSearch(activeRows, serverRows, canonical, '  '), []);
+  assert.deepEqual(mergeSideSearch(activeRows, serverRows, canonical, 'ALPHA')
+    .map((h) => [h.row.id, h.archived, !!h.main]), [
+    ['canon', false, true], // canonical ids collapse into one main hit, listed first
+    ['local-hit', false, false],
+    ['by-preview', false, false],
+    ['server-hit', true, false],
+    ['server-active', false, false],
   ]);
-  assert.deepEqual(mergeSideSearch(activeRows, [], ['canon'], 'not found'), []);
-  assert.deepEqual(mergeSideSearch([], [], ['canon'], 'x'), []);
+  // main is also recognised via lineageRoot (a compressed main chat); without canonical ids it is a side hit
+  assert.deepEqual(mergeSideSearch([], [summary('canon-v3', { lineageRoot: 'canon' })], canonical, 'x')
+    .map((h) => [h.row.id, !!h.main]), [['canon-v3', true]]);
+  assert.deepEqual(mergeSideSearch([], [summary('canon')], [], 'x').map((h) => [h.row.id, !!h.main]), [['canon', false]]);
+  // cron runs stay excluded even when their id matches a canonical id
+  assert.deepEqual(mergeSideSearch([], [summary('canon', { source: 'cron' })], canonical, 'x'), []);
+  // local/server duplicate keeps the active local row, not the archived server one
+  assert.deepEqual(mergeSideSearch([summary('side', { title: 'x' })], [summary('side', { title: 'x', archived: true })], canonical, 'x')
+    .map((h) => [h.row.id, h.archived]), [['side', false]]);
+  assert.deepEqual(mergeSideSearch(activeRows, [], canonical, 'not found'), []);
+  assert.deepEqual(mergeSideSearch([], [], canonical, 'x'), []);
 }
 
 // --- API profile forwarding ---

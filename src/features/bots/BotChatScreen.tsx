@@ -99,7 +99,7 @@ const fenceConflict = (e: unknown) => {
   return /revision[ _]conflict|stale_generation|セッションが更新されました/i.test(reason);
 };
 
-type SwitchOptions = { archived?: boolean; initialPrompt?: string; literal?: boolean };
+type SwitchOptions = { archived?: boolean; initialPrompt?: string; literal?: boolean; searchQuery?: string };
 
 /** Route component: owns the current conversation, its remount key, archived state, param sync and the profile's
  *  side-chat list (for read marks and the header badge). The conversation itself is remounted per switch. */
@@ -175,7 +175,14 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   /** Switch the open conversation without growing the navigation history; the inner component remounts. */
   const switchTo = useCallback((next: AgentConversation, opts?: SwitchOptions) => {
     const nextArchived = next.kind === 'session' && !!opts?.archived;
-    if (sameConversation(next, conversationRef.current) && nextArchived === archivedRef.current && !opts?.initialPrompt) return;
+    const searchQuery = opts?.searchQuery?.trim() || undefined;
+    if (sameConversation(next, conversationRef.current) && nextArchived === archivedRef.current && !opts?.initialPrompt) {
+      if (searchQuery) {
+        setSidebarOpen(false);
+        setSearchRequest((r) => ({ id: r.id + 1, query: searchQuery }));
+      }
+      return;
+    }
     // a pending archived lookup belongs to the conversation we are leaving
     ++checkSeq.current;
     setChecking(false);
@@ -186,7 +193,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setInitialPrompt(opts?.initialPrompt);
     setLiteralPrompt(!!opts?.literal);
     setDraftModel(undefined);
-    setPendingSearch(undefined);
+    setPendingSearch(searchQuery);
     remount();
     setSidebarOpen(false);
     lastRouteKey.current = conversationKey(next);
@@ -196,8 +203,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   const openSidebar = useCallback(() => setSidebarOpen(true), []);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
-  /** The sidebar's 「この会話内を検索」 row closes the drawer and hands off to the inner search bar. */
-  const openSearch = useCallback(() => setSearchRequest((r) => ({ id: r.id + 1 })), []);
+  /** The sidebar's in-conversation search row closes the drawer and hands off to the inner search bar. */
+  const openSearch = useCallback((query?: string) =>
+    setSearchRequest((r) => ({ id: r.id + 1, query: query?.trim() || undefined })), []);
 
   /** Draft → session after the first send: update the shell conversation and params, keep the mount key. */
   const onPromoted = useCallback((storedSessionId: string, draftId: string, promote: boolean) => {
@@ -316,11 +324,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     conversation.kind === 'session' ? conversation.storedSessionId : undefined), [local, profile, sideRows, conversation]);
   const sideTitle = currentRow ? (currentRow.title.trim() || currentRow.preview.trim() || undefined) : undefined;
 
-  const openMain = useCallback(() => switchTo({ kind: 'main', profile }), [switchTo, profile]);
-  const openSession = useCallback((storedSessionId: string, readOnly = false) =>
-    switchTo({ kind: 'session', profile, storedSessionId }, { archived: readOnly }), [switchTo, profile]);
+  const openMain = useCallback((searchQuery?: string) =>
+    switchTo({ kind: 'main', profile }, { searchQuery }), [switchTo, profile]);
+  const openSession = useCallback((storedSessionId: string, readOnly = false, searchQuery?: string) =>
+    switchTo({ kind: 'session', profile, storedSessionId }, { archived: readOnly, searchQuery }), [switchTo, profile]);
   const openNewDraft = useCallback(() => switchTo({ kind: 'draft', profile, draftId: newDraftId() }), [switchTo, profile]);
-  const openBotDetail = useCallback(() => navigation.navigate('BotDetail', { profile }), [navigation, profile]);
 
   // Delete/archive success is decided by the shell against the conversation still current when the write resolves.
   const sidebarSessions = useMemo<SidebarSessions>(() => ({
@@ -366,7 +374,6 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         onOpenMain={openMain}
         onOpenSession={openSession}
         onNewDraft={openNewDraft}
-        onOpenSettings={openBotDetail}
         onSearchInConversation={openSearch}
         onSessionGone={onSessionGone}
         onArchivedRestored={onArchivedRestored}
