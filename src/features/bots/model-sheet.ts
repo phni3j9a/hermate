@@ -1,7 +1,7 @@
 // Pure logic for the individual Agent chat's Model & Thinking quick sheet (#170): write-scope derivation, thinking
 // toggle/restore, clamp-on-model-change, ★ favorites filtering, Fast/Approve availability and live-info parsing.
 // No React and no React Native here, so bun poc/test-model-thinking-sheet.ts runs it directly.
-import type { ModelCapabilities, ModelOptionsResult } from '../../hermes/vendor/gateway-contract.generated';
+import type { ModelCapabilities, ModelOptionsResult, ProjectRef } from '../../hermes/vendor/gateway-contract.generated';
 import type { ModelRef } from '../../storage/model-ref';
 import type { ReasoningLevel } from '../../storage/prefs-store';
 import {
@@ -248,6 +248,22 @@ export interface SheetLiveInfo {
   fast?: boolean;
   yolo?: boolean;
   approvalMode?: string;
+  /** Working directory from the snapshot info / `session.info` (`null` when the server says none). */
+  cwd?: string | null;
+  /** Project ref from the snapshot info / `session.info` (`null` when the server says none). */
+  project?: ProjectRef | null;
+}
+
+/** Normalize a `project` value from session info (id/name required); null when absent or malformed. */
+export function projectRefOf(raw: unknown): ProjectRef | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const v = raw as Record<string, unknown>;
+  const id = typeof v.id === 'string' ? v.id.trim() : '';
+  if (!id) return null;
+  const slug = typeof v.slug === 'string' ? v.slug.trim() : '';
+  const name = typeof v.name === 'string' ? v.name.trim() : '';
+  const primary = typeof v.primary_path === 'string' ? v.primary_path.trim() : '';
+  return { id, slug: slug || id, name: name || slug || id, ...(primary ? { primary_path: primary } : {}) };
 }
 
 /** Read the session-settings fields out of a snapshot `info` or a `session.info` payload; unknown fields are skipped. */
@@ -261,6 +277,8 @@ export function sheetInfoOf(info: object | null | undefined): SheetLiveInfo {
   if (typeof v.fast === 'boolean') out.fast = v.fast;
   if (typeof v.yolo === 'boolean') out.yolo = v.yolo;
   if (typeof v.approval_mode === 'string' && v.approval_mode.trim()) out.approvalMode = v.approval_mode.trim();
+  if ('cwd' in v) out.cwd = typeof v.cwd === 'string' && v.cwd.trim() ? v.cwd.trim() : null;
+  if ('project' in v) out.project = projectRefOf(v.project);
   return out;
 }
 

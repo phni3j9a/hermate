@@ -36,7 +36,13 @@ export interface ConversationOptions {
   reasoning?: string;
   serviceTier?: string;
   yolo?: boolean;
+  cwd?: string;
 }
+const profileCwd: Record<string, string> = {
+  default: '/demo/moon-library',
+  'research-bot': '/demo/observatory',
+  'daily-helper': '/demo/base-kitchen',
+};
 export function conversation(
   id: string, title: string, texts: string[], profile = 'default', hidden = false, age = 0, opts: ConversationOptions = {},
 ) {
@@ -44,7 +50,8 @@ export function conversation(
   const messages: DemoRow[] = texts.map((text, i) => message(i % 2 ? 'assistant' : 'user', text, i + 1, started_at + i));
   return {
     id, profile, title, hidden, started_at, messages, model, provider: opts.provider ?? provider, pinned: false,
-    archived: !!opts.archived, source: opts.source ?? 'gui', revision: 1, generation: 1, seq: 0,
+    archived: !!opts.archived, source: opts.source ?? 'gui', cwd: opts.cwd ?? profileCwd[profile] ?? '/demo/moon-library',
+    revision: 1, generation: 1, seq: 0,
     prompt: null as CanonicalPendingPrompt | null, admission: '', reasoning: opts.reasoning,
     serviceTier: opts.serviceTier ?? 'normal', yolo: !!opts.yolo,
     append(role: string, text: string, submission?: string) {

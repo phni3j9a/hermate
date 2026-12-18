@@ -1,6 +1,6 @@
 // One disposable gateway per visit. No native modules, storage or transport fallback.
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
-import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
+import type { CanonicalSnapshot, ProjectInfo, ProjectRef } from '../vendor/gateway-contract.generated';
 import type {
   UsageAnalyticsDailyRow, UsageAnalyticsModelRow, UsageAnalyticsResponse, UsageAnalyticsTotals,
 } from '../../features/usage/types';
@@ -11,6 +11,57 @@ import {
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
+function refuse(reason: string, extra: Record<string, unknown> = {}): never {
+  throw Object.assign(Error(reason), { code: 4001, data: { reason, ...extra } });
+}
+
+// #180: demo projects/workspaces for the Session Settings sheet. Directories are a fixed fake set on the
+// "server"; `base-kitchen` is deliberately outside any project (path displayed, no project).
+const DEMO_PROJECTS: ProjectInfo[] = [
+  { id: 'demo-project-library', slug: 'moon-library', name: '月面図書館', description: '月面図書館の蔵書と催しのフォルダ',
+    primary_path: '/demo/moon-library', archived: false, created_at: 1, folders: [
+      { path: '/demo/moon-library', label: '本館', is_primary: true },
+      { path: '/demo/moon-library/annex', label: '別館' },
+    ] },
+  { id: 'demo-project-observatory', slug: 'observatory', name: '月面天文台', description: '観測記録のフォルダ',
+    primary_path: '/demo/observatory', archived: false, created_at: 2, folders: [
+      { path: '/demo/observatory', label: '観測室', is_primary: true },
+    ] },
+  { id: 'demo-project-archive', slug: 'old-shelves', name: '旧書庫', primary_path: '/demo/old-shelves', archived: true,
+    created_at: 3, folders: [{ path: '/demo/old-shelves', label: '旧書庫', is_primary: true }] },
+];
+function demoPath(raw: unknown): string {
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  if (!v) return '';
+  return v.replace(/\/+$/, '') || '/';
+}
+const DEMO_DIRS = new Map<string, string>();
+for (const project of DEMO_PROJECTS) {
+  for (const folder of [project.primary_path, ...(project.folders ?? []).map((f) => f.path)]) {
+    const path = demoPath(folder);
+    if (path) DEMO_DIRS.set(path, path);
+  }
+}
+for (const path of ['/demo/base-kitchen', '/demo/moon-library/reading-room']) DEMO_DIRS.set(path, path);
+function demoProjectRef(cwd: string): ProjectRef | null {
+  const target = demoPath(cwd);
+  if (!target) return null;
+  let best: { project: ProjectInfo; length: number } | null = null;
+  for (const project of DEMO_PROJECTS) {
+    const paths = [project.primary_path, ...(project.folders ?? []).map((f) => f.path)].map(demoPath).filter(Boolean);
+    for (const path of paths) {
+      const hit = target === path || (path === '/' ? target.startsWith('/') : target.startsWith(`${path}/`));
+      if (hit && (!best || path.length > best.length)) best = { project, length: path.length };
+    }
+  }
+  if (!best) return null;
+  const { project } = best;
+  return { id: project.id, slug: project.slug, name: project.name, primary_path: project.primary_path ?? null };
+}
+function demoDir(cwd: unknown): string | null {
+  const path = demoPath(cwd);
+  return path ? DEMO_DIRS.get(path) ?? null : null;
+}
 interface DemoLiveTool {
   id: string; name: string; label: string; args: Record<string, unknown>; output: string;
   progress?: string; failed?: boolean; exitCode?: number;
@@ -18,7 +69,7 @@ interface DemoLiveTool {
 }
 interface DemoLiveScript { reasoning: string; emittedReasoning: string; tools: DemoLiveTool[] }
 const summary = (c: Conversation) => ({
-  id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source,
+  id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source, cwd: c.cwd,
   last_active: c.messages.at(-1)?.timestamp ?? c.started_at, started_at: c.started_at, message_count: c.messages.length,
   preview: c.messages.at(-1)?.text ?? '', pinned: c.pinned, archived: c.archived, running: !!(c.prompt || c.admission),
   runtime_revision: c.revision, runtime_generation: c.generation,
@@ -476,16 +527,17 @@ export class DemoBackend {
     return [...this.chats.values()].filter(c => c.profile === profile);
   }
   private liveInfo(c: Conversation) {
-    return { session_id: c.id, model: c.model, provider: c.provider,
+    return { session_id: c.id, model: c.model, provider: c.provider, title: c.title,
       reasoning_effort: c.reasoning ?? this.reasoning.get(c.profile) ?? 'medium',
       service_tier: c.serviceTier, fast: c.serviceTier === 'fast' || c.serviceTier === 'ultrafast',
-      yolo: c.yolo, approval_mode: 'manual', revision: c.revision, execution_generation: c.generation };
+      yolo: c.yolo, approval_mode: 'manual', cwd: c.cwd, project: demoProjectRef(c.cwd),
+      revision: c.revision, execution_generation: c.generation };
   }
   private snapshot(c: Conversation): CanonicalSnapshot {
     const live = this.liveInfo(c);
     const info = { desktop_protocol: 'hermes-gateway-v1' as const, title: c.title, model: c.model, provider: c.provider,
       reasoning_effort: live.reasoning_effort, service_tier: live.service_tier, fast: live.fast,
-      yolo: live.yolo, approval_mode: live.approval_mode, context_length: 8192 };
+      yolo: live.yolo, approval_mode: live.approval_mode, context_length: 8192, cwd: c.cwd, project: demoProjectRef(c.cwd) };
     return { session_id: c.id, stored_session_id: c.id, subscription_id: 'sub-' + c.id, messages: [...c.messages],
       message_count: c.messages.length, running: !!(c.prompt || c.admission), authority_epoch: 1, replay_epoch: 'demo',
       last_sequence: c.seq, revision: c.revision, execution_generation: c.generation, pending: [], prompts: c.prompt ? [c.prompt] : [],
@@ -818,6 +870,7 @@ export class DemoBackend {
         return { paused };
       }
       case 'runtime.describe': return runtime;
+      case 'projects.list': return { projects: DEMO_PROJECTS, active_id: 'demo-project-library' };
       case 'profiles.list': return { profiles: this.profiles };
       case 'profiles.describe': {
         const name = String(p.name ?? '');
@@ -871,10 +924,25 @@ export class DemoBackend {
       case 'session.mutate': {
         const c = chat(), data = (p.payload ?? {}) as Record<string, unknown>;
         switch (p.operation) {
-          case 'rename':
-            c.title = String(data.title ?? '');
+          case 'rename': {
+            if (c.hidden && c.source !== 'cron') refuse('canonical_title_locked', { field: 'title' });
+            const title = typeof data.title === 'string' ? data.title.trim() : '';
+            if (!title) refuse('invalid_params', { field: 'title' });
+            if (Array.from(title).length > 100) refuse('invalid_params', { field: 'title', detail: 'Title too long' });
+            const duplicate = [...this.chats.values()].find((other) =>
+              other.id !== c.id && other.profile === c.profile && other.title.trim() === title);
+            if (duplicate) refuse('title_conflict', { field: 'title' });
+            c.title = title;
             this.emit(c, { type: 'session.title', payload: { session_id: c.id, title: c.title } });
             break;
+          }
+          case 'workspace': {
+            const target = demoDir(data.cwd);
+            if (!target) refuse('invalid_params', { field: 'cwd', detail: 'not a directory' });
+            if (c.prompt || c.admission) refuse('session_busy');
+            c.cwd = target;
+            break;
+          }
           case 'archive': c.archived = !!data.archived; break;
           case 'sidebar': c.pinned = !!data.pinned; break;
           case 'model': {
@@ -911,7 +979,7 @@ export class DemoBackend {
           default: return unavailable();
         }
         c.revision++;
-        if (p.operation === 'reasoning' || p.operation === 'model') {
+        if (p.operation === 'reasoning' || p.operation === 'model' || p.operation === 'workspace') {
           this.emit(c, { type: 'session.info', payload: this.liveInfo(c) });
         }
         this.emit(c, { type: 'sessions.changed' });
@@ -1007,7 +1075,13 @@ export class DemoBackend {
       }
       case 'session.context_breakdown': {
         const c = chat(), used = c.messages.length ? 128 : 0;
-        return { categories: [], context_max: 8192, context_used: used, estimated_total: used,
+        const categories = used ? [
+          { id: 'system_prompt', label: 'System prompt', tokens: 32 },
+          { id: 'tool_definitions', label: 'Tools', tokens: 48 },
+          { id: 'memory', label: 'Memory', tokens: 16 },
+          { id: 'conversation', label: 'Conversation', tokens: 32 },
+        ] : [];
+        return { categories, context_max: 8192, context_used: used, estimated_total: used,
           context_estimated: true, context_percent: Math.round(used / 8192 * 100), context_source: 'local_estimate', model: c.model };
       }
       case 'groups.list': return { rooms: [], next_offset: null };

@@ -78,6 +78,8 @@ import type { DetailTool, Loose } from './live-turn';
 import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
 import { clampedThinking, deferredMutation, modelHandoffMode, sheetAvailable, sessionModelPayload, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
 import { useModelThinkingSheet } from './useModelThinkingSheet';
+import { useSessionSettings } from './useSessionSettings';
+import type { SessionKind } from './session-settings';
 import { ModelThinkingSheet, ModelThinkingTrigger } from './ModelThinkingSheet';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
@@ -382,7 +384,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         initialPrompt={initialPrompt} initialPromptLiteral={literalPrompt} knownTitles={knownTitles}
         initialSearchQuery={pendingSearch} searchRequest={searchRequest} draftModel={draftModel}
         sidebarOpen={sidebarOpen}
-        sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
+        sideTitle={sideTitle} sideCwd={currentRow?.cwd || undefined} sideBadge={sideBadge} onOpenSidebar={openSidebar}
+        refreshSessions={refreshSessions} onPromoted={onPromoted}
         onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo} />
       <AgentSidebar
         visible={sidebarOpen}
@@ -420,21 +423,21 @@ interface BotConversationProps {
   draftModel?: ConversationDraftModel;
   onDraftModel?: (model: ConversationDraftModel | undefined) => void;
   sideTitle?: string;
+  sideCwd?: string;
   sideBadge: boolean;
+  refreshSessions: () => Promise<void>;
   onOpenSidebar: () => void;
   onPromoted: (storedSessionId: string, draftId: string, promote: boolean) => void;
   onRestored: () => Promise<void>;
   switchTo: (conversation: AgentConversation, opts?: SwitchOptions) => void;
 }
 
-function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
+function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideCwd, sideBadge, refreshSessions, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
   const { profile } = conversation;
-  // #168: the two Settings display toggles; frames read the latest through a ref so the listener stays stable.
+  // #168/#180: global display prefs; this conversation's effective values come from useSessionSettings below.
+  // Event frames read the latest effective options through this ref so the listener stays stable.
   const prefs = usePrefs();
-  const displayOpts = useMemo<ChatDisplayOptions>(() => ({ showToolCalls: prefs.showToolCalls, showThinking: prefs.showThinking }),
-    [prefs.showToolCalls, prefs.showThinking]);
-  const displayOptsRef = useRef(displayOpts);
-  displayOptsRef.current = displayOpts;
+  const displayOptsRef = useRef<ChatDisplayOptions>({ showToolCalls: prefs.showToolCalls, showThinking: prefs.showThinking });
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
   const initialKind = initial.kind;
@@ -541,8 +544,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const canContinueRef = useRef(false);
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
-  // #168: toggles can change mid-turn; drop raw live detail for options now OFF so OFF never holds it.
-  useEffect(() => { setTail((t) => stripTailDetails(t, displayOpts)); }, [displayOpts]);
   const baseRef = useRef<ChatItem[]>([]);
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
@@ -718,7 +719,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           epoch: typeof snap.replay_epoch === 'string' ? snap.replay_epoch : null,
           seq: typeof snap.last_sequence === 'number' && Number.isFinite(snap.last_sequence) ? snap.last_sequence : 0,
         };
-        if (initialKind !== 'main') setSessionTitle(snapshotTitle(snap) ?? null);
+        setSessionTitle(snapshotTitle(snap) ?? null);
         snapped.current = true;
         setCards(snap.prompts ?? []);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
@@ -755,6 +756,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         const meta = await sessionMeta(client, id, profile).catch(() => null);
         if (g !== openSeq.current) return;
         if (meta?.title) setSessionTitle(meta.title);
+        if (meta?.cwd) setSheetLive((prev) => ({ ...prev, cwd: meta.cwd ?? prev.cwd }));
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
         if (g !== openSeq.current) return;
@@ -867,9 +869,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     const u = e.type === 'message.complete' && id && ended.current.has(id) ? undefined : eventUsage(e.type, p);
     if (u !== undefined) setUsage(u);
     if (type === 'session.usage' && u === null) setContextEpoch(epoch => epoch + 1);
+    if (type === 'session.title' && typeof p.title === 'string') {
+      const next = p.title.trim();
+      setSessionTitle(next || null);
+    }
     if (type === 'session.info' && p.provider !== undefined) setProvider(p.provider);
     if (type === 'session.info' && p.model !== undefined) setModel(typeof p.model === 'string' ? p.model : null);
     if (type === 'session.info') {
+      if (typeof p.title === 'string' && p.title.trim()) setSessionTitle(p.title.trim());
       const livePatch = sheetInfoOf(p);
       if (Object.keys(livePatch).length) setSheetLive((prev) => ({ ...prev, ...livePatch }));
     }
@@ -1113,6 +1120,39 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
+  // #180: Session Settings sheet controller (title / workspace / project / per-conversation display).
+  // The sheet component renders from this object; no visible UI is mounted here yet.
+  const settingsKind: SessionKind = initialKind === 'main' ? 'main' : initialKind === 'draft' && !promoted.current ? 'draft' : 'session';
+  const settingsSessionId = liveStoredId ?? (conversation.kind === 'session' ? conversation.storedSessionId
+    : conversation.kind === 'main' && bot.row ? (canonicalIds(bot.row)[0] ?? null) : null);
+  const sessionSettings = useSessionSettings({
+    profile,
+    kind: settingsKind,
+    sessionId: settingsSessionId,
+    title: sessionTitle ?? '',
+    live: sheetLive,
+    setLive: setSheetLive,
+    fallbackCwd: sideCwd,
+    writable: canWrite,
+    archived,
+    online,
+    running,
+    busy: sending || branching,
+    compacting,
+    takenTitles: knownTitles,
+    client,
+    fence,
+    onTitleChanged: (nextTitle) => { setSessionTitle(nextTitle); void refreshSessions(); },
+    onWorkspaceChanged: () => { void refreshSessions(); },
+    refreshSession: () => { void openRef.current(); },
+  });
+  const displayOpts = useMemo<ChatDisplayOptions>(() => ({
+    showToolCalls: sessionSettings.display.toolCalls.value,
+    showThinking: sessionSettings.display.thinking.value,
+  }), [sessionSettings.display.toolCalls.value, sessionSettings.display.thinking.value]);
+  displayOptsRef.current = displayOpts;
+  // #168: toggles (global or per-conversation) can change mid-turn; drop raw live detail for options now OFF.
+  useEffect(() => { setTail((t) => stripTailDetails(t, displayOpts)); }, [displayOpts]);
   const contextSession = writable && phase === 'ready' ? sid.current ?? null : null;
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
     sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
