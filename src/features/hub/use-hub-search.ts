@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
-import { botTag, displayName, readBotMeta } from '../../hermes/bots/bot-meta';
-import { canonicalIds } from '../../hermes/bots/roster';
 import { filterCatalog, matchesQuery } from '../../hermes/connectors/connectors-format';
 import { apiKeyGroups, keyUse } from '../../hermes/vault/providers-api';
 import { currentAccount } from '../../storage/account-data';
-import { searchBotMessages } from '../bots/search-messages';
-import { searchSessions } from '../chat/logic/api';
-import { dayLabel } from '../chat/logic/history';
+import { matchAgents, matchGroups, searchAgents } from '../bots/search-logic';
+import { searchAgentChats } from '../bots/search-messages';
 import { useApps, useMcpServers } from '../connectors/use-connectors';
 import { useGroups } from '../groups/group-parts';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
-import { chatResult, limitedSearch, searchGeneration, shouldLoadConnectors, type Category, type Result, type Results } from './search-logic';
+import { chatResult, searchGeneration, shouldLoadConnectors, type Category, type Result, type Results } from './search-logic';
 
 function useSearchTask<T>(enabled: boolean, load: (current: () => boolean) => Promise<{ data: T[]; failed?: boolean }>, delay = 250) {
   const owner = currentAccount();
@@ -33,7 +30,6 @@ function useSearchTask<T>(enabled: boolean, load: (current: () => boolean) => Pr
   return { data: shown?.data ?? [], loading: enabled && !shown, failed: shown?.failed };
 }
 
-const searchMessages = limitedSearch(3);
 const offline = 'サーバーにつながっていません';
 
 export function useHubSearch(active: boolean, query: string, category: Category) {
@@ -41,42 +37,30 @@ export function useHubSearch(active: boolean, query: string, category: Category)
   const connected = auth.state === 'connected';
   const groups = useGroups(), profiles = useProfiles();
   const enabled = active && connected && !!query;
-  const includeBots = enabled && (category === 'all' || category === 'bots');
-  const sessions = useSearchTask(enabled && (category === 'all' || category === 'chat'), useCallback(async () => ({
-    data: await searchSessions(client, query),
-  }), [client, query]));
-  const chat: Results = {
-    data: sessions.data.map(row => chatResult(row, query)),
-    loading: sessions.loading,
-    warning: !connected ? offline : sessions.failed ? 'チャットを検索できませんでした' : undefined,
-  };
+  const includeAgents = enabled && (category === 'all' || category === 'agents');
+  const agentsList = useMemo(() => searchAgents(profiles), [profiles]);
+  const chats = useSearchTask(includeAgents, useCallback(async (current: () => boolean) => {
+    const { hits, failed } = await searchAgentChats(client, agentsList, query, current);
+    return { data: hits, failed };
+  }, [client, agentsList, query]));
 
-  const rooms = useSearchTask(includeBots, useCallback(async () => ({ data: await groups.list() }), [groups]), 0);
-  const people = useMemo(() => profiles.map(row => {
-    const meta = readBotMeta(row);
-    return { row, name: displayName(row, meta), tag: botTag(row, meta), searchable: !meta.hidden && canonicalIds(row).length > 0 };
-  }), [profiles]);
-  const messages = useSearchTask(includeBots, useCallback(async (current: () => boolean) => {
-    const settled = await searchMessages(people.filter(p => p.searchable), ({ row }) => searchBotMessages(client, row, query), current);
-    return {
-      data: settled.flatMap(s => s.status === 'fulfilled' && s.value ? s.value : []).sort((a, b) => b.at - a.at),
-      failed: settled.some(s => s.status === 'rejected'),
-    };
-  }, [client, people, query]));
-  const bots: Results = {
-    data: !query || category === 'chat' || category === 'connectors' ? [] : [
-      ...people.filter(p => matchesQuery(query, p.name, p.tag, p.row.name)).map(({ row, name, tag }): Result =>
+  const rooms = useSearchTask(includeAgents, useCallback(async () => ({ data: await groups.list() }), [groups]), 0);
+  const agents: Results = {
+    data: !query || category === 'connectors' ? [] : [
+      ...matchAgents(agentsList, query).map(({ row, name, tag }): Result =>
         ({ key: `bot:${row.name}`, bot: row, title: name, subtitle: tag, target: { profile: row.name } })),
-      ...rooms.data.filter(r => matchesQuery(query, r.name, ...r.members.flatMap(m => [m.display_name, m.profile])))
+      ...matchGroups(rooms.data, query)
         .map((r): Result => ({ key: `group:${r.room_id}`, icon: 'bot', title: r.name, subtitle: 'グループ',
-          snippet: r.members.map(m => m.display_name || m.profile).join('、'), target: { groupId: r.room_id } })),
-      ...messages.data.map(({ row, key, snippet, at }): Result => ({ key: `message:${key}`, bot: row, title: displayName(row),
-        snippet, subtitle: dayLabel(at * 1000), target: { profile: row.name } })),
+          snippet: r.members.map(m => m.display_name || m.profile).filter(Boolean).join('、'), target: { groupId: r.room_id } })),
+      ...chats.data.map(hit => chatResult(hit, query)),
     ],
-    loading: rooms.loading || messages.loading,
-    warning: !connected ? offline : rooms.failed || messages.failed ? 'グループや本文の一部を検索できませんでした' : undefined,
+    loading: rooms.loading || chats.loading,
+    warning: !connected ? offline : [
+      chats.failed && '一部の会話を検索できませんでした',
+      rooms.failed && 'グループの一部を検索できませんでした',
+    ].filter(Boolean).join('\n') || undefined,
   };
-  return { chat, bots, includeConnectors: shouldLoadConnectors(active, query, category) };
+  return { agents, includeConnectors: shouldLoadConnectors(active, query, category) };
 }
 
 // Mounted only behind shouldLoadConnectors: useApps loads on focus and marks linked apps as seen.
@@ -87,7 +71,7 @@ export function useConnectorResults(query: string): Results {
   const { set } = apiKeyGroups(keys.data ?? []);
   return {
     loading: remotes.some(r => r.connected && !r.data && !r.error),
-    warning: !apps.connected ? offline : remotes.some(r => r.error) ? '一部のコネクタを読み込めませんでした' : undefined,
+    warning: !apps.connected ? offline : remotes.some(r => r.error) ? '一部の Connectors を読み込めませんでした' : undefined,
     data: [
       ...filterCatalog(apps.data?.items ?? [], query).map((app): Result => ({ key: `app:${app.slug}`, title: app.name,
         logoUrl: app.logoUrl, subtitle: 'アプリ', snippet: app.description, target: { slug: app.slug } })),

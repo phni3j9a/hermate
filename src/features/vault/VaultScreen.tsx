@@ -1,5 +1,5 @@
 // D-Vault: the logins, cards and addresses a vault keeps (metadata only — no secret ever comes back from the server)
-// and whose vault it is (chat or a Bot; only the test profile under TEST_PROFILE_ONLY), picked from a popover under the
+// and whose vault it is (the default Agent or another Agent; only the test profile under TEST_PROFILE_ONLY), picked from a popover under the
 // header pill with each vault's item count. Items open in D-VaultItem; + adds one. Password managers and API keys
 // live in D-Connectors.
 import React, { useRef, useState } from 'react';
@@ -22,7 +22,7 @@ import { KindTile, ShieldNote, scopeOf, useVaultScopes, type VaultScope } from '
 
 const TABS = VAULT_KINDS.map((value) => ({ value, label: KIND_LABEL[value] }));
 const NOTES: Record<VaultKind, string> = {
-  login: 'ログインするときに、ここから直接ページに\n入力します。パスワードは Bot にも\nアプリにも見えません。',
+  login: 'ログインするときに、ここから直接ページに\n入力します。パスワードは Agent にも\nアプリにも見えません。',
   payment: 'カードを使うときは、毎回あなたに確認します。\n登録したサイトでだけ使われ、\n番号はこのアプリに表示されません。',
   address: '登録したサイトの届け先や申し込みフォームの\n入力に使います。確認はありません。',
 };
@@ -64,7 +64,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
 
   const header = (
     <ScreenHeader
-      left={<HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />}
+      left={<HeaderBack label="Connectors に戻る" onPress={() => navigation.goBack()} />}
       center={
         <View ref={pill} collapsable={false} style={{ flexShrink: 1 }}>
           <Tap accessibilityLabel={`${scope.who}の保管庫。タップで切り替え`} accessibilityState={{ expanded: menu }} onPress={openMenu}
@@ -167,7 +167,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
           </Text>
         ) : (
           <EmptyState title={`${scope.who}の${kind}はまだありません`}
-            body={`保管庫は、チャットと Bot ごとに\n分かれています。\nここに入れたものだけを${scope.who}が使えます。`}
+            body={`保管庫は、Agent ごとに\n分かれています。\nここに入れたものだけを${scope.who}が使えます。`}
             mark={
               <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
                 style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
@@ -193,7 +193,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
   );
 }
 
-/** Chat's message-circle, a Bot's face or the test flask (22 dp box in the pill, 28 in the menu). */
+/** The default Agent's message-circle, an Agent's face or the test flask (22 dp box in the pill, 28 in the menu). */
 function ScopeMark({ scope, small }: { scope: VaultScope; small?: boolean }) {
   const box = small ? 22 : 28;
   return (

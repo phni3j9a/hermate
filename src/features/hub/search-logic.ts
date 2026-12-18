@@ -2,12 +2,13 @@ import type { IconName } from '../../components/AppIcon';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { FeatureId } from '../../navigation/hub-layout';
-import { dayLabel, sessionTitle, snippetParts, type SessionSummary } from '../chat/logic/history';
+import { dayLabel, sessionTitle, snippetParts } from '../chat/logic/history';
+import { chatHitTitle, type ChatHit } from '../bots/search-logic';
 
-export const FILTERS = { all: 'すべて', chat: 'チャット', bots: 'ボット', connectors: 'コネクタ' } as const;
+export const FILTERS = { all: 'すべて', agents: 'Agents', connectors: 'Connectors' } as const;
 export type Category = keyof typeof FILTERS;
 type Source = Exclude<Category, 'all'>;
-type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Archive' | 'Inbox' | 'Routines' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
+type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Inbox' | 'Routines' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
 export interface Result {
   key: string;
   title: string;
@@ -17,16 +18,27 @@ export interface Result {
   titleParts?: ReturnType<typeof snippetParts>;
   subtitle?: string;
   snippet?: string;
-  target: Shortcut | { storedSessionId: string } | { profile: string } | { groupId: string } | { slug: string } | { name: string } | { id: string };
+  target: Shortcut | { profile: string; sessionId?: string; searchQuery?: string } | { groupId: string } | { slug: string } | { name: string } | { id: string };
 }
 export interface Results { data: Result[]; loading?: boolean; warning?: string }
 
-export function chatResult(row: SessionSummary, query: string): Result {
-  const named = !!row.title.trim();
+export function chatResult(hit: ChatHit, query: string): Result {
+  const row = hit.row;
+  const hitTitle = chatHitTitle(hit);
+  const named = !!hitTitle;
   const titleParts = named ? [] : snippetParts(row.preview, query, 6);
-  const title = sessionTitle({ title: row.title.replace(/>>>|<<</g, ''), preview: titleParts.map(p => p.text).join('') });
-  return { key: row.id, title, titleParts: titleParts.length ? titleParts : undefined, snippet: named ? row.preview : undefined,
-    subtitle: row.pinned ? 'ピン留め' : dayLabel(row.lastActive), target: { storedSessionId: row.id } };
+  const title = sessionTitle({ title: hitTitle, preview: titleParts.map(p => p.text).join('') });
+  const subtitle = [hit.agent.name, hit.archived ? 'アーカイブ' : '', row.pinned ? 'ピン留め' : '', dayLabel(row.lastActive)]
+    .filter(Boolean).join('・');
+  return {
+    key: `chat:${hit.key}`, title, titleParts: titleParts.length ? titleParts : undefined,
+    snippet: named ? row.preview : undefined, subtitle, bot: hit.agent.row,
+    target: {
+      profile: hit.agent.row.name,
+      ...(hit.kind === 'side' && hit.sessionId ? { sessionId: hit.sessionId } : {}),
+      ...(query.trim() ? { searchQuery: query.trim() } : {}),
+    },
+  };
 }
 
 export function shouldLoadConnectors(active: boolean, query: string, category: Category) {
@@ -34,16 +46,14 @@ export function shouldLoadConnectors(active: boolean, query: string, category: C
 }
 
 const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
-  ['chat', 'チャット', 'message-circle', 'chat 会話', 'chat'],
-  ['bots', 'ボット', 'face', 'bots グループ groups', 'bots'],
-  ['connectors', 'コネクタ', 'plug', 'connectors アプリ apps MCP', 'connectors'],
-  ['rateLimits', 'レート制限', 'activity', '使用状況 rate limits usage'],
-  ['settings', '設定', 'settings', 'settings'],
+  ['agents', 'Agents', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups', 'agents'],
+  ['connectors', 'Connectors', 'plug', 'connectors コネクタ アプリ apps MCP', 'connectors'],
+  ['rateLimits', 'Rate Limits', 'activity', '使用状況 レート制限 rate limits usage'],
+  ['settings', 'Settings', 'settings', '設定 settings'],
   ['Server', 'サーバー', 'server', 'server 接続先'],
   ['ApiKeys', 'API キー', 'key-round', 'APIキー api keys apikey 環境変数 env', 'connectors'],
-  ['Archive', 'アーカイブ', 'archive', 'archive', 'chat'],
-  ['Inbox', '受信トレイ', 'mail', 'inbox 通知', 'bots'],
-  ['Routines', 'ルーティン', 'calendar', 'routines 定期実行', 'bots'],
+  ['Inbox', '受信トレイ', 'mail', 'inbox 通知', 'agents'],
+  ['Routines', 'ルーティン', 'calendar', 'routines 定期実行', 'agents'],
   ['Vault', '保管庫', 'lock', 'vault パスワード ログイン passwords', 'connectors'],
   ['Managers', '外部パスワード管理', 'lock', 'password managers', 'connectors'],
   ['Providers', 'AI プロバイダー', 'plug', 'AIプロバイダー AI providers'],
@@ -54,12 +64,12 @@ export function searchSections(category: Category, query: string, results: Recor
   const sections: (Results & { title: string })[] = [];
   const warnings = new Set<string>();
   if (!query.trim()) return { status: 'idle', sections, warning: '' } as const;
-  for (const source of ['chat', 'bots', 'connectors'] as const) {
+  for (const source of ['agents', 'connectors'] as const) {
     if (category !== 'all' && category !== source) continue;
     const group = results[source];
     if (group.warning) warnings.add(group.warning);
     if (!group.data.length && !group.loading) continue;
-    sections.push({ ...group, title: source === 'bots' ? 'ボットとグループ' : FILTERS[source],
+    sections.push({ ...group, title: source === 'agents' ? 'Agents とグループ' : FILTERS[source],
       data: category === 'all' ? group.data.slice(0, 5) : group.data });
   }
   const data = shortcuts.filter(([, title, , aliases, source]) => (category === 'all' || category === source) && matchesQuery(query, title, aliases))
@@ -75,25 +85,5 @@ export function searchGeneration() {
   return {
     start() { const id = ++generation; return () => id === generation; },
     cancel() { generation++; },
-  };
-}
-
-/** Share the slots across successive queries: already-sent requests still count. */
-export function limitedSearch(limit: number) {
-  const waiting: (() => void)[] = [];
-  let free = limit;
-  return async function run<T, R>(items: T[], task: (item: T) => Promise<R>, current: () => boolean) {
-    return Promise.allSettled(items.map(async item => {
-      if (free > 0) free--;
-      else await new Promise<void>(resolve => waiting.push(resolve));
-      try {
-        if (!current()) return;
-        return await task(item);
-      } finally {
-        const next = waiting.shift();
-        if (next) next();
-        else free++;
-      }
-    }));
   };
 }

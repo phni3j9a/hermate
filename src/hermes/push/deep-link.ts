@@ -16,7 +16,6 @@ export interface PushOpenParams {
 export type PushTarget =
   | { screen: 'Inbox'; params?: { profile?: string } }
   | { screen: 'BotChat'; params: { profile: string; sessionId?: string } }
-  | { screen: 'ChatThread'; params: { storedSessionId: string } }
   | { screen: 'Push' };
 
 /** Kinds that wait on the user (answered from the Inbox). */
@@ -74,24 +73,22 @@ export function parsePushOpenUrl(url: string | null | undefined): PushOpenParams
 }
 
 /**
- * Where a tap goes: waiting kinds → Inbox; the test → Push settings; a Bot's routine delivery or its canonical Bot
- * Chat session → BotChat main; a Bot's other session → BotChat side chat; another session → ChatThread; a named Bot →
- * BotChat main; else Inbox. `profiles` (when known) tells a Bot's canonical Bot Chat session from a side chat.
+ * Where a tap goes: waiting kinds → Inbox; the test → Push settings; any Agent's (including the default profile)
+ * routine delivery or canonical Agent Chat session → BotChat main; its other session → BotChat side chat; a session
+ * without a profile → the default profile's session; a named profile without a session → BotChat main; else Inbox.
+ * `profiles` (when known) tells an Agent's canonical Agent Chat session from a side chat.
  */
 export function resolvePushTarget(params: PushOpenParams, profiles: ProfileRow[] = []): PushTarget {
   const { kind, profile, session_id } = clean(params);
   if (kind && (ASK_KINDS as readonly string[]).includes(kind)) return { screen: 'Inbox', params: profile ? { profile } : undefined };
   if (kind === 'test') return { screen: 'Push' };
-  const bot = profile && profile !== 'default' ? profile : undefined;
-  if (bot && kind === 'delivery') return { screen: 'BotChat', params: { profile: bot } };
+  const targetProfile = profile ?? (session_id ? 'default' : undefined);
+  if (!targetProfile) return { screen: 'Inbox' };
+  if (kind === 'delivery') return { screen: 'BotChat', params: { profile: targetProfile } };
   if (session_id) {
-    if (bot) {
-      const row = profiles.find((r) => r.name === bot);
-      if (row && canonicalIds(row).includes(session_id)) return { screen: 'BotChat', params: { profile: bot } };
-      return { screen: 'BotChat', params: { profile: bot, sessionId: session_id } };
-    }
-    return { screen: 'ChatThread', params: { storedSessionId: session_id } };
+    const row = profiles.find((r) => r.name === targetProfile);
+    if (row && canonicalIds(row).includes(session_id)) return { screen: 'BotChat', params: { profile: targetProfile } };
+    return { screen: 'BotChat', params: { profile: targetProfile, sessionId: session_id } };
   }
-  if (bot) return { screen: 'BotChat', params: { profile: bot } };
-  return { screen: 'Inbox' };
+  return { screen: 'BotChat', params: { profile: targetProfile } };
 }

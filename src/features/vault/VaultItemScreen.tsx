@@ -113,7 +113,7 @@ function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profil
             <Field label="ユーザー名" value={form.identifier} onChangeText={set('identifier')} placeholder="メールアドレスや ID"
               autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" />
             <SecretField label="パスワード" placeholder="パスワード" value={form.password} onChangeText={set('password')}>
-              <Note>保存すると、Bot にもこのアプリにも見えなくなります。</Note>
+              <Note>保存すると、Agent にもこのアプリにも見えなくなります。</Note>
             </SecretField>
           </>
         ) : kind === 'payment' ? (
@@ -162,9 +162,9 @@ function ItemNew({ navigation, profile, initialKind }: { navigation: Nav; profil
 // ---------------------------------------------------------------- view
 const SECRET_NOUN: Record<VaultKind, string> = { login: 'パスワード', payment: 'カード情報', address: '住所' };
 const GONE: Record<VaultKind, string> = {
-  login: 'Bot はこのサイトに\nログインできなくなります。',
-  payment: 'Bot はこのカードを\n使えなくなります。',
-  address: 'Bot はこの住所を\n入力できなくなります。',
+  login: 'Agent はこのサイトに\nログインできなくなります。',
+  payment: 'Agent はこのカードを\n使えなくなります。',
+  address: 'Agent はこの住所を\n入力できなくなります。',
 };
 
 function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; profile: string }) {
@@ -291,7 +291,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
       <ConfirmDialog
         visible={ask}
         title={`${kindLabel}を削除しますか？`}
-        body={`保管庫から消します。\n${kind ? GONE[kind] : 'Bot は使えなくなります。'}\n元に戻せません。`}
+        body={`保管庫から消します。\n${kind ? GONE[kind] : 'Agent は使えなくなります。'}\n元に戻せません。`}
         confirmLabel="削除する"
         confirmIcon="trash-2"
         onCancel={() => setAsk(false)}

@@ -44,7 +44,7 @@ export function useSessions({
       setError(null);
       try {
         const offset = more ? page.offset : 0;
-        const size = !more && page.offset ? page.offset : undefined;
+        const size = !more && page.offset > api.PAGE_SIZE ? page.offset : undefined;
         const result = await api.listSessions(client, { archived, offset, size }, profile);
         if (n !== seq.current) return;
         page.offset = offset + result.count;

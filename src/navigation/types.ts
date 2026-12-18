@@ -6,45 +6,35 @@ import type { CompositeScreenProps } from '@react-navigation/native';
 import type { InboxOpen } from '../hermes/push/deep-link';
 import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
-export type ChatStackParamList = {
-  ChatHome: { openHistory?: boolean } | undefined;
-  // cwd / projectName: the project Home picked for the new chat (its folder starts the session)
-  ChatThread: { storedSessionId?: string; searchQuery?: string; initialPrompt?: string; edited?: boolean; cwd?: string; projectName?: string } | undefined;
-};
-
 export type BotsStackParamList = {
   BotsHome: undefined;
-  BotChat: { profile: string; sessionId?: string; draftId?: string };
+  BotChat: { profile: string; sessionId?: string; draftId?: string; searchQuery?: string };
   Group: { groupId: string; profile?: string };
 };
 
 export type HubStackParamList = {
   HubHome: undefined;
-  HubChat: NavigatorScreenParams<ChatStackParamList> | undefined;
-  HubBots: NavigatorScreenParams<BotsStackParamList> | undefined;
+  HubAgents: NavigatorScreenParams<BotsStackParamList> | undefined;
   HubConnectors: undefined;
   HubRateLimits: undefined;
   HubSettings: undefined;
 };
 
 export type MainTabParamList = {
-  Chat: NavigatorScreenParams<ChatStackParamList> | undefined;
-  Bots: NavigatorScreenParams<BotsStackParamList> | undefined;
+  Agents: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
   RateLimitsTab: undefined;
   SettingsTab: undefined;
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
 
-/** Bots are identified by profile name. */
+/** Agents are identified by profile name. */
 export type RootStackParamList = {
   Welcome: undefined;
   SignIn: undefined;
   SetupGuide: undefined;
   Offline: { reason: 'down' | 'auth' };
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
-  ChatSearch: undefined;
-  Archive: undefined;
   // session: the open conversation's model (its switch waits in features/chat/session-model-handoff.ts)
   ModelPicker:
     | { scope: 'app' }
@@ -97,12 +87,8 @@ export type HubStackScreenProps<K extends keyof HubStackParamList> = CompositeSc
   NativeStackScreenProps<HubStackParamList, K>, MainTabScreenProps<'Hub'>
 >;
 
-export type ChatStackScreenProps<K extends keyof ChatStackParamList> = CompositeScreenProps<
-  NativeStackScreenProps<ChatStackParamList, K>, MainTabScreenProps<'Chat'>
->;
-
 export type BotsStackScreenProps<K extends keyof BotsStackParamList> = CompositeScreenProps<
-  NativeStackScreenProps<BotsStackParamList, K>, MainTabScreenProps<'Bots'>
+  NativeStackScreenProps<BotsStackParamList, K>, MainTabScreenProps<'Agents'>
 >;
 
 declare global {

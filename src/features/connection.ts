@@ -38,7 +38,7 @@ export function authMethod(snap: Account): string {
 }
 
 export function signOutBody(snap: Account, switching = false): string {
-  const next = switching ? 'サインインの画面に戻ります。' : '会話や Bot はサーバーに残ります。';
+  const next = switching ? 'サインインの画面に戻ります。' : '会話や Agent はサーバーに残ります。';
   if (snap.authMode === 'native-bearer' || snap.authMode === 'session-token') {
     return `${authMethod(snap)}\nこの端末からのみサインイン情報を削除します。サーバー側のセッションの失効は認証元（IdP）または Gateway の管理者が行います。\n${next}`;
   }

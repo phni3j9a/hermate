@@ -3,7 +3,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../transport
 import type { GroupsAttachmentUploadParams, RoomAttachment, RpcMethods, RoomMember, Room, RoomContext, CanonicalRoomAttemptParams } from '../vendor/gateway-contract.generated';
 
 export type Attempt = Omit<CanonicalRoomAttemptParams, 'profile' | 'room_id'>;
-export const rosterWarning = 'テスト中は hermate-test 以外の Bot を含むグループには書き込めません';
+export const rosterWarning = 'テスト中は hermate-test 以外の Agent を含むグループには書き込めません';
 export class GroupRosterError extends Error {
   constructor() {
     super(rosterWarning);

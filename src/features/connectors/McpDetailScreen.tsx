@@ -179,7 +179,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
     );
   };
 
-  const back = <HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />;
+  const back = <HeaderBack label="Connectors に戻る" onPress={() => navigation.goBack()} />;
   const refresh = (
     <RefreshControl refreshing={mcp.refreshing} onRefresh={() => void mcp.refresh()} progressViewOffset={top}
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -375,7 +375,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
       <ConfirmDialog
         visible={ask}
         title={`${server.name} を削除しますか？`}
-        body={'設定とサインイン情報を消します。\nこのサーバーのツールは、\nどの Bot も使えなくなります。'}
+        body={'設定とサインイン情報を消します。\nこのサーバーのツールは、\nどの Agent も使えなくなります。'}
         confirmLabel="削除する"
         confirmIcon="trash-2"
         onCancel={() => setAsk(false)}

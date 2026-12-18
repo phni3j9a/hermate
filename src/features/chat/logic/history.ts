@@ -11,7 +11,9 @@ export interface SessionSummary {
   model: string;
   source: string;
   revision?: number;
-  /** Where it ran ('' when unknown): its project comes from these (projects.ts `sessionProject`). */
+  /** Search rows: the compression root of `id` (a compressed chat's original id). */
+  lineageRoot?: string;
+  /** Where it ran ('' when unknown). */
   cwd: string;
   gitRepoRoot: string;
   gitBranch: string;
@@ -47,6 +49,7 @@ export function normalizeHttpSession(r: Record<string, unknown>): SessionSummary
     model: String(r.model || ''),
     source: String(r.source || ''),
     revision: typeof rev === 'number' ? rev : undefined,
+    ...(r.lineage_root ? { lineageRoot: String(r.lineage_root) } : {}),
     cwd: String(r.cwd || ''),
     gitRepoRoot: String(r.git_repo_root || ''),
     gitBranch: String(r.git_branch || ''),

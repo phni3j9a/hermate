@@ -19,7 +19,7 @@ import { SPRING_PILL, hapticSelection } from './motion';
 import { Tap } from './Tap';
 
 // --- the room content leaves at its foot (for a 12 px minimum foot) ---
-/** Input bar, then tabs (the roots of the Chat and Bot tabs). */
+/** Input bar, then tabs (the roots of the Agents and Connectors tabs). */
 export const DOCK_PAD = 136;
 /** Input bar alone (a conversation one level in). */
 export const DOCK_B_PAD = 80;
@@ -39,9 +39,9 @@ export function useDockPad(kind: 'dock' | 'dockb' | 'dockt'): number {
   return { dock: DOCK_PAD, dockb: DOCK_B_PAD, dockt: DOCK_T_PAD }[kind] + extra;
 }
 
-// --- attention: a yellow dot on a tab that is not open ---
-type TabKey = 'bots';
-let attention: Record<TabKey, boolean> = { bots: false };
+// --- attention: a yellow dot on a tab or the Hub that is not open ---
+type TabKey = 'agents';
+let attention: Record<TabKey, boolean> = { agents: false };
 const listeners = new Set<() => void>();
 
 export function setTabAttention(tab: TabKey, on: boolean): void {
@@ -61,7 +61,7 @@ export function useTabAttention(): Record<TabKey, boolean> {
 }
 
 // --- the bar ---
-const HUB = { label: 'ハブ', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
+const HUB = { label: 'Hub', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
 const onMove = (from: number, to: number) => moveLayout('pinnedTabs', from, to);
 const PILL_H = 40;
 
@@ -158,7 +158,7 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
           const id = featureOfRoute(route.name);
           const tab = id ? FEATURES[id] : HUB;
           const on = route.key === active;
-          const waiting = !on && (id === 'bots' ? flags.bots : !id && hubAttention(pinnedTabs, flags));
+          const waiting = !on && (id === 'agents' ? flags.agents : !id && hubAttention(pinnedTabs, flags));
           const label = waiting ? `${tab.label}、要対応あり` : tab.label;
           const icon = (
             <View style={{ top: editing && id ? -6 : 0 }}>

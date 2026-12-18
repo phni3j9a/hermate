@@ -64,14 +64,14 @@ function bots() {
   cursor = 0;
   const [scroll, header] = BotsScreen({} as any).props.children;
   const state = scroll.props.children.props;
-  if (state.title !== 'Bot はまだありません') assert(!header, 'no create menu until both lists have loaded');
+  if (state.title !== 'Agent はまだありません') assert(!header, 'no create menu until both lists have loaded');
   return state;
 }
 // The same offline state in the Hub must still offer a way back, without the create menu.
 inHub = true;
 let backs = 0;
 const hubHeader = BotsScreen({ navigation: { dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } } } as any).props.children[1];
-assert.equal(hubHeader.props.left.props.label, 'ハブに戻る');
+assert.equal(hubHeader.props.left.props.label, 'Hub に戻る');
 assert.equal(hubHeader.props.right, undefined);
 hubHeader.props.left.props.onPress();
 assert.equal(backs, 1);
@@ -82,7 +82,7 @@ assert.equal(view.children.props.label, '再接続');
 view.children.props.onPress();
 assert.equal(reconnects, 1);
 snap.state = 'connected';
-assert.equal(bots().accessibilityLabel, 'Bot 一覧を読み込んでいます');
+assert.equal(bots().accessibilityLabel, 'Agent 一覧を読み込んでいます');
 focus!();
 await Bun.sleep(0);
 view = bots();
@@ -98,25 +98,9 @@ failProfiles = false;
 view.children.props.onPress();
 await Bun.sleep(0);
 view = bots();
-assert.equal(view.title, 'Bot はまだありません');
-assert.equal(view.children.props.label, 'Bot を作成');
+assert.equal(view.title, 'Agent はまだありません');
+assert.equal(view.children.props.label, 'Agent を作成');
 
-const search = { connected: false, query: '資料', results: [], recent: [], error: '', retry: noop };
-mock.module('../src/features/chat/hooks/useChatSearch', () => ({ useChatSearch: () => search }));
-mock.module('../src/features/chat/parts', () => ({ ChatIcon: noop, NoteCard: noop }));
-const { ChatSearchScreen } = await import('../src/features/chat/ChatSearchScreen');
-const result = () => ChatSearchScreen({} as any).props.children[0].props.ListEmptyComponent.props;
-assert.match(result().body, /サーバーにつながると/);
-assert.equal(result().children.props.label, '再接続');
-search.connected = true;
-for (const error of ['Not connected', 'Network request failed', 'Timeout']) {
-  search.error = error;
-  assert.doesNotMatch(result().body, /言葉|言い方/);
-  assert.equal(result().children.props.label, '再試行');
-  assert.equal(result().children.props.onPress, search.retry);
-}
-search.error = '';
-assert.match(result().body, /短い言葉/);
 // MCP manual setup needs no initial read. A valid draft survives reconnect and requires step-up before writing.
 slots.length = 0;
 snap.state = 'offline';

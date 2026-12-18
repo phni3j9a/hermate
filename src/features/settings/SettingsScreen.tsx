@@ -15,7 +15,7 @@ import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '.
 import { updatePrefs, usePrefs, type Prefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
-import { sessionsPath, shortModelName } from '../chat/logic/api';
+import { shortModelName } from '../chat/logic/api';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { authMethod, connectionStatus, displayHost, displayUser, signOutBody } from '../connection';
 import { LockSettingsSection } from '../lock/LockSettingsSection';
@@ -72,16 +72,11 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
   const model = options.model ?? prefs.defaultModel;
   const [askOut, setAskOut] = useState(false);
   const [providerCount, setProviderCount] = useState<number>();
-  const [archiveCount, setArchiveCount] = useState<number>();
   useFocusEffect(useCallback(() => {
     let live = true;
     setProviderCount(undefined);
-    setArchiveCount(undefined);
     if (snap.state === 'connected') {
       void loadProviders(client).then(({ providers }) => live && setProviderCount(providers.filter(p => p.connected).length), () => {});
-      // the total, not a page (a server without the HTTP list shows no count)
-      void client.requestJson<{ total?: number }>(sessionsPath(true, 1))
-        .then(r => live && typeof r.total === 'number' && setArchiveCount(r.total), () => {});
     }
     return () => { live = false; };
   }, [client, snap.state, snap.origin, snap.username]));
@@ -104,7 +99,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           {!snap.demo && <><Separator /><ListRow label="サインイン方法" value={authMethod(snap)} /></>}
         </Card>
 
-        <SectionLabel inset={4} style={{ marginTop: 8 }}>チャット</SectionLabel>
+        <SectionLabel inset={4} style={{ marginTop: 8 }}>Agents</SectionLabel>
         <Card>
           <ListRow label="既定のモデル" value={model ? shortModelName(model) : 'サーバーの既定'}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'app' })} />
@@ -115,11 +110,9 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           <Separator />
           <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />
           <Separator />
-          <ListRow label="使用状況とレート制限" onPress={() => navigation.navigate('RateLimits')} />
+          <ListRow label="Rate Limits" onPress={() => navigation.navigate('RateLimits')} />
           <Separator />
           <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
-          <Separator />
-          <ListRow {...countRow('アーカイブ済みのチャット', archiveCount)} onPress={() => navigation.navigate('Archive')} />
         </Card>
 
         {pushEnabled && !snap.demo && <PushSection onPress={() => navigation.navigate('Push')} />}
@@ -146,7 +139,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 
-      <ScreenHeader title="設定" left={route.name === 'SettingsTab' ? null : <HeaderBack label={route.name === 'HubSettings' ? 'ハブに戻る' : undefined}
+      <ScreenHeader title="Settings" left={route.name === 'SettingsTab' ? null : <HeaderBack label={route.name === 'HubSettings' ? 'Hub に戻る' : undefined}
         onPress={() => route.name === 'HubSettings' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />} />
 
       <ConfirmDialog

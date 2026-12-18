@@ -25,7 +25,7 @@ import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { useBrowserPreview } from '../browser/PreviewMiniBar';
@@ -124,7 +124,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   archivedRef.current = archived;
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined);
   const [literalPrompt, setLiteralPrompt] = useState(false);
-  const [searchRequest, setSearchRequest] = useState(0);
+  const [pendingSearch, setPendingSearch] = useState<string | undefined>(() => route.params.searchQuery?.trim() || undefined);
+  const [searchRequest, setSearchRequest] = useState<{ id: number; query?: string }>({ id: 0 });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [draftModel, setDraftModel] = useState<ConversationDraftModel | undefined>(undefined);
   const [archivedTitles, setArchivedTitles] = useState<readonly string[]>([]);
@@ -140,6 +141,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // the switch and remount (which would wipe initialPrompt).
   const routeKey = conversationKey(conversationFromParams(route.params));
   const lastRouteKey = useRef(routeKey);
+  const lastRouteParams = useRef(route.params);
   const remount = useCallback(() => {
     const next = mountKeyRef.current + 1;
     mountKeyRef.current = next;
@@ -184,17 +186,18 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setInitialPrompt(opts?.initialPrompt);
     setLiteralPrompt(!!opts?.literal);
     setDraftModel(undefined);
+    setPendingSearch(undefined);
     remount();
     setSidebarOpen(false);
     lastRouteKey.current = conversationKey(next);
-    navigation.setParams(conversationParams(next));
+    navigation.setParams({ ...conversationParams(next), searchQuery: undefined });
     if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
   }, [navigation, refreshSessions, remount]);
 
   const openSidebar = useCallback(() => setSidebarOpen(true), []);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   /** The sidebar's 「この会話内を検索」 row closes the drawer and hands off to the inner search bar. */
-  const openSearch = useCallback(() => setSearchRequest((n) => n + 1), []);
+  const openSearch = useCallback(() => setSearchRequest((r) => ({ id: r.id + 1 })), []);
 
   /** Draft → session after the first send: update the shell conversation and params, keep the mount key. */
   const onPromoted = useCallback((storedSessionId: string, draftId: string, promote: boolean) => {
@@ -209,8 +212,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setArchived(false);
     setInitialPrompt(undefined);
     setLiteralPrompt(false);
+    setPendingSearch(undefined);
     lastRouteKey.current = conversationKey(next);
-    navigation.setParams(conversationParams(next));
+    navigation.setParams({ ...conversationParams(next), searchQuery: undefined });
   }, [navigation, profile, refreshSessions]);
 
   /** Restoring an archived side chat refreshes the list, then remounts the conversation writable in place only
@@ -222,6 +226,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (mountKeyRef.current !== mount || conversationKey(conversationRef.current) !== key) return;
     archivedRef.current = false;
     setArchived(false);
+    setPendingSearch(undefined);
     remount();
   }, [refreshSessions, remount]);
 
@@ -237,16 +242,28 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (cur.kind !== 'session' || cur.storedSessionId !== storedSessionId || !archivedRef.current) return;
     archivedRef.current = false;
     setArchived(false);
+    setPendingSearch(undefined);
     remount();
     setSidebarOpen(false);
   }, [refreshSessions, remount]);
 
   useEffect(() => {
-    if (routeKey === lastRouteKey.current) return;
+    const search = route.params.searchQuery?.trim() || undefined;
+    const paramsChanged = route.params !== lastRouteParams.current;
+    lastRouteParams.current = route.params;
+    if (routeKey === lastRouteKey.current) {
+      // Same conversation: a fresh searchQuery opens its in-thread search without remounting.
+      if (search && paramsChanged) setSearchRequest((r) => ({ id: r.id + 1, query: search }));
+      return;
+    }
     lastRouteKey.current = routeKey;
     const next = conversationFromParams(route.params);
     const token = ++checkSeq.current;
-    if (sameConversation(next, conversationRef.current)) return setChecking(false);
+    if (sameConversation(next, conversationRef.current)) {
+      setChecking(false);
+      if (search) setSearchRequest((r) => ({ id: r.id + 1, query: search }));
+      return;
+    }
     const apply = (isArchived: boolean) => {
       conversationRef.current = next;
       archivedRef.current = isArchived;
@@ -256,6 +273,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       setInitialPrompt(undefined);
       setLiteralPrompt(false);
       setDraftModel(undefined);
+      setPendingSearch(search);
       remount();
       setSidebarOpen(false);
       if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
@@ -270,6 +288,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       apply(isArchived === true);
     });
   }, [routeKey, route.params, client, profile, refreshSessions, remount]);
+
+  // Consume searchQuery from the route so a later conversation switch cannot inherit it.
+  useEffect(() => {
+    if (route.params.searchQuery !== undefined) navigation.setParams({ searchQuery: undefined });
+  }, [navigation, route.params.searchQuery]);
 
   // A newly observed side chat starts read, so old sessions do not all look unread.
   useEffect(() => {
@@ -326,7 +349,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     <>
       <BotConversation key={mountKey} navigation={navigation} conversation={conversation} archived={archived}
         initialPrompt={initialPrompt} initialPromptLiteral={literalPrompt} knownTitles={knownTitles}
-        searchRequest={searchRequest} draftModel={draftModel}
+        initialSearchQuery={pendingSearch} searchRequest={searchRequest} draftModel={draftModel}
         sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
         onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo} />
       <AgentSidebar
@@ -360,7 +383,8 @@ interface BotConversationProps {
   initialPrompt?: string;
   initialPromptLiteral?: boolean;
   knownTitles: readonly string[];
-  searchRequest: number;
+  initialSearchQuery?: string;
+  searchRequest: { id: number; query?: string };
   draftModel?: ConversationDraftModel;
   onDraftModel?: (model: ConversationDraftModel | undefined) => void;
   sideTitle?: string;
@@ -371,7 +395,7 @@ interface BotConversationProps {
   switchTo: (conversation: AgentConversation, opts?: SwitchOptions) => void;
 }
 
-function BotConversation({ navigation, conversation, archived, initialPrompt, initialPromptLiteral, knownTitles, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
+function BotConversation({ navigation, conversation, archived, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
   const { profile } = conversation;
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
@@ -438,7 +462,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
   const sid = useRef<string | undefined>(undefined);
   const [runtimeSessionId, setRuntimeSessionId] = useState<string | null>(null);
   const heldSession = useRef<string | null>(null);
-  const searchSeen = useRef(searchRequest);
+  const searchSeen = useRef(searchRequest.id);
   const [provider, setProvider] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const limits = useRateLimits({ profile, provider });
@@ -656,6 +680,9 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
         // Archived or test-guard read-only: no resume, read the stored transcript directly.
         if (g !== openSeq.current) return;
         id = targetStored ?? initialStored;
+        const meta = await sessionMeta(client, id, profile).catch(() => null);
+        if (g !== openSeq.current) return;
+        if (meta?.title) setSessionTitle(meta.title);
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
         if (g !== openSeq.current) return;
@@ -675,7 +702,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
       if (g === openSeq.current) setPhase('ready');
     } catch {
       if (g !== openSeq.current || !alive.current) return;
-      if (phaseRef.current === 'ready') toast('Bot Chat を開けませんでした'); else setPhase('error');
+      if (phaseRef.current === 'ready') toast('Agent Chat を開けませんでした'); else setPhase('error');
     }
   }, [initialKind, initialStored, writable, client, profile, detach, holdSession, load, setOwn, setBusy, finish, toast, publishPending]);
   const openRef = useRef(open);
@@ -1038,7 +1065,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
         ? t.map((x) => x.t === 'command' && x.item.id === id ? { ...x, item } : x)
         : [...t, { t: 'command', item }]);
     };
-    if (need === 'blocked') return note('Bot Chat では新しい会話を始められません', 'error');
+    if (need === 'blocked') return note('Agent Chat では新しい会話を始められません', 'error');
     if (need === 'new') {
       if (depth) dismissCommand(id);
       switchTo({ kind: 'draft', profile, draftId: newDraftId() });
@@ -1241,7 +1268,9 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
     return list.reverse(); // newest first for the inverted list
   }, [base, tail, notes, cards]);
   const list = useRef<FlatList<Row>>(null);
-  const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  // A search query from global search seeds only this mount; conversation switches remount the body.
+  const seeded = initialSearchQuery?.trim() ?? '';
+  const [search, setSearch] = useState(!!seeded), [query, setQuery] = useState(seeded), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1255,11 +1284,13 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
     return () => clearTimeout(retryScroll.current);
   }, [index, highlight]);
   const closeSearch = useCallback(() => { setSearch(false); setQuery(''); setHit(0); }, []);
-  // B2's sidebar increments searchRequest to open the in-conversation search bar.
+  // B2's sidebar increments searchRequest to open the in-conversation search bar; a global search result also
+  // seeds its query.
   useEffect(() => {
-    if (searchRequest === searchSeen.current) return;
-    searchSeen.current = searchRequest;
+    if (searchRequest.id === searchSeen.current) return;
+    searchSeen.current = searchRequest.id;
     setSearch(true);
+    if (searchRequest.query !== undefined) { setQuery(searchRequest.query); setHit(0); }
   }, [searchRequest]);
   useEffect(() => {
     if (!search) return;
@@ -1449,7 +1480,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
           mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
           title={emptyTitle} body={emptyBody} style={{ paddingTop: top + 64, paddingBottom: room }} />
       ) : phase === 'error' ? (
-        <EmptyState icon="circle-alert" title="Bot Chat を開けませんでした" style={{ paddingTop: top + 64, paddingBottom: room }}>
+        <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: top + 64, paddingBottom: room }}>
           <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
         </EmptyState>
       ) : (
@@ -1531,7 +1562,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
       ) : null}
 
       <ScreenHeader
-        left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Bot の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
+        left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Agent の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
           // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>

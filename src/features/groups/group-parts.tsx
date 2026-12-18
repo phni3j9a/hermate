@@ -272,7 +272,7 @@ export interface RoomPreview {
  * that is unknown), the time on the right; a yellow question mark and dot while the room waits on the user. */
 export function RoomRow({ room, onPress, preview, now = new Date() }: { room: Room; onPress: () => void; preview?: RoomPreview; now?: Date }) {
   const { theme } = useTheme();
-  const count = `${room.members.length} Bot`;
+  const count = `${room.members.length} Agent${room.members.length === 1 ? '' : 's'}`;
   const attention = !!preview?.attention;
   const snippet = preview?.text ? (preview.who ? `${preview.who}: ${preview.text}` : preview.text) : '';
   const line = snippet || room.members.map(memberName).join('、') || 'まだ会話はありません';

@@ -24,11 +24,7 @@ import { BotEditScreen } from '../features/bots/BotEditScreen';
 import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen, RoomAttention } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
-import { ArchiveScreen } from '../features/chat/ArchiveScreen';
 import { ComputerScreen } from '../features/computer/ComputerScreen';
-import { ChatSearchScreen } from '../features/chat/ChatSearchScreen';
-import { ChatThreadScreen } from '../features/chat/ChatThreadScreen';
-import { HomeScreen } from '../features/chat/HomeScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
 import { AppDetailScreen } from '../features/connectors/AppDetailScreen';
 import { CatalogScreen } from '../features/connectors/CatalogScreen';
@@ -64,27 +60,15 @@ import type { ConnectionState } from '../hermes/transport/client';
 import { fontStyle, useTheme } from '../theme';
 import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, startupTabRoute } from './hub-layout';
 import { InHub, LayoutEdit, type EditMode } from './hub-mode';
-import type { BotsStackParamList, ChatStackParamList, HubStackParamList, MainTabParamList, RootStackParamList } from './types';
+import type { BotsStackParamList, HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-const ChatStack = createNativeStackNavigator<ChatStackParamList>();
 const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
-/** Chat, Bots and the search docks supply their own backing below the dock. */
-const DOCKED = ['Chat', 'Bots', 'Connectors', 'HubHome', 'HubChat', 'HubBots', 'HubConnectors'] as const;
-
-function ChatScreens() {
-  const { theme } = useTheme();
-  return (
-    <ChatStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
-      <ChatStack.Screen name="ChatHome" component={HomeScreen} />
-      <ChatStack.Screen name="ChatThread" component={ChatThreadScreen} options={{ animation: 'fade' }}
-        getId={({ params }) => params?.storedSessionId} />
-    </ChatStack.Navigator>
-  );
-}
+/** Agents, Connectors and the search docks supply their own backing below the dock. */
+const DOCKED = ['Agents', 'Connectors', 'HubHome', 'HubAgents', 'HubConnectors'] as const;
 
 function BotsScreens() {
   const { theme } = useTheme();
@@ -106,8 +90,7 @@ function HubScreens() {
     <InHub.Provider value={true}>
       <HubStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
-        <HubStack.Screen name="HubChat" component={ChatScreens} getId={hubFeatureId} />
-        <HubStack.Screen name="HubBots" component={BotsScreens} getId={hubFeatureId} />
+        <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
@@ -194,9 +177,8 @@ function MainTabs() {
           tabBar={(props) => <KeyboardAwareTabs {...props} />}
           screenLayout={({ children }) => <EditableScene>{children}</EditableScene>}
         >
-          <Tab.Screen name="Chat" component={ChatScreens} />
-          {/* Keep the inbox monitor running even when Bots isn't pinned. */}
-          <Tab.Screen name="Bots" component={BotsScreens} options={{ lazy: false }} />
+          {/* Keep the inbox monitor running even when Agents isn't pinned. */}
+          <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
           <Tab.Screen name="Connectors" component={ConnectorsScreen} />
           <Tab.Screen name="RateLimitsTab" component={RateLimitsScreen} />
           <Tab.Screen name="SettingsTab" component={SettingsScreen} />
@@ -303,8 +285,6 @@ export function AppNavigator() {
             {pushEnabled && !snap.demo && <Stack.Screen name="Push" component={PushSettingsScreen} />}
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
-            <Stack.Screen name="ChatSearch" component={ChatSearchScreen} />
-            <Stack.Screen name="Archive" component={ArchiveScreen} />
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
             <Stack.Screen name="ModelManage" component={ModelManageScreen} />
             <Stack.Screen name="BotDetail" component={BotDetailScreen} />

@@ -3,7 +3,7 @@ import type { ToolPart } from '../../features/chat/logic/thread';
 import type { Attempt, ManifestEntry } from './groups-api';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'Bot';
+export const memberName = (m?: RoomMember) => m?.display_name || m?.handle || m?.profile || m?.member_id || 'Agent';
 export const isLead = (m?: RoomMember, ctx?: RoomContext | null) =>
   !!m?.member_id && ctx?.routing === 'lead' && ctx.lead_member_id === m.member_id;
 export const routingLabel = (routing: RoomContext['routing'], member?: RoomMember) =>

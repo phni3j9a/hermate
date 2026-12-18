@@ -8,7 +8,7 @@ import { SearchField } from './parts';
 export function SearchDock({ value, onChangeText }: { value: string; onChangeText: (q: string) => void }) {
   return (
     <SearchDockFrame>
-      <SearchField value={value} onChangeText={onChangeText} placeholder="コネクタを検索" height={50} />
+      <SearchField value={value} onChangeText={onChangeText} placeholder="Connectors を検索" height={50} />
     </SearchDockFrame>
   );
 }

@@ -1,31 +1,25 @@
-// D-BotSearch: recent searches, then Bots and groups by name / member and the Bot Chats' messages (the server's FTS search,
-// one request per listed Bot, 300 ms after the last keystroke).
+// D-BotSearch: recent searches, then Agents and groups by name / member and every Agent's chats (main and side
+// chats, titles and message bodies via the server's FTS search across non-hidden profiles, 300 ms after the last
+// keystroke).
 import React, { useEffect, useMemo, useState } from 'react';
 import { Text, TextInput, View, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState, PressableRow, Spinner, Tap, useHeaderPad } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
-import { botTag, displayName, readBotMeta } from '../../hermes/bots/bot-meta';
 import { pushRecent } from '../../hermes/bots/local-state';
-import { canonicalIds, timeLabel } from '../../hermes/bots/roster';
-import type { ProfileRow } from '../../hermes/transport/client';
+import { timeLabel } from '../../hermes/bots/roster';
 import { getPrefs } from '../../storage/prefs-store';
 import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
+import { highlight, snippetParts } from '../chat/logic/history';
 import { FaceCluster, useGroups } from '../groups/group-parts';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
-import { searchBotMessages, type Hit } from './search-messages';
-
-/** FTS snippet `…>>>hit<<<…` → parts; stray markers are dropped and the line is kept to one. */
-function snippetParts(text: string) {
-  return text.replace(/\s+/g, ' ').trim().split(/(>>>[\s\S]*?<<<)/)
-    .map((t) => ({ hit: t.startsWith('>>>') && t.endsWith('<<<'), t: t.replace(/>>>|<<</g, '') }))
-    .filter((p) => p.t);
-}
+import { matchAgents, matchGroups, searchAgents, chatHitTitle, type ChatHit } from './search-logic';
+import { searchAgentChats } from './search-messages';
 
 function Section({ title }: { title: string }) {
   const { theme } = useTheme();
@@ -51,35 +45,38 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
   }, [groups]);
   const { recent } = useBotsLocal();
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState<{ q: string; items: Hit[] } | null>(null);
-  const query = q.trim(), needle = query.toLowerCase();
+  const [hits, setHits] = useState<{ q: string; items: ChatHit[]; failed: boolean } | null>(null);
+  const query = q.trim();
   const now = new Date();
 
-  const bots = useMemo(() => rows.map((row) => ({ row, meta: readBotMeta(row) }))
-    .map((b) => ({ ...b, name: displayName(b.row, b.meta), tag: botTag(b.row, b.meta) })), [rows]);
-  const targets = useMemo(() => bots.filter((b) => !b.meta.hidden && canonicalIds(b.row).length), [bots]);
-  const found = needle ? bots.filter((b) => [b.name, b.tag, b.row.name].some((s) => s.toLowerCase().includes(needle))) : [];
-
-  const matches = needle ? rooms.filter((r) => [r.name, ...r.members.flatMap((m) => [m.display_name, m.profile])]
-    .some((name) => name?.toLowerCase().includes(needle))) : [];
+  const agents = useMemo(() => searchAgents(rows), [rows]);
+  const found = useMemo(() => matchAgents(agents, query), [agents, query]);
+  const matches = useMemo(() => matchGroups(rooms, query), [rooms, query]);
   const hasResults = found.length + matches.length > 0;
 
   useEffect(() => {
     if (!query) return;
     let live = true;
     const timer = setTimeout(async () => {
-      const settled = await Promise.allSettled(targets.map(({ row }) => searchBotMessages(client, row, query)));
+      const result = await searchAgentChats(client, agents, query, () => live)
+        .catch(() => ({ hits: [], failed: true }));
       if (!live) return; // a later query took over
-      const items = settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : [])).sort((a, b) => b.at - a.at);
-      setHits({ q: query, items });
+      setHits({ q: query, items: result.hits, failed: result.failed });
     }, 300);
     return () => { live = false; clearTimeout(timer); };
-  }, [query, targets, client]);
+  }, [query, agents, client]);
 
   const remember = (text = query) => void updateBotsLocal((s) => pushRecent(s, text)).catch(() => {});
-  const open = (profile: string) => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile } })); };
-  const msgs = hits?.q === query ? hits.items : null;
-  const nameOf = (row: ProfileRow) => bots.find((b) => b.row === row)?.name ?? row.name;
+  const open = (profile: string, sessionId?: string, searchQuery?: string) => {
+    remember();
+    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: {
+      profile, ...(sessionId ? { sessionId } : {}), ...(searchQuery ? { searchQuery } : {}),
+    } }));
+  };
+  const state = hits?.q === query ? hits : null;
+  const msgs = state?.items ?? null;
+  const mark = (parts: ReturnType<typeof highlight>) => parts.map((p, i) => p.hit
+    ? <Text key={i} style={{ ...fontStyle('700'), color: theme.fg }}>{p.text}</Text> : p.text);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -101,12 +98,12 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
           ) : null
         ) : (
           <>
-            {hasResults ? <Section title="Bot とグループ" /> : null}
+            {hasResults ? <Section title="Agent とグループ" /> : null}
             {[
               ...found.map((b) => ({ key: `bot:${b.row.name}`, name: b.name, tag: b.tag,
                 avatar: <BotAvatar row={b.row} meta={b.meta} size={60} box={48} />, onPress: () => open(b.row.name) })),
-              ...matches.map((r) => ({ key: `room:${r.room_id}`, name: r.name, tag: `${r.members.length} Bot`,
-                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'Group', params: { groupId: r.room_id } })); } })),
+              ...matches.map((r) => ({ key: `room:${r.room_id}`, name: r.name, tag: `${r.members.length} Agent${r.members.length === 1 ? '' : 's'}`,
+                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'Group', params: { groupId: r.room_id } })); } })),
             ].map((b) => (
               <PressableRow key={b.key} accessibilityLabel={b.tag ? `${b.name}、${b.tag}` : b.name} onPress={b.onPress}
                 style={{ height: 64, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -120,20 +117,38 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
             ))}
 
             {msgs?.length ? <Section title="メッセージ" /> : null}
+            {state?.failed ? (
+              <Text style={{ paddingHorizontal: 16, paddingVertical: 8, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+                一部の Agent の会話を検索できませんでした
+              </Text>
+            ) : null}
             {msgs?.map((m) => {
-              const parts = snippetParts(m.snippet), when = timeLabel(m.at, now), name = nameOf(m.row);
+              const titleText = chatHitTitle(m), named = !!titleText;
+              const titleParts = named ? highlight(titleText, query) : [];
+              const bodyParts = snippetParts(m.row.preview, query);
+              const when = timeLabel(Math.floor(m.row.lastActive / 1000), now);
+              const text = named ? titleText : bodyParts.map((p) => p.text).join('');
               return (
-                <PressableRow key={m.key} accessibilityLabel={`${name}、${when}。${parts.map((p) => p.t).join('')}`} onPress={() => open(m.row.name)}
-                  style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <BotAvatar row={m.row} size={60} box={48} />
+                <PressableRow key={m.key} accessibilityLabel={[m.agent.name, m.archived ? 'アーカイブ済み' : '', when, text].filter(Boolean).join('、')}
+                  onPress={() => open(m.agent.row.name, m.kind === 'side' ? m.sessionId : undefined, query)}
+                  style={{ minHeight: 76, paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <BotAvatar row={m.agent.row} meta={m.agent.meta} size={60} box={48} />
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{name}</Text>
+                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{m.agent.name}</Text>
+                      {m.archived ? <Text style={{ ...fontStyle('500'), fontSize: 11, lineHeight: 16, color: theme.fg2 }}>アーカイブ</Text> : null}
                       {when ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>{when}</Text> : null}
                     </View>
-                    <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
-                      {parts.map((p, i) => p.hit ? <Text key={i} style={{ ...fontStyle('700'), color: theme.fg }}>{p.t}</Text> : p.t)}
-                    </Text>
+                    {named ? (
+                      <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                        {mark(titleParts)}
+                      </Text>
+                    ) : null}
+                    {bodyParts.length ? (
+                      <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
+                        {mark(bodyParts)}
+                      </Text>
+                    ) : null}
                   </View>
                 </PressableRow>
               );
@@ -150,7 +165,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
                   </View>
                 }
                 title="見つかりませんでした"
-                body={`「${query}」に一致する Bot、グループ、\nメッセージはありません。`} />
+                body={`「${query}」に一致する Agent、グループ、\nメッセージはありません。`} />
             ) : null}
           </>
         )}
@@ -162,7 +177,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
         <View style={{ flex: 1, minWidth: 0, height: 44, paddingLeft: 14, borderRadius: 22, backgroundColor: theme.fill,
           flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <BotIcon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
-          <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Bot とメッセージを検索" accessibilityLabel="Bot とメッセージを検索"
+          <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Agent とメッセージを検索" accessibilityLabel="Agent とメッセージを検索"
             placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge} returnKeyType="search"
             onSubmitEditing={() => remember()} autoCorrect={false}
             style={{ flex: 1, height: 44, padding: 0, ...fontStyle(), fontSize: 16, color: theme.fg }} />

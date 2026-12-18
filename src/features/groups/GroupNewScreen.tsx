@@ -51,7 +51,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
         } catch {
           Alert.alert('グループは作成しました', '目的を保存できませんでした。グループ詳細で設定してください。');
         }
-      navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'Group', params: { groupId: room.room_id } }));
+      navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'Group', params: { groupId: room.room_id } }));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -98,9 +98,9 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
         >
           {[
             TEST_PROFILE_ONLY
-              ? '作成には異なる Bot が 2 体以上必要です。テスト中は hermate-test のみが対象のため、グループを作成できません。'
+              ? '作成には異なる Agent が 2 体以上必要です。テスト中は hermate-test のみが対象のため、グループを作成できません。'
               : selected.length < 2
-                ? 'Bot を 2〜6 体選んでください。'
+                ? 'Agent を 2〜6 体選んでください。'
                 : '',
             'メンバーは作成時に決まり、あとで変えられません。',
           ]

@@ -149,7 +149,7 @@ const receipts = (g: ReturnType<typeof fakeGateway>) => g.calls.filter((c) => c.
   assert.equal(lost.outcome, 'uncertain', 'an unreadable receipt is not a failure');
   assert.equal(lost.admission, 'ad-1');
   assert.equal(submits(g), 1, 'receipts never resubmit');
-  // the normal chat's reducer takes a receipt for its uncertain row (useChatThread asks before the snapshot)
+  // the thread reducer takes a receipt for its uncertain row (the screen asks before the snapshot)
   let st = T.threadReducer(T.initialThread, { type: 'submitLocal', id: 'sub-9', text: 'hi' });
   st = T.threadReducer(st, { type: 'submitResult', id: 'sub-9', result: { status: 'unknown', admission_id: 'ad-1' } });
   assert.equal(st.items[0].type === 'user' && st.items[0].status, 'uncertain');

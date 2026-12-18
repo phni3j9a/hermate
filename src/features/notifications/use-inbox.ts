@@ -1,7 +1,7 @@
 // One Inbox store per client, account and scope, shared by every screen that shows it. While anything listens it
 // follows the gateway's change events (`sessions.changed`, `cron.changed`, `approval.cancelled`) plus a slow poll
 // (a run reaching an approval changes nothing those events report), keeps the read writes still in flight on top of
-// each list, and drives the Bot tab's attention dot.
+// each list, and drives the Agents tab's attention dot.
 import { useMemo, useSyncExternalStore } from 'react';
 import { setTabAttention } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
@@ -27,10 +27,10 @@ export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> 
 const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
 const POLL_MS = 30_000;
-/** An open Bot Chat (main or side chat) keeps its subscription: the Inbox's temporary resume must not detach it. */
+/** An open Agent Chat (main or side chat) keeps its subscription: the Inbox's temporary resume must not detach it. */
 export const heldByBotChat: Held = (profile, id) => holdsBotSession(profile, id) || liveBotSession.get(profile) === id;
 
-/** The store whose account set the Bot tab's dot, and its watch for that account leaving. */
+/** The store whose account set the Agents tab's dot, and its watch for that account leaving. */
 let dot: { owner: InboxStore; off: () => void } | null = null;
 
 class InboxStore {
@@ -92,7 +92,7 @@ class InboxStore {
 
   private set(patch: Partial<InboxSnapshot>) {
     this.snap = { ...this.snap, ...patch };
-    // Only the global (unscoped) store owns the Bot tab's attention dot so a single-Bot Inbox never overwrites it.
+    // Only the global (unscoped) store owns the Agents tab's attention dot so a single-Agent Inbox never overwrites it.
     if (!this.ownsDot || !this.current()) return void this.notify();
     if (dot?.owner !== this) {
       dot?.off();
@@ -101,11 +101,11 @@ class InboxStore {
         if (this.current()) return;
         off();
         dot = null;
-        setTabAttention('bots', false);
+        setTabAttention('agents', false);
       });
       dot = { owner: this, off };
     }
-    setTabAttention('bots', needsAttention(this.snap.items, this.snap.approvals));
+    setTabAttention('agents', needsAttention(this.snap.items, this.snap.approvals));
     this.notify();
   }
 
@@ -199,7 +199,7 @@ function storeFor(client: HermesClient, account: string, profiles: string[], own
   return store;
 }
 
-/** The Inbox of `profile`, or of every Bot (under TEST_PROFILE_ONLY always the test profile's). */
+/** The Inbox of `profile`, or of every Agent (under TEST_PROFILE_ONLY always the test profile's). */
 export function useInbox(profile?: string) {
   const client = useHermesClient();
   const account = accountKey(useAuthState());
@@ -213,8 +213,8 @@ export function useInbox(profile?: string) {
 }
 
 /**
- * Keeps the Bot tab's attention dot (and the counts the Bot tab's Inbox pill shows) live while mounted. Mount it
- * where the tabs live (1C's Bot tab); until then the dot follows the Inbox while it is open.
+ * Keeps the Agents tab's attention dot (and the counts the Agents tab's Inbox pill shows) live while mounted. Mount it
+ * where the tabs live; until then the dot follows the Inbox while it is open.
  */
 export function useInboxSummary(): { unread: number; waiting: number; running: number } {
   const { items, approvals } = useInbox();

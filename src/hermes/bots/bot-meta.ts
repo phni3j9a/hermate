@@ -54,7 +54,7 @@ export const RESERVED_PROFILE_NAMES = new Set(['hermes', 'default', 'test', 'tmp
 export const PROFILE_NAME_PROBLEMS = {
   invalid: '名前に使えない文字があります',
   reserved: 'この名前は予約されているため使えません',
-  exists: '同じ名前の Bot がすでにあります',
+  exists: '同じ名前の Agent がすでにあります',
 } as const;
 /** Why `slug` (botProfileIdentity's, so trimmed and lowercased) cannot name a new Bot, or null. */
 export function profileNameProblem(slug: string, existing: readonly string[] = []): keyof typeof PROFILE_NAME_PROBLEMS | null {

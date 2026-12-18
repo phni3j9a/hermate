@@ -9,12 +9,12 @@ import type { Routine } from '../../hermes/routines/routines-api';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon, type FeatureIconName } from './icons';
 
-/** A profile's display name (falls back to the profile name, then `Bot`). */
+/** A profile's display name (falls back to the profile name, then `Agent`). */
 export function useBotName() {
   const profiles = useProfiles();
   return (name?: string | null) => {
     const p = profiles.find((x) => x.name === name);
-    return p?.display_name || p?.name || name || 'Bot';
+    return p?.display_name || p?.name || name || 'Agent';
   };
 }
 

@@ -5,16 +5,16 @@ import { TEST_PROFILE } from '../../hermes/transport/client';
 export class GuardError extends Error {}
 const META = {
   conflict: '他の端末で変更されました。もう一度お試しください',
-  missing: 'Bot が見つかりません（一覧を更新してやり直してください）',
+  missing: 'Agent が見つかりません（一覧を更新してやり直してください）',
   not_applied: 'サーバーに変更が反映されませんでした',
 } as const;
 const OFFLINE = /^(Not connected|Disconnected|Cancelled|No gateway|gateway not connected|Network request failed|Aborted)$|timed out/i;
 
 /** Known causes in words; anything else keeps a short code (JSON-RPC code + reason, HTTP status) to report. */
 export function guardMessage(e: unknown): string {
-  if (e instanceof GuardError && e.message === 'delete') return 'テストモード中は Bot を削除できません';
+  if (e instanceof GuardError && e.message === 'delete') return 'テストモード中は Agent を削除できません';
   const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
-  if (e instanceof GuardError || msg === 'Test authority required') return `テストモード中は ${TEST_PROFILE} 以外の Bot を変更できません`;
+  if (e instanceof GuardError || msg === 'Test authority required') return `テストモード中は ${TEST_PROFILE} 以外の Agent を変更できません`;
   if (e instanceof BotMetaError) return META[e.reason];
   const { code, status, data } = (e ?? {}) as { code?: unknown; status?: unknown; data?: { type?: unknown; reason?: unknown } };
   if (status === 401 || status === 403) return `サインインし直してください（HTTP ${status}）`;

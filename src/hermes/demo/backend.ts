@@ -1,16 +1,31 @@
 // One disposable gateway per visit. No native modules, storage or transport fallback.
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
-import { bots, conversation, fixtures, jobName, model, now, provider, runtime, type Conversation } from './data';
+import {
+  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
+} from './data';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
 const summary = (c: Conversation) => ({
-  id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.id === 'demo-run' ? 'cron' : 'gui',
+  id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source,
   last_active: c.messages.at(-1)?.timestamp ?? c.started_at, started_at: c.started_at, message_count: c.messages.length,
   preview: c.messages.at(-1)?.text ?? '', pinned: c.pinned, archived: c.archived, running: !!(c.prompt || c.admission),
   runtime_revision: c.revision, runtime_generation: c.generation,
 });
+type JobSchedule = { kind: string; expr?: string; minutes?: number; run_at?: string; display?: string } | string;
+interface JobRecord {
+  id: string; profile: string; name: string; schedule: JobSchedule; prompt: string; deliver: string;
+  repeat: { times: number | null; completed: number }; enabled: boolean; state: string;
+  last_status: string; last_run_at: number; next_run_at: number;
+}
+interface InboxRecord {
+  session_id: string; job_id: string; job_name: string; profile: string; unread: boolean; delivered_at: number;
+}
+interface ProfileState {
+  model: string; provider: string; description: string;
+  uiMeta?: Record<string, unknown>; metaRev: number;
+}
 
 function demoLimits() {
   const at = Date.now(), reset = (minutes: number) => new Date(at + minutes * 60000).toISOString();
@@ -38,16 +53,40 @@ export class DemoBackend {
   private chats = fixtures();
   private serial = 0;
   private timers = new Map<string, ReturnType<typeof setInterval>>();
-  private unread = true;
-  private run = summary(this.chat('demo-run'));
-  private job = { id: 'demo-morning', profile: 'daily-helper', name: jobName, enabled: true, state: 'scheduled',
-    schedule: { kind: 'cron', expr: '0 8 * * *' }, prompt: '予定をまとめて。', last_status: 'ok',
-    last_run_at: this.run.last_active, next_run_at: this.run.last_active + 86400 };
+  private profileState = new Map<string, ProfileState>();
+  private reasoning = new Map<string, string>();
+  private jobs: JobRecord[] = [];
+  private jobRuns = new Map<string, string[]>();
+  private inbox: InboxRecord[] = [];
   dispatch: (event: GatewayEvent) => void = () => {};
 
+  constructor() {
+    for (const [name, , description] of bots) {
+      this.profileState.set(name, { model, provider, description, metaRev: 0 });
+      this.reasoning.set(name, 'medium');
+    }
+    this.jobs = jobFixtures.map((j) => {
+      const run = this.chat(j.runId);
+      const last = run.messages.at(-1)?.timestamp ?? run.started_at;
+      this.jobRuns.set(j.id, [j.runId]);
+      return { id: j.id, profile: j.profile, name: j.name, schedule: j.schedule, prompt: j.prompt, deliver: j.deliver,
+        repeat: { ...j.repeat }, enabled: true, state: 'scheduled', last_status: 'ok',
+        last_run_at: last, next_run_at: last + 86400 };
+    });
+    this.inbox = inboxFixtures.map((item) => {
+      const run = this.chat(item.session_id);
+      return { ...item, delivered_at: run.messages.at(-1)?.timestamp ?? run.started_at };
+    });
+  }
+
   get profiles() {
-    return bots.map(([name, display_name, description]) => ({ name, display_name, description, path: `demo/profiles/${name}`,
-      model, provider, is_default: name === 'default', skill_count: 1, canonical_session: summary(this.chat('bot-' + name)) }));
+    return bots.map(([name, display_name]) => {
+      const state = this.profileState.get(name)!;
+      return { name, display_name, description: state.description, path: `demo/profiles/${name}`,
+        model: state.model, provider: state.provider, is_default: name === 'default', skill_count: 1, has_avatar: false,
+        canonical_session: summary(this.chat('bot-' + name)),
+        ...(state.uiMeta ? { ui_meta: state.uiMeta, ui_meta_revisions: { 'hermes-bots': state.metaRev } } : {}) };
+    });
   }
   dispose() {
     for (const timer of this.timers.values()) clearInterval(timer);
@@ -57,6 +96,11 @@ export class DemoBackend {
   private chat(id: unknown) {
     return this.chats.get(String(id)) ?? unavailable();
   }
+  private httpChat(id: string): Conversation {
+    const chat = this.chats.get(id);
+    if (!chat) throw Object.assign(Error('HTTP 404'), { status: 404 });
+    return chat;
+  }
   private list(profile: string) {
     return [...this.chats.values()].filter(c => c.profile === profile);
   }
@@ -64,7 +108,8 @@ export class DemoBackend {
     return { session_id: c.id, stored_session_id: c.id, subscription_id: 'sub-' + c.id, messages: [...c.messages],
       message_count: c.messages.length, running: !!(c.prompt || c.admission), authority_epoch: 1, replay_epoch: 'demo',
       last_sequence: c.seq, revision: c.revision, execution_generation: c.generation, pending: [], prompts: c.prompt ? [c.prompt] : [],
-      info: { desktop_protocol: 'hermes-gateway-v1', title: c.title, model: c.model, provider, context_length: 8192 } };
+      info: { desktop_protocol: 'hermes-gateway-v1', title: c.title, model: c.model, provider: c.provider,
+        reasoning_effort: c.reasoning ?? this.reasoning.get(c.profile) ?? 'medium', context_length: 8192 } };
   }
   private emit(c: Conversation, event: GatewayEvent) {
     this.dispatch({ session_id: c.id, profile: c.profile, seq: ++c.seq, execution_generation: c.generation,
@@ -99,20 +144,185 @@ export class DemoBackend {
     }, 120));
     return { status: 'started', admission_id: c.admission, execution_generation: c.generation };
   }
+  private compress(c: Conversation, data: Record<string, unknown>) {
+    const focus = typeof data.focus === 'string' ? data.focus.trim() : '';
+    const visible = c.messages.filter(m => m.row_kind !== 'compaction');
+    if (focus.startsWith('--preview')) {
+      const removed = Math.max(0, visible.length - 2);
+      return { status: 'preview', lines: [`${removed} 件の古いメッセージを要約して短くします。`, `直近 ${Math.min(2, visible.length)} 件はそのまま残ります。`] };
+    }
+    if (visible.length < 4) return { status: 'noop', message_count: visible.length };
+    const older = visible.slice(0, -2), keep = visible.slice(-2);
+    const lastOld = older[older.length - 1];
+    const compaction = { row_kind: 'compaction', role: 'user', display_kind: 'hidden', timestamp: now(), display_metadata: undefined,
+      row_id: typeof lastOld?.row_id === 'number' ? lastOld.row_id : Math.max(0, ...older.map(m => m.row_id ?? 0)),
+      text: `[CONTEXT SUMMARY]: これまでの会話（${older.length} 件）を要約しました。${focus ? ` 焦点: ${focus}` : ''}` };
+    c.messages.splice(0, c.messages.length, compaction, ...keep);
+    return { status: 'compressed', message_count: c.messages.length,
+      summary: { headline: '会話を圧縮しました', token_line: `${older.length} 件のメッセージを要約`, ...(focus ? { note: `焦点: ${focus}` } : {}) } };
+  }
+  private branch(c: Conversation, data: Record<string, unknown>) {
+    const through = Number(data.through_message_id);
+    if (!Number.isSafeInteger(through) || through <= 0) throw Error('invalid_params');
+    if (!c.messages.some(m => m.row_id === through)) throw Error('invalid_params');
+    const copied = c.messages
+      .filter(m => typeof m.row_id === 'number' && m.row_id <= through)
+      .map(m => ({ ...m }));
+    if (!copied.length) throw Error('invalid_params');
+    const requested = typeof data.title === 'string' ? data.title.trim() : '';
+    const title = requested || (c.title.trim() ? `${c.title.trim()} の分岐` : '分岐したチャット');
+    const child = conversation('demo-branch-' + ++this.serial, title, [], c.profile, false, 0,
+      { provider: c.provider, reasoning: c.reasoning });
+    child.model = c.model;
+    child.started_at = typeof copied[0].timestamp === 'number' ? copied[0].timestamp : now();
+    child.messages.splice(0, child.messages.length, ...copied);
+    this.chats.set(child.id, child);
+    return child;
+  }
+  private jobRecord(job: JobRecord) {
+    return { id: job.id, profile: job.profile, name: job.name, enabled: job.enabled, state: job.state,
+      schedule: job.schedule, prompt: job.prompt, deliver: job.deliver, repeat: job.repeat,
+      last_status: job.last_status, last_run_at: job.last_run_at, next_run_at: job.next_run_at };
+  }
+  private scheduleText(schedule: JobSchedule) {
+    if (typeof schedule === 'string') return schedule;
+    if (schedule.kind === 'interval' && schedule.minutes) return `every ${schedule.minutes}m`;
+    if (schedule.kind === 'once') return schedule.display ?? schedule.expr ?? '';
+    return schedule.expr ?? schedule.display ?? '';
+  }
+  private cronRow(job: JobRecord) {
+    return { job_id: job.id, profile: job.profile, name: job.name, schedule: this.scheduleText(job.schedule),
+      prompt_preview: job.prompt.slice(0, 100), model, provider, repeat: job.repeat, deliver: job.deliver,
+      next_run_at: job.next_run_at, last_run_at: job.last_run_at, last_status: job.last_status,
+      enabled: job.enabled, state: job.state };
+  }
+  private jobById(id: string): JobRecord {
+    const job = this.jobs.find(j => j.id === id);
+    if (!job) throw Object.assign(Error('HTTP 404'), { status: 404 });
+    return job;
+  }
+  private manageCron(p: Record<string, unknown>) {
+    const action = String(p.action ?? 'list');
+    const profile = typeof p.profile === 'string' ? p.profile : undefined;
+    if (action === 'list') {
+      const jobs = profile ? this.jobs.filter(j => j.profile === profile) : this.jobs;
+      return { success: true, jobs: jobs.map(j => this.cronRow(j)), count: jobs.length, ...(profile ? { scoped: profile } : {}) };
+    }
+    if (action === 'add') {
+      const name = String(p.name ?? '');
+      if (!name.trim()) return { success: false, error: 'name required' };
+      const jobProfile = profile ?? /^\[bot:([^\]]+)\]/.exec(name)?.[1] ?? 'default';
+      const raw = typeof p.schedule === 'string' ? p.schedule.trim() : '';
+      const schedule: JobSchedule = /^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(raw) ? { kind: 'cron', expr: raw } : raw;
+      const job: JobRecord = { id: 'demo-job-' + ++this.serial, profile: jobProfile, name,
+        schedule, prompt: String(p.prompt ?? ''), deliver: String(p.deliver ?? 'inbox'),
+        repeat: { times: typeof p.repeat === 'number' ? p.repeat : null, completed: 0 },
+        enabled: true, state: 'scheduled', last_status: '', last_run_at: 0, next_run_at: now() + 3600 };
+      this.jobs.push(job);
+      this.jobRuns.set(job.id, []);
+      this.dispatch({ type: 'cron.changed', payload: {} });
+      return { success: true, job_id: job.id, name: job.name, job: this.cronRow(job), ...(profile ? { scoped: profile } : {}) };
+    }
+    const job = this.jobs.find(j => j.id === String(p.name ?? '') && (!profile || j.profile === profile));
+    if (!job) return { success: false, error: 'job not found' };
+    if (action === 'pause') { job.enabled = false; job.state = 'paused'; }
+    else if (action === 'resume') { job.enabled = true; job.state = 'scheduled'; }
+    else if (action === 'remove') {
+      this.jobs = this.jobs.filter(j => j !== job);
+      this.jobRuns.delete(job.id);
+      this.dispatch({ type: 'cron.changed', payload: {} });
+      return { success: true, removed_job: { id: job.id, name: job.name, schedule: this.scheduleText(job.schedule) } };
+    } else return { success: false, error: 'unsupported action' };
+    this.dispatch({ type: 'cron.changed', payload: {} });
+    return { success: true, job_id: job.id, name: job.name, job: this.cronRow(job) };
+  }
+  private runJob(job: JobRecord) {
+    const label = job.name.replace(/^\[bot:[^\]]*\]\s*/, '') || job.name;
+    const reply = `デモの実行結果です。「${label}」の内容をまとめました。`;
+    const run = conversation('demo-run-' + ++this.serial, job.name, [job.prompt, reply], job.profile, true, 0, { source: 'cron' });
+    this.chats.set(run.id, run);
+    const ids = this.jobRuns.get(job.id) ?? [];
+    ids.unshift(run.id);
+    this.jobRuns.set(job.id, ids);
+    job.last_run_at = now();
+    job.last_status = 'ok';
+    job.enabled = true; // Hermes' forced fire resumes a paused job
+    job.state = 'scheduled';
+    job.next_run_at = job.last_run_at + 86400;
+    job.repeat = { ...job.repeat, completed: job.repeat.completed + 1 };
+    const delivery = job.deliver.split(',').map(part => part.trim().toLowerCase());
+    if (delivery.includes('inbox')) {
+      this.inbox.push({ session_id: run.id, job_id: job.id, job_name: job.name, profile: job.profile, unread: true,
+        delivered_at: run.messages.at(-1)?.timestamp ?? now() });
+    }
+    if (delivery.includes('bot-chat')) {
+      const canonical = this.chats.get('bot-' + job.profile);
+      if (canonical) {
+        canonical.append('user', `[Cronjob "${job.name}" output]\n${reply}`);
+        this.emit(canonical, { type: 'sessions.changed' });
+      }
+    }
+    this.emit(run, { type: 'sessions.changed' });
+    this.dispatch({ type: 'cron.changed', payload: {} });
+    return job;
+  }
+  private inboxRows(profile: string, limit = 200) {
+    return this.inbox.filter(i => i.profile === profile).sort((a, b) => b.delivered_at - a.delivered_at).slice(0, limit);
+  }
+  private inboxEntry(item: InboxRecord) {
+    const c = this.chats.get(item.session_id);
+    return { session_id: item.session_id, job_id: item.job_id, job_name: item.job_name, delivered_at: item.delivered_at,
+      preview: c ? summary(c).preview : '', unread: item.unread, running: false };
+  }
   rpc(method: string, p: Record<string, unknown> = {}): unknown {
     const profile = String(p.profile ?? 'default');
     const chat = () => this.chat(p.session_id);
     switch (method) {
       case 'runtime.describe': return runtime;
       case 'profiles.list': return { profiles: this.profiles };
-      case 'profiles.describe': return { name: p.name, description: this.profiles.find(b => b.name === p.name)?.description,
-        model: { default: model, provider }, skills: [{ name: 'demo-notes', enabled: true }],
-        toolsets: [{ name: 'demo-calendar', label: '架空のカレンダー', enabled: true, tool_count: 1 }], mcp_servers: [] };
+      case 'profiles.describe': {
+        const name = String(p.name ?? '');
+        const state = this.profileState.get(name);
+        return { name: p.name, description: state?.description, soul: '',
+          model: { default: state?.model ?? model, provider: state?.provider ?? provider },
+          skills: [{ name: 'demo-notes', enabled: true }],
+          toolsets: [{ name: 'demo-calendar', label: '架空のカレンダー', enabled: true, tool_count: 1 }], mcp_servers: [] };
+      }
+      case 'profiles.configure': {
+        const name = String(p.name ?? profile);
+        const state = this.profileState.get(name) ?? unavailable();
+        const applied: Record<string, boolean> = {};
+        if (typeof p.description === 'string') { state.description = p.description; applied.description = true; }
+        if (p.soul !== undefined) applied.soul = true;
+        if (typeof p.model === 'string' && typeof p.provider === 'string') {
+          state.model = p.model; state.provider = p.provider; applied.model = true;
+        }
+        if (p.ui_meta && typeof p.ui_meta === 'object' && !Array.isArray(p.ui_meta)) {
+          const expected = p.ui_meta_expected_revisions && typeof p.ui_meta_expected_revisions === 'object'
+            ? p.ui_meta_expected_revisions as Record<string, unknown> : {};
+          const conflicts: Record<string, unknown> = {};
+          for (const [key, want] of Object.entries(expected)) {
+            const actual = key === 'hermes-bots' ? state.metaRev : 0;
+            if (want !== actual) conflicts[key] = { expected: want, actual };
+          }
+          if (Object.keys(conflicts).length) return { ok: false, applied: { ui_meta_conflicts: conflicts } };
+          state.uiMeta = p.ui_meta as Record<string, unknown>;
+          state.metaRev += 1;
+          applied.ui_meta = true;
+        }
+        return { ok: true, applied };
+      }
       case 'profiles.get_asset': return { data: null };
       case 'session.list': return { sessions: this.list(profile).filter(c => p.include_hidden || !c.hidden).map(summary) };
       case 'session.create': {
-        const c = conversation('demo-new-' + ++this.serial, String(p.title ?? ''), [], profile, !!p.hidden);
-        if (typeof p.model === 'string') c.model = p.model;
+        const state = this.profileState.get(profile);
+        const c = conversation('demo-new-' + ++this.serial, String(p.title ?? ''), [], profile, !!p.hidden, 0, {
+          source: typeof p.source === 'string' ? p.source : 'gui',
+          provider: typeof p.provider === 'string' ? p.provider : state?.provider,
+        });
+        if (state?.model) c.model = state.model;
+        if (typeof p.model === 'string' && p.model) c.model = p.model;
+        if (typeof p.reasoning === 'string' && p.reasoning) c.reasoning = p.reasoning;
         this.chats.set(c.id, c);
         return this.snapshot(c);
       }
@@ -120,24 +330,48 @@ export class DemoBackend {
       case 'session.detach': return { ok: true };
       case 'session.transcript': return { session_id: p.session_id, rows: [...chat().messages], next_cursor: null, reset: false };
       case 'session.mutate': {
-        const c = chat(), data = p.payload as Record<string, unknown>;
+        const c = chat(), data = (p.payload ?? {}) as Record<string, unknown>;
         switch (p.operation) {
           case 'rename':
-            c.title = String(data.title);
+            c.title = String(data.title ?? '');
             this.emit(c, { type: 'session.title', payload: { session_id: c.id, title: c.title } });
             break;
           case 'archive': c.archived = !!data.archived; break;
           case 'sidebar': c.pinned = !!data.pinned; break;
-          case 'model': c.model = String(data.model); break;
+          case 'model': {
+            if (typeof data.model !== 'string' || !data.model.trim()) return unavailable();
+            c.model = data.model;
+            if (typeof data.provider === 'string' && data.provider) c.provider = data.provider;
+            break;
+          }
+          case 'reasoning': {
+            const effort = data.effort ?? data.reasoning_effort ?? data.value;
+            if (typeof effort !== 'string' || !effort) return unavailable();
+            c.reasoning = effort;
+            break;
+          }
+          case 'compress': {
+            const result = this.compress(c, data);
+            if (result.status === 'preview') return { session_id: c.id, operation: 'compress', ...result };
+            if (result.status !== 'noop') c.revision++;
+            this.emit(c, { type: 'sessions.changed' });
+            return { session_id: c.id, operation: 'compress', ...result, revision: c.revision };
+          }
+          case 'branch': {
+            const child = this.branch(c, data);
+            this.emit(c, { type: 'sessions.changed' });
+            return { session_id: c.id, operation: 'branch', revision: c.revision, branched_session_id: child.id, title: child.title };
+          }
           case 'delete':
             if (c.hidden || c.admission || c.prompt) return unavailable();
             this.chats.delete(c.id);
-            break;
+            this.emit(c, { type: 'sessions.changed' });
+            return { session_id: c.id, operation: 'delete', revision: c.revision };
           default: return unavailable();
         }
         c.revision++;
         this.emit(c, { type: 'sessions.changed' });
-        return { ...summary(c), revision: c.revision };
+        return { ...summary(c), operation: p.operation, revision: c.revision, execution_generation: c.generation };
       }
       case 'prompt.submit': return this.submit(chat(), String(p.text), String(p.submission_id));
       case 'session.interrupt': {
@@ -162,16 +396,42 @@ export class DemoBackend {
         this.finish(c, p.choice === 'deny' ? '予定の追加を取りやめました。' : '架空のカレンダーに星見会を追加しました。');
         return { status: 'resolved', prompt_id: p.prompt_id };
       }
-      case 'inbox.list': return { items: profile === this.job.profile ? [{ session_id: this.run.id, job_id: this.job.id,
-        job_name: jobName, delivered_at: this.run.last_active, preview: this.run.preview, unread: this.unread, running: false }] : [],
-        unread_count: Number(profile === this.job.profile && this.unread) };
-      case 'inbox.read': this.unread = !p.read; return { session_id: p.session_id, read: !this.unread };
-      case 'projects.list': return { projects: [] };
-      case 'projects.for_cwd': return { project: null };
+      case 'inbox.list': {
+        const items = this.inboxRows(profile, Number(p.limit ?? 200));
+        return { items: items.map(i => this.inboxEntry(i)), unread_count: items.filter(i => i.unread).length };
+      }
+      case 'inbox.read': {
+        const item = this.inbox.find(i => i.session_id === p.session_id) ?? unavailable();
+        item.unread = p.read === false;
+        return { session_id: item.session_id, unread: item.unread };
+      }
+      case 'cron.manage': return this.manageCron(p);
       case 'commands.catalog': return { pairs: [], commands: {} };
       case 'complete.slash': return { items: [] };
-      case 'config.get': return { value: 'medium' };
-      case 'model.options': return { model: p.session_id ? chat().model : model, provider, providers: demoLimits() };
+      case 'config.get': {
+        if (p.key !== 'reasoning') return unavailable();
+        const c = typeof p.session_id === 'string' ? this.chats.get(p.session_id) : undefined;
+        return { value: c?.reasoning ?? this.reasoning.get(profile) ?? 'medium' };
+      }
+      case 'config.set': {
+        if (p.key !== 'reasoning') return unavailable();
+        const value = typeof p.value === 'string' ? p.value : unavailable();
+        this.reasoning.set(profile, value);
+        if (typeof p.session_id === 'string') {
+          const c = this.chat(p.session_id);
+          c.reasoning = value;
+          c.revision++;
+          this.emit(c, { type: 'session.info', payload: { session_id: c.id, model: c.model, provider: c.provider,
+            reasoning_effort: value, revision: c.revision, execution_generation: c.generation } });
+          this.emit(c, { type: 'sessions.changed' });
+        }
+        return { key: 'reasoning', value };
+      }
+      case 'model.options': {
+        const c = typeof p.session_id === 'string' ? this.chat(p.session_id) : undefined;
+        const state = this.profileState.get(profile);
+        return { model: c?.model ?? state?.model ?? model, provider: c?.provider ?? state?.provider ?? provider, providers: demoLimits() };
+      }
       case 'session.context_breakdown': {
         const c = chat(), used = c.messages.length ? 128 : 0;
         return { categories: [], context_max: 8192, context_used: used, estimated_total: used,
@@ -195,44 +455,92 @@ export class DemoBackend {
     }
   }
 
+  private cronWrite(route: string, params: URLSearchParams, init?: RequestInit): unknown {
+    const match = /^\/api\/cron\/jobs\/([^/]+)(\/trigger|\/cancel)?$/.exec(route);
+    if (!match) return unavailable();
+    const job = this.jobs.find(j => j.id === decodeURIComponent(match[1]));
+    if (!job) throw Object.assign(Error('HTTP 404'), { status: 404 });
+    if (match[2] === '/trigger') return this.jobRecord(this.runJob(job));
+    if (match[2] === '/cancel') return { cancelled: false };
+    const body = init?.body ? JSON.parse(String(init.body)) as { updates?: Record<string, unknown> } : undefined;
+    const updates = body?.updates ?? {};
+    if (params.get('profile') && job.profile !== params.get('profile')) return unavailable();
+    if (typeof updates.name === 'string') job.name = updates.name;
+    if (typeof updates.prompt === 'string') job.prompt = updates.prompt;
+    if (typeof updates.schedule === 'string') job.schedule = updates.schedule;
+    if (typeof updates.deliver === 'string') job.deliver = updates.deliver;
+    if (typeof updates.repeat === 'number') job.repeat = { ...job.repeat, times: updates.repeat };
+    else if (updates.repeat === null) job.repeat = { ...job.repeat, times: null };
+    this.dispatch({ type: 'cron.changed', payload: {} });
+    return this.jobRecord(job);
+  }
+
   http(path: string, init?: RequestInit): Response {
-    if ((init?.method ?? 'GET').toUpperCase() !== 'GET') return unavailable();
+    const method = (init?.method ?? 'GET').toUpperCase();
     const [route, query] = path.split('?'), params = new URLSearchParams(query);
     const profile = params.get('profile') ?? 'default';
     const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
+    if (method === 'PUT' && route === '/api/config') {
+      const body = init?.body ? JSON.parse(String(init.body)) as { config?: { agent?: { reasoning_effort?: unknown } } } : undefined;
+      const raw = body?.config?.agent?.reasoning_effort;
+      if (typeof raw === 'string' || typeof raw === 'boolean') this.reasoning.set(profile, String(raw));
+      return json({ ok: true });
+    }
+    if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
+    if (method !== 'GET') return unavailable();
     switch (route) {
       case '/api/sessions': {
-        const offset = Number(params.get('offset')), limit = Number(params.get('limit') ?? 50);
-        const rows = this.list(profile).filter(c => !c.hidden && c.archived === (params.get('archived') === 'only'))
+        const offset = Number(params.get('offset') ?? 0), limit = Number(params.get('limit') ?? 50);
+        const excluded = (params.get('exclude_sources') ?? '').split(',').map(s => s.trim()).filter(Boolean);
+        const archivedOnly = params.get('archived') === 'only';
+        const rows = this.list(profile)
+          .filter(c => !c.hidden && c.archived === archivedOnly && !excluded.includes(c.source))
           .map(summary).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.last_active - a.last_active);
         return json({ sessions: rows.slice(offset, offset + limit), total: rows.length });
       }
       case '/api/sessions/search': {
-        const q = (params.get('q') ?? '').toLowerCase();
-        const matches = (s: string) => s.toLowerCase().includes(q);
-        return json({ results: this.list(profile).flatMap(c => {
-          const snippet = c.messages.find(m => matches(m.text))?.text;
-          return snippet || matches(c.title) ? [{ ...summary(c), snippet }] : [];
-        }).slice(0, Number(params.get('limit') ?? 100)) });
+        const q = (params.get('q') ?? '').trim().toLowerCase();
+        const limit = Number(params.get('limit') ?? 100);
+        if (!q) return json({ results: [] });
+        const excluded = (params.get('exclude_sources') ?? '').split(',').map(s => s.trim()).filter(Boolean);
+        const results = this.list(profile).filter(c => !excluded.includes(c.source)).flatMap(c => {
+          const body = c.messages.find(m => m.row_kind !== 'compaction' && String(m.text ?? '').toLowerCase().includes(q))?.text;
+          if (!body && !c.title.toLowerCase().includes(q)) return [];
+          return [{ ...summary(c), ...(body ? { snippet: body } : {}) }];
+        }).sort((a, b) => b.last_active - a.last_active).slice(0, limit);
+        return json({ results });
       }
-      case '/api/fs/default-cwd': return json({ cwd: '/demo' });
-      case '/api/fs/list': return json({ entries: [] });
-      case '/api/cron/jobs': return json(['all', this.job.profile].includes(profile) ? [this.job] : []);
-      case '/api/cron/jobs/demo-morning': return json(this.job);
-      case '/api/cron/jobs/demo-morning/runs': return json([{ ...this.run, ended_at: this.run.last_active }]);
+      case '/api/cron/jobs': return json(profile === 'all' ? this.jobs.map(j => this.jobRecord(j))
+        : this.jobs.filter(j => j.profile === profile).map(j => this.jobRecord(j)));
       case '/api/cron/delivery-targets': return json({ targets: [] });
-      case '/api/config': return json({ agent: { reasoning_effort: 'medium' } });
+      case '/api/config': return json({ agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' } });
       case '/api/env': return json({});
       case '/api/providers/oauth': return json({ providers: [] });
     }
+    const cron = /^\/api\/cron\/jobs\/([^/]+)$/.exec(route);
+    if (cron) return json(this.jobRecord(this.jobById(decodeURIComponent(cron[1]))));
+    const runs = /^\/api\/cron\/jobs\/([^/]+)\/runs$/.exec(route);
+    if (runs) {
+      const job = this.jobById(decodeURIComponent(runs[1]));
+      const ids = this.jobRuns.get(job.id) ?? [];
+      return json(ids.map(id => {
+        const c = this.chat(id);
+        return { ...summary(c), profile: c.profile, ended_at: c.messages.at(-1)?.timestamp ?? c.started_at,
+          is_active: false, scheduler_owned: false };
+      }));
+    }
+    const one = /^\/api\/sessions\/([^/]+)$/.exec(route);
+    if (one) return json(summary(this.httpChat(decodeURIComponent(one[1]))));
     const match = /^\/api\/sessions\/([^/]+)\/(.+)$/.exec(route);
     if (match) {
-      const c = this.chat(match[1]);
+      const c = this.httpChat(decodeURIComponent(match[1]));
       switch (match[2]) {
         case 'mutation-snapshot': return json(summary(c));
         case 'messages/around': return json({ messages: c.messages.map(m => ({ ...m, id: m.row_id })) });
-        case 'timeline': return json({ entries: c.messages.filter(m => m.role === 'user').map(m => ({ ...m, preview: m.text })),
-          pagination: { has_more: false, next_cursor: null } });
+        case 'timeline': return json({
+          entries: c.messages.filter(m => m.role === 'user' && m.row_kind !== 'compaction').map(m => ({ ...m, preview: m.text })),
+          pagination: { has_more: false, next_cursor: null },
+        });
       }
     }
     return unavailable();

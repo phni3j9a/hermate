@@ -86,19 +86,28 @@ for (const bad of [null, undefined, '', 'hermate://dev-attach', 'https://push-op
 
 const profiles = [
   { name: 'tsumugi', canonical_session: { id: 'bot-chat-1', resolved_id: 'bot-chat-2' } },
+  { name: 'default', canonical_session: { id: 'default-chat-1', resolved_id: 'default-chat-2' } },
   { name: 'hermate-test' },
 ] as unknown as ProfileRow[];
 assert.deepEqual(resolvePushTarget({ kind: 'approval', profile: 'tsumugi', session_id: 's1' }), { screen: 'Inbox', params: { profile: 'tsumugi' } });
 assert.deepEqual(resolvePushTarget({ kind: 'clarify' }), { screen: 'Inbox', params: undefined });
 assert.deepEqual(resolvePushTarget({ kind: 'test', profile: 'hermate-test' }), { screen: 'Push' });
 assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'tsumugi', session_id: 'cron_1' }), { screen: 'BotChat', params: { profile: 'tsumugi' } });
+assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'default' }), { screen: 'BotChat', params: { profile: 'default' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'bot-chat-2' }, profiles), { screen: 'BotChat', params: { profile: 'tsumugi' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'bot-chat-1' }, profiles), { screen: 'BotChat', params: { profile: 'tsumugi' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'other' }, profiles), { screen: 'BotChat', params: { profile: 'tsumugi', sessionId: 'other' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'side-chat' }), { screen: 'BotChat', params: { profile: 'tsumugi', sessionId: 'side-chat' } });
-assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 's9' }), { screen: 'ChatThread', params: { storedSessionId: 's9' } });
+// The default profile is just another Agent: canonical → main, side chat → side chat, no profile + session → default.
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 'default-chat-2' }, profiles), { screen: 'BotChat', params: { profile: 'default' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 'side-9' }, profiles), { screen: 'BotChat', params: { profile: 'default', sessionId: 'side-9' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 's9' }), { screen: 'BotChat', params: { profile: 'default', sessionId: 's9' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', session_id: 'default-chat-1' }, profiles), { screen: 'BotChat', params: { profile: 'default' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', session_id: 'orphan' }, profiles), { screen: 'BotChat', params: { profile: 'default', sessionId: 'orphan' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', session_id: 'orphan' }), { screen: 'BotChat', params: { profile: 'default', sessionId: 'orphan' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi' }), { screen: 'BotChat', params: { profile: 'tsumugi' } });
-assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'default' }), { screen: 'Inbox' });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default' }), { screen: 'BotChat', params: { profile: 'default' } });
+assert.deepEqual(resolvePushTarget({ kind: 'delivery' }), { screen: 'Inbox' });
 assert.deepEqual(resolvePushTarget({ kind: 'system' }), { screen: 'Inbox' });
 assert.deepEqual(resolvePushTarget(parsePushOpenUrl('hermate://push-open?profile=%2E%2E&session_id=..%2F..%2Fx')!), { screen: 'Inbox' });
 

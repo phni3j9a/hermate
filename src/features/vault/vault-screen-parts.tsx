@@ -1,4 +1,4 @@
-// Pieces only the Vault / VaultItem / Managers screens use: whose vault it is (chat, a Bot, or the test profile), the
+// Pieces only the Vault / VaultItem / Managers screens use: whose vault it is (the default Agent, another Agent, or the test profile), the
 // kind tile of an item and the fill note with the shield (what the vault does with what is in it).
 import React, { useMemo } from 'react';
 import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
@@ -9,14 +9,14 @@ import type { VaultEntry } from '../../hermes/vault/vault-api';
 import { fontStyle, useTheme } from '../../theme';
 import { VaultIcon, type VaultIconName } from './parts';
 
-/** A vault: chat (`default`), a Bot's profile or, under TEST_PROFILE_ONLY, the test profile. */
+/** A vault: the default Agent (`default`), another Agent's profile or, under TEST_PROFILE_ONLY, the test profile. */
 export interface VaultScope {
   profile: string;
-  /** The owner in a sentence: チャット / the Bot's name (`{who}の保管庫`). */
+  /** The owner in a sentence: 既定の Agent / the Agent's name (`{who}の保管庫`). */
   who: string;
   /** The name in the scope menu. */
   label: string;
-  /** A Bot's face key; otherwise `icon`. */
+  /** An Agent's face key; otherwise `icon`. */
   face?: string;
   icon?: VaultIconName;
 }
@@ -30,7 +30,7 @@ export function useVaultScopes(): VaultScope[] {
       const who = displayName(row, meta);
       return { profile: row.name, who, label: who, face: faceKeyOf(row, meta) };
     });
-    return [{ profile: 'default', who: 'チャット', label: 'チャット', icon: 'message-circle' }, ...bots];
+    return [{ profile: 'default', who: '既定の Agent', label: '既定の Agent', icon: 'message-circle' }, ...bots];
   }, [profiles]);
 }
 

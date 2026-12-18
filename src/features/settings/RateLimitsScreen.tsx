@@ -169,7 +169,7 @@ export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLim
           {(selected ? [selected] : providers).map(p => <Provider key={p.slug} provider={p} {...layout} />)}
         </View>}
       </ScrollView>
-      <ScreenHeader title="使用状況とレート制限" left={route.name === 'RateLimitsTab' ? null : <HeaderBack label={route.name === 'HubRateLimits' ? 'ハブに戻る' : undefined}
+      <ScreenHeader title="Rate Limits" left={route.name === 'RateLimitsTab' ? null : <HeaderBack label={route.name === 'HubRateLimits' ? 'Hub に戻る' : undefined}
         onPress={() => route.name === 'HubRateLimits' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />}
         right={<HeaderCircleButton icon="refresh-cw" label="使用状況を更新" accessibilityState={{ disabled: offline, busy: loading || refreshing }} onPress={update} />} />
       <DetailSheet detail={detail} now={now} close={() => setTarget(null)} />

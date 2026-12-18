@@ -108,7 +108,7 @@ export interface ContextSheetProps {
   running: boolean;
   offline: boolean;
   compacting: boolean;
-  /** useChatThread.compact: true when it compacted (or found nothing to do). */
+  /** Agent Chat compact: true when it compacted (or found nothing to do). */
   onCompact: () => Promise<boolean>;
   breakdown: ContextBreakdown | null;
   loading: boolean;

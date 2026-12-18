@@ -12,7 +12,7 @@ import { authMethod, signOutBody } from '../src/features/connection';
 
 const passwordAccount = { authMode: 'cookie', provider: null, devAttach: false } as const;
 assert.equal(authMethod(passwordAccount), 'パスワード');
-assert.equal(signOutBody(passwordAccount), 'この端末のサインイン情報を消します。\n会話や Bot はサーバーに残ります。');
+assert.equal(signOutBody(passwordAccount), 'この端末のサインイン情報を消します。\n会話や Agent はサーバーに残ります。');
 
 const sha256 = async (bytes: Uint8Array) => createHash('sha256').update(bytes).digest();
 const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'; // RFC 7636 Appendix B
