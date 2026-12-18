@@ -168,6 +168,9 @@ assert.equal(sideChatPreview(summary('t')), '');
   // main is also recognised via lineageRoot (a compressed main chat); without canonical ids it is a side hit
   assert.deepEqual(mergeSideSearch([], [summary('canon-v3', { lineageRoot: 'canon' })], canonical, 'x')
     .map((h) => [h.row.id, !!h.main]), [['canon-v3', true]]);
+  // ...and its local title match (stale canonical list) is not duplicated as a side chat
+  assert.deepEqual(mergeSideSearch([summary('canon-v3', { title: 'x' })], [summary('canon-v3', { lineageRoot: 'canon' })], canonical, 'x')
+    .map((h) => [h.row.id, !!h.main]), [['canon-v3', true]]);
   assert.deepEqual(mergeSideSearch([], [summary('canon')], [], 'x').map((h) => [h.row.id, !!h.main]), [['canon', false]]);
   // cron runs stay excluded even when their id matches a canonical id
   assert.deepEqual(mergeSideSearch([], [summary('canon', { source: 'cron' })], canonical, 'x'), []);

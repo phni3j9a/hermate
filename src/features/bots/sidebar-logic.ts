@@ -62,7 +62,9 @@ export function mergeSideSearch(
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const canonicalIds = new Set(canonical.filter(Boolean));
-  const seen = new Set<string>();
+  const mainRows = serverRows.filter((row) => !!row.id && !isCron(row) && isMainHit(row, canonicalIds));
+  // a compressed main chat the stale canonical list misses must not also show up as a side chat
+  const seen = new Set(mainRows.map((row) => row.id));
   const sideHits: SideSearchHit[] = [];
   for (const row of sideChatRows(localRows, canonical)) {
     if (!row.id || seen.has(row.id)) continue;
@@ -70,16 +72,10 @@ export function mergeSideSearch(
     seen.add(row.id);
     sideHits.push({ row, archived: false });
   }
-  let main: SideSearchHit | undefined;
   for (const row of serverRows) {
-    if (!row.id || isCron(row)) continue;
-    if (isMainHit(row, canonicalIds)) {
-      if (!main) main = { row, archived: false, main: true };
-      continue;
-    }
-    if (seen.has(row.id)) continue;
+    if (!row.id || isCron(row) || seen.has(row.id)) continue;
     seen.add(row.id);
     sideHits.push({ row, archived: row.archived === true });
   }
-  return main ? [main, ...sideHits] : sideHits;
+  return mainRows.length ? [{ row: mainRows[0], archived: false, main: true }, ...sideHits] : sideHits;
 }
