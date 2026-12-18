@@ -34,12 +34,12 @@ export function KanbanTaskCard({ task, onPress }: { task: KanbanTask; onPress: (
   const priority = priorityLabel(task.priority);
   const comments = commentCount(task);
   const age = taskTimeLabel(task.createdAt);
-  const reason = task.status === 'blocked' && (task.blockReason || task.latestSummary);
+  const blockedHint = task.status === 'blocked' && (task.blockReason?.trim() || '詳細で状況を確認してください。');
   const meta = { ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const pair = { flexDirection: 'row', gap: 5, alignItems: 'center', maxWidth: '100%' } as const;
   return (
     <Card style={{ boxShadow: theme.elevSoft, marginHorizontal: 16, marginBottom: 10 }}>
-      <PressableRow onPress={onPress} accessibilityLabel={[title, statusName(task.status), reason, `担当: ${assignee}`,
+      <PressableRow onPress={onPress} accessibilityLabel={[title, statusName(task.status), blockedHint, `担当: ${assignee}`,
         `優先度: ${priority}`, `コメント ${comments} 件`, age && `作成: ${age}`].filter(Boolean).join('、')}
         style={{ paddingHorizontal: 16, paddingVertical: 14, gap: 6 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8 }}>
@@ -47,7 +47,7 @@ export function KanbanTaskCard({ task, onPress }: { task: KanbanTask; onPress: (
           {!!age && <Text style={meta}>{age}</Text>}
         </View>
         <Text style={{ ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>{title}</Text>
-        {!!reason && <Text numberOfLines={2} style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{reason}</Text>}
+        {!!blockedHint && <Text numberOfLines={2} style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{blockedHint}</Text>}
         <View style={{ marginTop: 2, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 4 }}>
           <View style={[pair, { flexGrow: 1 }]}>
             <AppIcon name="user-round" size={15} color={theme.fg2} />

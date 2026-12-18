@@ -7,8 +7,8 @@ import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { ActionError, KanbanLoadState, KeyboardSpace, Options, PropertyRow, TaskFields } from './KanbanParts';
 import { statusName, TaskStatus } from './KanbanTaskCard';
 import { KanbanTaskEditor } from './KanbanTaskEditor';
-import { isRunning, manualStatusOptions, taskTimeLabel } from './logic';
-import type { KanbanActionResult, KanbanComment, KanbanEvent, KanbanRun, KanbanTask } from './types';
+import { currentBlockReason, isRunning, manualStatusOptions, taskTimeLabel } from './logic';
+import type { KanbanActionResult, KanbanComment, KanbanRun, KanbanTask } from './types';
 import { useKanbanTask } from './useKanban';
 
 type Props = { slug: string; id: string; names: string[]; visible: boolean; onClose: () => void };
@@ -30,13 +30,6 @@ export function KanbanTaskSheet(props: Props) {
       confirmLabel="破棄" confirmIcon="trash-2" onCancel={() => setDiscard(false)}
       onConfirm={() => { setDiscard(false); setComment(''); props.onClose(); }} />
   </BottomSheet>;
-}
-
-function blockReason(task: KanbanTask, events: KanbanEvent[]) {
-  if (task.status !== 'blocked') return null;
-  const blocked = events.filter(event => event.kind === 'blocked').sort((a, b) => b.id - a.id)[0];
-  const reason = blocked?.payload?.reason ?? blocked?.payload?.block_reason;
-  return task.blockReason || (typeof reason === 'string' && reason) || task.latestSummary;
 }
 
 // Mounted inside BottomSheet: closing the sheet also unregisters its detail refresh listener.
@@ -67,7 +60,7 @@ function TaskDetail({ slug, id, names, onClose, comment, setComment, busy, setBu
   };
   if (!task || detail.unavailable) return <ScrollView contentContainerStyle={centered}><KanbanLoadState {...detail} /></ScrollView>;
   const options = manualStatusOptions(task.status);
-  const reason = blockReason(task, events);
+  const reason = currentBlockReason(task, events);
   const off = busy || refreshing;
   const meta = { ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const text = { ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg };
@@ -97,7 +90,7 @@ function TaskDetail({ slug, id, names, onClose, comment, setComment, busy, setBu
         </View>}
         <TaskFields names={names} assignee={task.assignee} priority={task.priority} running={isRunning(task)} disabled={off}
           onAssign={name => void change(() => detail.assign(name))} onPriority={priority => void change(() => detail.updateTask({ priority }))} />
-        {([['本文', task.body], ['最新の要約', task.latestSummary !== reason && task.latestSummary], ['結果', task.result]] as const)
+        {([['本文', task.body], ['最新の要約', task.latestSummary], ['結果', task.result]] as const)
           .map(([label, value]) => value ? <View key={label}>
             <SectionLabel inset={4} style={heading}>{label}</SectionLabel>
             <Text selectable style={[text, { paddingHorizontal: 4 }]}>{value}</Text>
