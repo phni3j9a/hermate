@@ -6,6 +6,11 @@ import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import CalendarClock from 'lucide-react-native/icons/calendar-clock';
 import Puzzle from 'lucide-react-native/icons/puzzle';
+import Blocks from 'lucide-react-native/icons/blocks';
+import Files from 'lucide-react-native/icons/files';
+import CodeXml from 'lucide-react-native/icons/code-xml';
+import Table2 from 'lucide-react-native/icons/table-2';
+import FileText from 'lucide-react-native/icons/file-text';
 import Bell from 'lucide-react-native/icons/bell';
 import Cpu from 'lucide-react-native/icons/cpu';
 import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
@@ -33,6 +38,7 @@ import { useTheme } from '../../theme';
 
 const extra = { star: Star, pencil: Pencil, copy: Copy, folder: Folder, 'folder-plus': FolderPlus, 'trash-2': Trash2,
   'calendar-clock': CalendarClock, puzzle: Puzzle, bell: Bell, cpu: Cpu, 'sliders-horizontal': SlidersHorizontal,
+  blocks: Blocks, files: Files, 'code-xml': CodeXml, 'table-2': Table2, 'file-text': FileText,
   dices: Dices, image: Image, camera: Camera, sparkles: Sparkles, info: Info, history: History, 'arrow-up-left': ArrowUpLeft,
   'circle-x': CircleX, 'search-x': SearchX, 'rotate-cw': RotateCw, 'shield-alert': ShieldAlert, 'message-circle-question': MessageCircleQuestion,
   square: Square, inbox: Inbox, 'circle-stop': CircleStop, brain: Brain, 'brain-circuit': BrainCircuit, waypoints: Waypoints, zap: Zap };
