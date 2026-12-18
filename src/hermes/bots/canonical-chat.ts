@@ -3,6 +3,9 @@ import type { CanonicalSnapshot, TranscriptMessage } from '../vendor/gateway-con
 import { splitAttachments, type Attachment } from '../../features/chat/logic/attachments';
 import { transcriptText } from '../../features/chat/logic/thread';
 import { terminalExitCode, toolArgs } from '../../features/chat/thread/format';
+import {
+  memoryNoteFor, memoryNoteFromTool, type MemoryNote,
+} from '../../features/memory/memory-note';
 import { canonicalIds } from './roster';
 
 export interface ChatDeps {
@@ -41,8 +44,9 @@ export function parseRoutineDelivery(text: string): RoutineDelivery | null {
   const jobName = /scheduled routine "([^"]+)"/i.exec(line)?.[1] ?? '';
   return { jobName, title: jobName || 'ルーティン', body: rest.join('\n').trim() };
 }
-/** The two independent Bot Chat display toggles (Settings > 表示). Defaults are both off. */
-export interface ChatDisplayOptions { showToolCalls: boolean; showThinking: boolean }
+/** The Bot Chat display toggles (Settings > 表示). Defaults are all off; `showMemoryUpdates` is
+ *  optional so older option objects stay valid and OFF matches the pre-#182 behaviour. */
+export interface ChatDisplayOptions { showToolCalls: boolean; showThinking: boolean; showMemoryUpdates?: boolean }
 export const DISPLAY_OFF: ChatDisplayOptions = { showToolCalls: false, showThinking: false };
 export interface ToolItem {
   key: string; name: string; label: string; done: boolean; failed?: boolean;
@@ -62,7 +66,8 @@ export type ChatItem =
   | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[]; /** shown as its invocation (`/work …`) */ skill?: true }
   // `tools` / `thinking` only exist when their toggle is on and the turn has content. `metaOnly`: no answer text at
   // all (an interrupted tool/reasoning-only turn); `key` is `meta:<row>` and never a branch/regenerate anchor.
-  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools?: ToolItem[]; thinking?: string; thinkingDone?: boolean; metaOnly?: true; live?: boolean; status?: string }
+  // `memoryNotes` (#182) is independent of the tool toggle: successful memory/skill_manage completions only.
+  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; tools?: ToolItem[]; thinking?: string; thinkingDone?: boolean; memoryNotes?: MemoryNote[]; metaOnly?: true; live?: boolean; status?: string }
   | { kind: 'notice'; key: string; text: string; ts?: number };
 function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
@@ -75,6 +80,7 @@ export function rowReasoning(r: TranscriptMessage): string {
 }
 export function classifyRow(r: TranscriptMessage, opts: ChatDisplayOptions = DISPLAY_OFF): 'user' | 'assistant' | 'tool' | 'routine' | 'notice' | 'skip' {
   const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
+  const showMemory = opts?.showMemoryUpdates === true;
   if (r.row_kind === 'compaction') return 'skip';
   if (r.role === 'user') {
     const meta = r.display_metadata;
@@ -87,7 +93,17 @@ export function classifyRow(r: TranscriptMessage, opts: ChatDisplayOptions = DIS
     if (showThinking && rowReasoning(r)) return 'assistant';
     return 'skip';
   }
-  return r.role === 'tool' && showTools ? 'tool' : 'skip';
+  if (r.role === 'tool') {
+    if (showTools) return 'tool';
+    // A successful memory/skill_manage result is visible even with tool calls hidden (it yields a note).
+    if (showMemory) {
+      const name = typeof r.name === 'string' && r.name ? r.name
+        : typeof r.tool_name === 'string' && r.tool_name ? r.tool_name : '';
+      if (memoryNoteFromTool(name, r.args, r)) return 'tool';
+    }
+    return 'skip';
+  }
+  return 'skip';
 }
 /** A page of hidden tool activity can't trigger the list's onEndReached. Read through to a visible row. */
 export async function readChatPage(read: (cursor?: string) => Promise<{
@@ -120,12 +136,13 @@ export function mergeTranscriptPage(oldRows: TranscriptMessage[], page: Transcri
 
 export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatDisplayOptions = DISPLAY_OFF): ChatItem[] {
   const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
+  const showMemory = opts?.showMemoryUpdates === true;
   const items: ChatItem[] = [];
   const calls = new Map<string, Record<string, unknown>>();
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
   let lastDay = '', bot: Extract<ChatItem, { kind: 'bot' }> | undefined;
-  interface Turn { tools: ToolItem[]; thinking: string; firstKey?: string; firstTs?: number }
-  let turn: Turn = { tools: [], thinking: '' };
+  interface Turn { tools: ToolItem[]; thinking: string; memoryNotes: MemoryNote[]; firstKey?: string; firstTs?: number }
+  let turn: Turn = { tools: [], thinking: '', memoryNotes: [] };
   const markMetaRow = (key: string, ts?: number) => {
     if (turn.firstKey !== undefined) return;
     turn.firstKey = key;
@@ -135,6 +152,7 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatD
     if (!bot) return;
     if (showTools && turn.tools.length) bot.tools = turn.tools;
     if (showThinking && turn.thinking) bot.thinking = turn.thinking;
+    if (showMemory && turn.memoryNotes.length) bot.memoryNotes = turn.memoryNotes;
   };
   /** An unmatched call is done-without-output once any later row follows it; only a call at the end stays running. */
   const finishUnmatched = () => {
@@ -145,14 +163,15 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatD
   /** Close the current turn. At a real boundary, assistant tool calls with no stored tool row become done-without-output. */
   const endTurn = (boundary: boolean) => {
     if (boundary) finishUnmatched();
-    if (!bot && ((showTools && turn.tools.length) || (showThinking && turn.thinking))) {
+    if (!bot && ((showTools && turn.tools.length) || (showThinking && turn.thinking) || (showMemory && turn.memoryNotes.length))) {
       const item: Extract<ChatItem, { kind: 'bot' }> = { kind: 'bot', key: `meta:${turn.firstKey ?? 'turn'}`, ts: turn.firstTs, text: '', metaOnly: true };
       if (showTools && turn.tools.length) item.tools = turn.tools;
       if (showThinking && turn.thinking) item.thinking = turn.thinking;
+      if (showMemory && turn.memoryNotes.length) item.memoryNotes = turn.memoryNotes;
       items.push(item);
     } else if (bot) syncBot();
     bot = undefined;
-    turn = { tools: [], thinking: '' };
+    turn = { tools: [], thinking: '', memoryNotes: [] };
     calls.clear();
   };
   rows.forEach((r, i) => {
@@ -200,10 +219,19 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatD
       const label = labelText || context || name;
       const output = transcriptText(r) || (typeof r.output === 'string' && r.output) || (typeof r.error === 'string' && r.error) || '';
       const args = r.args ?? call?.arguments;
-      const item: ToolItem = { key: toolKey, name, label, done: true, ...(args !== undefined && { args }), ...toolResult(name, output, r) };
-      const at = turn.tools.findIndex((t) => t.key === toolKey);
-      if (at < 0) turn.tools.push(item); else turn.tools[at] = item;
-      markMetaRow(key, ts);
+      if (showTools) {
+        const item: ToolItem = { key: toolKey, name, label, done: true, ...(args !== undefined && { args }), ...toolResult(name, output, r) };
+        const at = turn.tools.findIndex((t) => t.key === toolKey);
+        if (at < 0) turn.tools.push(item); else turn.tools[at] = item;
+        markMetaRow(key, ts);
+      }
+      if (showMemory) {
+        const note = memoryNoteFor(toolKey, name, args, r);
+        if (note) {
+          if (!turn.memoryNotes.some((existing) => existing.key === note.key)) turn.memoryNotes.push(note);
+          markMetaRow(key, ts);
+        }
+      }
       syncBot();
       return;
     }

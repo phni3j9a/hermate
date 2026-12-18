@@ -5,9 +5,7 @@ import type {
   UsageAnalyticsDailyRow, UsageAnalyticsModelRow, UsageAnalyticsResponse, UsageAnalyticsTotals,
 } from '../../features/usage/types';
 import { canSetStatus } from '../../features/kanban/logic';
-import {
-  appendRow, bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
-} from './data';
+import { appendRow, bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation } from './data';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
@@ -465,9 +463,158 @@ function seedDemoExecution(): DemoExecutionState {
   };
 }
 
+// ---------------------------------------------------------------- Memory & learning demo state (#182)
+
+interface DemoLearningSkill {
+  name: string; category: string; content: string; useCount: number; state: string;
+  createdBy: string; pinned: boolean; timestamp: number; related: string[]; keywords: string[];
+}
+interface DemoLearningMemory {
+  source: 'memory' | 'profile'; content: string; timestamp: number;
+}
+interface DemoLearningState {
+  skills: DemoLearningSkill[];
+  memories: DemoLearningMemory[];
+}
+const DEMO_MEMORY_LIMITS: Record<'memory' | 'profile', number> = { memory: 2200, profile: 1375 };
+const learningHttpError = (status: number, detail: string) =>
+  Object.assign(Error(`HTTP ${status}`), { status, detail });
+
+/** Demo-only 12-hex content fingerprint (stands in for the server's sha256[:12] memory id part). */
+function demoLearningFingerprint(content: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  const text = content.trim();
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).slice(0, 12);
+}
+
+function demoMemoryTitle(content: string): string {
+  const first = content.trim().split(/\r?\n/)[0]?.trim().replace(/^#+\s*/, '').trim() ?? '';
+  return first.length > 80 ? `${first.slice(0, 80)}…` : first;
+}
+
+function demoSkillContent(name: string, category: string, summary: string, body: string): string {
+  return [
+    '---', `name: ${name}`, `description: ${summary}`, `category: ${category}`, '---', '', `# ${summary}`, '', body,
+  ].join('\n');
+}
+
+function seedDemoLearning(): DemoLearningState {
+  const t = now();
+  return {
+    skills: [
+      { name: 'moon-library-guide', category: 'library', useCount: 7, state: 'active', createdBy: 'agent', pinned: true,
+        timestamp: t - 7200, related: ['star-storytelling', 'lunar-calendar-check'],
+        keywords: ['図書館', '来館', '案内', '開館', '読み聞かせ'],
+        content: demoSkillContent('moon-library-guide', 'library', '月面図書館の案内手順',
+          '来館者にはまず星図コーナーを案内し、金曜の夜の読み聞かせ会は 19:00 開始と伝える。\n閉架書庫は司書室で鍵を借りる。') },
+      { name: 'star-storytelling', category: 'library', useCount: 4, state: 'active', createdBy: 'agent', pinned: false,
+        timestamp: t - 5400, related: ['moon-library-guide', 'stargazing-etiquette'],
+        keywords: ['読み聞かせ', '絵本', '星', 'ランタン'],
+        content: demoSkillContent('star-storytelling', 'library', '星の絵本の読み聞かせ会',
+          '月の石のランタンの下で星の絵本を読む。持ち物は星図と温かいココア。\n読み終えたら星図コーナーへ案内する。') },
+      { name: 'lunar-calendar-check', category: 'operations', useCount: 2, state: 'active', createdBy: 'learn', pinned: false,
+        timestamp: t - 3600, related: ['moon-library-guide'],
+        keywords: ['予定', 'カレンダー', '金曜', '開館', '催し'],
+        content: demoSkillContent('lunar-calendar-check', 'operations', '月面の催し予定を確認する',
+          '開館予定と週末の催しを月面カレンダーで確認する。金曜の夜は読み聞かせ会がある。') },
+      { name: 'stargazing-etiquette', category: 'events', useCount: 1, state: 'active', createdBy: 'agent', pinned: false,
+        timestamp: t - 1800, related: ['star-storytelling'],
+        keywords: ['観察', '望遠鏡', '天体', '星空'],
+        content: demoSkillContent('stargazing-etiquette', 'events', '星空観察会のマナー',
+          '望遠鏡は順番にのぞき、天体観察の間はライトを消す。星空の案内は静かに行う。') },
+    ],
+    memories: [
+      { source: 'memory', timestamp: t - 8000,
+        content: '月面図書館の開館時間は毎日 10:00〜18:00（月曜休館）。\n金曜の夜は 19:00 から読み聞かせ会を開く。' },
+      { source: 'memory', timestamp: t - 8000,
+        content: '星空ピクニックの持ち物は、星図・月の石のランタン・温かいココア。' },
+      { source: 'memory', timestamp: t - 8000,
+        content: '案内ツアーは星図コーナーから始めると館内の移動が少ない。' },
+      { source: 'memory', timestamp: t - 8000,
+        content: '閉架書庫の鍵は司書室の棚にあり、貸出時は利用者カードを確認する。' },
+      { source: 'profile', timestamp: t - 8000,
+        content: '利用者は日本語で話し、簡潔な案内を好む。' },
+      { source: 'profile', timestamp: t - 8000,
+        content: '星の絵本と月面のお菓子が好き。' },
+    ],
+  };
+}
+
+interface DemoLearningCard {
+  source: 'memory' | 'profile'; index: number; id: string; title: string; body: string;
+  timestamp: number; fingerprint: string;
+}
+
+function demoLearningCards(state: DemoLearningState): DemoLearningCard[] {
+  return state.memories.map((entry, index) => {
+    const fingerprint = demoLearningFingerprint(entry.content);
+    return {
+      source: entry.source, index, id: `memory:${entry.source}:${index}:${fingerprint}`,
+      title: demoMemoryTitle(entry.content), body: entry.content.slice(0, 1200),
+      timestamp: entry.timestamp + index, fingerprint,
+    };
+  });
+}
+
+function demoSkillEdges(state: DemoLearningState): { source: string; target: string }[] {
+  const present = new Set(state.skills.map((skill) => skill.name));
+  const edges: { source: string; target: string }[] = [];
+  const seen = new Set<string>();
+  for (const skill of state.skills) {
+    for (const target of skill.related) {
+      if (!present.has(target) || target === skill.name) continue;
+      const a = skill.name < target ? skill.name : target;
+      const b = skill.name < target ? target : skill.name;
+      const key = `${a}\u0000${b}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push({ source: a, target: b });
+    }
+  }
+  return edges;
+}
+
+function demoMemorySkillEdges(state: DemoLearningState, cards: DemoLearningCard[]): { source: string; target: string }[] {
+  const edges: { source: string; target: string }[] = [];
+  for (const card of cards) {
+    const text = `${card.title}\n${card.body}`;
+    const scored = state.skills
+      .map((skill) => ({
+        skill,
+        score: skill.keywords.reduce((sum, keyword) => sum + (text.includes(keyword) ? 1 : 0), 0)
+          + (text.includes(skill.name) ? 6 : 0),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name))
+      .slice(0, 4);
+    for (const { skill } of scored) edges.push({ source: card.id, target: skill.name });
+  }
+  return edges;
+}
+
+function locateDemoMemory(state: DemoLearningState, id: string): DemoLearningCard | null {
+  const cards = demoLearningCards(state);
+  const exact = cards.find((card) => card.id === id);
+  if (exact) return exact;
+  // Legacy id without fingerprint (`memory:<source>:<index>`) resolves by position, like the server.
+  const parts = id.split(':');
+  if (parts.length === 3 && parts[0] === 'memory' && (parts[1] === 'memory' || parts[1] === 'profile')) {
+    const index = Number(parts[2]);
+    const card = Number.isInteger(index) ? cards[index] : undefined;
+    if (card && card.source === parts[1]) return card;
+  }
+  return null;
+}
+
 export class DemoBackend {
   readonly runtime = runtime;
   private chats = fixtures();
+  private learning = new Map<string, DemoLearningState>();
   private demoExecution: DemoExecutionState = seedDemoExecution();
   private delegationPaused = false;
   private serial = 0;
@@ -485,6 +632,7 @@ export class DemoBackend {
     for (const [name, , description] of bots) {
       this.profileState.set(name, { model, provider, description, metaRev: 0 });
       this.reasoning.set(name, 'medium');
+      this.learning.set(name, seedDemoLearning());
     }
     this.jobs = jobFixtures.map((j) => {
       const run = this.chat(j.runId);
@@ -590,6 +738,15 @@ export class DemoBackend {
           output: '閉架目録は見つかりませんでした', failed: true, exitCode: 2 },
       ],
     };
+    // #182: a plausible live memory update when the user explicitly asks to remember something.
+    if (/覚えて|メモして|記憶して|忘れないで|保存して/.test(text)) {
+      const memoryArgs = { target: 'memory', operations: [{ action: 'add', content: text.trim().slice(0, 120) }] };
+      script.tools.push({
+        id: `${stamp}-memory`, name: 'memory', label: 'メモリを更新', args: memoryArgs,
+        progress: 'メモリに保存しています',
+        output: JSON.stringify({ success: true, done: true, target: 'memory', message: 'Entry added.', entry_count: 5 }),
+      });
+    }
     this.scripts.set(c.id, script);
     const steps: (() => void)[] = [];
     const half = Math.ceil(script.reasoning.length / 2);
@@ -1443,6 +1600,136 @@ export class DemoBackend {
     throw kanbanHttpError(404);
   }
 
+  private learningState(profile: string): DemoLearningState {
+    const state = this.learning.get(profile);
+    if (!state) throw learningHttpError(404, 'Unknown profile');
+    return state;
+  }
+
+  private learningGraphPayload(state: DemoLearningState) {
+    const cards = demoLearningCards(state);
+    const skillEdges = demoSkillEdges(state);
+    const memoryEdges = demoMemorySkillEdges(state, cards);
+    const nodes = [
+      ...state.skills.map((skill) => ({
+        id: skill.name, label: skill.name, kind: 'skill', timestamp: skill.timestamp,
+        category: skill.category, useCount: skill.useCount, state: skill.state,
+        createdBy: skill.createdBy, pinned: skill.pinned,
+      })),
+      ...cards.map((card) => ({
+        id: card.id, label: card.title, kind: 'memory', memorySource: card.source,
+        timestamp: card.timestamp, category: 'memory', useCount: 0, state: 'active',
+        createdBy: 'memory', pinned: false,
+      })),
+    ];
+    const counts = new Map<string, number>();
+    for (const skill of state.skills) counts.set(skill.category, (counts.get(skill.category) ?? 0) + 1);
+    if (cards.length) counts.set('memory', cards.length);
+    const clusters = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([category, count]) => ({ category, count }));
+    const linked = new Set(skillEdges.flatMap((edge) => [edge.source, edge.target]));
+    return {
+      nodes,
+      edges: [...skillEdges, ...memoryEdges],
+      clusters,
+      memory: cards.map((card) => ({
+        source: card.source, timestamp: card.timestamp, title: card.title, body: card.body,
+        fingerprint: card.fingerprint,
+      })),
+      stats: {
+        nodes: state.skills.length,
+        related_edges: skillEdges.length,
+        edges_per_node: Math.round((skillEdges.length / (state.skills.length || 1)) * 1000) / 1000,
+        linked_nodes: linked.size,
+        isolated_pct: state.skills.length
+          ? Math.round((1000 * (state.skills.length - linked.size)) / state.skills.length) / 10 : 0,
+        categories: clusters.length,
+        agent_created: state.skills.filter((skill) => skill.createdBy === 'agent').length,
+        used: state.skills.filter((skill) => skill.useCount > 0).length,
+        top_categories: clusters.slice(0, 8).map((cluster) => [cluster.category, cluster.count]),
+        memory_nodes: cards.length,
+        memory_skill_edges: memoryEdges.length,
+        learned_skills: state.skills.length,
+      },
+    };
+  }
+
+  private learningHttp(route: string, method: string, params: URLSearchParams, init?: RequestInit): unknown {
+    const parseBody = (): Record<string, unknown> => {
+      if (!init?.body) return {};
+      try {
+        const parsed: unknown = JSON.parse(String(init.body));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('bad body');
+        return parsed as Record<string, unknown>;
+      } catch {
+        throw learningHttpError(400, 'Invalid JSON body');
+      }
+    };
+    if (route === '/api/learning/graph') {
+      if (method !== 'GET') throw learningHttpError(405, 'Method Not Allowed');
+      return this.learningGraphPayload(this.learningState(params.get('profile') ?? 'default'));
+    }
+    if (route !== '/api/learning/node') throw learningHttpError(404, 'not found');
+    if (method === 'GET') {
+      const state = this.learningState(params.get('profile') ?? 'default');
+      const id = params.get('id') ?? '';
+      const skill = state.skills.find((entry) => entry.name === id);
+      if (skill) return { ok: true, kind: 'skill', id: skill.name, label: skill.name, content: skill.content };
+      const memory = locateDemoMemory(state, id);
+      if (memory) {
+        const entry = state.memories[memory.index];
+        return { ok: true, kind: 'memory', id: memory.id, label: memory.title, content: entry.content };
+      }
+      if (id.startsWith('memory:')) throw learningHttpError(404, 'memory node id is stale — refresh the graph');
+      throw learningHttpError(404, `skill '${id}' not found`);
+    }
+    if (method !== 'PUT' && method !== 'DELETE') throw learningHttpError(405, 'Method Not Allowed');
+    const body = parseBody();
+    const bodyProfile = typeof body.profile === 'string' && body.profile ? body.profile : undefined;
+    const state = this.learningState(bodyProfile ?? params.get('profile') ?? 'default');
+    const id = typeof body.id === 'string' ? body.id : '';
+    if (!id) throw learningHttpError(400, 'id is required');
+    if (id.startsWith('memory:')) {
+      const memory = locateDemoMemory(state, id);
+      if (method === 'DELETE') {
+        if (!memory) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
+        const entry = state.memories[memory.index];
+        state.memories.splice(memory.index, 1);
+        return { ok: true, message: `deleted memory from ${entry.source === 'memory' ? 'MEMORY.md' : 'USER.md'}` };
+      }
+      if (!memory) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
+      if (typeof body.content !== 'string') throw learningHttpError(400, 'content is required');
+      const content = body.content.trim();
+      if (!content) throw learningHttpError(400, 'empty memory — use delete to remove it');
+      const entry = state.memories[memory.index];
+      const updated = state.memories
+        .map((item, index) => (item.source === entry.source ? (index === memory.index ? content : item.content) : null))
+        .filter((item): item is string => item !== null);
+      const total = updated.join('\n§\n').length;
+      const limit = DEMO_MEMORY_LIMITS[entry.source];
+      if (total > limit) {
+        throw learningHttpError(400, `Replacement would put memory at ${total}/${limit} chars. Shorten the new content.`);
+      }
+      state.memories[memory.index] = { ...entry, content };
+      return { ok: true, message: `updated memory in ${entry.source === 'memory' ? 'MEMORY.md' : 'USER.md'}` };
+    }
+    const at = state.skills.findIndex((entry) => entry.name === id);
+    if (at < 0) throw learningHttpError(400, `skill '${id}' not found`);
+    const skill = state.skills[at];
+    if (method === 'DELETE') {
+      if (skill.pinned) {
+        throw learningHttpError(400, `'${skill.name}' is pinned — unpin it first (hermes curator unpin ${skill.name})`);
+      }
+      state.skills.splice(at, 1);
+      return { ok: true, message: `archived '${skill.name}' — restore with: hermes curator restore ${skill.name}` };
+    }
+    if (typeof body.content !== 'string') throw learningHttpError(400, 'content is required');
+    if (!body.content.trim()) throw learningHttpError(400, 'Skill content cannot be empty.');
+    skill.content = body.content;
+    return { ok: true, message: `updated '${skill.name}'` };
+  }
+
   http(path: string, init?: RequestInit): Response {
     const method = (init?.method ?? 'GET').toUpperCase();
     const [route, query] = path.split('?'), params = new URLSearchParams(query);
@@ -1450,6 +1737,9 @@ export class DemoBackend {
     const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
     if (route === '/api/plugins/kanban' || route.startsWith('/api/plugins/kanban/')) {
       return json(this.kanbanHttp(route, method, params, init));
+    }
+    if (route === '/api/learning/graph' || route === '/api/learning/node') {
+      return json(this.learningHttp(route, method, params, init));
     }
     if (method === 'PUT' && route === '/api/config') {
       const body = init?.body ? JSON.parse(String(init.body)) as { config?: { agent?: { reasoning_effort?: unknown } } } : undefined;

@@ -110,6 +110,18 @@ export function fixtures() {
   appendRow(guide, { role: 'tool', tool_call_id: 'demo-guide-missing', name: 'terminal', context: '閉架目録を確認',
     args: { command: 'cat /moon/library/閉架目録.txt' }, text: '閉架目録は見つかりませんでした', is_error: true, exit_code: 2 });
   appendRow(guide, { role: 'assistant', text: '金曜の夜は、月の石のランタンの下で読み聞かせ会が開かれます。閉架目録は見つかりませんでした。' });
+  // #182: a successful memory tool call in history so the inline "記憶を更新しました" note is demoable.
+  const picnic = conversation('demo-picnic', '星空ピクニック', ['持ち物を教えて。', '星図、月の石のランタン、温かいココアを用意しましょう。'], 'default', false, 86400);
+  const picnicMemoryArgs = {
+    target: 'memory',
+    operations: [{ action: 'add', content: '星空ピクニックの持ち物は、星図・月の石のランタン・温かいココア。' }],
+  };
+  appendRow(picnic, { role: 'assistant', text: '', timestamp: picnic.started_at + 2, tool_calls: [
+    { id: 'demo-picnic-memory', function: { name: 'memory', arguments: JSON.stringify(picnicMemoryArgs) } },
+  ] });
+  appendRow(picnic, { role: 'tool', tool_call_id: 'demo-picnic-memory', name: 'memory', context: '持ち物メモを保存',
+    args: picnicMemoryArgs, timestamp: picnic.started_at + 3, text: JSON.stringify({ success: true, done: true, target: 'memory',
+      message: 'Entry added.', entry_count: 4, usage: { memory: 62 }, note: 'Write saved.' }) });
   const chats = [
     // default — 月面図書館
     approval,
@@ -117,7 +129,7 @@ export function fixtures() {
       '星の絵本を探しています。', '『ほうき星の郵便屋さん』はいかがですか？ 月面図書館の新刊です。',
       '夜の読み聞かせ会はありますか？', '毎週金曜の夜に月の石のランタンの下で開いています。',
     ], 'default', false, 600),
-    conversation('demo-picnic', '星空ピクニック', ['持ち物を教えて。', '星図、月の石のランタン、温かいココアを用意しましょう。'], 'default', false, 86400),
+    picnic,
     conversation('demo-archive-shelf', '月面書架の整理メモ', [
       '返却期限の過ぎた本は？', '『月のうさぎの手紙』と『銀河鉄道の栞』を書架に戻しましょう。',
     ], 'default', false, 3 * 86400, { archived: true }),
