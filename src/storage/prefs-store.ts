@@ -37,6 +37,10 @@ export interface Prefs {
   pushRelayUrl: string | null;
   /** Open the chat's live panel automatically when the agent starts Computer Use or the built-in browser. */
   liveAutoOpen: boolean;
+  /** Show tool calls (args / output) in individual Agent chats, live and from history. */
+  showToolCalls: boolean;
+  /** Show the model's reasoning (Thinking) in individual Agent chats, live and from history. */
+  showThinking: boolean;
   /** ★ models, in the order the model popover shows them. */
   favoriteModels: ModelRef[];
   /** Models kept under 「ほかの N 件を表示」 in the model picker. */
@@ -58,6 +62,8 @@ export const DEFAULT_PREFS: Prefs = {
   pushPreviewEnabled: true,
   pushRelayUrl: null,
   liveAutoOpen: true,
+  showToolCalls: false,
+  showThinking: false,
   favoriteModels: [],
   hiddenModels: [],
   hiddenProviders: [],
@@ -97,6 +103,8 @@ export function loadPrefs(): Promise<Prefs> {
         hubCardOrder: normalizeHubCardOrder(saved.hubCardOrder),
         onboardingSeen: saved.onboardingSeen === true,
         liveAutoOpen: saved.liveAutoOpen !== false,
+        showToolCalls: saved.showToolCalls === true,
+        showThinking: saved.showThinking === true,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
         favoriteModels: sanitizeRefs(saved.favoriteModels),
         hiddenModels: sanitizeRefs(saved.hiddenModels),

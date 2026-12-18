@@ -3,6 +3,7 @@ import type { CanonicalPendingAdmission, CanonicalSnapshot, TranscriptMessage } 
 import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import type { Confirmation } from '../chat/logic/submission';
 import { claimPending, queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
+import { DISPLAY_OFF, type ChatDisplayOptions } from '../../hermes/bots/canonical-chat';
 import { liveFrame, newLive, type Live, type Loose } from './live-turn';
 import { liveStatusText } from './live-status';
 
@@ -18,15 +19,15 @@ export type Tail = ({ t: 'live' } & Live) | Mine
 export const tailKey = (x: Tail) => x.t === 'command' ? x.item.id : x.t === 'live' ? 'l:' + x.id : x.t + ':' + x.key;
 
 /** Background subagents outlive their turn. Don't attribute unscoped frames to another admission. */
-export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number): Tail[] {
+export function frameTail(tail: Tail[], id: string | undefined, type: string, p: Loose, ts: number, opts: ChatDisplayOptions = DISPLAY_OFF): Tail[] {
   if (!id) return tail;
   const i = tail.findIndex((x) => x.t === 'live' && x.id === id);
   const previous = tail[i];
   if (previous?.t !== 'live') {
     if (type === 'status.update' && p.kind !== 'compacting') return tail;
-    return [...tail, { ...liveFrame(newLive(id, ts), type, p), t: 'live' }];
+    return [...tail, { ...liveFrame(newLive(id, ts), type, p, ts * 1000, opts), t: 'live' }];
   }
-  const next = liveFrame(previous, type, p);
+  const next = liveFrame(previous, type, p, ts * 1000, opts);
   if (next === previous) return tail;
   const result = tail.slice();
   result[i] = { ...next, t: 'live' };
@@ -36,7 +37,9 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
 export function liveItem(l: Live) {
   if (l.done && !l.text.trim()) return null;
   return { kind: 'bot' as const, key: 'live:' + l.id, ts: l.ts, text: l.text, live: !l.done,
-    status: l.done ? undefined : liveStatusText(l) };
+    status: l.done ? undefined : liveStatusText(l),
+    ...(l.detailTools?.length ? { tools: l.detailTools } : {}),
+    ...(l.thinking !== undefined && l.thinking !== '' ? { thinking: l.thinking, thinkingDone: l.thinkingDone === true } : {}) };
 }
 
 /** A complete pending list replaces reservations. message.start can precede the started row, so insert

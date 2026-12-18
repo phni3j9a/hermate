@@ -6,6 +6,7 @@ import { DemoBackend } from '../src/hermes/demo/backend';
 import * as chat from '../src/features/chat/logic/api';
 import { canonicalIds } from '../src/hermes/bots/roster';
 import { classifyRow, buildChatItems } from '../src/hermes/bots/canonical-chat';
+import { liveFrame, newLive } from '../src/features/bots/live-turn';
 import { sideChatRows } from '../src/features/bots/conversation';
 import { branchItems } from '../src/features/bots/branch-logic';
 import { branchTarget } from '../src/features/chat/logic/branch';
@@ -34,6 +35,26 @@ const byName = (name: string) => {
   assert(row, `missing profile ${name}`);
   return row;
 };
+
+// #168: the default Agent's canonical history has reasoning and one succeeded and one failed tool call.
+{
+  const mainId = canonicalIds(byName('default'))[0];
+  const mainRows = (await chat.readChatSnapshot(client, mainId, 'default')).messages ?? [];
+  assert(mainRows.some((r) => r.role === 'assistant' && Array.isArray(r.tool_calls) && typeof r.reasoning === 'string'));
+  const onItems = buildChatItems(mainRows, new Date(), { showToolCalls: true, showThinking: true });
+  const onBot = onItems.filter((i) => i.kind === 'bot').at(-1);
+  assert(onBot?.kind === 'bot');
+  assert.equal(onBot.thinking, '月面図書館の案内板と蔵書目録を確認して、金曜の催しをまとめます。');
+  assert.equal(onBot.tools?.length, 2);
+  const okTool = onBot.tools.find((t) => t.key === 'demo-guide-read');
+  const failTool = onBot.tools.find((t) => t.key === 'demo-guide-missing');
+  assert(okTool && okTool.done && !okTool.failed && okTool.output?.includes('読み聞かせ会'));
+  assert(failTool && failTool.done && failTool.failed && failTool.exitCode === 2);
+  const offBot = buildChatItems(mainRows, new Date()).filter((i) => i.kind === 'bot').at(-1);
+  assert(offBot?.kind === 'bot');
+  assert(!('tools' in offBot) && !('thinking' in offBot));
+  assert.equal(onBot.key, offBot.key, 'the answer row anchors the turn with either toggle');
+}
 
 // --- every Agent has a hidden main chat, ≥2 active side chats and ≥1 archived side chat; cron runs are not listed.
 for (const name of profiles) {
@@ -154,7 +175,7 @@ for (let i = 0; i < 100; i++) {
   await Bun.sleep(40);
 }
 const postRows = (await chat.loadTranscript(client, compressId, undefined, 'default')).rows;
-assert.equal(postRows.length, 5);
+assert.equal(postRows.length, 8); // compaction + 2 kept + user + reasoning/tool row + 2 tool rows + answer
 assert.equal(new Set(postRows.map((r) => r.row_id)).size, postRows.length);
 
 // --- rename / archive / restore / delete on a side chat, and hidden main chats cannot be deleted.
@@ -231,7 +252,7 @@ for (let i = 0; i < 100; i++) {
   await Bun.sleep(40);
 }
 const draftRows = (await chat.loadTranscript(client, draftId, undefined, 'daily-helper')).rows;
-assert.equal(draftRows.length, 2);
+assert.equal(draftRows.length, 5); // user + reasoning/tool row + 2 tool rows + answer
 assert.match(String(draftRows.at(-1)?.text), /オフライン/);
 const draftListed = (await chat.listSessions(client, {}, 'daily-helper')).rows.find((r) => r.id === draftId);
 assert(draftListed);
@@ -320,6 +341,58 @@ assert(grown.messageCount > bento.messageCount);
 assert(sideRowUnread(sideLocal, 'daily-helper', grown));
 assert(sessionUnread(sideLocal, 'daily-helper', grown) > 0);
 assert(!sideRowUnread(sideLocal, 'daily-helper', grown, grown.id));
+
+// #168: a live demo turn streams reasoning + thinking.delta noise + tool success/failure; after completion the
+// stored transcript reproduces the same tools and thinking, and history anchors on the answer row.
+{
+  const mainId = canonicalIds(byName('default'))[0];
+  const beforeRows = (await chat.loadTranscript(client, mainId, undefined, 'default')).rows;
+  const ON = { showToolCalls: true, showThinking: true };
+  const seen: string[] = [];
+  let live = newLive('demo-live', Date.now() / 1000);
+  const offEvents = client.onEvent((event) => {
+    if (event.session_id !== mainId) return;
+    seen.push(event.type);
+    live = liveFrame(live, event.type, (event.payload ?? {}) as never, Date.now(), ON);
+  });
+  try {
+    const sent = await chat.submitPrompt(client, mainId, '金曜の催しをデモで確認', 'demo-live-submit', [], 'default');
+    assert.equal(sent.outcome, 'sent');
+    for (let i = 0; i < 150 && !live.done; i++) await Bun.sleep(40);
+    assert(live.done, 'live demo turn completes');
+    for (let i = 0; i < 100; i++) {
+      const rows = (await chat.loadTranscript(client, mainId, undefined, 'default')).rows;
+      if (rows.length > beforeRows.length + 4 && rows.at(-1)?.role === 'assistant') break;
+      await Bun.sleep(40);
+    }
+    assert(seen.includes('reasoning.delta'));
+    assert(seen.includes('thinking.delta'));
+    assert(seen.includes('tool.start'));
+    assert(seen.includes('tool.progress'));
+    assert(seen.includes('tool.complete'));
+    assert.equal(live.thinking, '月面図書館の案内板と蔵書目録を確認して、返事をまとめます。');
+    assert.doesNotMatch(live.thinking ?? '', /pondering|•‿•/);
+    const liveOk = live.detailTools?.find((t) => t.name === 'read_file');
+    const liveFail = live.detailTools?.find((t) => t.name === 'terminal');
+    assert(liveOk?.done && !liveOk.failed);
+    assert(liveFail?.done && liveFail.failed && liveFail.exitCode === 2);
+    assert.equal(live.detailTools?.length, 2);
+    const afterRows = (await chat.loadTranscript(client, mainId, undefined, 'default')).rows;
+    assert.equal(afterRows.length, beforeRows.length + 5);
+    const afterOn = buildChatItems(afterRows, new Date(), ON);
+    const afterBot = afterOn.filter((i) => i.kind === 'bot').at(-1);
+    assert(afterBot?.kind === 'bot');
+    assert.equal(afterBot.thinking, live.thinking);
+    assert.deepEqual(
+      afterBot.tools?.map((t) => [t.key, t.name, t.label, t.done, !!t.failed, t.exitCode ?? null]),
+      live.detailTools?.map((t) => [t.key, t.name, t.label, t.done, !!t.failed, t.exitCode ?? null]),
+    );
+    const afterOff = buildChatItems(afterRows, new Date()).filter((i) => i.kind === 'bot').at(-1);
+    assert(afterOff?.kind === 'bot');
+    assert(!('tools' in afterOff) && !('thinking' in afterOff));
+    assert.equal(afterBot.key, afterOff.key);
+  } finally { offEvents(); }
+}
 
 client.stopDemo();
 console.log('demo agents: fixtures, search, branch, compress, mutations, models, routines, inbox and unread OK');

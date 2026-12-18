@@ -1,17 +1,24 @@
 import type { ToolLabel } from '../../hermes/vendor/gateway-contract.generated';
+import { DISPLAY_OFF, toolResult, type ChatDisplayOptions, type ToolItem } from '../../hermes/bots/canonical-chat';
+import type { ToolPart } from '../chat/logic/thread';
 import { toolStatusText } from './live-status';
 
 // Keep only sanitized phrases. Completed IDs suppress late progress frames.
 interface Tool { id: string; text?: string; percent?: number }
+export type DetailTool = ToolItem & Partial<Pick<ToolPart, 'progress' | 'startedAt' | 'endedAt'>>;
 export interface Live {
   id: string; text: string; started: boolean; done: boolean; ts: number;
   turnId?: string; segment: number; segStart: number; offset: number; paragraph?: boolean;
   tools: Tool[]; generating?: string; compacting?: boolean; subagents: { id: string; text?: string }[];
+  /** #168: only present once the corresponding display toggle is on and content arrived. */
+  detailTools?: DetailTool[]; thinking?: string; thinkingDone?: boolean;
 }
 export interface Loose {
   text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
   tool_id?: string; name?: string; args?: unknown; args_text?: string | null; kind?: string; status?: string | null;
   labels?: ToolLabel[] | null; percent?: unknown; tool_name?: string | null;
+  context?: string | null; preview?: string; input?: unknown; result_text?: string; summary?: string;
+  result?: unknown; output?: unknown; message?: string; progress?: unknown; error?: string;
   subagent_id?: string | null; delegation_id?: string | null; task_index?: number;
   prompt_id?: string; execution_generation?: number; choices?: string[]; command?: string; description?: string; question?: string; multi_select?: boolean;
   running?: boolean; revision?: number; pending?: unknown; usage?: unknown; provider?: string | null; model?: string | null;
@@ -49,7 +56,29 @@ function reply(l: Live, p: Loose, interim: boolean): Live {
   return { ...l, text, turnId, segment, segStart, offset: start + p.text.length, paragraph: false };
 }
 
-export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
+/** Add or update one live tool detail (kept only while the tool toggle is on). */
+export function upsertTool(tools: DetailTool[], p: Loose, type: string, at: number): DetailTool[] {
+  const key = p.tool_id;
+  if (!key) return tools;
+  const i = tools.findIndex((t) => t.key === key), prev = tools[i];
+  const name = p.name || prev?.name || 'tool';
+  const next: DetailTool = { ...prev, key, name,
+    label: p.labels?.[0]?.text || p.context || p.preview || p.args_text || prev?.label || name,
+    args: p.args ?? p.input ?? p.args_text ?? prev?.args,
+    done: !!prev?.done };
+  if (type === 'tool.start') next.startedAt = at;
+  if (type === 'tool.progress') next.progress = p.message || String(p.percent ?? p.progress ?? '');
+  if (type === 'tool.complete') {
+    const output = p.output ?? p.result;
+    next.done = true; next.endedAt = at;
+    const text = p.result_text || p.summary || (typeof output === 'string' ? output : output != null ? JSON.stringify(output, null, 2) : '') || p.error || '';
+    Object.assign(next, toolResult(name, text, p));
+  }
+  return i < 0 ? [...tools, next] : tools.map((t, j) => j === i ? next : t);
+}
+
+/** Frame `type` applied to the turn (an unknown type, or a tool frame without its id, leaves it as it was). */
+export function liveFrame(l: Live, type: string, p: Loose, at?: number, opts: ChatDisplayOptions = DISPLAY_OFF): Live {
   if (l.done) return l;
   if (type === 'status.update') {
     if (p.kind === 'compacting') return { ...l, compacting: true };
@@ -57,15 +86,25 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
   }
   if (l.compacting) l = { ...l, compacting: false };
   if (l.generating && type.startsWith('message.')) l = { ...l, generating: undefined };
+  const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
+  const endThinking = (next: Live): Live => l.thinking !== undefined && next.thinkingDone !== true ? { ...next, thinkingDone: true } : next;
   switch (type) {
     case 'message.start':
       // a replayed start of a turn already joined (e.g. via its interim) keeps the sealed segments
       if (p.turn_id && p.turn_id === l.turnId) return l.started ? l : { ...l, started: true };
       return { ...l, started: true, turnId: p.turn_id ?? undefined, segment: 0, segStart: l.text.length, offset: 0, paragraph: true };
-    case 'reasoning.delta': case 'thinking.delta': return l;
-    case 'message.interim': case 'message.delta':
-      return reply(l, p, type === 'message.interim');
-    case 'tool.generating': return { ...l, generating: p.name };
+    case 'reasoning.delta': {
+      if (!showThinking || !l.started || typeof p.text !== 'string' || !p.text) return l;
+      // reasoning that resumes after the answer or a tool is a new paragraph of the same fold
+      const thinking = (l.thinkingDone && l.thinking ? l.thinking + '\n\n' : l.thinking ?? '') + p.text;
+      return { ...l, thinking, thinkingDone: false };
+    }
+    case 'thinking.delta': return l; // spinner line / provider notice, never thinking content
+    case 'message.interim': case 'message.delta': {
+      const next = reply(l, p, type === 'message.interim');
+      return next === l ? l : endThinking(next);
+    }
+    case 'tool.generating': return endThinking({ ...l, generating: p.name });
     case 'tool.start': case 'tool.progress': case 'tool.complete': {
       const id = p.tool_id;
       if (!id) return l;
@@ -80,19 +119,25 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
         }
       }
       const tools = prev ? l.tools.map((t) => t === prev ? tool : t) : [...l.tools, tool];
-      return { ...l, tools, generating: name === l.generating ? undefined : l.generating };
+      const next: Live = { ...l, tools, generating: name === l.generating ? undefined : l.generating };
+      if (showTools) next.detailTools = upsertTool(l.detailTools ?? [], p, type, at ?? Date.now());
+      return endThinking(next);
     }
     case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
     case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {
       const id = p.subagent_id || `${p.delegation_id ?? ''}:${p.task_index ?? 0}`;
       const prev = l.subagents.find((s) => s.id === id);
-      if (type === 'subagent.complete') return { ...l, subagents: l.subagents.filter((s) => s !== prev) };
+      if (type === 'subagent.complete') return endThinking({ ...l, subagents: l.subagents.filter((s) => s !== prev) });
       if (prev && !p.tool_name && type !== 'subagent.tool') return l;
       const text = p.tool_name ? toolStatusText(p.tool_name) : undefined;
-      return { ...l, subagents: [...l.subagents.filter((s) => s !== prev), { id, text }] };
+      return endThinking({ ...l, subagents: [...l.subagents.filter((s) => s !== prev), { id, text }] });
     }
-    case 'message.complete':
-      return { ...l, done: true, tools: [], generating: undefined, subagents: [] };
+    case 'message.complete': {
+      const next: Live = { ...l, done: true, tools: [], generating: undefined, subagents: [] };
+      if (l.detailTools !== undefined) next.detailTools = l.detailTools.map((t) => t.done ? t : { ...t, done: true });
+      if (l.thinking !== undefined) next.thinkingDone = true;
+      return next;
+    }
     default: return l;
   }
 }

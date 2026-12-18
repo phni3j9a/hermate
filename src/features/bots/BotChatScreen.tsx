@@ -14,7 +14,7 @@ import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } fro
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
+import { buildChatItems, openCanonicalChat, readChatPage, type ChatDisplayOptions, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -22,6 +22,7 @@ import type { CanonicalPendingAdmission, CanonicalSnapshot, StoredTranscriptResu
 import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
+import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
@@ -410,6 +411,12 @@ interface BotConversationProps {
 
 function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
   const { profile } = conversation;
+  // #168: the two Settings display toggles; frames read the latest through a ref so the listener stays stable.
+  const prefs = usePrefs();
+  const displayOpts = useMemo<ChatDisplayOptions>(() => ({ showToolCalls: prefs.showToolCalls, showThinking: prefs.showThinking }),
+    [prefs.showToolCalls, prefs.showThinking]);
+  const displayOptsRef = useRef(displayOpts);
+  displayOptsRef.current = displayOpts;
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
   const initialKind = initial.kind;
@@ -841,7 +848,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           setBusy(true);
         }
         const ts = Date.now() / 1000;
-        setTail((t) => frameTail(t, id, type, p, ts));
+        setTail((t) => frameTail(t, id, type, p, ts, displayOptsRef.current));
         break;
       }
       case 'message.complete':
@@ -1178,7 +1185,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     else setText((v) => v ? `${value}\n${v}` : value);
   }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash, literal]);
 
-  const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
+  const base = useMemo(() => buildChatItems(rows, new Date(), displayOpts), [rows, displayOpts]);
   baseRef.current = base;
 
   /** Open the long-press sheet for a user message; persisted rows resolve their boundary from a fresh resume
@@ -1322,7 +1329,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const jump = useJumpToLatest(list, reading.props);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
+    return q ? data.flatMap((r, i) => ((r.kind === 'user' || (r.kind === 'bot' && !r.metaOnly)) && r.text.toLowerCase().includes(q) ? [i] : [])) : [];
   }, [query, data]);
   const pos = Math.min(hit, hits.length - 1), index = hits[pos], highlight = data[index]?.key;
   const retryScroll = useRef<ReturnType<typeof setTimeout>>(undefined), retries = useRef(0);
@@ -1351,8 +1358,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // The copy / regenerate row goes under the newest Bot turn once it has finished. A routine's result has no
   // prompt of the person's to send again.
   const { lastBot, regenFrom } = useMemo(() => {
-    const i = data.findIndex((x) => x.kind === 'bot');
-    const botItem = data[i], before = data.slice(i + 1).find((x) => x.kind === 'user' || x.kind === 'bot');
+    const i = data.findIndex((x) => x.kind === 'bot' && !x.metaOnly);
+    const botItem = data[i], before = data.slice(i + 1).find((x) => x.kind === 'user' || (x.kind === 'bot' && !x.metaOnly));
     return { lastBot: botItem?.kind === 'bot' && !botItem.live ? botItem.key : undefined,
       regenFrom: botItem?.kind === 'bot' && !botItem.routine && before?.kind === 'user' ? before : undefined };
   }, [data]);
