@@ -7,6 +7,8 @@ import { StatusDot, Tap } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
+import { useFlash } from '../chat/thread/InputBar';
+import { BrowserNotice } from '../browser/BrowserChrome';
 import { usePreviewPresence } from '../browser/use-preview-presence';
 import type { BrowserSnapshot } from '../browser/store';
 import { displayMountKey, displayOrigin } from '../computer/display-logic';
@@ -47,7 +49,9 @@ export interface ChatLivePanelController {
 }
 
 export function useChatLivePanel({ sessionId, online, conversationId }: ChatLivePanelOptions): ChatLivePanelController {
-  const { focused, covered, snapshot, hasTab } = usePreviewPresence(sessionId);
+  const { focused, covered: locked, snapshot, hasTab } = usePreviewPresence(sessionId);
+  // The fullscreen browser covers the chat like the lock screen: pause the Bot Screen stream, keep the lease.
+  const covered = locked || (!!sessionId && snapshot.shownSessionId === sessionId);
   const [panelRaw, setPanelRaw] = useState<LivePanelState | null>(null);
   const [botSummary, setBotSummary] = useState<BotLiveSummary>(EMPTY_BOT_SUMMARY);
   const onBotSummary = useCallback((next: BotLiveSummary) => {
@@ -154,8 +158,20 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
   const auth = useAuthState();
   const origin = displayOrigin(auth.origin, auth.devAttach);
   const botKey = displayMountKey(profile, origin, auth.username, auth.state);
-  const { panel, botSummary } = live;
+  const { panel, botSummary, snapshot, sessionId } = live;
   const shown = live.engaged && !live.covered;
+
+  // ---- browser notice flash: preview.open errors etc. surface here while the fullscreen browser is closed ----
+  const message = sessionId ? snapshot.notice.get(sessionId) : undefined;
+  const previous = useRef<string | undefined>(message);
+  const { note, flash } = useFlash();
+  const fullPanel = panel?.view === 'full';
+  useEffect(() => {
+    if (message && message !== previous.current && shown && !suppressed && !fullPanel) flash(message);
+    previous.current = message;
+  }, [message, shown, suppressed, fullPanel, flash]);
+  const noticeNode = shown && !suppressed && !fullPanel && note && note === message
+    ? <BrowserNotice message={note} live={false} /> : null;
 
   // ---- pill row (Bot Screen only; at most one row) ----
   const pillsVisible = shown && !suppressed && panel?.view === 'pill' && live.botAvailable && !!botSummary.pillText;
@@ -201,6 +217,9 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
         onMinimize={() => live.minimize()}
         onContinue={() => onContinue(BOT_CONTINUE_MESSAGE)}
       />
+      <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 560, alignItems: 'center', marginTop: noticeNode ? 6 : 0 }}>
+        {noticeNode}
+      </View>
     </View>
   );
 }
