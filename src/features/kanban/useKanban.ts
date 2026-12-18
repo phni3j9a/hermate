@@ -105,7 +105,7 @@ export interface UseKanbanResult {
   /** Re-fetch boards + current board + assignees + profiles, keeping the selected board when it still exists. */
   refresh: () => Promise<void>;
   /** Create a task on the selected board (generates a fresh idempotency_key) and re-fetch the board. */
-  createTask: (input: KanbanCreateInput) => Promise<KanbanActionResult<KanbanTask>>;
+  createTask: (input: KanbanCreateInput) => Promise<KanbanActionResult<KanbanTask> & { warning?: string | null }>;
   /** PATCH a task (status/assignee/priority/title/body...); refuses a manual `running` status. */
   updateTask: (id: string, patch: KanbanTaskPatch) => Promise<KanbanActionResult<KanbanTask>>;
   /** Move a task to an allowed status (checks the manual transition matrix before sending). */
@@ -229,10 +229,11 @@ export function useKanban(): UseKanbanResult {
     }
   }, [instance, load]);
 
-  const createTask = useCallback(async (input: KanbanCreateInput): Promise<KanbanActionResult<KanbanTask>> => {
+  const createTask = useCallback<UseKanbanResult['createTask']>(async (input) => {
     const slug = stateRef.current.selected;
-    if (!slug) return failed('ボードが選択されていません');
-    return mutate(() => createKanbanTask(client, slug, input).then((result) => result.task));
+    if (!slug) return failed<KanbanTask>('ボードが選択されていません');
+    const result = await mutate(() => createKanbanTask(client, slug, input));
+    return { ...result, value: result.value?.task, warning: result.value?.warning };
   }, [client, mutate]);
 
   const runUpdate = useCallback(async (

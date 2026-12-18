@@ -39,6 +39,11 @@ assert.deepEqual(manualStatusOptions('triage'), ['todo', 'ready']);
 assert.deepEqual(manualStatusOptions('done'), ['triage', 'todo', 'ready']);
 assert.deepEqual(manualStatusOptions('archived'), ['triage', 'todo', 'ready']);
 assert.deepEqual(manualStatusOptions('custom'), []);
+// Custom workflow names must not resolve to inherited object members in the card or status picker.
+for (const name of ['constructor', '__proto__', 'toString']) {
+  assert.equal(typeof statusLabel(name), 'string');
+  assert.deepEqual(manualStatusOptions(name), []);
+}
 assert.equal(canSetStatus('ready', 'ready'), false);
 assert.equal(canSetStatus('ready', 'weird'), false);
 assert.equal(canSetStatus('what', 'archived'), true);

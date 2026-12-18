@@ -33,7 +33,7 @@ const STATUS_LABELS: Record<string, string> = {
 export function statusLabel(status: string): string {
   const key = typeof status === 'string' ? status.trim().toLowerCase() : '';
   if (!key) return 'Unknown';
-  if (key in STATUS_LABELS) return STATUS_LABELS[key];
+  if (Object.hasOwn(STATUS_LABELS, key)) return STATUS_LABELS[key];
   const fallback = key
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -83,7 +83,7 @@ export function canSetStatus(from: string | null | undefined, to: string | null 
   if (dst === 'running') return false;
   if (dst === ARCHIVED_STATUS) return src !== ARCHIVED_STATUS;
   if (src === ARCHIVED_STATUS) return (MANUAL_TRANSITIONS[ARCHIVED_STATUS] ?? []).includes(dst);
-  return (MANUAL_TRANSITIONS[src] ?? []).includes(dst);
+  return Object.hasOwn(MANUAL_TRANSITIONS, src) && MANUAL_TRANSITIONS[src].includes(dst);
 }
 
 /**

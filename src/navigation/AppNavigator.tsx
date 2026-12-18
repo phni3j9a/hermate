@@ -35,6 +35,7 @@ import { GroupDetailScreen } from '../features/groups/GroupDetailScreen';
 import { GroupNewScreen } from '../features/groups/GroupNewScreen';
 import { GroupScreen } from '../features/groups/GroupScreen';
 import { HubHomeScreen } from '../features/hub/HubHomeScreen';
+import { KanbanScreen } from '../features/kanban/KanbanScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
 import { InboxScreen } from '../features/notifications/InboxScreen';
@@ -68,7 +69,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
 /** Agents, Connectors and the search docks supply their own backing below the dock. */
-const DOCKED = ['Agents', 'Connectors', 'HubHome', 'HubAgents', 'HubConnectors'] as const;
+const DOCKED = ['Agents', 'Connectors', 'KanbanTab', 'HubHome', 'HubAgents', 'HubConnectors', 'HubKanban'] as const;
 
 function BotsScreens() {
   const { theme } = useTheme();
@@ -92,6 +93,7 @@ function HubScreens() {
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
         <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubKanban" component={KanbanScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubUsage" component={UsageScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
@@ -180,6 +182,7 @@ function MainTabs() {
           {/* Keep the inbox monitor running even when Agents isn't pinned. */}
           <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
           <Tab.Screen name="Connectors" component={ConnectorsScreen} />
+          <Tab.Screen name="KanbanTab" component={KanbanScreen} />
           <Tab.Screen name="UsageTab" component={UsageScreen} />
           <Tab.Screen name="SettingsTab" component={SettingsScreen} />
           <Tab.Screen name="Hub" component={HubScreens} />
