@@ -1,6 +1,7 @@
 // Pure conversation identity for the unified Bot chat: main (canonical), an existing side chat (stored session id),
 // or an unsent draft side chat. The runtime session id is deliberately not part of the identity.
 import type { ProfileRow } from '../../hermes/transport/client';
+import type { ReasoningLevel } from '../../storage/prefs-store';
 import { canonicalIds } from '../../hermes/bots/roster';
 
 export type AgentConversation =
@@ -9,8 +10,11 @@ export type AgentConversation =
   | { kind: 'draft'; profile: string; draftId: string };
 
 export interface ConversationDraftModel {
-  model: string;
+  /** The draft's chosen model; absent = the Agent default. */
+  model?: string;
   provider?: string;
+  /** The draft's chosen thinking; absent = the Agent default. */
+  reasoning?: ReasoningLevel;
 }
 
 export interface ConversationRouteParams {

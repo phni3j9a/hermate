@@ -26,7 +26,9 @@ import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, setSessionReasoning, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
+import { modelEfforts } from '../chat/logic/effort';
+import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { BrowserHeaderButton } from '../browser/BrowserChrome';
@@ -73,6 +75,8 @@ import { orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { DetailTool, Loose } from './live-turn';
 import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
+import { clampedThinking, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
+import { useModelThinkingSheet } from './useModelThinkingSheet';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -436,6 +440,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const auth = useAuthState();
   const online = auth.state === 'connected';
   const bot = useBot(profile);
+  const modelOptions = useModelOptions(undefined, profile);
   const who: Who = useMemo(() => ({ row: bot.row, meta: bot.meta, name: bot.name }), [bot.row, bot.name]); // meta derives from row
   const { show: toast, node: toastNode } = useToast();
   // Under the test guard only the test Bot is opened for real; others are a read of their stored transcript.
@@ -497,6 +502,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const searchSeen = useRef(searchRequest.id);
   const [provider, setProvider] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
+  // #170: live session settings for the Model & Thinking sheet (snapshot info, then session.info events).
+  const [sheetLive, setSheetLive] = useState<SheetLiveInfo>({});
+  const sheetScopeNow: SheetScope = sheetScope(initialKind === 'main' ? 'main' : startedAsDraft && !promoted.current ? 'draft' : 'session');
+  const effectiveSheetReasoning = sheetScopeNow === 'draft' ? draftModel?.reasoning ?? sheetLive.reasoning ?? null : sheetLive.reasoning ?? null;
+  const reasoningRef = useRef(effectiveSheetReasoning);
+  reasoningRef.current = effectiveSheetReasoning;
+  const modelOptionsRef = useRef(modelOptions);
+  modelOptionsRef.current = modelOptions;
   const limits = useRateLimits({ profile, provider });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
@@ -700,6 +713,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         setBusy(!idle);
         setProvider(snap.info?.provider ?? null);
         setModel(typeof snap.info?.model === 'string' ? snap.info.model : null);
+        const liveInfo = sheetInfoOf(snap.info);
+        if (Object.keys(liveInfo).length) setSheetLive((prev) => ({ ...prev, ...liveInfo }));
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
@@ -842,6 +857,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (type === 'session.usage' && u === null) setContextEpoch(epoch => epoch + 1);
     if (type === 'session.info' && p.provider !== undefined) setProvider(p.provider);
     if (type === 'session.info' && p.model !== undefined) setModel(typeof p.model === 'string' ? p.model : null);
+    if (type === 'session.info') {
+      const livePatch = sheetInfoOf(p);
+      if (Object.keys(livePatch).length) setSheetLive((prev) => ({ ...prev, ...livePatch }));
+    }
     // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
     if (type === 'session.info' || type === 'session.updated') {
       if (typeof p.revision === 'number') fence.current.revision = p.revision;
@@ -923,8 +942,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       let id = id0;
       if (!id) {
         // New side-chat draft: session.create on the first send (source gui, no cwd / title / hidden).
-        const model = draftModelRef.current;
-        const snap = await createChat(client, { profile, ...(model ? { model: model.model, provider: model.provider } : {}) });
+        // Issue #170: a draft's picked model and thinking ride on its first send, never an earlier server write.
+        const draftChoice = draftModelRef.current;
+        const snap = await createChat(client, {
+          profile,
+          ...(draftChoice?.model && { model: draftChoice.model }),
+          ...(draftChoice?.provider && { provider: draftChoice.provider }),
+          ...(draftChoice?.reasoning && { reasoning: toHermesEffort(draftChoice.reasoning) }),
+        });
         const runtime = snap.session_id;
         const stored = snap.stored_session_id || snap.session_id;
         const draftId = initial.kind === 'draft' ? initial.draftId : '';
@@ -953,8 +978,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           };
           fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
           const info = snap.info as { provider?: string | null; model?: string | null } | undefined;
-          setProvider(info?.provider ?? model?.provider ?? null);
-          setModel(typeof info?.model === 'string' ? info.model : model?.model ?? null);
+          setProvider(info?.provider ?? draftChoice?.provider ?? null);
+          setModel(typeof info?.model === 'string' ? info.model : draftChoice?.model ?? null);
+          const liveInfo = sheetInfoOf(snap.info);
+          setSheetLive((prev) => ({
+            ...prev, ...liveInfo,
+            ...(liveInfo.reasoning === undefined && draftChoice?.reasoning ? { reasoning: draftChoice.reasoning } : {}),
+          }));
           setSessionTitle(snapshotTitle(snap) ?? null);
           onPromoted(stored, draftId, true);
         }
@@ -1261,16 +1291,31 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     }
   }, [client, profile, isMain, knownTitles, switchTo, toast]);
 
-  /** Draft `/model` 「この会話だけ」: remember the pick for the first send's session.create (no mutation yet). */
+  /** Save or clear the draft's local model/thinking override (shell state + the ref send reads). */
+  const saveDraftModel = useCallback((next: ConversationDraftModel | undefined) => {
+    draftModelRef.current = next;
+    onDraftModel?.(next);
+  }, [onDraftModel]);
+
+  /** Draft `/model` 「この会話だけ」: remember the pick for the first send's session.create (no mutation yet).
+   *  The current thinking is clamped to the new model and kept with it (#170). */
   const applyDraftModel = useCallback(async (nextModel: string, nextProvider: string) => {
     if (!alive.current) return false;
-    onDraftModel?.({ model: nextModel, provider: nextProvider });
-    draftModelRef.current = { model: nextModel, provider: nextProvider };
-    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました`);
+    const prev = draftModelRef.current ?? {};
+    const opts = modelOptionsRef.current;
+    const allowed = opts ? modelEfforts(opts, nextModel, nextProvider) : [];
+    const clamped = clampedThinking(reasoningRef.current, allowed, nextModel);
+    const next: ConversationDraftModel = {
+      ...prev, model: nextModel, provider: nextProvider,
+      ...(clamped ? { reasoning: clamped } : {}),
+    };
+    saveDraftModel(next);
+    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました${clamped ? `、思考を ${thinkingLabel(clamped)} に変更しました` : ''}`);
     return true;
-  }, [onDraftModel, toast]);
+  }, [saveDraftModel, toast]);
 
-  /** Session `/model` 「この会話だけ」: session.mutate model with the conversation's CAS fences, then refresh. */
+  /** Session `/model` 「この会話だけ」: session.mutate model with the conversation's CAS fences, then refresh.
+   *  Clamp thinking to the new model and write the session-only reasoning if it changed (#170). */
   const applySessionModel = useCallback(async (nextModel: string, nextProvider: string) => {
     const id = sid.current;
     if (!alive.current || !id) return false;
@@ -1281,10 +1326,29 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
     setModel(nextModel); setProvider(nextProvider);
     await openRef.current();
-    if (!alive.current) return true;
+    if (!alive.current || sid.current !== id) return true;
     // A resume snapshot that omits the model/provider must not blank the choice just applied.
     setModel(nextModel); setProvider(nextProvider);
-    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました`);
+    const opts = modelOptionsRef.current;
+    const allowed = opts ? modelEfforts(opts, nextModel, nextProvider) : [];
+    const clamped = clampedThinking(reasoningRef.current, allowed, nextModel);
+    let effortFailed = false;
+    if (clamped) {
+      const before = reasoningRef.current;
+      setSheetLive((prev) => ({ ...prev, reasoning: clamped }));
+      try {
+        const r = await setSessionReasoning(client, id, clamped, { ...fence.current }, profile);
+        if (!alive.current || sid.current !== id) return true;
+        if (typeof r?.revision === 'number') fence.current.revision = r.revision;
+        if (typeof r?.execution_generation === 'number') fence.current.generation = r.execution_generation;
+      } catch {
+        if (!alive.current || sid.current !== id) return true;
+        setSheetLive((prev) => ({ ...prev, reasoning: before ?? undefined }));
+        effortFailed = true;
+      }
+    }
+    toast(effortFailed ? 'モデルは変更しました。思考の設定は変更できませんでした'
+      : `この会話のモデルを ${shortModelName(nextModel)} に変更しました${clamped ? `、思考を ${thinkingLabel(clamped)} に変更しました` : ''}`);
     return true;
   }, [client, profile, toast]);
 
@@ -1306,6 +1370,35 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       toast(friendlyError(String(e)));
     }
   }, [startedAsDraft, isMain, navigation, profile, draftModel, model, provider, applyDraftModel, applySessionModel, toast]);
+
+  // #170: Model & Thinking sheet controller; rendering is the sheet component's job (this function renders nothing).
+  const modelSheet = useModelThinkingSheet({
+    scope: sheetScopeNow,
+    available: writable && !edit && phase === 'ready',
+    profile,
+    sessionId: runtimeSessionId ?? sid.current ?? null,
+    model,
+    provider,
+    profileRow: bot.row,
+    options: modelOptions,
+    live: sheetLive,
+    setLive: setSheetLive,
+    favorites: prefs.favoriteModels,
+    draftModel,
+    saveDraftModel,
+    applyDraftModel,
+    applySessionModel,
+    openAllModels: () => {
+      if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile });
+      else openSessionModelPicker();
+    },
+    onModelChange: (nextModel, nextProvider) => { setModel(nextModel); setProvider(nextProvider); },
+    fence,
+    toast,
+    client,
+    refreshProfiles: () => client.refreshProfiles(),
+    refreshSession: () => { void openRef.current(); },
+  });
 
   const data = useMemo(() => {
     const list: Row[] = [...base];
@@ -1529,7 +1622,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
-  const suppressed = search || sidebarOpen || !!selection || !!toolKey || contextOpen || modelChoiceOpen || draft.menu;
+  const suppressed = search || sidebarOpen || !!selection || !!toolKey || contextOpen || modelChoiceOpen || modelSheet.open || draft.menu;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
   const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending

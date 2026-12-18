@@ -34,6 +34,8 @@ export interface ConversationOptions {
   source?: string;
   provider?: string;
   reasoning?: string;
+  serviceTier?: string;
+  yolo?: boolean;
 }
 export function conversation(
   id: string, title: string, texts: string[], profile = 'default', hidden = false, age = 0, opts: ConversationOptions = {},
@@ -44,6 +46,7 @@ export function conversation(
     id, profile, title, hidden, started_at, messages, model, provider: opts.provider ?? provider, pinned: false,
     archived: !!opts.archived, source: opts.source ?? 'gui', revision: 1, generation: 1, seq: 0,
     prompt: null as CanonicalPendingPrompt | null, admission: '', reasoning: opts.reasoning,
+    serviceTier: opts.serviceTier ?? 'normal', yolo: !!opts.yolo,
     append(role: string, text: string, submission?: string) {
       const next = messages.reduce((max, m) => Math.max(max, m.row_id), 0) + 1;
       messages.push(message(role, text, next, now(), submission));
