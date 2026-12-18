@@ -195,14 +195,14 @@ const dpage=dhtml('wss://gateway/custom','#abc'); assert.match(dpage,/background
 assert.ok(!dhtml('wss://gateway/custom','red;}</style><script>').includes('red;}</style><script>'));  assert.match(dpage,/<canvas/); assert.match(dpage,/RFB 003\.008/); assert.doesNotMatch(dpage,/https?:\/\/|<script\s+src/i);
 {
  const sent:number[][]=[],events:string[]=[],pixels:number[][]=[];
- class Socket { static last:Socket; readyState=1; onmessage!: (e:{data:Uint8Array})=>void; constructor(){Socket.last=this} send(arr:Uint8Array){sent.push([...arr])} }
+ class Socket { static last:Socket; readyState=1; closed?: number; onmessage!: (e:{data:Uint8Array})=>void; constructor(){Socket.last=this} send(arr:Uint8Array){sent.push([...arr])} close(code?: number){this.closed=code} }
  const input={value:'',blur() {}, oninput:null as null | ((event:object)=>void)};
  const rect={left:0,top:50,width:100,height:100}, node=()=>({style:{} as Record<string,string>}), stage=node(), tag={...node(),hidden:true,textContent:''}, body=node();
  type Finger={pointerId:number;clientX:number;clientY:number};
  const noop=(_e:Finger)=>{};
  const canvas={getBoundingClientRect:()=>rect,onpointerdown:noop,onpointerup:noop,onpointermove:noop,onpointercancel:noop,getContext:()=>({putImageData:(i:{data:Uint8Array})=>pixels.push([...i.data])})};
  let timer: (()=>void)|undefined, lastPost:Record<string,unknown>={};
- const env={WebSocket:Socket,ImageData:class{constructor(public data:Uint8Array){}},setTimeout:(fn:()=>void)=>{timer=fn;return 1},clearTimeout:()=>{timer=undefined},document:{body,querySelector:(s:string)=>({'#stage':stage,'#tag':tag,canvas,input})[s]},window:{innerWidth:100,innerHeight:200,screenControl:(_only:boolean,_keyboard:boolean)=>{},screenModifier:(_name:string,_on:boolean)=>{},screenKey:(_name:string)=>{},screenTag:(_t:object)=>{},screenTheme:(_bg:string)=>{},screenZoomReset:()=>{},ReactNativeWebView:{postMessage:(s:string)=>{lastPost=JSON.parse(s);events.push(String(lastPost.type))}}}};
+ const env={WebSocket:Socket,ImageData:class{constructor(public data:Uint8Array){}},setTimeout:(fn:()=>void)=>{timer=fn;return 1},clearTimeout:()=>{timer=undefined},document:{body,querySelector:(s:string)=>({'#stage':stage,'#tag':tag,canvas,input})[s]},window:{innerWidth:100,innerHeight:200,screenControl:(_only:boolean,_keyboard:boolean)=>{},screenModifier:(_name:string,_on:boolean)=>{},screenKey:(_name:string)=>{},screenTag:(_t:object)=>{},screenTheme:(_bg:string)=>{},screenZoomReset:()=>{},screenPause:undefined as undefined | (() => void),ReactNativeWebView:{postMessage:(s:string)=>{lastPost=JSON.parse(s);events.push(String(lastPost.type))}}}};
  runInNewContext(dpage.split('<script>')[1].split('</script>')[0],env);
  for(const b of [...new TextEncoder().encode('RFB 003.008\n'),1,1,0,0,0,0,0,100,0,100,...Array(20).fill(0),0,0,0,1,0,0,0,0,0,1,0,1,0,0,0,0,12,34,56,0]) Socket.last.onmessage({data:Uint8Array.of(b)});
  assert.deepEqual(events,['size','connected']);assert.deepEqual(pixels,[[12,34,56,255]]);assert.deepEqual(sent.map(s=>s.length),[12,1,1,20,20,10,10]);
@@ -239,6 +239,11 @@ assert.ok(!dhtml('wss://gateway/custom','red;}</style><script>').includes('red;}
  win.screenControl(false,false);down(a);move(p(0,80));up(p(0,80));assert.equal(sent.length,0,'zoomed drag pans locally');
  Object.assign(rect,{left:-30,top:25,width:150,height:150});down(a);up(a);
  assert.deepEqual(sent.splice(0),[ptr(1,33,36),ptr(0,33,36)],'click uses transformed canvas bounds');
+ // screenPause closes with the non-clean 4002 code and ignores late frames/input.
+ assert.ok(win.screenPause);win.screenPause();assert.equal(Socket.last.closed,4002);
+ const beforePause=events.length;Socket.last.onmessage({data:Uint8Array.from([0,0,0,1,0,23,0,31,0,0,0,0,87,77,86,102])});
+ assert.equal(events.length,beforePause,'paused page drops late frames');
+ win.screenControl(false,false);down(a);move(p(90,80));up(a);assert.equal(sent.length,0,'paused page sends no input');
 }
 }
 console.log('groups-computer: ok');
