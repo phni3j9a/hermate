@@ -12,9 +12,10 @@ export interface AppSwitchProps {
   /** Read out by TalkBack (the row's label). */
   label: string;
   disabled?: boolean;
+  busy?: boolean;
 }
 
-export function AppSwitch({ value, onValueChange, label, disabled }: AppSwitchProps) {
+export function AppSwitch({ value, onValueChange, label, disabled, busy }: AppSwitchProps) {
   const { theme } = useTheme();
   const { fg2, inv, invfg } = theme;
   const on = useSharedValue(value ? 1 : 0);
@@ -32,7 +33,7 @@ export function AppSwitch({ value, onValueChange, label, disabled }: AppSwitchPr
     <Pressable
       accessibilityRole="switch"
       accessibilityLabel={label}
-      accessibilityState={{ checked: value, disabled }}
+      accessibilityState={{ checked: value, disabled, busy }}
       disabled={disabled}
       onPress={() => {
         hapticLight();

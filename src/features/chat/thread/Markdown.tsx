@@ -69,14 +69,16 @@ function plain(nodes: MdInline[]): string {
   return nodes.map((n) => ('text' in n ? n.text : 'children' in n ? plain(n.children) : '\n')).join('');
 }
 
-function CodeBlock({ lang, text, onSurface }: { lang: string; text: string; onSurface: boolean }) {
+export function CodeBlock({ lang, text, onSurface, copyLabel = 'コードをコピー' }: {
+  lang: string; text: string; onSurface: boolean; copyLabel?: string;
+}) {
   const { theme } = useTheme();
   const body = text.replace(/\n+$/, '');
   return (
     <View style={{ borderRadius: 16, backgroundColor: onSurface ? theme.codebg : theme.codebg0, overflow: 'hidden' }}>
       <View style={{ minHeight: 44, paddingLeft: 14, paddingRight: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', true), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{lang || 'コード'}</Text>
-        <CopyButton value={body} onCard={onSurface} accessibilityLabel="コードをコピー" />
+        <CopyButton value={body} onCard={onSurface} accessibilityLabel={copyLabel} />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled
         contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 12 }}>

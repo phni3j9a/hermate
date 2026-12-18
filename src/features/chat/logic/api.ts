@@ -63,7 +63,11 @@ export async function listSessions(
     while (count < size) {
       const limit = Math.min(100, size - count);
       const start = offset + count;
-      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, limit, start, profile));
+      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(
+        sessionsPath(archived, limit, start, profile),
+        // Keep Android OkHttp from caching (or serving stale) stored session pages to artifact scans.
+        { headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
+      );
       raw.push(...sessions);
       // Hermes can append pins from outside the requested window. Display them, but don't skip ahead.
       count += Math.min(sessions.length, limit);

@@ -17,6 +17,7 @@ import { SignInScreen } from '../features/auth/SignInScreen';
 import { WelcomeScreen } from '../features/auth/WelcomeScreen';
 import { getPrefs, loadPrefs, updatePrefs, usePrefs } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
+import { AgentArtifactsScreen } from '../features/artifacts-hub/AgentArtifactsScreen';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
 import { BotChatScreen } from '../features/bots/BotChatScreen';
 import { BotDetailScreen } from '../features/bots/BotDetailScreen';
@@ -25,6 +26,7 @@ import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen, RoomAttention } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
 import { MemoryLearningScreen } from '../features/memory/MemoryLearningScreen';
+import { PluginsScreen } from '../features/plugins/PluginsScreen';
 import { ComputerScreen } from '../features/computer/ComputerScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
 import { AppDetailScreen } from '../features/connectors/AppDetailScreen';
@@ -296,7 +298,9 @@ export function AppNavigator() {
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
+            <Stack.Screen name="Plugins" component={PluginsScreen} options={{ title: 'プラグイン' }} />
             <Stack.Screen name="MemoryLearning" component={MemoryLearningScreen} options={{ title: 'メモリと学習' }} />
+            <Stack.Screen name="AgentArtifacts" component={AgentArtifactsScreen} options={{ title: '成果物' }} />
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />

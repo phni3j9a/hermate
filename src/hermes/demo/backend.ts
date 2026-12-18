@@ -5,7 +5,7 @@ import type {
   UsageAnalyticsDailyRow, UsageAnalyticsModelRow, UsageAnalyticsResponse, UsageAnalyticsTotals,
 } from '../../features/usage/types';
 import { canSetStatus } from '../../features/kanban/logic';
-import { appendRow, bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation } from './data';
+import { appendRow, bots, conversation, demoPluginFixtures, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation, type DemoPluginRow } from './data';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
@@ -615,6 +615,7 @@ export class DemoBackend {
   readonly runtime = runtime;
   private chats = fixtures();
   private learning = new Map<string, DemoLearningState>();
+  private plugins = new Map<string, DemoPluginRow[]>();
   private demoExecution: DemoExecutionState = seedDemoExecution();
   private delegationPaused = false;
   private serial = 0;
@@ -633,6 +634,7 @@ export class DemoBackend {
       this.profileState.set(name, { model, provider, description, metaRev: 0 });
       this.reasoning.set(name, 'medium');
       this.learning.set(name, seedDemoLearning());
+      this.plugins.set(name, demoPluginFixtures());
     }
     this.jobs = jobFixtures.map((j) => {
       const run = this.chat(j.runId);
@@ -1247,6 +1249,7 @@ export class DemoBackend {
         { id: 'demo-address', label: '月面基地', kind: 'address', backend: 'local' }] };
       case 'vault.sources': return { sources: [{ name: 'local', display_name: 'デモ', enabled: true, installed: true, needs_unlock: false, unlocked: true }] };
       case 'connectors.list': return { available: true, connectors: [] };
+      case 'plugins.manage': return this.managePlugins(p);
       case 'connectors.catalog': return { connectors: [{ slug: 'demo-calendar', name: '月面カレンダー', description: '架空の予定表', category: 'Demo' }] };
       case 'connectors.accounts': return { accounts: [] };
       case 'connectors.tools': return { connector: p.slug, tools: [], source: 'cache', stale: false, fetched_at: now() };
@@ -1598,6 +1601,56 @@ export class DemoBackend {
     }
 
     throw kanbanHttpError(404);
+  }
+
+  // ---------------------------------------------------------------- Plugins (#184)
+
+  private pluginRow(plugin: DemoPluginRow) {
+    return {
+      ...plugin,
+      servers: plugin.servers.map((server) => ({ ...server })),
+      tools: [...plugin.tools],
+    };
+  }
+
+  private managePlugins(p: Record<string, unknown>): unknown {
+    const profile = String(p.profile ?? 'default');
+    const action = typeof p.action === 'string' && p.action ? p.action : 'list';
+    const plugins = this.plugins.get(profile);
+    if (!plugins) {
+      throw Object.assign(Error('Unknown profile'), { code: 4064, data: { reason: 'unknown_profile' } });
+    }
+    if (action === 'list') {
+      return {
+        plugins: plugins.map((plugin) => this.pluginRow(plugin)),
+        user_count: plugins.filter((plugin) => plugin.source !== 'bundled').length,
+        bundled_count: plugins.filter((plugin) => plugin.source === 'bundled').length,
+      };
+    }
+    if (action === 'toggle') {
+      const rawKey = typeof p.key === 'string' && p.key.trim() ? p.key.trim()
+        : typeof p.name === 'string' && p.name.trim() ? p.name.trim() : '';
+      if (!rawKey) throw Object.assign(Error('key or name is required'), { code: 4019 });
+      const target = plugins.find((plugin) => plugin.key === rawKey || plugin.name === rawKey);
+      if (!target) {
+        throw Object.assign(Error(`Plugin '${rawKey}' is not installed or bundled.`), {
+          code: 5026, data: { reason: 'toggle_failed' },
+        });
+      }
+      const enable = p.enable === true;
+      const wasEnabled = target.status === 'enabled';
+      const changed = wasEnabled !== enable;
+      if (changed) target.status = enable ? 'enabled' : 'disabled';
+      return {
+        ok: true,
+        unchanged: !changed,
+        restart_required: !enable && changed,
+        gateway_reloaded: enable && changed,
+        name: target.key,
+        plugin: this.pluginRow(target),
+      };
+    }
+    return unavailable();
   }
 
   private learningState(profile: string): DemoLearningState {

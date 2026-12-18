@@ -57,7 +57,7 @@ export function ArtifactChips({ items }: { items: ArtifactRef[] }) {
 }
 
 type Action = '開く' | '保存' | '他のアプリで開く';
-function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => void }) {
+export function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => void }) {
   const { theme } = useTheme();
   const client = useHermesClient();
   const active = useRef<AbortController | null>(null);
