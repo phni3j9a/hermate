@@ -27,6 +27,7 @@ import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { friendlyError, toolTitle } from '../chat/thread/format';
 import { Markdown } from '../chat/thread/Markdown';
+import { JUMP_BUTTON_GAP, JumpToLatest, useJumpToLatest } from '../chat/thread/JumpToLatest';
 import { PlusButton, AttachmentStrip, AttachMenu, type PopoverAnchor } from '../chat/thread/Attachments';
 import { FlashNote, SpringAction, composerShadow, useFlash, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
@@ -72,6 +73,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const list = useRef<FlatList<(typeof items)[number]>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, items, loaded, search);
+  const jump = useJumpToLatest(list, reading.props);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? items.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.body.toLowerCase().includes(q) ? [i] : []) : [];
@@ -256,6 +258,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         {...reading.props}
+        {...jump.scrollProps}
           onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
             if (reading.onFailed({ index: missed, averageItemLength })) return;
             if (missed !== index || retries.current++ >= 4) return;
@@ -461,6 +464,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           </View>
         </View>
       </View>
+      <JumpToLatest visible={jump.visible} bottom={dockBottom + dockH + JUMP_BUTTON_GAP} onPress={() => { reading.toLatest(); jump.scrollToLatest(); }} />
       <ScreenHeader
         right={<HeaderCircleButton icon="search" iconSize={21} label="この会話を検索" onPress={() => search ? closeSearch() : setSearch(true)} />}
         left={<HeaderBack onPress={search ? closeSearch : navigation.goBack} />}

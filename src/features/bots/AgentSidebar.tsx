@@ -1,8 +1,9 @@
-// The Bot Chat right sidebar (#156): the Agent's header, the main chat, its side chats (unread dot, running spinner,
-// long-press menu for rename / archive / delete), a collapsible archive (lazy-loaded with restore / delete), and a
-// bottom search field whose local title/preview filter merges with the server's session search (with an action row
-// to search the open conversation), beside the new side-chat button. Mirrors the side drawer's Modal + Reanimated spring,
-// anchored on the right and dragged right to close; no edge swipe opens it (the left edge is the back gesture).
+// The Bot Chat right sidebar (#156): the Agent's header, the main chat, its side chats (pin icon, unread dot, running
+// spinner, long-press menu for pin / rename / archive / delete), a collapsible archive (lazy-loaded with restore /
+// delete), and a bottom search field whose local title/preview filter merges with the server's session search (with
+// an action row to search the open conversation), beside the new side-chat button. Mirrors the side drawer's Modal
+// + Reanimated spring, anchored on the right and dragged right to close; no edge swipe opens it (the left edge is
+// the back gesture).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import AnimatedDrawer, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
@@ -25,7 +26,7 @@ import { friendlyError } from '../chat/thread/format';
 import { BotAvatar } from './BotAvatar';
 import type { Who } from './chat-parts';
 import { sideChatRows, type AgentConversation } from './conversation';
-import { mergeSideSearch, sideChatPreview, sideChatTitle, sideRowUnread, type SideSearchHit } from './sidebar-logic';
+import { mergeSideSearch, pinAction, sideChatPreview, sideChatTitle, sideRowUnread, type SideSearchHit } from './sidebar-logic';
 
 /** The active side-chat list from the shell's useSessions({ archived: false, profile }). */
 export interface SidebarSessions {
@@ -37,6 +38,7 @@ export interface SidebarSessions {
   loadingMore: boolean;
   loadMore: () => void;
   rename: (id: string, title: string) => Promise<boolean>;
+  setPinned: (id: string, pinned: boolean) => Promise<boolean>;
   setArchived: (id: string, value: boolean) => Promise<boolean>;
   remove: (id: string) => Promise<boolean>;
 }
@@ -71,8 +73,10 @@ export interface AgentSidebarProps {
 }
 
 type Box = NonNullable<FloatingPopoverProps['anchor']>;
-interface RowActionSpec { name: string; label: string; run: (row: SessionSummary) => void }
+interface RowActionSpec { name: string; label: string | ((row: SessionSummary) => string); run: (row: SessionSummary) => void }
 type Menu = { open: boolean; row: SessionSummary | null; anchor?: Box };
+const actionLabel = (action: RowActionSpec, row: SessionSummary) =>
+  typeof action.label === 'function' ? action.label(row) : action.label;
 
 export function AgentSidebar(props: AgentSidebarProps) {
   const { visible } = props;
@@ -131,6 +135,12 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
   });
 
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
+  const togglePin = (row: SessionSummary) => {
+    setMenu((m) => ({ ...m, open: false }));
+    void sessions.setPinned(row.id, !row.pinned).then((ok) => {
+      if (ok) AccessibilityInfo.announceForAccessibility(row.pinned ? 'ピン留めを解除しました' : 'ピン留めしました');
+    });
+  };
   const askRename = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
     setDraft(sessionTitle(row));
@@ -172,6 +182,7 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
   const hits = useMemo(() => (q ? mergeSideSearch(sideRows, search.results, canonical, q) : []),
     [q, sideRows, search.results, canonical]);
   const activeActions: RowActionSpec[] = [
+    { name: 'pin', label: (row) => pinAction(row).label, run: togglePin },
     { name: 'rename', label: '名前を変更', run: askRename },
     { name: 'archive', label: 'アーカイブ', run: archiveRow },
     { name: 'delete', label: '削除', run: askDelete },
@@ -355,6 +366,7 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
               <View style={{ padding: 6 }}>
                 {menu.row ? (
                   <>
+                    <PopRow icon={pinAction(menu.row).icon} label={pinAction(menu.row).label} onPress={() => togglePin(menu.row!)} />
                     <PopRow icon="pencil" label="名前を変更" onPress={() => askRename(menu.row!)} />
                     <PopRow icon="archive" label="アーカイブ" onPress={() => archiveRow(menu.row!)} />
                     <PopRow icon="trash-2" iconColor={theme.red} label="削除" onPress={() => askDelete(menu.row!)} />
@@ -447,7 +459,8 @@ function SideRow({ row, current, unread, archived, badge, onPress, onMenu, actio
   const preview = sideChatPreview(row);
   const time = relativeTime(row.lastActive);
   const openMenu = () => ref.current?.measureInWindow((x, y, width, height) => onMenu?.({ x, y, width, height }));
-  const label = [title, badge ? 'アーカイブ済み' : '', current ? '現在表示中' : '', unread ? '未読' : '',
+  const pinned = !!row.pinned && !archived;
+  const label = [title, pinned ? 'ピン留め' : '', badge ? 'アーカイブ済み' : '', current ? '現在表示中' : '', unread ? '未読' : '',
     row.running ? '実行中' : '', preview, time].filter(Boolean).join('、');
   return (
     <View ref={ref} collapsable={false} style={{ minHeight: 58, borderRadius: 16, flexDirection: 'row', alignItems: 'center' }}>
@@ -457,7 +470,7 @@ function SideRow({ row, current, unread, archived, badge, onPress, onMenu, actio
         accessibilityLabel={label}
         accessibilityHint={onMenu ? '長押しで操作メニューを開きます' : undefined}
         accessibilityState={{ selected: current }}
-        accessibilityActions={actions?.map(({ name, label }) => ({ name, label }))}
+        accessibilityActions={actions?.map((action) => ({ name: action.name, label: actionLabel(action, row) }))}
         onAccessibilityAction={(e) => actions?.find((a) => a.name === e.nativeEvent.actionName)?.run(row)}
         onPress={onPress}
         onLongPress={onMenu ? openMenu : undefined}
@@ -472,6 +485,7 @@ function SideRow({ row, current, unread, archived, badge, onPress, onMenu, actio
             <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, ...fontStyle(current ? '600' : '500'), color: theme.fg }}>
               {title}
             </Text>
+            {pinned ? <AppIcon name="pin" size={13} strokeWidth={2.2} color={theme.fg2} /> : null}
             {badge ? <Text style={{ ...fontStyle('500'), fontSize: 11, lineHeight: 16, color: theme.fg2 }}>アーカイブ</Text> : null}
             {row.running ? <Spinner size={13} /> : null}
             {unread ? <StatusDot tone="busy" /> : null}
