@@ -32,6 +32,7 @@ import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { BrowserHeaderButton } from '../browser/BrowserChrome';
+import { ExecutionButton } from '../execution/ExecutionSheet';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
 import { LIVE_PILL_HEIGHT, liveDockHeight, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
@@ -443,7 +444,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const promoted = useRef(false);
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
-  const { height: winH } = useWindowDimensions();
+  const { height: winH, width, fontScale } = useWindowDimensions();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const dockBottom = keyboard || TAB_ROW + foot;
@@ -1634,8 +1635,16 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
-  const suppressed = search || sidebarOpen || !!selection || !!toolKey || contextOpen || modelChoiceOpen || modelSheet.open || draft.menu;
+  const executionSession = writable && online && !search && phase === 'ready' ? runtimeSessionId : null;
+  const [executionOpen, setExecutionOpen] = useState(false);
+  useEffect(() => setExecutionOpen(false), [executionSession]);
+  const suppressed = search || sidebarOpen || !!selection || !!toolKey || contextOpen || modelChoiceOpen || modelSheet.open || executionOpen || draft.menu;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
+  // Leave 44 dp per button and two Japanese glyphs in the Agent pill. The browser takes one extra slot.
+  const titleRoom = width - (live.hasTab ? 52 : 0) - 30 * fontScale;
+  const compactHeader = !!executionSession && titleRoom < 314;
+  const avatarOnly = compactHeader && titleRoom < 270;
+  const headerGap = compactHeader ? 4 : 8;
   liveRef.current = live;
   const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending
     && !compacting && !branching && !edit && !own;
@@ -1805,25 +1814,28 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Agent の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
           // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
-          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>
-            <Tap accessibilityLabel={`${bot.name}の詳細を開く`} onPress={() => navigation.navigate('BotDetail', { profile })}
-              style={{ flexShrink: 1, height: 44, paddingLeft: 7, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
-                boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: headerGap, marginHorizontal: headerGap }}>
+            <Tap accessibilityLabel={`${bot.name}の詳細を開く${subtitle ? `、${subtitle}` : ''}`} onPress={() => navigation.navigate('BotDetail', { profile })}
+              style={{ flexShrink: 1, minWidth: 44, height: 44, paddingLeft: 7, paddingRight: avatarOnly ? 7 : compactHeader ? 8 : 12,
+                borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: compactHeader ? 2 : 6 }}>
               <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
-              <View style={{ flexShrink: 1, minWidth: 0 }}>
+              {!avatarOnly && <View style={{ flexShrink: 1, minWidth: 0 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
                   <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{bot.name}</Text>
-                  <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
+                  {!compactHeader && <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />}
                 </View>
-                {subtitle ? <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginTop: -1, fontSize: 11, ...fontStyle(), lineHeight: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
-              </View>
+                {subtitle && (!executionSession || fontScale <= 1.3) ? <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginTop: -1, fontSize: 11, ...fontStyle(), lineHeight: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
+              </View>}
             </Tap>
             {writable && !search && (conversation.kind !== 'draft' || !!runtimeSessionId) ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
         right={
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: headerGap }}>
             {live.hasTab && live.sessionId ? <BrowserHeaderButton sessionId={live.sessionId} state={live.snapshot} /> : null}
+            {executionSession && <ExecutionButton key={executionSession} profile={profile} sessionId={executionSession} busy={running}
+              live={tail.some(x => x.t === 'live' && !x.done && x.subagents.length > 0)} open={executionOpen} setOpen={setExecutionOpen}
+              notify={toast} toast={executionOpen ? toastNode : null} />}
             <View style={{ position: 'relative' }}>
               <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
               {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
@@ -1896,8 +1908,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       </BottomSheet>
 
       {/* The sheet has its own native modal; keep write errors visible above it. */}
-      <ModelThinkingSheet sheet={modelSheet} toast={modelSheet.open ? toastNode : null} />
-      {!modelSheet.open && toastNode}
+      <ModelThinkingSheet sheet={modelSheet} toast={modelSheet.open && !executionOpen ? toastNode : null} />
+      {!modelSheet.open && !executionOpen && toastNode}
     </View></ArtifactHost>
   );
 }
