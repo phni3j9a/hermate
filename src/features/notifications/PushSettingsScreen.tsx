@@ -1,5 +1,5 @@
 // D-Push: whether this device receives push notifications, how they look, a test send, the relay, and stopping.
-// States and copy follow design/mock/tpl/D-Push.tpl.html; `signin` (dev-attach, no HTTP session) is the app's own.
+// `signin` covers dev-attach, which has no HTTP session for pairing.
 import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';

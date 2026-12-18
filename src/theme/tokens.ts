@@ -1,6 +1,6 @@
-// One Half Light / Dark, ported verbatim from design/mock/build.py (THEMES, theme(), mix(), contrast(), TEXT_PAIRS).
+// One Half Light / Dark and Hermate's derived colours.
 // Pure TS (no React Native imports) so `bun poc/test-theme-contrast.ts` can check it.
-// Palette: One Half by Son A. Pham (MIT). Values marked "derived" in build.py are not in the scheme.
+// Palette: One Half by Son A. Pham (MIT).
 
 const BASE = {
   light: {
@@ -84,7 +84,7 @@ function rgb(value: string): [number, number, number] {
   return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)) as [number, number, number];
 }
 
-/** `top` at `alpha` over `base`, as a hex colour (build.py mix(), with Python's round-half-to-even). */
+/** `top` at `alpha` over `base`, as a hex colour (round-half-to-even). */
 export function mix(top: string, base: string, alpha: number): string {
   const t = rgb(top);
   const b = rgb(base);
@@ -113,7 +113,7 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** Hue in degrees (HLS hue, as colorsys.rgb_to_hls in build.py). */
+/** Hue in degrees (HLS). */
 export function hue(value: string): number {
   const [r, g, b] = rgb(value).map((c) => c / 255);
   const max = Math.max(r, g, b);
@@ -134,7 +134,7 @@ function build(scheme: ColorScheme): Theme {
 
 export const THEMES: Record<ColorScheme, Theme> = { light: build('light'), dark: build('dark') };
 
-// ---- Type: Geist / Geist Mono (SIL OFL 1.1, assets/fonts), the mock's faces (build.py font-family) ----
+// ---- Type: Geist / Geist Mono (SIL OFL 1.1, assets/fonts) ----
 /** Family names = the keys App.tsx loads the files under. One file per weight, so never pair them with fontWeight
  * (Android would fake a bolder face or drop to the system font). */
 export const FONT = {

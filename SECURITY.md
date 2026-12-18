@@ -20,10 +20,10 @@
 Hermate は各利用者が自分の Hermes Gateway に接続するセルフホスト型クライアントです。開発者はサーバーを運用しません。
 接続先の公開範囲・TLS・認証と権限管理は Gateway 運用者の責任です。信頼できる接続先だけを指定してください。
 クライアントは資格情報を扱い、端末の保護されたストレージにセッションを保存します。端末自体にもロックを設定してください。
-詳細は[公開設計の信頼境界](docs/public-release-security.md#信頼境界)を参照してください。
+端末に保存する情報とサインアウト時の削除範囲は[プライバシーポリシー](docs/privacy-policy.html#ja)を参照してください。
 
 **任意の Push リレー（`relay/`）はインターネットへ直接公開しないでください。**
-loopback または tailnet 内に限定します。ソースビルド向けの実験機能で、Google Play v1 の対象外です。
+loopback または tailnet 内に限定します。ソースビルド向けの実験機能で、Google Play 版には含まれません。
 
 ## Reporting a vulnerability
 

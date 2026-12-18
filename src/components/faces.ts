@@ -1,7 +1,6 @@
 // Bot faces: blobatar renders (MIT), the generator Hermes uses for its default Bot faces.
-// Source of truth: design/mock/faces/<name>.svg (100×100 viewBox). Path data transcribed verbatim by a one-off
-// script; <circle> elements became arc paths, the head fill became its HLS hue (BotFace recolours it per theme,
-// as face_colors() in design/mock/build.py does). Re-transcribe when a face file changes.
+// Self-contained SVG paths (100×100 viewBox), with circles converted to arcs.
+// BotFace uses the original head fill's HLS hue to recolour each face per theme.
 
 export interface FaceData {
   /** Hue (deg) of the original head fill; the head takes the nearest One Half accent. */

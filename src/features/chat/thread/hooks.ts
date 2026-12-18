@@ -6,7 +6,7 @@ import { hapticSuccess } from '../../../components/motion';
 
 export { useKeyboardHeight } from '../../../components';
 
-/** Copy text; `copied` stays on for a moment so the button can show its tick (acts.c1 in build.py). */
+/** Copy text; `copied` stays on for a moment so the button can show its tick. */
 export function useCopy(ms = 1500) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

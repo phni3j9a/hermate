@@ -1,5 +1,4 @@
 // Route contracts shared by Phase 1A and the Wave 2 features (1B Chat, 1C Bots, 1D Routines & Inbox).
-// Out of scope by agreement (docs/open-questions.md): the Bot library (D-Library) and voice chat (D-ChatVoice).
 import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
