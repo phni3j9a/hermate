@@ -56,7 +56,8 @@ mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/BotMenuSheet', () => ({ BotMenuSheet: noop }));
 mock.module('../src/features/bots/QuickSendDock', () => ({ QuickSendDock: noop }));
 mock.module('../src/features/bots/bots-store', () => ({
-  useBotsLocal: () => ({ folders: [], seen: {}, collapsed: {} }), useRosterStatus: () => ({}), useHomeSideChats: () => ({}), updateBotsLocal: noop,
+  useBotsLocal: () => ({ folders: [], seen: {}, collapsed: {} }), useRosterStatus: () => ({}), useHomeSideChats: () => ({}),
+  refreshHomeSideChats: async () => {}, updateBotsLocal: noop,
 }));
 mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => ({ items: [], approvals: [] }) }));
 const { BotsScreen } = await import('../src/features/bots/BotsScreen');

@@ -15,7 +15,9 @@ import {
   sideRowUnread,
 } from '../src/features/bots/sidebar-logic';
 import {
-  fetchHomeSideChats, HOME_SIDE_CHAT_CONCURRENCY, HOME_SIDE_CHAT_FETCH, runPool, toHomeSideChats,
+  copyHomeSideEntries, createSingleFlight, emptyHomeSideEntries, fetchHomeSideChats,
+  HOME_SIDE_CHAT_CONCURRENCY, HOME_SIDE_CHAT_FETCH, HOME_SIDE_CHAT_MAX_PAGES, mergeHomeSideEntries,
+  readHomeSideEntry, runPool, toHomeSideChats, type HomeSideEntries,
 } from '../src/features/bots/home-side-chats';
 
 const row = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary => ({
@@ -93,6 +95,33 @@ const profile = (name: string, extra: Partial<ProfileRow> = {}): ProfileRow => (
   // The baseline covers every observed side chat (s3 too), so old messages never turn unread when it enters top 2.
   assert.equal(sessionUnread(local, 'p', { id: 's3', messageCount: 1 }), 0);
   assert.equal(local.seen.p, undefined);
+}
+
+// --- cache dictionaries treat prototype-colliding Agent names (constructor/toString/__proto__) as ordinary keys.
+{
+  const entries = emptyHomeSideEntries();
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    assert.equal(readHomeSideEntry(entries, name), undefined, name);
+  }
+  const entry = { rows: [row('s1', { lastActive: 5, title: 'サイド' })], hasMore: false };
+  const updates = emptyHomeSideEntries();
+  for (const name of ['constructor', 'toString', '__proto__']) updates[name] = entry;
+  const merged = mergeHomeSideEntries(emptyHomeSideEntries(), updates);
+  assert.deepEqual(Object.keys(merged).sort(), ['__proto__', 'constructor', 'toString']);
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    const found = readHomeSideEntry(merged, name);
+    assert.deepEqual(found, entry, name);
+    assert.deepEqual(toHomeSideChats(found!, EMPTY_LOCAL, name), {
+      rows: [{ id: 's1', title: 'サイド', running: false, unread: false }], hasMore: false,
+    });
+  }
+  const copied = copyHomeSideEntries(merged);
+  assert.equal(Object.getPrototypeOf(copied), null);
+  assert.equal(readHomeSideEntry(copied, '__proto__'), entry);
+  // A plain object must not leak Object.prototype members through the reader.
+  assert.equal(readHomeSideEntry({} as HomeSideEntries, 'constructor'), undefined);
+  assert.equal(readHomeSideEntry({} as HomeSideEntries, 'toString'), undefined);
+  assert.equal(readHomeSideEntry({} as HomeSideEntries, '__proto__'), undefined);
 }
 
 // --- openSidebar param is one-shot (open + consume), then clears.
@@ -174,6 +203,62 @@ function transport(opts: TransportOptions = {}) {
   assert.equal(fake.http.some((p) => p.includes('profile=p')), true);
 }
 
+// --- pinned-first crowding: page past full pinned pages (bounded) and still pick strictly by lastActive.
+{
+  const pinnedRows = Array.from({ length: 10 }, (_, i) => ({
+    stored_session_id: `pin-${i}`, title: `ピン ${i}`, last_active: 1000 - i, pinned: true,
+    archived: false, source: 'gui', message_count: 1,
+  }));
+  const unpinnedRows = [
+    { stored_session_id: 'newest', title: '最新', last_active: 5000, pinned: false, archived: false, source: 'gui', message_count: 2 },
+    { stored_session_id: 'second', title: '2番目', last_active: 4000, pinned: false, archived: false, source: 'gui', message_count: 3 },
+  ];
+  const allRows = [...pinnedRows, ...unpinnedRows];
+  const offsets: string[] = [];
+  const fake = transport({
+    http: (path) => {
+      const url = new URL(path, 'https://gw.test');
+      offsets.push(url.searchParams.get('offset') ?? '');
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 0);
+      return { sessions: allRows.slice(offset, offset + limit), total: allRows.length };
+    },
+    rpc: (method) => method === 'session.list' ? { sessions: [] } : {},
+  });
+  const fetched = await fetchHomeSideChats(fake.t, 'p', ['main']);
+  assert.deepEqual(offsets, ['0', String(HOME_SIDE_CHAT_FETCH)]);
+  assert.deepEqual(fetched.rows.map((r) => r.id), ['newest', 'second']);
+  assert.equal(fetched.hasMore, true);
+  assert.equal(fetched.observed.length, allRows.length);
+  assert.equal(fetched.observed.some((r) => r.id.startsWith('pin-')), true);
+
+  // Cap: when every fetched page is still pinned, stop after HOME_SIDE_CHAT_MAX_PAGES pages.
+  const cappedRows = [
+    ...Array.from({ length: 24 }, (_, i) => ({
+      stored_session_id: `pin-${i}`, title: `ピン ${i}`, last_active: 2000 - i, pinned: true,
+      archived: false, source: 'gui', message_count: 1,
+    })),
+    { stored_session_id: 'late-newest', title: '最新', last_active: 9000, pinned: false, archived: false, source: 'gui', message_count: 2 },
+    { stored_session_id: 'late-second', title: '2番目', last_active: 8000, pinned: false, archived: false, source: 'gui', message_count: 3 },
+  ];
+  const cappedOffsets: string[] = [];
+  const capped = transport({
+    http: (path) => {
+      const url = new URL(path, 'https://gw.test');
+      cappedOffsets.push(url.searchParams.get('offset') ?? '');
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 0);
+      return { sessions: cappedRows.slice(offset, offset + limit), total: cappedRows.length };
+    },
+    rpc: (method) => method === 'session.list' ? { sessions: [] } : {},
+  });
+  const cappedFetched = await fetchHomeSideChats(capped.t, 'p', ['main']);
+  assert.deepEqual(cappedOffsets, Array.from({ length: HOME_SIDE_CHAT_MAX_PAGES }, (_, i) => String(i * HOME_SIDE_CHAT_FETCH)));
+  assert.equal(cappedFetched.observed.length, HOME_SIDE_CHAT_MAX_PAGES * HOME_SIDE_CHAT_FETCH);
+  assert.equal(cappedFetched.observed.some((r) => r.id === 'late-newest'), false);
+  assert.equal(cappedFetched.hasMore, true);
+}
+
 // --- HTTP unsupported: listSessions' session.list fallback still excludes main/cron/archived; failure rejects.
 {
   const fallback = transport({
@@ -217,6 +302,68 @@ function transport(opts: TransportOptions = {}) {
   assert.equal(HOME_SIDE_CHAT_CONCURRENCY, 3);
   assert.equal(peak, 3);
   assert.deepEqual(results.map((r) => (r.status === 'fulfilled' ? r.value : 'err')), [0, 1, 2, 'err', 4, 5, 6]);
+}
+
+// --- runPool stops starting remaining tasks once the caller is stale (unmount/account/target change).
+{
+  let stale = false, started: number[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const pending = runPool(
+    Array.from({ length: 5 }, (_, i) => async () => { started.push(i); await gate; return i; }),
+    2,
+    () => !stale,
+  );
+  await Bun.sleep(0);
+  assert.deepEqual(started, [0, 1]); // first wave only
+  stale = true;
+  release();
+  const results = await pending;
+  assert.deepEqual(started, [0, 1]); // no remaining task started after stale
+  assert.equal(results[0].status, 'fulfilled');
+  assert.equal(results[1].status, 'fulfilled');
+  assert.deepEqual(results.slice(2).map((r) => r.status), ['rejected', 'rejected', 'rejected']);
+}
+
+// --- single-flight refresh coalesces requests into one trailing run and waits for it.
+{
+  let runs = 0;
+  const releases: (() => void)[] = [];
+  const refresh = createSingleFlight(async () => {
+    runs++;
+    await new Promise<void>((resolve) => releases.push(resolve));
+  });
+  const first = refresh();
+  assert.equal(runs, 1);
+  const second = refresh();
+  const third = refresh();
+  await Bun.sleep(0);
+  assert.equal(runs, 1); // concurrent requests do not launch another pool
+  releases.splice(0).forEach((resolve) => resolve());
+  await Bun.sleep(0);
+  assert.equal(runs, 2); // exactly one trailing run covers both requests
+  releases.splice(0).forEach((resolve) => resolve());
+  await Promise.all([first, second, third]);
+  assert.equal(runs, 2);
+  const next = refresh();
+  assert.equal(runs, 3);
+  releases.splice(0).forEach((resolve) => resolve());
+  await next;
+  assert.equal(runs, 3);
+  // canRun false stops a queued trailing run (stale/unmounted) without hanging callers.
+  let allowed = true, gated = 0;
+  const gateRelease: (() => void)[] = [];
+  const gatedRefresh = createSingleFlight(async () => {
+    gated++;
+    await new Promise<void>((resolve) => gateRelease.push(resolve));
+  }, () => allowed);
+  const a = gatedRefresh();
+  await Bun.sleep(0);
+  allowed = false;
+  const b = gatedRefresh();
+  gateRelease.splice(0).forEach((resolve) => resolve());
+  await Promise.all([a, b]);
+  assert.equal(gated, 1);
 }
 
 // --- demo backend end-to-end: default has 3 active sides (hasMore + running), others exactly 2.

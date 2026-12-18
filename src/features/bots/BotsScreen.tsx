@@ -23,7 +23,7 @@ import { BotMenuSheet } from './BotMenuSheet';
 import { newDraftId } from './conversation';
 import { QuickSendDock } from './QuickSendDock';
 import { SideChatTree } from './SideChatTree';
-import { updateBotsLocal, useBotsLocal, useHomeSideChats, useRosterStatus } from './bots-store';
+import { refreshHomeSideChats, updateBotsLocal, useBotsLocal, useHomeSideChats, useRosterStatus } from './bots-store';
 import { homeSideChatProfiles } from './sidebar-logic';
 import { needsAttention } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
@@ -264,7 +264,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     if (refreshing) return;
     setRefreshing(true);
-    Promise.all([client.refreshProfiles().catch(() => setFailedProfiles(rows)), loadRooms.current()])
+    Promise.all([client.refreshProfiles().catch(() => setFailedProfiles(rows)), loadRooms.current(), refreshHomeSideChats()])
       .finally(() => setRefreshing(false));
   };
 
