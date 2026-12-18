@@ -22,7 +22,9 @@ import { BotIcon } from './bot-icons';
 import { BotMenuSheet } from './BotMenuSheet';
 import { newDraftId } from './conversation';
 import { QuickSendDock } from './QuickSendDock';
-import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
+import { SideChatTree } from './SideChatTree';
+import { updateBotsLocal, useBotsLocal, useHomeSideChats, useRosterStatus } from './bots-store';
+import { homeSideChatProfiles } from './sidebar-logic';
 import { needsAttention } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
 
@@ -198,6 +200,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [refreshing, setRefreshing] = useState(false);
   const roster = useMemo(() => buildRoster(rows, { folders: local.folders, status, seen: local.seen, filter: 'all' }),
     [rows, local.folders, local.seen, status]);
+  const homeRows = useMemo(() => homeSideChatProfiles(roster, local.collapsed), [roster, local.collapsed]);
+  const sideChats = useHomeSideChats(homeRows);
   // the quick-send recipients: every shown Bot in roster order (folded sections included)
   const shown = useMemo(() => roster.sections.flatMap((s) => s.bots), [roster]);
   const docked = shown.length > 0;
@@ -289,6 +293,17 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })}
       highlighted={menu.open && menu.profile === bot.row.name} />
   );
+  const visibleRow = (bot: RosterBot) => {
+    const profile = bot.row.name;
+    return (
+      <React.Fragment key={profile}>
+        {row(bot)}
+        <SideChatTree agent={bot.name} chats={sideChats[profile]}
+          onOpen={(sessionId) => navigation.navigate('BotChat', { profile, sessionId })}
+          onSeeAll={() => navigation.navigate('BotChat', { profile, openSidebar: true })} />
+      </React.Fragment>
+    );
+  };
 
   if (!rows.length && !rooms.length) {
     const connected = state === 'connected';
@@ -341,7 +356,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                     onPress={() => void updateBotsLocal((st) => toggleCollapsed(st, s.key)).catch(() => {})} />
                 </View>
               )}
-              {open ? s.bots.map(row) : null}
+              {open ? s.bots.map(visibleRow) : null}
             </React.Fragment>
           );
         })}
