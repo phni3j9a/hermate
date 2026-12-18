@@ -1,10 +1,11 @@
 // Pure Kanban board logic shared by the hooks, API and UI: status labels / ordering / manual
-// transition matrix (mirrors hermes_cli.kanban_workflow.DEFAULT_WORKFLOW), task search, counts,
-// priority helpers, time formatting and request-race / board-selection guards.
+// transition matrix (based on hermes_cli.kanban_workflow.DEFAULT_WORKFLOW with client-safe
+// exclusions), task search, counts, priority helpers, time formatting and request-race /
+// board-selection guards.
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import { relativeTime } from '../chat/logic/history';
 import type {
-  KanbanBoardMeta, KanbanColumn, KanbanTask, KanbanTaskPatch,
+  KanbanBoardMeta, KanbanColumn, KanbanEvent, KanbanTask, KanbanTaskPatch,
 } from './types';
 
 export const ARCHIVED_STATUS = 'archived';
@@ -56,17 +57,21 @@ export function orderStatuses(statuses: readonly string[]): string[] {
   return [...known, ...unknown];
 }
 
-// Manual PATCH/drag moves a human may request (`src -> dst`), measured from the live dashboard API in
+// Manual PATCH/drag moves a human may request (`src -> dst`), based on the live dashboard API in
 // hermes_cli.kanban_workflow.DEFAULT_WORKFLOW. Archiving is always allowed as a destination and is
-// handled in `canSetStatus`; `running` is never a manual destination.
+// handled in `canSetStatus`; `running` is never a manual destination. Two server-accepted moves are
+// deliberately not offered client-side: `scheduled` (the UI cannot set a wake deadline, so a task
+// parked without one never auto-resumes) and `review -> todo` (the server routes it through
+// `reopen_review_task`, which re-gates to `ready`/`todo`; `review -> ready` is the honest target).
+// Transitions FROM `scheduled` remain as the server allows.
 export const MANUAL_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   triage: ['todo', 'ready'],
-  todo: ['triage', 'scheduled', 'ready'],
+  todo: ['triage', 'ready'],
   scheduled: ['triage', 'todo', 'ready'],
-  ready: ['triage', 'todo', 'scheduled', 'blocked', 'review', 'done'],
-  running: ['triage', 'todo', 'scheduled', 'ready', 'blocked', 'review', 'done'],
-  blocked: ['triage', 'todo', 'scheduled', 'ready', 'done'],
-  review: ['triage', 'todo', 'ready', 'done'],
+  ready: ['triage', 'todo', 'blocked', 'review', 'done'],
+  running: ['triage', 'todo', 'ready', 'blocked', 'review', 'done'],
+  blocked: ['triage', 'todo', 'ready', 'done'],
+  review: ['triage', 'ready', 'done'],
   done: ['triage', 'todo', 'ready'],
   archived: ['triage', 'todo', 'ready'],
 };
@@ -88,7 +93,8 @@ export function canSetStatus(from: string | null | undefined, to: string | null 
 
 /**
  * Allowed PATCH status targets for `current`, in workflow order. Pass `includeArchived: true` to
- * offer archiving in the same picker; `running` is never offered.
+ * offer archiving in the same picker; `running` and `scheduled` (no deadline input) are never
+ * offered as destinations, and `review -> todo` is omitted in favor of `ready`.
  */
 export function manualStatusOptions(
   current: string | null | undefined,
@@ -100,10 +106,77 @@ export function manualStatusOptions(
   return targets.filter((to) => canSetStatus(current, to));
 }
 
+export interface KanbanOwnerIdentity {
+  demo: boolean;
+  scope: string | null;
+}
+
+export interface KanbanServerIdentity {
+  demo: boolean;
+  origin: string | null;
+  username: string | null;
+  subject: string | null;
+  issuer: string | null;
+  /** Transient connection state; accepted for structural compatibility, intentionally excluded. */
+  state?: unknown;
+}
+
+/**
+ * Stable identity key for account/server-scoped Kanban state (cached selection and hook state).
+ * Deliberately excludes transient connection state so a same-account reconnect keeps the board
+ * and open sheets instead of resetting them.
+ */
+export function kanbanConnectionKey(auth: KanbanServerIdentity, owner: KanbanOwnerIdentity): string {
+  return [
+    owner.demo ? 'demo' : 'account',
+    owner.scope ?? '',
+    auth.demo ? 'demo' : 'live',
+    auth.origin ?? '',
+    auth.username ?? '',
+    auth.subject ?? '',
+    auth.issuer ?? '',
+  ].join('\n');
+}
+
 /** Filter tasks by query across title, body, assignee and id (width/case insensitive). */
 export function filterTasks(tasks: readonly KanbanTask[], query: string): KanbanTask[] {
   if (!query.trim()) return [...tasks];
   return tasks.filter((task) => matchesQuery(query, task.title, task.body, task.assignee, task.id));
+}
+
+const BLOCK_TRIGGER_KINDS = new Set(['blocked', 'gave_up']);
+// Events that move a task out of a blocked state (or represent a later block policy outcome);
+// an older `blocked` event must not be shown as the current reason after any of these.
+const BLOCK_CLEAR_KINDS = new Set([
+  'unblocked', 'status', 'completed', 'review_requested', 'review_reopened', 'scheduled',
+  'promoted_manual', 'archived', 'block_loop_detected', 'dependency_wait',
+]);
+
+const nonBlankText = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value : null;
+
+/**
+ * The current block reason for a task, from its newest block-trigger event (`blocked` / `gave_up`)
+ * when that event is still current; an older `blocked` event is ignored if a later unblock, status
+ * change, or newer block-trigger event supersedes it. Returns null unless `task.status === 'blocked'`
+ * and falls back to `task.blockReason`. Never uses `latestSummary` as a block reason.
+ */
+export function currentBlockReason(task: KanbanTask, events: readonly KanbanEvent[]): string | null {
+  if (task.status !== 'blocked') return null;
+  const fallback = nonBlankText(task.blockReason);
+  const ordered = [...events].sort((a, b) => b.id - a.id || b.createdAt - a.createdAt);
+  for (const event of ordered) {
+    if (BLOCK_TRIGGER_KINDS.has(event.kind)) {
+      const payload = event.payload;
+      if (!payload || typeof payload !== 'object') return fallback;
+      if (event.kind === 'gave_up') {
+        return nonBlankText(payload.error) ?? nonBlankText(payload.reason) ?? fallback;
+      }
+      return nonBlankText(payload.reason) ?? nonBlankText(payload.block_reason) ?? fallback;
+    }
+    if (BLOCK_CLEAR_KINDS.has(event.kind)) return fallback;
+  }
+  return fallback;
 }
 
 /** Per-status task counts over a flat task list (only statuses present). */

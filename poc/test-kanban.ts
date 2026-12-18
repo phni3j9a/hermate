@@ -1,15 +1,15 @@
 // bun poc/test-kanban.ts — Kanban logic, REST API contracts, race/unavailable guards and demo backend CRUD.
 import assert from 'node:assert/strict';
 import {
-  KANBAN_STATUS_ORDER, canSetStatus, columnCounts, commentCount, createRequestGate, filterTasks, isRunning,
-  kanbanErrorMessage, manualStatusOptions, normalizePriority, orderStatuses, priorityLabel, resolveBoardSlug,
-  sortByPriority, statusCounts, statusLabel, statusRank, taskTimeLabel,
+  KANBAN_STATUS_ORDER, canSetStatus, columnCounts, commentCount, createRequestGate, currentBlockReason, filterTasks,
+  isRunning, kanbanConnectionKey, kanbanErrorMessage, manualStatusOptions, normalizePriority, orderStatuses,
+  priorityLabel, resolveBoardSlug, sortByPriority, statusCounts, statusLabel, statusRank, taskTimeLabel,
 } from '../src/features/kanban/logic';
 import {
-  KanbanNotFoundError, KanbanStatusError, KanbanUnavailableError, KanbanValidationError, addKanbanComment,
-  assertKanbanPatch, buildCreateTaskBody, buildTaskPatch, createKanbanTask, deleteKanbanTask, fetchKanbanAssignees,
-  fetchKanbanBoard, fetchKanbanBoards, fetchKanbanProfiles, fetchKanbanTask, isKanbanUnavailable, normalizeBoardResponse,
-  updateKanbanTask, type KanbanClient,
+  CreateIdempotencyKeys, KanbanNotFoundError, KanbanStatusError, KanbanUnavailableError, KanbanValidationError,
+  addKanbanComment, assertKanbanPatch, buildCreateTaskBody, buildTaskPatch, createKanbanTask, createTaskFingerprint,
+  deleteKanbanTask, fetchKanbanAssignees, fetchKanbanBoard, fetchKanbanBoards, fetchKanbanProfiles, fetchKanbanTask,
+  isKanbanUnavailable, normalizeBoardResponse, updateKanbanTask, type KanbanClient,
 } from '../src/features/kanban/api';
 import type { KanbanTask } from '../src/features/kanban/types';
 import { DemoBackend } from '../src/hermes/demo/backend';
@@ -32,13 +32,27 @@ assert.deepEqual(orderStatuses([]), []);
 for (const from of ['triage', 'todo', 'scheduled', 'ready', 'running', 'blocked', 'review', 'done', 'archived']) {
   assert.equal(canSetStatus(from, 'running'), false, `running forbidden from ${from}`);
 }
-assert.deepEqual(manualStatusOptions('ready'), ['triage', 'todo', 'scheduled', 'blocked', 'review', 'done']);
+assert.deepEqual(manualStatusOptions('ready'), ['triage', 'todo', 'blocked', 'review', 'done']);
 assert.deepEqual(manualStatusOptions('ready', { includeArchived: true }),
-  ['triage', 'todo', 'scheduled', 'blocked', 'review', 'done', 'archived']);
+  ['triage', 'todo', 'blocked', 'review', 'done', 'archived']);
 assert.deepEqual(manualStatusOptions('triage'), ['todo', 'ready']);
 assert.deepEqual(manualStatusOptions('done'), ['triage', 'todo', 'ready']);
 assert.deepEqual(manualStatusOptions('archived'), ['triage', 'todo', 'ready']);
 assert.deepEqual(manualStatusOptions('custom'), []);
+// review -> todo is redirected server-side to ready/todo via reopen_review_task; ready is the honest target.
+assert.deepEqual(manualStatusOptions('review'), ['triage', 'ready', 'done']);
+assert.equal(canSetStatus('review', 'todo'), false);
+assert.equal(canSetStatus('review', 'ready'), true);
+assert.equal(canSetStatus('review', 'triage'), true);
+// The client cannot set a scheduled wake deadline; offering scheduled would park forever.
+assert.deepEqual(manualStatusOptions('scheduled'), ['triage', 'todo', 'ready']);
+assert.equal(canSetStatus('ready', 'scheduled'), false);
+assert.equal(canSetStatus('todo', 'scheduled'), false);
+assert.equal(canSetStatus('running', 'scheduled'), false);
+assert.equal(canSetStatus('blocked', 'scheduled'), false);
+assert.equal(canSetStatus('scheduled', 'triage'), true);
+assert.equal(canSetStatus('scheduled', 'todo'), true);
+assert.equal(canSetStatus('scheduled', 'ready'), true);
 // Custom workflow names must not resolve to inherited object members in the card or status picker.
 for (const name of ['constructor', '__proto__', 'toString']) {
   assert.equal(typeof statusLabel(name), 'string');
@@ -99,6 +113,42 @@ assert.deepEqual(
 assert.equal(taskTimeLabel(null), '');
 assert.equal(taskTimeLabel(0), '');
 assert.equal(taskTimeLabel(1_700_000_000 - 120, new Date(1_700_000_000_000)), '2分前');
+
+// ---------------------------------------------------------------- connection identity key (reconnect keeps key)
+{
+  const owner = { demo: false, scope: 'acct1|https%3A%2F%2Fa.example|alice' };
+  const base = {
+    demo: false, origin: 'https://a.example', username: 'alice', subject: 'u1', issuer: 'provider:github',
+  };
+  const connectedKey = kanbanConnectionKey({ ...base, state: 'connected' }, owner);
+  assert.equal(kanbanConnectionKey({ ...base, state: 'reconnecting' }, owner), connectedKey);
+  assert.equal(kanbanConnectionKey({ ...base, state: 'offline' }, owner), connectedKey);
+  assert.notEqual(kanbanConnectionKey({ ...base, state: 'connected', origin: 'https://b.example' }, owner), connectedKey);
+  assert.notEqual(kanbanConnectionKey({ ...base, state: 'connected' }, { ...owner, scope: 'acct1|other|alice' }), connectedKey);
+  assert.notEqual(kanbanConnectionKey({ ...base, demo: true, state: 'connected' }, owner), connectedKey);
+  assert.notEqual(kanbanConnectionKey({ ...base, state: 'connected' }, { ...owner, demo: true }), connectedKey);
+}
+
+// ---------------------------------------------------------------- current block reason from events
+{
+  const blockedTask = task({ status: 'blocked', blockReason: 'fallback', latestSummary: 'summary only' });
+  const event = (id: number, kind: string, payload: Record<string, unknown> | null = null) => ({
+    id, taskId: 't1', kind, payload, createdAt: id, runId: null,
+  });
+  assert.equal(currentBlockReason(task({ status: 'ready' }), [event(1, 'blocked', { reason: 'x' })]), null);
+  assert.equal(currentBlockReason(blockedTask, []), 'fallback');
+  assert.equal(currentBlockReason(task({ status: 'blocked', blockReason: null, latestSummary: 'summary only' }), []), null);
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', { reason: '部品待ち' })]), '部品待ち');
+  assert.equal(currentBlockReason(blockedTask, [event(2, 'blocked', { reason: '新' }), event(1, 'blocked', { reason: '旧' })]), '新');
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', { reason: '旧' }), event(2, 'unblocked')]), 'fallback');
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', { reason: '旧' }), event(2, 'status', { status: 'ready' })]), 'fallback');
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', { reason: '旧' }), event(2, 'gave_up', { error: '上限到達' })]), '上限到達');
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', { reason: '旧' }), event(2, 'gave_up', {})]), 'fallback');
+  assert.equal(currentBlockReason(task({ status: 'blocked', blockReason: null }),
+    [event(2, 'gave_up', { error: '再試行上限' }), event(1, 'blocked', { reason: '旧' })]), '再試行上限');
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', { reason: '待ち' }), event(2, 'commented', {})]), '待ち');
+  assert.equal(currentBlockReason(blockedTask, [event(1, 'blocked', {})]), 'fallback');
+}
 
 // ---------------------------------------------------------------- board selection + stale-response gate
 const boardList = [{ slug: 'default' }, { slug: 'observatory' }];
@@ -223,12 +273,18 @@ function fakeClient(handler: (path: string, init?: RequestInit) => unknown) {
     (e: unknown) => e instanceof KanbanStatusError);
   await assert.rejects(updateKanbanTask(client, 'default', 't1', { status: 'blocked' }, { currentStatus: 'done' }),
     (e: unknown) => e instanceof KanbanStatusError);
+  await assert.rejects(updateKanbanTask(client, 'default', 't1', { status: 'todo' }, { currentStatus: 'review' }),
+    (e: unknown) => e instanceof KanbanStatusError);
+  await assert.rejects(updateKanbanTask(client, 'default', 't1', { status: 'scheduled' }, { currentStatus: 'ready' }),
+    (e: unknown) => e instanceof KanbanStatusError);
   await assert.rejects(createKanbanTask(client, 'default', { title: '   ' }),
     (e: unknown) => e instanceof KanbanValidationError);
   await assert.rejects(addKanbanComment(client, 'default', 't1', { body: '   ' }),
     (e: unknown) => e instanceof KanbanValidationError);
   assert.equal(called, 0, 'guards must refuse before any request is sent');
   assert.throws(() => assertKanbanPatch({ title: '  ' }), (e: unknown) => e instanceof KanbanValidationError);
+  assert.throws(() => assertKanbanPatch({ status: 'todo' }, 'review'), (e: unknown) => e instanceof KanbanStatusError);
+  assert.throws(() => assertKanbanPatch({ status: 'scheduled' }, 'ready'), (e: unknown) => e instanceof KanbanStatusError);
 }
 
 assert.deepEqual(buildTaskPatch({ assignee: null }), { assignee: '' });
@@ -265,17 +321,40 @@ assert.throws(() => buildCreateTaskBody({ title: ' ' }, 'key'), (e: unknown) => 
     title: ' 新しいタスク ', body: '本文', assignee: 'research-bot', priority: 1, triage: true,
   });
   const second = await createKanbanTask(client, 'default', { title: '別のタスク' });
+  const explicit = await createKanbanTask(client, 'default', { title: '再送タスク' }, 'fixed-idempotency-key');
   assert.equal(first.task.id, 'new-1');
   assert.equal(first.warning, 'dispatcher not running');
   assert.equal(second.task.id, 'new-2');
+  assert.equal(explicit.task.id, 'new-3');
   assert.equal(bodies[0].title, '新しいタスク');
   assert.equal(bodies[0].triage, true);
   assert.equal(bodies[0].assignee, 'research-bot');
   assert.equal(typeof bodies[0].idempotency_key, 'string');
   assert.ok((bodies[0].idempotency_key as string).length > 0);
   assert.notEqual(bodies[0].idempotency_key, bodies[1].idempotency_key);
+  assert.equal(bodies[2].idempotency_key, 'fixed-idempotency-key');
   assert.equal(calls[0].path, '/api/plugins/kanban/tasks?board=default');
   assert.equal(calls[0].init?.method, 'POST');
+}
+
+// Retrying an unconfirmed create reuses its key; changed content or a confirmed create gets a new key.
+{
+  const input = { title: '  再送タスク ', body: '本文', assignee: ' research-bot ', priority: 1.9, triage: true };
+  const fingerprint = createTaskFingerprint('default', input);
+  assert.equal(createTaskFingerprint(' default ', { ...input, title: '\t再送タスク' }), fingerprint);
+  assert.notEqual(createTaskFingerprint('other', input), fingerprint);
+  assert.notEqual(createTaskFingerprint('default', { ...input, title: '別のタスク' }), fingerprint);
+  const pending = new CreateIdempotencyKeys();
+  const retryKey = pending.keyFor(fingerprint);
+  assert.equal(pending.keyFor(fingerprint), retryKey, 'same unconfirmed input reuses key');
+  const changed = createTaskFingerprint('default', { ...input, priority: 0 });
+  const changedKey = pending.keyFor(changed);
+  assert.notEqual(changedKey, retryKey, 'changed input gets a new key');
+  pending.resolve(fingerprint);
+  const nextKey = pending.keyFor(fingerprint);
+  assert.notEqual(nextKey, retryKey, 'success clears the pending key');
+  pending.clear();
+  assert.notEqual(pending.keyFor(fingerprint), nextKey);
 }
 
 // ---------------------------------------------------------------- unavailable classification (404 / plugin off)
@@ -442,6 +521,38 @@ assert.match(kanbanErrorMessage(new KanbanNotFoundError()), /見つかりませ�
     (e: unknown) => e instanceof KanbanNotFoundError);
   const afterDelete = await fetchKanbanBoard(demoClient, 'default');
   assert.ok(!afterDelete.columns.some((c) => c.tasks.some((t) => t.id === newId)));
+}
+
+// ---------------------------------------------------------------- demo backend closes active run on status change
+for (const target of ['blocked', 'done'] as const) {
+  const backend = new DemoBackend();
+  const demoClient: KanbanClient = {
+    requestJson: async <T,>(path: string, init?: RequestInit): Promise<T> => {
+      const response = backend.http(path, init);
+      return await response.json() as T;
+    },
+  };
+  const before = await fetchKanbanTask(demoClient, 'default', 'demo-k-running');
+  assert.notEqual(before.task.currentRunStartedAt, null);
+  const active = before.runs.find((run) => run.status === 'running');
+  assert.ok(active && active.endedAt === null);
+  const moved = await updateKanbanTask(demoClient, 'default', 'demo-k-running',
+    target === 'blocked' ? { status: 'blocked', blockReason: '点検待ち' }
+      : { status: 'done', result: '完了', summary: '実行完了' },
+    { currentStatus: 'running' });
+  assert.equal(moved.status, target);
+  assert.equal(moved.currentRunStartedAt, null);
+  const after = await fetchKanbanTask(demoClient, 'default', 'demo-k-running');
+  const closed = after.runs.find((run) => run.id === active.id)!;
+  assert.equal(closed.endedAt !== null, true);
+  assert.equal(closed.status, target);
+  assert.equal(closed.outcome, target === 'blocked' ? 'blocked' : 'completed');
+  if (target === 'blocked') assert.equal(closed.summary, '点検待ち');
+  const afterBoard = await fetchKanbanBoard(demoClient, 'default');
+  const row = afterBoard.columns.find((column) => column.name === target)!.tasks
+    .find((entry) => entry.id === 'demo-k-running');
+  assert.ok(row);
+  assert.equal(row.currentRunStartedAt, null);
 }
 
 console.log('OK: Kanban logic / API / demo');

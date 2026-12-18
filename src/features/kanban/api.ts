@@ -443,6 +443,42 @@ export function newIdempotencyKey(): string {
   return `kanban-${Date.now().toString(36)}-${createCounter.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * Stable fingerprint of a create request: board slug + normalized body fields (the same
+ * normalization as the POST body, without the per-attempt idempotency key). Used to match a
+ * retry of the same unconfirmed create with its original key.
+ */
+export function createTaskFingerprint(board: string, input: KanbanCreateInput): string {
+  const body = buildCreateTaskBody(input, '');
+  delete body.idempotency_key;
+  return JSON.stringify([board.trim(), body]);
+}
+
+/**
+ * Keeps an idempotency key per unconfirmed create fingerprint so retrying the same normalized
+ * content reuses the key (the server dedupes the lost response); a confirmed success clears it
+ * and changed content gets its own fingerprint/key.
+ */
+export class CreateIdempotencyKeys {
+  private readonly pending = new Map<string, string>();
+
+  keyFor(fingerprint: string): string {
+    const existing = this.pending.get(fingerprint);
+    if (existing) return existing;
+    const key = newIdempotencyKey();
+    this.pending.set(fingerprint, key);
+    return key;
+  }
+
+  resolve(fingerprint: string): void {
+    this.pending.delete(fingerprint);
+  }
+
+  clear(): void {
+    this.pending.clear();
+  }
+}
+
 // ---------------------------------------------------------------- endpoints
 
 export async function fetchKanbanBoards(client: KanbanClient): Promise<KanbanBoardsData> {
@@ -482,8 +518,12 @@ export async function createKanbanTask(
   client: KanbanClient,
   board: string,
   input: KanbanCreateInput,
+  idempotencyKey?: string,
 ): Promise<KanbanCreateResult> {
-  const body = buildCreateTaskBody(input, newIdempotencyKey());
+  const key = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+    ? idempotencyKey.trim()
+    : newIdempotencyKey();
+  const body = buildCreateTaskBody(input, key);
   const raw = await request<unknown>(client, `${KANBAN_API}/tasks${boardQuery(board)}`, jsonInit('POST', body));
   const task = normalizeTaskEnvelope(raw);
   const warning = isRecord(raw) && typeof raw.warning === 'string' && raw.warning ? raw.warning : null;

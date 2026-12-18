@@ -5,32 +5,17 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import {
-  addKanbanComment, assertKanbanPatch, createKanbanTask, deleteKanbanTask, fetchKanbanAssignees, fetchKanbanBoard,
-  fetchKanbanBoards, fetchKanbanProfiles, fetchKanbanTask, isKanbanNotFound, isKanbanUnavailable, updateKanbanTask,
-  type KanbanClient,
+  addKanbanComment, assertKanbanPatch, createKanbanTask, createTaskFingerprint, CreateIdempotencyKeys,
+  deleteKanbanTask, fetchKanbanAssignees, fetchKanbanBoard, fetchKanbanBoards, fetchKanbanProfiles, fetchKanbanTask,
+  isKanbanNotFound, isKanbanUnavailable, updateKanbanTask, type KanbanClient,
 } from './api';
 import {
-  createRequestGate, kanbanErrorMessage, resolveBoardSlug,
+  createRequestGate, kanbanConnectionKey, kanbanErrorMessage, resolveBoardSlug,
 } from './logic';
 import type {
   KanbanActionResult, KanbanAssignee, KanbanBoardMeta, KanbanBoardData, KanbanColumn, KanbanCreateInput,
   KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanTaskPatch,
 } from './types';
-
-type Owner = ReturnType<typeof currentAccount>;
-
-function connectionKey(auth: ReturnType<typeof useAuthState>, owner: Owner): string {
-  return [
-    owner.demo ? 'demo' : 'account',
-    owner.scope ?? '',
-    auth.demo ? 'demo' : 'live',
-    auth.origin ?? '',
-    auth.username ?? '',
-    auth.subject ?? '',
-    auth.issuer ?? '',
-    auth.state,
-  ].join('\n');
-}
 
 // Minimal in-memory board selection per connection/account (never touches the server-wide switch route).
 const selectedByConnection = new Map<string, string>();
@@ -132,11 +117,14 @@ export function useKanban(): UseKanbanResult {
   const auth = useAuthState();
   const owner = useSyncExternalStore(onAccountChange, currentAccount);
   const connected = auth.state === 'connected';
-  const key = connectionKey(auth, owner);
+  const key = kanbanConnectionKey(auth, owner);
   const gate = useRef(createRequestGate()).current;
   const instance = useRef(Symbol('kanban-board')).current;
+  const pendingCreates = useRef(new CreateIdempotencyKeys()).current;
   const keyRef = useRef(key);
   keyRef.current = key;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
 
   const [raw, setRaw] = useState<BoardState>(() => emptyBoardState(key));
   const state = raw.key === key ? raw : emptyBoardState(key);
@@ -144,7 +132,7 @@ export function useKanban(): UseKanbanResult {
   stateRef.current = state;
 
   const load = useCallback(async (preferredSlug?: string | null): Promise<void> => {
-    if (!connected) return;
+    if (!connected || keyRef.current !== key || currentAccount() !== owner) return;
     const request = gate.begin();
     const myOwner = owner;
     const myKey = key;
@@ -190,8 +178,9 @@ export function useKanban(): UseKanbanResult {
 
   useEffect(() => {
     if (!connected) {
+      // Same-account reconnect: keep the selected board and stale-but-visible columns.
       gate.invalidate();
-      setRaw(emptyBoardState(key));
+      setRaw((prev) => (prev.key === key ? { ...prev, pending: false } : emptyBoardState(key)));
       return;
     }
     setRaw((prev) => (prev.key === key ? prev : emptyBoardState(key)));
@@ -216,14 +205,22 @@ export function useKanban(): UseKanbanResult {
   }, [load]);
 
   const mutate = useCallback(async <T,>(action: () => Promise<T>): Promise<KanbanActionResult<T>> => {
+    const myKey = keyRef.current;
+    const myOwner = currentAccount();
+    const isCurrent = () => keyRef.current === myKey && ownerRef.current === myOwner && currentAccount() === myOwner;
+    if (!isCurrent()) return failed('接続先のアカウントが切り替わったため操作を中止しました');
     try {
       const value = await action();
-      await load();
-      notifyKanbanChanged(instance);
+      if (isCurrent()) {
+        await load();
+        if (isCurrent()) notifyKanbanChanged(instance);
+      }
       return { ok: true, value, error: null, unavailable: false };
     } catch (error) {
-      await load();
-      notifyKanbanChanged(instance);
+      if (isCurrent()) {
+        await load();
+        if (isCurrent()) notifyKanbanChanged(instance);
+      }
       const unavailable = isKanbanUnavailable(error);
       return { ok: false, value: undefined, error: kanbanErrorMessage(error), unavailable };
     }
@@ -232,9 +229,17 @@ export function useKanban(): UseKanbanResult {
   const createTask = useCallback<UseKanbanResult['createTask']>(async (input) => {
     const slug = stateRef.current.selected;
     if (!slug) return failed<KanbanTask>('ボードが選択されていません');
-    const result = await mutate(() => createKanbanTask(client, slug, input));
+    const myKey = keyRef.current;
+    const result = await mutate(async () => {
+      const fingerprint = createTaskFingerprint(slug, input);
+      const pendingKey = `${myKey}\n${fingerprint}`;
+      const idempotencyKey = pendingCreates.keyFor(pendingKey);
+      const created = await createKanbanTask(client, slug, input, idempotencyKey);
+      pendingCreates.resolve(pendingKey);
+      return created;
+    });
     return { ...result, value: result.value?.task, warning: result.value?.warning };
-  }, [client, mutate]);
+  }, [client, mutate, pendingCreates]);
 
   const runUpdate = useCallback(async (
     id: string,
@@ -357,7 +362,7 @@ export function useKanbanTask(
   const auth = useAuthState();
   const owner = useSyncExternalStore(onAccountChange, currentAccount);
   const connected = auth.state === 'connected';
-  const baseKey = connectionKey(auth, owner);
+  const baseKey = kanbanConnectionKey(auth, owner);
   const boardSlug = slug?.trim() || null;
   const taskId = id?.trim() || null;
   const resourceKey = `${baseKey}\n${boardSlug ?? ''}\n${taskId ?? ''}`;
@@ -365,6 +370,8 @@ export function useKanbanTask(
   const instance = useRef(Symbol('kanban-detail')).current;
   const keyRef = useRef(resourceKey);
   keyRef.current = resourceKey;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
 
   const [raw, setRaw] = useState<DetailState>(() => emptyDetailState(resourceKey));
   const state = raw.key === resourceKey ? raw : emptyDetailState(resourceKey);
@@ -372,7 +379,8 @@ export function useKanbanTask(
   detailRef.current = state.detail;
 
   const load = useCallback(async (): Promise<void> => {
-    if (!connected || !boardSlug || !taskId) return;
+    if (!connected || !boardSlug || !taskId
+      || keyRef.current !== resourceKey || currentAccount() !== owner) return;
     const request = gate.begin();
     const myOwner = owner;
     const myKey = resourceKey;
@@ -407,7 +415,13 @@ export function useKanbanTask(
   }, [boardSlug, client, connected, gate, owner, resourceKey, taskId]);
 
   useEffect(() => {
-    if (!connected || !boardSlug || !taskId) {
+    if (!connected) {
+      // Same-account reconnect: keep the loaded detail (and any open editor/sheet state).
+      gate.invalidate();
+      setRaw((prev) => (prev.key === resourceKey ? { ...prev, pending: false } : emptyDetailState(resourceKey)));
+      return;
+    }
+    if (!boardSlug || !taskId) {
       gate.invalidate();
       setRaw(emptyDetailState(resourceKey));
       return;
@@ -424,14 +438,22 @@ export function useKanbanTask(
   }, [load]);
 
   const runMutation = useCallback(async <T,>(action: () => Promise<T>): Promise<KanbanActionResult<T>> => {
+    const myKey = keyRef.current;
+    const myOwner = currentAccount();
+    const isCurrent = () => keyRef.current === myKey && ownerRef.current === myOwner && currentAccount() === myOwner;
+    if (!isCurrent()) return failed('接続先のアカウントが切り替わったため操作を中止しました');
     try {
       const value = await action();
-      await load();
-      notifyKanbanChanged(instance);
+      if (isCurrent()) {
+        await load();
+        if (isCurrent()) notifyKanbanChanged(instance);
+      }
       return { ok: true, value, error: null, unavailable: false };
     } catch (error) {
-      await load();
-      notifyKanbanChanged(instance);
+      if (isCurrent()) {
+        await load();
+        if (isCurrent()) notifyKanbanChanged(instance);
+      }
       const unavailable = isKanbanUnavailable(error);
       return { ok: false, value: undefined, error: kanbanErrorMessage(error), unavailable };
     }

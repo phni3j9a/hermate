@@ -1128,6 +1128,28 @@ export class DemoBackend {
           if (!(KANBAN_DEMO_ALL_COLUMNS as readonly string[]).includes(next)) throw kanbanHttpError(400);
           const prev = task.status;
           if (!canSetStatus(prev, next)) throw kanbanHttpError(409);
+          if (prev === 'running') {
+            // Leaving `running` closes its active run so board rows don't keep showing a live clock.
+            const runStatus = next === 'blocked' ? 'blocked'
+              : next === 'done' ? 'done'
+              : next === 'review' ? 'review'
+              : next === 'scheduled' ? 'scheduled' : 'reclaimed';
+            const runOutcome = next === 'blocked' ? 'blocked'
+              : next === 'done' || next === 'review' ? 'completed'
+              : next === 'scheduled' ? 'scheduled' : 'reclaimed';
+            const blockReason = typeof payload.block_reason === 'string' && payload.block_reason.trim()
+              ? payload.block_reason.trim() : null;
+            for (const run of this.kanban.runs) {
+              if (run.task_id !== task.id || run.ended_at !== null || run.status !== 'running') continue;
+              run.status = runStatus;
+              run.outcome = runOutcome;
+              run.ended_at = nowSec;
+              if (next === 'blocked' && blockReason) run.summary = blockReason;
+              else if (next === 'done' && typeof payload.summary === 'string' && payload.summary.trim()) {
+                run.summary = payload.summary;
+              }
+            }
+          }
           if (next === 'blocked') {
             task.status = 'blocked';
             task.block_kind = typeof payload.block_kind === 'string' ? payload.block_kind : null;
