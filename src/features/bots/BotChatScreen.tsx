@@ -75,7 +75,7 @@ import { openSidebarRequest, orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { DetailTool, Loose } from './live-turn';
 import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
-import { clampedThinking, deferredMutation, modelHandoffMode, sheetAvailable, sessionModelPayload, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
+import { clampedThinking, deferredMutation, mergeSheetLiveInfo, modelHandoffMode, sheetAvailable, sessionModelPayload, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
 import { useModelThinkingSheet } from './useModelThinkingSheet';
 import { useSessionSettings } from './useSessionSettings';
 import { SessionSettingsSheet } from './SessionSettingsSheet';
@@ -727,7 +727,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         setProvider(snap.info?.provider ?? null);
         setModel(typeof snap.info?.model === 'string' ? snap.info.model : null);
         const liveInfo = sheetInfoOf(snap.info);
-        if (Object.keys(liveInfo).length) setSheetLive((prev) => ({ ...prev, ...liveInfo }));
+        if (Object.keys(liveInfo).length) setSheetLive((prev) => mergeSheetLiveInfo(prev, liveInfo));
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
@@ -878,7 +878,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (type === 'session.info') {
       if (typeof p.title === 'string' && p.title.trim()) setSessionTitle(p.title.trim());
       const livePatch = sheetInfoOf(p);
-      if (Object.keys(livePatch).length) setSheetLive((prev) => ({ ...prev, ...livePatch }));
+      if (Object.keys(livePatch).length) setSheetLive((prev) => mergeSheetLiveInfo(prev, livePatch));
+    }
+    // A sidebar rename (or another surface's session.mutate rename) lands as session.updated with the
+    // committed receipt: the current session only (the handler already returned for other session ids).
+    if (type === 'session.updated' && p.operation === 'rename' && 'title' in p) {
+      const next = typeof p.title === 'string' ? p.title.trim() : '';
+      setSessionTitle(next || null);
     }
     // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
     if (type === 'session.info' || type === 'session.updated') {
@@ -1000,10 +1006,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           setProvider(info?.provider ?? draftChoice?.provider ?? null);
           setModel(typeof info?.model === 'string' ? info.model : draftChoice?.model ?? null);
           const liveInfo = sheetInfoOf(snap.info);
-          setSheetLive((prev) => ({
-            ...prev, ...liveInfo,
-            ...(liveInfo.reasoning === undefined && draftChoice?.reasoning ? { reasoning: draftChoice.reasoning } : {}),
-          }));
+          setSheetLive((prev) => {
+            const merged = mergeSheetLiveInfo(prev, liveInfo);
+            return liveInfo.reasoning === undefined && draftChoice?.reasoning
+              ? { ...merged, reasoning: draftChoice.reasoning } : merged;
+          });
           setSessionTitle(snapshotTitle(snap) ?? null);
           onPromoted(stored, draftId, true);
         }
@@ -1128,6 +1135,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     profile,
     kind: settingsKind,
     sessionId: settingsSessionId,
+    sessionConfirmed: phase === 'ready',
     title: sessionTitle ?? '',
     live: sheetLive,
     setLive: setSheetLive,
@@ -1171,6 +1179,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       report?.('応答または圧縮の実行中は圧縮できません', 'error');
       return false;
     }
+    // A rename/workspace mutation in flight would bump the revision under the paid compaction commit.
+    if (sessionSettings.pending.rename || sessionSettings.pending.workspace) {
+      report?.('処理中のため圧縮できません', 'error');
+      return false;
+    }
     compactingRef.current = true;
     setCompacting(true);
     const note = report ?? ((text: string) => setNotes((n) => [...n, { key: 'note:' + Date.now().toString(36) + n.length, text }]));
@@ -1198,7 +1211,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       compactingRef.current = false;
       if (alive.current) setCompacting(false);
     }
-  }, [client, profile, writable, markRead]);
+  }, [client, profile, writable, markRead, sessionSettings.pending.rename, sessionSettings.pending.workspace]);
 
   const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
   // C's /new, /model scope choice and draft slash handling live here: `switchTo` starts a side-chat draft and

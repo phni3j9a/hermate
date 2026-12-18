@@ -20,7 +20,7 @@
  *   setWorkspace(cwd: string): Promise<{ ok: true } | { ok: false; message: string }>;
  *   profileName: string;                        // Bot profile name for the Profile row / BotDetail link
  *   display: {                                  // effective per-conversation display (override ?? global prefs)
- *     editable: boolean;                        // false without a stored-session key (draft/unresolved: setDisplay is a no-op)
+ *     editable: boolean;                        // false without a confirmed stored-session key (draft/loading: setDisplay is a no-op)
  *     toolCalls: { value: boolean; overridden: boolean };
  *     thinking: { value: boolean; overridden: boolean };
  *   };
@@ -31,12 +31,14 @@
  *
  * Decisions:
  * - Display overrides are keyed by `profile` + the conversation's STORED session id (account-scoped local
- *   storage; only booleans, bounded, purged on account switch). A draft without a stored id has no key yet
- *   (`setDisplay`/`resetDisplay` are no-ops and display follows global prefs); once a draft creates its runtime
- *   session the create snapshot's stored id is used, so the same override carries over after promotion.
+ *   storage; only booleans, bounded, purged on account switch). A draft without a stored id, or a chat whose
+ *   snapshot/resume has not yet confirmed the stored id (a compacted list row may name a physical segment),
+ *   has no key yet (`setDisplay`/`resetDisplay` are no-ops and display follows global prefs); once the create
+ *   snapshot or resume confirms the stored id it is used, so the same override carries over after promotion.
  * - `rename` / `setWorkspace` re-check their guards before writing, update the CAS `fence` from the mutation
  *   result and call the screen callbacks so the header title / cwd / project update (screen state / list refresh).
- * - `titleEdit` is enabled only for a writable, online, non-archived side chat; `workspaceEdit` additionally
+ * - `titleEdit` is enabled only for a writable, online, non-archived side chat while not compacting (a rename
+ *   during the paid compaction commit would bump the revision and fail it); `workspaceEdit` additionally
  *   requires no running/busy/compacting turn and that `session.mutate workspace` is not known-unsupported
  *   (`-32601` / unknown-operation refusal). `projects.list` support only affects `projects` (the picker):
  *   when it is unsupported the user can still move the workspace to an entered absolute folder path.
@@ -47,7 +49,7 @@ import type { ProjectInfo } from '../../hermes/vendor/gateway-contract.generated
 import type { ChatTransport } from '../chat/logic/api';
 import { listProjects, renameSession, setSessionWorkspace } from '../chat/logic/api';
 import { usePrefs } from '../../storage/prefs-store';
-import type { SheetLiveInfo } from './model-sheet';
+import { mergeSheetLiveInfo, projectRefOf, type SheetLiveInfo } from './model-sheet';
 import { sessionDisplayStore } from './session-display-store';
 import {
   displayOptionsOf, effectiveDisplay, isStaleSessionError, isUnsupportedMutationError, normalizeWorkspacePath,
@@ -102,6 +104,8 @@ export interface SessionSettingsInput {
   kind: SessionKind;
   /** Stored session id (override key + mutation target); null for an unsent draft / before snapshot. */
   sessionId: string | null;
+  /** True once the snapshot/resume confirmed the stored session id (false while loading: list rows may name another segment). */
+  sessionConfirmed?: boolean;
   /** Current title shown by the screen (optimistic + snapshot/event-updated). */
   title: string;
   /** Live session settings (snapshot/session.info); cwd/project are read from here. */
@@ -140,7 +144,7 @@ interface InternalProjectsState {
 
 export function useSessionSettings(input: SessionSettingsInput): SessionSettings {
   const {
-    profile, kind, sessionId, title, live, setLive, fallbackCwd, writable, archived, online,
+    profile, kind, sessionId, sessionConfirmed = true, title, live, setLive, fallbackCwd, writable, archived, online,
     running, busy, compacting, takenTitles, client, fence,
     onTitleChanged, onWorkspaceChanged, refreshSession,
   } = input;
@@ -207,13 +211,13 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
   const items = useMemo(() => projectOptions(projectList), [projectList]);
 
   const stateRef = useRef({
-    kind, sessionId, title: title ?? '', cwd, writable, archived, online, running,
+    kind, sessionId, confirmed: sessionConfirmed, title: title ?? '', cwd, writable, archived, online, running,
     busy: !!busy || pendingRef.current, compacting,
     unsupported: workspaceUnsupported,
     takenTitles: takenTitles ?? [],
   });
   stateRef.current = {
-    kind, sessionId, title: title ?? '', cwd, writable, archived, online, running,
+    kind, sessionId, confirmed: sessionConfirmed, title: title ?? '', cwd, writable, archived, online, running,
     busy: !!busy || pendingRef.current, compacting,
     unsupported: workspaceUnsupported,
     takenTitles: takenTitles ?? [],
@@ -222,8 +226,8 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
   callbacks.current = { onTitleChanged, onWorkspaceChanged, refreshSession };
 
   const titleEdit = useMemo<EditGuard>(
-    () => titleEditGuard({ kind, writable, archived, online }),
-    [kind, writable, archived, online],
+    () => titleEditGuard({ kind, writable, archived, online, compacting }),
+    [kind, writable, archived, online, compacting],
   );
   const workspaceEdit = useMemo<EditGuard>(
     () => workspaceEditGuard({
@@ -237,7 +241,9 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
 
   const rename = useCallback(async (raw: string): Promise<SessionSettingsResult> => {
     const s = stateRef.current;
-    const guard = titleEditGuard({ kind: s.kind, writable: s.writable, archived: s.archived, online: s.online });
+    const guard = titleEditGuard({
+      kind: s.kind, writable: s.writable, archived: s.archived, online: s.online, compacting: s.compacting,
+    });
     if (!guard.enabled) return { ok: false, message: guard.reason ?? '名前を変更できません' };
     if (pendingRef.current) return { ok: false, message: '処理中です' };
     const valid = validateSessionTitle(raw, s.title, s.takenTitles);
@@ -251,7 +257,8 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
       const result = await renameSession(client, id, valid.title, { ...fence.current }, profile);
       if (typeof result?.revision === 'number') fence.current.revision = result.revision;
       if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
-      callbacks.current.onTitleChanged?.(valid.title);
+      const serverTitle = typeof result?.title === 'string' ? result.title.trim() : '';
+      callbacks.current.onTitleChanged?.(serverTitle || valid.title);
       return { ok: true };
     } catch (e) {
       if (isStaleSessionError(e)) callbacks.current.refreshSession?.();
@@ -281,14 +288,11 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
       if (typeof result?.revision === 'number') fence.current.revision = result.revision;
       if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
       const nextCwd = normalizeWorkspacePath(typeof result?.cwd === 'string' ? result.cwd : target) || target;
-      setLive((prev) => {
-        // A session.info published before this answer may already carry the new cwd + project ref: keep it.
-        if (prev.cwd && normalizeWorkspacePath(prev.cwd) === nextCwd && prev.project) {
-          return { ...prev, cwd: nextCwd };
-        }
-        // Otherwise drop the old project ref so the displayed project re-resolves from the new cwd/list.
-        return { ...prev, cwd: nextCwd, project: null };
-      });
+      const livePatch: SheetLiveInfo = { cwd: nextCwd };
+      if (result && typeof result === 'object' && 'project' in result) livePatch.project = projectRefOf(result.project);
+      // A session.info published before this answer may already carry the new cwd + project ref: keep it.
+      // Without a project in the result/patch, a changed cwd clears the old ref for cwd/list re-resolution.
+      setLive((prev) => mergeSheetLiveInfo(prev, livePatch));
       callbacks.current.onWorkspaceChanged?.(nextCwd);
       return { ok: true };
     } catch (e) {
@@ -304,21 +308,21 @@ export function useSessionSettings(input: SessionSettingsInput): SessionSettings
     }
   }, [client, profile, fence, setLive]);
 
-  const displayEditable = sessionDisplayEditable(profile, sessionId);
+  const displayEditable = sessionDisplayEditable(profile, sessionId, sessionConfirmed);
   const overrideKey = displayEditable && sessionId ? sessionDisplayKey(profile, sessionId) : null;
   const override = overrideKey ? displayMap[overrideKey] : undefined;
   const display: SessionSettingsDisplay = { ...effectiveDisplay(override, prefs), editable: displayEditable };
 
   const setDisplay = useCallback((key: DisplayKey, value: boolean) => {
-    const id = stateRef.current.sessionId;
-    if (!id || !sessionDisplayEditable(profile, id)) return;
-    void sessionDisplayStore.setDisplay(profile, id, key, value).catch(() => {});
+    const s = stateRef.current;
+    if (!s.sessionId || !sessionDisplayEditable(profile, s.sessionId, s.confirmed)) return;
+    void sessionDisplayStore.setDisplay(profile, s.sessionId, key, value).catch(() => {});
   }, [profile]);
 
   const resetDisplay = useCallback(() => {
-    const id = stateRef.current.sessionId;
-    if (!id || !sessionDisplayEditable(profile, id)) return;
-    void sessionDisplayStore.resetDisplay(profile, id).catch(() => {});
+    const s = stateRef.current;
+    if (!s.sessionId || !sessionDisplayEditable(profile, s.sessionId, s.confirmed)) return;
+    void sessionDisplayStore.resetDisplay(profile, s.sessionId).catch(() => {});
   }, [profile]);
 
   const projects = useMemo<ProjectsView>(() => ({

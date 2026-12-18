@@ -11,7 +11,7 @@ import {
   SESSION_DISPLAY_MAX, titleEditGuard, validateSessionTitle, workspaceEditGuard,
   type DisplayOverride, type SessionDisplayMap,
 } from '../src/features/bots/session-settings';
-import { sheetInfoOf } from '../src/features/bots/model-sheet';
+import { mergeSheetLiveInfo, sheetInfoOf } from '../src/features/bots/model-sheet';
 import {
   compressSession, contextBreakdown, listProjects, readChatSnapshot, renameSession, setSessionWorkspace,
   type ChatTransport,
@@ -19,7 +19,7 @@ import {
 import { parseBreakdown } from '../src/features/chat/logic/context';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import type { ProjectInfo } from '../src/hermes/vendor/gateway-contract.generated';
-import { SESSION_DISPLAY_KEY, enterDemoAccount, switchAccount } from '../src/storage/account-data';
+import { SESSION_DISPLAY_KEY, currentAccount, enterDemoAccount, switchAccount } from '../src/storage/account-data';
 import { scopedKey } from '../src/storage/account-scope';
 
 // Mock AsyncStorage before importing the store singleton (bun runs this file in its own process).
@@ -31,10 +31,10 @@ mock.module('@react-native-async-storage/async-storage', () => ({ default: {
   async getAllKeys() { return [...disk.keys()]; },
   async multiRemove(keys: string[]) { for (const key of keys) disk.delete(key); },
 } }));
-const { createSessionDisplayStore } = await import('../src/features/bots/session-display-store');
+const { createSessionDisplayStore, sessionDisplayStore } = await import('../src/features/bots/session-display-store');
 
 // ---------------------------------------------------------------- guards
-const sessionBase = { kind: 'session' as const, writable: true, archived: false, online: true };
+const sessionBase = { kind: 'session' as const, writable: true, archived: false, online: true, compacting: false };
 assert.deepEqual(titleEditGuard(sessionBase), { enabled: true });
 for (const [name, patch] of [
   ['main', { kind: 'main' as const }],
@@ -42,6 +42,7 @@ for (const [name, patch] of [
   ['archived', { archived: true }],
   ['read-only', { writable: false }],
   ['offline', { online: false }],
+  ['compacting', { compacting: true }],
 ] as const) {
   const guard = titleEditGuard({ ...sessionBase, ...patch });
   assert.equal(guard.enabled, false, `title guard blocks ${name}`);
@@ -49,9 +50,10 @@ for (const [name, patch] of [
 }
 assert.match(titleEditGuard({ ...sessionBase, kind: 'main' }).reason!, /メイン/);
 assert.match(titleEditGuard({ ...sessionBase, archived: true }).reason!, /アーカイブ/);
+assert.match(titleEditGuard({ ...sessionBase, compacting: true }).reason!, /圧縮中/);
 
 // `unsupported` here means `session.mutate workspace` itself was refused, never `projects.list` support.
-const workspaceBase = { ...sessionBase, running: false, busy: false, compacting: false, unsupported: false };
+const workspaceBase = { ...sessionBase, running: false, busy: false, unsupported: false };
 assert.deepEqual(workspaceEditGuard(workspaceBase), { enabled: true });
 for (const [name, patch] of [
   ['main', { kind: 'main' as const }],
@@ -143,6 +145,8 @@ assert.deepEqual(displayOptionsOf(effectiveDisplay({ thinking: true }, off)), { 
 assert.deepEqual(displayOptionsOf(effectiveDisplay(undefined, on)), { showToolCalls: true, showThinking: true });
 
 assert.equal(sessionDisplayEditable('default', 's1'), true);
+assert.equal(sessionDisplayEditable('default', 's1', true), true);
+assert.equal(sessionDisplayEditable('default', 's1', false), false); // unconfirmed stored id (resume still loading)
 for (const [profile, sessionId] of [[null, 's1'], ['default', null], ['', 's1'], ['default', ''], [undefined, undefined]] as const) {
   assert.equal(sessionDisplayEditable(profile, sessionId), false);
 }
@@ -221,6 +225,23 @@ assert.deepEqual(sheetInfoOf({ cwd: '', project: null }), { cwd: null, project: 
 assert.deepEqual(sheetInfoOf({ cwd: '   ' }), { cwd: null });
 assert.deepEqual(sheetInfoOf({ project: { id: '', name: 'x' } }), { project: null });
 assert.deepEqual(sheetInfoOf({ project: { id: 'p9', slug: 's9' } }), { project: { id: 'p9', slug: 's9', name: 's9' } });
+
+// #180 finding 1: a session.info with a moved cwd but no project key clears the stale project ref;
+// a same cwd or an explicit project keeps/uses it, and unrelated patches keep cwd/project.
+const oldProject = { id: 'p1', slug: 'p1', name: 'Old', primary_path: '/demo/moon-library' };
+const newProject = { id: 'p2', slug: 'p2', name: 'New', primary_path: '/demo/observatory' };
+assert.deepEqual(mergeSheetLiveInfo({ cwd: '/demo/moon-library', project: oldProject }, { cwd: '/demo/observatory' }),
+  { cwd: '/demo/observatory', project: null });
+assert.deepEqual(mergeSheetLiveInfo({ cwd: '/demo/moon-library', project: oldProject }, { cwd: '/demo/observatory', project: newProject }),
+  { cwd: '/demo/observatory', project: newProject });
+assert.deepEqual(mergeSheetLiveInfo({ cwd: '/demo/moon-library', project: oldProject }, { cwd: '/demo/moon-library' }),
+  { cwd: '/demo/moon-library', project: oldProject });
+assert.deepEqual(mergeSheetLiveInfo({ cwd: '/demo/moon-library/', project: oldProject }, { cwd: '/demo/moon-library' }),
+  { cwd: '/demo/moon-library', project: oldProject });
+assert.deepEqual(mergeSheetLiveInfo({ cwd: '/demo/moon-library', project: oldProject }, { reasoning: 'high' }),
+  { cwd: '/demo/moon-library', project: oldProject, reasoning: 'high' });
+assert.deepEqual(mergeSheetLiveInfo({ cwd: '/demo/moon-library', project: oldProject }, { cwd: null }),
+  { cwd: null, project: null });
 
 // ---------------------------------------------------------------- API: workspace fencing, projects fallback
 const calls: { m: string; p: Record<string, unknown>; via: 'read' | 'write'; timeoutMs?: number }[] = [];
@@ -369,6 +390,57 @@ await assert.rejects(listProjects(brokenProjects, 'default'), /network down/);
   assert.deepEqual(store.get(), {});
   assert.ok(notified > 0);
   off();
+}
+
+// ---------------------------------------------------------------- display store: failed read stays unloaded
+{
+  // #180 finding 4: a failed getItem must not mark an empty map loaded (then overwrite saved overrides).
+  const owner = currentAccount();
+  assert.equal(owner.demo, false);
+  const key = scopedKey(SESSION_DISPLAY_KEY, owner.scope!);
+  const saved = { [sessionDisplayKey('default', 'saved')]: { toolCalls: true } };
+  const data = new Map([[key, JSON.stringify(saved)]]);
+  let failReads = 1, writes = 0;
+  const store = createSessionDisplayStore({
+    async getItem(k) {
+      if (failReads > 0) { failReads--; throw Error('read failed'); }
+      return data.get(k) ?? null;
+    },
+    async setItem(k, v) { writes++; data.set(k, v); },
+  });
+  await store.load();
+  assert.deepEqual(store.get(), {}); // stayed unloaded after the read failure
+  // The next access (a write) retries the read first, restores saved overrides and applies on top.
+  await store.setDisplay('default', 'new', 'thinking', true);
+  assert.equal(failReads, 0);
+  assert.equal(writes, 1);
+  assert.deepEqual(store.get(), {
+    [sessionDisplayKey('default', 'saved')]: { toolCalls: true },
+    [sessionDisplayKey('default', 'new')]: { thinking: true },
+  });
+  assert.deepEqual(JSON.parse(data.get(key)!), store.get());
+}
+
+{
+  // While reads keep failing, overrides still apply in memory but are never persisted over saved data;
+  // a later successful load retries and restores the saved map.
+  const owner = currentAccount();
+  const key = scopedKey(SESSION_DISPLAY_KEY, owner.scope!);
+  const saved = { [sessionDisplayKey('default', 'saved')]: { thinking: true } };
+  const data = new Map([[key, JSON.stringify(saved)]]);
+  let fail = true, writes = 0;
+  const store = createSessionDisplayStore({
+    async getItem(k) { if (fail) throw Error('read failed'); return data.get(k) ?? null; },
+    async setItem(k, v) { writes++; data.set(k, v); },
+  });
+  await store.load();
+  await store.setDisplay('default', 'mem', 'toolCalls', true);
+  assert.deepEqual(store.get(), { [sessionDisplayKey('default', 'mem')]: { toolCalls: true } });
+  assert.equal(writes, 0); // no persist until a successful load
+  fail = false;
+  await store.load(); // retry on next access
+  assert.deepEqual(store.get(), saved);
+  assert.equal(writes, 0);
 }
 
 // ---------------------------------------------------------------- demo backend
@@ -609,6 +681,29 @@ await assert.rejects(listProjects(brokenProjects, 'default'), /network down/);
   assert.equal(view.workspaceEdit.enabled, false);
   assert.match(view.workspaceEdit.reason ?? '', /Workspace/);
   assert.equal(view.projects.state, 'unsupported');
+
+  // #180 finding 5: an unconfirmed stored id (snapshot/resume still loading) offers no override key.
+  input.sessionConfirmed = false;
+  view = render();
+  assert.equal(view.display.editable, false);
+  const storeBefore = sessionDisplayStore.get();
+  view.setDisplay('toolCalls', true);
+  view.resetDisplay();
+  await flush();
+  assert.deepEqual(sessionDisplayStore.get(), storeBefore);
+  input.sessionConfirmed = true;
+  view = render();
+  assert.equal(view.display.editable, true);
+
+  // #180 finding 2: compaction disables title editing and the rename action refuses at call time.
+  input.compacting = true;
+  view = render();
+  assert.equal(view.titleEdit.enabled, false);
+  assert.match(view.titleEdit.reason ?? '', /圧縮中/);
+  assert.deepEqual(await view.rename('新しい名前'), { ok: false, message: '圧縮中は変更できません' });
+  input.compacting = false;
+  view = render();
+  assert.deepEqual(view.titleEdit, { enabled: true });
 
   // A draft / unresolved session has no stored-session key, so display edits are not offered.
   input.kind = 'draft';

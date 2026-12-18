@@ -18,23 +18,25 @@ export interface TitleGuardInput {
   writable: boolean;
   archived: boolean;
   online: boolean;
+  /** A compaction is running: its paid commit is revision-fenced, so a rename would make it fail. */
+  compacting: boolean;
 }
 
 export interface WorkspaceGuardInput extends TitleGuardInput {
   running: boolean;
   busy: boolean;
-  compacting: boolean;
   /** `session.mutate workspace` failed as method-not-found / unsupported operation: editing is not offered. */
   unsupported: boolean;
 }
 
-/** Title editing is allowed only for a writable, online, non-archived side chat (never main/draft). */
+/** Title editing is allowed only for a writable, online, non-archived side chat while not compacting (never main/draft). */
 export function titleEditGuard(s: TitleGuardInput): EditGuard {
   if (s.kind === 'main') return { enabled: false, reason: 'メインチャットの名前は変更できません' };
   if (s.kind === 'draft') return { enabled: false, reason: '送信後に名前を変更できます' };
   if (s.archived) return { enabled: false, reason: 'アーカイブ済みのため変更できません' };
   if (!s.writable) return { enabled: false, reason: 'このチャットは読み取り専用です' };
   if (!s.online) return { enabled: false, reason: 'オフラインのため変更できません' };
+  if (s.compacting) return { enabled: false, reason: '圧縮中は変更できません' };
   return { enabled: true };
 }
 
@@ -219,9 +221,15 @@ export function sessionDisplayKey(profile: string, sessionId: string): string {
   return JSON.stringify([profile, sessionId]);
 }
 
-/** Per-conversation display overrides need a profile + stored session id; drafts/unresolved sessions have no key. */
-export function sessionDisplayEditable(profile: string | null | undefined, sessionId: string | null | undefined): boolean {
-  return typeof profile === 'string' && profile.length > 0 && typeof sessionId === 'string' && sessionId.length > 0;
+/** Per-conversation display overrides need a profile + a confirmed stored session id; drafts/unresolved
+ *  sessions and a snapshot/resume still loading have no confirmed key. */
+export function sessionDisplayEditable(
+  profile: string | null | undefined,
+  sessionId: string | null | undefined,
+  confirmed = true,
+): boolean {
+  return confirmed && typeof profile === 'string' && profile.length > 0
+    && typeof sessionId === 'string' && sessionId.length > 0;
 }
 
 export function sanitizeDisplayOverride(value: unknown): DisplayOverride | null {

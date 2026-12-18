@@ -42,8 +42,13 @@ export function createSessionDisplayStore(kv: KeyValueStore) {
     const scope = owner.scope;
     const request = accountTask(async () => {
       if (owner !== currentAccount()) return;
-      let raw: string | null = null;
-      try { raw = await kv.getItem(scopedKey(SESSION_DISPLAY_KEY, scope)); } catch { raw = null; }
+      let raw: string | null;
+      try {
+        raw = await kv.getItem(scopedKey(SESSION_DISPLAY_KEY, scope));
+      } catch {
+        // Stay unloaded so the next access retries, and never persist an empty map over saved overrides.
+        return;
+      }
       if (owner !== currentAccount()) return;
       state = parseSessionDisplay(raw);
       loaded = true;
@@ -65,12 +70,16 @@ export function createSessionDisplayStore(kv: KeyValueStore) {
     }
     await load();
     if (owner !== currentAccount()) return;
+    const persisted = loaded && loadedScope === owner.scope;
     const raw = fn(state);
     if (raw === state) return;
     const next = sanitizeSessionDisplay(raw);
     if (JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
     emit();
+    // A failed read leaves the store unloaded: the override still applies in memory, but saved overrides
+    // must not be overwritten until a successful load.
+    if (!persisted) return;
     await accountTask(async () => {
       if (owner !== currentAccount()) return;
       try {

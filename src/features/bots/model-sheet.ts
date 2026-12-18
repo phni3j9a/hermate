@@ -282,6 +282,23 @@ export function sheetInfoOf(info: object | null | undefined): SheetLiveInfo {
   return out;
 }
 
+const normalizeSheetCwd = (value: string | null | undefined): string => {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return raw.replace(/\/+$/, '') || raw;
+};
+
+/** Merge a snapshot / `session.info` patch into the live settings. When the cwd moves and the patch carries
+ *  no `project` key (the real server omits it after a workspace change), drop the old project ref so the
+ *  displayed project re-resolves from the new cwd through the projects list. */
+export function mergeSheetLiveInfo(prev: SheetLiveInfo, patch: SheetLiveInfo): SheetLiveInfo {
+  const next = { ...prev, ...patch };
+  if ('cwd' in patch && patch.project === undefined
+    && normalizeSheetCwd(prev.cwd) !== normalizeSheetCwd(patch.cwd)) {
+    next.project = null;
+  }
+  return next;
+}
+
 export interface ThinkingState {
   /** Levels the current model accepts (empty → unsupported). */
   levels: ReasoningLevel[];
