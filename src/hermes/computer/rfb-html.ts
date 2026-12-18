@@ -1,5 +1,8 @@
 const colorPattern = /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:\d|\d?\.\d+)\s*\))$/i;
 
+/** Non-clean close: the gateway only hands control back on 1000/1001, so a paused viewer keeps a human lease. */
+export const RFB_PAUSE_CLOSE = 4002;
+
 /** RFB 3.8, SecurityType None. Raw is deliberately used instead of Tight/zlib: no codec or CDN. */
 export function rfbHtml(url: string, bg: string): string {
   const endpoint = JSON.stringify(url).replace(/</g, '\\u003c');
@@ -14,6 +17,7 @@ const post = (type, extra = {}) => window.ReactNativeWebView.postMessage(JSON.st
   ...extra
 }));
 const ws = new WebSocket(${endpoint});
+let paused = false;
 ws.binaryType = 'arraybuffer';
 const send = a => ws.send(Uint8Array.from(a)),
   pair = n => [n >> 8, n & 255];
@@ -133,6 +137,7 @@ let need = parser.next().value,
   partial = null,
   filled = 0;
 ws.onmessage = e => {
+  if (paused) return;
   try {
     const frame = new Uint8Array(e.data);
     let pos = 0;
@@ -167,7 +172,7 @@ ws.onclose = e => post('closed', {
 });
 ws.onerror = () => {}; // CloseEvent carries the retry decision.
 function point(p, mask) {
-  if (viewOnly || !ready || ws.readyState !== 1) return;
+  if (paused || viewOnly || !ready || ws.readyState !== 1) return;
   const r = canvas.getBoundingClientRect(), x = clamp(Math.floor((p.x-r.left)*canvas.width/r.width),0,canvas.width-1),
     y = clamp(Math.floor((p.y-r.top)*canvas.height/r.height),0,canvas.height-1);
   send([5, mask, ...pair(x), ...pair(y)]); local = {x,y}; remote = null; drawTag();
@@ -240,7 +245,7 @@ canvas.onpointercancel = e => finish(e,true);
 const mods = {ctrl:false,alt:false};
 window.screenModifier = (name,on) => { if (!viewOnly && (name==='ctrl' || name==='alt')) mods[name] = !!on; };
 function key(k) {
-  if (viewOnly || !ready || ws.readyState !== 1) return;
+  if (paused || viewOnly || !ready || ws.readyState !== 1) return;
   const held = [mods.ctrl && 0xffe3, mods.alt && 0xffe9].filter(Boolean);
   const event = (k,down) => send([4,down,0,0,k>>>24,k>>>16,k>>>8,k]);
   for (const m of held) event(m,1);
@@ -297,6 +302,11 @@ window.screenControl = (only, keyboard) => {
   } else if (keyboard) {
     document.activeElement === input ? input.blur() : input.focus();
   }
+};
+window.screenPause = () => {
+  if (paused) return;
+  paused = true;
+  try { ws.close(${RFB_PAUSE_CLOSE}); } catch {}
 };
 </script>`;
 }

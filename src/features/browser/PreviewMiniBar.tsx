@@ -11,7 +11,7 @@ import { pageTitle } from './navigation';
 import { pillStatus } from './presentation';
 import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
 
-function ActDot({ paused }: { paused: boolean }) {
+export function ActDot({ paused }: { paused: boolean }) {
   const reduced = useReducedMotion(), v = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (reduced || paused) return void v.setValue(0);
@@ -60,13 +60,13 @@ export function ActStatus({ sessionId, state }: { sessionId: string; state: Brow
   </View>;
 }
 
-function BrowserPill({ tab, state }: { tab: BrowserTab; state: BrowserSnapshot }) {
+export function BrowserPill({ tab, state, onPress }: { tab: BrowserTab; state: BrowserSnapshot; onPress?: () => void }) {
   const { theme } = useTheme();
   const { sessionId } = tab, title = pageTitle(tab), status = pillStatus(state, tab);
   const count = state.tabs.filter(t => t.sessionId === sessionId).length;
   return <Tap accessibilityLabel={['ブラウザを開く', status, title, `${count} タブ`].filter(Boolean).join('、')}
     accessibilityState={{ busy: tab.loading || status === '操作中' }} haptic="light"
-    onPress={() => { Keyboard.dismiss(); browserStore.show(sessionId); }}
+    onPress={() => { Keyboard.dismiss(); if (onPress) onPress(); else browserStore.show(sessionId); }}
     style={{ maxWidth: '100%', height: 44, justifyContent: 'center' }}>
     <View style={{ height: 36, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 12, paddingRight: 10,
       borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elev }}>
@@ -106,7 +106,10 @@ function PreviewMiniBar({ sessionId, top, pillVisible }: { sessionId: string; to
   </View>;
 }
 
-export function useBrowserPreview(sessionId: string | null, searching: boolean, top: number) {
+/** Focus/lock state, preview presence registration and full-screen cleanup for a chat session.
+ *  Presence stays registered while the chat is focused even if the live panel is hidden (search etc.), so
+ *  preview.read / preview.act remain allowed for the agent. */
+export function usePreviewPresence(sessionId: string | null) {
   const focused = useIsFocused();
   const covered = useLockCovered();
   useLayoutEffect(() => {
@@ -129,10 +132,15 @@ export function useBrowserPreview(sessionId: string | null, searching: boolean, 
       if (browserStore.getSnapshot().shownSessionId === sessionId) browserStore.show(null);
     };
   }, [focused, sessionId]);
-  // Keep the inverted list's oldest end stable while the full-screen browser covers it.
-  const shown = useSyncExternalStore(browserStore.subscribe, () => browserStore.getSnapshot().shownSessionId);
-  const hasTab = useSyncExternalStore(browserStore.subscribe, () => !!sessionId && browserStore.getSnapshot().activeTabBySession.has(sessionId));
-  const visible = focused && !covered && !shown && !!sessionId;
+  const snapshot = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
+  const hasTab = !!sessionId && snapshot.activeTabBySession.has(sessionId);
+  return { focused, covered, snapshot, hasTab };
+}
+
+// Legacy chat overlay (pure pill + notice) kept for compatibility; the chat now renders ChatLivePanel.
+export function useBrowserPreview(sessionId: string | null, searching: boolean, top: number) {
+  const { focused, covered, snapshot, hasTab } = usePreviewPresence(sessionId);
+  const visible = focused && !covered && !snapshot.shownSessionId && !!sessionId;
   const reservePillSpace = hasTab && !searching;
   return { reservePillSpace, overlay: visible ? <PreviewMiniBar key={sessionId} sessionId={sessionId} top={top} pillVisible={reservePillSpace} /> : null };
 }

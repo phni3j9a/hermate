@@ -10,7 +10,7 @@
 // turn, and the header's context ring opens the normal chat's context sheet (breakdown, compaction).
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
+import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -28,7 +28,8 @@ import { promptText, stageAttachments, type Attachment } from '../chat/logic/att
 import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
-import { useBrowserPreview } from '../browser/PreviewMiniBar';
+import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
+import { LIVE_DOCK_HEIGHT, liveDockSuppressed, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -358,6 +359,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <BotConversation key={mountKey} navigation={navigation} conversation={conversation} archived={archived}
         initialPrompt={initialPrompt} initialPromptLiteral={literalPrompt} knownTitles={knownTitles}
         initialSearchQuery={pendingSearch} searchRequest={searchRequest} draftModel={draftModel}
+        sidebarOpen={sidebarOpen}
         sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
         onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo} />
       <AgentSidebar
@@ -387,6 +389,7 @@ interface BotConversationProps {
   navigation: BotsStackScreenProps<'BotChat'>['navigation'];
   conversation: AgentConversation;
   archived: boolean;
+  sidebarOpen: boolean;
   initialPrompt?: string;
   initialPromptLiteral?: boolean;
   knownTitles: readonly string[];
@@ -402,7 +405,7 @@ interface BotConversationProps {
   switchTo: (conversation: AgentConversation, opts?: SwitchOptions) => void;
 }
 
-function BotConversation({ navigation, conversation, archived, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
+function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
   const { profile } = conversation;
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
@@ -413,6 +416,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
   const promoted = useRef(false);
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
+  const { height: winH } = useWindowDimensions();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const dockBottom = keyboard || TAB_ROW + foot;
@@ -460,6 +464,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
   const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
+  const [composerFocused, setComposerFocused] = useState(false);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
@@ -484,6 +489,11 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
   // the newest frame sequence seen per session (and its replay epoch: a restarted gateway counts from zero again).
   // A resume snapshot older than it does not undo what those frames told.
   const marks = useRef(new Map<string, ResumeMark>());
+  // Canonical snapshot watermark (replay_epoch + last_sequence) of the current live session, used to reject
+  // history/resume replay when deciding whether a tool frame should auto-open the live panel.
+  const sessionWatermark = useRef<{ sid: string; epoch: string | null; seq: number } | null>(null);
+  const liveRef = useRef<ChatLivePanelController | null>(null);
+  const canContinueRef = useRef(false);
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
   const baseRef = useRef<ChatItem[]>([]);
@@ -606,6 +616,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
   const open = useCallback(async () => {
     if (!alive.current) return;
     const g = ++openSeq.current;
+    sessionWatermark.current = null;
     // A draft makes no server call until its first send; once promoted it opens like a side chat.
     if (initialKind === 'draft' && !promoted.current && !storedSid.current) {
       if (g === openSeq.current) setPhase('ready');
@@ -655,6 +666,11 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
         if (!runtimeId) throw Error('セッション情報が不正です');
         id = runtimeId;
         storedId = snap.stored_session_id || targetStored;
+        sessionWatermark.current = {
+          sid: runtimeId,
+          epoch: typeof snap.replay_epoch === 'string' ? snap.replay_epoch : null,
+          seq: typeof snap.last_sequence === 'number' && Number.isFinite(snap.last_sequence) ? snap.last_sequence : 0,
+        };
         if (initialKind !== 'main') setSessionTitle(snapshotTitle(snap) ?? null);
         snapped.current = true;
         setCards(snap.prompts ?? []);
@@ -730,6 +746,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
       }
       heldSession.current = null;
       sub.current = undefined;
+      sessionWatermark.current = null;
       markRead();
     };
   }, [open, detach, markRead, profile, isMain]);
@@ -767,12 +784,26 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
     if (e.profile && e.profile !== profile) return;
     const p = (e.payload ?? {}) as Loose, id = e.admission_id, o = ownRef.current, type: string = e.type;
     if (queueCompletion(e)) return;
+    // The newest seq observed before this frame (for the live-panel auto-open freshness check).
+    const beforeMark = e.session_id ? marks.current.get(e.session_id) : undefined;
     // Mark before the session check: the first open's frames may beat the answer naming its session.
     if (e.session_id) {
       const mark = markFrame(marks.current.get(e.session_id), e);
       if (mark) marks.current.set(e.session_id, mark);
     }
     if (!sid.current || e.session_id !== sid.current) return;
+    // Chat live panel auto-open: prefer tool.generating (names the upcoming tool) and tool.start, but only for
+    // a fresh live frame of this session; replayed/resumed frames are rejected by the pure policy.
+    if ((type === 'tool.start' || type === 'tool.generating') && liveRef.current) {
+      const snapWatermark = sessionWatermark.current?.sid === sid.current ? sessionWatermark.current : null;
+      const watermark = liveWatermark(snapWatermark ? { epoch: snapWatermark.epoch, seq: snapWatermark.seq } : null, beforeMark);
+      liveRef.current.maybeAutoOpen({
+        currentSession: true, eventType: type, toolName: typeof p.name === 'string' ? p.name : null,
+        admissionId: id ?? null, endedAdmission: !!id && (ended.current.has(id) || stuck.current.has(id)),
+        replayed: e.replayed === true, seq: typeof e.seq === 'number' ? e.seq : null,
+        replayEpoch: typeof e.replay_epoch === 'string' ? e.replay_epoch : null, watermark, now: Date.now(),
+      });
+    }
     if (id && typeof e.execution_generation === 'number') {
       gens.current.set(id, e.execution_generation);
       if (fence.current.generation !== e.execution_generation) {
@@ -890,6 +921,12 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
           setRuntimeSessionId(runtime);
           storedSid.current = stored;
           setLiveStoredId(stored);
+          // A new draft session has no earlier transcript to replay: its create snapshot (when present) is the baseline.
+          sessionWatermark.current = {
+            sid: runtime,
+            epoch: typeof snap.replay_epoch === 'string' ? snap.replay_epoch : null,
+            seq: typeof snap.last_sequence === 'number' && Number.isFinite(snap.last_sequence) ? snap.last_sequence : 0,
+          };
           fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
           const info = snap.info as { provider?: string | null; model?: string | null } | undefined;
           setProvider(info?.provider ?? model?.provider ?? null);
@@ -1359,7 +1396,6 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
-  const browser = useBrowserPreview(runtimeSessionId, search, top + (search || connectionPill ? 112 : 64));
   const shownText = edit ? edit.text : text;
   const typed = shownText.trim() !== '';
   // In edit-resend mode everything typed belongs to the edited message, never to a slash command.
@@ -1451,6 +1487,32 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
+  const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu;
+  const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
+  liveRef.current = live;
+  const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending
+    && !compacting && !branching && !edit && !own;
+  canContinueRef.current = canContinue;
+  const continueSend = useCallback((message: string) => {
+    if (!canContinueRef.current) return;
+    void send(message, false, []);
+  }, [send]);
+  const panelShown = live.engaged && !live.covered && !suppressed;
+  const panelTop = top + (search || connectionPill ? 112 : 64);
+  const dockSuppressed = liveDockSuppressed({
+    slashCompletions: writable && completions.length > 0,
+    composerFocused,
+    keyboard,
+    panelTop,
+    composerTop: winH - (dockBottom + dockH),
+  });
+  const dockVisible = panelShown && !dockSuppressed && live.panel?.view === 'dock'
+    && (live.panel.target === 'bot' ? live.botAvailable : live.previewAvailable);
+  const pillsVisible = panelShown && live.panel?.view === 'pill'
+    && (live.previewAvailable || (live.botAvailable && !!live.botSummary.pillText));
+  const previewSpace = live.previewAvailable && !search;
+  const bottomPad = top + (search ? 116 : (pillsVisible || dockVisible || previewSpace ? 112 + (connectionPill ? 48 : 0) : 72))
+    + (dockVisible ? LIVE_DOCK_HEIGHT : 0);
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
     setPhase('loading');
@@ -1479,7 +1541,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: top + (search ? 116 : browser.reservePillSpace ? 112 + (connectionPill ? 48 : 0) : 72) }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: bottomPad }}
           ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
         />
       ) : phase === 'ready' ? (
@@ -1538,7 +1600,8 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
               else if (running) queue.choose();
               else submit();
             }} canSend={canSend} busySend={!edit}
-            running={running && !slashLine} canStop={stoppable} onStop={() => void stop()} />
+            running={running && !slashLine} canStop={stoppable} onStop={() => void stop()}
+            onFocusChange={setComposerFocused} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -1556,7 +1619,17 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
       ) : null}
 
-      {browser.overlay}
+      <ChatLivePanel
+        live={live}
+        profile={profile}
+        botName={bot.name}
+        panelTop={panelTop}
+        suppressed={suppressed}
+        dockSuppressed={dockSuppressed}
+        keyboard={keyboard}
+        canContinue={canContinue}
+        onContinue={continueSend}
+      />
       {connectionPill ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 4, top: top + 60, left: 0, right: 0, alignItems: 'center' }}>
           <Tap accessibilityRole={reconnecting ? 'text' : 'button'} accessibilityLiveRegion="polite" disabled={reconnecting}

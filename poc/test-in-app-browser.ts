@@ -1,7 +1,7 @@
 // bun poc/test-in-app-browser.ts — the only network peer is the ephemeral gateway below.
 import assert from 'node:assert/strict';
 import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
-import { pillStatus, siteInitial } from '../src/features/browser/presentation';
+import { hostLayout, pillStatus, siteInitial } from '../src/features/browser/presentation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
 import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
 import { parseActMessage, parseTapRequest, toActAction } from '../src/features/browser/act';
@@ -116,6 +116,82 @@ assert.equal(snap().acting.get('s'), 'new');
 store.pauseActs('t');
 store.clearAll();
 assert(!snap().acting.size && !snap().actPaused.size);
+
+const ds = new BrowserStore(), dsnap = ds.getSnapshot;
+const rect = { x: 10, y: 20, width: 320, height: 480 };
+const a1 = ds.open('a', url)!, a2 = ds.open('a', url + '2')!, bTab = ds.open('b', url)!;
+ds.dock('missing', rect);
+assert.equal(dsnap().dock, null);
+ds.dock('a', rect);
+assert.deepEqual(dsnap().dock, { sessionId: 'a', rect });
+assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'a', tabId: a2, rect });
+const dockedSnap = dsnap();
+ds.dock('a', { ...rect });
+assert.equal(dsnap(), dockedSnap); // Same rect does not churn subscribers.
+ds.dock('a', { ...rect, width: 300 });
+assert.deepEqual(dsnap().dock, { sessionId: 'a', rect: { ...rect, width: 300 } });
+ds.dock('b', rect); // One dock at a time.
+assert.deepEqual(dsnap().dock, { sessionId: 'b', rect });
+ds.undock('a');
+assert.equal(dsnap().dock?.sessionId, 'b');
+ds.undock('b');
+assert.equal(dsnap().dock, null);
+ds.dock('a', rect);
+const offDockPresence = ds.registerPresence('a');
+ds.show('b');
+assert.deepEqual(hostLayout(dsnap()), { mode: 'full', sessionId: 'b', tabId: bTab });
+assert.deepEqual(dsnap().dock, { sessionId: 'a', rect }); // Full screen keeps the dock for minimize.
+assert(!ds.isPresent('a')); // Another session's full screen takes presence from the dock.
+ds.show(null);
+assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'a', tabId: a2, rect });
+assert(ds.isPresent('a')); // Docked with registered presence while nothing is full screen.
+offDockPresence();
+ds.closeTab(a2); // Still has another tab for 'a'.
+assert.equal(dsnap().dock?.sessionId, 'a');
+ds.closeTab(a1);
+assert.equal(dsnap().dock, null);
+assert.deepEqual(hostLayout(dsnap()), { mode: 'hidden', sessionId: null, tabId: null });
+ds.dock('a', rect);
+assert.equal(dsnap().dock, null); // No active tab to dock.
+ds.open('c', url);
+ds.dock('c', rect);
+ds.clearAll();
+assert.equal(dsnap().dock, null);
+ds.open('d', 'https://gateway.example:8080/');
+ds.dock('d', rect);
+assert.equal(dsnap().dock?.sessionId, 'd');
+ds.setGatewayOrigin('https://Gateway.Example.:8443');
+assert.equal(dsnap().dock, null);
+assert.equal(dsnap().tabs.length, 0);
+const eTab = ds.open('e', 'https://other.example/')!;
+ds.dock('e', rect);
+ds.setGatewayOrigin('https://another.example');
+assert.equal(dsnap().dock?.sessionId, 'e'); // Unaffected tabs keep their dock.
+assert.deepEqual(hostLayout(dsnap()), { mode: 'dock', sessionId: 'e', tabId: eTab, rect });
+
+// Docked session tabs are protected from the global 8-tab eviction; becoming docked refreshes the active tab.
+{
+  const es = new BrowserStore(), esnap = es.getSnapshot;
+  const oldest = es.open('ea', url + 'a1')!;
+  const dockOld = es.open('eb', url + 'b1')!;
+  const dockActive = es.open('eb', url + 'b2')!;
+  const ec = Array.from({ length: 5 }, (_, i) => es.open('ec', url + `c${i}`)!);
+  assert.equal(esnap().tabs.length, 8);
+  const before = esnap().tabs.find(t => t.id === dockActive)!.lastUsedAt;
+  es.dock('eb', { x: 0, y: 100, width: 320, height: 284 });
+  const docked = esnap();
+  assert.ok(docked.tabs.find(t => t.id === dockActive)!.lastUsedAt > before);
+  assert.deepEqual(docked.dock, { sessionId: 'eb', rect: { x: 0, y: 100, width: 320, height: 284 } });
+  es.dock('eb', { x: 0, y: 100, width: 320, height: 284 });
+  assert.equal(esnap(), docked); // Identical rect update neither churns nor touches lastUsedAt.
+  es.open('ed', url + 'd1');
+  assert.equal(esnap().tabs.length, 8);
+  assert(!esnap().tabs.some(t => t.id === oldest)); // Oldest non-docked tab evicted instead.
+  assert(esnap().tabs.some(t => t.id === dockOld)); // Docked session's oldest tab kept.
+  assert(esnap().tabs.some(t => t.id === dockActive));
+  assert(ec.every(id => esnap().tabs.some(t => t.id === id)));
+  assert.equal(esnap().dock?.sessionId, 'eb');
+}
 
 function run(script: string, innerText: string) {
   let raw = '';
@@ -569,6 +645,51 @@ try {
     if (code === 'navigated') store.patchTab(tab, { loading: false });
     offTap();
   }
+  const pauseScripts: string[] = [];
+  const pauseTab = store.open('r', url + '?code=secret')!;
+  store.patchTab(pauseTab, { loading: false, title: 'Paused Secret Title' });
+  const offPause = registerPageController(pauseTab, controller(pauseScripts));
+  const offPausePresence = store.registerPresence('r');
+  const readPause = (id: string) => send({ id, method: 'preview.read', params: { session_id: 'r', start: 0, count: 50 } });
+  const assertPausedRead = (raw: string, id: string) => {
+    const result = JSON.parse(raw);
+    assert.match(result.note, /paused/i);
+    assert.deepEqual(result, { note: result.note, text: '' });
+    // No page-derived metadata may leak while paused (url, title, tab label/urls, text).
+    assert.ok(!raw.includes('code=secret') && !raw.includes('Paused Secret Title') && !raw.includes('Example'), id);
+    return result;
+  };
+  store.pauseActs('r');
+  readPause('paused-new');
+  assertPausedRead((await reply('paused-new')).result.value, 'paused-new');
+  assert.equal(pauseScripts.length, 0); // Suppressed reads never inject a script.
+  store.resumeActs('r');
+  readPause('paused-pending');
+  await until(() => pauseScripts.length === 1);
+  store.pauseActs('r');
+  assertPausedRead((await reply('paused-pending')).result.value, 'paused-pending');
+  handlePageMessage(pauseTab, run(pauseScripts[0], body)); // Late page answer is ignored.
+  await Bun.sleep(20);
+  assert.equal(replies.filter(r => r.id === 'paused-pending').length, 1);
+  // A tab switch while paused also answers with the fixed paused payload only.
+  const pauseExtra = store.open('r', url + '?code=secret2')!;
+  store.patchTab(pauseExtra, { loading: false, title: 'Changed Secret Title' });
+  readPause('paused-tab-changed');
+  const changedRaw = (await reply('paused-tab-changed')).result.value;
+  assertPausedRead(changedRaw, 'paused-tab-changed');
+  assert.ok(!changedRaw.includes('Changed Secret Title') && !changedRaw.includes('code=secret2'));
+  store.closeTab(pauseExtra);
+  store.resumeActs('r');
+  readPause('paused-resumed');
+  await until(() => pauseScripts.length === 2);
+  handlePageMessage(pauseTab, run(pauseScripts[1], body));
+  const resumedRead = JSON.parse((await reply('paused-resumed')).result.value);
+  assert.equal(resumedRead.text, 'ABC\n\nDEF');
+  assert.equal(resumedRead.title, 'Page');
+  assert.equal(resumedRead.note, undefined);
+  offPause();
+  offPausePresence();
+  store.closeTab(pauseTab);
   const scripts: string[] = [];
   const unregister = registerPageController(tab, controller(scripts));
   store.patchTab(tab, { loading: true });

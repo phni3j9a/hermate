@@ -37,16 +37,29 @@ export type BrowserTab = Readonly<NavigationState & {
   lastUsedAt: number;
 }>;
 
+export interface BrowserRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BrowserDockState {
+  readonly sessionId: string;
+  readonly rect: BrowserRect;
+}
+
 export interface BrowserSnapshot {
   readonly tabs: readonly BrowserTab[];
   readonly activeTabBySession: ReadonlyMap<string, string>;
   readonly shownSessionId: string | null;
+  readonly dock: BrowserDockState | null;
   readonly acting: ReadonlyMap<string, string>;
   readonly actPaused: ReadonlySet<string>;
   readonly notice: ReadonlyMap<string, string>;
 }
 
-const empty = (): BrowserSnapshot => ({ tabs: [], activeTabBySession: new Map(), shownSessionId: null,
+const empty = (): BrowserSnapshot => ({ tabs: [], activeTabBySession: new Map(), shownSessionId: null, dock: null,
   notice: new Map(), acting: new Map(), actPaused: new Set() });
 let nextId = 0; // Never reuse a mounted WebView's key, even across accounts.
 
@@ -61,7 +74,9 @@ function without(state: BrowserSnapshot, remove: (tab: BrowserTab) => boolean): 
     else active.delete(sessionId);
   }
   const shown = state.shownSessionId;
-  return { ...state, tabs, activeTabBySession: active, shownSessionId: shown && active.has(shown) ? shown : null };
+  const dock = state.dock;
+  return { ...state, tabs, activeTabBySession: active, shownSessionId: shown && active.has(shown) ? shown : null,
+    dock: dock && active.has(dock.sessionId) ? dock : null };
 }
 
 export class BrowserStore {
@@ -191,9 +206,11 @@ export class BrowserStore {
       state = without(state, tab => tab === oldest);
     }
     if (state.tabs.length >= 8) {
-      const candidates = state.tabs.filter(tab => tab.sessionId !== state.shownSessionId);
-      const oldest = candidates.reduce((a, b) => a.lastUsedAt < b.lastUsedAt ? a : b);
-      state = without(state, tab => tab === oldest);
+      // Keep the full-screen session and the docked session visible until their own limits apply.
+      const docked = state.dock?.sessionId;
+      const candidates = state.tabs.filter(tab => tab.sessionId !== state.shownSessionId && tab.sessionId !== docked);
+      const oldest = candidates.length ? candidates.reduce((a, b) => a.lastUsedAt < b.lastUsedAt ? a : b) : undefined;
+      if (oldest) state = without(state, tab => tab === oldest);
     }
     const id = `preview-${++nextId}`, now = this.tick();
     const tab: BrowserTab = { id, sessionId, requestedUrl: url, url, label: label?.trim() || url, title: '',
@@ -223,6 +240,20 @@ export class BrowserStore {
     const id = sessionId && this.state.activeTabBySession.get(sessionId);
     if (sessionId !== null && !id) return;
     this.update({ ...this.state, shownSessionId: sessionId, tabs: id ? this.touch(id) : this.state.tabs });
+  }
+  dock(sessionId: string, rect: BrowserRect) {
+    const activeId = this.state.activeTabBySession.get(sessionId);
+    if (!activeId) return;
+    const current = this.state.dock;
+    if (current?.sessionId === sessionId && current.rect.x === rect.x && current.rect.y === rect.y &&
+        current.rect.width === rect.width && current.rect.height === rect.height) return;
+    // Becoming docked protects the active tab from the global 8-tab eviction; same-session rect updates don't.
+    const tabs = current?.sessionId === sessionId ? this.state.tabs : this.touch(activeId);
+    this.update({ ...this.state, tabs, dock: { sessionId, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } } });
+  }
+  undock(sessionId: string) {
+    if (this.state.dock?.sessionId !== sessionId) return;
+    this.update({ ...this.state, dock: null });
   }
   patchTab(tabId: string, patch: Partial<NavigationState>) {
     const tab = this.state.tabs.find(t => t.id === tabId);

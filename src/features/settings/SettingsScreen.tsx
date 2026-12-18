@@ -5,8 +5,8 @@ import React, { useCallback, useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppSwitch, Card, ConfirmDialog, HeaderBack, ListRow, ScreenHeader, SectionLabel, SegmentedControl, Separator,
-  TextButton, useDockPad, useHeaderPad,
+  AppSwitch, Card, ConfirmDialog, FieldNote, HeaderBack, ListRow, ScreenHeader, SectionLabel, SegmentedControl,
+  Separator, TextButton, useDockPad, useHeaderPad,
 } from '../../components';
 import { PRIVACY_POLICY_URL, pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -126,7 +126,14 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
         <Card>
           <ListRow label="テーマ" minHeight={56} style={{ paddingRight: 10 }}
             accessory={<SegmentedControl label="テーマ" options={THEME_OPTIONS} value={mode} onChange={setMode} track="seg" minWidth={58} />} />
+          <Separator />
+          <ListRow label="ライブパネルを自動で開く" style={{ paddingRight: 12 }}
+            accessory={<AppSwitch label="ライブパネルを自動で開く" value={prefs.liveAutoOpen}
+              onValueChange={(on) => void updatePrefs({ liveAutoOpen: on }).catch(() => {})} />} />
         </Card>
+        <View style={{ marginTop: 8 }}>
+          <FieldNote>Computer Use や内蔵ブラウザの操作が始まると、チャット内にライブパネルを自動で開きます。</FieldNote>
+        </View>
 
         <Card style={{ marginTop: 16 }}>
           <ListRow label="このアプリについて" value={APP_VERSION} onPress={() => navigation.navigate('About')} />

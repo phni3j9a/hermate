@@ -35,6 +35,8 @@ export interface Prefs {
   pushPreviewEnabled: boolean;
   /** Push: the relay URL this device registers with; null = derived from the Gateway (push/api.ts defaultRelayUrl). */
   pushRelayUrl: string | null;
+  /** Open the chat's live panel automatically when the agent starts Computer Use or the built-in browser. */
+  liveAutoOpen: boolean;
   /** ★ models, in the order the model popover shows them. */
   favoriteModels: ModelRef[];
   /** Models kept under 「ほかの N 件を表示」 in the model picker. */
@@ -55,6 +57,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifications: { reply: true, ask: true, routine: true },
   pushPreviewEnabled: true,
   pushRelayUrl: null,
+  liveAutoOpen: true,
   favoriteModels: [],
   hiddenModels: [],
   hiddenProviders: [],
@@ -93,6 +96,7 @@ export function loadPrefs(): Promise<Prefs> {
         pinnedTabs: normalizePinnedTabs(saved.pinnedTabs),
         hubCardOrder: normalizeHubCardOrder(saved.hubCardOrder),
         onboardingSeen: saved.onboardingSeen === true,
+        liveAutoOpen: saved.liveAutoOpen !== false,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
         favoriteModels: sanitizeRefs(saved.favoriteModels),
         hiddenModels: sanitizeRefs(saved.hiddenModels),

@@ -37,6 +37,7 @@ const validSession = (id: unknown): id is string => typeof id === 'string' && !!
 const RETRY = 'Page text is not available yet. Retry in a moment.';
 
 const PAUSED = 'ユーザーが操作を停止しました（「再開」をタップするまで操作できません）';
+const PAUSED_READ = 'The user paused the preview. Page text is not available until they tap Resume.';
 const NOTHING_OPEN = 'No live page is open in the in-app browser — open one with open_preview first.';
 const NAVIGATED = 'The page stopped answering right after — it is probably navigating. Call elements to see where you landed.';
 const MOVED = 'The page navigated before the click could be sent. Call elements to see the current page.';
@@ -282,7 +283,14 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       const finish = (page?: PageText, note = RETRY) => {
         if (!pending.has(id)) return;
         cancel();
-        const { tabs, activeTabBySession } = store.getSnapshot();
+        const snapshot = store.getSnapshot();
+        // A paused preview answers with only the fixed note: never leak page-derived metadata (url, title,
+        // tabs, text), including when a pending read finishes after pause or the active tab changed.
+        if (snapshot.actPaused.has(sessionId)) {
+          request.respond({ value: JSON.stringify({ note: PAUSED_READ, text: '' }) });
+          return;
+        }
+        const { tabs, activeTabBySession } = snapshot;
         const own = tabs.filter(t => t.sessionId === sessionId);
         const tab = own.find(t => t.id === activeTabBySession.get(sessionId));
         if (!tab || !store.isPresent(sessionId)) {
@@ -308,7 +316,8 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
         if (data) finish('error' in data ? undefined : data);
       };
       const check = () => {
-        const { tabs, activeTabBySession } = store.getSnapshot();
+        const { tabs, activeTabBySession, actPaused } = store.getSnapshot();
+        if (actPaused.has(sessionId)) return finish(undefined, PAUSED_READ);
         if (activeTabBySession.get(sessionId) !== tabId) return finish();
         const tab = tabs.find(t => t.id === tabId);
         if (!tab || !store.isPresent(sessionId) || tab.error || (token && tab.url !== injectedUrl)) return finish();
