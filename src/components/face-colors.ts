@@ -14,7 +14,7 @@ export function faceOf(name = ''): FaceName {
   return POOL[h % POOL.length];
 }
 
-/** Head and eye colours (build.py face_colors): the head moved to the nearest accent by hue, then softened. */
+/** Head and eye colours: the head moved to the nearest accent by hue, then softened. */
 export function faceColors(face: FaceName, theme: Theme): { head: string; eyes: string } {
   const h = FACES[face].hue;
   const dist = (a: (typeof ACCENTS)[number]) => {

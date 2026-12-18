@@ -19,7 +19,7 @@ if (!row) {
     no_skills: true,
     share_auth: true, // auth.json: one pool with default, not copied
     // Like Desktop's bot creation: the launch .env (model API keys) is mirrored into the new
-    // profile (0600) so it can run turns. That is a copy of secrets on this host; see docs/hermes-api.md §5.
+    // profile (0600) so it can run turns. That is a copy of secrets on this host.
     mirror_credentials: true,
     ...(base?.model && base?.provider ? { model: base.model, provider: base.provider } : {}),
   })

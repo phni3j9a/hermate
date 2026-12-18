@@ -4,7 +4,7 @@ import { faceOf } from '../src/components/face-colors';
 import { BRANDS, BRAND_ALIASES, brandColours, brandKey, legible, monogram } from '../src/theme/brand-icons';
 import { contrast, THEMES } from '../src/theme/tokens';
 
-// Reference outputs from design/mock/build.py legible(), including both far ends and the 25-step cap.
+// Reference outputs for legible(), including both far ends and the 25-step cap.
 assert.equal(legible('#FFCC00', '#F0F0F0'), '#A38300');
 assert.equal(legible('#4A154B', '#353B45'), '#9A7C9A');
 assert.equal(legible('#101112', '#3E4451', 4.5), '#B3B3B3');

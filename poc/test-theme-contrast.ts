@@ -1,9 +1,9 @@
-// bun poc/test-theme-contrast.ts — the theme matches design/mock/build.py and every TEXT_PAIRS entry reaches 4.5:1.
+// bun poc/test-theme-contrast.ts — every TEXT_PAIRS entry reaches 4.5:1.
 import assert from 'node:assert/strict';
 import { faceColors } from '../src/components/face-colors';
 import { ACCENTS, TEXT_PAIRS, THEMES, contrast } from '../src/theme/tokens';
 
-// Values printed by design/mock/build.py (python3 -c "import build; ..."): tints and Bot face colours.
+// Reference values for tints and Bot face colours.
 const EXPECTED = {
   light: {
     tints: ['#F7E3E1', '#F2E9D7', '#E2EEE2', '#D8ECF0', '#D7E9F1', '#EEDCEE'],

@@ -1,5 +1,5 @@
 // Hermate Push Relay: hermes-mobile-app-connector POST /notify -> FCM HTTP v1 data-only messages.
-// Run: bun run relay/src/server.ts   (see docs/push-relay.md)
+// Run: bun run relay/src/server.ts
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
