@@ -11,6 +11,9 @@ import {
   baselineSessionSeen, EMPTY_LOCAL, markSessionSeen, otherSideChatActivity,
 } from '../src/hermes/bots/local-state';
 import { resolvePushTarget } from '../src/hermes/push/deep-link';
+import {
+  clearSessionModelSwitch, setSessionModelSwitch, takeSessionModelSwitch,
+} from '../src/features/chat/session-model-handoff';
 import { mergeSideSearch, sideChatPreview, sideChatTitle, sideRowUnread } from '../src/features/bots/sidebar-logic';
 import type { SessionSummary } from '../src/features/chat/logic/history';
 import type { ProfileRow } from '../src/hermes/transport/client';
@@ -367,5 +370,22 @@ const mutation = (calls: Rec[], index: number) => {
   assert.equal(rpcParams(def.calls, 'session.interrupt').profile, 'default');
   assert.equal(rpcParams(def.calls, 'approval.respond').profile, 'default');
   assert.equal(rpcParams(def.calls, 'clarify.respond').profile, 'default');
+}
+// --- session model handoff: consumed once, clearable so a switch cannot leak to another conversation ---
+{
+  let picked = '';
+  const switchModel = async (model: string, provider: string) => { picked = `${model}/${provider}`; return true; };
+  setSessionModelSwitch(switchModel);
+  assert.equal(takeSessionModelSwitch(), switchModel);
+  assert.equal(takeSessionModelSwitch(), null);
+  setSessionModelSwitch(switchModel);
+  const taken = takeSessionModelSwitch();
+  assert(taken);
+  assert.equal(await taken('m1', 'p1'), true);
+  assert.equal(picked, 'm1/p1');
+  assert.equal(takeSessionModelSwitch(), null);
+  setSessionModelSwitch(switchModel);
+  clearSessionModelSwitch();
+  assert.equal(takeSessionModelSwitch(), null);
 }
 console.log('agent conversation foundation: all assertions passed');

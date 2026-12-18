@@ -1,7 +1,7 @@
 // bun poc/test-bot-slash.ts — canonical Bot routing, guard and transcript settlement; no gateway.
 import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/api';
-import { botBlocked, botCompletions, chatOnly, directiveStep, routeSlash } from '../src/features/chat/logic/slash';
+import { botBlocked, botCompletions, botSlashNeed, chatOnly, directiveStep, routeSlash } from '../src/features/chat/logic/slash';
 import { settleTail, tailKey, type Mine, type Tail } from '../src/features/bots/chat-tail';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import { HermesClient, TEST_PROFILE } from '../src/hermes/transport/client';
@@ -51,6 +51,18 @@ assert(!botBlocked(routeSlash('/new')));
 for (const line of ['/clear', '/CLEAR', '/reset', '/reset all']) assert(botBlocked(routeSlash(line)));
 for (const line of ['/new', '/stop', '/model', '/compress', '/status', '/newer', 'hello']) assert(!botBlocked(routeSlash(line)));
 assert(!botBlocked(null));
+// Bot Chat's slash routing: /new starts a side-chat draft, /clear and /reset stay blocked, /model and /stop
+// work without a session, while /compact and server commands need one.
+assert.equal(botSlashNeed(null), null);
+assert.equal(botSlashNeed(routeSlash('hello')), null);
+assert.equal(botSlashNeed(routeSlash('/new')), 'new');
+assert.equal(botSlashNeed(routeSlash('/NEW')), 'new');
+for (const line of ['/clear', '/reset', '/reset all']) assert.equal(botSlashNeed(routeSlash(line)), 'blocked');
+assert.equal(botSlashNeed(routeSlash('/model')), 'model');
+assert.equal(botSlashNeed(routeSlash('/model --runtime codex')), 'session');
+assert.equal(botSlashNeed(routeSlash('/stop')), 'stop');
+assert.equal(botSlashNeed(routeSlash('/compact')), 'session');
+assert.equal(botSlashNeed(routeSlash('/status')), 'session');
 const items = ['/new', 'new', '/reset ', 'CLEAR', '/newer', '/work'].map((text) => ({ text }));
 const allowed = items.filter((i) => i.text !== '/reset ' && i.text !== 'CLEAR');
 assert.deepEqual(botCompletions(items, 1), allowed);

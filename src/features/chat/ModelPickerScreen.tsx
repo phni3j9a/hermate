@@ -48,8 +48,9 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const params = route.params;
   const bot = params.scope === 'bot' ? params.profile : null;
   const session = params.scope === 'session' ? params : null;
-  const [switchModel] = useState(takeSessionModelSwitch);
-  const o = useModelOptions(undefined, bot ?? undefined);
+  // Only a session-scope picker may consume the conversation switch; an app/bot picker must never take it.
+  const [switchModel] = useState(() => (session ? takeSessionModelSwitch() : null));
+  const o = useModelOptions(undefined, bot ?? session?.profile);
   const prefs = usePrefs();
   const settled = useSettled(o.loading);
   const profile = bot ? profiles.find((p) => p.name === bot) : undefined;

@@ -12,7 +12,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
@@ -25,14 +25,15 @@ import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { compressSession, createChat, resumeChat, runCommand, setArchived as setSessionArchived, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, mutateSession, readChatSnapshot, resumeChat, runCommand, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
+import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { useBrowserPreview } from '../browser/PreviewMiniBar';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
 import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
-import { botCompletions, chatOnly, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
+import { botCompletions, botSlashNeed, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
 import { useRestoredContext } from '../chat/hooks/useRestoredContext';
@@ -45,6 +46,9 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
+import { friendlyError } from '../chat/thread/format';
+import { useCopy } from '../chat/thread/hooks';
+import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-model-handoff';
 import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
@@ -60,6 +64,7 @@ import { holdBotSession, liveBotSession, releaseBotSession, useBot } from './use
 import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
 import { useSessions } from '../chat/hooks/useSessions';
 import { AgentSidebar } from './AgentSidebar';
+import { branchAction, branchBlockReason, branchItems, branchRowId, editAction } from './branch-logic';
 import type { Loose } from './live-turn';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
@@ -69,11 +74,30 @@ interface Own { submission: string; text: string; admission?: string; gen?: numb
 type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string; wire?: string };
 type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | { kind: 'card'; key: string; card: Prompt }
   | { kind: 'command'; key: string; item: CommandItem };
+/** The open long-press sheet: `token` guards the async fresh-snapshot lookup against a newer selection. */
+type Selection = {
+  token: number; item: UserRow; loading?: boolean; session?: string;
+  target?: BranchTarget; revision?: number | null; reason?: string;
+};
+/** The edit-resend banner's state: `text` edits the banner's composer copy; `previous` is the untouched draft. */
+type EditState = { target: BranchTarget; text: string; previous: string; revision: number | null };
 
 const Gap = () => <View style={{ height: 20 }} />;
 const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
+/** A branch failure: branch-specific wording first, else the app's friendly Japanese (demo mode, offline, …). */
+const branchFailure = (e: unknown) => {
+  const mapped = branchError(e);
+  if (!/^会話を分岐できませんでした/.test(mapped)) return mapped;
+  const raw = e instanceof Error ? e.message : String((e as { data?: { reason?: unknown } })?.data?.reason ?? e);
+  const friendly = friendlyError(raw);
+  return friendly === '問題が起きました。もう一度試してください' ? mapped : friendly;
+};
+const fenceConflict = (e: unknown) => {
+  const reason = String((e as { data?: { reason?: unknown } })?.data?.reason ?? (e instanceof Error ? e.message : e));
+  return /revision[ _]conflict|stale_generation|セッションが更新されました/i.test(reason);
+};
 
 type SwitchOptions = { archived?: boolean; initialPrompt?: string };
 
@@ -274,6 +298,14 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
   const [sessionTitle, setSessionTitle] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  // C: long-press branch / edit-resend, /model's scope choice, and the in-flight branch lock
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [edit, setEdit] = useState<EditState | null>(null);
+  const [branching, setBranching] = useState(false);
+  const branchLock = useRef(false);
+  const selectSeq = useRef(0);
+  const [modelChoiceOpen, setModelChoiceOpen] = useState(false);
+  const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
   const draft = useComposerDraft(toast);
@@ -287,6 +319,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   const heldSession = useRef<string | null>(null);
   const searchSeen = useRef(searchRequest);
   const [provider, setProvider] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(null);
   const limits = useRateLimits({ profile, provider });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
@@ -301,6 +334,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   const marks = useRef(new Map<string, ResumeMark>());
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
+  const baseRef = useRef<ChatItem[]>([]);
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
   const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
@@ -369,6 +403,9 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   }, [readPage, markRead, navigation]);
   // back in view: what loaded meanwhile is read now (the first open reads from load, once the transcript is in)
   useFocusEffect(useCallback(() => { if (phaseRef.current === 'ready') markRead(); }, [markRead]));
+  // ModelPicker consumes the session-model handoff at mount; clear any leftover when this chat regains focus
+  // (e.g. the picker was dismissed without taking it) so it cannot leak to another conversation.
+  useFocusEffect(useCallback(() => { clearSessionModelSwitch(); }, []));
 
   const loadOlder = useCallback(async () => {
     const id = sid.current;
@@ -467,6 +504,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
         fence.current = { revision: revision ?? null, generation: generation ?? null };
         setBusy(!idle);
         setProvider(snap.info?.provider ?? null);
+        setModel(typeof snap.info?.model === 'string' ? snap.info.model : null);
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
@@ -579,6 +617,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
     if (u !== undefined) setUsage(u);
     if (type === 'session.usage' && u === null) setContextEpoch(epoch => epoch + 1);
     if (type === 'session.info' && p.provider !== undefined) setProvider(p.provider);
+    if (type === 'session.info' && p.model !== undefined) setModel(typeof p.model === 'string' ? p.model : null);
     // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
     if (type === 'session.info' || type === 'session.updated') {
       if (typeof p.revision === 'number') fence.current.revision = p.revision;
@@ -681,8 +720,9 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
         storedSid.current = stored;
         setLiveStoredId(stored);
         fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
-        const info = snap.info as { provider?: string | null } | undefined;
-        setProvider(info?.provider ?? null);
+        const info = snap.info as { provider?: string | null; model?: string | null } | undefined;
+        setProvider(info?.provider ?? model?.provider ?? null);
+        setModel(typeof info?.model === 'string' ? info.model : model?.model ?? null);
         setSessionTitle(snapshotTitle(snap) ?? null);
         id = runtime;
         onPromoted(stored);
@@ -833,32 +873,48 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   }, [client, profile, writable, markRead]);
 
   const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
-  // C's /new and draft /model live here: call `switchTo` (shell prop) to start a draft and `onDraftModel` to stash a draft model.
+  // C's /new, /model scope choice and draft slash handling live here: `switchTo` starts a side-chat draft and
+  // commands that need a session state so instead of being silently dropped before the draft's first send.
   const runSlash = useCallback(async function run(line: string, depth = 0, id = 'cmd:' + uuid()): Promise<void> {
     const session = sid.current, route = routeSlash(line);
-    if (!writable || !session || !route) return dismissCommand(id);
+    if (!route) return dismissCommand(id);
+    const need = botSlashNeed(route);
+    if (!need) return dismissCommand(id);
     const note = (text: string, tone: CommandItem['tone'] = 'ok') => {
       const item: CommandItem = { type: 'command', id, command: line, text, tone };
       setTail((t) => t.some((x) => x.t === 'command' && x.item.id === id)
         ? t.map((x) => x.t === 'command' && x.item.id === id ? { ...x, item } : x)
         : [...t, { t: 'command', item }]);
     };
-    if (chatOnly(route)) return note('Bot Chat では新しい会話を始められません', 'error');
+    if (need === 'blocked') return note('Bot Chat では新しい会話を始められません', 'error');
+    if (need === 'new') {
+      if (depth) dismissCommand(id);
+      switchTo({ kind: 'draft', profile, draftId: newDraftId() });
+      return;
+    }
+    if (!writable) return dismissCommand(id);
+    if (need === 'session' && !session) return note('最初のメッセージを送信してから使えます');
     if (route.kind === 'native') {
       if (route.action === 'compact') {
         note('実行しています…', 'pending');
         await compact(route.arg, note);
         return;
       }
-      if (route.action === 'stop' && !ownRef.current) return note('止める応答はありません');
+      if (route.action === 'stop') {
+        if (!ownRef.current) return note('止める応答はありません');
+        if (depth) dismissCommand(id);
+        await stop();
+        return;
+      }
+      // /model: main changes the Agent default; a side chat or draft chooses this conversation vs the default.
       if (depth) dismissCommand(id);
-      if (route.action === 'model') navigation.navigate('ModelPicker', { scope: 'bot', profile });
-      else if (route.action === 'stop') await stop();
+      if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile });
+      else setModelChoiceOpen(true);
       return;
     }
     note('実行しています…', 'pending');
     try {
-      const step = directiveStep(await runCommand(client, session, route.name, route.arg, profile), line, route.arg);
+      const step = directiveStep(await runCommand(client, session!, route.name, route.arg, profile), line, route.arg);
       if (!alive.current || sid.current !== session) return dismissCommand(id);
       if (step.kind === 'show') return note(step.text, step.tone);
       if (step.kind === 'alias') {
@@ -875,7 +931,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
     } catch (e) {
       note(slashErrorText(e), 'error');
     }
-  }, [writable, client, profile, navigation, compact, stop, send, dismissCommand]);
+  }, [writable, client, profile, navigation, compact, stop, send, dismissCommand, switchTo, isMain]);
 
   // initialPrompt (branch / edit-resend / Quick Send → main) is held once and sent when this conversation is ready.
   const held = useRef<string | undefined>(initialPrompt);
@@ -895,6 +951,110 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash]);
 
   const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
+  baseRef.current = base;
+
+  /** Open the long-press sheet for a user message; persisted rows resolve their boundary from a fresh resume
+   *  snapshot with the normal chat's readChatSnapshot + branchTarget pair. */
+  const openSelection = useCallback((item: UserRow) => {
+    const token = ++selectSeq.current;
+    const rowId = branchRowId(item.key);
+    const reason = branchBlockReason({
+      draftWithoutSession: startedAsDraft && !promoted.current && !sid.current,
+      archived,
+      canWrite,
+      online,
+      running,
+      busy: branching || sending || compacting,
+      editing: !!edit,
+    }, !!rowId);
+    if (reason) return setSelection({ token, item, reason });
+    if (!rowId) return setSelection({ token, item, reason: '未保存の発言' });
+    const runtime = sid.current;
+    if (!runtime) return setSelection({ token, item, reason: '履歴を確認中…' });
+    setSelection({ token, item, loading: true, session: runtime });
+    void readChatSnapshot(client, runtime, profile).then((fresh) => {
+      if (!alive.current || token !== selectSeq.current || sid.current !== runtime) return;
+      const wires = new Map<string, string>();
+      for (const x of tailRef.current) if (x.t === 'sent' && x.wire != null) wires.set('row:' + x.key, x.wire);
+      const result = branchTarget(branchItems(baseRef.current), rowId, fresh, wires);
+      setSelection((s) => s?.token === token ? { ...s, loading: false, ...result, revision: fresh.revision ?? null } : s);
+    }, (e) => {
+      if (!alive.current || token !== selectSeq.current) return;
+      setSelection((s) => s?.token === token ? { ...s, loading: false, reason: branchFailure(e) } : s);
+    });
+  }, [archived, canWrite, online, running, branching, sending, compacting, edit, startedAsDraft, client, profile]);
+
+  /** 「この回答までで分岐」 → branchSession then open the child side chat. Main names it after the user's text. */
+  const branchFrom = useCallback(async (picked: Selection) => {
+    const target = picked.target;
+    if (!target || branchLock.current) return;
+    setSelection(null);
+    const runtime = sid.current, owner = storedSid.current;
+    if (!runtime || !alive.current) return toast('セッション情報を取得できません');
+    const action = branchAction(isMain, picked.item.text, target);
+    branchLock.current = true;
+    setBranching(true);
+    try {
+      const child = await branchSession(client, runtime, action.through,
+        { revision: picked.revision ?? fence.current.revision, generation: action.generation }, profile, action.title);
+      if (!alive.current || storedSid.current !== owner) return;
+      switchTo({ kind: 'session', profile, storedSessionId: child });
+    } catch (e) {
+      if (!alive.current) return;
+      toast(branchFailure(e));
+      if (fenceConflict(e)) void openRef.current();
+    } finally {
+      branchLock.current = false;
+      if (alive.current) setBranching(false);
+    }
+  }, [client, profile, isMain, switchTo, toast]);
+
+  /** Draft `/model` 「この会話だけ」: remember the pick for the first send's session.create (no mutation yet). */
+  const applyDraftModel = useCallback(async (nextModel: string, nextProvider: string) => {
+    if (!alive.current) return false;
+    onDraftModel?.({ model: nextModel, provider: nextProvider });
+    draftModelRef.current = { model: nextModel, provider: nextProvider };
+    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました`);
+    return true;
+  }, [onDraftModel, toast]);
+
+  /** Session `/model` 「この会話だけ」: session.mutate model with the conversation's CAS fences, then refresh. */
+  const applySessionModel = useCallback(async (nextModel: string, nextProvider: string) => {
+    const id = sid.current;
+    if (!alive.current || !id) return false;
+    const result = await mutateSession(client, id, 'model', { model: nextModel, provider: nextProvider },
+      { revision: fence.current.revision, generation: fence.current.generation }, undefined, profile);
+    if (!alive.current || sid.current !== id) return false;
+    if (typeof result?.revision === 'number') fence.current.revision = result.revision;
+    if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
+    setModel(nextModel); setProvider(nextProvider);
+    await openRef.current();
+    if (!alive.current) return true;
+    // A resume snapshot that omits the model/provider must not blank the choice just applied.
+    setModel(nextModel); setProvider(nextProvider);
+    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました`);
+    return true;
+  }, [client, profile, toast]);
+
+  /** The choice sheet's 「この会話だけ」: per-session ModelPicker (or the draft's remembered model). */
+  const openSessionModelPicker = useCallback(() => {
+    if (!alive.current) return;
+    const isDraftNow = startedAsDraft && !promoted.current && !sid.current;
+    setSessionModelSwitch(async (nextModel, nextProvider) =>
+      isDraftNow ? applyDraftModel(nextModel, nextProvider) : (isMain ? false : applySessionModel(nextModel, nextProvider)));
+    try {
+      navigation.navigate('ModelPicker', {
+        scope: 'session',
+        currentModel: isDraftNow ? draftModel?.model ?? null : model,
+        currentProvider: isDraftNow ? draftModel?.provider ?? null : provider,
+        profile,
+      });
+    } catch (e) {
+      clearSessionModelSwitch();
+      toast(friendlyError(String(e)));
+    }
+  }, [startedAsDraft, isMain, navigation, profile, draftModel, model, provider, applyDraftModel, applySessionModel, toast]);
+
   const data = useMemo(() => {
     const list: Row[] = [...base];
     let olderCommands = 0;
@@ -925,7 +1085,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
   }, [base, tail, notes, cards]);
   const list = useRef<FlatList<Row>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
-  const reading = useReading(entry, list, data, phase === 'ready', search);
+  const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
@@ -978,11 +1138,13 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
       case 'day': return <DayMark label={item.label} />;
       case 'user': {
         const sub = item.sub, problem = item.problem;
-        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} />;
+        const longPress = () => openSelection(item);
+        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} onLongPress={longPress} />;
         // an uncertain one is replayed only into the session it went to; after a switch it can only be dismissed
         const here = ledger.current.has(sub) && !!sid.current && replayable(ledger.current, sub, sid.current);
         const canRetry = canResend && (problem === 'uncertain' ? here : resendable(item.attachments).length === (item.attachments?.length ?? 0));
         return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
+          onLongPress={longPress}
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
       case 'notice': return <Notice text={item.text} />;
@@ -998,19 +1160,77 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
           highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
   const browser = useBrowserPreview(runtimeSessionId, search, top + (search || connectionPill ? 112 : 64));
-  const typed = text.trim() !== '';
-  const slashLine = routeSlash(text.trimStart()) ? text.trim() : null;
-  // Completion uses the live session (main, side chat or promoted draft).
-  const slash = useSlashCompletions(writable && sid.current ? text : '', sid.current, profile);
+  const shownText = edit ? edit.text : text;
+  const typed = shownText.trim() !== '';
+  // In edit-resend mode everything typed belongs to the edited message, never to a slash command.
+  const slashLine = !edit && routeSlash(text.trimStart()) ? text.trim() : null;
+  // Completion uses the live session (main, side chat or promoted draft) when there is one; a draft still gets the
+  // catalog so `/new` and `/model` are offered before its first send.
+  const slash = useSlashCompletions(writable && !edit ? shownText : '', sid.current, profile);
   const completions = botCompletions(slash.items, slash.replaceFrom);
-  const canSend = online && phase === 'ready' && (!!sid.current || startedAsDraft) && writable
+  const normalCanSend = online && phase === 'ready' && (!!sid.current || startedAsDraft) && writable
     && (!!slashLine || ((typed || draft.items.length > 0) && !draft.preparing && !compacting && !sending));
-  const submit = () => { if (canSend) void send(text.trim(), true, draft.items); };
+  const editCanSend = !!edit && writable && online && phase === 'ready' && !running && !sending && !compacting && !branching
+    && edit.text.trim() !== '';
+  const canSend = edit ? editCanSend : normalCanSend;
+  const submit = () => { if (normalCanSend && !edit) void send(text.trim(), true, draft.items); };
+
+  const cancelEdit = useCallback(() => {
+    if (branching) return;
+    const previous = edit?.previous;
+    setEdit(null);
+    if (previous !== undefined) setText(previous);
+  }, [branching, edit, setText]);
+
+  /** Sending in edit-resend mode leaves the original conversation unchanged: before any prior history it starts
+   *  a fresh side-chat draft with the edited words; otherwise it branches at the row before the edited message
+   *  and sends them into the child. */
+  const submitEdit = useCallback(async () => {
+    const currentEdit = edit;
+    if (!currentEdit || !editCanSend || branchLock.current) return;
+    const edited = currentEdit.text.trim();
+    if (!edited) return;
+    const action = editAction(isMain, edited, currentEdit.target);
+    // Restore the original composer draft before switching (edit text never overwrote the draft store either).
+    setText(currentEdit.previous);
+    if (action.kind === 'edit-draft') {
+      branchLock.current = true;
+      setEdit(null);
+      switchTo({ kind: 'draft', profile, draftId: newDraftId() }, { initialPrompt: action.initialPrompt });
+      return;
+    }
+    const runtime = sid.current, owner = storedSid.current;
+    if (!runtime || !alive.current) return toast('セッション情報を取得できません');
+    branchLock.current = true;
+    setBranching(true);
+    try {
+      const child = await branchSession(client, runtime, action.through,
+        { revision: currentEdit.revision ?? fence.current.revision, generation: action.generation }, profile, action.title);
+      if (!alive.current || storedSid.current !== owner) return;
+      setEdit(null);
+      setText(currentEdit.previous);
+      switchTo({ kind: 'session', profile, storedSessionId: child }, { initialPrompt: action.initialPrompt });
+    } catch (e) {
+      if (!alive.current) return;
+      toast(branchFailure(e));
+      if (fenceConflict(e)) void openRef.current();
+    } finally {
+      branchLock.current = false;
+      if (alive.current) setBranching(false);
+    }
+  }, [edit, editCanSend, isMain, profile, client, switchTo, toast, setText]);
+
+  const selectionBaseReason = selection
+    ? selection.reason ?? (selection.loading ? '履歴を確認中…' : !selection.target ? 'この発言は分岐できません' : null)
+    : null;
+  const editRowReason = selectionBaseReason
+    ?? (selection?.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null);
+  const branchRowReason = selectionBaseReason ?? (branching ? '分岐しています…' : null);
   const stoppable = writable && online && own?.gen != null && !own.stopping;
   const restoreArchived = useCallback(async () => {
     if (restoring || conversation.kind !== 'session') return;
@@ -1086,8 +1306,19 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
-        {writable && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
+        {writable && !edit && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={normalCanSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
+        {writable && edit ? (
+          <View style={{ marginTop: 4, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, paddingVertical: 2, borderRadius: 18,
+            backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <AppIcon name="square-pen" size={15} strokeWidth={2.2} color={theme.fg2} />
+            <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>{branching ? '分岐しています…' : '入力を修正して別案を試す'}</Text>
+            <Tap accessibilityLabel="入力を修正してキャンセル" accessibilityState={{ disabled: branching }} disabled={branching}
+              onPress={cancelEdit} style={{ minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' }}>
+              <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg }}>キャンセル</Text>
+            </Tap>
+          </View>
+        ) : null}
         {archived ? (
           <Tap accessibilityRole="button" accessibilityLabel="アーカイブ済み — 履歴に戻す" accessibilityState={{ disabled: restoring, busy: restoring }}
             disabled={restoring} onPress={() => void restoreArchived()}
@@ -1098,14 +1329,17 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
             <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{restoring ? '履歴に戻しています…' : 'アーカイブ済み — 履歴に戻す'}</Text>
           </Tap>
         ) : writable ? (
-          <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
-            placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
+          <InputBar draft={draft} profile={profile} value={shownText}
+            onChangeText={edit ? (v) => setEdit((e) => e ? { ...e, text: v } : e) : setText}
+            textOnly={!!edit} locked={branching}
+            placeholder={edit ? '修正した内容を送信' : `${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
             onSend={() => {
               hapticLight();
-              if (slashLine) { setText(''); void runSlash(slashLine); }
+              if (edit) void submitEdit();
+              else if (slashLine) { setText(''); void runSlash(slashLine); }
               else if (running) queue.choose();
               else submit();
-            }} canSend={canSend} busySend
+            }} canSend={canSend} busySend={!edit}
             running={running && !slashLine} canStop={stoppable} onStop={() => void stop()} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
@@ -1179,7 +1413,53 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, se
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
-      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+      <AttachMenu anchor={draft.anchor} visible={draft.menu && !edit} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+
+      <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
+        {selection && ([{
+          title: '入力を修正して別案を試す', icon: 'square-pen', reason: editRowReason,
+          run: () => {
+            if (!selection.target || selection.target.editText == null) return;
+            setEdit({ target: selection.target, text: selection.target.editText, previous: textRef.current, revision: selection.revision ?? null });
+            setSelection(null);
+          },
+        }, {
+          title: 'この回答までで分岐', icon: 'message-circle', reason: branchRowReason,
+          run: () => void branchFrom(selection),
+        }, {
+          title: 'コピー', icon: 'copy', reason: null as string | null,
+          run: () => { void copy(selection.item.text); setSelection(null); },
+        }] as const).map(({ title, icon, reason, run }) => (
+          <PressableRow key={title} accessibilityLabel={title} accessibilityHint={reason ?? undefined} accessibilityState={{ disabled: !!reason }}
+            disabled={!!reason} onPress={run} style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <AppIcon name={icon} size={19} color={reason ? theme.fg2 : theme.fg} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: reason ? theme.fg2 : theme.fg }}>{title}</Text>
+              {reason ? <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{reason}</Text> : null}
+            </View>
+          </PressableRow>
+        ))}
+      </BottomSheet>
+
+      <BottomSheet visible={modelChoiceOpen} title="モデルを変更" onClose={() => setModelChoiceOpen(false)}>
+        {([{
+          title: 'この会話だけ', icon: 'message-circle', hint: 'この会話のモデルを変更します',
+          run: () => { setModelChoiceOpen(false); openSessionModelPicker(); },
+        }, {
+          title: 'Agent の既定モデル', icon: 'bot', hint: '新しい会話から使われます',
+          run: () => { setModelChoiceOpen(false); navigation.navigate('ModelPicker', { scope: 'bot', profile }); },
+        }] as const).map(({ title, icon, hint, run }) => (
+          <PressableRow key={title} accessibilityLabel={title} accessibilityHint={hint} onPress={run}
+            style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <AppIcon name={icon} size={19} color={theme.fg} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{title}</Text>
+              <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{hint}</Text>
+            </View>
+          </PressableRow>
+        ))}
+      </BottomSheet>
+
       {toastNode}
     </View></ArtifactHost>
   );
