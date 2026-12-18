@@ -9,13 +9,14 @@ import type { ModelThinkingSheet as Sheet, ThinkingState } from './model-sheet';
 /** Its own dock row: only the model name gives up space, never the input, thinking level or send controls. */
 export function ModelThinkingTrigger({ sheet }: { sheet: Sheet }) {
   const { theme } = useTheme();
-  const { triggerLabel, thinking, pending } = sheet;
+  const { triggerLabel, thinking } = sheet;
+  const disabled = !sheet.available || sheet.pending;
   const level = thinking.supported && thinking.value ? thinking.labelOf(thinking.value) : null;
   return (
-    <Tap accessibilityRole="button" accessibilityState={{ expanded: sheet.open, disabled: pending }}
+    <Tap accessibilityRole="button" accessibilityState={{ expanded: sheet.open, disabled }}
       accessibilityLabel={`モデルと思考の設定、${triggerLabel.model}${level ? `、思考レベル ${level}` : ''}`}
-      disabled={pending} haptic="light" onPress={() => { Keyboard.dismiss(); sheet.setOpen(true); }}
-      style={{ alignSelf: 'flex-start', marginHorizontal: 14, minHeight: 44, justifyContent: 'center', opacity: pending ? 0.6 : 1 }}>
+      disabled={disabled} haptic="light" onPress={disabled ? undefined : () => { Keyboard.dismiss(); sheet.setOpen(true); }}
+      style={{ alignSelf: 'flex-start', marginHorizontal: 14, minHeight: 44, justifyContent: 'center', opacity: disabled ? 0.6 : 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 12, paddingRight: 10, paddingVertical: 6,
         borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elevSoft }}>
         <BotIcon name="sliders-horizontal" size={15} color={theme.fg2} />
@@ -69,19 +70,21 @@ function QuickChip({ icon, title, label, state, on, onPress, pending, reason }: 
 }) {
   const { theme } = useTheme();
   const { fontScale } = useWindowDimensions();
+  const checking = reason === 'unknown';
   const disabled = pending || !!reason;
-  const detail = reason === 'draft' ? '送信後に設定' : reason === 'unknown' ? '確認中' : reason ? '非対応' : state;
+  const detail = reason === 'draft' ? '送信後に設定' : reason === 'unsupported' ? '非対応' : state;
   const active = on && !reason;
   return (
-    <Tap accessibilityRole="switch" accessibilityLabel={`${label}、${detail}`} accessibilityState={{ checked: on, disabled }}
+    <Tap accessibilityRole={checking ? 'progressbar' : 'switch'} accessibilityLabel={`${label}、${detail}`}
+      accessibilityState={{ busy: checking, checked: checking ? undefined : on, disabled }}
       disabled={disabled} haptic="selection" onPress={onPress}
       style={{ flexGrow: 1, flexShrink: 1, flexBasis: 90 * fontScale, minHeight: 64, padding: 8, gap: 4,
         alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: theme.fill }}>
       {active ? <View pointerEvents="none" style={{ position: 'absolute', inset: 0, borderRadius: 16,
         backgroundColor: theme.blue_t, borderColor: theme.blue, borderWidth: 1 }} /> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <BotIcon name={icon} size={16} color={active ? theme.blue : theme.fg2} />
-        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: reason ? theme.fg2 : theme.fg }}>{title}</Text>
+        {checking ? <Spinner size={16} /> : <BotIcon name={icon} size={16} color={active ? theme.blue : theme.fg2} />}
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: reason && !checking ? theme.fg2 : theme.fg }}>{title}</Text>
       </View>
       <Text style={{ ...fontStyle(active ? '500' : '400'), fontSize: 12, lineHeight: 18, color: active ? theme.fg : theme.fg2, textAlign: 'center' }}>{detail}</Text>
     </Tap>

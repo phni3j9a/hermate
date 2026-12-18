@@ -1725,7 +1725,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
             </Tap>
           </View>
         ) : null}
-        {modelSheet.available && <ModelThinkingTrigger sheet={modelSheet} />}
+        {/* Keep the dock height stable while the first send temporarily disables the draft trigger. */}
+        {writable && !edit && phase === 'ready' && <ModelThinkingTrigger sheet={modelSheet} />}
         {archived ? (
           <Tap accessibilityRole="button" accessibilityLabel="アーカイブ済み — 履歴に戻す" accessibilityState={{ disabled: restoring, busy: restoring }}
             disabled={restoring} onPress={() => void restoreArchived()}
