@@ -347,9 +347,78 @@ function seedKanban(): DemoKanbanState {
   return { current: 'default', boards, tasks, comments, runs, events, nextId: 100 };
 }
 
+// ---------------------------------------------------------------- Execution demo state
+
+const DEMO_EXECUTION_SESSION = 'bot-default';
+const DEMO_TAIL_STEPS = [
+  '[progress] 書架の案内板を確認しています',
+  '[progress] 読み聞かせ会の開催時刻を確認しています',
+  '[progress] 案内文の下書きをまとめています',
+];
+interface DemoExecutionSubagent {
+  subagent_id: string; parent_id: string; depth: number; goal: string; delegation_id: string;
+  model: string; started_at: number; status: 'queued' | 'running'; tool_count: number;
+  last_tool: string | null; accepting_steer: boolean; child_session_id: string;
+  transcript: string; steps: number;
+}
+interface DemoExecutionProcess {
+  session_id: string; command: string; status: 'running' | 'exited'; exit_code: number | null;
+  started_epoch: number; exited_at: number | null; completion_reason: string | null; output_tail: string;
+}
+interface DemoExecutionState {
+  subagents: DemoExecutionSubagent[];
+  processes: DemoExecutionProcess[];
+  control: {
+    goal: Record<string, unknown> | null; loop: Record<string, unknown> | null;
+    heartbeat: Record<string, unknown> | null; revision: string; updated_at: number;
+  };
+}
+function seedDemoExecution(): DemoExecutionState {
+  const t = now();
+  return {
+    subagents: [
+      { subagent_id: 'demo-sub-reading', parent_id: DEMO_EXECUTION_SESSION, depth: 1,
+        goal: '金曜の読み聞かせ会の案内文を下書きする', delegation_id: 'demo-del-reading', model,
+        started_at: t - 95, status: 'running', tool_count: 3, last_tool: 'read_file', accepting_steer: true,
+        child_session_id: 'demo-child-reading', steps: 0,
+        transcript: '[start] 金曜の読み聞かせ会の案内文を作成します\n[read_file] 月面図書館/案内.md を確認\n[read_file] 月面図書館/蔵書目録.md を確認' },
+      { subagent_id: 'demo-sub-catalog', parent_id: DEMO_EXECUTION_SESSION, depth: 1,
+        goal: '新刊の絵本リストを確認する', delegation_id: 'demo-del-catalog', model,
+        started_at: t - 40, status: 'queued', tool_count: 0, last_tool: null, accepting_steer: false,
+        child_session_id: 'demo-child-catalog', steps: 0, transcript: '' },
+    ],
+    processes: [
+      { session_id: 'demo-proc-server', command: 'python -m http.server 8000 --directory /moon/library',
+        status: 'running', exit_code: null, started_epoch: t - 300, exited_at: null, completion_reason: null,
+        output_tail: 'Serving HTTP on 0.0.0.0 port 8000 ...\nGET /index.html 200\nGET /books/star-postman.html 200' },
+      { session_id: 'demo-proc-check', command: 'ls /moon/library/closed-stacks', status: 'exited', exit_code: 2,
+        started_epoch: t - 520, exited_at: t - 518, completion_reason: 'exit_code',
+        output_tail: "ls: cannot access '/moon/library/closed-stacks': No such file or directory" },
+    ],
+    control: {
+      goal: {
+        title: '月面図書館の金曜イベントの案内を仕上げる', status: 'active', turns_used: 2, max_turns: 8,
+        contract: { outcome: '金曜の読み聞かせ会の案内文と持ち物リスト', verification: '館内掲示と配布用の2種類を確認' },
+        subgoals: ['開催時刻と会場を確認する', '持ち物リストをまとめる', '案内文の下書きを作る'],
+        gates: [{ command: 'demo-check', timeout_seconds: 30, max_retries: 1, attempts: 0, last_exit_code: null }],
+        created_at: t - 1800, updated_at: t - 120,
+      },
+      loop: {
+        prompt: '月面図書館の予約状況を確認して、変化があれば知らせる', status: 'paused', mode: 'interval',
+        interval_seconds: 300, current_delay: 0, times: 0, until: '', max_ticks: 0, ticks_fired: 4,
+        created_at: t - 1800, last_fired_at: t - 600, next_due_at: t + 300, awaiting_response: false,
+        deferred_by_goal: true, paused_reason: 'ゴール実行中',
+      },
+      heartbeat: null, revision: 'demo-exec-1', updated_at: t - 120,
+    },
+  };
+}
+
 export class DemoBackend {
   readonly runtime = runtime;
   private chats = fixtures();
+  private demoExecution: DemoExecutionState = seedDemoExecution();
+  private delegationPaused = false;
   private serial = 0;
   private timers = new Map<string, ReturnType<typeof setInterval>>();
   private profileState = new Map<string, ProfileState>();
@@ -647,10 +716,107 @@ export class DemoBackend {
     return { session_id: item.session_id, job_id: item.job_id, job_name: item.job_name, delivered_at: item.delivered_at,
       preview: c ? summary(c).preview : '', unread: item.unread, running: false };
   }
+  private demoExecutionSession(p: Record<string, unknown>): string | null {
+    const sid = typeof p.session_id === 'string' ? p.session_id : '';
+    if (!sid || !this.chats.has(sid)) throw Error('not_found');
+    return sid === DEMO_EXECUTION_SESSION ? sid : null;
+  }
+  private demoSubagentRow(s: DemoExecutionSubagent) {
+    return {
+      subagent_id: s.subagent_id, parent_id: s.parent_id, depth: s.depth, goal: s.goal,
+      delegation_id: s.delegation_id, model: s.model, started_at: s.started_at, status: s.status,
+      tool_count: s.tool_count, last_tool: s.last_tool, accepting_steer: s.accepting_steer,
+      child_session_id: s.child_session_id,
+    };
+  }
   rpc(method: string, p: Record<string, unknown> = {}): unknown {
     const profile = String(p.profile ?? 'default');
     const chat = () => this.chat(p.session_id);
     switch (method) {
+      case 'subagent.list': {
+        const sid = this.demoExecutionSession(p);
+        if (!sid) return { subagents: [], delegations: [] };
+        return { subagents: this.demoExecution.subagents.map(s => this.demoSubagentRow(s)), delegations: [] };
+      }
+      case 'subagent.tail': {
+        const sid = this.demoExecutionSession(p);
+        const subagentId = String(p.subagent_id ?? '');
+        const sub = sid ? this.demoExecution.subagents.find(s => s.subagent_id === subagentId) : undefined;
+        if (!sub || sub.status !== 'running') return { subagent_id: subagentId, available: false, text: '', truncated: false };
+        sub.transcript += `\n${DEMO_TAIL_STEPS[sub.steps % DEMO_TAIL_STEPS.length]}`;
+        sub.steps += 1;
+        return { subagent_id: sub.subagent_id, available: true, text: sub.transcript.slice(-16384),
+          truncated: sub.transcript.length > 16384 };
+      }
+      case 'subagent.steer': {
+        const sid = this.demoExecutionSession(p);
+        const subagentId = String(p.subagent_id ?? '');
+        const value = typeof p.text === 'string' ? p.text.trim() : '';
+        if (!value) throw Error('invalid_params');
+        const sub = sid ? this.demoExecution.subagents.find(s => s.subagent_id === subagentId) : undefined;
+        if (sub && sub.status === 'running' && sub.accepting_steer) {
+          sub.transcript += `\n[steer] ${value}`;
+          return { status: 'queued', subagent_id: subagentId, text: value };
+        }
+        return { status: 'rejected', subagent_id: subagentId, text: value };
+      }
+      case 'subagent.interrupt': {
+        const sid = this.demoExecutionSession(p);
+        const subagentId = String(p.subagent_id ?? '');
+        const index = sid ? this.demoExecution.subagents.findIndex(s => s.subagent_id === subagentId) : -1;
+        if (index < 0) return { found: false, subagent_id: subagentId };
+        this.demoExecution.subagents.splice(index, 1);
+        return { found: true, subagent_id: subagentId };
+      }
+      case 'process.list': {
+        const sid = this.demoExecutionSession(p);
+        return { processes: sid ? this.demoExecution.processes.map(row => ({ ...row })) : [] };
+      }
+      case 'process.kill': {
+        const sid = this.demoExecutionSession(p);
+        const processId = typeof p.process_id === 'string' ? p.process_id : '';
+        const proc = sid ? this.demoExecution.processes.find(row => row.session_id === processId) : undefined;
+        if (!proc) return { status: 'not_found', session_id: processId };
+        if (proc.status !== 'running') {
+          return { status: 'already_exited', session_id: processId, command: proc.command,
+            exit_code: proc.exit_code, completion_reason: proc.completion_reason };
+        }
+        proc.status = 'exited'; proc.exited_at = now(); proc.exit_code = null; proc.completion_reason = 'killed';
+        proc.output_tail += '\n[stopped] プロセスを停止しました';
+        return { status: 'killed', session_id: processId, command: proc.command, exit_code: null, completion_reason: 'killed' };
+      }
+      case 'process.stop': {
+        const sid = this.demoExecutionSession(p);
+        if (!sid) return { killed: 0, delegations: 0 };
+        let killed = 0;
+        for (const proc of this.demoExecution.processes) {
+          if (proc.status !== 'running') continue;
+          proc.status = 'exited'; proc.exited_at = now(); proc.exit_code = null; proc.completion_reason = 'stopped';
+          killed += 1;
+        }
+        const delegations = this.demoExecution.subagents.length;
+        this.demoExecution.subagents.length = 0;
+        return { killed, delegations };
+      }
+      case 'session.control.read': {
+        const sid = this.demoExecutionSession(p);
+        return { control: sid ? JSON.parse(JSON.stringify(this.demoExecution.control)) :
+          { goal: null, loop: null, heartbeat: null, revision: '', updated_at: 0 } };
+      }
+      case 'delegation.status':
+        return {
+          active: this.demoExecution.subagents.filter(s => s.status === 'running').map(s => ({
+            subagent_id: s.subagent_id, parent_id: s.parent_id, depth: s.depth, goal: s.goal,
+            delegation_id: s.delegation_id, model: s.model, started_at: s.started_at, status: s.status,
+            tool_count: s.tool_count, owner_agent_session_id: s.parent_id,
+          })),
+          paused: this.delegationPaused, max_spawn_depth: 3, max_concurrent_children: 4,
+        };
+      case 'delegation.pause': {
+        const paused = p.paused === undefined ? true : p.paused === true;
+        this.delegationPaused = paused;
+        return { paused };
+      }
       case 'runtime.describe': return runtime;
       case 'profiles.list': return { profiles: this.profiles };
       case 'profiles.describe': {
