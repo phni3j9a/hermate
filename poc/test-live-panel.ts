@@ -1,9 +1,9 @@
 // bun poc/test-live-panel.ts — chat Bot Screen live panel state/policy, preview pause separation and continue ordering.
 import assert from 'node:assert/strict';
 import {
-  AUTO_OPEN_COOLDOWN_MS, BOT_CONTINUE_MESSAGE, LIVE_DOCK_CLEARANCE, LIVE_DOCK_HEIGHT, LIVE_PANEL_MARGIN, LIVE_PILL_HEIGHT,
-  autoOpenPanel, collapsePanel, continueAfterRelease, expandPanel, isLiveToolName, lastMinimizeAt,
-  liveDockSuppressed, livePanelInset, liveWatermark, minimizePanel, openPanel, reconcilePanel, rememberMinimize,
+  AUTO_OPEN_COOLDOWN_MS, BOT_CONTINUE_MESSAGE, LIVE_DOCK_CLEARANCE, LIVE_DOCK_FOOTER_HEIGHT, LIVE_DOCK_HEIGHT, LIVE_PANEL_MARGIN,
+  LIVE_PILL_HEIGHT, autoOpenPanel, collapsePanel, continueAfterRelease, expandPanel, isLiveToolName, lastMinimizeAt,
+  liveDockHeight, liveDockSuppressed, livePanelInset, liveWatermark, minimizePanel, openPanel, reconcilePanel, rememberMinimize,
   samePanel, type LivePanelState,
 } from '../src/features/live/live-panel';
 import { BrowserStore } from '../src/features/browser/store';
@@ -51,11 +51,16 @@ assert(!isLiveToolName('browser'));
 assert(!isLiveToolName('read_file'));
 assert(!isLiveToolName(null));
 assert.equal(BOT_CONTINUE_MESSAGE, '操作が終わりました。続きをお願いします。');
-assert.equal(LIVE_DOCK_HEIGHT, 284);
+assert.equal(LIVE_DOCK_HEIGHT, 224);
+assert.equal(LIVE_DOCK_FOOTER_HEIGHT, 48);
+assert.equal(liveDockHeight(false), 224);
+assert.equal(liveDockHeight(true), 272);
 assert.equal(LIVE_PILL_HEIGHT, 44);
 assert(LIVE_PANEL_MARGIN >= 20 && LIVE_PANEL_MARGIN <= 28);
 // The inverted list's visual top inset must clear the actual panel bottom with a margin.
 assert.equal(livePanelInset(80, 'dock'), 80 + LIVE_DOCK_HEIGHT + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN);
+assert.equal(livePanelInset(80, 'dock', false), livePanelInset(80, 'dock'));
+assert.equal(livePanelInset(80, 'dock', true), 80 + LIVE_DOCK_HEIGHT + LIVE_DOCK_FOOTER_HEIGHT + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN);
 // #162 left the date separator 48 dp under the dock and it still touched on a Pixel 3: keep that plus 20-28 dp.
 assert.ok(livePanelInset(80, 'dock')! >= 80 + LIVE_DOCK_HEIGHT + 48 + 20);
 assert.equal(livePanelInset(80, 'pill'), 80 + LIVE_PILL_HEIGHT + LIVE_PANEL_MARGIN);
@@ -85,8 +90,17 @@ assert.equal(livePanelInset(80, null), null);
   assert.equal(liveDockSuppressed(fit), false);
   assert.equal(liveDockSuppressed({ ...fit, slashCompletions: true }), true); // completions show without focus too
   // Composer focused with keyboard open: suppress only when the space between panel top and composer top < dock.
+  for (const dockFooter of [false, true]) {
+    const height = liveDockHeight(dockFooter);
+    const withKeyboard = { ...fit, composerFocused: true, keyboard: 300, dockFooter };
+    assert.equal(liveDockSuppressed({ ...withKeyboard, composerTop: 80 + height }), false); // exactly fits
+    assert.equal(liveDockSuppressed({ ...withKeyboard, composerTop: 80 + height - 1 }), true); // 1 dp short
+  }
+  // dockFooter omitted defaults to the compact (no-footer) dock height.
   assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, composerTop: 80 + LIVE_DOCK_HEIGHT }), false);
   assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, composerTop: 80 + LIVE_DOCK_HEIGHT - 1 }), true);
+  // The you-mode footer adds 48 dp, so the same gap that fits the compact dock is too tight with the footer.
+  assert.equal(liveDockSuppressed({ ...fit, composerFocused: true, keyboard: 300, dockFooter: true, composerTop: 80 + LIVE_DOCK_HEIGHT }), true);
   // Keyboard opened by the Bot RFB keyboard: composer not focused, never suppress for space.
   assert.equal(liveDockSuppressed({ ...fit, composerFocused: false, keyboard: 300, composerTop: 100 }), false);
 }

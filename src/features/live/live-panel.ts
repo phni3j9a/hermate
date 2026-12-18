@@ -11,8 +11,14 @@ export interface LivePanelState {
 }
 
 export const AUTO_OPEN_COOLDOWN_MS = 60_000;
-/** Dock card: 44 header + 180 surface + 60 action row = 284 dp. */
-export const LIVE_DOCK_HEIGHT = 284;
+/** Dock card: 44 header + 180 surface = 224 dp (a you-mode footer adds LIVE_DOCK_FOOTER_HEIGHT below the surface). */
+export const LIVE_DOCK_HEIGHT = 224;
+/** You-mode dock footer row (hand back / finish), keep in sync with BotLivePanel's footer row height. */
+export const LIVE_DOCK_FOOTER_HEIGHT = 48;
+/** Actual dock card height for the current footer state. */
+export function liveDockHeight(footer: boolean): number {
+  return LIVE_DOCK_HEIGHT + (footer ? LIVE_DOCK_FOOTER_HEIGHT : 0);
+}
 /** Pill hit target (36 dp visual pill centered in a 44 dp tap row). */
 export const LIVE_PILL_HEIGHT = 44;
 /** Gap between the live panel bottom and the chat list's top edge (date separator). */
@@ -48,14 +54,16 @@ export function liveDockSuppressed(input: {
   keyboard: number;
   panelTop: number;
   composerTop: number;
+  /** Whether the dock currently shows the you-mode footer row (see BotLiveSummary.dockFooter). */
+  dockFooter?: boolean;
 }): boolean {
   if (input.slashCompletions) return true;
-  return input.composerFocused && input.keyboard > 0 && input.composerTop - input.panelTop < LIVE_DOCK_HEIGHT;
+  return input.composerFocused && input.keyboard > 0 && input.composerTop - input.panelTop < liveDockHeight(!!input.dockFooter);
 }
 
 /** Visual top inset for the inverted chat list: clears the live pill/dock and leaves a margin under it. */
-export function livePanelInset(panelTop: number, view: LiveView | null): number | null {
-  if (view === 'dock') return panelTop + LIVE_DOCK_HEIGHT + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN;
+export function livePanelInset(panelTop: number, view: LiveView | null, dockFooter = false): number | null {
+  if (view === 'dock') return panelTop + liveDockHeight(dockFooter) + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN;
   if (view === 'pill') return panelTop + LIVE_PILL_HEIGHT + LIVE_PANEL_MARGIN;
   return null;
 }
