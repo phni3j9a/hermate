@@ -30,4 +30,4 @@ for (const [name, theme] of Object.entries(THEMES)) {
     assert.ok(ratio >= 4.5, `${name}: ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
   }
 }
-console.log(`test-theme-contrast: ${TEXT_PAIRS.length} pairs × ${Object.keys(THEMES).length} themes pass 4.5:1; tints and faces match build.py`);
+console.log(`test-theme-contrast: ${TEXT_PAIRS.length} pairs × ${Object.keys(THEMES).length} themes pass 4.5:1; tints and faces match reference values`);
