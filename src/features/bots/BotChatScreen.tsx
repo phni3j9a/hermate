@@ -77,6 +77,7 @@ import type { DetailTool, Loose } from './live-turn';
 import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
 import { clampedThinking, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
 import { useModelThinkingSheet } from './useModelThinkingSheet';
+import { ModelThinkingSheet, ModelThinkingTrigger } from './ModelThinkingSheet';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -1724,6 +1725,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
             </Tap>
           </View>
         ) : null}
+        {modelSheet.available && <ModelThinkingTrigger sheet={modelSheet} />}
         {archived ? (
           <Tap accessibilityRole="button" accessibilityLabel="アーカイブ済み — 履歴に戻す" accessibilityState={{ disabled: restoring, busy: restoring }}
             disabled={restoring} onPress={() => void restoreArchived()}
@@ -1881,7 +1883,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         ))}
       </BottomSheet>
 
-      {toastNode}
+      {/* The sheet has its own native modal; keep write errors visible above it. */}
+      <ModelThinkingSheet sheet={modelSheet} toast={modelSheet.open ? toastNode : null} />
+      {!modelSheet.open && toastNode}
     </View></ArtifactHost>
   );
 }
