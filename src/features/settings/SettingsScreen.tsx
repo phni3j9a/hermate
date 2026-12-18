@@ -135,12 +135,17 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
             accessory={<AppSwitch label="Thinking を表示" value={prefs.showThinking}
               onValueChange={(on) => void updatePrefs({ showThinking: on }).catch(() => {})} />} />
           <Separator />
+          <ListRow label="記憶の更新を表示" style={{ paddingRight: 12 }}
+            accessory={<AppSwitch label="記憶の更新を表示" value={prefs.showMemoryUpdates}
+              onValueChange={(on) => void updatePrefs({ showMemoryUpdates: on }).catch(() => {})} />} />
+          <Separator />
           <ListRow label="ライブパネルを自動で開く" style={{ paddingRight: 12 }}
             accessory={<AppSwitch label="ライブパネルを自動で開く" value={prefs.liveAutoOpen}
               onValueChange={(on) => void updatePrefs({ liveAutoOpen: on }).catch(() => {})} />} />
         </Card>
         <View style={{ marginTop: 8, gap: 4 }}>
           <FieldNote>ツール呼び出しと Thinking は、Agent との個別チャットにのみ表示されます。</FieldNote>
+          <FieldNote>Agent が記憶やスキルを更新したとき、個別チャットにひとこと表示します。</FieldNote>
           <FieldNote>Computer Use や内蔵ブラウザの操作が始まると、チャット内にライブパネルを自動で開きます。</FieldNote>
         </View>
 

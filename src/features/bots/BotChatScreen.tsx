@@ -57,7 +57,7 @@ import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-
 import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, stripTailDetails, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { completeTail, dedupeMemoryNotes, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, stripTailDetails, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -437,7 +437,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // #168/#180: global display prefs; this conversation's effective values come from useSessionSettings below.
   // Event frames read the latest effective options through this ref so the listener stays stable.
   const prefs = usePrefs();
-  const displayOptsRef = useRef<ChatDisplayOptions>({ showToolCalls: prefs.showToolCalls, showThinking: prefs.showThinking });
+  const displayOptsRef = useRef<ChatDisplayOptions>({ showToolCalls: prefs.showToolCalls, showThinking: prefs.showThinking, showMemoryUpdates: prefs.showMemoryUpdates });
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
   const initialKind = initial.kind;
@@ -1156,7 +1156,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const displayOpts = useMemo<ChatDisplayOptions>(() => ({
     showToolCalls: sessionSettings.display.toolCalls.value,
     showThinking: sessionSettings.display.thinking.value,
-  }), [sessionSettings.display.toolCalls.value, sessionSettings.display.thinking.value]);
+    showMemoryUpdates: prefs.showMemoryUpdates,
+  }), [sessionSettings.display.toolCalls.value, sessionSettings.display.thinking.value, prefs.showMemoryUpdates]);
   displayOptsRef.current = displayOpts;
   // #168: toggles (global or per-conversation) can change mid-turn; drop raw live detail for options now OFF.
   useEffect(() => { setTail((t) => stripTailDetails(t, displayOpts)); }, [displayOpts]);
@@ -1490,6 +1491,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         // Settings can change while this conversation is still mounted behind another tab.
         if (!displayOpts.showToolCalls && item.tools) delete item.tools;
         if (!displayOpts.showThinking && item.thinking) delete item.thinking;
+        if (!displayOpts.showMemoryUpdates && item.memoryNotes) delete item.memoryNotes;
         // Active detail rows have their own progress. Keep independent status updates and the wait between calls.
         if (!x.compacting && !x.generating && !x.subagents.length &&
           (item.tools?.some((t) => !t.done) || (item.thinking && !item.thinkingDone))) item.status = undefined;
@@ -1498,7 +1500,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     }
     for (const n of notes) list.push({ kind: 'notice', key: n.key, text: n.text });
     for (const card of cards) list.push({ kind: 'card', key: 'card:' + card.prompt_id, card });
-    return list.reverse(); // newest first for the inverted list
+    return dedupeMemoryNotes(list).reverse(); // newest first for the inverted list
   }, [base, tail, notes, cards, displayOpts]);
   const detail = useMemo(() => {
     if (!toolKey) return null;

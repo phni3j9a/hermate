@@ -4,6 +4,7 @@ import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import type { Confirmation } from '../chat/logic/submission';
 import { claimPending, queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
 import { DISPLAY_OFF, type ChatDisplayOptions } from '../../hermes/bots/canonical-chat';
+import type { MemoryNote } from '../memory/memory-note';
 import { liveFrame, newLive, stripLiveDetails, type Live, type Loose } from './live-turn';
 import { liveStatusText } from './live-status';
 
@@ -52,7 +53,38 @@ export function liveItem(l: Live) {
   return { kind: 'bot' as const, key: 'live:' + l.id, ts: l.ts, text: l.text, live: !l.done,
     status: l.done ? undefined : liveStatusText(l),
     ...(l.detailTools?.length ? { tools: l.detailTools } : {}),
-    ...(l.thinking !== undefined && l.thinking !== '' ? { thinking: l.thinking, thinkingDone: l.thinkingDone === true } : {}) };
+    ...(l.thinking !== undefined && l.thinking !== '' ? { thinking: l.thinking, thinkingDone: l.thinkingDone === true } : {}),
+    ...(l.memoryNotes?.length ? { memoryNotes: l.memoryNotes } : {}) };
+}
+
+/** Remove inline memory-update notes duplicated between persisted history and a finished live tail.
+ *  `items` is in display-build order (history first, live tail after). Only a live item whose turn has
+ *  finished (`live: false`, i.e. `message.complete` arrived while the reloaded history already holds
+ *  the same tool completion) has matching notes removed against earlier history notes; an active
+ *  live turn is untouched (history may reuse a tool id from an older turn) and history notes are
+ *  never dropped. An emptied note list loses the field; returns the same array when nothing changes. */
+export function dedupeMemoryNotes<
+  T extends { kind: string; key?: string; live?: boolean; memoryNotes?: MemoryNote[] },
+>(items: T[]): T[] {
+  const historyKeys = new Set<string>();
+  let changed = false;
+  const out = items.map((item) => {
+    const notes = item.memoryNotes;
+    const isLive = typeof item.key === 'string' && item.key.startsWith('live:');
+    if (!isLive) {
+      if (notes?.length) for (const note of notes) historyKeys.add(note.key);
+      return item;
+    }
+    if (!notes?.length || item.live !== false) return item;
+    const kept = notes.filter((note) => !historyKeys.has(note.key));
+    if (kept.length === notes.length) return item;
+    changed = true;
+    const next = { ...item } as T & { memoryNotes?: MemoryNote[] };
+    if (kept.length) next.memoryNotes = kept;
+    else delete next.memoryNotes;
+    return next;
+  });
+  return changed ? out : items;
 }
 
 /** A complete pending list replaces reservations. message.start can precede the started row, so insert

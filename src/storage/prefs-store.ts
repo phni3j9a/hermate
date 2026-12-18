@@ -41,6 +41,8 @@ export interface Prefs {
   showToolCalls: boolean;
   /** Show the model's reasoning (Thinking) in individual Agent chats, live and from history. */
   showThinking: boolean;
+  /** Show inline "memory / skill updated" notes in individual Agent chats (independent of tool calls). */
+  showMemoryUpdates: boolean;
   /** ★ models, in the order the model popover shows them. */
   favoriteModels: ModelRef[];
   /** Models kept under 「ほかの N 件を表示」 in the model picker. */
@@ -64,6 +66,7 @@ export const DEFAULT_PREFS: Prefs = {
   liveAutoOpen: true,
   showToolCalls: false,
   showThinking: false,
+  showMemoryUpdates: false,
   favoriteModels: [],
   hiddenModels: [],
   hiddenProviders: [],
@@ -105,6 +108,7 @@ export function loadPrefs(): Promise<Prefs> {
         liveAutoOpen: saved.liveAutoOpen !== false,
         showToolCalls: saved.showToolCalls === true,
         showThinking: saved.showThinking === true,
+        showMemoryUpdates: saved.showMemoryUpdates === true,
         notifications: { ...DEFAULT_PREFS.notifications, ...saved.notifications },
         favoriteModels: sanitizeRefs(saved.favoriteModels),
         hiddenModels: sanitizeRefs(saved.hiddenModels),

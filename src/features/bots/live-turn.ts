@@ -1,6 +1,7 @@
 import type { ToolLabel } from '../../hermes/vendor/gateway-contract.generated';
 import { DISPLAY_OFF, toolResult, type ChatDisplayOptions, type ToolItem } from '../../hermes/bots/canonical-chat';
 import type { ToolPart } from '../chat/logic/thread';
+import { addMemoryNote, memoryNoteFor, type MemoryNote } from '../memory/memory-note';
 import { toolStatusText } from './live-status';
 
 // Keep only sanitized phrases. Completed IDs suppress late progress frames.
@@ -12,6 +13,8 @@ export interface Live {
   tools: Tool[]; generating?: string; compacting?: boolean; subagents: { id: string; text?: string }[];
   /** #168: only present once the corresponding display toggle is on and content arrived. */
   detailTools?: DetailTool[]; thinking?: string; thinkingDone?: boolean;
+  /** #182: successful memory/skill updates from tool.complete (independent of showToolCalls). */
+  memoryNotes?: MemoryNote[];
 }
 export interface Loose {
   text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
@@ -33,10 +36,12 @@ export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', st
 export function stripLiveDetails(l: Live, opts: ChatDisplayOptions = DISPLAY_OFF): Live {
   const dropTools = opts?.showToolCalls !== true && 'detailTools' in l;
   const dropThinking = opts?.showThinking !== true && ('thinking' in l || 'thinkingDone' in l);
-  if (!dropTools && !dropThinking) return l;
+  const dropMemory = opts?.showMemoryUpdates !== true && 'memoryNotes' in l;
+  if (!dropTools && !dropThinking && !dropMemory) return l;
   const next: Live = { ...l };
   if (dropTools) delete next.detailTools;
   if (dropThinking) { delete next.thinking; delete next.thinkingDone; }
+  if (dropMemory) delete next.memoryNotes;
   return next;
 }
 
@@ -107,6 +112,7 @@ export function liveFrame(l: Live, type: string, p: Loose, at?: number, opts: Ch
   if (l.compacting) l = { ...l, compacting: false };
   if (l.generating && type.startsWith('message.')) l = { ...l, generating: undefined };
   const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
+  const showMemory = opts?.showMemoryUpdates === true;
   const endThinking = (next: Live): Live => l.thinking !== undefined && next.thinkingDone !== true ? { ...next, thinkingDone: true } : next;
   switch (type) {
     case 'message.start':
@@ -141,6 +147,10 @@ export function liveFrame(l: Live, type: string, p: Loose, at?: number, opts: Ch
       const tools = prev ? l.tools.map((t) => t === prev ? tool : t) : [...l.tools, tool];
       const next: Live = { ...l, tools, generating: name === l.generating ? undefined : l.generating };
       if (showTools) next.detailTools = upsertTool(l.detailTools ?? [], p, type, at ?? Date.now());
+      if (showMemory && type === 'tool.complete') {
+        const note = memoryNoteFor(id, name, p.args ?? p.input, p);
+        if (note) next.memoryNotes = addMemoryNote(l.memoryNotes, note);
+      }
       return endThinking(next);
     }
     case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':

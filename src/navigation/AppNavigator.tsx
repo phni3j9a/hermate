@@ -24,6 +24,7 @@ import { BotEditScreen } from '../features/bots/BotEditScreen';
 import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen, RoomAttention } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
+import { MemoryLearningScreen } from '../features/memory/MemoryLearningScreen';
 import { ComputerScreen } from '../features/computer/ComputerScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
 import { AppDetailScreen } from '../features/connectors/AppDetailScreen';
@@ -295,6 +296,7 @@ export function AppNavigator() {
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
+            <Stack.Screen name="MemoryLearning" component={MemoryLearningScreen} options={{ title: 'メモリと学習' }} />
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />

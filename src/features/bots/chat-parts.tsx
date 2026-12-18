@@ -9,6 +9,7 @@ import type { Attachment } from '../chat/logic/attachments';
 import { Fill } from '../chat/thread/Fill';
 import { Icon } from '../chat/thread/Icon';
 import { AssistantText } from '../artifacts/Artifacts';
+import { memoryNoteLabel } from '../memory/memory-note';
 import { MessageAttachments } from '../chat/thread/Attachments';
 import { SendProblem } from '../chat/thread/Messages';
 import type { BotMeta } from '../../hermes/bots/bot-meta';
@@ -203,7 +204,8 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
   const title = item.routine?.title;
   const hasContent = !!(item.text || title);
   const liveStatus = item.live && item.status ? item.status : undefined;
-  const hasActivity = !!(item.thinking || item.tools?.length);
+  const hasDetails = !!(item.thinking || item.tools?.length);
+  const hasActivity = hasDetails || !!item.memoryNotes?.length;
   const thinking = !!item.live && !item.thinkingDone;
   return (
     <View style={{ gap: 6 }}>
@@ -224,12 +226,18 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
           </View>
         </Tap>
       ) : null}
-      {hasActivity ? (
+      {hasDetails ? (
         <View style={{ marginVertical: -4 }}>
           {item.thinking ? <ThinkingBlock key={thinking ? 'stream' : 'done'} text={item.thinking} streaming={thinking} /> : null}
           {item.tools?.length ? <ToolRows itemKey={item.key} tools={item.tools} expanded={expanded} onToggleTools={onToggleTools} onTool={onTool} /> : null}
         </View>
       ) : null}
+      {item.memoryNotes?.map(note => (
+        <View key={note.key} accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <BotIcon name={note.kind === 'skill' ? 'puzzle' : 'brain-circuit'} size={14} color={theme.fg2} />
+          <Text style={{ ...fontStyle(), flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{memoryNoteLabel(note.kind)}</Text>
+        </View>
+      ))}
       {item.text ? <View>
         {highlighted && <Fill radius={8} color={theme.blue_t} />}
         <AssistantText text={item.text} complete={!item.live} profile={profile} sessionId={sessionId} />
