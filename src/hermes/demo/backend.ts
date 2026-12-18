@@ -246,6 +246,7 @@ export class DemoBackend {
     this.jobRuns.set(job.id, ids);
     job.last_run_at = now();
     job.last_status = 'ok';
+    job.enabled = true; // Hermes' forced fire resumes a paused job
     job.state = 'scheduled';
     job.next_run_at = job.last_run_at + 86400;
     job.repeat = { ...job.repeat, completed: job.repeat.completed + 1 };
@@ -501,7 +502,8 @@ export class DemoBackend {
         const q = (params.get('q') ?? '').trim().toLowerCase();
         const limit = Number(params.get('limit') ?? 100);
         if (!q) return json({ results: [] });
-        const results = this.list(profile).flatMap(c => {
+        const excluded = (params.get('exclude_sources') ?? '').split(',').map(s => s.trim()).filter(Boolean);
+        const results = this.list(profile).filter(c => !excluded.includes(c.source)).flatMap(c => {
           const body = c.messages.find(m => m.row_kind !== 'compaction' && String(m.text ?? '').toLowerCase().includes(q))?.text;
           if (!body && !c.title.toLowerCase().includes(q)) return [];
           return [{ ...summary(c), ...(body ? { snippet: body } : {}) }];

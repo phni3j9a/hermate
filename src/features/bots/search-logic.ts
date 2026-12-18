@@ -65,7 +65,8 @@ export function classifyChatHits(
     const profile = agent.row.name;
     for (const row of rowsByProfile[profile] ?? []) {
       if (!row.id || isCronSession(row)) continue;
-      const main = agent.canonical.includes(row.id);
+      // a chat compressed elsewhere answers with its new id; its lineage root is still the canonical id
+      const main = [row.id, row.lineageRoot].some((id) => !!id && agent.canonical.includes(id));
       const key = main ? `${profile}:main` : `${profile}:side:${row.id}`;
       if (seen.has(key)) continue;
       seen.add(key);

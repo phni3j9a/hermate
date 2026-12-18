@@ -87,12 +87,13 @@ export async function listSessions(
     hasMore,
   };
 }
-export async function searchSessions(t: ChatTransport, q: string, profile = chatProfile()) {
+export async function searchSessions(t: ChatTransport, q: string, profile = chatProfile(), excludeSources?: string) {
   q = q.trim();
   if (!q) return [];
   try {
     const v = await t.requestJson<{ results: Wire[] }>(
-      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}&profile=${encodeURIComponent(profile)}`,
+      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}&profile=${encodeURIComponent(profile)}` +
+        (excludeSources ? `&exclude_sources=${encodeURIComponent(excludeSources)}` : ''),
     );
     return v.results.map(normalizeHttpSession).filter((r) => r.id);
   } catch (e) {

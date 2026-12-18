@@ -18,9 +18,10 @@ export async function searchAgentChats(
   const settled = await profileSearch<SearchAgent, { profile: string; rows: SessionSummary[] }>(
     visible, async (agent) => ({
       profile: agent.row.name,
-      rows: await searchSessions(client, q, agent.row.name),
+      // cron runs must not use up the result limit before the chats
+      rows: await searchSessions(client, q, agent.row.name, 'cron'),
     }), current);
-  const rowsByProfile: Record<string, SessionSummary[]> = {};
+  const rowsByProfile: Record<string, SessionSummary[]> = Object.create(null); // a profile may be named `constructor`
   let failed = false;
   for (const result of settled) {
     if (result.status === 'rejected') failed = true;

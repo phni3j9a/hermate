@@ -17,7 +17,7 @@ import { sideRowUnread } from '../src/features/bots/sidebar-logic';
 import { searchAgents } from '../src/features/bots/search-logic';
 import { searchAgentChats } from '../src/features/bots/search-messages';
 import {
-  fetchDeliveryTargets, fetchRoutine, fetchRoutines, fetchRunOutput, fetchRuns, triggerRoutine,
+  fetchDeliveryTargets, fetchRoutine, fetchRoutines, fetchRunOutput, fetchRuns, setRoutineEnabled, triggerRoutine,
 } from '../src/hermes/routines/routines-api';
 import { normalizeRuns } from '../src/hermes/routines/routine-format';
 import { answerApproval, fetchApprovals, fetchInbox, setInboxRead } from '../src/features/notifications/inbox-api';
@@ -74,6 +74,7 @@ assert.equal(sideHit.source, 'gui');
 const cronHit = searchSide.find((r) => r.id === 'demo-research-run');
 assert(cronHit);
 assert.equal(cronHit.source, 'cron');
+assert(!(await chat.searchSessions(client, 'ほうき星', 'research-bot', 'cron')).some((r) => r.id === 'demo-research-run'));
 const searchArchived = await chat.searchSessions(client, '流星群', 'research-bot');
 const archivedHit = searchArchived.find((r) => r.id === 'demo-research-archive');
 assert(archivedHit);
@@ -298,6 +299,11 @@ const canonicalSnap = await chat.readChatSnapshot(client, canonicalIds(updatedRo
 assert(buildChatItems(canonicalSnap.messages, new Date()).some((i) => i.kind === 'bot' && i.routine?.jobName === morning.name));
 assert((await fetchInbox(client, ['daily-helper'])).some((i) => i.unread));
 assert(normalizeRuns(await fetchRuns(client, morning.id, 'daily-helper')).length >= 2);
+// a forced run of a paused routine resumes it (Hermes' forced fire)
+await setRoutineEnabled(client, morning, false);
+const paused = await fetchRoutine(client, morning.id, 'daily-helper');
+assert.equal(paused.enabled, false);
+assert.equal((await triggerRoutine(client, paused)).enabled, true);
 
 const liveSides = (await chat.listSessions(client, {}, 'daily-helper')).rows;
 const bento = liveSides.find((r) => r.id === 'demo-helper-bento')!;

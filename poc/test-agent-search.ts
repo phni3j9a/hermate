@@ -60,6 +60,11 @@ assert.deepEqual(classified.map((h) => [h.key, h.kind, h.sessionId, h.row.id, h.
   ['default:main', 'main', undefined, 'default-main', false],
   ['haru:main', 'main', undefined, 'haru-main', false],
 ]);
+// A main chat compressed elsewhere (stale profiles) answers with a new id whose lineage root is canonical.
+const compressed = classifyChatHits(agents, { default: [normalizeHttpSession({ id: 'default-main-v3', lineage_root: 'default-main', title: '圧縮後' })] });
+assert.deepEqual(compressed.map((h) => [h.key, h.kind, h.sessionId]), [['default:main', 'main', undefined]]);
+// A profile named like an Object.prototype member whose search failed is just missing.
+assert.deepEqual(classifyChatHits(searchAgents([profile('constructor')]), Object.create(null)), []);
 assert.equal(isCronSession(row('x', { source: ' cron ' })), true);
 assert.equal(isCronSession(row('x', { source: 'gui' })), false);
 
@@ -91,6 +96,7 @@ assert(!calls.some((c) => c.includes('profile=secret')), 'hidden Agent was not q
 assert(calls.some((c) => c.includes('profile=default')));
 assert(calls.some((c) => c.includes('profile=haru')));
 assert(calls.every((c) => c.includes('q=%E6%9C%88')));
+assert(calls.every((c) => c.includes('exclude_sources=cron')), 'cron runs excluded before the limit');
 
 // Archived side chats from the server are kept and flagged for read-only opening.
 const archived = normalizeHttpSession({ id: 'old-side', title: '古いサイド', archived: true, source: 'gui', last_active: 50 });
