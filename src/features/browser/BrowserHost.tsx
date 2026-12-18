@@ -6,13 +6,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
 import { hapticLight } from '../../components';
 import { useTheme } from '../../theme';
-import { BrowserDock, BrowserHeader, PageError, TabSheet } from './BrowserChrome';
+import { ActStatus, BrowserDock, BrowserHeader, BrowserNotice, PageError, TabSheet } from './BrowserChrome';
 import { handlePageMessage, registerPageController } from './bridge';
 import { nativeBrowser } from './native';
 import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory,
   type BrowserView, type HistoryPhase } from './navigation';
-import { hostLayout } from './presentation';
-import { ActStatus, BrowserNotice } from './PreviewMiniBar';
 import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
 
 function minimize() {
@@ -27,11 +25,10 @@ function newMount(key: number, uri: string) {
   return { key, uri, source: nativeBrowser ? blank : { uri } };
 }
 
-function Page({ tab, state, visible, docked, expanded, showTabs }: {
-  tab: BrowserTab; state: BrowserSnapshot; visible: boolean; docked: boolean; expanded: boolean; showTabs: () => void;
+function Page({ tab, state, visible, expanded, showTabs }: {
+  tab: BrowserTab; state: BrowserSnapshot; visible: boolean; expanded: boolean; showTabs: () => void;
 }) {
   const { id, sessionId, canGoBack } = tab;
-  const full = visible && !docked;
   const count = state.tabs.filter(t => t.sessionId === sessionId).length;
   const notice = state.notice.get(sessionId);
   const duplicate = notice === tab.error || (notice === downloadNotice && tab.error === downloadBlocked(false).error);
@@ -83,14 +80,14 @@ function Page({ tab, state, visible, docked, expanded, showTabs }: {
     reload: () => latestReload.current(),
   }), [id]);
   useEffect(() => {
-    if (!full) return;
+    if (!visible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (browserStore.getSnapshot().shownSessionId !== sessionId) return false;
       if (canGoBack) web.current?.goBack(); else minimize();
       return true;
     });
     return () => sub.remove();
-  }, [full, sessionId, canGoBack]);
+  }, [visible, sessionId, canGoBack]);
 
   function fail(error: string) {
     browserStore.patchTab(id, { error, loading: false });
@@ -146,13 +143,10 @@ function Page({ tab, state, visible, docked, expanded, showTabs }: {
     ]);
   }
 
-  const hideChrome = docked ? { display: 'none' as const } : undefined;
   return <View style={[StyleSheet.absoluteFill, { opacity: visible ? 1 : 0 }]} pointerEvents={visible ? 'auto' : 'none'}
     importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'} accessibilityElementsHidden={!visible}>
-    <View style={hideChrome}>
-      <BrowserHeader tab={tab} visible={full} progress={progress} minimize={minimize} copy={copy}
-        openExternal={openExternal} confirmClear={confirmClear} clearDisabled={crashed || mount.source === blank} />
-    </View>
+    <BrowserHeader tab={tab} visible={visible} progress={progress} minimize={minimize} copy={copy}
+      openExternal={openExternal} confirmClear={confirmClear} clearDisabled={crashed || mount.source === blank} />
     <View style={{ flex: 1 }}>
       {/* WebView sends non-whitelisted schemes to Linking before our callback; route ALL schemes through it. */}
       <WebView<object> key={mount.key} ref={web} source={mount.source} incognito={false} javaScriptEnabled domStorageEnabled
@@ -208,47 +202,39 @@ function Page({ tab, state, visible, docked, expanded, showTabs }: {
         }}
         onMessage={e => handlePageMessage(id, e.nativeEvent.data, e.nativeEvent.url ?? '')} />
       {visible && tab.error && <PageError error={tab.error} reload={reload} openExternal={openExternal} />}
-      {full && <View pointerEvents="box-none" style={{ position: 'absolute', top: 8, left: 16, right: 16, alignItems: 'center' }}>
+      {visible && <View pointerEvents="box-none" style={{ position: 'absolute', top: 8, left: 16, right: 16, alignItems: 'center' }}>
         <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 360, alignItems: 'center', gap: 6 }}>
           <ActStatus sessionId={sessionId} state={state} />
           <BrowserNotice message={copyNote ?? (duplicate ? null : notice)} />
         </View>
       </View>}
     </View>
-    <View style={hideChrome}>
-      <BrowserDock tab={tab} visible={full} started={started.current} count={count} expanded={expanded} showTabs={showTabs}
-        back={() => web.current?.goBack()} forward={() => web.current?.goForward()} reload={reload} stop={() => {
-          web.current?.stopLoading();
-          browserStore.patchTab(id, { loading: false });
-        }} />
-    </View>
+    <BrowserDock tab={tab} visible={visible} started={started.current} count={count} expanded={expanded} showTabs={showTabs}
+      back={() => web.current?.goBack()} forward={() => web.current?.goForward()} reload={reload} stop={() => {
+        web.current?.stopLoading();
+        browserStore.patchTab(id, { loading: false });
+      }} />
   </View>;
 }
 
 export function BrowserHost() {
   const { theme } = useTheme();
   const state = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
-  const layout = hostLayout(state);
-  const fullSession = layout.mode === 'full' ? layout.sessionId : null;
+  const session = state.shownSessionId;
   const [sheetSession, setSheetSession] = useState<string | null>(null);
-  useLayoutEffect(() => { setSheetSession(null); }, [fullSession]);
+  useLayoutEffect(() => { setSheetSession(null); }, [session]);
   if (!state.tabs.length) return null;
-  const active = layout.mode === 'hidden' ? null : layout.tabId;
-  const expanded = !!fullSession && sheetSession === fullSession;
-  const docked = layout.mode === 'dock', hidden = layout.mode === 'hidden';
-  const frame = layout.mode === 'dock'
-    ? { position: 'absolute' as const, left: layout.rect.x, top: layout.rect.y, width: layout.rect.width, height: layout.rect.height }
-    : StyleSheet.absoluteFill;
+  const active = session && state.activeTabBySession.get(session);
+  const expanded = !!session && sheetSession === session;
   // Every tab keeps its own fixed header and dock, even when hidden, so Chromium never reflows.
-  return <SafeAreaView edges={docked ? [] : ['top', 'left', 'right']}
-    style={[frame, { opacity: hidden ? 0 : 1, backgroundColor: theme.bg }]}
-    pointerEvents={hidden ? 'none' : 'auto'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-    accessibilityElementsHidden={hidden}>
+  return <SafeAreaView edges={['top', 'left', 'right']} style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, backgroundColor: theme.bg }]}
+    pointerEvents={active ? 'auto' : 'none'} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+    accessibilityElementsHidden={!active}>
     <View style={{ flex: 1 }}>
-      {state.tabs.map(tab => <Page key={tab.id} tab={tab} state={state} visible={active === tab.id} docked={docked}
+      {state.tabs.map(tab => <Page key={tab.id} tab={tab} state={state} visible={active === tab.id}
         expanded={expanded && active === tab.id} showTabs={() => setSheetSession(tab.sessionId)} />)}
     </View>
-    {layout.mode === 'full' && active && <TabSheet key={fullSession} active={active}
-      tabs={state.tabs.filter(tab => tab.sessionId === fullSession)} visible={expanded} onClose={() => setSheetSession(null)} />}
+    {active && <TabSheet key={session} active={active} tabs={state.tabs.filter(tab => tab.sessionId === session)}
+      visible={expanded} onClose={() => setSheetSession(null)} />}
   </SafeAreaView>;
 }

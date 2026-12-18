@@ -28,8 +28,9 @@ import { promptText, stageAttachments, type Attachment } from '../chat/logic/att
 import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
+import { BrowserHeaderButton } from '../browser/BrowserChrome';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
-import { LIVE_DOCK_HEIGHT, liveDockSuppressed, liveWatermark } from '../live/live-panel';
+import { LIVE_DOCK_HEIGHT, LIVE_PILL_HEIGHT, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -1506,13 +1507,12 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     panelTop,
     composerTop: winH - (dockBottom + dockH),
   });
-  const dockVisible = panelShown && !dockSuppressed && live.panel?.view === 'dock'
-    && (live.panel.target === 'bot' ? live.botAvailable : live.previewAvailable);
-  const pillsVisible = panelShown && live.panel?.view === 'pill'
-    && (live.previewAvailable || (live.botAvailable && !!live.botSummary.pillText));
-  const previewSpace = live.previewAvailable && !search;
-  const bottomPad = top + (search ? 116 : (pillsVisible || dockVisible || previewSpace ? 112 + (connectionPill ? 48 : 0) : 72))
-    + (dockVisible ? LIVE_DOCK_HEIGHT : 0);
+  const dockVisible = panelShown && !dockSuppressed && live.botAvailable && live.panel?.view === 'dock';
+  const pillsVisible = panelShown && live.botAvailable && live.panel?.view === 'pill' && !!live.botSummary.pillText;
+  const liveInset = livePanelInset(panelTop, dockVisible ? 'dock' : pillsVisible ? 'pill' : null);
+  const bottomPad = search ? top + 116 : liveInset ?? top + (connectionPill ? 160 : 72);
+  // EmptyState centers its mark between the top and bottom paddings: reserve the panel height above it.
+  const emptyTop = panelTop + (dockVisible ? LIVE_DOCK_HEIGHT : pillsVisible ? LIVE_PILL_HEIGHT : 0);
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
     setPhase('loading');
@@ -1547,9 +1547,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       ) : phase === 'ready' ? (
         <EmptyState
           mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
-          title={emptyTitle} body={emptyBody} style={{ paddingTop: top + 64, paddingBottom: room }} />
+          title={emptyTitle} body={emptyBody} style={{ paddingTop: emptyTop, paddingBottom: room }} />
       ) : phase === 'error' ? (
-        <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: top + 64, paddingBottom: room }}>
+        <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: emptyTop, paddingBottom: room }}>
           <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
         </EmptyState>
       ) : (
@@ -1626,7 +1626,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         panelTop={panelTop}
         suppressed={suppressed}
         dockSuppressed={dockSuppressed}
-        keyboard={keyboard}
         canContinue={canContinue}
         onContinue={continueSend}
       />
@@ -1662,10 +1661,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           </View>
         }
         right={
-          <View style={{ position: 'relative' }}>
-            <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
-            {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
-              style={{ position: 'absolute', top: 5, right: 5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: theme.blue, borderWidth: 1.5, borderColor: theme.bg }} /> : null}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {live.hasTab && live.sessionId ? <BrowserHeaderButton sessionId={live.sessionId} state={live.snapshot} /> : null}
+            <View style={{ position: 'relative' }}>
+              <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
+              {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
+                style={{ position: 'absolute', top: 5, right: 5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: theme.blue, borderWidth: 1.5, borderColor: theme.bg }} /> : null}
+            </View>
           </View>
         }
       />

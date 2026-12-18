@@ -1,29 +1,24 @@
-// Pure state and policies for the chat's live panel (Bot Screen / in-app preview). No React / React Native
-// imports: `poc/test-live-panel.ts` runs this module under bun.
+// Pure state and policies for the chat's Bot Screen live panel (pill / dock / full screen). No React / React
+// Native imports: `poc/test-live-panel.ts` runs this module under bun.
 //
-// Panel state is per conversation. The bot and preview targets never share protocol state: the bot target owns
-// the RFB viewer lease, while the preview target only drives the browser store's per-session dock/pause/notice.
-export type LiveTarget = 'bot' | 'preview';
+// Panel state is per conversation; the Bot Screen target owns the RFB viewer lease through BotLivePanel.
 export type LiveView = 'pill' | 'dock' | 'full';
 
 export interface LivePanelState {
-  target: LiveTarget;
   view: LiveView;
   /** Epoch ms of the last user-initiated minimize to the pill; gates the auto-open cooldown. */
   minimizedAt: number | null;
 }
 
-export interface LiveAvailability {
-  /** Bot Screen can be shown at all: status known, display supported + installed, not restricted, online and
-   *  not in the unavailable (blocker) mode. Mode `off` is still available so the dock can offer 「画面を起動」. */
-  botAvailable: boolean;
-  /** The chat's runtime session has an active tab in the in-app browser store. */
-  previewAvailable: boolean;
-}
-
 export const AUTO_OPEN_COOLDOWN_MS = 60_000;
-/** Dock card: 44 header + 180 surface + 4 + 52 action row + 4 = 284 dp. */
+/** Dock card: 44 header + 180 surface + 60 action row = 284 dp. */
 export const LIVE_DOCK_HEIGHT = 284;
+/** Pill hit target (36 dp visual pill centered in a 44 dp tap row). */
+export const LIVE_PILL_HEIGHT = 44;
+/** Gap between the live panel bottom and the chat list's top edge (date separator). */
+export const LIVE_PANEL_MARGIN = 24;
+export const LIVE_DOCK_SURFACE_HEIGHT = 180;
+export const BOT_CONTINUE_MESSAGE = '操作が終わりました。続きをお願いします。';
 
 /** Per-conversation manual-minimize timestamps survive chat remounts (conversation switches) for the cooldown. */
 const minimizedByConversation = new Map<string, number>();
@@ -44,7 +39,7 @@ export function lastMinimizeAt(conversation: string, now: number, store = minimi
 
 /** Yield the dock to slash completions, or to the focused chat composer while the keyboard is open and the
  *  space between the panel top and the composer top cannot fit the dock. Keying on composer focus excludes
- *  keyboards opened by the docked preview WebView or the Bot Screen RFB keyboard. */
+ *  keyboards opened by the docked Bot Screen RFB keyboard. */
 export function liveDockSuppressed(input: {
   slashCompletions: boolean;
   composerFocused: boolean;
@@ -55,69 +50,55 @@ export function liveDockSuppressed(input: {
   if (input.slashCompletions) return true;
   return input.composerFocused && input.keyboard > 0 && input.composerTop - input.panelTop < LIVE_DOCK_HEIGHT;
 }
-export const LIVE_DOCK_SURFACE_HEIGHT = 180;
-export const BOT_CONTINUE_MESSAGE = '操作が終わりました。続きをお願いします。';
-export const PREVIEW_CONTINUE_MESSAGE = 'ブラウザでの操作が終わりました。続きをお願いします。';
-export const LIVE_TARGET_OPTIONS = [{ value: 'bot', label: '画面' }, { value: 'preview', label: 'ブラウザ' }] as const;
 
-function available(target: LiveTarget, avail: LiveAvailability) {
-  return target === 'bot' ? avail.botAvailable : avail.previewAvailable;
+/** Visual top inset for the inverted chat list: clears the live pill/dock and leaves a margin under it. */
+export function livePanelInset(panelTop: number, view: LiveView | null): number | null {
+  if (view === 'dock') return panelTop + LIVE_DOCK_HEIGHT + LIVE_PANEL_MARGIN;
+  if (view === 'pill') return panelTop + LIVE_PILL_HEIGHT + LIVE_PANEL_MARGIN;
+  return null;
 }
 
-/** Keep the current state when its target exists; otherwise fall back to the other target or nothing.
- *  A fallback from full-screen drops to the dock: availability loss must never open another target full-screen. */
-export function reconcilePanel(state: LivePanelState | null, avail: LiveAvailability): LivePanelState | null {
-  if (!avail.botAvailable && !avail.previewAvailable) return null;
-  if (!state) return { target: avail.previewAvailable ? 'preview' : 'bot', view: 'pill', minimizedAt: null };
-  if (available(state.target, avail)) return state;
-  const other: LiveTarget = state.target === 'bot' ? 'preview' : 'bot';
-  if (!available(other, avail)) return null;
-  return { target: other, view: state.view === 'full' ? 'dock' : state.view, minimizedAt: state.minimizedAt };
+/** Keep the current panel while the Bot Screen exists; an unavailable Bot Screen drops it (a re-open starts as a pill). */
+export function reconcilePanel(state: LivePanelState | null, botAvailable: boolean): LivePanelState | null {
+  if (!botAvailable) return null;
+  if (!state) return { view: 'pill', minimizedAt: null };
+  return state;
 }
 
 export function samePanel(a: LivePanelState | null, b: LivePanelState | null) {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.target === b.target && a.view === b.view && a.minimizedAt === b.minimizedAt;
+  return a.view === b.view && a.minimizedAt === b.minimizedAt;
 }
 
-/** Open a target (pill tap) or switch from preview: always shows the dock. */
-export function openPanel(state: LivePanelState | null, avail: LiveAvailability, target: LiveTarget): LivePanelState | null {
-  const cur = reconcilePanel(state, avail);
-  if (!available(target, avail)) return cur;
-  const minimizedAt = (cur ?? state)?.minimizedAt ?? null;
-  return { target, view: 'dock', minimizedAt };
+/** Open the Bot Screen (pill tap): always shows the dock. */
+export function openPanel(state: LivePanelState | null, botAvailable: boolean): LivePanelState | null {
+  const cur = reconcilePanel(state, botAvailable);
+  if (!cur) return null;
+  return { view: 'dock', minimizedAt: cur.minimizedAt };
 }
 
-export function expandPanel(state: LivePanelState | null, avail: LiveAvailability): LivePanelState | null {
+export function expandPanel(state: LivePanelState | null, botAvailable: boolean): LivePanelState | null {
   if (!state) return null;
-  const cur = reconcilePanel(state, avail);
+  const cur = reconcilePanel(state, botAvailable);
   if (!cur) return null;
   return cur.view === 'full' ? cur : { ...cur, view: 'full' };
 }
 
 /** Full screen → dock (hardware back / exit full); no-op for the other views. */
-export function collapsePanel(state: LivePanelState | null, avail: LiveAvailability): LivePanelState | null {
+export function collapsePanel(state: LivePanelState | null, botAvailable: boolean): LivePanelState | null {
   if (!state) return null;
-  const cur = reconcilePanel(state, avail);
+  const cur = reconcilePanel(state, botAvailable);
   if (!cur) return null;
   return cur.view === 'full' ? { ...cur, view: 'dock' } : cur;
 }
 
 /** Minimize to the pill; a user-initiated minimize records `now` for the per-conversation auto-open cooldown. */
-export function minimizePanel(state: LivePanelState | null, avail: LiveAvailability, now: number, userInitiated = true): LivePanelState | null {
+export function minimizePanel(state: LivePanelState | null, botAvailable: boolean, now: number, userInitiated = true): LivePanelState | null {
   if (!state) return null;
-  const cur = reconcilePanel(state, avail);
+  const cur = reconcilePanel(state, botAvailable);
   if (!cur) return null;
   return { ...cur, view: 'pill', minimizedAt: userInitiated ? now : cur.minimizedAt };
-}
-
-/** Target switch inside the dock keeps the current view. */
-export function switchPanelTarget(state: LivePanelState | null, avail: LiveAvailability, target: LiveTarget): LivePanelState | null {
-  if (!state) return null;
-  const cur = reconcilePanel(state, avail);
-  if (!cur || !available(target, avail) || cur.target === target) return cur;
-  return { ...cur, target };
 }
 
 export interface LiveWatermark {
@@ -181,8 +162,8 @@ export function isLiveToolName(name: unknown): name is string {
  * for an admission whose `message.complete` already arrived (`endedAdmission`) are ignored. Both `tool.start`
  * and `tool.generating` count: `tool.generating` names the upcoming tool and opens the panel a beat earlier.
  *
- * The panel must currently be in the pill (or absent): full screen is never overridden and a preview the user
- * is viewing in dock/full is never hijacked. A user-initiated minimize within `cooldownMs` suppresses auto-open
+ * The panel must currently be in the pill (or absent): full screen is never overridden and a panel the user is
+ * viewing in dock/full is never hijacked. A user-initiated minimize within `cooldownMs` suppresses auto-open
  * for that conversation.
  */
 export function autoOpenPanel(input: AutoOpenInput): AutoOpenDecision {
@@ -206,7 +187,7 @@ export function autoOpenPanel(input: AutoOpenInput): AutoOpenDecision {
   if (minimizedAt != null && input.now - minimizedAt < (input.cooldownMs ?? AUTO_OPEN_COOLDOWN_MS)) {
     return { open: false, reason: 'cooldown' };
   }
-  return { open: true, state: { target: 'bot', view: 'dock', minimizedAt: minimizedAt ?? null } };
+  return { open: true, state: { view: 'dock', minimizedAt: minimizedAt ?? null } };
 }
 
 /** Hand back / resume first; send the continue message only when that release actually succeeded. */
@@ -214,10 +195,4 @@ export async function continueAfterRelease(release: () => Promise<boolean>, send
   if (!await release()) return false;
   send();
   return true;
-}
-
-/** Preview resume is synchronous: resume the agent's acts/reads, then send the continue message. */
-export function continueAfterResume(resume: () => void, send: () => void): void {
-  resume();
-  send();
 }
