@@ -11,7 +11,7 @@ export interface SessionSummary {
   model: string;
   source: string;
   revision?: number;
-  /** Where it ran ('' when unknown): its project comes from these (projects.ts `sessionProject`). */
+  /** Where it ran ('' when unknown). */
   cwd: string;
   gitRepoRoot: string;
   gitBranch: string;

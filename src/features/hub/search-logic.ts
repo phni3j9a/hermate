@@ -4,10 +4,10 @@ import type { ProfileRow } from '../../hermes/transport/client';
 import type { FeatureId } from '../../navigation/hub-layout';
 import { dayLabel, sessionTitle, snippetParts, type SessionSummary } from '../chat/logic/history';
 
-export const FILTERS = { all: 'すべて', chat: 'チャット', bots: 'ボット', connectors: 'コネクタ' } as const;
+export const FILTERS = { all: 'すべて', agents: 'Agents', connectors: 'Connectors' } as const;
 export type Category = keyof typeof FILTERS;
 type Source = Exclude<Category, 'all'>;
-type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Archive' | 'Inbox' | 'Routines' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
+type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Inbox' | 'Routines' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
 export interface Result {
   key: string;
   title: string;
@@ -34,16 +34,14 @@ export function shouldLoadConnectors(active: boolean, query: string, category: C
 }
 
 const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
-  ['chat', 'チャット', 'message-circle', 'chat 会話', 'chat'],
-  ['bots', 'ボット', 'face', 'bots グループ groups', 'bots'],
-  ['connectors', 'コネクタ', 'plug', 'connectors アプリ apps MCP', 'connectors'],
-  ['rateLimits', 'レート制限', 'activity', '使用状況 rate limits usage'],
-  ['settings', '設定', 'settings', 'settings'],
+  ['agents', 'Agents', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups', 'agents'],
+  ['connectors', 'Connectors', 'plug', 'connectors コネクタ アプリ apps MCP', 'connectors'],
+  ['rateLimits', 'Rate Limits', 'activity', '使用状況 レート制限 rate limits usage'],
+  ['settings', 'Settings', 'settings', '設定 settings'],
   ['Server', 'サーバー', 'server', 'server 接続先'],
   ['ApiKeys', 'API キー', 'key-round', 'APIキー api keys apikey 環境変数 env', 'connectors'],
-  ['Archive', 'アーカイブ', 'archive', 'archive', 'chat'],
-  ['Inbox', '受信トレイ', 'mail', 'inbox 通知', 'bots'],
-  ['Routines', 'ルーティン', 'calendar', 'routines 定期実行', 'bots'],
+  ['Inbox', '受信トレイ', 'mail', 'inbox 通知', 'agents'],
+  ['Routines', 'ルーティン', 'calendar', 'routines 定期実行', 'agents'],
   ['Vault', '保管庫', 'lock', 'vault パスワード ログイン passwords', 'connectors'],
   ['Managers', '外部パスワード管理', 'lock', 'password managers', 'connectors'],
   ['Providers', 'AI プロバイダー', 'plug', 'AIプロバイダー AI providers'],
@@ -54,12 +52,12 @@ export function searchSections(category: Category, query: string, results: Recor
   const sections: (Results & { title: string })[] = [];
   const warnings = new Set<string>();
   if (!query.trim()) return { status: 'idle', sections, warning: '' } as const;
-  for (const source of ['chat', 'bots', 'connectors'] as const) {
+  for (const source of ['agents', 'connectors'] as const) {
     if (category !== 'all' && category !== source) continue;
     const group = results[source];
     if (group.warning) warnings.add(group.warning);
     if (!group.data.length && !group.loading) continue;
-    sections.push({ ...group, title: source === 'bots' ? 'ボットとグループ' : FILTERS[source],
+    sections.push({ ...group, title: source === 'agents' ? 'Agents とグループ' : FILTERS[source],
       data: category === 'all' ? group.data.slice(0, 5) : group.data });
   }
   const data = shortcuts.filter(([, title, , aliases, source]) => (category === 'all' || category === source) && matchesQuery(query, title, aliases))

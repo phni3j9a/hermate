@@ -7,32 +7,32 @@ import { chatResult, limitedSearch, searchGeneration, searchSections, shouldLoad
 assert(matchesQuery('　ｂＯｔ  ', 'My Bot'));
 assert(matchesQuery('ボット', 'ﾎﾞｯﾄ'));
 for (const query of ['', ' \t　']) assert(!shouldLoadConnectors(true, query, 'all'));
-for (const category of ['chat', 'bots'] as const) assert(!shouldLoadConnectors(true, 'a', category));
+assert(!shouldLoadConnectors(true, 'a', 'agents'));
 assert(!shouldLoadConnectors(false, 'a', 'all'));
 for (const category of ['all', 'connectors'] as const) assert(shouldLoadConnectors(true, 'a', category));
 
-const data: Result[] = Array.from({ length: 8 }, (_, i) => ({ key: String(i), title: 'Bot', icon: 'face', target: { profile: String(i) } }));
-const results = { bots: { data, warning: '一部失敗' }, chat: { data: [], loading: true }, connectors: { data: [] } };
+const data: Result[] = Array.from({ length: 8 }, (_, i) => ({ key: String(i), title: 'Agent', icon: 'face', target: { profile: String(i) } }));
+const results = { agents: { data, warning: '一部失敗' }, connectors: { data: [] } };
 assert.deepEqual(searchSections('all', '　', results), { status: 'idle', sections: [], warning: '' });
-const all = searchSections('all', 'BOT', results);
+const all = searchSections('all', 'Agent', results);
 assert.equal(all.status, 'results');
-assert.deepEqual(all.sections.map(s => s.title), ['チャット', 'ボットとグループ', '機能と設定']);
-assert(all.sections[0].loading);
-assert.deepEqual(all.sections[1].data, data.slice(0, 5));
+assert.deepEqual(all.sections.map(s => s.title), ['Agents とグループ', '機能と設定']);
+assert.deepEqual(all.sections[0].data, data.slice(0, 5));
 assert.equal(all.warning, '一部失敗');
-assert.deepEqual(searchSections('bots', 'Bot', results).sections[0].data, data);
-assert.deepEqual(searchSections('chat', 'Bot', results), { status: 'loading', sections: [], warning: '' });
+assert.deepEqual(searchSections('agents', 'Agent', results).sections[0].data, data);
+assert.deepEqual(searchSections('agents', 'zzz', { agents: { data: [], loading: true }, connectors: { data: [] } }), { status: 'loading', sections: [], warning: '' });
 assert.equal(searchSections('connectors', 'APIキー', results).sections[0].data[0].target, 'ApiKeys');
+assert.equal(searchSections('agents', 'Agents', results).sections.some(s => s.title === '機能と設定' && s.data.some(r => r.target === 'agents')), true);
 const offline = { data: [], warning: 'オフライン' };
-const disconnected = { chat: offline, bots: offline, connectors: offline };
+const disconnected = { agents: offline, connectors: offline };
 assert.deepEqual(searchSections('all', 'xyz', disconnected), { status: 'empty', sections: [], warning: 'オフライン' });
 const local = searchSections('all', '設定', disconnected);
 assert.equal(local.status, 'results');
 assert.equal(local.warning, offline.warning);
 assert.deepEqual(local.sections.map(s => s.title), ['機能と設定']);
-assert.equal(searchSections('all', 'xyz', { ...disconnected, chat: results.chat }).status, 'loading');
-for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['アーカイブ', 'Archive']]) {
-  assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target));
+assert.equal(searchSections('all', 'xyz', { ...disconnected, agents: { data: [], loading: true } }).status, 'loading');
+for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['Agents', 'agents'], ['ボット', 'agents']]) {
+  assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target), `${q} -> ${target}`);
 }
 assert.deepEqual(snippetParts('...a\n>>>答え<<<...', '別'), [
   { text: '…a ', hit: false }, { text: '答え', hit: true }, { text: '…', hit: false },

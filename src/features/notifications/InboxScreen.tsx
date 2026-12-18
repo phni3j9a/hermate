@@ -84,7 +84,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     return rowOf(id).display_name || id;
   };
   const botChatParams = (profile: string, sessionId?: string) =>
-    profile !== 'default' && sessionId && !isCanonical(profiles.find(p => p.name === profile), sessionId)
+    sessionId && !isCanonical(profiles.find(p => p.name === profile), sessionId)
       ? { profile, sessionId }
       : { profile };
   const say = (text: string, ok = true) => setNote({ text, ok });
@@ -114,7 +114,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
       setRoster(undefined);
       setRosterSession(undefined);
       if (result.status === 'found') showPrompt(result.card);
-      else if (!tap && roster) navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: botChatParams(roster, own) }));
+      else if (!tap && roster) navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: botChatParams(roster, own) }));
       else if (result.status === 'other') {
         setOther(result);
         setOpen('other');
@@ -201,7 +201,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           </View>
         }
         title="まだ届いていません"
-        body={'Bot からの質問や承認の依頼、\nルーティンの結果がここに届きます。'}
+        body={'Agent からの質問や承認の依頼、\nルーティンの結果がここに届きます。'}
       >
         <Tap accessibilityLabel="ルーティンを作成" onPress={() => navigation.navigate('RoutineNew', { profile: route.params?.profile })}
           style={{ marginTop: 14, height: 48, paddingHorizontal: 22, borderRadius: 24, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -336,7 +336,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
 
       <ScreenHeader
         title="受信トレイ"
-        left={<HeaderBack label="Bot の一覧に戻る" onPress={() => navigation.goBack()} />}
+        left={<HeaderBack label="Agent の一覧に戻る" onPress={() => navigation.goBack()} />}
         right={
           unreadCount(inbox.items) > 0 ? (
             <Tap accessibilityLabel="すべて既読にする" onPress={() => void readAll()}
@@ -424,7 +424,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
               const profile = entry.bot ?? entry.profile;
               // entry.bot is a job-name tag; a foreign tagged profile must not receive this profile's session id.
               const sessionId = profile === entry.profile ? entry.session_id : undefined;
-              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: botChatParams(profile, sessionId) }));
+              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: botChatParams(profile, sessionId) }));
             }} />
         </BottomSheet>
       ) : null}

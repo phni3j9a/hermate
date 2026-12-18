@@ -2,13 +2,12 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../../../her
 import type {
   AdmissionStatus, CanonicalCorrectionResult,
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
-  ModelOptionsResult, OptionalProjectResult, ProjectInfo, ProjectsForCwdResult, ProjectsPayload,
+  ModelOptionsResult,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
 } from '../../../hermes/vendor/gateway-contract.generated';
 import { currentAccount, onAccountChange } from '../../../storage/account-data';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
-import { baseName, normalizePath, projectForPath, type FsEntry } from './projects';
 import { parseDirective, type Directive } from './slash';
 import { matchesQuery } from './thread-search';
 import { receiptOutcome, transcript, type ChatSnapshot, type Wire } from './thread';
@@ -38,7 +37,7 @@ export const fromHermesEffort = (e: HermesEffort): ReasoningLevel => (e === 'non
 export const shortModelName = (m: string) => m.split('/').pop() || m;
 const noHttp = (e: unknown) => String(e).includes('No HTTP session');
 async function live(t: ChatTransport, profile = chatProfile()) {
-  // picker: the rows' cwd (gateway/session_picker_fields.py), for the project badges
+  // picker: the rows' cwd (gateway/session_picker_fields.py)
   const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50, picker: true }, profile));
   return v.sessions.map(normalizeLiveSession).filter((r) => r.id);
 }
@@ -179,48 +178,6 @@ export function createChat(
       }, profile),
     )
     .then((v) => lease(t, v));
-}
-// --- projects (tui_gateway/methods_projects.py) and the server's folders (hermes_cli/web_routers/files.py) ---
-const text = (v: unknown) => (typeof v === 'string' ? v : null);
-/** Rows without an id or a name are dropped, and paths that are not strings, before anything draws them. */
-export const listProjects = (t: ChatTransport) =>
-  t.readRpc<ProjectsPayload>('projects.list', routed({})).then((v): ProjectInfo[] =>
-    (Array.isArray(v?.projects) ? v.projects : []).flatMap((p) =>
-      p && text(p.id) && text(p.name)
-        ? [{
-            ...p,
-            primary_path: text(p.primary_path),
-            folders: (Array.isArray(p.folders) ? p.folders : []).filter((f) => !!text(f?.path)),
-          }]
-        : [],
-    ),
-  );
-// only reads, but readRpc's test-guard allow-list has no `for_cwd`
-export const projectForCwd = (t: ChatTransport, cwd: string) =>
-  t.writeRpc<ProjectsForCwdResult>('projects.for_cwd', routed({ cwd }));
-export const defaultCwd = (t: ChatTransport) =>
-  t.requestJson<{ cwd: string; branch?: string }>(`/api/fs/default-cwd?profile=${chatProfile()}`);
-/** A failed scan answers 200 with `error` (ENOENT / ENOTDIR / EACCES / …), not an HTTP error. */
-export const listFolder = (t: ChatTransport, path: string) =>
-  t.requestJson<{ entries?: FsEntry[]; error?: string }>(
-    `/api/fs/list?path=${encodeURIComponent(path)}&profile=${chatProfile()}`,
-  );
-/**
- * Desktop's openFolderAsProject (apps/desktop/src/store/projects.ts): the project that already holds the folder,
- * else a new one named after it. No `use`: Desktop's active project is not this app's to change.
- */
-export async function projectForFolder(t: ChatTransport, dir: string, known: readonly ProjectInfo[]) {
-  dir = normalizePath(dir);
-  const local = projectForPath(dir, known);
-  if (local) return { project: local, created: false };
-  // a failed lookup is not "no project": creating then could register a folder inside an existing project
-  const found = await projectForCwd(t, dir);
-  if (found?.project) return { project: found.project, created: false };
-  const made = await t.writeRpc<OptionalProjectResult>(
-    'projects.create', routed({ name: baseName(dir), folders: [dir], primary_path: dir }),
-  );
-  if (!made.project) throw Error('プロジェクトを作成できませんでした');
-  return { project: made.project, created: true };
 }
 export const resumeChat = (t: ChatTransport, id: string, profile?: string) =>
   t.writeRpc<ChatSnapshot>('session.resume', routed({ session_id: id }, profile)).then((v) => lease(t, v));
@@ -498,7 +455,7 @@ const unrouted = (e: unknown) => {
 };
 function configPath(profile: string) {
   // HTTP reads `?profile=current` as the dashboard's own profile (web_server_profiles.py `_is_current_profile`)
-  if (profile.trim().toLowerCase() === 'current') throw Error('「current」という名前の Bot の思考はこの接続では読み書きできません');
+  if (profile.trim().toLowerCase() === 'current') throw Error('「current」という名前の Agent の思考はこの接続では読み書きできません');
   return '/api/config?profile=' + encodeURIComponent(profile);
 }
 const configReasoning = async (t: ChatTransport, profile: string) =>

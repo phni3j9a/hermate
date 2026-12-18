@@ -197,10 +197,10 @@ export function usePush() {
 
 type Nav = NavigationContainerRefWithCurrent<RootStackParamList>;
 
-// A Bot's session id only tells its Bot Chat from a plain chat once profiles.list is in: it is with any rows or once
-// connected (even if empty); offline, go anyway.
+// A session id only tells an Agent's canonical Agent Chat from a side chat once profiles.list is in: it is with any
+// rows or once connected (even if empty); offline, go anyway.
 const canGo = (p: PushOpenParams, rows: ProfileRow[], state: ConnectionState) =>
-  !(p.profile && p.profile !== 'default' && p.session_id) || rows.length > 0 || state === 'connected' || state === 'offline';
+  !p.session_id || rows.length > 0 || state === 'connected' || state === 'offline';
 
 function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
   const target = resolvePushTarget(params, profiles);
@@ -209,9 +209,8 @@ function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
       const open = inboxOpenOf(params);
       return nav.navigate('Inbox', open ? { ...target.params, open } : target.params);
     }
-    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'bots',
+    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'agents',
       { screen: 'BotChat', params: target.params }), { pop: true });
-    case 'ChatThread': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'chat', target), { pop: true });
     case 'Push': return nav.navigate('Push');
   }
 }

@@ -127,7 +127,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
           {phase === 'perm' ? (
             <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
-              <Text style={para}>{'Bot からの報告や、承認の依頼に\nすぐ気づけるように使います。\nあとから端末の設定でいつでも止められます。'}</Text>
+              <Text style={para}>{'Agent からの報告や、承認の依頼に\nすぐ気づけるように使います。\nあとから端末の設定でいつでも止められます。'}</Text>
               <PushAction label="通知を許可" onPress={() => void push.allow().catch(() => {})} />
             </View>
           ) : null}

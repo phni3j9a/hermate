@@ -1,7 +1,6 @@
 // The Inbox on the gateway: `inbox.list` / `inbox.read` (the read watermark other clients share) and the approvals
 // a running routine waits on. Pure TS over the HermesClient methods, so the bun test drives it with a fake.
 import type { InboxOpen } from '../../hermes/push/deep-link';
-import { chatProfile, detachChat, resumeChat, type ChatTransport } from '../chat/logic/api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { parseRoutineName } from '../../hermes/routines/routine-format';
@@ -104,29 +103,20 @@ export type Held = (profile: string, sessionId: string) => boolean;
 const NONE: Held = () => false;
 
 /**
- * Resume subscribes this connection, so only on demand, and always released. An open chat of the chat profile
- * shares the chat module's lease (its own temporary reads do the same), and a held Bot Chat is never detached.
+ * Resume subscribes this connection, so only on demand, and always released. An Agent Chat (main or side chat)
+ * holds its subscription, so a held session is never detached here.
  * shortcut: HermesClient registers no server-request handler, so `open_requests` on a resume are answered -32601
  * (declined) by the channel; never resume for a known server request, fix in transport/client.ts.
  */
 async function withSession<T>(
   client: InboxClient, profile: string, sessionId: string, run: (snap: CanonicalSnapshot) => T | Promise<T>, held = NONE,
 ): Promise<T> {
-  // shortcut: resumeChat takes no omit_messages, so a chat-profile prompt costs a transcript read; add it in chat/logic.
-  // A session a Bot Chat holds skips the lease: it is never detached here, so no count may be left behind.
-  const chat = profile === chatProfile() && !held(profile, sessionId);
-  const transport = client as unknown as ChatTransport; // resumeChat / detachChat only call writeRpc
-  const snap = chat
-    ? await resumeChat(transport, sessionId) as unknown as CanonicalSnapshot
-    : await client.writeRpc<CanonicalSnapshot>('session.resume', { session_id: sessionId, omit_messages: true, profile });
+  const snap = await client.writeRpc<CanonicalSnapshot>('session.resume', { session_id: sessionId, omit_messages: true, profile });
   try {
     return await run(snap);
   } finally {
     if (!held(profile, snap.session_id)) {
-      await (chat
-        ? detachChat(transport, snap.session_id, snap.subscription_id)
-        : client.writeRpc('session.detach', { session_id: snap.session_id, subscription_id: snap.subscription_id, profile })
-      ).catch(() => {});
+      await client.writeRpc('session.detach', { session_id: snap.session_id, subscription_id: snap.subscription_id, profile }).catch(() => {});
     }
   }
 }

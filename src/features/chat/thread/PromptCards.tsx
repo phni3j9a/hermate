@@ -1,15 +1,12 @@
-// D-Chat's two waiting cards at the foot of the conversation: the approval (isAsk) and the question (isQ).
+// The waiting question card at the foot of an Agent conversation.
 import React, { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { Spinner, Tap } from '../../../components';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../../theme';
-import type { ApprovalChoice } from '../logic/api';
 import type { PendingPrompt } from '../logic/thread';
 import { Fill } from './Fill';
 import { choiceLabel, clarifyAnswer } from './format';
 import { Icon } from './Icon';
-
-const CHOICES: ApprovalChoice[] = ['once', 'session', 'always', 'deny'];
 
 
 function Card({ label, children, padBottom = 16 }: { label: string; children: React.ReactNode; padBottom?: number }) {
@@ -46,73 +43,6 @@ function CardButton({ label, onPress, primary, flex, disabled, busy }: {
       {busy ? <Spinner size={14} /> : null}
       <Text style={{ fontSize: 15, lineHeight: 20, ...fontStyle('600'), textAlign: 'center', color: on ? theme.invfg : disabled && primary ? theme.fg2 : theme.fg }}>{label}</Text>
     </Tap>
-  );
-}
-
-export function ApprovalCard({ prompt, disabled, onAnswer }: {
-  prompt: PendingPrompt;
-  /** Not connected: the answer could not reach the server. */
-  disabled: boolean;
-  onAnswer: (p: PendingPrompt, choice: ApprovalChoice) => Promise<void>;
-}) {
-  const { theme } = useTheme();
-  const [busy, setBusy] = useState<ApprovalChoice | null>(null);
-  // the server lists what it offers (e.g. no "always" for a hard-coded rule); nothing listed = all four
-  const offered = CHOICES.filter((c) => prompt.choices.includes(c));
-  const has = (c: ApprovalChoice) => (offered.length ? offered.includes(c) : true);
-  const off = disabled || busy !== null;
-  const answer = (c: ApprovalChoice) => {
-    if (off) return;
-    setBusy(c);
-    void onAnswer(prompt, c).finally(() => setBusy(null));
-  };
-  const quiet = (['session', 'always'] as const).filter(has);
-  return (
-    <Card label="承認の依頼" padBottom={quiet.length ? 2 : 16}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.warnbg, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="terminal" size={18} strokeWidth={2.3} color={theme.warnfg} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text accessibilityRole="header" style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>コマンドの実行を許可しますか？</Text>
-          {prompt.description ? <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{prompt.description}</Text> : null}
-        </View>
-      </View>
-      {prompt.command ? (
-        // the whole command, wrapped: what is approved must be readable in full (the mock cuts it with an ellipsis)
-        <View style={{ paddingVertical: 11, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.codebg }}>
-          <Text selectable style={{ ...fontStyle('400', true), fontSize: 13.5, lineHeight: 22, color: theme.fg }}>
-            <Text style={{ color: theme.fg2 }}>{'$ '}</Text>
-            {prompt.command}
-          </Text>
-        </View>
-      ) : null}
-      {has('deny') || has('once') ? (
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {has('deny') ? <CardButton label="拒否" flex={1} onPress={() => answer('deny')} disabled={disabled} busy={busy === 'deny'} /> : null}
-          {has('once') ? <CardButton label="今回だけ許可" primary flex={1.6} onPress={() => answer('once')} disabled={disabled} busy={busy === 'once'} /> : null}
-        </View>
-      ) : null}
-      {quiet.length ? (
-        <View style={{ marginTop: -12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-          {quiet.map((c, i) => (
-            <React.Fragment key={c}>
-              {i > 0 ? <View style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: theme.fg2, opacity: 0.6 }} /> : null}
-              <Tap
-                accessibilityLabel={c === 'session' ? 'このセッション中は許可' : '常に許可'}
-                accessibilityState={{ disabled: off, busy: busy === c }}
-                disabled={off}
-                onPress={() => answer(c)}
-                style={{ height: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, opacity: disabled ? 0.5 : 1 }}
-              >
-                {busy === c ? <Spinner size={12} /> : null}
-                <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle('600'), color: theme.fg }}>{c === 'session' ? 'このセッション中は許可' : '常に許可'}</Text>
-              </Tap>
-            </React.Fragment>
-          ))}
-        </View>
-      ) : null}
-    </Card>
   );
 }
 

@@ -3,7 +3,7 @@
 // conversation's model, switched through the chat screen (session-model-handoff.ts). Models come grouped by AI
 // provider, newest first, the provider in use on top; hidden, unavailable and (for a long list) older models wait
 // behind 「ほかの N 件を表示」, providers with nothing to show at the foot (logic/model-list.ts). Each row is one line with a
-// ★ for the model popover. 思考 lives in the model popover (ModelMenu).
+// ★ for the model popover. 思考 lives in the model popover.
 import React, { useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -95,7 +95,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
       if ('effortFailed' in result && result.effortFailed) setFailure('モデルは変更しました。思考の設定は保存できませんでした');
       if (bot) {
         const reads = await Promise.allSettled([o.refreshAfterBotSave(c), client.refreshProfiles()]);
-        if (reads.some(r => r.status === 'rejected')) setFailure('モデルは保存しました。Bot の情報を再読み込みできませんでした');
+        if (reads.some(r => r.status === 'rejected')) setFailure('モデルは保存しました。Agent の情報を再読み込みできませんでした');
       } else await client.refreshProfiles().catch(() => {});
     } catch (e) { setFailure(friendlyError(String(e))); }
     finally { setPending(null); }

@@ -50,7 +50,7 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
   };
 
   const connected = sources.connected;
-  const back = <HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />;
+  const back = <HeaderBack label="Connectors に戻る" onPress={() => navigation.goBack()} />;
   const refresh = (
     <RefreshControl refreshing={sources.refreshing} onRefresh={() => void sources.refresh()} progressViewOffset={top}
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -143,14 +143,14 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
                   <>
                     <Separator />
                     <View style={{ minHeight: 52, paddingLeft: 16, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>Bot のログインに使う</Text>
-                      <AppSwitch value={shownOn} label={`${name} を Bot のログインに使う`} disabled={!connected || working}
+                      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>Agent のログインに使う</Text>
+                      <AppSwitch value={shownOn} label={`${name} を Agent のログインに使う`} disabled={!connected || working}
                         onValueChange={(on) => toggle(s, on)} />
                     </View>
                   </>
                 )}
               </Card>
-              {enabled ? <Note style={{ marginTop: 8 }}>{`解除すると、Bot が ${name} のログインをページに\n入力できます。30 分使わないと自動でロックします。`}</Note> : null}
+              {enabled ? <Note style={{ marginTop: 8 }}>{`解除すると、Agent が ${name} のログインをページに\n入力できます。30 分使わないと自動でロックします。`}</Note> : null}
             </View>
           );
         }) : (
@@ -172,7 +172,7 @@ export function ManagersScreen({ navigation, route }: RootScreenProps<'Managers'
           </Text>
         </Card>
 
-        <ShieldNote style={{ marginTop: 16 }}>{'どの方法でも、パスワードは\nページに直接入力されます。Bot にも\nアプリにも見えません。'}</ShieldNote>
+        <ShieldNote style={{ marginTop: 16 }}>{'どの方法でも、パスワードは\nページに直接入力されます。Agent にも\nアプリにも見えません。'}</ShieldNote>
         {testNote}
       </ScrollView>
 

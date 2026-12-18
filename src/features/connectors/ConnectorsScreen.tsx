@@ -110,9 +110,9 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | H
   const openModes = () => modeRef.current?.measureInWindow((x, y, w, height) =>
     setModes({ open: true, anchor: { x: x + w / 2 - MODE_W / 2, y, width: MODE_W, height } }));
 
-  const settings = <HeaderCircleButton icon="settings" label="設定" onPress={() => navigation.navigate('Settings')} />;
+  const settings = <HeaderCircleButton icon="settings" label="Settings" onPress={() => navigation.navigate('Settings')} />;
   const controls = route.name === 'HubConnectors'
-    ? { left: <HeaderBack label="ハブに戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
+    ? { left: <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
     : { left: settings };
 
   const refresh = (
@@ -139,7 +139,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | H
         {/* no search bar here: the tab bar's fade (it leaves this tab to the screen, AppNavigator DOCKED) */}
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: TAB_ROW + foot + 14,
           backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }} />
-        <ScreenHeader title="コネクタ" {...controls} />
+        <ScreenHeader title="Connectors" {...controls} />
       </View>
     );
   }
@@ -281,7 +281,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | H
       {nothing ? (
         <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 4, gap: 4 }}>
           <Text accessibilityRole="header" style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>まだ何もつないでいません</Text>
-          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>メールや予定、ツール、ログイン情報を、Bot が使えるようにします。</Text>
+          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>メールや予定、ツール、ログイン情報を、Agent が使えるようにします。</Text>
         </View>
       ) : null}
 
@@ -390,7 +390,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | H
             <Tap accessibilityLabel={`表示: ${MODES[mode]}。接続済み ${nLinked}、要対応 ${nWarn}。タップで切り替え`}
               accessibilityState={{ expanded: modes.open }} onPress={openModes}
               style={{ height: 44, paddingLeft: 12, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>{mode === 'all' ? 'コネクタ' : MODES[mode]}</Text>
+              <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>{mode === 'all' ? 'Connectors' : MODES[mode]}</Text>
               <Icon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
             </Tap>
           </View>

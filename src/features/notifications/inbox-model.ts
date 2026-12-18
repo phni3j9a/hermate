@@ -26,7 +26,7 @@ export interface ApprovalCard {
   /** From a routine run (a cron session), else from a chat. */
   routine: boolean;
   bot: string | null;
-  /** The routine's title, the chat's title, or チャット for a Bot's own chat. */
+  /** The routine's title, the chat's title, or チャット for an Agent's own chat. */
   title: string;
   /** When this client first saw the request (ms). */
   since: number;

@@ -23,7 +23,7 @@ export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
         自分の PC で動く Hermes Agent を、スマホから操作できます。
       </Text>
       <Text style={{ marginTop: 12, ...fontStyle(), fontSize: 16, lineHeight: 25, color: theme.fg2 }}>
-        外出先でもチャットを続けたり、Bot に作業を頼んだり、ルーティンを管理したりできます。
+        外出先でもチャットを続けたり、Agent に作業を頼んだり、ルーティンを管理したりできます。
       </Text>
       <Text style={{ marginTop: 12, ...fontStyle(), fontSize: 16, lineHeight: 25, color: theme.fg2 }}>
         接続先はあなたの Hermes Gateway です。Hermate 開発者のサーバーを経由せず、直接接続します。

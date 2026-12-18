@@ -77,7 +77,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
   }, [query, targets, client]);
 
   const remember = (text = query) => void updateBotsLocal((s) => pushRecent(s, text)).catch(() => {});
-  const open = (profile: string) => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile } })); };
+  const open = (profile: string) => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: { profile } })); };
   const msgs = hits?.q === query ? hits.items : null;
   const nameOf = (row: ProfileRow) => bots.find((b) => b.row === row)?.name ?? row.name;
 
@@ -101,12 +101,12 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
           ) : null
         ) : (
           <>
-            {hasResults ? <Section title="Bot とグループ" /> : null}
+            {hasResults ? <Section title="Agent とグループ" /> : null}
             {[
               ...found.map((b) => ({ key: `bot:${b.row.name}`, name: b.name, tag: b.tag,
                 avatar: <BotAvatar row={b.row} meta={b.meta} size={60} box={48} />, onPress: () => open(b.row.name) })),
-              ...matches.map((r) => ({ key: `room:${r.room_id}`, name: r.name, tag: `${r.members.length} Bot`,
-                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'Group', params: { groupId: r.room_id } })); } })),
+              ...matches.map((r) => ({ key: `room:${r.room_id}`, name: r.name, tag: `${r.members.length} Agent${r.members.length === 1 ? '' : 's'}`,
+                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'Group', params: { groupId: r.room_id } })); } })),
             ].map((b) => (
               <PressableRow key={b.key} accessibilityLabel={b.tag ? `${b.name}、${b.tag}` : b.name} onPress={b.onPress}
                 style={{ height: 64, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -150,7 +150,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
                   </View>
                 }
                 title="見つかりませんでした"
-                body={`「${query}」に一致する Bot、グループ、\nメッセージはありません。`} />
+                body={`「${query}」に一致する Agent、グループ、\nメッセージはありません。`} />
             ) : null}
           </>
         )}
@@ -162,7 +162,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
         <View style={{ flex: 1, minWidth: 0, height: 44, paddingLeft: 14, borderRadius: 22, backgroundColor: theme.fill,
           flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <BotIcon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
-          <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Bot とメッセージを検索" accessibilityLabel="Bot とメッセージを検索"
+          <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Agent とメッセージを検索" accessibilityLabel="Agent とメッセージを検索"
             placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge} returnKeyType="search"
             onSubmitEditing={() => remember()} autoCorrect={false}
             style={{ flex: 1, height: 44, padding: 0, ...fontStyle(), fontSize: 16, color: theme.fg }} />

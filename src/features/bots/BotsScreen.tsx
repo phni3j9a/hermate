@@ -168,14 +168,14 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
   };
 }
 
-// The most recent focused roster owns the room previews; only the permanent Bots tab writes the dot.
+// The most recent focused roster owns the room previews; only the permanent Agents tab writes the dot.
 export const RoomAttention = createContext<[boolean, (on: boolean) => void]>([false, () => {}]);
 
 export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const inHub = useContext(InHub);
   const [roomAttention, setRoomAttention] = useContext(RoomAttention);
   const { width, fontScale } = useWindowDimensions();
-  const back = inHub ? <HeaderBack label="ハブに戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
+  const back = inHub ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
   const { theme } = useTheme();
   const client = useHermesClient();
   const { state, profiles: rows } = useAuthState();
@@ -219,7 +219,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const inboxAttention = needsAttention(inbox.items, inbox.approvals);
   // (again after each Inbox refresh: its store sets the dot from its own part alone)
   useEffect(() => {
-    if (!inHub) setTabAttention('bots', inboxAttention || roster.counts.attention > 0 || roomAttention);
+    if (!inHub) setTabAttention('agents', inboxAttention || roster.counts.attention > 0 || roomAttention);
   }, [inHub, inbox.items, inbox.approvals, inboxAttention, roster.counts.attention, roomAttention]);
   // a Bot seen for the first time starts read
   useEffect(() => { if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [inHub, rows]);
@@ -272,14 +272,14 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const createMenu = (
     <FloatingPopover visible={create.open} onClose={closeCreate} anchor={create.anchor} align="right" width={260} accessibilityLabel="作成">
       <View style={{ padding: 6 }}>
-        <PopRow icon="face" label="新しい Bot" onPress={createAnd(() => navigation.navigate('BotEdit'))} />
+        <PopRow icon="face" label="新しい Agent" onPress={createAnd(() => navigation.navigate('BotEdit'))} />
         <PopRow icon="users" label="新しいグループチャット" onPress={createAnd(() => navigation.navigate('GroupNew'))} />
       </View>
     </FloatingPopover>
   );
   const plus = (
     <View ref={plusRef} collapsable={false}>
-      <HeaderCircleButton icon="plus" strokeWidth={2.3} label="Bot またはグループを作成" accessibilityState={{ expanded: create.open }}
+      <HeaderCircleButton icon="plus" strokeWidth={2.3} label="Agent またはグループを作成" accessibilityState={{ expanded: create.open }}
         onPress={() => plusRef.current?.measureInWindow((x, y, width, height) => setCreate({ open: true, anchor: { x, y, width, height } }))} />
     </View>
   );
@@ -301,20 +301,20 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
           {!connected || failed ? (
             <EmptyState icon={connected ? 'circle-alert' : 'cloud-off'}
-              title={connected ? 'Bot 一覧を読み込めませんでした' : 'Bot 一覧を表示できません'}
+              title={connected ? 'Agent 一覧を読み込めませんでした' : 'Agent 一覧を表示できません'}
               body={connected ? '接続を確認して、もう一度試してください。' : 'サーバーにつながると、ここに並びます。'}>
               <PillButton label={connected ? '再読み込み' : '再接続'} icon="refresh-cw" onPress={refresh}
                 disabled={refreshing || state === 'connecting'} style={{ marginTop: 8 }} />
             </EmptyState>
           ) : !empty ? (
-            <View accessible accessibilityLabel="Bot 一覧を読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <View accessible accessibilityLabel="Agent 一覧を読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <Spinner size={20} />
             </View>
           ) : <EmptyState
             mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotFace name="haru" size={96} /></View>}
-            title="Bot はまだありません"
-            body={'名前と役割を決めるだけで作れます。\n記憶とスキルは Bot ごとに分かれます。'}>
-            <PrimaryButton label="Bot を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+            title="Agent はまだありません"
+            body={'名前と役割を決めるだけで作れます。\n記憶とスキルは Agent ごとに分かれます。'}>
+            <PrimaryButton label="Agent を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
           </EmptyState>}
         </ScrollView>
         {empty ? <><ScreenHeader left={back} right={plus} />{createMenu}</> : back && <ScreenHeader left={back} />}
@@ -322,7 +322,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     );
   }
 
-  const search = <HeaderCircleButton icon="search" iconSize={21} label="Bot とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />;
+  const search = <HeaderCircleButton icon="search" iconSize={21} label="Agent とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />;
   const inboxLabel = `実行中 ${running}、要対応 ${attention}。受信トレイを開く`;
   const compact = width < (inHub ? 234 : 184) + (6 + String(running).length + String(attention).length) * 13 * fontScale;
   const lone = roster.sections.length === 1 && roster.sections[0].key === 'none';
@@ -353,7 +353,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         </>}
         {roster.hidden.length ? (
           <>
-            <SectionToggle title="非表示の Bot" chevron="chevron-right" count={roster.hidden.length} open={showHidden}
+            <SectionToggle title="非表示の Agent" chevron="chevron-right" count={roster.hidden.length} open={showHidden}
               onPress={() => setShowHidden((v) => !v)} />
             {showHidden ? roster.hidden.map(row) : null}
           </>

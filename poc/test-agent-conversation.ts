@@ -116,7 +116,7 @@ assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'haru', session_id:
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'haru', session_id: 'side-1' }),
   { screen: 'BotChat', params: { profile: 'haru', sessionId: 'side-1' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 'side-1' }, [botRow]),
-  { screen: 'ChatThread', params: { storedSessionId: 'side-1' } });
+  { screen: 'BotChat', params: { profile: 'default', sessionId: 'side-1' } });
 
 // --- sidebar rows / search merge ---
 const summary = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary => ({
@@ -413,7 +413,7 @@ console.log('agent conversation foundation: all assertions passed');
   const fresh = await A.readChatSnapshot(t, 'canon', P);
   assert.equal(fresh.subscription_id, 'sub-1');
   assert.equal(calls.filter((c) => c.m === 'session.detach').length, 0, 'readChatSnapshot must not kill the main lease');
-  // A second holder (e.g. an old ChatThread on the same default-profile session) reuses the same subscription id.
+  // A second holder on the same default-profile session reuses the same subscription id.
   await A.resumeChat(t, 'canon', P); // count 2
   await A.detachChat(t, 'rt', 'sub-1', P); // 2 → 1: still held
   assert.equal(calls.filter((c) => c.m === 'session.detach').length, 0);

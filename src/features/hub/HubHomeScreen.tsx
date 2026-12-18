@@ -48,7 +48,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
           {hubCardOrder.map((id, index) => {
             const feature = FEATURES[id];
             const pinned = pinnedTabs.includes(id);
-            const waiting = id === 'bots' && attention;
+            const waiting = id === 'agents' && attention;
             const label = `${feature.label}${pinned ? '、ピン留め済み' : ''}${waiting ? '、要対応あり' : ''}`;
             const card = (
               <Card style={{ boxShadow: editing ? undefined : theme.elevSoft }}>
@@ -83,7 +83,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
       {editing && <ScreenHeader title="並べ替え" right={<PillButton label="完了" onPress={done} />} />}
       </HubSearch>
       {menu.popover}
-      <ConfirmDialog visible={reset && editing} title="配置を戻しますか？" body={'タブをチャット、ボット、ハブに、\nカードを最初の順番に戻します。'}
+      <ConfirmDialog visible={reset && editing} title="配置を戻しますか？" body={'タブを Agents、Connectors、Hub に、\nカードを最初の順番に戻します。'}
         confirmLabel="戻す" confirmIcon="refresh-cw" onCancel={() => setReset(false)}
         onConfirm={() => { setReset(false); done(); void resetNavLayout().catch(() => {}); }} />
     </View>

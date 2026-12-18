@@ -4,11 +4,12 @@ import { BackHandler, Keyboard, SectionList, Text, useWindowDimensions, View } f
 import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
 } from '../../components';
-import { useAuthState } from '../../hermes/client-context';
+import { useAuthState, useProfiles } from '../../hermes/client-context';
 import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
+import { isCanonical } from '../bots/conversation';
 import { chatProfile } from '../chat/logic/api';
 import { insertTranscript } from '../chat/logic/dictation';
 import { highlight, snippetParts } from '../chat/logic/history';
@@ -65,9 +66,9 @@ export function HubSearch({ editing, children }: { editing: boolean; children: R
 
 function SearchBody({ query, focused }: { query: string; focused: boolean }) {
   const [category, setCategory] = useState<Category>('all');
-  const { chat, bots, includeConnectors } = useHubSearch(focused, query, category);
+  const { agents, includeConnectors } = useHubSearch(focused, query, category);
   const bottom = useDockPad('dock') + Math.max(0, useKeyboardHeight() - TAB_ROW - useDockFoot());
-  const props = { category, query, chat, bots, bottom };
+  const props = { category, query, agents, bottom };
   return (
     <>
       {includeConnectors ? <WithConnectors {...props} /> : <ResultList {...props} connectors={{ data: [] }} />}
@@ -76,7 +77,7 @@ function SearchBody({ query, focused }: { query: string; focused: boolean }) {
   );
 }
 
-type ListProps = { category: Category; query: string; chat: Results; bots: Results; bottom: number };
+type ListProps = { category: Category; query: string; agents: Results; bottom: number };
 function WithConnectors(props: ListProps) {
   const connectors = useConnectorResults(props.query);
   return <ResultList {...props} connectors={connectors} />;
@@ -85,6 +86,7 @@ function WithConnectors(props: ListProps) {
 function ResultList(props: ListProps & { connectors: Results }) {
   const { category, query } = props;
   const navigation = useNavigation();
+  const profiles = useProfiles();
   const { theme } = useTheme();
   const top = useHeaderPad();
   const { width, fontScale } = useWindowDimensions();
@@ -95,15 +97,21 @@ function ResultList(props: ListProps & { connectors: Results }) {
     const { pinnedTabs } = getPrefs();
     if (typeof target === 'string') {
       switch (target) {
-        case 'chat': case 'bots': case 'connectors': case 'rateLimits': case 'settings':
+        case 'agents': case 'connectors': case 'rateLimits': case 'settings':
           return navigation.navigate('Main', featureLink(pinnedTabs, target));
         default: return navigation.navigate(target);
       }
     }
-    if ('storedSessionId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'chat',
-      { screen: 'ChatThread', params: { ...target, searchQuery: query } }));
-    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'bots', { screen: 'BotChat', params: target }));
-    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'bots', { screen: 'Group', params: target }));
+    if ('storedSessionId' in target) {
+      const profile = chatProfile();
+      const row = profiles.find((p) => p.name === profile);
+      const params = isCanonical(row, target.storedSessionId)
+        ? { profile }
+        : { profile, sessionId: target.storedSessionId };
+      return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'BotChat', params }));
+    }
+    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'BotChat', params: target }));
+    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'Group', params: target }));
     if ('slug' in target) return navigation.navigate('AppDetail', target);
     if ('id' in target) return navigation.navigate('VaultItem', target);
     navigation.navigate('McpDetail', target);
@@ -122,7 +130,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
         </View>
       ) : undefined}
       ListEmptyComponent={status === 'idle' ? (
-        <EmptyState icon="search" title="まとめて検索" body={'チャットやボット、コネクタ、\n設定を探せます。'} />
+        <EmptyState icon="search" title="まとめて検索" body={'Agents や Connectors、\nSettings を探せます。'} />
       ) : status === 'loading' ? (
         <View accessible accessibilityLabel="検索しています" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
       ) : <EmptyState icon="search" title="見つかりませんでした" />}

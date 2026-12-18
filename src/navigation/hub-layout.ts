@@ -1,18 +1,18 @@
 import type { HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
-export const FEATURE_IDS = ['chat', 'bots', 'connectors', 'rateLimits', 'settings'] as const;
+export const FEATURE_IDS = ['agents', 'connectors', 'rateLimits', 'settings'] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export const MIN_PINNED = 1;
 export const MAX_PINNED = 4;
-export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['chat', 'bots'];
+export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['agents', 'connectors'];
 export const DEFAULT_HUB_CARD_ORDER = FEATURE_IDS;
 
-export type TabRouteName = 'Chat' | 'Bots' | 'Connectors' | 'RateLimitsTab' | 'SettingsTab';
+export type TabRouteName = 'Agents' | 'Connectors' | 'RateLimitsTab' | 'SettingsTab';
 export const FEATURE_TAB_ROUTE = {
-  chat: 'Chat', bots: 'Bots', connectors: 'Connectors', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
+  agents: 'Agents', connectors: 'Connectors', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
 } as const satisfies Record<FeatureId, TabRouteName>;
 export const FEATURE_HUB_ROUTE = {
-  chat: 'HubChat', bots: 'HubBots', connectors: 'HubConnectors', rateLimits: 'HubRateLimits', settings: 'HubSettings',
+  agents: 'HubAgents', connectors: 'HubConnectors', rateLimits: 'HubRateLimits', settings: 'HubSettings',
 } as const satisfies Record<FeatureId, Exclude<keyof HubStackParamList, 'HubHome'>>;
 export const HUB_ROUTE = 'Hub';
 
@@ -30,12 +30,32 @@ export function featureOfRoute(name: string): FeatureId | undefined {
   return FEATURE_IDS.find((id) => FEATURE_TAB_ROUTE[id] === name);
 }
 
+// Saved layouts from before the Agents rename used the old `chat` and `bots` feature ids.
+const LEGACY_FEATURE_IDS: Record<string, FeatureId> = { chat: 'agents', bots: 'agents' };
+
+function featureIdOf(raw: unknown): FeatureId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  if ((FEATURE_IDS as readonly string[]).includes(raw)) return raw as FeatureId;
+  return Object.prototype.hasOwnProperty.call(LEGACY_FEATURE_IDS, raw) ? LEGACY_FEATURE_IDS[raw] : undefined;
+}
+
 function knownFeatures(raw: unknown): FeatureId[] {
   if (!Array.isArray(raw)) return [];
-  return [...new Set(raw.filter((id): id is FeatureId => FEATURE_IDS.includes(id)))];
+  const ids: FeatureId[] = [];
+  for (const item of raw) {
+    const id = featureIdOf(item);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+// The old default pin was exactly ['chat', 'bots'] (in either order), which maps to both default Agents + Connectors.
+function isLegacyDefaultPins(raw: unknown): boolean {
+  return Array.isArray(raw) && raw.length === 2 && raw.includes('chat') && raw.includes('bots');
 }
 
 export function normalizePinnedTabs(raw: unknown): FeatureId[] {
+  if (isLegacyDefaultPins(raw)) return [...DEFAULT_PINNED_TABS];
   const ids = knownFeatures(raw);
   return ids.length ? ids.slice(0, MAX_PINNED) : [...DEFAULT_PINNED_TABS];
 }
@@ -99,8 +119,8 @@ export function startupTabRoute(pinned: readonly FeatureId[]): TabRouteName {
   return FEATURE_TAB_ROUTE[normalizePinnedTabs(pinned)[0]];
 }
 
-export function hubAttention(pinned: readonly FeatureId[], flags: { bots: boolean }): boolean {
-  return flags.bots && !pinned.includes('bots');
+export function hubAttention(pinned: readonly FeatureId[], flags: { agents: boolean }): boolean {
+  return flags.agents && !pinned.includes('agents');
 }
 
 export const MAX_TAB_WIDTH = 480;

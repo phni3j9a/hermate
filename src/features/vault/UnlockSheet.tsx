@@ -70,7 +70,7 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
       <View style={{ marginTop: 6, gap: 8 }}>
         <SecretField flat label="マスターパスワード" placeholder="マスターパスワード" value={password} autoFocus
           onChangeText={(v) => { setPassword(v); if (error) setError(null); }} onSubmitEditing={unlock} />
-        <Note icon="lock">{`解除のためにサーバーへ送り、${name} に渡します。\n保存はされず、Bot にも見えません。`}</Note>
+        <Note icon="lock">{`解除のためにサーバーへ送り、${name} に渡します。\n保存はされず、Agent にも見えません。`}</Note>
         {error ? <Notice tone="error" text={error} /> : null}
       </View>
       {/* the primary button (MainButton cannot draw lock-open): an inv layer keyed by state, fill while it cannot act */}

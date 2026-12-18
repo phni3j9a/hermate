@@ -199,7 +199,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     if (!profile) return;
     setAsking(false);
     setBusy('delete');
-    deleteBot(profile).then(() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotsHome', pop: true })), (e: unknown) => {
+    deleteBot(profile).then(() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotsHome', pop: true })), (e: unknown) => {
       toast.show(guardMessage(e));
       setBusy(null);
     });
@@ -209,7 +209,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
         <View style={{ alignItems: 'center' }}>
-          <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Bot の画像' : 'Bot の顔'}
+          <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Agent の画像' : 'Agent の顔'}
             style={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}>
             <BotFace name={face} size={104} uri={image} />
           </View>
@@ -225,7 +225,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
           </TextField>
         </View>
         <View style={{ marginTop: 16 }}>
-          <TextField label="説明" value={desc} onChangeText={setDesc} placeholder="この Bot は何を手伝いますか？" editable={!locked} />
+          <TextField label="説明" value={desc} onChangeText={setDesc} placeholder="この Agent は何を手伝いますか？" editable={!locked} />
         </View>
         <View style={{ marginTop: 16 }}>
           <AreaField label="役割・指示" aside="任意" height={96} value={soul} onChangeText={setSoul} editable={soulState === 'ready' && !locked}
@@ -250,13 +250,13 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
 
         {profile ? (
           <View style={{ marginTop: 12 }}>
-            <QuietAction icon="trash-2" danger label="Bot を削除" busy={busy === 'delete'} disabled={!!busy} onPress={() => setAsking(true)} />
+            <QuietAction icon="trash-2" danger label="Agent を削除" busy={busy === 'delete'} disabled={!!busy} onPress={() => setAsking(true)} />
           </View>
         ) : null}
       </ScrollView>
 
       <ScreenHeader
-        title={profile ? 'Bot を編集' : '新しい Bot'}
+        title={profile ? 'Agent を編集' : '新しい Agent'}
         left={profile ? <HeaderBack label="詳細に戻る" onPress={() => navigation.goBack()} />
           : <HeaderCircleButton icon="x" label="作成をやめる" onPress={() => navigation.goBack()} />}
         right={<HeaderAction label={profile ? '保存' : '作成'} disabled={!n || badName} busy={busy === 'save'} onPress={() => void save()} />}

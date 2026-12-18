@@ -110,7 +110,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
               <Text accessibilityRole="header" style={{ marginTop: 10, fontSize: 24, ...fontStyle('700'), lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
                 {room.name}
               </Text>
-              <Text style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`グループチャット · ${members.length} Bot`}</Text>
+              <Text style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`グループチャット · ${members.length} Agent${members.length === 1 ? '' : 's'}`}</Text>
             </View>
             <View style={{ gap: 8 }}>
               <View>
@@ -233,7 +233,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
       <ConfirmDialog
         visible={dialog === 'end'}
         title="グループチャットを解散しますか？"
-        body={`${room?.name}を解散します。\nBot はそのまま残ります。元に戻せません。`}
+        body={`${room?.name}を解散します。\nAgent はそのまま残ります。元に戻せません。`}
         confirmIcon="trash-2"
         confirmLabel="解散する"
         onCancel={() => setDialog('')}
@@ -241,7 +241,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
           run(async () => {
             await api.disband(room!);
             // popTo drops Group and GroupDetail of the disbanded room from the stack (navigate would push a new Main).
-            navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotsHome', pop: true }));
+            navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotsHome', pop: true }));
           })
         }
       />

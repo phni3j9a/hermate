@@ -209,7 +209,7 @@ export function DeleteBotDialog({ visible, name, onCancel, onConfirm }: { visibl
             boxShadow: theme.elev2, gap: 8, opacity: progress,
             transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
           <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
-            {'Bot とプロファイルを\n削除しますか？'}
+            {'Agent とプロファイルを\n削除しますか？'}
           </Text>
           <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
             {`${name}と、その Hermes プロファイルを\n完全に削除します。\n元に戻せません。`}

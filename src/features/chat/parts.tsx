@@ -1,6 +1,6 @@
-// Pieces the chat list screens share (history drawer, search, archive, model picker): the extra Lucide marks they
-// draw, a pressable whose pressed colour is a layer, popover rows, dialog buttons and a keyboard-aware dialog.
-// Kept in the chat feature because src/components is shared; the marks can move into AppIcon when others need them.
+// Pieces the Agent/Group/Browser/Model screens share: the extra Lucide marks they draw, a pressable whose pressed
+// colour is a layer, popover rows, dialog buttons and a keyboard-aware dialog. Kept in the chat feature because
+// src/components is shared; the marks can move into AppIcon when others need them.
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
@@ -197,19 +197,6 @@ export function DialogBody({ children, style }: { children: string; style?: Styl
   );
 }
 
-/** A quiet note card on the page (fill, 18 radius, icon + words in `note` type). */
-export function NoteCard({ icon, children, style }: { icon: ChatIconName; children: string; style?: StyleProp<ViewStyle> }) {
-  const { theme } = useTheme();
-  return (
-    <View style={[{ borderRadius: 18, backgroundColor: theme.fill, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 10 }, style]}>
-      <View style={{ height: 20, justifyContent: 'center' }}>
-        <ChatIcon name={icon} size={16} strokeWidth={2} color={theme.fg2} />
-      </View>
-      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{children}</Text>
-    </View>
-  );
-}
-
 export function HistoryFooter({ loading, loadingMore, loadMore }: { loading: boolean; loadingMore: boolean; loadMore: () => void }) {
   return (
     <View style={{ alignItems: 'center', paddingVertical: 12 }}>
@@ -233,20 +220,7 @@ export function useSettled(loading: boolean): boolean {
   return settled;
 }
 
-/** EmptyState's 72 dp mark for a mark AppIcon does not have (emptymark). */
-export function EmptyMark({ icon }: { icon: ChatIconName }) {
-  const { theme } = useTheme();
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-      <ChatIcon name={icon} size={32} strokeWidth={1.8} color={theme.fg2} />
-    </View>
-  );
-}
-
 /** A name followed by Japanese words, with a space after a name that ends in a Latin letter or digit. */
 export function joinName(name: string, words: string): string {
   return name + (name.charCodeAt(name.length - 1) < 128 ? ' ' : '') + words;
 }
-
-export { dayLabel } from './logic/history';

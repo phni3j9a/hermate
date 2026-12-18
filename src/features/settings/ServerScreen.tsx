@@ -104,7 +104,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
           <ListRow icon="arrow-left-right" label="別のサーバーにつなぐ" onPress={() => setAsk('switch')} />
         </Card>
         <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-          {'つなげるサーバーは 1 つです。\n切り替えるとサインアウトします。\n会話や Bot は元のサーバーに残ります。'}
+          {'つなげるサーバーは 1 つです。\n切り替えるとサインアウトします。\n会話や Agent は元のサーバーに残ります。'}
         </Text>
 
         <TextButton label="サインアウト" icon="log-out" danger onPress={() => setAsk('out')} style={{ marginTop: 8 }} />

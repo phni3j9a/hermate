@@ -675,7 +675,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
       if (g === openSeq.current) setPhase('ready');
     } catch {
       if (g !== openSeq.current || !alive.current) return;
-      if (phaseRef.current === 'ready') toast('Bot Chat を開けませんでした'); else setPhase('error');
+      if (phaseRef.current === 'ready') toast('Agent Chat を開けませんでした'); else setPhase('error');
     }
   }, [initialKind, initialStored, writable, client, profile, detach, holdSession, load, setOwn, setBusy, finish, toast, publishPending]);
   const openRef = useRef(open);
@@ -1038,7 +1038,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
         ? t.map((x) => x.t === 'command' && x.item.id === id ? { ...x, item } : x)
         : [...t, { t: 'command', item }]);
     };
-    if (need === 'blocked') return note('Bot Chat では新しい会話を始められません', 'error');
+    if (need === 'blocked') return note('Agent Chat では新しい会話を始められません', 'error');
     if (need === 'new') {
       if (depth) dismissCommand(id);
       switchTo({ kind: 'draft', profile, draftId: newDraftId() });
@@ -1449,7 +1449,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
           mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
           title={emptyTitle} body={emptyBody} style={{ paddingTop: top + 64, paddingBottom: room }} />
       ) : phase === 'error' ? (
-        <EmptyState icon="circle-alert" title="Bot Chat を開けませんでした" style={{ paddingTop: top + 64, paddingBottom: room }}>
+        <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: top + 64, paddingBottom: room }}>
           <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
         </EmptyState>
       ) : (
@@ -1531,7 +1531,7 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
       ) : null}
 
       <ScreenHeader
-        left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Bot の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
+        left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Agent の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
           // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
           <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>

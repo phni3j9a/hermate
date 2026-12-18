@@ -164,10 +164,10 @@ assert.equal(profileNameProblem('testing'), null);
 // Save errors: known causes in words, the rest with a short code
 const rpcError = (code: number, message: string, data?: unknown) => new JsonRpcGatewayError(message, { code, data });
 for (const [e, text] of [
-  [new GuardError('delete'), 'テストモード中は Bot を削除できません'],
-  [Error('Test authority required'), 'テストモード中は hermate-test 以外の Bot を変更できません'],
+  [new GuardError('delete'), 'テストモード中は Agent を削除できません'],
+  [Error('Test authority required'), 'テストモード中は hermate-test 以外の Agent を変更できません'],
   [new BotMetaError('conflict'), '他の端末で変更されました。もう一度お試しください'],
-  [new BotMetaError('missing'), 'Bot が見つかりません（一覧を更新してやり直してください）'],
+  [new BotMetaError('missing'), 'Agent が見つかりません（一覧を更新してやり直してください）'],
   [new BotMetaError('not_applied'), 'サーバーに変更が反映されませんでした'],
   [Object.assign(Error('Gateway HTTP 401'), { status: 401 }), 'サインインし直してください（HTTP 401）'],
   [Object.assign(Error('Gateway HTTP 403'), { status: 403 }), 'サインインし直してください（HTTP 403）'],

@@ -187,31 +187,22 @@ console.log('push Bot mutes: ok');
       assert.deepEqual(dupCalls, ['session.active_list', 'session.active_list']);
     }
   }
-  // the chat profile's sessions share the chat module's lease: an open ChatThread keeps its subscription
+  // the default profile goes through the same resume/detach path as any Agent; held sessions are never detached
   {
     const chatCalls: string[] = [];
-    const chatClient = { writeRpc: async (m: string, p: Record<string, unknown>) => {
+    const chatClient = { writeRpc: async (m: string, _p: Record<string, unknown>) => {
       chatCalls.push(m);
       if (m === 'session.resume') return { session_id: 'x', subscription_id: 'sub-x', prompts: [question] };
       return m.endsWith('.respond') ? { status: 'resolved' } : {};
-    } } as unknown as s4api.InboxClient & s4chat.ChatTransport;
+    } } as unknown as s4api.InboxClient;
     assert.equal(s4chat.chatProfile(), 'default');
-    await s4chat.resumeChat(chatClient, 'x'); // the open ChatThread
     const chatCard = { ...card, profile: 'default', sessionId: 'x' };
     assert.equal(await s4api.answerClarify(chatClient, chatCard, 'A'), 'resolved');
-    assert.deepEqual(chatCalls, ['session.resume', 'session.resume', 'clarify.respond']);
-    await s4chat.detachChat(chatClient, 'x', 'sub-x'); // the ChatThread closes
-    assert.equal(chatCalls.at(-1), 'session.detach');
-    chatCalls.length = 0;
-    assert.equal(await s4api.answerClarify(chatClient, chatCard, 'A'), 'resolved');
     assert.deepEqual(chatCalls, ['session.resume', 'clarify.respond', 'session.detach']);
-    // held by an open Bot Chat: no lease is taken, nothing detached
+    // held by an open Agent Chat: no detach
     chatCalls.length = 0;
     assert.equal(await s4api.answerClarify(chatClient, chatCard, 'A', (p, id) => p === 'default' && id === 'x'), 'resolved');
     assert.deepEqual(chatCalls, ['session.resume', 'clarify.respond']);
-    chatCalls.length = 0;
-    await s4chat.detachChat(chatClient, 'x', 'sub-x'); // no count was left behind: this detaches at once
-    assert.deepEqual(chatCalls, ['session.detach']);
   }
   const original = sessions.splice(0, 2);
 

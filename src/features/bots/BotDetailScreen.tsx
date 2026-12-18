@@ -78,7 +78,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         {rows.length ? (
-          <EmptyState icon="circle-alert" title="Bot が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
+          <EmptyState icon="circle-alert" title="Agent が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
         ) : (
           <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
         )}
@@ -142,7 +142,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
           <Separator left={48} />
-          <CardRow icon="plug" label="コネクタ" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connectors'))} />
+          <CardRow icon="plug" label="Connectors" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connectors'))} />
           <Separator left={48} />
           <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
           {showPush && <>
@@ -153,7 +153,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           </>}
         </Card>
         {showPush && <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-          オフにすると、この Bot の返信とルーティンの結果をこの端末に表示しません。承認と質問の通知は届きます。
+          オフにすると、この Agent の返信とルーティンの結果をこの端末に表示しません。承認と質問の通知は届きます。
         </Text>}
 
         <Card style={{ marginTop: 16 }}>

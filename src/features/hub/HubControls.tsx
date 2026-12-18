@@ -11,11 +11,10 @@ import { updatePrefs, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 
 export const FEATURES = {
-  chat: { label: 'チャット', rest: 'message-circle', open: 'message-circle-fill' },
-  bots: { label: 'ボット', rest: 'face', open: 'face-fill' },
-  connectors: { label: 'コネクタ', rest: 'plug', open: 'plug-fill' },
-  rateLimits: { label: 'レート制限', rest: 'activity', open: 'activity' },
-  settings: { label: '設定', rest: 'settings', open: 'settings' },
+  agents: { label: 'Agents', rest: 'face', open: 'face-fill' },
+  connectors: { label: 'Connectors', rest: 'plug', open: 'plug-fill' },
+  rateLimits: { label: 'Rate Limits', rest: 'activity', open: 'activity' },
+  settings: { label: 'Settings', rest: 'settings', open: 'settings' },
 } as const;
 
 export function AttentionDot({ border }: { border: string }) {
@@ -104,7 +103,7 @@ function LayoutMenu({ id, anchor, align, visible, kind, close }: Menu & { kind: 
   };
   return (
     <FloatingPopover visible={visible} anchor={anchor} align={kind === 'tabs' ? 'center' : align} width={expanded ? 260 : 248}
-      expandable={card.kind === 'replace'} onClose={dismiss} accessibilityLabel={FEATURES[id].label}>
+      expandable={card.kind === 'replace' && card.candidates.length > 0} onClose={dismiss} accessibilityLabel={FEATURES[id].label}>
       <ScrollView style={expanded && { maxHeight: 288 }} contentContainerStyle={{ padding: 6 }}>
         {card.kind === 'pinned' ? (
           <Row icon="pin-off" label="タブバーから外す" disabled={!card.canUnpin} hint={card.canUnpin ? undefined : 'ピン留めは最低1つ必要です'}
@@ -113,7 +112,7 @@ function LayoutMenu({ id, anchor, align, visible, kind, close }: Menu & { kind: 
           <Row icon="pin" label="タブバーにピン留め" expanded={card.kind === 'replace' ? expanded : undefined}
             onPress={() => card.kind === 'replace' ? setExpanded(!expanded) : change(list => pinFeature(list, id))} />
         )}
-        {card.kind === 'replace' && expanded && <>
+        {card.kind === 'replace' && expanded && card.candidates.length > 0 && <>
           <Text style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4, color: theme.fg2, fontSize: 12, lineHeight: 16, ...fontStyle('600') }}>ピン留めしたタブを置き換える</Text>
           {card.candidates.map(target => <Row key={target} icon={FEATURES[target].rest} label={FEATURES[target].label}
             accessibilityLabel={`${FEATURES[target].label}を${FEATURES[id].label}に置き換える`}

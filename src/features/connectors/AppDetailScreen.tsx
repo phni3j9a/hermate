@@ -283,18 +283,18 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                 <Text style={{ flex: 1, fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>アカウントを追加</Text>
               </PressableRow>
             </Card>
-            <Note style={{ marginTop: 8 }}>{'呼び名を付けると、Bot に頼むときに\nアカウントを名前で指定できます。'}</Note>
+            <Note style={{ marginTop: 8 }}>{'呼び名を付けると、Agent に頼むときに\nアカウントを名前で指定できます。'}</Note>
           </>
         ) : (
           <View style={{ marginTop: 16, gap: 8 }}>
             <MainButton label="つなぐ" icon="plus" disabled={!apps.connected || item?.phase === 'off'}
               onPress={() => openConnect({ kind: 'connect' })} />
-            <Note center>{'ブラウザでサインインすると、\nBot がこのアプリを使えるようになります。'}</Note>
+            <Note center>{'ブラウザでサインインすると、\nAgent がこのアプリを使えるようになります。'}</Note>
           </View>
         )}
 
         {/* ---------------------------------------------------------------- tools */}
-        <Section title="Bot に許可する操作" aside={toolRows.length ? toolCountLabel(toolRows.length, offCount) : undefined}
+        <Section title="Agent に許可する操作" aside={toolRows.length ? toolCountLabel(toolRows.length, offCount) : undefined}
           inset={4} style={{ marginTop: 8 }} />
         {ruleError ? <Notice tone="error" text={ruleError} style={{ marginBottom: 8 }} /> : null}
         {!policy.data && policy.error && apps.connected ? (
@@ -347,7 +347,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         {tools.data && toolRows.length ? (
           <View style={{ marginTop: 8, gap: 4 }}>
             <Note>{appLocked ? '管理者の設定で、このアプリは使えません。'
-              : readOnly ? 'この接続先では、許可する操作を変えられません。' : 'オフにした操作は、どの Bot も使えません。\n変更はすぐに反映されます。'}</Note>
+              : readOnly ? 'この接続先では、許可する操作を変えられません。' : 'オフにした操作は、どの Agent も使えません。\n変更はすぐに反映されます。'}</Note>
             {!appLocked && locked.size ? <Note>管理者の設定でオフの操作は、ここでは変えられません。</Note> : null}
             {policy.data ? <Note>{`いまの許可のルール: ${policyModeLabel(policy.data.effective.mode)}`}</Note> : null}
           </View>
@@ -358,7 +358,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         ) : null}
       </ScrollView>
 
-      <ScreenHeader title={name} left={<HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title={name} left={<HeaderBack label="Connectors に戻る" onPress={() => navigation.goBack()} />} />
 
       {/* ---------------------------------------------------------------- one account */}
       <BottomSheet visible={acct.open} onClose={closeAccount} title={row?.label ?? ''}>
@@ -369,7 +369,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                 onSubmitEditing={saveAlias} autoCorrect={false} autoCapitalize="none" maxLength={32}
                 right={dirty || saving ? <RowPill label="保存" busy={saving} onPress={saveAlias} accessibilityLabel="呼び名を保存" /> : null} />
             </View>
-            <Note style={{ marginTop: 8 }}>{`Bot に「${alias.trim() || 'work'} の ${spaced(name)}で」のように頼むときの名前です。\n${ALIAS_HINT}`}</Note>
+            <Note style={{ marginTop: 8 }}>{`Agent に「${alias.trim() || 'work'} の ${spaced(name)}で」のように頼むときの名前です。\n${ALIAS_HINT}`}</Note>
             {sheetError ? <Notice tone="error" text={sheetError} style={{ marginTop: 8 }} /> : null}
             <View style={{ marginTop: 12 }}>
               {row.status !== 'active' ? (
@@ -413,7 +413,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
       <ConfirmDialog
         visible={ask === 'account'}
         title="このアカウントを外しますか？"
-        body={`「${row ? accountName(row) : ''}」を ${spaced(name)}から外します。\nBot はこのアカウントを使えなくなります。`}
+        body={`「${row ? accountName(row) : ''}」を ${spaced(name)}から外します。\nAgent はこのアカウントを使えなくなります。`}
         confirmLabel="外す"
         confirmIcon="unplug"
         onCancel={() => setAsk(null)}
@@ -422,7 +422,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
       <ConfirmDialog
         visible={ask === 'all'}
         title={`${spaced(name)}の接続を解除しますか？`}
-        body={`すべてのアカウントを外します。\nBot やルーティンは、\n${spaced(name)}を扱えなくなります。`}
+        body={`すべてのアカウントを外します。\nAgent やルーティンは、\n${spaced(name)}を扱えなくなります。`}
         confirmLabel="解除する"
         confirmIcon="unplug"
         onCancel={() => setAsk(null)}

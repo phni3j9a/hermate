@@ -1,7 +1,7 @@
 // The Bot Chat right sidebar (#156): the Agent's header, the main chat, its side chats (unread dot, running spinner,
 // long-press menu for rename / archive / delete), a collapsible archive (lazy-loaded with restore / delete), and a
 // bottom search field whose local title/preview filter merges with the server's session search, beside the
-// in-conversation search hand-off and the new side-chat button. Mirrors HistoryDrawer's Modal + Reanimated spring,
+// in-conversation search hand-off and the new side-chat button. Mirrors the side drawer's Modal + Reanimated spring,
 // anchored on the right and dragged right to close; no edge swipe opens it (the left edge is the back gesture).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';

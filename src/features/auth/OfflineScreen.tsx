@@ -48,10 +48,10 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
       body: 'ネットワークか VPN が切れているか、\nサーバーが止まっている可能性があります。',
     },
     trying: { title: '接続しています…', body: `${host || 'サーバー'} を呼び出しています。` },
-    back: { title: '接続が戻りました', body: '会話と Bot の状態を読み込み直しました。' },
+    back: { title: '接続が戻りました', body: '会話と Agent の状態を読み込み直しました。' },
     auth: {
       title: 'もう一度サインインしてください',
-      body: 'サインインの有効期限が切れました。\n会話や Bot はサーバーに残っています。',
+      body: 'サインインの有効期限が切れました。\n会話や Agent はサーバーに残っています。',
     },
   }[phase];
   const status: { tone: StatusTone; label: string } = {

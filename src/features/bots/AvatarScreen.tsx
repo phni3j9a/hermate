@@ -78,7 +78,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
     if (busy) return;
     setBusy(true);
     try {
-      const text = prompt.trim() || `Cute minimal robot avatar for an AI agent named "${look.who || 'Bot'}". `
+      const text = prompt.trim() || `Cute minimal robot avatar for an AI agent named "${look.who || 'Agent'}". `
         + 'Friendly simple mascot face, bold flat vector style, solid color background, centered, no text.';
       // the contract has no `profile` (4000): it runs on the connection's profile, the test one under TEST_PROFILE_ONLY
       const res = await client.writeRpc<ImageGenerateResult>('image.generate', { prompt: text, aspect_ratio: 'square' } satisfies ImageGenerateParams);

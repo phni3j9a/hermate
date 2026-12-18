@@ -161,7 +161,7 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
         }
       />
 
-      <ScreenHeader title={category ? categoryLabel(category) : 'アプリをつなぐ'} left={<HeaderBack label="コネクタに戻る" onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title={category ? categoryLabel(category) : 'アプリをつなぐ'} left={<HeaderBack label="Connectors に戻る" onPress={() => navigation.goBack()} />} />
 
       <BottomSheet visible={sheet.open} onClose={closeSheet}
         title={current ? `${spaced(current.name)}${again ? 'を再接続' : 'をつなぐ'}` : ''}>
@@ -194,7 +194,7 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
         ) : (
           <>
             <Text style={{ marginTop: 4, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-              {`ブラウザで ${spaced(current.name)}にサインインして、\nBot が使えるようにします。`}
+              {`ブラウザで ${spaced(current.name)}にサインインして、\nAgent が使えるようにします。`}
             </Text>
             {current.description ? (
               <View style={{ marginTop: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.fill2 }}>

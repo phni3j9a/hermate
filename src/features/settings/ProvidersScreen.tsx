@@ -428,7 +428,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
         ) : null}
 
         <Note icon="info" style={{ marginTop: 10, paddingHorizontal: 20 }}>
-          {'ここでつないだプロバイダーのモデルを、\nチャットと Bot で選べます。\nキーはサーバーに保存され、端末には残りません。'}
+          {'ここでつないだプロバイダーのモデルを、\nチャットと Agent で選べます。\nキーはサーバーに保存され、端末には残りません。'}
         </Note>
       </ScrollView>
 

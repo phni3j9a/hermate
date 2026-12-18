@@ -8,5 +8,5 @@ export const LayoutEdit = createContext<{ mode: EditMode; setMode: (mode: EditMo
   mode: null, setMode: () => {},
 });
 
-/** 「ハブに戻る」: back to HubHome even when other Hub features were opened on top (bubbles up from nested stacks). */
+/** 「Hub に戻る」: back to HubHome even when other Hub features were opened on top (bubbles up from nested stacks). */
 export const BACK_TO_HUB = StackActions.popTo('HubHome');

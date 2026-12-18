@@ -110,7 +110,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   }
   function sub(handle: string) {
     if (!handle) return ROUTE_HINT[state?.context?.routing || 'everyone'];
-    if (handle === 'all') return `${room?.members.length ?? 0} Bot すべてが答えます`;
+    if (handle === 'all') return `${room?.members.length ?? 0} 体の Agent すべてが答えます`;
     const m = room?.members.find((m) => m.handle === handle);
     return [tagOf(m), isLead(m, state?.context) && 'リーダー'].filter(Boolean).join(' · ');
   }
