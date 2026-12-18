@@ -30,7 +30,7 @@ import { branchError, branchTarget, type BranchTarget } from '../chat/logic/bran
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { BrowserHeaderButton } from '../browser/BrowserChrome';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
-import { LIVE_DOCK_HEIGHT, LIVE_PILL_HEIGHT, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
+import { LIVE_PILL_HEIGHT, liveDockHeight, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
@@ -1509,15 +1509,17 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     keyboard,
     panelTop,
     composerTop: winH - (dockBottom + dockH),
+    dockFooter: live.botSummary.dockFooter,
   });
   const dockVisible = panelShown && !dockSuppressed && live.botAvailable && live.panel?.view === 'dock';
   const pillsVisible = panelShown && live.botAvailable && live.panel?.view === 'pill' && !!live.botSummary.pillText;
-  const liveInset = livePanelInset(panelTop, dockVisible ? 'dock' : pillsVisible ? 'pill' : null);
+  const liveInset = livePanelInset(panelTop, dockVisible ? 'dock' : pillsVisible ? 'pill' : null, live.botSummary.dockFooter);
   const bottomPad = search ? top + 116 : liveInset ?? top + (connectionPill ? 160 : 72);
   // EmptyState centers its mark between the top and bottom paddings: reserve the panel height above it.
-  const emptyTop = panelTop + (dockVisible ? LIVE_DOCK_HEIGHT : pillsVisible ? LIVE_PILL_HEIGHT : 0);
+  const dockHeight = liveDockHeight(live.botSummary.dockFooter);
+  const emptyTop = panelTop + (dockVisible ? dockHeight : pillsVisible ? LIVE_PILL_HEIGHT : 0);
   const jumpBottom = dockBottom + dockH + JUMP_BUTTON_GAP;
-  const panelBottom = dockVisible ? panelTop + LIVE_DOCK_HEIGHT : pillsVisible ? panelTop + LIVE_PILL_HEIGHT : 0;
+  const panelBottom = dockVisible ? panelTop + dockHeight : pillsVisible ? panelTop + LIVE_PILL_HEIGHT : 0;
   const liveFull = panelShown && live.panel?.view === 'full';
   // The dock stays top-anchored: never let the FAB overlap it or the full-screen panel, nor sit under either.
   const jumpOverlapsPanel = (dockVisible || pillsVisible)
