@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { mutedBotsOf, syncMutedBots, type PushCredentials } from '../src/hermes/push/service';
 import * as s4api from '../src/features/notifications/inbox-api';
+import { toEntries } from '../src/features/notifications/inbox-model';
 import * as s4link from '../src/hermes/push/deep-link';
 import * as s4chat from '../src/features/chat/logic/api';
 import { TEST_PROFILE as s4profile } from '../src/hermes/transport/client';
@@ -255,5 +256,13 @@ console.log('push Bot mutes: ok');
   }
   assert.equal(s4api.resolvedElsewhere(approved.card, 1, { ...partial, refreshedAt: 2 }), false);
   assert.equal(s4api.resolvedElsewhere(approved.card, 1, { ...refreshed, approvals: [] }), true);
+}
+// #156: an Inbox entry keeps both its profile and session id through to BotChat navigation.
+{
+  const entry = toEntries('haru', [{ session_id: 'side-1', job_id: 'j', job_name: '[bot:haru] 朝', delivered_at: 1, preview: 'p', unread: false, running: false }])[0];
+  assert.equal(entry.profile, 'haru');
+  assert.equal(entry.session_id, 'side-1');
+  assert.equal(entry.bot, 'haru');
+  assert.equal(entry.title, '朝');
 }
 console.log('push bot inbox S-4: ok');

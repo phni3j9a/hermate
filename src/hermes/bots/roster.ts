@@ -20,6 +20,30 @@ export function canonicalIds(row: ProfileRow): string[] {
   const s = row.canonical_session;
   return s ? [...new Set([s.resolved_id, s.id].filter(Boolean))] : [];
 }
+export interface LiveStatusRow {
+  id?: string | null;
+  resolved_id?: string | null;
+  session_id?: string | null;
+  source?: string | null;
+  running?: boolean | null;
+  last_reply?: string | null;
+  preview?: string | null;
+  last_active_at?: number | null;
+}
+/** Bot status from one profile's live session list: the canonical row supplies preview/activity, and any
+ *  non-canonical, non-cron session that runs counts as running too (side chats are visible on the Agent row). */
+export function liveBotStatus(ids: readonly string[], sessions: readonly LiveStatusRow[]): BotStatus {
+  const canonical = ids.length
+    ? sessions.find(r => [r.id, r.resolved_id, r.session_id].some(id => !!id && ids.includes(id)))
+    : undefined;
+  const sideRunning = sessions.some(r => r.running === true && String(r.source ?? '').toLowerCase() !== 'cron' &&
+    ![r.id, r.resolved_id, r.session_id].some(id => !!id && ids.includes(id)));
+  return {
+    running: !!canonical?.running || sideRunning,
+    lastReply: canonical?.last_reply || canonical?.preview || undefined,
+    lastActive: canonical?.last_active_at ?? undefined,
+  };
+}
 export function timeLabel(epochSeconds: number, now: Date) {
   if (!epochSeconds) return '';
   const d = new Date(epochSeconds * 1000);

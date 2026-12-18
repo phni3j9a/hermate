@@ -1,15 +1,19 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../../hermes/client-context';
-import { searchSessions } from '../logic/api';
+import { chatProfile, searchSessions } from '../logic/api';
 import { pushRecent, type SessionSummary } from '../logic/history';
 import { accountTask, currentAccount, SEARCH_KEY } from '../../../storage/account-data';
 import { scopedKey } from '../../../storage/account-scope';
 
-export function recentTask(owner: ReturnType<typeof currentAccount>, transform?: (old: string[]) => string[]) {
+export function recentTask(
+  owner: ReturnType<typeof currentAccount>, transform?: (old: string[]) => string[], profile = chatProfile(),
+) {
   return accountTask(async () => {
     if (!owner.scope || owner !== currentAccount()) return [];
-    const key = scopedKey(SEARCH_KEY, owner.scope);
+    // The default profile keeps the legacy key so existing recent searches survive; side chats are per profile.
+    const base = profile === 'default' ? SEARCH_KEY : `${SEARCH_KEY}:${encodeURIComponent(profile)}`;
+    const key = scopedKey(base, owner.scope);
     const raw = await AsyncStorage.getItem(key);
     if (owner !== currentAccount()) return [];
     let list: unknown;
@@ -25,7 +29,7 @@ export function recentTask(owner: ReturnType<typeof currentAccount>, transform?:
     return next;
   });
 }
-export function useChatSearch() {
+export function useChatSearch(profile = chatProfile()) {
   const client = useHermesClient(),
     auth = useAuthState();
   const connected = auth.state === 'connected';
@@ -39,7 +43,7 @@ export function useChatSearch() {
   const seq = useRef(0),
     mounted = useRef(false);
   const rec = (fn?: (old: string[]) => string[]) =>
-    recentTask(owner, fn).then(
+    recentTask(owner, fn, profile).then(
       (v) => {
         if (mounted.current && owner === currentAccount()) setRecent(v);
       },
@@ -55,7 +59,7 @@ export function useChatSearch() {
     return () => {
       mounted.current = false;
     };
-  }, [owner]);
+  }, [owner, profile]);
   useEffect(() => {
     const n = ++seq.current;
     setResults([]);
@@ -64,7 +68,7 @@ export function useChatSearch() {
     if (!connected || !query.trim()) return;
     const timer = setTimeout(() => {
       if (owner !== currentAccount()) return;
-      void searchSessions(client, query)
+      void searchSessions(client, query, profile)
         .then(
           (v) => {
             if (owner === currentAccount() && n === seq.current) setResults(v);
@@ -81,7 +85,7 @@ export function useChatSearch() {
       ++seq.current;
       clearTimeout(timer);
     };
-  }, [client, query, auth.origin, auth.username, connected, attempt]);
+  }, [client, profile, query, auth.origin, auth.username, connected, attempt]);
   return {
     connected,
     retry: () => {

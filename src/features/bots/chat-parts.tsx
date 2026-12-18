@@ -29,24 +29,31 @@ export function DayMark({ label }: { label: string }) {
   return <Text style={{ ...fontStyle(), ...TABULAR_NUMS, alignSelf: 'center', fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{label}</Text>;
 }
 
-/** `problem`: S-6's unsent line under it (uncertain: retried as the same submission; failed: as a new one). */
-export const UserBubble = memo(function UserBubble({ text, attachments, highlighted, problem, canRetry, onRetry, onDelete }: {
+/** `problem`: S-6's unsent line under it (uncertain: retried as the same submission; failed: as a new one).
+ *  `onLongPress`: opens the message actions sheet (edit-resend / branch / copy). */
+export const UserBubble = memo(function UserBubble({ text, attachments, highlighted, problem, canRetry, onRetry, onDelete, onLongPress }: {
   text: string; highlighted?: boolean; attachments?: Attachment[];
   problem?: 'uncertain' | 'failed'; canRetry?: boolean; onRetry?: () => void; onDelete?: () => void;
+  onLongPress?: () => void;
 }) {
   const { theme } = useTheme();
   const bubble = text.trim() ? (
     <View style={{ alignSelf: 'flex-end', maxWidth: 308, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill }}>
       {highlighted && <Fill radius={22} color={theme.blue_t} />}
-      <Text selectable style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{text}</Text>
+      <Text selectable={!onLongPress} style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{text}</Text>
     </View>
   ) : null;
-  const body = !attachments?.length ? bubble : (
+  const content = (
     <View style={{ alignSelf: 'flex-end', maxWidth: 308, alignItems: 'flex-end', gap: 6 }}>
-      <MessageAttachments items={attachments} />
+      {attachments?.length ? <MessageAttachments items={attachments} onLongPress={onLongPress} /> : null}
       {bubble}
     </View>
   );
+  const body = onLongPress ? (
+    <Tap accessibilityHint="長押しで発言の操作を開く" onLongPress={onLongPress} style={{ alignSelf: 'flex-end' }}>
+      {content}
+    </Tap>
+  ) : content;
   if (!problem) return body;
   return (
     <View style={{ alignSelf: 'flex-end', alignItems: 'flex-end' }}>

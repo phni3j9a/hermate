@@ -20,6 +20,7 @@ import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { BotMenuSheet } from './BotMenuSheet';
+import { newDraftId } from './conversation';
 import { QuickSendDock } from './QuickSendDock';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
 import { needsAttention } from '../notifications/inbox-model';
@@ -283,6 +284,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     </View>
   );
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
+  const startNew = (profile: string) => navigation.navigate('BotChat', { profile, draftId: newDraftId() });
   const row = (bot: RosterBot) => (
     <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })}
       highlighted={menu.open && menu.profile === bot.row.name} />
@@ -394,7 +396,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
       {createMenu}
       <BotMenuSheet profile={menu.profile} visible={menu.open} onClose={() => setMenu((m) => ({ ...m, open: false }))}
-        onChat={() => open(menu.profile)} onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })}
+        onChat={() => startNew(menu.profile)} onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })}
         onComputer={() => navigation.navigate('Computer', { profile: menu.profile })} />
     </View>
   );

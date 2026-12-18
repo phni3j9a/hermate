@@ -41,10 +41,27 @@ export function routeSlash(line: string): SlashRoute | null {
   return { kind: 'server', name, arg };
 }
 
-/** A Bot has one canonical conversation. Hide reset commands, but keep e.g. `new` as an argument. */
+/** Chat's new-chat commands (`/new`, `/clear`, `/reset`); the old Chat screen still handles all three. */
 export const chatOnly = (route: SlashRoute | null) => route?.kind === 'native' && route.action === 'new';
+/** Bot chats allow `/new` (a new side-chat draft) but keep `/clear` and `/reset` blocked. */
+export const botBlocked = (route: SlashRoute | null) =>
+  route?.kind === 'native' && route.action === 'new' && route.name !== 'new';
+/** How Bot Chat handles a slash route: `/new` starts a side-chat draft, `/model` opens the model flow, `/stop`
+ *  is a no-op without a running turn, while `/compact` and server commands need an existing session. `/clear`
+ *  and `/reset` stay blocked. null: not a command. */
+export type BotSlashNeed = 'blocked' | 'new' | 'model' | 'stop' | 'session';
+export function botSlashNeed(route: SlashRoute | null): BotSlashNeed | null {
+  if (!route) return null;
+  if (botBlocked(route)) return 'blocked';
+  if (route.kind === 'native') {
+    if (route.action === 'new') return 'new';
+    if (route.action === 'model') return 'model';
+    if (route.action === 'stop') return 'stop';
+  }
+  return 'session';
+}
 export function botCompletions(items: CompletionItem[], replaceFrom?: number | null) {
-  return (replaceFrom ?? 1) > 1 ? items : items.filter((item) => !chatOnly(routeSlash(applyCompletion('', item))));
+  return (replaceFrom ?? 1) > 1 ? items : items.filter((item) => !botBlocked(routeSlash(applyCompletion('', item))));
 }
 
 export type Directive =

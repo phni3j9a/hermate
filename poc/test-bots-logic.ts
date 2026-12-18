@@ -6,8 +6,8 @@ import { BOT_META_KEY as key, BotMetaError, botProfileIdentity, PROFILE_NAME_PRO
 import { GuardError, guardMessage } from '../src/features/bots/guard-message';
 import { JsonRpcGatewayError } from '../src/hermes/vendor/json-rpc-channel';
 import { switchAccount } from '../src/storage/account-data';
-import { EMPTY_LOCAL, addFolder, baselineSeen, createLocalStore, markSeen, notifyOn, parseLocal, pushRecent, setNotify, unreadCount } from '../src/hermes/bots/local-state';
-import { buildRoster, timeLabel } from '../src/hermes/bots/roster';
+import { EMPTY_LOCAL, addFolder, baselineSeen, baselineSessionSeen, createLocalStore, markSeen, markSessionSeen, notifyOn, parseLocal, pushRecent, sessionUnread, setNotify, unreadCount } from '../src/hermes/bots/local-state';
+import { buildRoster, liveBotStatus, timeLabel } from '../src/hermes/bots/roster';
 import { buildChatItems, classifyRow, isOwnTurnEvent, openCanonicalChat, parseRoutineDelivery, type ChatDeps } from '../src/hermes/bots/canonical-chat';
 
 const profile = (name: string, m = {}): ProfileRow => ({ name, path: name, ui_meta: { [key]: m } });
@@ -50,6 +50,37 @@ active.canonical_session.message_count = 12;
 assert.equal(baselineSeen(baseline, rows, 200), baseline);
 assert.equal(unreadCount(baseline, active), 2);
 assert.equal(unreadCount(markSeen(baseline, 'new', 12, 200), active), 0);
+// Per-session side-chat read marks are separate from the canonical `seen` map.
+let side = baselineSessionSeen(baseline, 'new', [
+  { id: 'side-1', messageCount: 4 },
+  { session_id: 'side-2', message_count: 7 },
+], 150);
+assert.deepEqual(side.seen, baseline.seen);
+assert.equal(sessionUnread(side, 'new', { id: 'side-1', messageCount: 4 }), 0);
+assert.equal(sessionUnread(side, 'new', { session_id: 'side-2', message_count: 9 }), 2);
+assert.equal(sessionUnread(side, 'new', { id: 'unobserved', messageCount: 5 }), 0);
+assert.equal(baselineSessionSeen(side, 'new', [{ id: 'side-1', messageCount: 9 }], 300), side);
+side = markSessionSeen(side, 'new', 'side-1', 9, 300);
+assert.equal(sessionUnread(side, 'new', { id: 'side-1', messageCount: 9 }), 0);
+assert.equal(sessionUnread(side, 'other', { id: 'side-2', messageCount: 9 }), 0);
+side = markSessionSeen(side, 'new', 'side-2', 8, 301);
+assert.equal(sessionUnread(side, 'new', { id: 'side-2', messageCount: 9 }), 1);
+// Stored v1 without sessionSeen stays readable; invalid nested marks are dropped without touching canonical seen.
+const legacy = parseLocal(JSON.stringify({ v: 1, folders: [], notify: { a: false }, seen: { a: { count: 2, at: 1 } }, collapsed: { x: true }, recent: ['q'] }));
+assert.deepEqual(legacy, { v: 1, folders: [], notify: { a: false }, seen: { a: { count: 2, at: 1 } }, sessionSeen: {}, collapsed: { x: true }, recent: ['q'] });
+assert.deepEqual(parseLocal(JSON.stringify(side)), side);
+assert.deepEqual(parseLocal(JSON.stringify({ ...side, sessionSeen: { new: { bad: { count: -1, at: 1 }, ok: { count: 1, at: 2 } } } })).sessionSeen, { new: { ok: { count: 1, at: 2 } } });
+// Roster status: canonical OR any non-canonical, non-cron live session running.
+const ids = ['root', 'tip'];
+assert.deepEqual(liveBotStatus(ids, [
+  { id: 'root', session_id: 'rt', source: 'gui', running: false, preview: 'canon', last_active_at: 50 },
+  { id: 'side-1', session_id: 'rt-side', source: 'gui', running: true },
+  { id: 'cron-1', session_id: 'rt-cron', source: 'cron', running: true },
+]), { running: true, lastReply: 'canon', lastActive: 50 });
+assert.equal(liveBotStatus(ids, [{ id: 'root', running: false }, { id: 'cron', source: 'cron', running: true }]).running, false);
+assert.equal(liveBotStatus(ids, [{ id: 'root', running: true }]).running, true);
+assert.equal(liveBotStatus(ids, [{ id: 'tip', running: false, preview: 'p' }, { id: 'side', resolved_id: 'tip', running: true }]).running, false);
+assert.equal(liveBotStatus(ids, [{ id: 'root', running: false }, { id: 'side', source: 'cli', running: true }]).running, true);
 const folder = addFolder(baseline, ' 自分 ', () => 'known');
 assert.deepEqual(folder.folder, { name: '自分', id: 'known' });
 assert.equal(addFolder(folder.state, ' 自分', () => 'dup').state, folder.state);

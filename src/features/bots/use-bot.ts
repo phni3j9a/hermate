@@ -10,11 +10,29 @@ export function useBot(profile: string) {
   const meta = readBotMeta(row), fallback = row ?? { name: profile, path: '' };
   return { row, meta, name: displayName(fallback, meta), tag: botTag(fallback, meta), face: faceKeyOf(fallback, meta) };
 }
-/** Each open BotChat's live session by profile: a 思考 change from BotDetail / BotEdit reaches its running agent at once. */
+/** Each open BotChat's live session by profile: a 思考 change from BotDetail / BotEdit reaches its running agent at once.
+ *  Only the main (canonical) conversation is set here; side chats hold their runtime session below. */
 export const liveBotSession = new Map<string, string>();
+/** Runtime session ids currently held by an open BotChat (main, side or promoted draft), by profile. */
+const heldBotSessions = new Map<string, Set<string>>();
+/** An open BotChat holds this runtime session: the Inbox's temporary resume must not detach it. */
+export function holdBotSession(profile: string, id: string) {
+  const set = heldBotSessions.get(profile) ?? new Set<string>();
+  set.add(id);
+  heldBotSessions.set(profile, set);
+}
+export function releaseBotSession(profile: string, id: string) {
+  const set = heldBotSessions.get(profile);
+  if (!set) return;
+  set.delete(id);
+  if (!set.size) heldBotSessions.delete(profile);
+}
+export function holdsBotSession(profile: string, id: string): boolean {
+  return heldBotSessions.get(profile)?.has(id) ?? false;
+}
 interface Entry { profile: string; uri?: string }
 const cache = new Map<string, Entry>();
-onAccountChange(() => { cache.clear(); liveBotSession.clear(); });
+onAccountChange(() => { cache.clear(); liveBotSession.clear(); heldBotSessions.clear(); });
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 function notify() { for (const l of listeners) l(); }

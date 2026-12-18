@@ -14,7 +14,7 @@ export type ChatStackParamList = {
 
 export type BotsStackParamList = {
   BotsHome: undefined;
-  BotChat: { profile: string };
+  BotChat: { profile: string; sessionId?: string; draftId?: string };
   Group: { groupId: string; profile?: string };
 };
 
@@ -49,7 +49,7 @@ export type RootStackParamList = {
   ModelPicker:
     | { scope: 'app' }
     | { scope: 'bot'; profile: string }
-    | { scope: 'session'; currentModel?: string | null; currentProvider?: string | null };
+    | { scope: 'session'; currentModel?: string | null; currentProvider?: string | null; profile?: string };
   ModelManage: undefined;
   // 1C Bots. BotEdit without a profile creates a Bot.
   BotDetail: { profile: string };

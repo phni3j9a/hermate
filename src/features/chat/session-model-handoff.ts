@@ -20,3 +20,8 @@ export function takeSessionModelSwitch(): SessionModelSwitch | null {
   pending = null;
   return fn;
 }
+
+/** Drop a switch that was left behind (e.g. the picker never opened) so it cannot reach another conversation. */
+export function clearSessionModelSwitch(): void {
+  pending = null;
+}

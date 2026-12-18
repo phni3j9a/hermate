@@ -1,7 +1,9 @@
-// D-BotChat: a Bot's one canonical conversation, live against the gateway. History comes from session.transcript
-// (newest page first, older pages when the list reaches its top); turns stream in keyed by admission_id and are
-// swapped for the stored rows once message.complete says they are persisted, which is also how other surfaces'
-// turns (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
+// D-BotChat: a Bot's conversations, live against the gateway. The route component is a thin shell over one
+// conversation at a time: the Agent's canonical main chat, an existing side chat (by stored session id), or a
+// new side-chat draft that calls session.create on its first send. History comes from session.transcript (newest
+// page first, older pages when the list reaches its top); turns stream in keyed by admission_id and are swapped
+// for the stored rows once message.complete says they are persisted, which is also how other surfaces' turns
+// (Desktop, routine deliveries) appear. Approval / clarify prompts are answered from cards in the list.
 // The + attaches photos and files (D-ChatRich) and the mic dictates into the box (D-ChatDictate, no voice chat).
 // S-6: a prompt whose answer was lost stays on screen as uncertain and is only ever retried by hand, as the same
 // submission (logic/submission.ts, shared with the normal chat). S-7: the reasoning as delivered folds under its
@@ -10,27 +12,28 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, EmptyState, hapticLight, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
-import { markSeen } from '../../hermes/bots/local-state';
+import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import type { CanonicalPendingAdmission, StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
+import type { CanonicalPendingAdmission, CanonicalSnapshot, StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { compressSession, runCommand, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
+import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { useBrowserPreview } from '../browser/PreviewMiniBar';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
 import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
-import { botCompletions, chatOnly, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
+import { botCompletions, botSlashNeed, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
 import { AttachMenu } from '../chat/thread/Attachments';
 import { useRestoredContext } from '../chat/hooks/useRestoredContext';
@@ -43,6 +46,9 @@ import { InputBar, useComposerDraft } from '../chat/thread/InputBar';
 import { deviceIO } from '../chat/thread/pickers';
 import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
+import { friendlyError } from '../chat/thread/format';
+import { useCopy } from '../chat/thread/hooks';
+import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-model-handoff';
 import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
@@ -51,10 +57,14 @@ import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
 import { currentAccount } from '../../storage/account-data';
-import { reportAttention, updateBotsLocal } from './bots-store';
+import { MAIN_ATTENTION_KEY, reportAttention, updateBotsLocal, useBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
-import { liveBotSession, useBot } from './use-bot';
+import { holdBotSession, liveBotSession, releaseBotSession, useBot } from './use-bot';
+import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
+import { useSessions } from '../chat/hooks/useSessions';
+import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
+import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { Loose } from './live-turn';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
@@ -64,14 +74,312 @@ interface Own { submission: string; text: string; admission?: string; gen?: numb
 type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string; wire?: string };
 type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | { kind: 'card'; key: string; card: Prompt }
   | { kind: 'command'; key: string; item: CommandItem };
+/** The open long-press sheet: `token` guards the async fresh-snapshot lookup against a newer selection. */
+type Selection = {
+  token: number; item: UserRow; loading?: boolean; session?: string;
+  target?: BranchTarget; revision?: number | null; reason?: string;
+};
+/** The edit-resend banner's state: `text` edits the banner's composer copy; `previous` is the untouched draft. */
+type EditState = { target: BranchTarget; text: string; previous: string; revision: number | null };
 
 const Gap = () => <View style={{ height: 20 }} />;
 const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
+/** A branch failure: branch-specific wording first, else the app's friendly Japanese (demo mode, offline, …). */
+const branchFailure = (e: unknown) => {
+  const mapped = branchError(e);
+  if (!/^会話を分岐できませんでした/.test(mapped)) return mapped;
+  const raw = e instanceof Error ? e.message : String((e as { data?: { reason?: unknown } })?.data?.reason ?? e);
+  const friendly = friendlyError(raw);
+  return friendly === '問題が起きました。もう一度試してください' ? mapped : friendly;
+};
+const fenceConflict = (e: unknown) => {
+  const reason = String((e as { data?: { reason?: unknown } })?.data?.reason ?? (e instanceof Error ? e.message : e));
+  return /revision[ _]conflict|stale_generation|セッションが更新されました/i.test(reason);
+};
 
+type SwitchOptions = { archived?: boolean; initialPrompt?: string; literal?: boolean };
+
+/** Route component: owns the current conversation, its remount key, archived state, param sync and the profile's
+ *  side-chat list (for read marks and the header badge). The conversation itself is remounted per switch. */
 export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotChat'>) {
   const { profile } = route.params;
+  const { theme } = useTheme();
+  const client = useHermesClient();
+  const bot = useBot(profile);
+  const canonical = useMemo(() => (bot.row ? canonicalIds(bot.row) : []), [bot.row]);
+  const sessions = useSessions({ archived: false, profile });
+  const { refresh: refreshSessions } = sessions;
+  const sideRows = useMemo(() => sideChatRows(sessions.rows, canonical), [sessions.rows, canonical]);
+  const local = useBotsLocal();
+  const [initial] = useState<AgentConversation>(() => conversationFromParams(route.params));
+  const [conversation, setConversation] = useState<AgentConversation>(initial);
+  const conversationRef = useRef(conversation);
+  conversationRef.current = conversation;
+  const [mountKey, setMountKey] = useState(0);
+  const mountKeyRef = useRef(0);
+  const [archived, setArchived] = useState(false);
+  const archivedRef = useRef(archived);
+  archivedRef.current = archived;
+  const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined);
+  const [literalPrompt, setLiteralPrompt] = useState(false);
+  const [searchRequest, setSearchRequest] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [draftModel, setDraftModel] = useState<ConversationDraftModel | undefined>(undefined);
+  const [archivedTitles, setArchivedTitles] = useState<readonly string[]>([]);
+  // An external route-param open by session id waits for its one archived lookup before mounting writable.
+  const [checking, setChecking] = useState(initial.kind === 'session');
+  const checkSeq = useRef(0);
+  const sideRowsRef = useRef(sideRows);
+  sideRowsRef.current = sideRows;
+
+  // Incoming route.params from outside (Bots menu, Inbox, deep link, Quick Send → main) switch conversation. Params
+  // equal to the current conversation (including the echo of our own setParams) are a no-op. `lastRouteKey` is set
+  // synchronously before our own setParams so a params render that lands before the state update cannot re-apply
+  // the switch and remount (which would wipe initialPrompt).
+  const routeKey = conversationKey(conversationFromParams(route.params));
+  const lastRouteKey = useRef(routeKey);
+  const remount = useCallback(() => {
+    const next = mountKeyRef.current + 1;
+    mountKeyRef.current = next;
+    setMountKey(next);
+  }, []);
+  const knownTitles = useMemo(() => {
+    const titles = new Set<string>();
+    for (const row of sessions.rows) if (row.title.trim()) titles.add(row.title.trim());
+    for (const title of archivedTitles) if (title.trim()) titles.add(title.trim());
+    return [...titles];
+  }, [sessions.rows, archivedTitles]);
+  const onArchivedTitles = useCallback((titles: readonly string[]) => {
+    setArchivedTitles((old) => old.length === titles.length && old.every((t, i) => t === titles[i]) ? old : [...titles]);
+  }, []);
+
+  // External opens by session id start read-only when the side chat is archived; the active list excludes archived
+  // rows, so read just this session once before mounting its writable conversation.
+  useEffect(() => {
+    if (initial.kind !== 'session') return;
+    const token = ++checkSeq.current;
+    void sessionArchived(client, initial.storedSessionId, profile).catch(() => null).then((isArchived) => {
+      if (token !== checkSeq.current) return;
+      const readOnly = isArchived === true;
+      archivedRef.current = readOnly;
+      setArchived(readOnly);
+      setChecking(false);
+    });
+    return () => { if (checkSeq.current === token) checkSeq.current++; };
+  }, [client, initial, profile]);
+
+  /** Switch the open conversation without growing the navigation history; the inner component remounts. */
+  const switchTo = useCallback((next: AgentConversation, opts?: SwitchOptions) => {
+    const nextArchived = next.kind === 'session' && !!opts?.archived;
+    if (sameConversation(next, conversationRef.current) && nextArchived === archivedRef.current && !opts?.initialPrompt) return;
+    // a pending archived lookup belongs to the conversation we are leaving
+    ++checkSeq.current;
+    setChecking(false);
+    conversationRef.current = next;
+    archivedRef.current = nextArchived;
+    setConversation(next);
+    setArchived(nextArchived);
+    setInitialPrompt(opts?.initialPrompt);
+    setLiteralPrompt(!!opts?.literal);
+    setDraftModel(undefined);
+    remount();
+    setSidebarOpen(false);
+    lastRouteKey.current = conversationKey(next);
+    navigation.setParams(conversationParams(next));
+    if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
+  }, [navigation, refreshSessions, remount]);
+
+  const openSidebar = useCallback(() => setSidebarOpen(true), []);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  /** The sidebar's 「この会話内を検索」 row closes the drawer and hands off to the inner search bar. */
+  const openSearch = useCallback(() => setSearchRequest((n) => n + 1), []);
+
+  /** Draft → session after the first send: update the shell conversation and params, keep the mount key. */
+  const onPromoted = useCallback((storedSessionId: string, draftId: string, promote: boolean) => {
+    // bring the promoted side chat into the shell's list so the sidebar and header subtitle see it
+    void refreshSessions();
+    const cur = conversationRef.current;
+    if (!promote || cur.kind !== 'draft' || cur.draftId !== draftId) return;
+    const next: AgentConversation = { kind: 'session', profile, storedSessionId };
+    conversationRef.current = next;
+    archivedRef.current = false;
+    setConversation(next);
+    setArchived(false);
+    setInitialPrompt(undefined);
+    setLiteralPrompt(false);
+    lastRouteKey.current = conversationKey(next);
+    navigation.setParams(conversationParams(next));
+  }, [navigation, profile, refreshSessions]);
+
+  /** Restoring an archived side chat refreshes the list, then remounts the conversation writable in place only
+   *  when that conversation is still the one on screen. */
+  const onRestored = useCallback(async () => {
+    const key = conversationKey(conversationRef.current);
+    const mount = mountKeyRef.current;
+    await refreshSessions();
+    if (mountKeyRef.current !== mount || conversationKey(conversationRef.current) !== key) return;
+    archivedRef.current = false;
+    setArchived(false);
+    remount();
+  }, [refreshSessions, remount]);
+
+  const onSessionGone = useCallback((storedSessionId: string) => {
+    const cur = conversationRef.current;
+    if (cur.kind === 'session' && cur.storedSessionId === storedSessionId) switchTo({ kind: 'main', profile });
+  }, [profile, switchTo]);
+
+  /** A sidebar restore refreshes the active list, then reopens the conversation writable only if it is still shown. */
+  const onArchivedRestored = useCallback(async (storedSessionId: string) => {
+    await refreshSessions();
+    const cur = conversationRef.current;
+    if (cur.kind !== 'session' || cur.storedSessionId !== storedSessionId || !archivedRef.current) return;
+    archivedRef.current = false;
+    setArchived(false);
+    remount();
+    setSidebarOpen(false);
+  }, [refreshSessions, remount]);
+
+  useEffect(() => {
+    if (routeKey === lastRouteKey.current) return;
+    lastRouteKey.current = routeKey;
+    const next = conversationFromParams(route.params);
+    const token = ++checkSeq.current;
+    if (sameConversation(next, conversationRef.current)) return setChecking(false);
+    const apply = (isArchived: boolean) => {
+      conversationRef.current = next;
+      archivedRef.current = isArchived;
+      setChecking(false);
+      setConversation(next);
+      setArchived(isArchived);
+      setInitialPrompt(undefined);
+      setLiteralPrompt(false);
+      setDraftModel(undefined);
+      remount();
+      setSidebarOpen(false);
+      if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
+    };
+    if (next.kind !== 'session') return apply(false);
+    // the active list can still carry pinned archived rows, so trust the row's own flag
+    const known = sideRowsRef.current.find((r) => r.id === next.storedSessionId);
+    if (known) return apply(known.archived === true);
+    setChecking(true);
+    void sessionArchived(client, next.storedSessionId, profile).catch(() => null).then((isArchived) => {
+      if (token !== checkSeq.current) return;
+      apply(isArchived === true);
+    });
+  }, [routeKey, route.params, client, profile, refreshSessions, remount]);
+
+  // A newly observed side chat starts read, so old sessions do not all look unread.
+  useEffect(() => {
+    if (!sideRows.length) return;
+    void updateBotsLocal((s) => baselineSessionSeen(s, profile, sideRows, Date.now())).catch(() => {});
+  }, [profile, sideRows]);
+
+  // Side-chat read marks: when the open side chat's row/message count changes while focused, on blur and unmount.
+  const currentRow = conversation.kind === 'session' ? sideRows.find((r) => r.id === conversation.storedSessionId) : undefined;
+  const currentSideId = currentRow?.id, currentSideCount = currentRow?.messageCount;
+  useFocusEffect(useCallback(() => {
+    if (!currentSideId || currentSideCount == null || archived) return;
+    const mark = () => {
+      void updateBotsLocal((s) => markSessionSeen(s, profile, currentSideId, currentSideCount, Date.now())).catch(() => {});
+    };
+    mark();
+    return mark;
+  }, [profile, currentSideId, currentSideCount, archived]));
+
+  const sideBadge = useMemo(() => otherSideChatActivity(local, profile, sideRows,
+    conversation.kind === 'session' ? conversation.storedSessionId : undefined), [local, profile, sideRows, conversation]);
+  const sideTitle = currentRow ? (currentRow.title.trim() || currentRow.preview.trim() || undefined) : undefined;
+
+  const openMain = useCallback(() => switchTo({ kind: 'main', profile }), [switchTo, profile]);
+  const openSession = useCallback((storedSessionId: string, readOnly = false) =>
+    switchTo({ kind: 'session', profile, storedSessionId }, { archived: readOnly }), [switchTo, profile]);
+  const openNewDraft = useCallback(() => switchTo({ kind: 'draft', profile, draftId: newDraftId() }), [switchTo, profile]);
+  const openBotDetail = useCallback(() => navigation.navigate('BotDetail', { profile }), [navigation, profile]);
+
+  // Delete/archive success is decided by the shell against the conversation still current when the write resolves.
+  const sidebarSessions = useMemo<SidebarSessions>(() => ({
+    ...sessions,
+    setArchived: async (id, value) => {
+      const ok = await sessions.setArchived(id, value);
+      if (ok && value) onSessionGone(id);
+      return ok;
+    },
+    remove: async (id) => {
+      const ok = await sessions.remove(id);
+      if (ok) onSessionGone(id);
+      return ok;
+    },
+  }), [sessions, onSessionGone]);
+
+  if (checking) {
+    return (
+      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center' }}>
+        <Spinner size={24} />
+      </View>
+    );
+  }
+
+  return (
+    <>
+      <BotConversation key={mountKey} navigation={navigation} conversation={conversation} archived={archived}
+        initialPrompt={initialPrompt} initialPromptLiteral={literalPrompt} knownTitles={knownTitles}
+        searchRequest={searchRequest} draftModel={draftModel}
+        sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
+        onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo} />
+      <AgentSidebar
+        visible={sidebarOpen}
+        onClose={closeSidebar}
+        profile={profile}
+        bot={bot}
+        conversation={conversation}
+        archived={archived}
+        canonical={canonical}
+        sessions={sidebarSessions}
+        sideRows={sideRows}
+        local={local}
+        onOpenMain={openMain}
+        onOpenSession={openSession}
+        onNewDraft={openNewDraft}
+        onOpenSettings={openBotDetail}
+        onSearchInConversation={openSearch}
+        onSessionGone={onSessionGone}
+        onArchivedRestored={onArchivedRestored}
+        onArchivedTitles={onArchivedTitles}
+      />
+    </>
+  );
+}
+
+interface BotConversationProps {
+  navigation: BotsStackScreenProps<'BotChat'>['navigation'];
+  conversation: AgentConversation;
+  archived: boolean;
+  initialPrompt?: string;
+  initialPromptLiteral?: boolean;
+  knownTitles: readonly string[];
+  searchRequest: number;
+  draftModel?: ConversationDraftModel;
+  onDraftModel?: (model: ConversationDraftModel | undefined) => void;
+  sideTitle?: string;
+  sideBadge: boolean;
+  onOpenSidebar: () => void;
+  onPromoted: (storedSessionId: string, draftId: string, promote: boolean) => void;
+  onRestored: () => Promise<void>;
+  switchTo: (conversation: AgentConversation, opts?: SwitchOptions) => void;
+}
+
+function BotConversation({ navigation, conversation, archived, initialPrompt, initialPromptLiteral, knownTitles, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
+  const { profile } = conversation;
+  // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
+  const initial = useRef(conversation).current;
+  const initialKind = initial.kind;
+  const initialStored = initial.kind === 'session' ? initial.storedSessionId : undefined;
+  const startedAsDraft = initialKind === 'draft';
+  const isMain = initialKind === 'main';
+  const promoted = useRef(false);
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
   const foot = useDockFoot();
@@ -85,6 +393,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const { show: toast, node: toastNode } = useToast();
   // Under the test guard only the test Bot is opened for real; others are a read of their stored transcript.
   const canWrite = !TEST_PROFILE_ONLY || profile === TEST_PROFILE;
+  // Archived side chats are read-only as well: no resume, no composer, restore only.
+  const writable = canWrite && !archived;
 
   const [phase, setPhase] = useState<'loading' | 'error' | 'ready'>('loading');
   const [history, setHistory] = useState<{
@@ -107,15 +417,30 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [compacting, setCompacting] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
-  const { text, setText, entry } = useDraft(`bot:${profile}`);
+  const [sessionTitle, setSessionTitle] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  // C: long-press branch / edit-resend, /model's scope choice, and the in-flight branch lock
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [edit, setEdit] = useState<EditState | null>(null);
+  const [branching, setBranching] = useState(false);
+  const branchLock = useRef(false);
+  const selectSeq = useRef(0);
+  const [modelChoiceOpen, setModelChoiceOpen] = useState(false);
+  const { copy } = useCopy();
+  const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
+  const draftModelRef = useRef(draftModel);
+  draftModelRef.current = draftModel;
 
   const sid = useRef<string | undefined>(undefined);
   const [runtimeSessionId, setRuntimeSessionId] = useState<string | null>(null);
+  const heldSession = useRef<string | null>(null);
+  const searchSeen = useRef(searchRequest);
   const [provider, setProvider] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(null);
   const limits = useRateLimits({ profile, provider });
   const storedSid = useRef<string | null>(null);
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
@@ -130,6 +455,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const marks = useRef(new Map<string, ResumeMark>());
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
+  const baseRef = useRef<ChatItem[]>([]);
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
   const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
@@ -144,16 +470,25 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const markMine = useCallback((key: string, problem: Mine['problem']) =>
     setTail((t) => t.map((x) => (x.t === 'mine' && x.key === key ? { ...x, problem, held: false, reserved: false } : x))), []);
   const detach = useCallback((s: { sid: string; id: string }) => {
-    void client.writeRpc('session.detach', { session_id: s.sid, subscription_id: s.id, profile }).catch(() => {});
+    void detachChat(client, s.sid, s.id, profile).catch(() => {});
   }, [client, profile]);
   const markRead = useCallback(() => {
+    // Main keeps the canonical seen mark; side chats are marked per session by the shell.
+    if (!isMain) return;
     const owner = currentAccount();
     void client.refreshProfiles().catch(() => client.getSnapshot().profiles).then((all) => {
       if (owner !== currentAccount()) return;
       const row = all.find((r) => r.name === profile);
       if (row) return updateBotsLocal((s) => markSeen(s, profile, row.canonical_session?.message_count ?? 0, Date.now()));
     }).catch(() => {});
-  }, [client, profile]);
+  }, [client, isMain, profile]);
+  /** Hold this conversation's runtime session for the Inbox (main also feeds BotDetail's live session). */
+  const holdSession = useCallback((runtimeId: string) => {
+    if (heldSession.current && heldSession.current !== runtimeId) releaseBotSession(profile, heldSession.current);
+    heldSession.current = runtimeId;
+    holdBotSession(profile, runtimeId);
+    if (isMain) liveBotSession.set(profile, runtimeId);
+  }, [isMain, profile]);
 
   const finish = useCallback((o: Own) => {
     setOwn(null);
@@ -189,6 +524,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }, [readPage, markRead, navigation]);
   // back in view: what loaded meanwhile is read now (the first open reads from load, once the transcript is in)
   useFocusEffect(useCallback(() => { if (phaseRef.current === 'ready') markRead(); }, [markRead]));
+  // ModelPicker consumes the session-model handoff at mount; clear any leftover when this chat regains focus
+  // (e.g. the picker was dismissed without taking it) so it cannot leak to another conversation.
+  useFocusEffect(useCallback(() => { clearSessionModelSwitch(); }, []));
 
   const loadOlder = useCallback(async () => {
     const id = sid.current;
@@ -235,21 +573,36 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }, [markMine, setOwn]);
 
   const open = useCallback(async () => {
+    if (!alive.current) return;
     const g = ++openSeq.current;
+    // A draft makes no server call until its first send; once promoted it opens like a side chat.
+    if (initialKind === 'draft' && !promoted.current && !storedSid.current) {
+      if (g === openSeq.current) setPhase('ready');
+      return;
+    }
+    const targetStored = initialKind === 'session' ? storedSid.current ?? initialStored
+      : initialKind === 'draft' ? storedSid.current ?? undefined : undefined;
     // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
     const seen = new Set(tailRef.current.map(tailKey)), o = ownRef.current;
     try {
       let id: string | undefined, storedId: string | undefined;
-      if (canWrite) {
-        const snap = await openCanonicalChat({ listProfiles: () => client.refreshProfiles(),
-          write: <T,>(m: string, p: Record<string, unknown>) => client.writeRpc<T>(m, p) }, profile);
+      if (writable) {
+        let snap: CanonicalSnapshot;
+        if (initialKind === 'main') {
+          snap = await openCanonicalChat({ listProfiles: () => client.refreshProfiles(),
+            write: <T,>(m: string, p: Record<string, unknown>) => client.writeRpc<T>(m, p) }, profile);
+          // openCanonicalChat talks to the socket directly: count its subscription in the shared lease registry.
+          retainChatLease(client, snap.subscription_id);
+        } else {
+          snap = (await resumeChat(client, targetStored ?? '', profile)) as unknown as CanonicalSnapshot;
+        }
         const next = { sid: snap.session_id, id: snap.subscription_id };
         if (!alive.current) return detach(next);
-        // A re-open (replay gap, reconnect) replaces the subscription; the old one goes (best-effort: a dropped
-        // socket took it already).
-        if (sub.current && sub.current.id !== next.id) detach(sub.current);
+        // A re-open (replay gap, reconnect) acquires a fresh lease; release the previous one (even if Hermes reused
+        // the same subscription id on this socket, each acquisition holds its own count).
+        if (sub.current) detach(sub.current);
         sub.current = next;
-        liveBotSession.set(profile, next.sid);
+        holdSession(next.sid);
         if (g !== openSeq.current) return;
         // S-6: prompts of ours whose answer was lost, and our own turn when it had no answer yet or ended while we
         // were away, are matched by pending[].input_id, else asked about by admission (prompt.receipt). Never resent.
@@ -267,13 +620,17 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         // (last_sequence) already told what ran or ended since, so its running / pending do not undo them.
         const { idle, list, started, revision, generation } = resumeState(snap, marks.current.get(snap.session_id));
         const over = (admission?: string) => !!admission && (ended.current.has(admission) || stuck.current.has(admission));
-        id = snap.session_id;
-        storedId = snap.stored_session_id;
+        const runtimeId = snap.session_id || targetStored;
+        if (!runtimeId) throw Error('セッション情報が不正です');
+        id = runtimeId;
+        storedId = snap.stored_session_id || targetStored;
+        if (initialKind !== 'main') setSessionTitle(snapshotTitle(snap) ?? null);
         snapped.current = true;
         setCards(snap.prompts ?? []);
         fence.current = { revision: revision ?? null, generation: generation ?? null };
         setBusy(!idle);
         setProvider(snap.info?.provider ?? null);
+        setModel(typeof snap.info?.model === 'string' ? snap.info.model : null);
         // a resume without usage keeps this session's last reading; another session's never carries over
         const carried = carriedUsage(snap.info?.usage);
         if (carried !== undefined) setUsage(carried); else if (sid.current !== snap.session_id) setUsage(null);
@@ -295,6 +652,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           if (mine && x?.t === 'mine') setOwn({ submission: x.key, text: x.text, admission: mine[1].admission, gen: mine[1].generation ?? undefined });
         }
         publishPending(id, list, !idle);
+      } else if (initialKind === 'session' && initialStored) {
+        // Archived or test-guard read-only: no resume, read the stored transcript directly.
+        if (g !== openSeq.current) return;
+        id = targetStored ?? initialStored;
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
         if (g !== openSeq.current) return;
@@ -304,7 +665,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (sid.current !== id || storedSid.current !== owner) {
         // Keep the old transcript visible but inert until a page for the new session arrives.
         sid.current = id;
-        setRuntimeSessionId(canWrite ? id ?? null : null);
+        setRuntimeSessionId(writable ? id ?? null : null);
         storedSid.current = owner;
         setHistory((old) => ({ rows: id ? old.rows : [], cursor: null, sessionId: null }));
         setLiveStoredId(owner);
@@ -316,7 +677,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (g !== openSeq.current || !alive.current) return;
       if (phaseRef.current === 'ready') toast('Bot Chat を開けませんでした'); else setPhase('error');
     }
-  }, [canWrite, client, profile, detach, load, setOwn, setBusy, finish, toast, publishPending]);
+  }, [initialKind, initialStored, writable, client, profile, detach, holdSession, load, setOwn, setBusy, finish, toast, publishPending]);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -328,12 +689,16 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       openSeq.current++;
       clearTimeout(reloadTimer.current);
       if (sub.current) detach(sub.current);
-      if (liveBotSession.get(profile) === sub.current?.sid) liveBotSession.delete(profile);
+      const heldId = heldSession.current;
+      if (heldId) {
+        releaseBotSession(profile, heldId);
+        if (isMain && liveBotSession.get(profile) === heldId) liveBotSession.delete(profile);
+      }
+      heldSession.current = null;
       sub.current = undefined;
       markRead();
-      if (!cardsRef.current.length) reportAttention(profile, false);
     };
-  }, [open, detach, markRead, profile]);
+  }, [open, detach, markRead, profile, isMain]);
 
   // Back from a dropped connection: the subscription went with the socket, so resume and reload.
   const wasOnline = useRef(online);
@@ -342,12 +707,27 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     wasOnline.current = online;
   }, [online, open]);
 
+  const attentionKey = conversation.kind === 'main' ? MAIN_ATTENTION_KEY
+    : conversation.kind === 'session' ? conversation.storedSessionId
+    : storedSid.current ?? conversation.draftId;
   useEffect(() => {
-    if (snapped.current) {
-      const c = cards[0];
-      reportAttention(profile, cards.length > 0, c ? c.question || c.description || c.command || '' : '', c?.kind === 'clarify');
-    }
-  }, [cards, profile]);
+    if (!snapped.current) return;
+    const c = cards[0];
+    reportAttention(profile, cards.length > 0, c ? c.question || c.description || c.command || '' : '', c?.kind === 'clarify', attentionKey);
+  }, [cards, profile, attentionKey]);
+  // A promotion moves the report from the draft key to the session key; clear the old key (the cards effect above
+  // reports under the new one).
+  const reportedKey = useRef(attentionKey);
+  useEffect(() => {
+    if (reportedKey.current === attentionKey) return;
+    reportAttention(profile, false, '', false, reportedKey.current);
+    reportedKey.current = attentionKey;
+  }, [profile, attentionKey]);
+  // Leaving never clears an unanswered prompt (the Bots list / Inbox still carry it), as the old Chat did; only a
+  // conversation with no pending cards clears its report.
+  useEffect(() => () => {
+    if (!cardsRef.current.length) reportAttention(profile, false, '', false, attentionKey);
+  }, [profile, attentionKey]);
 
   useEffect(() => client.onEvent((e) => {
     if (e.profile && e.profile !== profile) return;
@@ -372,6 +752,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (u !== undefined) setUsage(u);
     if (type === 'session.usage' && u === null) setContextEpoch(epoch => epoch + 1);
     if (type === 'session.info' && p.provider !== undefined) setProvider(p.provider);
+    if (type === 'session.info' && p.model !== undefined) setModel(typeof p.model === 'string' ? p.model : null);
     // a mutation elsewhere (session.updated) or a turn's pending publish (session.info) moves the CAS fences
     if (type === 'session.info' || type === 'session.updated') {
       if (typeof p.revision === 'number') fence.current.revision = p.revision;
@@ -426,11 +807,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
    *  is staged or uploaded again). Otherwise (failed) the bubble goes as a new submission. */
   const send = useCallback(async (value: string, fromInput: boolean, attachments: Attachment[] = [], retry?: { key: string; same: boolean }, wire?: string) => {
-    const id = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
+    const id0 = sid.current, current = (): Own | null => ownRef.current; // read afresh after each await
     const again = retry?.same ? retry.key : undefined;
     const reserve = !!current() || busyRef.current || tailRef.current.some((x) => x.t === 'live' && !x.done);
-    if (!canWrite || !(value || attachments.length) || !id || sendLock.current || (current() && !fromInput) || compactingRef.current
-      || (again && !(ledger.current.has(again) && replayable(ledger.current, again, id)))) return;
+    // A draft creates its session on the first send; every other conversation needs its runtime id already.
+    const canCreate = !id0 && startedAsDraft;
+    if (!writable || !(value || attachments.length) || (!id0 && !canCreate) || sendLock.current || (current() && !fromInput) || compactingRef.current
+      || (again && !(id0 && ledger.current.has(again) && replayable(ledger.current, again, id0)))) return;
     const submission = again ?? `hermate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const o: Own = { submission, text: value };
     sendLock.current = true;
@@ -444,13 +827,52 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         { t: 'mine', key: submission, text: value, wire, done: false, after, held: true, reserved: reserve, ...(attachments.length && { attachments }) }]);
     }
     if (fromInput) { setText(''); draft.clear(); }
+    let createdSub: { sid: string; id: string } | undefined;
+    let createdDraft: { stored: string; draftId: string } | undefined;
+    let adopted = false;
     try {
-      // D-ChatRich: staged on the canonical session first (image.attach_bytes / file-upload + file.attach)
+      let id = id0;
+      if (!id) {
+        // New side-chat draft: session.create on the first send (source gui, no cwd / title / hidden).
+        const model = draftModelRef.current;
+        const snap = await createChat(client, { profile, ...(model ? { model: model.model, provider: model.provider } : {}) });
+        const runtime = snap.session_id;
+        const stored = snap.stored_session_id || snap.session_id;
+        const draftId = initial.kind === 'draft' ? initial.draftId : '';
+        createdDraft = { stored, draftId };
+        createdSub = snap.subscription_id ? { sid: runtime, id: snap.subscription_id } : undefined;
+        // Hold an extra lease for the in-flight submission: switching away releases the screen's own lease without
+        // detaching the session before prompt.submit lands, then this one is released below.
+        if (createdSub) retainChatLease(client, createdSub.id);
+        id = runtime;
+        if (alive.current) {
+          if (sub.current) detach(sub.current);
+          sub.current = createdSub;
+          adopted = !!createdSub;
+          holdSession(runtime);
+          promoted.current = true;
+          snapped.current = true;
+          sid.current = runtime;
+          setRuntimeSessionId(runtime);
+          storedSid.current = stored;
+          setLiveStoredId(stored);
+          fence.current = { revision: snap.revision ?? null, generation: snap.execution_generation ?? null };
+          const info = snap.info as { provider?: string | null; model?: string | null } | undefined;
+          setProvider(info?.provider ?? model?.provider ?? null);
+          setModel(typeof info?.model === 'string' ? info.model : model?.model ?? null);
+          setSessionTitle(snapshotTitle(snap) ?? null);
+          onPromoted(stored, draftId, true);
+        }
+      }
+      // D-ChatRich: staged on the session first (image.attach_bytes / file-upload + file.attach)
       const payload = await payloadFor(ledger.current, submission, async () => {
         const staged = await stageAttachments(client, profile, id, attachments, deviceIO);
         return { text: promptText(wire ?? value, staged), attachments: staged.attachments };
       });
       const r = await submitPayload(client, id, submission, payload, ledger.current, profile);
+      // The screen moved on while the answer awaited: the submission above is complete, only UI updates/promotion
+      // are skipped (the created session stays in the list with its message).
+      if (!alive.current) return;
       // A pending update may have already confirmed this submission (or even started a queued turn).
       if (r.outcome === 'uncertain' && !r.admission && current()?.submission === submission && current()?.admission) return;
       // uncertain: the answer was lost and it may have been admitted, so it is never sent again by itself.
@@ -482,7 +904,13 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         }
       } else setOwn(next);
     } catch (e) {
-      if (isQuotaError(e)) limits.refreshOnQuota();
+      if (alive.current && isQuotaError(e)) limits.refreshOnQuota();
+      if (!alive.current) {
+        ledger.current.delete(submission);
+        // The old conversation's draft store is still keyed by its own conversation; late-safe useDraft restores it.
+        if (fromInput && !textRef.current.trim() && !draftItems.current.length && !draftPicking.current) { setText(value); draft.restore(attachments); }
+        return;
+      }
       if (current()?.submission === submission) setOwn(null);
       const reason = jsonRpcErrorReason(e);
       const problem = reserve && typeof reason === 'string' ? refusal(reason) : null;
@@ -495,10 +923,16 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       // the failed words and attachments go back together, and only into an untouched box
       if (fromInput && !textRef.current.trim() && !draftItems.current.length && !draftPicking.current) { setText(value); draft.restore(attachments); }
     } finally {
+      if (createdSub) {
+        // Release this submission's extra lease; a screen that no longer exists never adopted the original one.
+        void detachChat(client, createdSub.sid, createdSub.id, profile).catch(() => {});
+        if (!adopted) void detachChat(client, createdSub.sid, createdSub.id, profile).catch(() => {});
+      }
+      if (createdDraft && !alive.current) onPromoted(createdDraft.stored, createdDraft.draftId, false);
       sendLock.current = false;
-      setSending(false);
+      if (alive.current) setSending(false);
     }
-  }, [canWrite, client, profile, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refreshOnQuota]);
+  }, [writable, startedAsDraft, client, profile, holdSession, onPromoted, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refreshOnQuota]);
   /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
    *  attachments staged again). */
   const retryMine = useCallback((key: string) => {
@@ -517,14 +951,14 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   const stop = useCallback(async () => {
     const o = ownRef.current, id = sid.current;
-    if (!o || o.gen == null || o.stopping || !id) return;
+    if (!writable || !o || o.gen == null || o.stopping || !id) return;
     setOwn({ ...o, stopping: true });
     try { await client.writeRpc('session.interrupt', { session_id: id, profile, execution_generation: o.gen }); } catch (e) {
       const cur = ownRef.current;
       if (cur?.submission === o.submission) setOwn({ ...cur, stopping: false });
       toast(e instanceof Error && e.message === 'Test authority required' ? guardMessage(e) : '停止できませんでした');
     }
-  }, [client, profile, setOwn, toast]);
+  }, [client, profile, setOwn, toast, writable]);
 
   const authorize = useStepUp(profile, client);
   const respond = useCallback(async (card: Prompt, value: string) => {
@@ -542,21 +976,21 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
-  const contextSession = canWrite && phase === 'ready' ? sid.current ?? null : null;
+  const contextSession = writable && phase === 'ready' ? sid.current ?? null : null;
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
     sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
   });
   const queue = useBusyQueue({
     transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
     runningGeneration: running ? generation ?? own?.gen ?? null : null,
-    disabled: !canWrite || !online || phase !== 'ready' || compacting, refresh: () => void openRef.current(),
+    disabled: !writable || !online || phase !== 'ready' || compacting, refresh: () => void openRef.current(),
   });
   /** S-7: session.mutate compress against the session's revision and generation (no retry: the paid summary ran
    *  before a conflict is found), as the context sheet's button. The conversation goes on in a new stored segment,
    *  so the canonical session, its transcript and the unread mark (its message count) are read again after it. */
   const compact = useCallback(async (focus = '', report?: (text: string, tone: CommandItem['tone']) => void): Promise<boolean> => {
     const id = sid.current;
-    if (!id || !canWrite || compactingRef.current || sendLock.current || ownRef.current || busyRef.current
+    if (!id || !writable || compactingRef.current || sendLock.current || ownRef.current || busyRef.current
       || tailRef.current.some((x) => x.t === 'live' && !x.done)) {
       report?.('応答または圧縮の実行中は圧縮できません', 'error');
       return false;
@@ -588,34 +1022,51 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       compactingRef.current = false;
       if (alive.current) setCompacting(false);
     }
-  }, [client, profile, canWrite, markRead]);
+  }, [client, profile, writable, markRead]);
 
   const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
+  // C's /new, /model scope choice and draft slash handling live here: `switchTo` starts a side-chat draft and
+  // commands that need a session state so instead of being silently dropped before the draft's first send.
   const runSlash = useCallback(async function run(line: string, depth = 0, id = 'cmd:' + uuid()): Promise<void> {
     const session = sid.current, route = routeSlash(line);
-    if (!canWrite || !session || !route) return dismissCommand(id);
+    if (!route) return dismissCommand(id);
+    const need = botSlashNeed(route);
+    if (!need) return dismissCommand(id);
     const note = (text: string, tone: CommandItem['tone'] = 'ok') => {
       const item: CommandItem = { type: 'command', id, command: line, text, tone };
       setTail((t) => t.some((x) => x.t === 'command' && x.item.id === id)
         ? t.map((x) => x.t === 'command' && x.item.id === id ? { ...x, item } : x)
         : [...t, { t: 'command', item }]);
     };
-    if (chatOnly(route)) return note('Bot Chat では新しい会話を始められません', 'error');
+    if (need === 'blocked') return note('Bot Chat では新しい会話を始められません', 'error');
+    if (need === 'new') {
+      if (depth) dismissCommand(id);
+      switchTo({ kind: 'draft', profile, draftId: newDraftId() });
+      return;
+    }
+    if (!writable) return dismissCommand(id);
+    if (need === 'session' && !session) return note('最初のメッセージを送信してから使えます');
     if (route.kind === 'native') {
       if (route.action === 'compact') {
         note('実行しています…', 'pending');
         await compact(route.arg, note);
         return;
       }
-      if (route.action === 'stop' && !ownRef.current) return note('止める応答はありません');
+      if (route.action === 'stop') {
+        if (!ownRef.current) return note('止める応答はありません');
+        if (depth) dismissCommand(id);
+        await stop();
+        return;
+      }
+      // /model: main changes the Agent default; a side chat or draft chooses this conversation vs the default.
       if (depth) dismissCommand(id);
-      if (route.action === 'model') navigation.navigate('ModelPicker', { scope: 'bot', profile });
-      else if (route.action === 'stop') await stop();
+      if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile });
+      else setModelChoiceOpen(true);
       return;
     }
     note('実行しています…', 'pending');
     try {
-      const step = directiveStep(await runCommand(client, session, route.name, route.arg, profile), line, route.arg);
+      const step = directiveStep(await runCommand(client, session!, route.name, route.arg, profile), line, route.arg);
       if (!alive.current || sid.current !== session) return dismissCommand(id);
       if (step.kind === 'show') return note(step.text, step.tone);
       if (step.kind === 'alias') {
@@ -632,22 +1083,135 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     } catch (e) {
       note(slashErrorText(e), 'error');
     }
-  }, [canWrite, client, profile, navigation, compact, stop, send, dismissCommand]);
+  }, [writable, client, profile, navigation, compact, stop, send, dismissCommand, switchTo, isMain]);
 
-  const held = useRef<string | undefined>(undefined);
-  useEffect(() => { held.current ??= takeQuickSend(profile); }, [profile]);
+  // initialPrompt (branch / edit-resend / Quick Send → main) is held once and sent when this conversation is ready.
+  // Edit-resend text is literal: a line like `/new` is the user's message, never a slash command.
+  const literal = useRef(!!initialPromptLiteral).current;
+  const held = useRef<string | undefined>(initialPrompt);
+  useEffect(() => {
+    if (!isMain || held.current !== undefined) return;
+    held.current = takeQuickSend(profile);
+  }, [isMain, profile]);
   useEffect(() => {
     const value = held.current;
     if (!value || (canWrite && phase === 'loading')) return;
     held.current = undefined;
-    const ready = phase === 'ready' && sid.current && canWrite && online;
+    const ready = phase === 'ready' && (!!sid.current || startedAsDraft) && writable && online;
     // A restored draft counts as typed words: the quick send goes in front of it instead of clearing it.
-    if (ready && routeSlash(value.trimStart())) void runSlash(value.trim());
+    if (ready && !literal && routeSlash(value.trimStart())) void runSlash(value.trim());
     else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
     else setText((v) => v ? `${value}\n${v}` : value);
-  }, [phase, canWrite, online, send, runSlash]);
+  }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash, literal]);
 
   const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
+  baseRef.current = base;
+
+  /** Open the long-press sheet for a user message; persisted rows resolve their boundary from a fresh resume
+   *  snapshot with the normal chat's readChatSnapshot + branchTarget pair. */
+  const openSelection = useCallback((item: UserRow) => {
+    const token = ++selectSeq.current;
+    const rowId = branchRowId(item.key);
+    const reason = branchBlockReason({
+      draftWithoutSession: startedAsDraft && !promoted.current && !sid.current,
+      archived,
+      canWrite,
+      online,
+      running,
+      busy: branching || sending || compacting,
+      editing: !!edit,
+    }, !!rowId);
+    if (reason) return setSelection({ token, item, reason });
+    if (!rowId) return setSelection({ token, item, reason: '未保存の発言' });
+    const runtime = sid.current;
+    if (!runtime) return setSelection({ token, item, reason: '履歴を確認中…' });
+    setSelection({ token, item, loading: true, session: runtime });
+    void readChatSnapshot(client, runtime, profile).then((fresh) => {
+      if (!alive.current || token !== selectSeq.current || sid.current !== runtime) return;
+      const wires = new Map<string, string>();
+      for (const x of tailRef.current) if (x.t === 'sent' && x.wire != null) wires.set('row:' + x.key, x.wire);
+      const result = branchTarget(branchItems(baseRef.current), rowId, fresh, wires);
+      setSelection((s) => s?.token === token ? { ...s, loading: false, ...result, revision: fresh.revision ?? null } : s);
+    }, (e) => {
+      if (!alive.current || token !== selectSeq.current) return;
+      setSelection((s) => s?.token === token ? { ...s, loading: false, reason: branchFailure(e) } : s);
+    });
+  }, [archived, canWrite, online, running, branching, sending, compacting, edit, startedAsDraft, client, profile]);
+
+  /** 「この回答までで分岐」 → branchSession then open the child side chat. Main names it after the user's text. */
+  const branchFrom = useCallback(async (picked: Selection) => {
+    const target = picked.target;
+    if (!target || branchLock.current) return;
+    setSelection(null);
+    const runtime = sid.current, owner = storedSid.current;
+    if (!runtime || !alive.current) return toast('セッション情報を取得できません');
+    const action = branchAction(isMain, picked.item.text, target);
+    const branchFence = { revision: picked.revision ?? fence.current.revision, generation: action.generation };
+    branchLock.current = true;
+    setBranching(true);
+    try {
+      const child = action.title
+        ? await branchWithUniqueTitle(action.title, knownTitles, (title) =>
+            branchSession(client, runtime, action.through, branchFence, profile, title))
+        : await branchSession(client, runtime, action.through, branchFence, profile);
+      if (!alive.current || storedSid.current !== owner) return;
+      switchTo({ kind: 'session', profile, storedSessionId: child });
+    } catch (e) {
+      if (!alive.current) return;
+      toast(branchFailure(e));
+      if (fenceConflict(e)) void openRef.current();
+    } finally {
+      branchLock.current = false;
+      if (alive.current) setBranching(false);
+    }
+  }, [client, profile, isMain, knownTitles, switchTo, toast]);
+
+  /** Draft `/model` 「この会話だけ」: remember the pick for the first send's session.create (no mutation yet). */
+  const applyDraftModel = useCallback(async (nextModel: string, nextProvider: string) => {
+    if (!alive.current) return false;
+    onDraftModel?.({ model: nextModel, provider: nextProvider });
+    draftModelRef.current = { model: nextModel, provider: nextProvider };
+    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました`);
+    return true;
+  }, [onDraftModel, toast]);
+
+  /** Session `/model` 「この会話だけ」: session.mutate model with the conversation's CAS fences, then refresh. */
+  const applySessionModel = useCallback(async (nextModel: string, nextProvider: string) => {
+    const id = sid.current;
+    if (!alive.current || !id) return false;
+    const result = await mutateSession(client, id, 'model', { model: nextModel, provider: nextProvider },
+      { revision: fence.current.revision, generation: fence.current.generation }, undefined, profile);
+    if (!alive.current || sid.current !== id) return false;
+    if (typeof result?.revision === 'number') fence.current.revision = result.revision;
+    if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
+    setModel(nextModel); setProvider(nextProvider);
+    await openRef.current();
+    if (!alive.current) return true;
+    // A resume snapshot that omits the model/provider must not blank the choice just applied.
+    setModel(nextModel); setProvider(nextProvider);
+    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました`);
+    return true;
+  }, [client, profile, toast]);
+
+  /** The choice sheet's 「この会話だけ」: per-session ModelPicker (or the draft's remembered model). */
+  const openSessionModelPicker = useCallback(() => {
+    if (!alive.current) return;
+    const isDraftNow = startedAsDraft && !promoted.current && !sid.current;
+    setSessionModelSwitch(async (nextModel, nextProvider) =>
+      isDraftNow ? applyDraftModel(nextModel, nextProvider) : (isMain ? false : applySessionModel(nextModel, nextProvider)));
+    try {
+      navigation.navigate('ModelPicker', {
+        scope: 'session',
+        currentModel: isDraftNow ? draftModel?.model ?? null : model,
+        currentProvider: isDraftNow ? draftModel?.provider ?? null : provider,
+        profile,
+      });
+    } catch (e) {
+      clearSessionModelSwitch();
+      toast(friendlyError(String(e)));
+    }
+  }, [startedAsDraft, isMain, navigation, profile, draftModel, model, provider, applyDraftModel, applySessionModel, toast]);
+
   const data = useMemo(() => {
     const list: Row[] = [...base];
     let olderCommands = 0;
@@ -678,7 +1242,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }, [base, tail, notes, cards]);
   const list = useRef<FlatList<Row>>(null);
   const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
-  const reading = useReading(entry, list, data, phase === 'ready', search);
+  const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? data.flatMap((r, i) => (r.kind === 'user' || r.kind === 'bot') && r.text.toLowerCase().includes(q) ? [i] : []) : [];
@@ -691,6 +1255,12 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     return () => clearTimeout(retryScroll.current);
   }, [index, highlight]);
   const closeSearch = useCallback(() => { setSearch(false); setQuery(''); setHit(0); }, []);
+  // B2's sidebar increments searchRequest to open the in-conversation search bar.
+  useEffect(() => {
+    if (searchRequest === searchSeen.current) return;
+    searchSeen.current = searchRequest;
+    setSearch(true);
+  }, [searchRequest]);
   useEffect(() => {
     if (!search) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -715,21 +1285,23 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (regenFrom?.skill && regenFrom.wire == null) void runSlash(regenFrom.text);
     else if (regenFrom) void send(regenFrom.text, false, regenAttachments, undefined, regenFrom.wire);
   }, [regenFrom, regenAttachments, send, runSlash]);
-  const canRegen = canWrite && online && !running && !sending && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
+  const canRegen = writable && online && !running && !sending && !!regenFrom && regenAttachments.length === (regenFrom.attachments?.length ?? 0)
     && !!(regenFrom.text || regenAttachments.length);
   const openRoutines = useCallback(() => navigation.navigate('Routines', { profile }), [navigation, profile]);
-  const canResend = canWrite && online && phase === 'ready' && !own && !sending && !compacting;
+  const canResend = writable && online && phase === 'ready' && !own && !sending && !compacting;
 
   const renderItem = useCallback(({ item }: { item: Row }) => {
     switch (item.kind) {
       case 'day': return <DayMark label={item.label} />;
       case 'user': {
         const sub = item.sub, problem = item.problem;
-        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} />;
+        const longPress = () => openSelection(item);
+        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} onLongPress={longPress} />;
         // an uncertain one is replayed only into the session it went to; after a switch it can only be dismissed
         const here = ledger.current.has(sub) && !!sid.current && replayable(ledger.current, sub, sid.current);
         const canRetry = canResend && (problem === 'uncertain' ? here : resendable(item.attachments).length === (item.attachments?.length ?? 0));
         return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
+          onLongPress={longPress}
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
       case 'notice': return <Notice text={item.text} />;
@@ -745,20 +1317,101 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
           highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine]);
+  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
   const browser = useBrowserPreview(runtimeSessionId, search, top + (search || connectionPill ? 112 : 64));
-  const typed = text.trim() !== '';
-  const slashLine = routeSlash(text.trimStart()) ? text.trim() : null;
-  // Completion uses the canonical live session, not its current stored transcript segment.
-  const slash = useSlashCompletions(canWrite && sid.current ? text : '', sid.current, profile);
+  const shownText = edit ? edit.text : text;
+  const typed = shownText.trim() !== '';
+  // In edit-resend mode everything typed belongs to the edited message, never to a slash command.
+  const slashLine = !edit && routeSlash(text.trimStart()) ? text.trim() : null;
+  // Completion uses the live session (main, side chat or promoted draft) when there is one; a draft still gets the
+  // catalog so `/new` and `/model` are offered before its first send.
+  const slash = useSlashCompletions(writable && !edit ? shownText : '', sid.current, profile);
   const completions = botCompletions(slash.items, slash.replaceFrom);
-  const canSend = online && phase === 'ready' && !!sid.current && canWrite
+  const normalCanSend = online && phase === 'ready' && (!!sid.current || startedAsDraft) && writable
     && (!!slashLine || ((typed || draft.items.length > 0) && !draft.preparing && !compacting && !sending));
-  const submit = () => { if (canSend) void send(text.trim(), true, draft.items); };
-  const stoppable = online && own?.gen != null && !own.stopping;
+  const editCanSend = !!edit && writable && online && phase === 'ready' && !running && !sending && !compacting && !branching
+    && edit.text.trim() !== '';
+  const canSend = edit ? editCanSend : normalCanSend;
+  const submit = () => { if (normalCanSend && !edit) void send(text.trim(), true, draft.items); };
+
+  const cancelEdit = useCallback(() => {
+    if (branching) return;
+    const previous = edit?.previous;
+    setEdit(null);
+    if (previous !== undefined) setText(previous);
+  }, [branching, edit, setText]);
+
+  /** Sending in edit-resend mode leaves the original conversation unchanged: before any prior history it starts
+   *  a fresh side-chat draft with the edited words; otherwise it branches at the row before the edited message
+   *  and sends them into the child. */
+  const submitEdit = useCallback(async () => {
+    const currentEdit = edit;
+    if (!currentEdit || !editCanSend || branchLock.current) return;
+    const edited = currentEdit.text.trim();
+    if (!edited) return;
+    const action = editAction(isMain, edited, currentEdit.target);
+    // Restore the original composer draft before switching (edit text never overwrote the draft store either).
+    setText(currentEdit.previous);
+    if (action.kind === 'edit-draft') {
+      branchLock.current = true;
+      setEdit(null);
+      switchTo({ kind: 'draft', profile, draftId: newDraftId() }, { initialPrompt: action.initialPrompt, literal: true });
+      return;
+    }
+    const runtime = sid.current, owner = storedSid.current;
+    if (!runtime || !alive.current) return toast('セッション情報を取得できません');
+    branchLock.current = true;
+    setBranching(true);
+    const branchFence = { revision: currentEdit.revision ?? fence.current.revision, generation: action.generation };
+    try {
+      const child = action.title
+        ? await branchWithUniqueTitle(action.title, knownTitles, (title) =>
+            branchSession(client, runtime, action.through, branchFence, profile, title))
+        : await branchSession(client, runtime, action.through, branchFence, profile);
+      if (!alive.current || storedSid.current !== owner) return;
+      setEdit(null);
+      setText(currentEdit.previous);
+      switchTo({ kind: 'session', profile, storedSessionId: child }, { initialPrompt: action.initialPrompt, literal: true });
+    } catch (e) {
+      if (!alive.current) return;
+      toast(branchFailure(e));
+      if (fenceConflict(e)) void openRef.current();
+    } finally {
+      branchLock.current = false;
+      if (alive.current) setBranching(false);
+    }
+  }, [edit, editCanSend, isMain, knownTitles, profile, client, switchTo, toast, setText]);
+
+  const selectionBaseReason = selection
+    ? selection.reason ?? (selection.loading ? '履歴を確認中…' : !selection.target ? 'この発言は分岐できません' : null)
+    : null;
+  const editRowReason = selectionBaseReason
+    ?? (selection?.target?.editText == null ? '本文をテキストで復元できません' : draft.dictating ? '音声入力中' : null);
+  const branchRowReason = selectionBaseReason ?? (branching ? '分岐しています…' : null);
+  const stoppable = writable && online && own?.gen != null && !own.stopping;
+  const restoreArchived = useCallback(async () => {
+    if (restoring || conversation.kind !== 'session') return;
+    setRestoring(true);
+    try {
+      if (!canWrite) throw Error('Test authority required');
+      await setSessionArchived(client, conversation.storedSessionId, false, undefined, profile);
+      if (!alive.current) return;
+      await onRestored();
+    } catch (e) {
+      if (alive.current) {
+        toast(e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
+          : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '履歴に戻せませんでした');
+        setRestoring(false);
+      }
+    }
+  }, [restoring, conversation, canWrite, client, profile, onRestored, toast]);
+  const subtitle = conversationSubtitle(conversation, sideTitle || sessionTitle || undefined);
+  const emptyTitle = conversation.kind === 'draft' ? '新しいサイドチャット'
+    : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
+  const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
@@ -794,7 +1447,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       ) : phase === 'ready' ? (
         <EmptyState
           mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
-          title={bot.name} body={bot.tag || undefined} style={{ paddingTop: top + 64, paddingBottom: room }} />
+          title={emptyTitle} body={emptyBody} style={{ paddingTop: top + 64, paddingBottom: room }} />
       ) : phase === 'error' ? (
         <EmptyState icon="circle-alert" title="Bot Chat を開けませんでした" style={{ paddingTop: top + 64, paddingBottom: room }}>
           <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
@@ -803,7 +1456,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
       )}
 
-      {draft.dictation ? (
+      {writable && draft.dictation ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: room + 4, alignItems: 'center' }}>
           <DictationStatus phase={draft.dictation} />
         </View>
@@ -813,17 +1466,40 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
           backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
-        {canWrite && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={canSend}
+        {writable && !edit && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={normalCanSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
-        {canWrite ? (
-          <InputBar draft={draft} profile={profile} value={text} onChangeText={setText}
-            placeholder={`${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
+        {writable && edit ? (
+          <View style={{ marginTop: 4, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, paddingVertical: 2, borderRadius: 18,
+            backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <AppIcon name="square-pen" size={15} strokeWidth={2.2} color={theme.fg2} />
+            <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>{branching ? '分岐しています…' : '入力を修正して別案を試す'}</Text>
+            <Tap accessibilityLabel="入力を修正してキャンセル" accessibilityState={{ disabled: branching }} disabled={branching}
+              onPress={cancelEdit} style={{ minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' }}>
+              <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg }}>キャンセル</Text>
+            </Tap>
+          </View>
+        ) : null}
+        {archived ? (
+          <Tap accessibilityRole="button" accessibilityLabel="アーカイブ済み — 履歴に戻す" accessibilityState={{ disabled: restoring, busy: restoring }}
+            disabled={restoring} onPress={() => void restoreArchived()}
+            style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 26,
+              backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+              opacity: restoring ? 0.6 : 1 }}>
+            {restoring ? <Spinner size={16} /> : <AppIcon name="archive" size={17} strokeWidth={2.2} color={theme.fg2} />}
+            <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{restoring ? '履歴に戻しています…' : 'アーカイブ済み — 履歴に戻す'}</Text>
+          </Tap>
+        ) : writable ? (
+          <InputBar draft={draft} profile={profile} value={shownText}
+            onChangeText={edit ? (v) => setEdit((e) => e ? { ...e, text: v } : e) : setText}
+            textOnly={!!edit} locked={branching}
+            placeholder={edit ? '修正した内容を送信' : `${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
             onSend={() => {
               hapticLight();
-              if (slashLine) { setText(''); void runSlash(slashLine); }
+              if (edit) void submitEdit();
+              else if (slashLine) { setText(''); void runSlash(slashLine); }
               else if (running) queue.choose();
               else submit();
-            }} canSend={canSend} busySend
+            }} canSend={canSend} busySend={!edit}
             running={running && !slashLine} canStop={stoppable} onStop={() => void stop()} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
@@ -838,7 +1514,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         )}
       </View>
 
-      {canWrite && completions.length > 0 ? (
+      {writable && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
       ) : null}
 
@@ -863,13 +1539,24 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
               style={{ flexShrink: 1, height: 44, paddingLeft: 7, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
                 boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>{bot.name}</Text>
-              <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
+              <View style={{ flexShrink: 1, minWidth: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{bot.name}</Text>
+                  <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
+                </View>
+                {subtitle ? <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginTop: -1, fontSize: 11, ...fontStyle(), lineHeight: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
+              </View>
             </Tap>
-            {canWrite && !search ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
+            {writable && !search && (conversation.kind !== 'draft' || !!runtimeSessionId) ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
           </View>
         }
-        right={<HeaderCircleButton icon="search" label="この会話を検索" iconSize={21} onPress={() => search ? closeSearch() : setSearch(true)} />}
+        right={
+          <View style={{ position: 'relative' }}>
+            <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
+            {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
+              style={{ position: 'absolute', top: 5, right: 5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: theme.blue, borderWidth: 1.5, borderColor: theme.bg }} /> : null}
+          </View>
+        }
       />
       {search && <View style={{ position: 'absolute', top: top + 60, left: 12, right: 12, zIndex: 5, height: 44, borderRadius: 22,
         backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
@@ -886,7 +1573,53 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
-      <AttachMenu anchor={draft.anchor} visible={draft.menu} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+      <AttachMenu anchor={draft.anchor} visible={draft.menu && !edit} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+
+      <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
+        {selection && ([{
+          title: '入力を修正して別案を試す', icon: 'square-pen', reason: editRowReason,
+          run: () => {
+            if (!selection.target || selection.target.editText == null) return;
+            setEdit({ target: selection.target, text: selection.target.editText, previous: textRef.current, revision: selection.revision ?? null });
+            setSelection(null);
+          },
+        }, {
+          title: 'この回答までで分岐', icon: 'message-circle', reason: branchRowReason,
+          run: () => void branchFrom(selection),
+        }, {
+          title: 'コピー', icon: 'copy', reason: null as string | null,
+          run: () => { void copy(selection.item.text); setSelection(null); },
+        }] as const).map(({ title, icon, reason, run }) => (
+          <PressableRow key={title} accessibilityLabel={title} accessibilityHint={reason ?? undefined} accessibilityState={{ disabled: !!reason }}
+            disabled={!!reason} onPress={run} style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <AppIcon name={icon} size={19} color={reason ? theme.fg2 : theme.fg} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: reason ? theme.fg2 : theme.fg }}>{title}</Text>
+              {reason ? <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{reason}</Text> : null}
+            </View>
+          </PressableRow>
+        ))}
+      </BottomSheet>
+
+      <BottomSheet visible={modelChoiceOpen} title="モデルを変更" onClose={() => setModelChoiceOpen(false)}>
+        {([{
+          title: 'この会話だけ', icon: 'message-circle', hint: 'この会話のモデルを変更します',
+          run: () => { setModelChoiceOpen(false); openSessionModelPicker(); },
+        }, {
+          title: 'Agent の既定モデル', icon: 'bot', hint: '新しい会話から使われます',
+          run: () => { setModelChoiceOpen(false); navigation.navigate('ModelPicker', { scope: 'bot', profile }); },
+        }] as const).map(({ title, icon, hint, run }) => (
+          <PressableRow key={title} accessibilityLabel={title} accessibilityHint={hint} onPress={run}
+            style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <AppIcon name={icon} size={19} color={theme.fg} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{title}</Text>
+              <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{hint}</Text>
+            </View>
+          </PressableRow>
+        ))}
+      </BottomSheet>
+
       {toastNode}
     </View></ArtifactHost>
   );
