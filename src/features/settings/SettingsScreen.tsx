@@ -110,7 +110,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           <Separator />
           <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />
           <Separator />
-          <ListRow label="Rate Limits" onPress={() => navigation.navigate('RateLimits')} />
+          <ListRow label="Usage" onPress={() => navigation.navigate('Usage')} />
           <Separator />
           <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
         </Card>

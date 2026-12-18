@@ -9,12 +9,12 @@ import {
 import { enterDemoAccount } from '../src/storage/account-data';
 
 const defaults = ['agents', 'connectors'] as const;
-assert.deepEqual(FEATURE_IDS, ['agents', 'connectors', 'rateLimits', 'settings']);
+assert.deepEqual(FEATURE_IDS, ['agents', 'connectors', 'usage', 'settings']);
 assert.deepEqual(DEFAULT_HUB_CARD_ORDER, FEATURE_IDS);
 assert.deepEqual(DEFAULT_PINNED_TABS, defaults);
 for (const [feature, tab, hub] of [
   ['agents', 'Agents', 'HubAgents'], ['connectors', 'Connectors', 'HubConnectors'],
-  ['rateLimits', 'RateLimitsTab', 'HubRateLimits'], ['settings', 'SettingsTab', 'HubSettings'],
+  ['usage', 'UsageTab', 'HubUsage'], ['settings', 'SettingsTab', 'HubSettings'],
 ] as const) {
   assert.deepEqual(featureLink([feature], feature), { screen: tab, params: undefined });
   assert.deepEqual(featureLink([], feature), { screen: 'Hub', params: { screen: hub, params: undefined, initial: false } });
@@ -42,19 +42,28 @@ for (const oldDefault of [['chat', 'bots'], ['bots', 'chat']]) {
 }
 assert.deepEqual(normalizePinnedTabs(['chat', 'settings']), ['agents', 'settings']);
 assert.deepEqual(normalizePinnedTabs(['bots']), ['agents']);
-assert.deepEqual(normalizePinnedTabs(['settings', 'bots', 'chat', 'rateLimits']), ['settings', 'agents', 'rateLimits']);
+assert.deepEqual(normalizePinnedTabs(['settings', 'bots', 'chat', 'rateLimits']), ['settings', 'agents', 'usage']);
 assert.deepEqual(normalizePinnedTabs(['chat', 'unknown', 'chat']), ['agents']);
 assert.deepEqual(normalizePinnedTabs(['unknown', 7, null]), defaults);
-const full = ['agents', 'connectors', 'settings', 'rateLimits'] as const;
+// Rate Limits → Usage keeps the saved order and dedupes an old + new pair.
+assert.deepEqual(normalizePinnedTabs(['rateLimits']), ['usage']);
+assert.deepEqual(normalizePinnedTabs(['rateLimits', 'usage']), ['usage']);
+assert.deepEqual(normalizePinnedTabs(['usage', 'rateLimits', 'settings']), ['usage', 'settings']);
+assert.deepEqual(normalizePinnedTabs(['settings', 'rateLimits', 'agents']), ['settings', 'usage', 'agents']);
+assert.deepEqual(normalizePinnedTabs(['bots', 'chat', 'rateLimits']), ['agents', 'usage']);
+const full = ['agents', 'connectors', 'settings', 'usage'] as const;
 assert.deepEqual(normalizePinnedTabs(['chat', 'chat', 7, 'unknown', ...full, 'connectors']), full);
 assert.deepEqual(normalizeHubCardOrder(['settings', null, 'settings', 'bad', 'bots']),
-  ['settings', 'agents', 'connectors', 'rateLimits']);
-assert.deepEqual(normalizeHubCardOrder(['chat', 'settings']), ['agents', 'settings', 'connectors', 'rateLimits']);
+  ['settings', 'agents', 'connectors', 'usage']);
+assert.deepEqual(normalizeHubCardOrder(['chat', 'settings']), ['agents', 'settings', 'connectors', 'usage']);
+assert.deepEqual(normalizeHubCardOrder(['rateLimits', 'usage']), ['usage', 'agents', 'connectors', 'settings']);
+assert.deepEqual(normalizeHubCardOrder(['settings', 'rateLimits', 'agents']), ['settings', 'usage', 'agents', 'connectors']);
+assert.deepEqual(normalizeHubCardOrder(['agents', 'connectors', 'rateLimits', 'settings']), FEATURE_IDS);
 assert.deepEqual(normalizeHubCardOrder(normalizeHubCardOrder(['bots', 'chat'])), FEATURE_IDS);
 
 assert.deepEqual(pinFeature(defaults, 'settings'), ['agents', 'connectors', 'settings']);
 assert.deepEqual(pinFeature(defaults, 'agents'), defaults);
-assert.deepEqual(pinFeature(['agents', 'connectors', 'settings'], 'rateLimits'), full);
+assert.deepEqual(pinFeature(['agents', 'connectors', 'settings'], 'usage'), full);
 assert.deepEqual(pinFeature(full, 'connectors'), full);
 assert.deepEqual(unpinFeature(defaults, 'agents'), ['connectors']);
 assert.deepEqual(unpinFeature(['connectors'], 'connectors'), ['connectors']);
@@ -62,8 +71,8 @@ assert.deepEqual(replacePinned(['agents', 'connectors'], 'connectors', 'settings
 assert.deepEqual(replacePinned(full, 'agents', 'settings'), full);
 for (const id of FEATURE_IDS) assert.deepEqual(replacePinned(full, id, id), full);
 assert.deepEqual(moveItem([], 0, 5), []);
-assert.deepEqual(moveItem(full, -1, 99), ['connectors', 'settings', 'rateLimits', 'agents']);
-assert.deepEqual(full, ['agents', 'connectors', 'settings', 'rateLimits']);
+assert.deepEqual(moveItem(full, -1, 99), ['connectors', 'settings', 'usage', 'agents']);
+assert.deepEqual(full, ['agents', 'connectors', 'settings', 'usage']);
 
 const grid = (x: number, y: number) => dragSlotAt(x, y, 186.5, 120, 4);
 assert.equal(grid(-500, -500), 0);
@@ -84,7 +93,7 @@ for (const pinned of [1, 2, 3, 4]) {
 assert.deepEqual(cardMenu(['agents'], 'agents'), { kind: 'pinned', canUnpin: false, canReorder: true });
 assert.deepEqual(cardMenu(full, 'agents'), { kind: 'pinned', canUnpin: true, canReorder: true });
 assert.deepEqual(cardMenu(defaults, 'settings'), { kind: 'pin' });
-assert.deepEqual(cardMenu(['agents', 'connectors', 'settings'], 'rateLimits'), { kind: 'pin' });
+assert.deepEqual(cardMenu(['agents', 'connectors', 'settings'], 'usage'), { kind: 'pin' });
 // All four features pinned: every card is pinned, so there is no unpinned card, no replacement candidate and no
 // empty "replace a pinned tab" menu; pinning or replacing anything is a no-op.
 for (const id of FEATURE_IDS) {
@@ -99,7 +108,7 @@ assert.deepEqual(tabMenu(['agents', 'connectors', 'settings'], 'settings'), { ca
 for (const id of FEATURE_IDS) assert.equal(featureOfRoute(FEATURE_TAB_ROUTE[id]), id);
 assert.equal(featureOfRoute('Hub'), undefined);
 assert.deepEqual(visibleTabRoutes(defaults), ['Agents', 'Connectors', 'Hub']);
-assert.deepEqual(visibleTabRoutes(full), ['Agents', 'Connectors', 'SettingsTab', 'RateLimitsTab', 'Hub']);
+assert.deepEqual(visibleTabRoutes(full), ['Agents', 'Connectors', 'SettingsTab', 'UsageTab', 'Hub']);
 assert.equal(startupTabRoute([]), 'Agents');
 assert.equal(startupTabRoute(['connectors']), 'Connectors');
 assert.equal(startupTabRoute(full), 'Agents');

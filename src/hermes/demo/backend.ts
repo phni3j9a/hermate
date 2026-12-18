@@ -1,6 +1,9 @@
 // One disposable gateway per visit. No native modules, storage or transport fallback.
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
+import type {
+  UsageAnalyticsDailyRow, UsageAnalyticsModelRow, UsageAnalyticsResponse, UsageAnalyticsTotals,
+} from '../../features/usage/types';
 import {
   appendRow, bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
 } from './data';
@@ -60,6 +63,129 @@ function demoLimits() {
       gauges: [{ label: 'week', style: 'bar', left_fraction: 0.09, resets_at_ms: at + 86400000 },
         { label: 'month', style: 'bar', left_fraction: 0.58, resets_at_ms: at + 12 * 86400000 }] } },
   ];
+}
+
+const USAGE_PLANS: Record<string, { main: string[]; aux: string[] }> = {
+  default: { main: ['Luna Mini', 'Luna Plus'], aux: ['Opus'] },
+  'research-bot': { main: ['Luna Plus', 'Sonnet'], aux: ['Opus', 'Luna Mini'] },
+  'daily-helper': { main: ['Luna Mini'], aux: ['Sonnet'] },
+};
+
+function usageSeed(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function usageMix(seed: number, index: number): number {
+  let x = (seed + Math.imul(index + 1, 0x9e3779b1)) >>> 0;
+  x ^= x >>> 16; x = Math.imul(x, 0x85ebca6b);
+  x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35);
+  x ^= x >>> 16;
+  return x >>> 0;
+}
+
+function usageDay(base: Date, offset: number): string {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
+  return `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const roundCost = (value: number) => Math.round(value * 10_000) / 10_000;
+
+function demoUsageAnalytics(profile: string, days: number, nowMs = Date.now()): UsageAnalyticsResponse {
+  const plan = USAGE_PLANS[profile] ?? USAGE_PLANS.default;
+  const seed = usageSeed(profile);
+  const base = new Date(nowMs);
+  const daily: UsageAnalyticsDailyRow[] = [];
+  const totals: UsageAnalyticsTotals = {
+    total_input: 0, total_output: 0, total_cache_read: 0, total_reasoning: 0,
+    total_estimated_cost: 0, total_actual_cost: 0, total_sessions: 0, total_api_calls: 0,
+  };
+  type ModelAgg = { model: string; input: number; output: number; cost: number; sessions: number; apiCalls: number };
+  const aggregates = new Map<string, ModelAgg>(plan.main.map(model => [model, { model, input: 0, output: 0, cost: 0, sessions: 0, apiCalls: 0 }]));
+
+  for (let offset = days - 1; offset >= 0; offset--) {
+    // Deterministic zero-usage days are omitted from `daily` (except the newest day) to exercise gap filling.
+    if (offset > 0 && (offset + seed) % 6 === 2) continue;
+    const day = usageDay(base, offset);
+    const models = plan.main;
+    const r1 = usageMix(seed, offset * 11 + 1), r2 = usageMix(seed, offset * 11 + 2);
+    const r3 = usageMix(seed, offset * 11 + 3), r4 = usageMix(seed, offset * 11 + 4);
+    const sessions = Math.max(models.length, 1 + (r1 % 5));
+    const apiCalls = sessions * (1 + (r2 % 4)) + (r3 % 3);
+    const input = 2_400 + (r3 % 18_000);
+    const output = Math.round(input * (0.22 + (r4 % 25) / 100));
+    const cacheRead = Math.round(input * (0.2 + (r1 % 45) / 100));
+    const reasoning = Math.round(output * (0.08 + (r2 % 30) / 100));
+    const estimated = roundCost(input * 3.2e-6 + output * 15e-6 + cacheRead * 0.32e-6);
+    // Actual provider cost is reported on some days only; it is not added to the estimated cost.
+    const actual = r4 % 3 === 0 ? roundCost(estimated * 0.92) : 0;
+    daily.push({ day, input_tokens: input, output_tokens: output, cache_read_tokens: cacheRead,
+      reasoning_tokens: reasoning, estimated_cost: estimated, actual_cost: actual, sessions, api_calls: apiCalls });
+    totals.total_input = (totals.total_input ?? 0) + input;
+    totals.total_output = (totals.total_output ?? 0) + output;
+    totals.total_cache_read = (totals.total_cache_read ?? 0) + cacheRead;
+    totals.total_reasoning = (totals.total_reasoning ?? 0) + reasoning;
+    totals.total_estimated_cost = (totals.total_estimated_cost ?? 0) + estimated;
+    totals.total_actual_cost = (totals.total_actual_cost ?? 0) + actual;
+    totals.total_sessions = (totals.total_sessions ?? 0) + sessions;
+    totals.total_api_calls = (totals.total_api_calls ?? 0) + apiCalls;
+
+    if (models.length === 1) {
+      const agg = aggregates.get(models[0])!;
+      agg.input += input; agg.output += output; agg.cost += estimated; agg.sessions += sessions; agg.apiCalls += apiCalls;
+    } else {
+      const focus = usageMix(seed, offset * 11 + 5) % models.length;
+      const weights = models.map((_, i) => i === focus ? 50 + (r1 % 15) : 20 + ((i + r2) % 10));
+      const weightSum = weights.reduce((sum, w) => sum + w, 0);
+      const split = (total: number) => {
+        let left = total;
+        return weights.map((w, i) => {
+          if (i === models.length - 1) return left;
+          const part = Math.floor(total * w / weightSum);
+          left -= part;
+          return part;
+        });
+      };
+      const spread = (total: number) => {
+        const parts = models.map(() => 1);
+        let extra = total - models.length;
+        for (let i = 0; extra > 0; i++, extra--) parts[(focus + i) % models.length]++;
+        return parts;
+      };
+      const inputs = split(input), outputs = split(output);
+      const sessionSplits = spread(sessions), apiSplits = spread(apiCalls);
+      let costLeft = estimated;
+      models.forEach((model, i) => {
+        const agg = aggregates.get(model)!;
+        const cost = i === models.length - 1 ? Math.max(0, costLeft) : estimated * inputs[i] / input;
+        costLeft -= cost;
+        agg.input += inputs[i]; agg.output += outputs[i]; agg.cost += cost;
+        agg.sessions += sessionSplits[i]; agg.apiCalls += apiSplits[i];
+      });
+    }
+  }
+
+  const by_model: UsageAnalyticsModelRow[] = [...aggregates.values()].map(m => ({
+    model: m.model, input_tokens: m.input, output_tokens: m.output, estimated_cost: m.cost,
+    sessions: m.sessions, api_calls: m.apiCalls,
+  }));
+  // Auxiliary usage (vision/compression/...) is merged into `by_model` on the real server but never into the
+  // sessions-derived `daily` / `totals`, and `_merge_aux_into_by_model` never adds sessions: aux-only rows have 0.
+  plan.aux.forEach((model, i) => {
+    const r = usageMix(seed, 900 + i * 17);
+    const scale = days / 30;
+    const input = Math.max(1, Math.round((350 + (r % 900)) * scale));
+    const output = Math.max(1, Math.round((90 + ((r >>> 8) % 260)) * scale));
+    by_model.push({
+      model, input_tokens: input, output_tokens: output,
+      estimated_cost: roundCost(input * 2.1e-6 + output * 9e-6),
+      sessions: 0,
+      api_calls: Math.max(1, Math.round((2 + (r % 7)) * scale)),
+    });
+  });
+  by_model.sort((a, b) => ((b.input_tokens ?? 0) + (b.output_tokens ?? 0)) - ((a.input_tokens ?? 0) + (a.output_tokens ?? 0)));
+  return { daily, by_model, totals, period_days: days };
 }
 
 export class DemoBackend {
@@ -635,6 +761,12 @@ export class DemoBackend {
         : this.jobs.filter(j => j.profile === profile).map(j => this.jobRecord(j)));
       case '/api/cron/delivery-targets': return json({ targets: [] });
       case '/api/config': return json({ agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' } });
+      case '/api/analytics/usage': {
+        const rawDays = params.get('days');
+        const days = rawDays === null ? 30 : Number(rawDays);
+        if (!Number.isInteger(days) || days < 1 || days > 365) throw Object.assign(Error('HTTP 422'), { status: 422 });
+        return json(demoUsageAnalytics(profile || 'default', days));
+      }
       case '/api/env': return json({});
       case '/api/providers/oauth': return json({ providers: [] });
     }
