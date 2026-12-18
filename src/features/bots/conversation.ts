@@ -8,6 +8,11 @@ export type AgentConversation =
   | { kind: 'session'; profile: string; storedSessionId: string }
   | { kind: 'draft'; profile: string; draftId: string };
 
+export interface ConversationDraftModel {
+  model: string;
+  provider?: string;
+}
+
 export interface ConversationRouteParams {
   profile: string;
   sessionId?: string;
@@ -99,4 +104,23 @@ export function branchTitle(text: string): string {
 
 export function isCanonical(row: ProfileRow | undefined, id: string | null | undefined): boolean {
   return !!row && !!id && canonicalIds(row).includes(id);
+}
+
+/** The header's second line for a side chat / draft; null for main (one line as before). */
+export function conversationSubtitle(conversation: AgentConversation, title?: string | null): string | null {
+  if (conversation.kind === 'main') return null;
+  if (conversation.kind === 'draft') return '新しいサイドチャット';
+  const text = String(title ?? '').trim();
+  return text || 'サイドチャット';
+}
+
+/** A session title carried by a resume snapshot (`title` or `info.title`), when the gateway includes one. */
+export function snapshotTitle(snapshot: unknown): string | undefined {
+  if (!snapshot || typeof snapshot !== 'object') return undefined;
+  const snap = snapshot as Record<string, unknown>;
+  const info = snap.info && typeof snap.info === 'object' ? (snap.info as Record<string, unknown>) : undefined;
+  for (const value of [snap.title, info?.title]) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
 }

@@ -8,7 +8,7 @@ import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-
 import { accountKey } from '../../hermes/routines/routines-api';
 import type { HermesClient } from '../../hermes/transport/client';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
-import { liveBotSession } from '../bots/use-bot';
+import { holdsBotSession, liveBotSession } from '../bots/use-bot';
 import { answerApproval, answerClarify, fetchWaiting, fetchInbox, inboxProfiles, setInboxRead, type Held, type InboxChoice } from './inbox-api';
 import {
   needsAttention, overlayWrites, setReadLocal, unreadIds, type ApprovalCard, type InboxEntry,
@@ -27,8 +27,8 @@ export interface InboxSnapshot extends Awaited<ReturnType<typeof fetchWaiting>> 
 const COALESCE_MS = 1500;
 const EVENTS = ['sessions.changed', 'cron.changed', 'approval.cancelled'] as const;
 const POLL_MS = 30_000;
-/** An open Bot Chat keeps its subscription: the Inbox's temporary resume of the same session must not detach it. */
-export const heldByBotChat: Held = (profile, id) => liveBotSession.get(profile) === id;
+/** An open Bot Chat (main or side chat) keeps its subscription: the Inbox's temporary resume must not detach it. */
+export const heldByBotChat: Held = (profile, id) => holdsBotSession(profile, id) || liveBotSession.get(profile) === id;
 
 /** The store whose account set the Bot tab's dot, and its watch for that account leaving. */
 let dot: { owner: InboxStore; off: () => void } | null = null;

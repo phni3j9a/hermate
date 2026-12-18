@@ -4,8 +4,12 @@ import assert from 'node:assert/strict';
 import * as A from '../src/features/chat/logic/api';
 import {
   branchTitle, conversationDraftKey, conversationFromParams, conversationKey, conversationParams,
-  isCanonical, newDraftId, sameConversation, sideChatRows, type AgentConversation,
+  conversationSubtitle, isCanonical, newDraftId, sameConversation, sideChatRows, snapshotTitle,
+  type AgentConversation,
 } from '../src/features/bots/conversation';
+import {
+  baselineSessionSeen, EMPTY_LOCAL, markSessionSeen, otherSideChatActivity,
+} from '../src/hermes/bots/local-state';
 import { resolvePushTarget } from '../src/hermes/push/deep-link';
 import type { ProfileRow } from '../src/hermes/transport/client';
 
@@ -72,6 +76,32 @@ assert.equal(isCanonical(botRow, 'c-id'), true);
 assert.equal(isCanonical(botRow, 'c-tip'), true);
 assert.equal(isCanonical(botRow, 'side'), false);
 assert.equal(isCanonical(undefined, 'c-id'), false);
+
+// --- header subtitle / snapshot title ---
+assert.equal(conversationSubtitle(main, 'main title'), null);
+assert.equal(conversationSubtitle(draft), '新しいサイドチャット');
+assert.equal(conversationSubtitle(session, '  改善案  '), '改善案');
+assert.equal(conversationSubtitle(session, ''), 'サイドチャット');
+assert.equal(conversationSubtitle(session), 'サイドチャット');
+assert.equal(snapshotTitle({ title: ' 上 ' }), '上');
+assert.equal(snapshotTitle({ info: { title: '情報の題' } }), '情報の題');
+assert.equal(snapshotTitle({ info: { title: ' ' } }), undefined);
+assert.equal(snapshotTitle(null), undefined);
+
+// --- side-chat badge (other chat unread or running) ---
+const sideSession = { id: 's1', messageCount: 4 };
+let badgeState = baselineSessionSeen(EMPTY_LOCAL, 'haru', [
+  { id: 's1', messageCount: 4 },
+  { id: 's2', messageCount: 2, running: false },
+], 100);
+assert.equal(otherSideChatActivity(badgeState, 'haru', [sideSession, { id: 's2', messageCount: 2 }]), false);
+assert.equal(otherSideChatActivity(badgeState, 'haru', [sideSession, { id: 's2', messageCount: 2, running: true }]), true);
+assert.equal(otherSideChatActivity(badgeState, 'haru', [sideSession, { id: 's2', messageCount: 2, running: true }], 's2'), false);
+assert.equal(otherSideChatActivity(badgeState, 'haru', [{ id: 's1', messageCount: 5 }, { id: 's2', messageCount: 2 }], undefined), true);
+assert.equal(otherSideChatActivity(badgeState, 'haru', [{ id: 's1', messageCount: 5 }, { id: 's2', messageCount: 2 }], 's1'), false);
+badgeState = markSessionSeen(badgeState, 'haru', 's1', 5, 200);
+assert.equal(otherSideChatActivity(badgeState, 'haru', [{ id: 's1', messageCount: 5 }, { id: 's2', messageCount: 2 }]), false);
+assert.equal(otherSideChatActivity(badgeState, 'other', [{ id: 's1', messageCount: 5 }, { id: 's2', messageCount: 2 }]), false);
 
 // --- push deep links ---
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'haru', session_id: 'c-id' }, [botRow]),

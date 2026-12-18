@@ -81,6 +81,7 @@ export function baselineSeen(s: BotsLocalState, rows: ProfileRow[], now: number)
 /** A side-chat summary: accepts SessionSummary (camelCase) and raw session-list rows (snake_case). */
 export interface SessionSummaryLike {
   id?: string | null; session_id?: string | null; messageCount?: number | null; message_count?: number | null;
+  running?: boolean | null;
 }
 const sessionSummaryId = (x: SessionSummaryLike) =>
   (typeof x.id === 'string' && x.id) || (typeof x.session_id === 'string' && x.session_id) || '';
@@ -118,6 +119,16 @@ export function baselineSessionSeen(
   const marks = { ...current };
   for (const x of missing) marks[sessionSummaryId(x)] = { count: sessionSummaryCount(x), at: now };
   return { ...s, sessionSeen: { ...s.sessionSeen, [profile]: marks } };
+}
+/** True when a side chat other than `currentId` is unread or has a running turn (the sidebar button's dot). */
+export function otherSideChatActivity(
+  s: Pick<BotsLocalState, 'sessionSeen'>, profile: string, sessions: readonly SessionSummaryLike[],
+  currentId?: string | null,
+): boolean {
+  return sessions.some((x) => {
+    const id = sessionSummaryId(x);
+    return !!id && id !== currentId && (x.running === true || sessionUnread(s, profile, x) > 0);
+  });
 }
 export const LOCAL_KEY = BOTS_KEY;
 export interface KeyValueStore { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> }
