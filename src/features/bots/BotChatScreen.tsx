@@ -174,6 +174,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const switchTo = useCallback((next: AgentConversation, opts?: SwitchOptions) => {
     const nextArchived = next.kind === 'session' && !!opts?.archived;
     if (sameConversation(next, conversationRef.current) && nextArchived === archivedRef.current && !opts?.initialPrompt) return;
+    // a pending archived lookup belongs to the conversation we are leaving
+    ++checkSeq.current;
+    setChecking(false);
     conversationRef.current = next;
     archivedRef.current = nextArchived;
     setConversation(next);
@@ -242,8 +245,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     if (routeKey === lastRouteKey.current) return;
     lastRouteKey.current = routeKey;
     const next = conversationFromParams(route.params);
-    if (sameConversation(next, conversationRef.current)) return;
     const token = ++checkSeq.current;
+    if (sameConversation(next, conversationRef.current)) return setChecking(false);
     const apply = (isArchived: boolean) => {
       conversationRef.current = next;
       archivedRef.current = isArchived;
@@ -258,7 +261,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       if (next.kind === 'session' && !sideRowsRef.current.some((r) => r.id === next.storedSessionId)) void refreshSessions();
     };
     if (next.kind !== 'session') return apply(false);
-    if (sideRowsRef.current.some((r) => r.id === next.storedSessionId)) return apply(false);
+    // the active list can still carry pinned archived rows, so trust the row's own flag
+    const known = sideRowsRef.current.find((r) => r.id === next.storedSessionId);
+    if (known) return apply(known.archived === true);
     setChecking(true);
     void sessionArchived(client, next.storedSessionId, profile).catch(() => null).then((isArchived) => {
       if (token !== checkSeq.current) return;

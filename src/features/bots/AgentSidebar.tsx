@@ -274,7 +274,7 @@ function Drawer({ visible, onClose, profile, bot, conversation, archived, canoni
                       row={row}
                       current={row.id === currentId && !archived}
                       unread={sideRowUnread(local, profile, row, currentId)}
-                      onPress={go(() => onOpenSession(row.id))}
+                      onPress={go(() => onOpenSession(row.id, row.archived === true))}
                       onMenu={(anchor) => setMenu({ open: true, row, anchor })}
                       actions={activeActions}
                     />
