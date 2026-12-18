@@ -21,7 +21,9 @@ mock.module('@react-native-async-storage/async-storage', () => ({ default: {
 } }));
 const { DEFAULT_PREFS, getPrefs, loadPrefs, updatePrefs } = await import('../src/storage/prefs-store');
 assert.equal(DEFAULT_PREFS.onboardingSeen, false);
+assert.equal(DEFAULT_PREFS.liveAutoOpen, true);
 assert.equal((await loadPrefs()).onboardingSeen, false);
+assert.equal((await loadPrefs()).liveAutoOpen, true); // old stored prefs without the key get the default on
 const exitDemo = enterDemoAccount();
 await updatePrefs({ onboardingSeen: true });
 assert.equal(getPrefs().onboardingSeen, true);
