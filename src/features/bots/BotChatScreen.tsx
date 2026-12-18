@@ -25,7 +25,7 @@ import { useDraft, useReading } from '../../storage/use-drafts';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { useBrowserPreview } from '../browser/PreviewMiniBar';
@@ -680,6 +680,9 @@ function BotConversation({ navigation, conversation, archived, initialPrompt, in
         // Archived or test-guard read-only: no resume, read the stored transcript directly.
         if (g !== openSeq.current) return;
         id = targetStored ?? initialStored;
+        const meta = await sessionMeta(client, id, profile).catch(() => null);
+        if (g !== openSeq.current) return;
+        if (meta?.title) setSessionTitle(meta.title);
       } else {
         const row = (await client.refreshProfiles()).find((r) => r.name === profile);
         if (g !== openSeq.current) return;

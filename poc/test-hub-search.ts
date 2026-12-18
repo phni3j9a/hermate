@@ -65,10 +65,14 @@ assert(agent);
 const hit = (row: SessionSummary, extra: Partial<ChatHit> = {}): ChatHit =>
   ({ key: `${agent.row.name}:main`, agent, kind: 'main', row, archived: false, ...extra });
 const session = normalizeHttpSession({ id: 'a', title: ' ', snippet: '**>>>答え<<<**' });
-const untitled = chatResult(hit(session), '答え');
+const untitled = chatResult(hit(session, { kind: 'side', sessionId: 'a' }), '答え');
 assert.equal(untitled.title, '答え');
 assert.equal(untitled.snippet, undefined);
-assert.deepEqual(untitled.target, { profile: 'default', searchQuery: '答え' });
+assert.deepEqual(untitled.target, { profile: 'default', sessionId: 'a', searchQuery: '答え' });
+const mainInternal = chatResult(hit({ ...session, title: 'Bot Chat' }), '答え');
+assert.equal(mainInternal.title, 'メインチャット');
+assert.equal(mainInternal.snippet, session.preview);
+assert.deepEqual(mainInternal.target, { profile: 'default', searchQuery: '答え' });
 const pinned = chatResult(hit({ ...session, pinned: true, preview: '前'.repeat(30) + '答え' }, { kind: 'side', sessionId: 'a', archived: true }), '答え');
 assert.deepEqual(pinned.titleParts, [{ text: '…前前前前前前', hit: false }, { text: '答え', hit: true }]);
 assert.equal(pinned.snippet, undefined);

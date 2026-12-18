@@ -48,7 +48,7 @@ export async function liveRunning(t: ChatTransport, profile = chatProfile()) {
     v.sessions.flatMap((r) => [r.session_id, r.id].filter((id) => !!id).map((id) => [String(id), r.running === true] as const)),
   );
 }
-const PAGE_SIZE = 50;
+export const PAGE_SIZE = 50;
 export const SEARCH_LIMIT = 100;
 export const sessionsPath = (archived: boolean, limit: number, offset = 0, profile = chatProfile()) =>
   `/api/sessions?limit=${limit}&offset=${offset}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${encodeURIComponent(profile)}`;
@@ -206,21 +206,29 @@ export async function readChatSnapshot(t: ChatTransport, id: string, profile = c
     if (s.subscription_id) await detachChat(t, s.session_id, s.subscription_id, profile);
   }
 }
-/** One session's archived flag from the profile-scoped HTTP detail read; null when unavailable or missing. */
-export async function sessionArchived(t: ChatTransport, id: string, profile = chatProfile()): Promise<boolean | null> {
+/** One session's archived flag and title from the profile-scoped HTTP detail read. */
+export async function sessionMeta(
+  t: ChatTransport,
+  id: string,
+  profile = chatProfile(),
+): Promise<{ archived: boolean | null; title?: string }> {
   try {
     const r = await t.requestJson<Wire>(
       `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
     );
     const v = r?.archived;
-    if (typeof v === 'boolean') return v;
-    if (v === 0 || v === 1) return v === 1;
-    return null;
+    const archived = typeof v === 'boolean' ? v : v === 0 || v === 1 ? v === 1 : null;
+    const rawTitle = typeof r?.title === 'string' ? r.title.trim() : '';
+    return { archived, ...(rawTitle ? { title: rawTitle } : {}) };
   } catch (e) {
     const status = (e as { status?: number })?.status;
-    if (noHttp(e) || status === 404 || /HTTP 404/.test(String(e))) return null;
+    if (noHttp(e) || status === 404 || /HTTP 404/.test(String(e))) return { archived: null };
     throw e;
   }
+}
+/** One session's archived flag from the profile-scoped HTTP detail read; null when unavailable or missing. */
+export async function sessionArchived(t: ChatTransport, id: string, profile = chatProfile()): Promise<boolean | null> {
+  return (await sessionMeta(t, id, profile)).archived;
 }
 export type Fence = { revision?: number | null; generation?: number | null };
 async function counters(t: ChatTransport, id: string, profile = chatProfile()): Promise<Fence> {

@@ -3,7 +3,7 @@ import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { FeatureId } from '../../navigation/hub-layout';
 import { dayLabel, sessionTitle, snippetParts } from '../chat/logic/history';
-import type { ChatHit } from '../bots/search-logic';
+import { chatHitTitle, type ChatHit } from '../bots/search-logic';
 
 export const FILTERS = { all: 'すべて', agents: 'Agents', connectors: 'Connectors' } as const;
 export type Category = keyof typeof FILTERS;
@@ -24,9 +24,10 @@ export interface Results { data: Result[]; loading?: boolean; warning?: string }
 
 export function chatResult(hit: ChatHit, query: string): Result {
   const row = hit.row;
-  const named = !!row.title.trim();
+  const hitTitle = chatHitTitle(hit);
+  const named = !!hitTitle;
   const titleParts = named ? [] : snippetParts(row.preview, query, 6);
-  const title = sessionTitle({ title: row.title.replace(/>>>|<<</g, ''), preview: titleParts.map(p => p.text).join('') });
+  const title = sessionTitle({ title: hitTitle, preview: titleParts.map(p => p.text).join('') });
   const subtitle = [hit.agent.name, hit.archived ? 'アーカイブ' : '', row.pinned ? 'ピン留め' : '', dayLabel(row.lastActive)]
     .filter(Boolean).join('・');
   return {

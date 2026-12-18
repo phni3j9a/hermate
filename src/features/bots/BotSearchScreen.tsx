@@ -18,7 +18,7 @@ import { FaceCluster, useGroups } from '../groups/group-parts';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
-import { matchAgents, matchGroups, searchAgents, type ChatHit } from './search-logic';
+import { matchAgents, matchGroups, searchAgents, chatHitTitle, type ChatHit } from './search-logic';
 import { searchAgentChats } from './search-messages';
 
 function Section({ title }: { title: string }) {
@@ -123,7 +123,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
               </Text>
             ) : null}
             {msgs?.map((m) => {
-              const named = !!m.row.title.trim(), titleText = m.row.title.replace(/>>>|<<</g, '');
+              const titleText = chatHitTitle(m), named = !!titleText;
               const titleParts = named ? highlight(titleText, query) : [];
               const bodyParts = snippetParts(m.row.preview, query);
               const when = timeLabel(Math.floor(m.row.lastActive / 1000), now);

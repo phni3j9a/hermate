@@ -45,6 +45,11 @@ export interface ChatHit {
   archived: boolean;
 }
 
+/** Display title for a chat search hit: main chats never leak the internal "Bot Chat" title. */
+export function chatHitTitle(hit: Pick<ChatHit, 'kind' | 'row'>): string {
+  return hit.kind === 'main' ? 'メインチャット' : hit.row.title.replace(/>>>|<<</g, '').trim();
+}
+
 /** Routine runs never surface as chats (the sidebar drops `source: cron` rows the same way). */
 export const isCronSession = (row: Pick<SessionSummary, 'source'>) =>
   String(row.source ?? '').trim().toLowerCase() === 'cron';
