@@ -165,7 +165,7 @@ export function BotLivePanel(props: BotLivePanelProps) {
 
   // Compact header text: "ライブ · test2が操作中" -> "test2が操作中", "画面に接続中…" -> "接続中…" (a11y keeps the full label).
   const { head, tail } = splitLabel(viewer.label);
-  const compactLabel = (tail ?? head).replace(/^画面に/, '');
+  const compactLabel = tail ?? head.replace(/^画面に/, '');
   // Header pill only for non-you actions: connecting shows the header spinner, you-mode uses the footer.
   const headerAction = viewer.unavailable || viewer.restricted ? null
     : viewer.off ? <DockPill label="画面を起動" icon={Power} busy={viewer.busy} onPress={() => void viewer.start()} />
