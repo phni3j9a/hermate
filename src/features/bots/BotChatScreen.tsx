@@ -26,7 +26,7 @@ import { usePrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, setSessionReasoning, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { modelEfforts } from '../chat/logic/effort';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
@@ -75,7 +75,7 @@ import { orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { DetailTool, Loose } from './live-turn';
 import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
-import { clampedThinking, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
+import { clampedThinking, deferredMutation, modelHandoffMode, sheetAvailable, sessionModelPayload, sheetInfoOf, sheetScope, thinkingLabel, type SheetLiveInfo, type SheetScope } from './model-sheet';
 import { useModelThinkingSheet } from './useModelThinkingSheet';
 import { ModelThinkingSheet, ModelThinkingTrigger } from './ModelThinkingSheet';
 
@@ -1301,7 +1301,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   /** Draft `/model` 「この会話だけ」: remember the pick for the first send's session.create (no mutation yet).
    *  The current thinking is clamped to the new model and kept with it (#170). */
   const applyDraftModel = useCallback(async (nextModel: string, nextProvider: string) => {
-    if (!alive.current) return false;
+    if (!alive.current || sendLock.current) return false;
     const prev = draftModelRef.current ?? {};
     const opts = modelOptionsRef.current;
     const allowed = opts ? modelEfforts(opts, nextModel, nextProvider) : [];
@@ -1316,40 +1316,32 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [saveDraftModel, toast]);
 
   /** Session `/model` 「この会話だけ」: session.mutate model with the conversation's CAS fences, then refresh.
-   *  Clamp thinking to the new model and write the session-only reasoning if it changed (#170). */
+   *  The clamped thinking rides in the same model mutation (`payload.reasoning`), so the gateway commits both
+   *  atomically or defers the pick for the next turn while one is running (#170). */
   const applySessionModel = useCallback(async (nextModel: string, nextProvider: string) => {
     const id = sid.current;
     if (!alive.current || !id) return false;
-    const result = await mutateSession(client, id, 'model', { model: nextModel, provider: nextProvider },
+    const opts = modelOptionsRef.current;
+    const allowed = opts ? modelEfforts(opts, nextModel, nextProvider) : [];
+    const clamped = clampedThinking(reasoningRef.current, allowed, nextModel);
+    const result = await mutateSession(client, id, 'model', sessionModelPayload(nextModel, nextProvider, clamped),
       { revision: fence.current.revision, generation: fence.current.generation }, undefined, profile);
     if (!alive.current || sid.current !== id) return false;
     if (typeof result?.revision === 'number') fence.current.revision = result.revision;
     if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
+    if (deferredMutation(result)) {
+      // A running turn keeps its route: keep the previous model/thinking until session.info reports the pick landed.
+      toast('現在の応答が終わると、モデルと思考の変更が反映されます');
+      return true;
+    }
     setModel(nextModel); setProvider(nextProvider);
+    if (clamped) setSheetLive((prev) => ({ ...prev, reasoning: clamped }));
     await openRef.current();
     if (!alive.current || sid.current !== id) return true;
     // A resume snapshot that omits the model/provider must not blank the choice just applied.
     setModel(nextModel); setProvider(nextProvider);
-    const opts = modelOptionsRef.current;
-    const allowed = opts ? modelEfforts(opts, nextModel, nextProvider) : [];
-    const clamped = clampedThinking(reasoningRef.current, allowed, nextModel);
-    let effortFailed = false;
-    if (clamped) {
-      const before = reasoningRef.current;
-      setSheetLive((prev) => ({ ...prev, reasoning: clamped }));
-      try {
-        const r = await setSessionReasoning(client, id, clamped, { ...fence.current }, profile);
-        if (!alive.current || sid.current !== id) return true;
-        if (typeof r?.revision === 'number') fence.current.revision = r.revision;
-        if (typeof r?.execution_generation === 'number') fence.current.generation = r.execution_generation;
-      } catch {
-        if (!alive.current || sid.current !== id) return true;
-        setSheetLive((prev) => ({ ...prev, reasoning: before ?? undefined }));
-        effortFailed = true;
-      }
-    }
-    toast(effortFailed ? 'モデルは変更しました。思考の設定は変更できませんでした'
-      : `この会話のモデルを ${shortModelName(nextModel)} に変更しました${clamped ? `、思考を ${thinkingLabel(clamped)} に変更しました` : ''}`);
+    if (clamped) setSheetLive((prev) => ({ ...prev, reasoning: clamped }));
+    toast(`この会話のモデルを ${shortModelName(nextModel)} に変更しました${clamped ? `、思考を ${thinkingLabel(clamped)} に変更しました` : ''}`);
     return true;
   }, [client, profile, toast]);
 
@@ -1357,8 +1349,15 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const openSessionModelPicker = useCallback(() => {
     if (!alive.current) return;
     const isDraftNow = startedAsDraft && !promoted.current && !sid.current;
-    setSessionModelSwitch(async (nextModel, nextProvider) =>
-      isDraftNow ? applyDraftModel(nextModel, nextProvider) : (isMain ? false : applySessionModel(nextModel, nextProvider)));
+    setSessionModelSwitch(async (nextModel, nextProvider) => {
+      if (!alive.current) return false;
+      // Re-check on return: the picker may have been open across the draft's promotion (or its first send).
+      const mode = modelHandoffMode({
+        startedAsDraft, promoted: promoted.current, hasSession: !!sid.current, isMain, sending: sendLock.current,
+      });
+      if (mode === 'refuse') return false;
+      return mode === 'draft' ? applyDraftModel(nextModel, nextProvider) : applySessionModel(nextModel, nextProvider);
+    });
     try {
       navigation.navigate('ModelPicker', {
         scope: 'session',
@@ -1375,7 +1374,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // #170: Model & Thinking sheet controller; rendering is the sheet component's job (this function renders nothing).
   const modelSheet = useModelThinkingSheet({
     scope: sheetScopeNow,
-    available: writable && !edit && phase === 'ready',
+    available: sheetAvailable({ writable, editing: !!edit, ready: phase === 'ready',
+      draftCreating: startedAsDraft && !promoted.current && sending }),
     profile,
     sessionId: runtimeSessionId ?? sid.current ?? null,
     model,

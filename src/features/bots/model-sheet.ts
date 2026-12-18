@@ -10,6 +10,8 @@ import {
 import { capabilitiesForModel, clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { resolveProvider, usableModels } from '../chat/logic/model-list';
 
+export { clampedThinking } from '../chat/logic/effort';
+
 /** Where a conversation's model/thinking writes go: main = Agent default; side/draft = this conversation only. */
 export type SheetScope = 'agent' | 'session' | 'draft';
 
@@ -17,6 +19,47 @@ export type SheetScope = 'agent' | 'session' | 'draft';
 export function sheetScope(kind: 'main' | 'session' | 'draft'): SheetScope {
   return kind === 'main' ? 'agent' : kind === 'session' ? 'session' : 'draft';
 }
+
+/** Whether the sheet can accept writes: hidden while a draft's first send is creating its session, since draft
+ *  changes made in that window would be lost before session.create reads them. */
+export function sheetAvailable(s: {
+  writable: boolean;
+  editing: boolean;
+  ready: boolean;
+  draftCreating: boolean;
+}): boolean {
+  return s.writable && !s.editing && s.ready && !s.draftCreating;
+}
+
+export type HandoffMode = 'draft' | 'session' | 'refuse';
+
+/** Where a `/model` picker handoff writes, re-checked when the pick returns: a draft promoted while the picker was
+ *  open applies to its side session; a draft still creating its session refuses rather than lose the change. */
+export function modelHandoffMode(s: {
+  startedAsDraft: boolean;
+  promoted: boolean;
+  hasSession: boolean;
+  isMain: boolean;
+  sending: boolean;
+}): HandoffMode {
+  if (s.startedAsDraft && !s.promoted && !s.hasSession) return s.sending ? 'refuse' : 'draft';
+  return s.isMain ? 'refuse' : 'session';
+}
+
+/** Side-session model mutation payload: the clamped thinking rides in the same `session.mutate` model request
+ *  (the gateway's ModelPick accepts `payload.reasoning` and commits both atomically). */
+export function sessionModelPayload(
+  model: string,
+  provider: string,
+  clamped?: ReasoningLevel | null,
+): { model: string; provider: string; reasoning?: string } {
+  return { model, provider, ...(clamped ? { reasoning: toHermesEffort(clamped) } : {}) };
+}
+
+/** A `session.mutate` answer with status 'deferred' only queued the pick for the next turn boundary: a running
+ *  turn keeps its route, so the client must keep the previous display until session.info reports the commit. */
+export const deferredMutation = (result: { status?: unknown } | null | undefined): boolean =>
+  result?.status === 'deferred';
 
 export const SHEET_SCOPE_LABEL: Record<SheetScope, string> = {
   agent: 'Agent 既定',
@@ -58,19 +101,6 @@ export function toggledThinking(
   return canTurnThinkingOff(allowed) ? 'off' : null;
 }
 
-/**
- * The thinking level to write after switching to a new model, or null when the current level already fits
- * (or is unknown / the model takes no levels). Matches the saveDefaultModel clamp-on-model-change rule.
- */
-export function clampedThinking(
-  current: ReasoningLevel | null | undefined,
-  allowed: readonly ReasoningLevel[],
-  model?: string | null,
-): ReasoningLevel | null {
-  if (current == null || !allowed.length) return null;
-  const next = clampEffortToModel(current, allowed, model);
-  return next === current ? null : next;
-}
 
 /** Fast is on for 'fast' or 'ultrafast'; a live `fast` boolean wins when present. */
 export const isFastTier = (tier: string | null | undefined): boolean => {
@@ -105,18 +135,68 @@ export function fastChip(
 export type ApproveChip = {
   yolo: boolean;
   mode?: string;
+  /** Whether the live session's Approve state has been confirmed (false until `config.get yolo` answers). */
+  known: boolean;
   available: boolean;
-  reason?: 'draft';
+  reason?: 'draft' | 'unknown';
 };
 
-/** Approve (session-scoped YOLO) availability: drafts cannot toggle it until the session exists. */
+/** Approve (session-scoped YOLO) availability: drafts cannot toggle it until the session exists, and a live
+ *  session's toggle stays disabled until `config.get yolo` confirms its state (a snapshot's yolo can read false
+ *  after a gateway restart while the persisted bypass is still on). */
 export function approveChip(
   scope: SheetScope,
   yolo?: boolean | null,
   mode?: string | null,
+  known = true,
 ): ApproveChip {
-  const base = { yolo: yolo === true, ...(mode ? { mode } : {}) };
-  return scope === 'draft' ? { ...base, available: false, reason: 'draft' } : { ...base, available: true };
+  const confirmed = scope !== 'draft' && known === true;
+  const base = { yolo: yolo === true, known: confirmed, ...(mode ? { mode } : {}) };
+  if (scope === 'draft') return { ...base, available: false, reason: 'draft' };
+  if (!confirmed) return { ...base, available: false, reason: 'unknown' };
+  return { ...base, available: true };
+}
+
+/** Confirmation state of the session-scoped Approve toggle. Each open starts a new probe (unknown until it answers);
+ *  a local write or newer open invalidates older probe answers so they never overwrite a newer local write. */
+export interface ApproveProbeState {
+  token: number;
+  sessionId: string | null;
+  known: boolean;
+}
+export const UNKNOWN_APPROVE: ApproveProbeState = { token: 0, sessionId: null, known: false };
+
+export function resetApproveProbe(state: ApproveProbeState): ApproveProbeState {
+  return { token: state.token + 1, sessionId: null, known: false };
+}
+
+export function startApproveProbe(
+  state: ApproveProbeState,
+  sessionId: string | null,
+): { state: ApproveProbeState; token: number } {
+  const token = state.token + 1;
+  return { state: { token, sessionId, known: false }, token };
+}
+
+/** A probe answer only lands for the still-current token and session; null/failure or a newer write leaves it unknown. */
+export function settleApproveProbe(
+  state: ApproveProbeState,
+  token: number,
+  sessionId: string | null,
+  value: boolean | null,
+): ApproveProbeState {
+  if (token !== state.token || sessionId !== state.sessionId || sessionId === null || value === null) return state;
+  return { ...state, known: true };
+}
+
+/** A local Approve write confirms the state and invalidates any probe older than it. */
+export function confirmApproveWrite(state: ApproveProbeState, sessionId: string | null): ApproveProbeState {
+  if (!sessionId) return state;
+  return { token: state.token + 1, sessionId, known: true };
+}
+
+export function invalidateApproveProbe(state: ApproveProbeState): ApproveProbeState {
+  return { ...state, token: state.token + 1 };
 }
 
 export interface FavoriteRow {
@@ -237,6 +317,8 @@ export interface ModelSheetViewInput {
   fast?: boolean | null;
   serviceTier?: string | null;
   yolo?: boolean | null;
+  /** Whether the live Approve state was confirmed by `config.get yolo`; omitted → known outside drafts. */
+  yoloKnown?: boolean;
   approvalMode?: string | null;
   favorites: readonly ModelRef[];
   /** Draft only: whether the draft has a local model/thinking override to clear. */
@@ -264,7 +346,7 @@ export function buildModelSheetView(input: ModelSheetViewInput): ModelSheetView 
 
   const capabilities = options ? capabilitiesForModel(options, model, provider) : null;
   const fast = fastChip(capabilities, scope, input.fast, input.serviceTier);
-  const approve = approveChip(scope, input.yolo, input.approvalMode);
+  const approve = approveChip(scope, input.yolo, input.approvalMode, input.yoloKnown ?? scope !== 'draft');
   const favorites = favoriteRows(options, input.favorites, { model, provider });
 
   const canResetToAgentDefault = scope === 'draft' ? !!input.hasDraftOverride

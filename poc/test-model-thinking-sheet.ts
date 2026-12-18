@@ -3,9 +3,12 @@
 // Fast/Approve availability (capabilities, draft) and the exact config/session.mutate wire shapes.
 import assert from 'node:assert/strict';
 import {
-  approveChip, buildModelSheetView, canTurnThinkingOff, clampedThinking, fastChip, fastOn, favoriteRows,
-  restoredThinking, sheetInfoOf, sheetScope, thinkingLabel, thinkingOn, toggledThinking,
+  approveChip, buildModelSheetView, canTurnThinkingOff, clampedThinking, confirmApproveWrite, deferredMutation,
+  fastChip, fastOn, favoriteRows, modelHandoffMode, resetApproveProbe, restoredThinking, sessionModelPayload,
+  settleApproveProbe, sheetAvailable, sheetInfoOf, sheetScope, startApproveProbe, thinkingLabel, thinkingOn,
+  toggledThinking, UNKNOWN_APPROVE,
 } from '../src/features/bots/model-sheet';
+import { saveAgentModel } from '../src/features/chat/logic/agent-model';
 import {
   getSessionFast, getSessionYolo, parseReasoningLevel, setSessionReasoning, setSessionServiceTier, setSessionYolo,
   type ChatTransport,
@@ -101,10 +104,34 @@ assert.equal(fastOn(true, 'normal'), true);
 assert.equal(fastOn(undefined, 'fast'), true);
 assert.equal(fastOn(undefined, 'normal'), false);
 
-assert.deepEqual(approveChip('session', false, 'manual'), { yolo: false, mode: 'manual', available: true });
-assert.deepEqual(approveChip('agent', true, 'smart'), { yolo: true, mode: 'smart', available: true });
-assert.deepEqual(approveChip('session', undefined, undefined), { yolo: false, available: true });
-assert.deepEqual(approveChip('draft', true, 'manual'), { yolo: true, mode: 'manual', available: false, reason: 'draft' });
+assert.deepEqual(approveChip('session', false, 'manual'), { yolo: false, known: true, mode: 'manual', available: true });
+assert.deepEqual(approveChip('agent', true, 'smart'), { yolo: true, known: true, mode: 'smart', available: true });
+assert.deepEqual(approveChip('session', undefined, undefined), { yolo: false, known: true, available: true });
+assert.deepEqual(approveChip('draft', true, 'manual'), { yolo: true, known: false, mode: 'manual', available: false, reason: 'draft' });
+// Unconfirmed Approve (after opening / gateway restart) is unknown and disabled, never asserted off.
+assert.deepEqual(approveChip('session', false, 'manual', false),
+  { yolo: false, known: false, mode: 'manual', available: false, reason: 'unknown' });
+assert.deepEqual(approveChip('agent', true, 'manual', false),
+  { yolo: true, known: false, mode: 'manual', available: false, reason: 'unknown' });
+
+// --- Approve probe sequencing: each open starts a new unknown probe; stale answers never overwrite a newer write.
+{
+  let probe = resetApproveProbe(UNKNOWN_APPROVE);
+  assert.equal(probe.known, false);
+  const started = startApproveProbe(probe, 'sid');
+  probe = started.state;
+  assert.equal(probe.known, false);
+  assert.equal(probe.sessionId, 'sid');
+  assert.deepEqual(settleApproveProbe(probe, started.token, 'sid', true), { ...probe, known: true });
+  assert.equal(settleApproveProbe(probe, started.token, 'sid', null).known, false); // failed/unknown query stays unknown
+  assert.equal(settleApproveProbe(probe, started.token, 'other', true).known, false); // another session's answer ignored
+  const newer = startApproveProbe(probe, 'sid'); // a newer open/query invalidates the old token
+  assert.equal(settleApproveProbe(newer.state, started.token, 'sid', true).known, false);
+  const written = confirmApproveWrite(newer.state, 'sid'); // local write confirms and invalidates the in-flight probe
+  assert.equal(written.known, true);
+  assert.equal(settleApproveProbe(written, newer.token, 'sid', false).known, true);
+  assert.equal(settleApproveProbe(written, newer.token, 'sid', false).token, written.token);
+}
 
 // --- live info parsing (snapshot info / session.info payload) ---
 assert.deepEqual(sheetInfoOf({
@@ -150,7 +177,7 @@ assert.equal(draftView.thinking.on, true);
 assert.equal(draftView.thinking.canToggle, true); // 'off' is allowed
 assert.equal(draftView.thinking.labelOf('medium'), '中');
 assert.deepEqual(draftView.fast, { on: false, available: false, reason: 'draft' });
-assert.deepEqual(draftView.approve, { yolo: false, mode: 'manual', available: false, reason: 'draft' });
+assert.deepEqual(draftView.approve, { yolo: false, known: false, mode: 'manual', available: false, reason: 'draft' });
 assert.equal(draftView.favorites[0].selected, true);
 assert.equal(draftView.canResetToAgentDefault, false);
 assert.equal(draftView.resetPinsAgentDefault, false);
@@ -168,7 +195,7 @@ assert.equal(draftOverrideView.thinking.on, false);
 assert.equal(draftOverrideView.thinking.canToggle, true); // OFF→ON available even without 'off' in levels
 assert.deepEqual(draftOverrideView.triggerLabel, { model: 'kimi-k3' });
 assert.equal(draftOverrideView.fast, undefined); // kimi-k3 has fast: false
-assert.deepEqual(draftOverrideView.approve, { yolo: false, available: false, reason: 'draft' }); // unknown mode omitted
+assert.deepEqual(draftOverrideView.approve, { yolo: false, known: false, available: false, reason: 'draft' }); // unknown mode omitted
 
 // Side session equal to the Agent default: nothing to reset, reset still pins (UI wording flag).
 const sessionSame = buildModelSheetView({
@@ -179,7 +206,7 @@ assert.equal(sessionSame.current.isAgentDefault, true);
 assert.equal(sessionSame.canResetToAgentDefault, false);
 assert.equal(sessionSame.resetPinsAgentDefault, true);
 assert.deepEqual(sessionSame.fast, { on: true, available: true });
-assert.deepEqual(sessionSame.approve, { yolo: true, mode: 'manual', available: true });
+assert.deepEqual(sessionSame.approve, { yolo: true, known: true, mode: 'manual', available: true });
 
 // Side session on another model can reset; a reasoning-disabled model has unsupported thinking + no Fast.
 const sessionOther = buildModelSheetView({
@@ -209,6 +236,105 @@ assert.equal(noOffView.current.isAgentDefault, true);
 assert.equal(noOffView.scopeLabel, 'Agent 既定');
 assert.equal(noOffView.canResetToAgentDefault, false);
 assert.equal(noOffView.resetPinsAgentDefault, false);
+
+// Unknown live Approve state (before `config.get yolo` answers) is exposed as known:false and disabled.
+const unknownApproveView = buildModelSheetView({
+  scope: 'session', options: sheetOptions, current: agentDefault, agentDefault, reasoning: 'medium',
+  yolo: false, yoloKnown: false, approvalMode: 'manual', favorites: [],
+});
+assert.deepEqual(unknownApproveView.approve,
+  { yolo: false, known: false, mode: 'manual', available: false, reason: 'unknown' });
+const knownOffApproveView = buildModelSheetView({
+  scope: 'session', options: sheetOptions, current: agentDefault, agentDefault, reasoning: 'medium',
+  yolo: false, yoloKnown: true, approvalMode: 'manual', favorites: [],
+});
+assert.deepEqual(knownOffApproveView.approve,
+  { yolo: false, known: true, mode: 'manual', available: true });
+
+// --- draft write window + /model handoff re-check (#170 finding 4) ---
+assert.equal(sheetAvailable({ writable: true, editing: false, ready: true, draftCreating: false }), true);
+assert.equal(sheetAvailable({ writable: true, editing: false, ready: true, draftCreating: true }), false);
+assert.equal(sheetAvailable({ writable: false, editing: false, ready: true, draftCreating: false }), false);
+assert.equal(modelHandoffMode({ startedAsDraft: true, promoted: false, hasSession: false, isMain: false, sending: false }), 'draft');
+assert.equal(modelHandoffMode({ startedAsDraft: true, promoted: false, hasSession: false, isMain: false, sending: true }), 'refuse');
+assert.equal(modelHandoffMode({ startedAsDraft: true, promoted: true, hasSession: true, isMain: false, sending: true }), 'session');
+assert.equal(modelHandoffMode({ startedAsDraft: false, promoted: false, hasSession: true, isMain: false, sending: false }), 'session');
+assert.equal(modelHandoffMode({ startedAsDraft: false, promoted: false, hasSession: true, isMain: true, sending: false }), 'refuse');
+
+// --- side-session model mutation carries the clamped thinking in one payload; deferred answers are not applied yet ---
+assert.deepEqual(sessionModelPayload('kimi-k3', 'other', 'high'), { model: 'kimi-k3', provider: 'other', reasoning: 'high' });
+assert.deepEqual(sessionModelPayload('kimi-k3', 'other', 'off'), { model: 'kimi-k3', provider: 'other', reasoning: 'none' });
+assert.deepEqual(sessionModelPayload('claude-opus-4.6', 'anthropic', null), { model: 'claude-opus-4.6', provider: 'anthropic' });
+assert.equal(deferredMutation({ status: 'deferred' }), true);
+assert.equal(deferredMutation({ status: 'applied' }), false);
+assert.equal(deferredMutation(null), false);
+
+// --- shared Agent model save (sheet + bot-scope ModelPicker): clamp, lookup, rollback, confirm flow ---
+{
+  const agentCalls: unknown[][] = [];
+  let reasoning = 'xhigh';
+  let confirmNext = false;
+  let failReasoningWrite = false;
+  const agentClient = {
+    async readRpc(...args: unknown[]) {
+      agentCalls.push(['read', ...args]);
+      const params = args[1] as { key?: string };
+      if (params?.key === 'reasoning') return { value: reasoning };
+      throw Error('unexpected read');
+    },
+    async writeRpc(...args: unknown[]) {
+      agentCalls.push(['write', ...args]);
+      const [method, params] = args as [string, Record<string, unknown>];
+      if (method === 'profiles.configure') {
+        if (confirmNext) return { confirm_required: true, confirm_message: 'expensive model' };
+        return { applied: { model: true } };
+      }
+      if (method === 'config.set') {
+        if (failReasoningWrite) throw Error('write failed');
+        reasoning = String(params.value);
+        return { key: 'reasoning', value: reasoning, scope: 'global' };
+      }
+      throw Error(`unexpected write ${method}`);
+    },
+  } as unknown as ChatTransport;
+  const options = sheetOptions;
+  // Confirm-required: nothing else is read or written.
+  confirmNext = true;
+  const confirmResult = await saveAgentModel(agentClient, 'bot', { model: 'claude-opus-4.6', provider: 'anthropic' }, options, { sessionId: 's1' });
+  assert.deepEqual(confirmResult, { ok: false, confirmRequired: true, confirmMessage: 'expensive model' });
+  assert.deepEqual(agentCalls.map((c) => c[1]), ['profiles.configure']);
+  agentCalls.length = 0;
+  confirmNext = false;
+  // The picker path looks the current level up with the live session id, clamps xhigh -> high and writes it once.
+  const saved = await saveAgentModel(agentClient, 'bot', { model: 'claude-opus-4.6', provider: 'anthropic' }, options, { sessionId: 's1' });
+  assert.deepEqual(saved, { ok: true, clamped: 'high', effortFailed: false });
+  assert.deepEqual(agentCalls, [
+    ['write', 'profiles.configure', { name: 'bot', model: 'claude-opus-4.6', provider: 'anthropic' }],
+    ['read', 'config.get', { key: 'reasoning', profile: 'bot', session_id: 's1' }],
+    ['write', 'config.set', { key: 'reasoning', value: 'high', scope: 'global', profile: 'bot', session_id: 's1' }],
+  ]);
+  agentCalls.length = 0;
+  // Sheet path passes the known live level; a failed reasoning write rolls back via the callback.
+  reasoning = 'xhigh';
+  const writes: string[] = [];
+  failReasoningWrite = true;
+  const failed = await saveAgentModel(agentClient, 'bot', { model: 'claude-opus-4.6', provider: 'anthropic' }, options, {
+    sessionId: 's1', currentReasoning: 'xhigh',
+    onReasoningWrite: (l) => writes.push(`write:${l}`),
+    onReasoningRollback: (p) => writes.push(`rollback:${p}`),
+  });
+  assert.deepEqual(failed, { ok: true, clamped: 'high', effortFailed: true });
+  assert.deepEqual(writes, ['write:high', 'rollback:xhigh']);
+  assert.equal(agentCalls.some((c) => c[1] === 'config.get'), false); // known current level skips the lookup
+  failReasoningWrite = false;
+  // Already-allowed level: no reasoning write, no rollback.
+  agentCalls.length = 0;
+  const already = await saveAgentModel(agentClient, 'bot', { model: 'claude-opus-4.6', provider: 'anthropic' }, options, {
+    sessionId: 's1', currentReasoning: 'high',
+  });
+  assert.deepEqual(already, { ok: true, clamped: null, effortFailed: false });
+  assert.deepEqual(agentCalls.map((c) => c[1]), ['profiles.configure']);
+}
 
 // --- API wrappers: exact session.mutate / config.get / config.set shapes ---
 let reply: unknown = {};

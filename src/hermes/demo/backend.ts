@@ -257,8 +257,9 @@ export class DemoBackend {
     if (!copied.length) throw Error('invalid_params');
     const requested = typeof data.title === 'string' ? data.title.trim() : '';
     const title = requested || (c.title.trim() ? `${c.title.trim()} の分岐` : '分岐したチャット');
+    // The route (model/provider/thinking) carries over; session-only Fast and YOLO do not (as on the gateway).
     const child = conversation('demo-branch-' + ++this.serial, title, [], c.profile, false, 0,
-      { provider: c.provider, reasoning: c.reasoning, serviceTier: c.serviceTier, yolo: c.yolo });
+      { provider: c.provider, reasoning: c.reasoning });
     child.model = c.model;
     child.started_at = typeof copied[0].timestamp === 'number' ? copied[0].timestamp : now();
     child.messages.splice(0, child.messages.length, ...copied);
@@ -428,6 +429,8 @@ export class DemoBackend {
             if (typeof data.model !== 'string' || !data.model.trim()) return unavailable();
             c.model = data.model;
             if (typeof data.provider === 'string' && data.provider) c.provider = data.provider;
+            // Like the gateway's ModelPick.reasoning: a thinking level picked with the model commits with it.
+            if (typeof data.reasoning === 'string' && data.reasoning) c.reasoning = data.reasoning;
             break;
           }
           case 'reasoning': {

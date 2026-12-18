@@ -65,12 +65,12 @@ function EffortSteps({ thinking, onChange, pending }: { thinking: ThinkingState;
 
 function QuickChip({ icon, title, label, state, on, onPress, pending, reason }: {
   icon: BotIconName; title: string; label: string; state: string; on: boolean; onPress(): void; pending: boolean;
-  reason?: 'draft' | 'unsupported';
+  reason?: 'draft' | 'unsupported' | 'unknown';
 }) {
   const { theme } = useTheme();
   const { fontScale } = useWindowDimensions();
   const disabled = pending || !!reason;
-  const detail = reason === 'draft' ? '送信後に設定' : reason ? '非対応' : state;
+  const detail = reason === 'draft' ? '送信後に設定' : reason === 'unknown' ? '確認中' : reason ? '非対応' : state;
   const active = on && !reason;
   return (
     <Tap accessibilityRole="switch" accessibilityLabel={`${label}、${detail}`} accessibilityState={{ checked: on, disabled }}
@@ -92,15 +92,16 @@ function QuickChips({ sheet }: { sheet: Sheet }) {
   const { theme } = useTheme();
   const { thinking, fast, approve, actions, pending } = sheet;
   if (!thinking.canToggle && !fast && !approve) return null;
-  const approval = approve?.yolo ? '自動承認' : approve?.mode === 'manual' ? '手動' : approve?.mode === 'smart' ? 'スマート' : approve?.mode ?? 'オフ';
+  const approved = !!approve?.known && approve.yolo;
+  const approval = !approve?.known ? '確認中' : approve.yolo ? '自動承認' : approve.mode === 'manual' ? '手動' : approve.mode === 'smart' ? 'スマート' : approve.mode ?? 'オフ';
   return <View style={{ gap: 8 }}>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {thinking.canToggle && <QuickChip icon="brain" title="思考" label="思考" state={thinking.on ? 'オン' : 'オフ'}
         on={thinking.on} pending={pending} onPress={actions.toggleThinking} />}
       {fast && <QuickChip icon="zap" title="Fast" label="この会話の高速処理" state={fast.on ? '優先' : 'オフ'}
         on={fast.on} reason={fast.available ? undefined : fast.reason ?? 'unsupported'} pending={pending} onPress={actions.toggleFast} />}
-      {approve && <QuickChip icon={approve.yolo ? 'shield-alert' : 'shield-check'} title="Approve" label="この会話のツール承認" state={approval}
-        on={approve.yolo} reason={approve.available ? undefined : approve.reason ?? 'unsupported'} pending={pending} onPress={actions.toggleYolo} />}
+      {approve && <QuickChip icon={approved ? 'shield-alert' : 'shield-check'} title="Approve" label="この会話のツール承認" state={approval}
+        on={approved} reason={approve.available ? undefined : approve.reason ?? 'unsupported'} pending={pending} onPress={actions.toggleYolo} />}
     </View>
     {sheet.scope === 'agent' && (fast || approve) ? <Text style={{ paddingHorizontal: 4, ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
       {[fast && 'Fast', approve && 'Approve'].filter(Boolean).join(' と ')} はこの会話だけに適用されます。

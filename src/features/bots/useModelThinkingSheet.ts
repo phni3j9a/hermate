@@ -5,18 +5,19 @@ import type { ModelOptionsResult } from '../../hermes/vendor/gateway-contract.ge
 import type { ModelRef } from '../../storage/model-ref';
 import type { ReasoningLevel } from '../../storage/prefs-store';
 import {
-  getProfileReasoning, getSessionFast, getSessionYolo, setBotModel, setProfileReasoning, setSessionReasoning,
+  getProfileReasoning, getSessionFast, getSessionYolo, setProfileReasoning, setSessionReasoning,
   setSessionServiceTier, setSessionYolo, shortModelName, type ChatTransport,
 } from '../chat/logic/api';
+import { saveAgentModel } from '../chat/logic/agent-model';
 import { resolveBotModel } from '../chat/logic/bot-model';
-import { modelEfforts } from '../chat/logic/effort';
 import { resolveProvider } from '../chat/logic/model-list';
 import { friendlyError } from '../chat/thread/format';
 import { guardMessage } from './guard-message';
 import type { ConversationDraftModel } from './conversation';
 import {
-  buildModelSheetView, clampedThinking, thinkingLabel, toggledThinking,
-  type ModelThinkingSheet, type SheetConfirm, type SheetLiveInfo, type SheetScope,
+  buildModelSheetView, confirmApproveWrite, invalidateApproveProbe, resetApproveProbe, settleApproveProbe,
+  startApproveProbe, thinkingLabel, toggledThinking,
+  type ApproveProbeState, type ModelThinkingSheet, type SheetConfirm, type SheetLiveInfo, type SheetScope,
 } from './model-sheet';
 import { liveBotSession } from './use-bot';
 
@@ -92,11 +93,22 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
   liveRef.current = live;
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const [yoloKnown, setYoloKnown] = useState(false);
+  const [probeNonce, setProbeNonce] = useState(0);
+  const probeRef = useRef<ApproveProbeState>({ token: 0, sessionId: null, known: false });
+  const fastProbeSeq = useRef(0);
 
   const pending = busy > 0;
 
   const setOpen = useCallback((next: boolean) => {
     if (!next) setConfirm(null);
+    if (next) {
+      // Opening always starts unconfirmed until the live probe answers (a stale snapshot must not assert off).
+      probeRef.current = resetApproveProbe(probeRef.current);
+      fastProbeSeq.current++;
+      setYoloKnown(false);
+      setProbeNonce((n) => n + 1);
+    }
     setOpenState(next);
   }, []);
 
@@ -155,34 +167,42 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
     return () => { alive = false; };
   }, [scope, profile, client, sessionId, live.reasoning, setLive]);
 
-  // Live sessions normally carry fast/yolo in the snapshot; if an older gateway leaves them out, read once.
-  const probedRef = useRef('');
+  // Each time the sheet opens (or its live runtime id changes), reconfirm the session-scoped Approve/Fast state:
+  // after a gateway restart the snapshot's yolo can read false while the persisted bypass is restored only by
+  // `config.get yolo`. Until the answer lands (or when it fails) Approve stays unknown/disabled, never "off".
   useEffect(() => {
-    if (scope === 'draft' || !sessionId) return;
-    const key = `${scope}:${sessionId}`;
-    if (probedRef.current === key) return;
-    const wantFast = live.fast === undefined && live.serviceTier === undefined;
-    const wantYolo = live.yolo === undefined;
-    if (!wantFast && !wantYolo) { probedRef.current = key; return; }
-    probedRef.current = key;
-    if (wantFast) {
-      void getSessionFast(client, sessionId, profile).then((tier) => {
-        if (!tier) return;
-        setLive((prev) => prev.fast === undefined && prev.serviceTier === undefined
-          ? { ...prev, serviceTier: tier, fast: tier === 'fast' || tier === 'ultrafast' } : prev);
-      }).catch(() => {});
+    if (!open) return;
+    if (scope === 'draft' || !sessionId) {
+      probeRef.current = startApproveProbe(probeRef.current, null).state;
+      fastProbeSeq.current++;
+      setYoloKnown(false);
+      return;
     }
-    if (wantYolo) {
-      void getSessionYolo(client, sessionId, profile).then((yolo) => {
-        if (yolo === null) return;
-        setLive((prev) => prev.yolo === undefined ? { ...prev, yolo } : prev);
-      }).catch(() => {});
-    }
-  }, [scope, sessionId, profile, client, live.fast, live.serviceTier, live.yolo, setLive]);
+    const id = sessionId;
+    const started = startApproveProbe(probeRef.current, id);
+    probeRef.current = started.state;
+    setYoloKnown(false);
+    const fastToken = ++fastProbeSeq.current;
+    void getSessionYolo(client, id, profile).then((value) => {
+      const next = settleApproveProbe(probeRef.current, started.token, id, value);
+      if (next === probeRef.current) return;
+      probeRef.current = next;
+      setYoloKnown(next.known);
+      if (value !== null) setLive((prev) => ({ ...prev, yolo: value }));
+    }, () => { /* stay unknown */ });
+    void getSessionFast(client, id, profile).then((tier) => {
+      if (fastToken !== fastProbeSeq.current || !tier) return;
+      setLive((prev) => ({ ...prev, serviceTier: tier, fast: tier === 'fast' || tier === 'ultrafast' }));
+    }, () => {});
+    return () => {
+      if (probeRef.current.token === started.token) probeRef.current = invalidateApproveProbe(probeRef.current);
+      if (fastProbeSeq.current === fastToken) fastProbeSeq.current++;
+    };
+  }, [open, probeNonce, scope, sessionId, profile, client, setLive]);
 
   const view = buildModelSheetView({
     scope, options, current: { model: currentModel, provider: currentProvider }, agentDefault, reasoning,
-    fast: live.fast, serviceTier: live.serviceTier, yolo: live.yolo, approvalMode: live.approvalMode,
+    fast: live.fast, serviceTier: live.serviceTier, yolo: live.yolo, yoloKnown, approvalMode: live.approvalMode,
     favorites, hasDraftOverride: draftOverride,
   });
 
@@ -216,6 +236,7 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
     const id = sessionId;
     if (!id) throw Error('セッション情報を取得できません');
     const before = { fast: liveRef.current.fast, serviceTier: liveRef.current.serviceTier };
+    fastProbeSeq.current++;
     setLive((prev) => ({ ...prev, fast: on, serviceTier: on ? 'fast' : 'normal' }));
     try {
       await setSessionServiceTier(client, id, on, profile);
@@ -229,6 +250,9 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
     const id = sessionId;
     if (!id) throw Error('セッション情報を取得できません');
     const before = liveRef.current.yolo;
+    // A local write confirms this session and invalidates any probe that started before it.
+    probeRef.current = confirmApproveWrite(probeRef.current, id);
+    setYoloKnown(probeRef.current.known);
     setLive((prev) => ({ ...prev, yolo: on }));
     try {
       await setSessionYolo(client, id, on, profile);
@@ -239,7 +263,13 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
   }, [client, profile, sessionId, setLive]);
 
   async function applyAgentModel(ref: ModelRef, confirmExpensive: boolean) {
-    const result = await setBotModel(client, profile, ref.model, ref.provider, { confirmExpensive });
+    const result = await saveAgentModel(client, profile, ref, optionsRef.current, {
+      confirmExpensive,
+      sessionId: liveBotSession.get(profile) ?? sessionId ?? undefined,
+      currentReasoning: liveRef.current.reasoning,
+      onReasoningWrite: (level) => setLive((prev) => ({ ...prev, reasoning: level })),
+      onReasoningRollback: (previous) => setLive((prev) => ({ ...prev, reasoning: previous ?? undefined })),
+    });
     if (!result.ok) {
       setConfirm({
         title: 'モデルを変更しますか？',
@@ -250,29 +280,15 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
       });
       return;
     }
-    const opts = optionsRef.current;
-    const allowed = modelEfforts(opts, ref.model, ref.provider);
-    const clamped = clampedThinking(liveRef.current.reasoning ?? null, allowed, ref.model);
-    let effortFailed = false;
-    if (clamped) {
-      const before = liveRef.current.reasoning;
-      setLive((prev) => ({ ...prev, reasoning: clamped }));
-      try {
-        await setProfileReasoning(client, profile, clamped, liveBotSession.get(profile) ?? sessionId ?? undefined);
-        if (clamped !== 'off') lastOnRef.current = clamped;
-      } catch {
-        setLive((prev) => ({ ...prev, reasoning: before }));
-        effortFailed = true;
-      }
-    }
+    if (result.clamped && !result.effortFailed && result.clamped !== 'off') lastOnRef.current = result.clamped;
     onModelChange?.(ref.model, ref.provider);
-    await Promise.allSettled([opts.refreshAfterBotSave(ref), refreshProfiles()]);
-    toast(effortFailed ? 'モデルは変更しました。思考の設定は変更できませんでした'
-      : `Agent の既定モデルを ${shortModelName(ref.model)} に変更しました${clamped ? `、思考を ${thinkingLabel(clamped)} に変更しました` : ''}`);
+    await Promise.allSettled([optionsRef.current.refreshAfterBotSave(ref), refreshProfiles()]);
+    toast(result.effortFailed ? 'モデルは変更しました。思考の設定は変更できませんでした'
+      : `Agent の既定モデルを ${shortModelName(ref.model)} に変更しました${result.clamped ? `、思考を ${thinkingLabel(result.clamped)} に変更しました` : ''}`);
   }
 
   function selectEffort(level: ReasoningLevel): void {
-    if (pendingRef.current) return;
+    if (!available || pendingRef.current) return;
     if (!view.thinking.supported || !view.thinking.levels.includes(level)) return;
     if (level === reasoning) return;
     run(async () => {
@@ -296,13 +312,13 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
   }
 
   function toggleFast(): void {
-    if (pendingRef.current || !view.fast?.available) return;
+    if (!available || pendingRef.current || !view.fast?.available) return;
     const next = !view.fast.on;
     run(() => writeSessionFast(next));
   }
 
   function toggleYolo(): void {
-    if (pendingRef.current || !view.approve?.available) return;
+    if (!available || pendingRef.current || !view.approve?.available || !view.approve.known) return;
     if (view.approve.yolo) {
       run(() => writeSessionYolo(false));
       return;
@@ -318,7 +334,7 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
   }
 
   function selectModel(ref: ModelRef): void {
-    if (pendingRef.current || !ref.model || !ref.provider) return;
+    if (!available || pendingRef.current || !ref.model || !ref.provider) return;
     if (currentModel === ref.model && currentProvider === ref.provider) return;
     if (scope === 'draft') {
       run(async () => {
@@ -341,7 +357,7 @@ export function useModelThinkingSheet(input: ModelThinkingSheetInput): ModelThin
   }
 
   function resetToAgentDefault(): void {
-    if (pendingRef.current || !view.canResetToAgentDefault) return;
+    if (!available || pendingRef.current || !view.canResetToAgentDefault) return;
     if (scope === 'draft') {
       saveDraftModel(undefined);
       toast('Agent の既定に戻しました');
