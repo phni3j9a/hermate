@@ -2,7 +2,8 @@ import type { IconName } from '../../components/AppIcon';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { FeatureId } from '../../navigation/hub-layout';
-import { dayLabel, sessionTitle, snippetParts, type SessionSummary } from '../chat/logic/history';
+import { dayLabel, sessionTitle, snippetParts } from '../chat/logic/history';
+import type { ChatHit } from '../bots/search-logic';
 
 export const FILTERS = { all: 'すべて', agents: 'Agents', connectors: 'Connectors' } as const;
 export type Category = keyof typeof FILTERS;
@@ -17,16 +18,26 @@ export interface Result {
   titleParts?: ReturnType<typeof snippetParts>;
   subtitle?: string;
   snippet?: string;
-  target: Shortcut | { storedSessionId: string } | { profile: string } | { groupId: string } | { slug: string } | { name: string } | { id: string };
+  target: Shortcut | { profile: string; sessionId?: string; searchQuery?: string } | { groupId: string } | { slug: string } | { name: string } | { id: string };
 }
 export interface Results { data: Result[]; loading?: boolean; warning?: string }
 
-export function chatResult(row: SessionSummary, query: string): Result {
+export function chatResult(hit: ChatHit, query: string): Result {
+  const row = hit.row;
   const named = !!row.title.trim();
   const titleParts = named ? [] : snippetParts(row.preview, query, 6);
   const title = sessionTitle({ title: row.title.replace(/>>>|<<</g, ''), preview: titleParts.map(p => p.text).join('') });
-  return { key: row.id, title, titleParts: titleParts.length ? titleParts : undefined, snippet: named ? row.preview : undefined,
-    subtitle: row.pinned ? 'ピン留め' : dayLabel(row.lastActive), target: { storedSessionId: row.id } };
+  const subtitle = [hit.agent.name, hit.archived ? 'アーカイブ' : '', row.pinned ? 'ピン留め' : '', dayLabel(row.lastActive)]
+    .filter(Boolean).join('・');
+  return {
+    key: `chat:${hit.key}`, title, titleParts: titleParts.length ? titleParts : undefined,
+    snippet: named ? row.preview : undefined, subtitle, bot: hit.agent.row,
+    target: {
+      profile: hit.agent.row.name,
+      ...(hit.kind === 'side' && hit.sessionId ? { sessionId: hit.sessionId } : {}),
+      ...(query.trim() ? { searchQuery: query.trim() } : {}),
+    },
+  };
 }
 
 export function shouldLoadConnectors(active: boolean, query: string, category: Category) {
@@ -73,25 +84,5 @@ export function searchGeneration() {
   return {
     start() { const id = ++generation; return () => id === generation; },
     cancel() { generation++; },
-  };
-}
-
-/** Share the slots across successive queries: already-sent requests still count. */
-export function limitedSearch(limit: number) {
-  const waiting: (() => void)[] = [];
-  let free = limit;
-  return async function run<T, R>(items: T[], task: (item: T) => Promise<R>, current: () => boolean) {
-    return Promise.allSettled(items.map(async item => {
-      if (free > 0) free--;
-      else await new Promise<void>(resolve => waiting.push(resolve));
-      try {
-        if (!current()) return;
-        return await task(item);
-      } finally {
-        const next = waiting.shift();
-        if (next) next();
-        else free++;
-      }
-    }));
   };
 }

@@ -2,7 +2,13 @@
 import assert from 'node:assert/strict';
 import { matchesQuery } from '../src/hermes/connectors/connectors-format';
 import { highlight, normalizeHttpSession, snippetParts } from '../src/features/chat/logic/history';
-import { chatResult, limitedSearch, searchGeneration, searchSections, shouldLoadConnectors, type Result } from '../src/features/hub/search-logic';
+import { chatResult, FILTERS, searchGeneration, searchSections, shouldLoadConnectors, type Result } from '../src/features/hub/search-logic';
+import { limitedSearch, searchAgents, type ChatHit } from '../src/features/bots/search-logic';
+import type { ProfileRow } from '../src/hermes/transport/client';
+import type { SessionSummary } from '../src/features/chat/logic/history';
+
+assert.deepEqual(FILTERS, { all: 'すべて', agents: 'Agents', connectors: 'Connectors' });
+assert.deepEqual(Object.keys(FILTERS), ['all', 'agents', 'connectors']);
 
 assert(matchesQuery('　ｂＯｔ  ', 'My Bot'));
 assert(matchesQuery('ボット', 'ﾎﾞｯﾄ'));
@@ -52,14 +58,26 @@ assert.deepEqual(snippetParts(`答え${family.repeat(20)}**>>>答え<<<**${accen
 ]);
 assert.deepEqual(snippetParts('>>>e<<<\u0301', 'e'), [{ text: accent, hit: true }]);
 assert.deepEqual(snippetParts('長い文章ＡＢＣ', 'abc', 0), [{ text: '…', hit: false }, { text: 'ＡＢＣ', hit: true }]);
+const agentRow = { name: 'default', path: 'default', is_default: true,
+  canonical_session: { id: 'main', resolved_id: 'main-tip', message_count: 1 } } as ProfileRow;
+const agent = searchAgents([agentRow])[0];
+assert(agent);
+const hit = (row: SessionSummary, extra: Partial<ChatHit> = {}): ChatHit =>
+  ({ key: `${agent.row.name}:main`, agent, kind: 'main', row, archived: false, ...extra });
 const session = normalizeHttpSession({ id: 'a', title: ' ', snippet: '**>>>答え<<<**' });
-const untitled = chatResult(session, '答え');
+const untitled = chatResult(hit(session), '答え');
 assert.equal(untitled.title, '答え');
 assert.equal(untitled.snippet, undefined);
-const pinned = chatResult({ ...session, pinned: true, preview: '前'.repeat(30) + '答え' }, '答え');
+assert.deepEqual(untitled.target, { profile: 'default', searchQuery: '答え' });
+const pinned = chatResult(hit({ ...session, pinned: true, preview: '前'.repeat(30) + '答え' }, { kind: 'side', sessionId: 'a', archived: true }), '答え');
 assert.deepEqual(pinned.titleParts, [{ text: '…前前前前前前', hit: false }, { text: '答え', hit: true }]);
 assert.equal(pinned.snippet, undefined);
-assert.equal(chatResult({ ...session, title: '会話' }, '答え').snippet, session.preview);
+assert.equal(pinned.subtitle, 'default・アーカイブ・ピン留め');
+assert.deepEqual(pinned.target, { profile: 'default', sessionId: 'a', searchQuery: '答え' });
+assert.equal(chatResult(hit({ ...session, title: '会話' }), '答え').snippet, session.preview);
+const mainHit = chatResult(hit({ ...session, id: 'main-tip', title: 'メイン' }), '  ');
+assert.deepEqual(mainHit.target, { profile: 'default' });
+assert.equal('sessionId' in (mainHit.target as object), false);
 
 const run = limitedSearch(3), generation = searchGeneration();
 let peak = 0, active = 0;

@@ -4,12 +4,11 @@ import { BackHandler, Keyboard, SectionList, Text, useWindowDimensions, View } f
 import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
 } from '../../components';
-import { useAuthState, useProfiles } from '../../hermes/client-context';
+import { useAuthState } from '../../hermes/client-context';
 import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
-import { isCanonical } from '../bots/conversation';
 import { chatProfile } from '../chat/logic/api';
 import { insertTranscript } from '../chat/logic/dictation';
 import { highlight, snippetParts } from '../chat/logic/history';
@@ -86,7 +85,6 @@ function WithConnectors(props: ListProps) {
 function ResultList(props: ListProps & { connectors: Results }) {
   const { category, query } = props;
   const navigation = useNavigation();
-  const profiles = useProfiles();
   const { theme } = useTheme();
   const top = useHeaderPad();
   const { width, fontScale } = useWindowDimensions();
@@ -101,14 +99,6 @@ function ResultList(props: ListProps & { connectors: Results }) {
           return navigation.navigate('Main', featureLink(pinnedTabs, target));
         default: return navigation.navigate(target);
       }
-    }
-    if ('storedSessionId' in target) {
-      const profile = chatProfile();
-      const row = profiles.find((p) => p.name === profile);
-      const params = isCanonical(row, target.storedSessionId)
-        ? { profile }
-        : { profile, sessionId: target.storedSessionId };
-      return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'BotChat', params }));
     }
     if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'BotChat', params: target }));
     if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'Group', params: target }));
