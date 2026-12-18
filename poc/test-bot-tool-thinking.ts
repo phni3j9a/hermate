@@ -1,14 +1,14 @@
 // bun poc/test-bot-tool-thinking.ts — #168: showToolCalls / showThinking for individual Agent chats.
 import assert from 'node:assert/strict';
 import {
-  buildChatItems, classifyRow, DISPLAY_OFF, rowReasoning, toolResult,
+  buildChatItems, classifyRow, DISPLAY_OFF, mergeTranscriptPage, rowReasoning, toolResult,
   type ChatDisplayOptions, type ChatItem, type ToolItem,
 } from '../src/hermes/bots/canonical-chat';
 import type { ToolLabel } from '../src/hermes/vendor/gateway-contract.generated';
 import type { TranscriptMessage } from '../src/hermes/vendor/gateway-contract.generated';
-import { completeTail, frameTail, liveItem, type Tail } from '../src/features/bots/chat-tail';
-import { liveFrame, newLive, upsertTool, type DetailTool, type Loose } from '../src/features/bots/live-turn';
-import { summarizeBotTools, toggleToolKeys, toToolPart } from '../src/features/bots/tool-summary';
+import { completeTail, frameTail, liveItem, stripTailDetails, type Tail } from '../src/features/bots/chat-tail';
+import { liveFrame, newLive, stripLiveDetails, upsertTool, type DetailTool, type Loose } from '../src/features/bots/live-turn';
+import { findOpenTool, summarizeBotTools, toggleToolKeys, toToolPart } from '../src/features/bots/tool-summary';
 import { branchItems } from '../src/features/bots/branch-logic';
 
 const ON: ChatDisplayOptions = { showToolCalls: true, showThinking: true };
@@ -66,7 +66,7 @@ assert.equal(onBot.metaOnly, undefined);
 assert.deepEqual(onBot.tools, [
   { key: 'call-ok', name: 'terminal', label: 'コマンド確認', args: { command: 'ls' }, done: true, output: 'file.txt', exitCode: null, failed: false },
   { key: 'call-fail', name: 'read_file', label: 'ファイル読取', args: '{"path":"x.md"}', done: true, output: 'not found', exitCode: null, failed: true },
-  { key: 'call-missing', name: 'web_search', label: 'web_search', args: '{"query":"q"}', done: false },
+  { key: 'call-missing', name: 'web_search', label: 'web_search', args: '{"query":"q"}', done: true },
 ]);
 // OFF and single-toggle shapes; rows are never mutated, so toggling on the same rows re-derives cleanly.
 const offBot = buildChatItems(rows, new Date()).filter((x) => x.kind === 'bot')[0];
@@ -108,6 +108,79 @@ assert.deepEqual(endBot.tools, [{ key: 'run', name: 'terminal', label: 'terminal
 const boundaryBot = buildChatItems([...endRows, { row_id: 2, role: 'user', text: 'next' }], new Date(), ON).filter((x) => x.kind === 'bot')[0];
 assert(boundaryBot?.kind === 'bot');
 assert.deepEqual(boundaryBot.tools, [{ key: 'run', name: 'terminal', label: 'terminal', done: true, args: '{"command":"sleep"}' }]);
+// A later row in the same turn also closes an unmatched call (done without output).
+const laterRows: TranscriptMessage[] = [
+  { row_id: 1, role: 'assistant', tool_calls: [{ id: 'ran', function: { name: 'terminal', arguments: '{"command":"sleep"}' } }] },
+  { row_id: 2, role: 'assistant', text: '終わり' },
+];
+const laterBot = buildChatItems(laterRows, new Date(), ON).filter((x) => x.kind === 'bot')[0];
+assert(laterBot?.kind === 'bot');
+assert.equal(laterBot.key, '2');
+assert.equal(laterBot.text, '終わり');
+assert.deepEqual(laterBot.tools, [{ key: 'ran', name: 'terminal', label: 'terminal', done: true, args: '{"command":"sleep"}' }]);
+// Even a row hidden by the display toggle counts as a later row.
+const skippedLater = buildChatItems([
+  { row_id: 1, role: 'assistant', tool_calls: [{ id: 'ran', function: { name: 'terminal', arguments: '{"command":"sleep"}' } }] },
+  { row_id: 2, role: 'assistant', reasoning: 'hidden' },
+], new Date(), TOOLS).filter((x) => x.kind === 'bot')[0];
+assert(skippedLater?.kind === 'bot');
+assert.equal(skippedLater.tools?.[0].done, true);
+
+// --- multiple id-less calls get distinct fallback keys; malformed tool_calls entries are skipped ---
+const noIdRows: TranscriptMessage[] = [
+  { row_id: 10, role: 'assistant', tool_calls: [
+    { function: { name: 'read_file', arguments: '{"path":"a"}' } },
+    { function: { name: 'terminal', arguments: '{"command":"ls"}' } },
+    null,
+    'bad',
+    {},
+    { id: '', function: { name: '' } },
+    { id: 'with-id' },
+  ] },
+  { row_id: 11, role: 'assistant', text: '終わり' },
+];
+const noIdBot = buildChatItems(noIdRows, new Date(), ON).filter((x) => x.kind === 'bot')[0];
+assert(noIdBot?.kind === 'bot');
+assert.deepEqual(noIdBot.tools?.map((t) => [t.key, t.name, t.done]), [
+  ['10:0', 'read_file', true],
+  ['10:1', 'terminal', true],
+  ['with-id', 'tool', true],
+]);
+assert.equal(noIdBot.text, '終わり');
+assert.deepEqual(buildChatItems([{ row_id: 20, role: 'assistant', tool_calls: [null, 'bad', {}, { id: '', function: { name: '' } }] }], new Date(), ON), []);
+
+// --- a refetched newest page keeps older history including projected rows without row_id ---
+const olderRows: TranscriptMessage[] = [
+  { row_id: 10, role: 'user', text: '古い質問' },
+  { row_id: 11, role: 'assistant', text: '', reasoning: '古い思考', tool_calls: [{ id: 'old-tool', function: { name: 'read_file', arguments: '{"path":"old"}' } }] },
+  { role: 'tool', tool_call_id: 'old-tool', name: 'read_file', text: '古い出力' },
+  { row_id: 13, role: 'assistant', text: '古い回答' },
+];
+const newerPage: TranscriptMessage[] = [
+  { row_id: 13, role: 'assistant', text: '古い回答' },
+  { row_id: 14, role: 'user', text: '新しい質問' },
+  { row_id: 16, role: 'assistant', text: '新しい回答' },
+];
+const mergedPage = mergeTranscriptPage(olderRows, newerPage);
+assert(mergedPage);
+assert.equal(mergedPage.keptOlder, true);
+assert.deepEqual(mergedPage.rows, [...olderRows.slice(0, 3), ...newerPage]);
+const mergedOn = buildChatItems(mergedPage.rows, new Date(), ON);
+const mergedBots = mergedOn.filter((x) => x.kind === 'bot');
+assert.equal(mergedBots.length, 2);
+assert.equal(mergedBots[0].tools?.find((t) => t.key === 'old-tool')?.output, '古い出力');
+const mergedOff = buildChatItems(mergedPage.rows, new Date()).filter((x) => x.kind === 'bot');
+assert.deepEqual(mergedOff.map((x) => x.text), ['古い回答', '新しい回答']);
+assert.deepEqual(mergedOff.map((x) => x.key), mergedBots.map((x) => x.key));
+assert.equal(mergeTranscriptPage([{ row_id: 1, role: 'user', text: 'x' }], newerPage), null);
+assert.deepEqual(mergeTranscriptPage([{ row_id: 13, role: 'assistant', text: '古い回答' }], newerPage),
+  { rows: newerPage, keptOlder: false });
+const leadingProjected = mergeTranscriptPage([
+  { role: 'tool', tool_call_id: 'x', text: 'out' }, { row_id: 13, role: 'assistant', text: '古い回答' },
+], newerPage);
+assert(leadingProjected);
+assert.equal(leadingProjected.keptOlder, true);
+assert.deepEqual(leadingProjected.rows[0], { role: 'tool', tool_call_id: 'x', text: 'out' });
 
 const clearRows: TranscriptMessage[] = [
   { row_id: 1, role: 'assistant', tool_calls: [{ id: 'leak', function: { name: 'terminal', arguments: '{"command":"secret"}' } }] },
@@ -308,6 +381,34 @@ assert.equal(doneTail.live, undefined);
 // done + empty text is still dropped as now (the transcript will hold the tools/thinking)
 assert.equal(liveItem({ ...onLive, done: true, text: '' }), null);
 
+// --- OFF toggles drop raw live detail; re-enabling does not resurrect stale running tools ---
+let stripLive = liveFrame(newLive('strip', 10), 'message.start', {}, undefined, ON);
+stripLive = liveFrame(stripLive, 'reasoning.delta', { text: '考える' }, undefined, ON);
+stripLive = liveFrame(stripLive, 'tool.start', { tool_id: 'run', name: 'terminal', args: { command: 'sleep' } }, 1000, ON);
+assert.equal(stripLive.detailTools?.[0].done, false);
+assert.equal(stripLiveDetails(stripLive, ON), stripLive);
+const noThinking = stripLiveDetails(stripLive, TOOLS);
+assert.notEqual(noThinking, stripLive);
+assert(!('thinking' in noThinking) && !('thinkingDone' in noThinking));
+assert.deepEqual(noThinking.detailTools, stripLive.detailTools);
+const noTools = stripLiveDetails(stripLive, THINK);
+assert(!('detailTools' in noTools));
+assert.equal(noTools.thinking, '考える');
+assert.equal(noTools.thinkingDone, true);
+const stripped = stripLiveDetails(stripLive, DISPLAY_OFF);
+assert(!('detailTools' in stripped) && !('thinking' in stripped) && !('thinkingDone' in stripped));
+const strippedTail: Tail[] = [{ ...stripLive, t: 'live' }, { t: 'sent', key: '1', text: 'x' }];
+const strippedResult = stripTailDetails(strippedTail, DISPLAY_OFF);
+assert.notEqual(strippedResult, strippedTail);
+const strippedLive = strippedResult[0];
+assert(strippedLive.t === 'live' && !('detailTools' in strippedLive) && !('thinking' in strippedLive) && !('thinkingDone' in strippedLive));
+assert.equal(strippedResult[1], strippedTail[1]);
+assert.equal(stripTailDetails(strippedResult, DISPLAY_OFF), strippedResult);
+const offTurn = liveFrame(strippedLive, 'tool.complete', { tool_id: 'run', name: 'terminal', result_text: 'done' }, 2000, DISPLAY_OFF);
+assert(!('detailTools' in offTurn));
+const backOn = liveFrame(offTurn, 'message.complete', {}, 3000, ON);
+assert(!('detailTools' in backOn));
+
 // --- tool-summary helpers and ToolDetailSheet conversion ---
 const mk = (key: string, text: string, done: boolean, failed = false): ToolItem => ({ key, name: text, label: text, done, ...(failed && { failed: true }) });
 const many: ToolItem[] = [mk('a', 'ファイルを読む', true), mk('b', 'コマンド実行', true, true), mk('c', 'Web 検索', false)];
@@ -332,6 +433,18 @@ assert.deepEqual([...toggleToolKeys(new Set(['a', 'b']), ['a'])], ['b']);
 assert.deepEqual([...toggleToolKeys(new Set(['a']), ['b', 'c'])], ['a', 'b', 'c']);
 assert.deepEqual([...toggleToolKeys(new Set(['a', 'b']), ['a', 'b'])], []);
 
+// --- detail sheet lookup scans newest-first and keeps the selected row while present ---
+const liveTool = { key: 'dup', name: 'terminal', label: 'live', done: true, output: 'live' };
+const newTool = { key: 'dup', name: 'terminal', label: 'new', done: true, output: 'new' };
+const oldTool = { key: 'dup', name: 'terminal', label: 'old', done: true, output: 'old' };
+const liveRow = { key: 'live:z', kind: 'bot', tools: [liveTool] };
+const newRow = { key: '20', kind: 'bot', tools: [{ key: 'other', name: 'x', label: 'x', done: true }, newTool] };
+const oldRow = { key: '10', kind: 'bot', tools: [oldTool] };
+assert.equal(findOpenTool([liveRow, newRow, oldRow], { itemKey: 'missing', id: 'dup' }), liveTool);
+assert.equal(findOpenTool([newRow, oldRow], { itemKey: 'missing', id: 'dup' }), newTool);
+assert.equal(findOpenTool([newRow, oldRow], { itemKey: '10', id: 'dup' }), oldTool);
+assert.equal(findOpenTool([liveRow, newRow, oldRow], { itemKey: 'missing', id: 'nope' }), null);
+
 const runningPart = toToolPart({ key: 'k1', name: 'terminal', label: 'コマンド', done: false, args: { command: 'ls' }, progress: '50%', startedAt: 1000 });
 assert.deepEqual(runningPart, { type: 'tool', toolId: 'k1', name: 'terminal', args: { command: 'ls' }, preview: 'コマンド', progress: '50%', output: '', exitCode: undefined, startedAt: 1000, endedAt: null, status: 'running' });
 const errorPart = toToolPart({ key: 'k2', name: 'terminal', label: '閉架', done: true, failed: true, args: { command: 'cat' }, output: 'なし', exitCode: 2, startedAt: 1000, endedAt: 2500 });
@@ -348,6 +461,6 @@ const convertedBot = onBot.tools?.map(toToolPart);
 assert.equal(convertedBot?.length, 3);
 assert.equal(convertedBot?.[0].status, 'done');
 assert.equal(convertedBot?.[1].status, 'error');
-assert.equal(convertedBot?.[2].status, 'running');
+assert.equal(convertedBot?.[2].status, 'done');
 
 console.log('bot tool/thinking toggles tests passed');

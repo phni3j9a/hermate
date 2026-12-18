@@ -10,8 +10,9 @@ const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
 interface DemoLiveTool {
   id: string; name: string; label: string; args: Record<string, unknown>; output: string;
   progress?: string; failed?: boolean; exitCode?: number;
+  started?: boolean; completed?: boolean;
 }
-interface DemoLiveScript { reasoning: string; tools: DemoLiveTool[] }
+interface DemoLiveScript { reasoning: string; emittedReasoning: string; tools: DemoLiveTool[] }
 const summary = (c: Conversation) => ({
   id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source,
   last_active: c.messages.at(-1)?.timestamp ?? c.started_at, started_at: c.started_at, message_count: c.messages.length,
@@ -128,11 +129,15 @@ export class DemoBackend {
     const script = this.scripts.get(c.id);
     this.scripts.delete(c.id);
     if (script) {
-      appendRow(c, { role: 'assistant', text: '', reasoning: script.reasoning,
-        tool_calls: script.tools.map((tool) => ({ id: tool.id, function: { name: tool.name, arguments: JSON.stringify(tool.args) } })) });
-      for (const tool of script.tools) {
-        appendRow(c, { role: 'tool', tool_call_id: tool.id, name: tool.name, context: tool.label, args: tool.args, text: tool.output,
-          ...(tool.failed && { is_error: true, exit_code: tool.exitCode ?? 1 }) });
+      const tools = script.tools.filter((tool) => tool.started);
+      if (script.emittedReasoning || tools.length) {
+        appendRow(c, { role: 'assistant', text: '', ...(script.emittedReasoning && { reasoning: script.emittedReasoning }),
+          ...(tools.length && { tool_calls: tools.map((tool) => ({ id: tool.id, function: { name: tool.name, arguments: JSON.stringify(tool.args) } })) }) });
+        for (const tool of tools) {
+          if (!tool.completed) continue;
+          appendRow(c, { role: 'tool', tool_call_id: tool.id, name: tool.name, context: tool.label, args: tool.args, text: tool.output,
+            ...(tool.failed && { is_error: true, exit_code: tool.exitCode ?? 1 }) });
+        }
       }
       appendRow(c, { role: 'assistant', text });
     } else c.append('assistant', text);
@@ -153,6 +158,7 @@ export class DemoBackend {
     const stamp = `${c.id}-${c.generation}`;
     const script: DemoLiveScript = {
       reasoning: '月面図書館の案内板と蔵書目録を確認して、返事をまとめます。',
+      emittedReasoning: '',
       tools: [
         { id: `${stamp}-read`, name: 'read_file', label: '案内板を確認', args: { path: '月面図書館/案内.md' },
           progress: '案内板を読んでいます', output: '月面図書館は毎週金曜の夜に読み聞かせ会を開いています。' },
@@ -163,17 +169,31 @@ export class DemoBackend {
     this.scripts.set(c.id, script);
     const steps: (() => void)[] = [];
     const half = Math.ceil(script.reasoning.length / 2);
-    steps.push(() => this.emit(c, { type: 'reasoning.delta', payload: { text: script.reasoning.slice(0, half) } }));
+    steps.push(() => {
+      const text = script.reasoning.slice(0, half);
+      script.emittedReasoning += text;
+      this.emit(c, { type: 'reasoning.delta', payload: { text } });
+    });
     steps.push(() => this.emit(c, { type: 'thinking.delta', payload: { text: '(•‿•) pondering...' } }));
-    steps.push(() => this.emit(c, { type: 'reasoning.delta', payload: { text: script.reasoning.slice(half) } }));
+    steps.push(() => {
+      const text = script.reasoning.slice(half);
+      script.emittedReasoning += text;
+      this.emit(c, { type: 'reasoning.delta', payload: { text } });
+    });
     for (const tool of script.tools) {
       const labels = [{ kind: 'tool' as const, app: '', action: '', emoji: '', text: tool.label, name: tool.name }];
-      steps.push(() => this.emit(c, { type: 'tool.start', payload: { tool_id: tool.id, name: tool.name, args: tool.args, labels } }));
+      steps.push(() => {
+        tool.started = true;
+        this.emit(c, { type: 'tool.start', payload: { tool_id: tool.id, name: tool.name, args: tool.args, labels } });
+      });
       if (!tool.failed && tool.progress) {
         steps.push(() => this.emit(c, { type: 'tool.progress', payload: { tool_id: tool.id, name: tool.name, message: tool.progress, percent: 50 } }));
       }
-      steps.push(() => this.emit(c, { type: 'tool.complete', payload: { tool_id: tool.id, name: tool.name, result_text: tool.output,
-        ...(tool.failed ? { result: { exit_code: tool.exitCode ?? 1, output: tool.output } } : {}) } }));
+      steps.push(() => {
+        tool.completed = true;
+        this.emit(c, { type: 'tool.complete', payload: { tool_id: tool.id, name: tool.name, result_text: tool.output,
+          ...(tool.failed ? { result: { exit_code: tool.exitCode ?? 1, output: tool.output } } : {}) } });
+      });
     }
     // Let the admission receipt reach both chat reducers before the first event.
     let step = 0;
@@ -193,12 +213,15 @@ export class DemoBackend {
   private compress(c: Conversation, data: Record<string, unknown>) {
     const focus = typeof data.focus === 'string' ? data.focus.trim() : '';
     const visible = c.messages.filter(m => m.row_kind !== 'compaction');
+    // Keep the newest turn from its last user prompt through the answer (a demo answer turn is 5 rows).
+    let keepStart = visible.length;
+    for (let i = visible.length - 1; i >= 0; i--) if (visible[i].role === 'user') { keepStart = i; break; }
+    if (keepStart === visible.length) keepStart = Math.max(0, visible.length - 2);
+    const older = visible.slice(0, keepStart), keep = visible.slice(keepStart);
     if (focus.startsWith('--preview')) {
-      const removed = Math.max(0, visible.length - 2);
-      return { status: 'preview', lines: [`${removed} 件の古いメッセージを要約して短くします。`, `直近 ${Math.min(2, visible.length)} 件はそのまま残ります。`] };
+      return { status: 'preview', lines: [`${older.length} 件の古いメッセージを要約して短くします。`, `直近 ${keep.length} 件はそのまま残ります。`] };
     }
-    if (visible.length < 4) return { status: 'noop', message_count: visible.length };
-    const older = visible.slice(0, -2), keep = visible.slice(-2);
+    if (older.length < 2) return { status: 'noop', message_count: visible.length };
     const lastOld = older[older.length - 1];
     const compaction = { row_kind: 'compaction', role: 'user', display_kind: 'hidden', timestamp: now(), display_metadata: undefined,
       row_id: typeof lastOld?.row_id === 'number' ? lastOld.row_id : Math.max(0, ...older.map(m => m.row_id ?? 0)),

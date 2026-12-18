@@ -394,5 +394,110 @@ assert(!sideRowUnread(sideLocal, 'daily-helper', grown, grown.id));
   } finally { offEvents(); }
 }
 
+// #168: demo compress keeps the whole newest turn (prompt -> reasoning/tools -> answer), not just the last 2 rows.
+{
+  const turnChat = await chat.createChat(client, { profile: 'default' });
+  const turnId = turnChat.session_id;
+  const waitDone = async (min: number) => {
+    for (let i = 0; i < 200; i++) {
+      const rows = (await chat.loadTranscript(client, turnId, undefined, 'default')).rows;
+      if (rows.length >= min && rows.at(-1)?.role === 'assistant') return rows;
+      await Bun.sleep(30);
+    }
+    throw Error('demo turn did not finish');
+  };
+  await chat.submitPrompt(client, turnId, '最初の質問です', 'demo-turn-1', [], 'default');
+  const one = await waitDone(5);
+  assert.equal(one.length, 5);
+  const snapOne = await chat.readChatSnapshot(client, turnId, 'default');
+  const previewOne = await chat.compressSession(client, turnId, '--preview', { revision: snapOne.revision, generation: snapOne.execution_generation }, 'default');
+  assert.equal(previewOne.status, 'preview');
+  assert.deepEqual(previewOne.lines, ['0 件の古いメッセージを要約して短くします。', '直近 5 件はそのまま残ります。']);
+  const noopOne = await chat.compressSession(client, turnId, '', { revision: snapOne.revision, generation: snapOne.execution_generation }, 'default');
+  assert.equal(noopOne.status, 'noop');
+  assert.equal((await chat.loadTranscript(client, turnId, undefined, 'default')).rows.length, 5);
+  await chat.submitPrompt(client, turnId, '二番目の質問です', 'demo-turn-2', [], 'default');
+  const two = await waitDone(10);
+  assert.equal(two.length, 10);
+  const snapTwo = await chat.readChatSnapshot(client, turnId, 'default');
+  const previewTwo = await chat.compressSession(client, turnId, '--preview', { revision: snapTwo.revision, generation: snapTwo.execution_generation }, 'default');
+  assert.deepEqual(previewTwo.lines, ['5 件の古いメッセージを要約して短くします。', '直近 5 件はそのまま残ります。']);
+  const compressedTwo = await chat.compressSession(client, turnId, '', { revision: snapTwo.revision, generation: snapTwo.execution_generation }, 'default');
+  assert.equal(compressedTwo.status, 'compressed');
+  const keptTwo = (await chat.loadTranscript(client, turnId, undefined, 'default')).rows;
+  assert.equal(keptTwo.length, 6); // compaction + the entire newest 5-row turn
+  assert.equal(classifyRow(keptTwo[0]), 'skip');
+  assert.deepEqual(keptTwo.slice(1), two.slice(5));
+  const keptBot = buildChatItems(keptTwo, new Date(), { showToolCalls: true, showThinking: true })
+    .filter((i) => i.kind === 'bot').at(-1);
+  assert(keptBot?.kind === 'bot');
+  assert.equal(keptBot.thinking, '月面図書館の案内板と蔵書目録を確認して、返事をまとめます。');
+  assert.equal(keptBot.tools?.length, 2);
+  assert(keptBot.tools.every((t) => t.done));
+  assert.match(keptBot.text, /オフラインのデモ返信/);
+}
+
+// #168: interrupting a demo turn stores only the reasoning/tool events actually emitted before the stop.
+{
+  const stopNowChat = await chat.createChat(client, { profile: 'default' });
+  const stopNowId = stopNowChat.session_id;
+  const stopNowSent = await chat.submitPrompt(client, stopNowId, 'すぐ止める', 'demo-stop-now', [], 'default');
+  const stopNowGen = Number((stopNowSent.result as { execution_generation?: number }).execution_generation);
+  await chat.interrupt(client, stopNowId, stopNowGen, 'default');
+  const stopNowRows = (await chat.loadTranscript(client, stopNowId, undefined, 'default')).rows;
+  assert.deepEqual(stopNowRows.map((r) => r.role), ['user', 'assistant']);
+  assert.equal(stopNowRows[1].text, '返信を停止しました。');
+  assert(!('reasoning' in stopNowRows[1]) && !('tool_calls' in stopNowRows[1]));
+
+  const stopReasonChat = await chat.createChat(client, { profile: 'default' });
+  const stopReasonId = stopReasonChat.session_id;
+  let stopReasonGen = 0, reasonInterrupt: Promise<unknown> | undefined;
+  const offReason = client.onEvent((event) => {
+    if (event.session_id !== stopReasonId || event.type !== 'reasoning.delta' || reasonInterrupt) return;
+    reasonInterrupt = Promise.resolve().then(() => chat.interrupt(client, stopReasonId, stopReasonGen, 'default'));
+  });
+  try {
+    const sent = await chat.submitPrompt(client, stopReasonId, '途中で止める', 'demo-stop-reason', [], 'default');
+    stopReasonGen = Number((sent.result as { execution_generation?: number }).execution_generation);
+    for (let i = 0; i < 100 && !reasonInterrupt; i++) await Bun.sleep(10);
+    assert(reasonInterrupt, 'first reasoning delta arrives');
+    await reasonInterrupt;
+  } finally { offReason(); }
+  const stopReasonRows = (await chat.loadTranscript(client, stopReasonId, undefined, 'default')).rows;
+  assert.deepEqual(stopReasonRows.map((r) => r.role), ['user', 'assistant', 'assistant']);
+  const reasoning = '月面図書館の案内板と蔵書目録を確認して、返事をまとめます。';
+  assert.equal(stopReasonRows[1].reasoning, reasoning.slice(0, Math.ceil(reasoning.length / 2)));
+  assert.equal('tool_calls' in stopReasonRows[1], false);
+  assert.equal(stopReasonRows[2].text, '返信を停止しました。');
+
+  const stopToolChat = await chat.createChat(client, { profile: 'default' });
+  const stopToolId = stopToolChat.session_id;
+  let stopToolGen = 0, toolInterrupt: Promise<unknown> | undefined;
+  const offTool = client.onEvent((event) => {
+    if (event.session_id !== stopToolId || event.type !== 'tool.start' || toolInterrupt) return;
+    toolInterrupt = Promise.resolve().then(() => chat.interrupt(client, stopToolId, stopToolGen, 'default'));
+  });
+  try {
+    const sent = await chat.submitPrompt(client, stopToolId, 'ツール中に止める', 'demo-stop-tool', [], 'default');
+    stopToolGen = Number((sent.result as { execution_generation?: number }).execution_generation);
+    for (let i = 0; i < 100 && !toolInterrupt; i++) await Bun.sleep(10);
+    assert(toolInterrupt, 'first tool.start arrives');
+    await toolInterrupt;
+  } finally { offTool(); }
+  const stopToolRows = (await chat.loadTranscript(client, stopToolId, undefined, 'default')).rows;
+  assert.deepEqual(stopToolRows.map((r) => r.role), ['user', 'assistant', 'assistant']);
+  assert.equal(stopToolRows[1].reasoning, reasoning);
+  const stopToolCalls = stopToolRows[1].tool_calls as { id?: string }[];
+  assert.equal(stopToolCalls.length, 1);
+  assert.match(String(stopToolCalls[0].id), /-read$/);
+  assert.equal(stopToolRows.some((r) => r.role === 'tool'), false);
+  assert.equal(stopToolRows[2].text, '返信を停止しました。');
+  const stopToolBot = buildChatItems(stopToolRows, new Date(), { showToolCalls: true, showThinking: true })
+    .filter((i) => i.kind === 'bot').at(-1);
+  assert(stopToolBot?.kind === 'bot');
+  assert.equal(stopToolBot.tools?.[0].done, true);
+  assert.equal(stopToolBot.tools?.[0].output, undefined);
+}
+
 client.stopDemo();
 console.log('demo agents: fixtures, search, branch, compress, mutations, models, routines, inbox and unread OK');

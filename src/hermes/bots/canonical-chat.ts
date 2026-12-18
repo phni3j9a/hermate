@@ -108,6 +108,15 @@ export async function readChatPage(read: (cursor?: string) => Promise<{
     cursor = next;
   }
 }
+/** Merge a refetched newest page over loaded history: keep the older prefix (including projected rows
+ *  without a row_id) up to the overlap boundary instead of filtering row by row. Null when they do not meet. */
+export function mergeTranscriptPage(oldRows: TranscriptMessage[], page: TranscriptMessage[]) {
+  const first = page.find((r) => r.row_id != null)?.row_id;
+  if (first == null) return null;
+  const boundary = oldRows.findIndex((r) => r.row_id != null && r.row_id >= first);
+  if (boundary < 0) return null;
+  return { rows: [...oldRows.slice(0, boundary), ...page], keptOlder: boundary > 0 };
+}
 
 export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatDisplayOptions = DISPLAY_OFF): ChatItem[] {
   const showTools = opts?.showToolCalls === true, showThinking = opts?.showThinking === true;
@@ -127,6 +136,7 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatD
     if (showTools && turn.tools.length) bot.tools = turn.tools;
     if (showThinking && turn.thinking) bot.thinking = turn.thinking;
   };
+  /** An unmatched call is done-without-output once any later row follows it; only a call at the end stays running. */
   const finishUnmatched = () => {
     if (!turn.tools.some((t) => !t.done)) return;
     turn.tools = turn.tools.map((t) => t.done ? t : { ...t, done: true });
@@ -146,6 +156,8 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatD
     calls.clear();
   };
   rows.forEach((r, i) => {
+    // Any later row means the previous row's unmatched tool calls are no longer at the tail.
+    finishUnmatched();
     const kind = classifyRow(r, opts);
     if (kind === 'skip') return;
     const key = r.row_id == null ? `i:${i}` : String(r.row_id), ts = r.timestamp ?? undefined, text = rowText(r);
@@ -199,18 +211,22 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date, opts: ChatD
     let contributed = false;
     if (showTools && Array.isArray(r.tool_calls)) {
       r.tool_calls.forEach((raw, j) => {
-        const call = record(raw), fn = record(call.function);
+        const call = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+        if (!call) return;
+        const fn = record(call.function);
         const id = typeof call.id === 'string' && call.id ? call.id : undefined;
+        const name = typeof fn.name === 'string' && fn.name ? fn.name : undefined;
+        if (!id && !name) return;
         if (id) calls.set(id, fn);
         contributed = true;
-        const callKey = id || key;
-        const name = typeof fn.name === 'string' && fn.name ? fn.name : 'tool';
+        const callKey = id || `${key}:${j}`;
+        const toolName = name || 'tool';
         const args = fn.arguments;
         const at = turn.tools.findIndex((t) => t.key === callKey);
-        if (at < 0) turn.tools.push({ key: callKey, name, label: name, done: false, ...(args !== undefined && { args }) });
+        if (at < 0) turn.tools.push({ key: callKey, name: toolName, label: toolName, done: false, ...(args !== undefined && { args }) });
         else {
           const prev = turn.tools[at], next = { ...prev };
-          if (next.name === 'tool' && name !== 'tool') next.name = name;
+          if (next.name === 'tool' && toolName !== 'tool') next.name = toolName;
           if (next.args === undefined && args !== undefined) next.args = args;
           turn.tools[at] = next;
         }

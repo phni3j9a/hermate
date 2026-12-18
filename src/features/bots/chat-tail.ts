@@ -4,7 +4,7 @@ import { splitAttachments, type Attachment } from '../chat/logic/attachments';
 import type { Confirmation } from '../chat/logic/submission';
 import { claimPending, queueCompletion, storedSubmission, type CommandItem } from '../chat/logic/thread';
 import { DISPLAY_OFF, type ChatDisplayOptions } from '../../hermes/bots/canonical-chat';
-import { liveFrame, newLive, type Live, type Loose } from './live-turn';
+import { liveFrame, newLive, stripLiveDetails, type Live, type Loose } from './live-turn';
 import { liveStatusText } from './live-status';
 
 /** An optimistic bubble of ours; `after` is the newest row_id loaded when it was sent. `problem` (S-6): its
@@ -32,6 +32,19 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
   const result = tail.slice();
   result[i] = { ...next, t: 'live' };
   return result;
+}
+
+/** Apply display toggles to the live tail: any option now OFF loses its raw live detail. */
+export function stripTailDetails(tail: Tail[], opts: ChatDisplayOptions): Tail[] {
+  let changed = false;
+  const next = tail.map((x): Tail => {
+    if (x.t !== 'live') return x;
+    const live = stripLiveDetails(x, opts);
+    if (live === x) return x;
+    changed = true;
+    return { ...live, t: 'live' };
+  });
+  return changed ? next : tail;
 }
 
 export function liveItem(l: Live) {

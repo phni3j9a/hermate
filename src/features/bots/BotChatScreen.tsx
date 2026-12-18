@@ -14,7 +14,7 @@ import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } fro
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, readChatPage, type ChatDisplayOptions, type ChatItem } from '../../hermes/bots/canonical-chat';
+import { buildChatItems, mergeTranscriptPage, openCanonicalChat, readChatPage, type ChatDisplayOptions, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -55,7 +55,7 @@ import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-
 import { claimPending, queueCompletion, type CommandItem, type ToolPart } from '../chat/logic/thread';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { ArtifactHost } from '../artifacts/Artifacts';
-import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
+import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, stripTailDetails, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -72,7 +72,7 @@ import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
 import { orderPinnedSideChats } from './sidebar-logic';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { DetailTool, Loose } from './live-turn';
-import { toggleToolKeys, toToolPart } from './tool-summary';
+import { findOpenTool, toggleToolKeys, toToolPart } from './tool-summary';
 
 const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
@@ -516,6 +516,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const canContinueRef = useRef(false);
   const tailRef = useRef(tail), rowsRef = useRef(rows), cardsRef = useRef(cards), phaseRef = useRef(phase);
   tailRef.current = tail; rowsRef.current = rows; cardsRef.current = cards; phaseRef.current = phase;
+  // #168: toggles can change mid-turn; drop raw live detail for options now OFF so OFF never holds it.
+  useEffect(() => { setTail((t) => stripTailDetails(t, displayOpts)); }, [displayOpts]);
   const baseRef = useRef<ChatItem[]>([]);
   const gens = useRef(new Map<string, number>()); // admission → generation seen on its frames (they can beat the submit answer)
   const ended = useRef(new Set<string>()); // admissions whose message.complete arrived
@@ -572,11 +574,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     // reading through hidden pages takes a while: a newer load that finished first must not be overwritten
     if (!res || seq !== loadSeq.current) return;
     const page = res.rows;
-    const first = page.find((r) => r.row_id != null)?.row_id;
     setHistory((old) => {
-      if (!fresh && old.sessionId === owner && first != null && old.rows.some((r) => r.row_id != null && r.row_id >= first))
-        return { ...old, rows: [...old.rows.filter((r) => r.row_id != null && r.row_id < first), ...page],
-          cursor: old.rows.some((r) => r.row_id != null && r.row_id < first) ? old.cursor : res.cursor };
+      if (!fresh && old.sessionId === owner) {
+        const merged = mergeTranscriptPage(old.rows, page);
+        if (merged) return { ...old, rows: merged.rows, cursor: merged.keptOlder ? old.cursor : res.cursor };
+      }
       return { ...res, sessionId: owner };
     });
     setTail((t) => settleTail(t, page, settled, fresh));
@@ -1342,10 +1344,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [base, tail, notes, cards, displayOpts]);
   const detail = useMemo(() => {
     if (!toolKey) return null;
-    // Tool IDs can be reused across turns. Prefer the selected turn until its live key is replaced.
-    const row = data.find((r) => r.key === toolKey.itemKey) ?? data.find((r) =>
-      r.kind === 'bot' && r.tools?.some((t) => t.key === toolKey.id));
-    const tool = row?.kind === 'bot' && row.tools?.find((t) => t.key === toolKey.id);
+    // Tool IDs can be reused across turns: resolve newest-first (live tail before history) via a single pass.
+    const tool = findOpenTool(data, toolKey);
     return tool ? toToolPart(tool) : null;
   }, [data, toolKey]);
   // The matching transcript row may arrive a frame after the live turn disappears.

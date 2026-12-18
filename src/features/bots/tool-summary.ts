@@ -41,6 +41,22 @@ export function toggleToolKeys(expanded: ReadonlySet<string>, keys: readonly str
   return next;
 }
 
+export interface OpenToolRef { itemKey: string; id: string }
+type OpenToolRow = { key: string; kind: string; tools?: readonly DetailTool[] };
+/** Resolve the open detail sheet's tool. `rows` is newest first (live tail before history): keep the selected
+ *  row while it still holds the tool, otherwise take the newest match for a reused id. Single pass per render. */
+export function findOpenTool(rows: readonly OpenToolRow[], ref: OpenToolRef): DetailTool | null {
+  let newest: DetailTool | null = null;
+  for (const row of rows) {
+    if (row.kind !== 'bot' || !row.tools?.length) continue;
+    const tool = row.tools.find((t) => t.key === ref.id);
+    if (!tool) continue;
+    if (row.key === ref.itemKey) return tool;
+    newest ??= tool;
+  }
+  return newest;
+}
+
 /** A bot tool item (history ToolItem or live DetailTool) as the ToolDetailSheet / normal chat ToolPart. */
 export function toToolPart(tool: DetailTool): ToolPart {
   return {

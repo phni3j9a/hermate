@@ -27,6 +27,18 @@ export interface Loose {
 export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', started: false, done: false,
   segment: 0, segStart: 0, offset: 0, tools: [], subagents: [] });
 
+/** Drop live detail fields for any display option that is now OFF (same object when nothing changes).
+ *  Used when Settings toggles change mid-turn so OFF never retains raw reasoning/tool data. */
+export function stripLiveDetails(l: Live, opts: ChatDisplayOptions = DISPLAY_OFF): Live {
+  const dropTools = opts?.showToolCalls !== true && 'detailTools' in l;
+  const dropThinking = opts?.showThinking !== true && ('thinking' in l || 'thinkingDone' in l);
+  if (!dropTools && !dropThinking) return l;
+  const next: Live = { ...l };
+  if (dropTools) delete next.detailTools;
+  if (dropThinking) { delete next.thinking; delete next.thinkingDone; }
+  return next;
+}
+
 function paragraph(text: string) {
   return text && !text.endsWith('\n\n') ? text + '\n\n' : text;
 }
