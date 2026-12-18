@@ -8,6 +8,7 @@ import {
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { canonicalIds } from '../../hermes/bots/roster';
+import { isCanonical } from '../bots/conversation';
 import { clock, dayDiff, runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import { getPrefs } from '../../storage/prefs-store';
@@ -81,6 +82,10 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
     const id = x.bot ?? x.profile;
     return rowOf(id).display_name || id;
   };
+  const botChatParams = (profile: string, sessionId?: string) =>
+    profile !== 'default' && sessionId && !isCanonical(profiles.find(p => p.name === profile), sessionId)
+      ? { profile, sessionId }
+      : { profile };
   const say = (text: string, ok = true) => setNote({ text, ok });
 
   const showPrompt = (prompt: ApprovalCard) => {
@@ -410,7 +415,8 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
           <PrimaryButton label="チャットで続ける" icon="message-circle" style={{ marginTop: 16 }}
             onPress={() => {
               setOpen(null);
-              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: { profile: entry.bot ?? entry.profile } }));
+              const profile = entry.bot ?? entry.profile;
+              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'bots', { screen: 'BotChat', params: botChatParams(profile, entry.session_id) }));
             }} />
         </BottomSheet>
       ) : null}

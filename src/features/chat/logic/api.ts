@@ -37,30 +37,32 @@ export const toHermesEffort = (e: ReasoningLevel): HermesEffort => (e === 'off' 
 export const fromHermesEffort = (e: HermesEffort): ReasoningLevel => (e === 'none' ? 'off' : e);
 export const shortModelName = (m: string) => m.split('/').pop() || m;
 const noHttp = (e: unknown) => String(e).includes('No HTTP session');
-async function live(t: ChatTransport) {
+async function live(t: ChatTransport, profile = chatProfile()) {
   // picker: the rows' cwd (gateway/session_picker_fields.py), for the project badges
-  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50, picker: true }));
+  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 50, picker: true }, profile));
   return v.sessions.map(normalizeLiveSession).filter((r) => r.id);
 }
 /** Session id → whether its live owner runs a turn now (`execution_state`), hidden and archived chats too. */
-export async function liveRunning(t: ChatTransport) {
-  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 200, include_hidden: true }));
+export async function liveRunning(t: ChatTransport, profile = chatProfile()) {
+  const v = await t.readRpc<{ sessions: Wire[] }>('session.list', routed({ scope: 'live', limit: 200, include_hidden: true }, profile));
   return new Map(
     v.sessions.flatMap((r) => [r.session_id, r.id].filter((id) => !!id).map((id) => [String(id), r.running === true] as const)),
   );
 }
 const PAGE_SIZE = 50;
 export const SEARCH_LIMIT = 100;
-export const sessionsPath = (archived: boolean, limit: number, offset = 0) =>
-  `/api/sessions?limit=${limit}&offset=${offset}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${chatProfile()}`;
-export async function listSessions(t: ChatTransport, { archived = false, offset = 0, size = PAGE_SIZE } = {}) {
+export const sessionsPath = (archived: boolean, limit: number, offset = 0, profile = chatProfile()) =>
+  `/api/sessions?limit=${limit}&offset=${offset}&archived=${archived ? 'only' : 'exclude'}&order=recent&exclude_sources=cron&profile=${encodeURIComponent(profile)}`;
+export async function listSessions(
+  t: ChatTransport, { archived = false, offset = 0, size = PAGE_SIZE } = {}, profile = chatProfile(),
+) {
   const raw: Wire[] = [];
   let count = 0, hasMore = false;
   try {
     while (count < size) {
       const limit = Math.min(100, size - count);
       const start = offset + count;
-      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, limit, start));
+      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, limit, start, profile));
       raw.push(...sessions);
       // Hermes can append pins from outside the requested window. Display them, but don't skip ahead.
       count += Math.min(sessions.length, limit);
@@ -69,7 +71,7 @@ export async function listSessions(t: ChatTransport, { archived = false, offset 
     }
   } catch (e) {
     if (!noHttp(e)) throw e;
-    const sessions = await live(t);
+    const sessions = await live(t, profile);
     // Older live pickers omit archive status entirely; they can only serve unclassified live history.
     const known = sessions.filter((r) => r.archived != null);
     const matches = !archived && !known.length ? sessions : known.filter((r) => r.archived === archived);
@@ -79,32 +81,32 @@ export async function listSessions(t: ChatTransport, { archived = false, offset 
   }
   const rows = raw.map(normalizeHttpSession).filter((r) => r.id);
   // the HTTP rows only know `is_active` (activity within 300 s); a failed live read shows none running
-  const running = await liveRunning(t).catch(() => null);
+  const running = await liveRunning(t, profile).catch(() => null);
   return {
     rows: running ? rows.map((r) => ({ ...r, running: running.get(r.id) ?? false })) : rows,
     count,
     hasMore,
   };
 }
-export async function searchSessions(t: ChatTransport, q: string) {
+export async function searchSessions(t: ChatTransport, q: string, profile = chatProfile()) {
   q = q.trim();
   if (!q) return [];
   try {
     const v = await t.requestJson<{ results: Wire[] }>(
-      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}&profile=${chatProfile()}`,
+      `/api/sessions/search?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}&profile=${encodeURIComponent(profile)}`,
     );
     return v.results.map(normalizeHttpSession).filter((r) => r.id);
   } catch (e) {
     if (!noHttp(e)) throw e;
-    return (await live(t)).filter((r) => (r.title + ' ' + r.preview).toLowerCase().includes(q.toLowerCase()));
+    return (await live(t, profile)).filter((r) => (r.title + ' ' + r.preview).toLowerCase().includes(q.toLowerCase()));
   }
 }
 export type TimelineEntry = { row_id: number; preview: string; timestamp: number };
 type TimelinePage = { entries: TimelineEntry[]; pagination: { has_more: boolean; next_cursor: number | null } };
 const timelineLimit = 5;
-async function historyRead<T>(t: ChatTransport, id: string, path: string) {
+async function historyRead<T>(t: ChatTransport, id: string, path: string, profile = chatProfile()) {
   try {
-    return await t.requestJson<T>(`/api/sessions/${encodeURIComponent(id)}/${path}&profile=${chatProfile()}`);
+    return await t.requestJson<T>(`/api/sessions/${encodeURIComponent(id)}/${path}&profile=${encodeURIComponent(profile)}`);
   } catch (e) {
     if (noHttp(e)) throw Error('この接続では以前の依頼を検索できません');
     if (path.startsWith('messages/around') && ((e as { status?: number })?.status === 404 || /HTTP 404/.test(String(e))))
@@ -112,12 +114,12 @@ async function historyRead<T>(t: ChatTransport, id: string, path: string) {
     throw e;
   }
 }
-export async function searchTimeline(t: ChatTransport, id: string, query: string) {
+export async function searchTimeline(t: ChatTransport, id: string, query: string, profile = chatProfile()) {
   const matches = matchesQuery(query);
   const entries: TimelineEntry[] = [];
   let cursor = 0;
   for (let i = 0; i < timelineLimit; i++) {
-    const page = await historyRead<TimelinePage>(t, id, `timeline?limit=500&after_row_id=${cursor}`);
+    const page = await historyRead<TimelinePage>(t, id, `timeline?limit=500&after_row_id=${cursor}`, profile);
     entries.push(...page.entries.filter((e) => Number.isSafeInteger(e.row_id) && e.row_id > 0 && typeof e.preview === 'string' && matches(e.preview)));
     const next = page.pagination.next_cursor;
     if (!page.pagination.has_more) return { entries, truncated: false };
@@ -126,10 +128,10 @@ export async function searchTimeline(t: ChatTransport, id: string, query: string
   }
   return { entries, truncated: true };
 }
-export async function messagesAround(t: ChatTransport, id: string, entry: TimelineEntry) {
+export async function messagesAround(t: ChatTransport, id: string, entry: TimelineEntry, profile = chatProfile()) {
   if (!Number.isSafeInteger(entry.row_id) || entry.row_id <= 0) throw Error('依頼の位置を確認できません');
   type StoredRow = TranscriptMessage & { id: number; display_content?: unknown };
-  const page = await historyRead<{ messages: StoredRow[] }>(t, id, `messages/around?limit=120&row_id=${entry.row_id}`);
+  const page = await historyRead<{ messages: StoredRow[] }>(t, id, `messages/around?limit=120&row_id=${entry.row_id}`, profile);
   const visible = page.messages.filter((r) => r.display_kind !== 'hidden').map((r) => ({
     ...r, row_id: r.id, content: r.display_content ?? r.content,
   }));
@@ -153,7 +155,12 @@ export function createChat(
     provider,
     reasoning,
     cwd,
-  }: { model?: string | null; provider?: string | null; reasoning?: HermesEffort; cwd?: string | null } = {},
+    profile = chatProfile(),
+    title,
+  }: {
+    model?: string | null; provider?: string | null; reasoning?: HermesEffort; cwd?: string | null;
+    profile?: string; title?: string | null;
+  } = {},
 ) {
   return t
     .writeRpc<ChatSnapshot>(
@@ -165,7 +172,8 @@ export function createChat(
         ...(reasoning && { reasoning }),
         // a picked project's folder; without one the server starts in its own default (プロジェクトなし)
         ...(cwd && { cwd, cwd_explicit: true }),
-      }),
+        ...(title && { title }),
+      }, profile),
     )
     .then((v) => lease(t, v));
 }
@@ -213,10 +221,10 @@ export async function projectForFolder(t: ChatTransport, dir: string, known: rea
 }
 export const resumeChat = (t: ChatTransport, id: string, profile?: string) =>
   t.writeRpc<ChatSnapshot>('session.resume', routed({ session_id: id }, profile)).then((v) => lease(t, v));
-export const loadTranscript = (t: ChatTransport, id: string, cursor?: string) =>
+export const loadTranscript = (t: ChatTransport, id: string, cursor?: string, profile = chatProfile()) =>
   t.readRpc<StoredTranscriptResult>(
     'session.transcript',
-    routed({ session_id: id, ...(cursor && { cursor }), limit: 50, order: 'latest' }),
+    routed({ session_id: id, ...(cursor && { cursor }), limit: 50, order: 'latest' }, profile),
   );
 export async function detachChat(t: ChatTransport, id: string, sub: string, profile?: string) {
   const map = leases.get(t),
@@ -323,19 +331,24 @@ export async function mutateSession(
     }
   }
 }
-export const branchSession = async (t: ChatTransport, id: string, throughMessageId: number, f?: Fence) => {
+export const branchSession = async (
+  t: ChatTransport, id: string, throughMessageId: number, f?: Fence, profile = chatProfile(), title?: string | null,
+) => {
   if (!Number.isSafeInteger(throughMessageId) || throughMessageId <= 0) throw Error('invalid_params');
-  const { branched_session_id: child } = await mutateSession(t, id, 'branch', { through_message_id: throughMessageId }, f);
+  const name = typeof title === 'string' ? title.trim() : '';
+  const payload = { through_message_id: throughMessageId, ...(name && { title: name }) };
+  const { branched_session_id: child } = await mutateSession(t, id, 'branch', payload, f, undefined, profile);
   if (typeof child !== 'string' || !child.trim() || child.trim() === id) throw Error('分岐先の会話を取得できません');
   return child.trim();
 };
-export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence) =>
-  mutateSession(t, id, 'rename', { title }, f);
-export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence) =>
-  mutateSession(t, id, 'sidebar', { pinned }, f);
-export const setArchived = (t: ChatTransport, id: string, archived: boolean, f?: Fence) =>
-  mutateSession(t, id, 'archive', { archived }, f);
-export const deleteSession = (t: ChatTransport, id: string, f?: Fence) => mutateSession(t, id, 'delete', {}, f);
+export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence, profile = chatProfile()) =>
+  mutateSession(t, id, 'rename', { title }, f, undefined, profile);
+export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence, profile = chatProfile()) =>
+  mutateSession(t, id, 'sidebar', { pinned }, f, undefined, profile);
+export const setArchived = (t: ChatTransport, id: string, archived: boolean, f?: Fence, profile = chatProfile()) =>
+  mutateSession(t, id, 'archive', { archived }, f, undefined, profile);
+export const deleteSession = (t: ChatTransport, id: string, f?: Fence, profile = chatProfile()) =>
+  mutateSession(t, id, 'delete', {}, f, undefined, profile);
 /**
  * A lost answer leaves the outcome 'uncertain' and is never resent here. v0.23.6 `prompt.receipt` needs the
  * admission_id that answer carried, so the user's explicit retry replays the SAME submission_id instead: the
@@ -418,18 +431,18 @@ export const compressSession = (t: ChatTransport, id: string, focus: string, f?:
  *  method-not-found: the caller shows the summary without it. */
 export const contextBreakdown = (t: ChatTransport, id: string, profile?: string) =>
   t.writeRpc<SessionContextBreakdownResult>('session.context_breakdown', routed({ session_id: id }, profile));
-export const interrupt = (t: ChatTransport, id: string, generation: number) =>
-  t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }));
+export const interrupt = (t: ChatTransport, id: string, generation: number, profile = chatProfile()) =>
+  t.writeRpc('session.interrupt', routed({ session_id: id, execution_generation: generation }, profile));
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
-export const respondApproval = (t: ChatTransport, id: string, g: number, p: string, choice: ApprovalChoice) =>
+export const respondApproval = (t: ChatTransport, id: string, g: number, p: string, choice: ApprovalChoice, profile = chatProfile()) =>
   t.writeRpc<{ status: string }>(
     'approval.respond',
-    routed({ session_id: id, execution_generation: g, prompt_id: p, choice }),
+    routed({ session_id: id, execution_generation: g, prompt_id: p, choice }, profile),
   );
-export const respondClarify = (t: ChatTransport, id: string, g: number, p: string, answer: string) =>
+export const respondClarify = (t: ChatTransport, id: string, g: number, p: string, answer: string, profile = chatProfile()) =>
   t.writeRpc<{ status: string }>(
     'clarify.respond',
-    routed({ session_id: id, execution_generation: g, prompt_id: p, answer }),
+    routed({ session_id: id, execution_generation: g, prompt_id: p, answer }, profile),
   );
 /** `profile` reads another Bot's options (read-only, so any profile is allowed). */
 export const modelOptions = (t: ChatTransport, id?: string, profile?: string) =>

@@ -93,7 +93,9 @@ assert.deepEqual(resolvePushTarget({ kind: 'clarify' }), { screen: 'Inbox', para
 assert.deepEqual(resolvePushTarget({ kind: 'test', profile: 'hermate-test' }), { screen: 'Push' });
 assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'tsumugi', session_id: 'cron_1' }), { screen: 'BotChat', params: { profile: 'tsumugi' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'bot-chat-2' }, profiles), { screen: 'BotChat', params: { profile: 'tsumugi' } });
-assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'other' }, profiles), { screen: 'ChatThread', params: { storedSessionId: 'other' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'bot-chat-1' }, profiles), { screen: 'BotChat', params: { profile: 'tsumugi' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'other' }, profiles), { screen: 'BotChat', params: { profile: 'tsumugi', sessionId: 'other' } });
+assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi', session_id: 'side-chat' }), { screen: 'BotChat', params: { profile: 'tsumugi', sessionId: 'side-chat' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'default', session_id: 's9' }), { screen: 'ChatThread', params: { storedSessionId: 's9' } });
 assert.deepEqual(resolvePushTarget({ kind: 'reply', profile: 'tsumugi' }), { screen: 'BotChat', params: { profile: 'tsumugi' } });
 assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'default' }), { screen: 'Inbox' });

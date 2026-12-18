@@ -5,22 +5,31 @@ import type { LocalFolder } from './roster';
 import { readBotMeta } from './bot-meta';
 
 export interface SeenMark { count: number; at: number }
+export type SessionSeenMarks = Record<string, SeenMark>;
 export interface BotsLocalState {
   v: 1; folders: LocalFolder[]; notify: Record<string, boolean>; seen: Record<string, SeenMark>;
+  /** Side-chat read marks by profile → stored session id. Canonical `seen` is kept separate. */
+  sessionSeen: Record<string, SessionSeenMarks>;
   collapsed: Record<string, boolean>; recent: string[];
 }
-export const EMPTY_LOCAL: BotsLocalState = { v: 1, folders: [], notify: {}, seen: {}, collapsed: {}, recent: [] };
+export const EMPTY_LOCAL: BotsLocalState = { v: 1, folders: [], notify: {}, seen: {}, sessionSeen: {}, collapsed: {}, recent: [] };
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 function entries<T>(o: unknown, valid: (v: unknown) => v is T): Record<string, T> {
   return Object.fromEntries(Object.entries(record(o) ? o : {}).filter((pair): pair is [string, T] => valid(pair[1])));
 }
+const isSeenMark = (x: unknown): x is SeenMark =>
+  record(x) && Number.isFinite(x.at) && Number.isInteger(x.count) && Number(x.count) >= 0;
 export function parseLocal(raw: string | null): BotsLocalState {
   let v: unknown;
   try { v = raw && JSON.parse(raw); } catch { return EMPTY_LOCAL; }
   if (!record(v) || v.v !== 1) return EMPTY_LOCAL;
   const bool = (x: unknown): x is boolean => typeof x === 'boolean';
   return { v: 1, notify: entries(v.notify, bool), collapsed: entries(v.collapsed, bool),
-    seen: entries(v.seen, (x): x is SeenMark => record(x) && Number.isFinite(x.at) && Number.isInteger(x.count) && Number(x.count) >= 0),
+    seen: entries(v.seen, isSeenMark),
+    // Old v1 records have no sessionSeen field: keep them readable without losing any existing state.
+    sessionSeen: Object.fromEntries(Object.entries(entries(v.sessionSeen, (x): x is SessionSeenMarks => record(x)))
+      .map(([name, marks]) => [name, entries(marks, isSeenMark)] as const)
+      .filter(([, marks]) => Object.keys(marks).length > 0)),
     folders: Array.isArray(v.folders) ? v.folders.filter(f => record(f) && typeof f.id === 'string' && typeof f.name === 'string' && f.id && f.name.trim()) : [],
     recent: Array.isArray(v.recent) ? v.recent.filter(q => typeof q === 'string' && q.trim()).slice(0, 8) : [] };
 }
@@ -67,6 +76,48 @@ export function baselineSeen(s: BotsLocalState, rows: ProfileRow[], now: number)
   if (!missing.length) return s;
   const marks = Object.fromEntries(missing.map(r => [r.name, { count: r.canonical_session?.message_count ?? 0, at: now }]));
   return { ...s, seen: { ...s.seen, ...marks } };
+}
+
+/** A side-chat summary: accepts SessionSummary (camelCase) and raw session-list rows (snake_case). */
+export interface SessionSummaryLike {
+  id?: string | null; session_id?: string | null; messageCount?: number | null; message_count?: number | null;
+}
+const sessionSummaryId = (x: SessionSummaryLike) =>
+  (typeof x.id === 'string' && x.id) || (typeof x.session_id === 'string' && x.session_id) || '';
+const sessionSummaryCount = (x: SessionSummaryLike) => {
+  const n = x.messageCount ?? x.message_count ?? 0;
+  return Number.isFinite(n) ? Number(n) : 0;
+};
+/** Remember how many messages of a side chat were seen. */
+export function markSessionSeen(
+  s: BotsLocalState, profile: string, id: string, count: number, now = Date.now(),
+): BotsLocalState {
+  if (!id) return s;
+  const marks = s.sessionSeen[profile] ?? {};
+  const prev = marks[id];
+  if (prev && prev.count === count && prev.at === now) return s;
+  return { ...s, sessionSeen: { ...s.sessionSeen, [profile]: { ...marks, [id]: { count, at: now } } } };
+}
+/** A side chat's unread count; one not marked yet is treated as read (baseline it first). */
+export function sessionUnread(s: Pick<BotsLocalState, 'sessionSeen'>, profile: string, summary: SessionSummaryLike) {
+  const id = sessionSummaryId(summary);
+  if (!id) return 0;
+  const mark = s.sessionSeen?.[profile]?.[id];
+  return typeof mark?.count === 'number' ? Math.max(0, sessionSummaryCount(summary) - mark.count) : 0;
+}
+/** Mark newly observed side chats at their current counts so existing messages are not reported unread. */
+export function baselineSessionSeen(
+  s: BotsLocalState, profile: string, sessions: readonly SessionSummaryLike[], now = Date.now(),
+): BotsLocalState {
+  const current = s.sessionSeen[profile] ?? {};
+  const missing = sessions.filter((x) => {
+    const id = sessionSummaryId(x);
+    return !!id && !Object.prototype.hasOwnProperty.call(current, id);
+  });
+  if (!missing.length) return s;
+  const marks = { ...current };
+  for (const x of missing) marks[sessionSummaryId(x)] = { count: sessionSummaryCount(x), at: now };
+  return { ...s, sessionSeen: { ...s.sessionSeen, [profile]: marks } };
 }
 export const LOCAL_KEY = BOTS_KEY;
 export interface KeyValueStore { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> }

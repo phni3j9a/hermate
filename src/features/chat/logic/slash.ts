@@ -41,10 +41,13 @@ export function routeSlash(line: string): SlashRoute | null {
   return { kind: 'server', name, arg };
 }
 
-/** A Bot has one canonical conversation. Hide reset commands, but keep e.g. `new` as an argument. */
+/** Chat's new-chat commands (`/new`, `/clear`, `/reset`); the old Chat screen still handles all three. */
 export const chatOnly = (route: SlashRoute | null) => route?.kind === 'native' && route.action === 'new';
+/** Bot chats allow `/new` (a new side-chat draft) but keep `/clear` and `/reset` blocked. */
+export const botBlocked = (route: SlashRoute | null) =>
+  route?.kind === 'native' && route.action === 'new' && route.name !== 'new';
 export function botCompletions(items: CompletionItem[], replaceFrom?: number | null) {
-  return (replaceFrom ?? 1) > 1 ? items : items.filter((item) => !chatOnly(routeSlash(applyCompletion('', item))));
+  return (replaceFrom ?? 1) > 1 ? items : items.filter((item) => !botBlocked(routeSlash(applyCompletion('', item))));
 }
 
 export type Directive =

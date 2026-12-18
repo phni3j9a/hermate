@@ -169,4 +169,25 @@ for (const response of [{}, { branched_session_id: 3 }, { branched_session_id: '
   await assert.rejects(missing.run(), /セッション情報を取得できません/);
   assert.deepEqual(missing.calls, [...read, 'snapshot', ...read]);
 }
+{
+  // #156: branchSession forwards an explicit profile and optional title in the exact payload.
+  const writes: Wire[] = [];
+  const t = {
+    async writeRpc(method: string, p: Wire) {
+      assert.equal(method, 'session.mutate');
+      writes.push(p);
+      return { branched_session_id: 'child' };
+    },
+  } as unknown as ChatTransport;
+  assert.equal(await branchSession(t, 'parent', 13, { revision: 4, generation: 2 }, 'work-bot', ' 改善案 '), 'child');
+  assert.deepEqual(writes[0], {
+    session_id: 'parent', profile: 'work-bot', operation: 'branch',
+    payload: { through_message_id: 13, title: '改善案' }, expected_revision: 4, expected_generation: 2,
+    request_id: writes[0].request_id,
+  });
+  await branchSession(t, 'parent', 13, { revision: 4, generation: 2 }, 'work-bot');
+  assert.deepEqual(writes[1].payload, { through_message_id: 13 });
+  assert(!('title' in writes[1].payload));
+  assert.equal(writes[1].profile, 'work-bot');
+}
 console.log('chat branch: ok');

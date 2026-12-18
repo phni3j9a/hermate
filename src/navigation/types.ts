@@ -14,7 +14,7 @@ export type ChatStackParamList = {
 
 export type BotsStackParamList = {
   BotsHome: undefined;
-  BotChat: { profile: string };
+  BotChat: { profile: string; sessionId?: string; draftId?: string };
   Group: { groupId: string; profile?: string };
 };
 

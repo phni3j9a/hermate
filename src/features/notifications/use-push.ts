@@ -209,7 +209,8 @@ function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
       const open = inboxOpenOf(params);
       return nav.navigate('Inbox', open ? { ...target.params, open } : target.params);
     }
-    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'bots', target), { pop: true });
+    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'bots',
+      { screen: 'BotChat', params: target.params }), { pop: true });
     case 'ChatThread': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'chat', target), { pop: true });
     case 'Push': return nav.navigate('Push');
   }

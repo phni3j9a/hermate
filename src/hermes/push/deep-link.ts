@@ -15,7 +15,7 @@ export interface PushOpenParams {
 
 export type PushTarget =
   | { screen: 'Inbox'; params?: { profile?: string } }
-  | { screen: 'BotChat'; params: { profile: string } }
+  | { screen: 'BotChat'; params: { profile: string; sessionId?: string } }
   | { screen: 'ChatThread'; params: { storedSessionId: string } }
   | { screen: 'Push' };
 
@@ -74,9 +74,9 @@ export function parsePushOpenUrl(url: string | null | undefined): PushOpenParams
 }
 
 /**
- * Where a tap goes: waiting kinds → Inbox; the test → Push settings; a Bot's routine delivery or its own Bot Chat
- * session → BotChat; another session → ChatThread; a named Bot → BotChat; else Inbox.
- * `profiles` (when known) tells a Bot's canonical Bot Chat session from an ordinary chat.
+ * Where a tap goes: waiting kinds → Inbox; the test → Push settings; a Bot's routine delivery or its canonical Bot
+ * Chat session → BotChat main; a Bot's other session → BotChat side chat; another session → ChatThread; a named Bot →
+ * BotChat main; else Inbox. `profiles` (when known) tells a Bot's canonical Bot Chat session from a side chat.
  */
 export function resolvePushTarget(params: PushOpenParams, profiles: ProfileRow[] = []): PushTarget {
   const { kind, profile, session_id } = clean(params);
@@ -85,8 +85,11 @@ export function resolvePushTarget(params: PushOpenParams, profiles: ProfileRow[]
   const bot = profile && profile !== 'default' ? profile : undefined;
   if (bot && kind === 'delivery') return { screen: 'BotChat', params: { profile: bot } };
   if (session_id) {
-    const row = profile ? profiles.find((r) => r.name === profile) : undefined;
-    if (bot && row && canonicalIds(row).includes(session_id)) return { screen: 'BotChat', params: { profile: bot } };
+    if (bot) {
+      const row = profiles.find((r) => r.name === bot);
+      if (row && canonicalIds(row).includes(session_id)) return { screen: 'BotChat', params: { profile: bot } };
+      return { screen: 'BotChat', params: { profile: bot, sessionId: session_id } };
+    }
     return { screen: 'ChatThread', params: { storedSessionId: session_id } };
   }
   if (bot) return { screen: 'BotChat', params: { profile: bot } };
