@@ -17,6 +17,8 @@ export const LIVE_DOCK_HEIGHT = 284;
 export const LIVE_PILL_HEIGHT = 44;
 /** Gap between the live panel bottom and the chat list's top edge (date separator). */
 export const LIVE_PANEL_MARGIN = 24;
+/** The dock's former clearance under it (#162), kept below the margin: the date separator still touched the dock on a Pixel 3. */
+export const LIVE_DOCK_CLEARANCE = 48;
 export const LIVE_DOCK_SURFACE_HEIGHT = 180;
 export const BOT_CONTINUE_MESSAGE = '操作が終わりました。続きをお願いします。';
 
@@ -53,7 +55,7 @@ export function liveDockSuppressed(input: {
 
 /** Visual top inset for the inverted chat list: clears the live pill/dock and leaves a margin under it. */
 export function livePanelInset(panelTop: number, view: LiveView | null): number | null {
-  if (view === 'dock') return panelTop + LIVE_DOCK_HEIGHT + LIVE_PANEL_MARGIN;
+  if (view === 'dock') return panelTop + LIVE_DOCK_HEIGHT + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN;
   if (view === 'pill') return panelTop + LIVE_PILL_HEIGHT + LIVE_PANEL_MARGIN;
   return null;
 }
