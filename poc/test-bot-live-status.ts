@@ -186,6 +186,7 @@ frame('message.delta', { turn_id: 'a', segment: 2, offset: 0, text: '回答' }, 
 frame('message.delta', { text: null });
 frame('message.delta', { turn_id: 'a', segment: 2, offset: 2, text: '補足' });
 assert.equal(l.text, '調べます\n\n🔍確認中\n\n回答\n\n補足');
+assert.equal(liveItem(l)?.progress, undefined, 'the running turn stays expanded');
 frame('tool.start', { name: 'tool_call', tool_id: '8', labels: [label] });
 frame('subagent.tool', { ...child, tool_name: 'web_search' });
 frame('message.complete', {});
@@ -193,6 +194,8 @@ assert.deepEqual(l.tools, []);
 assert.deepEqual(l.subagents, []);
 assert(l.done && !liveItem(l)?.live && !liveItem(l)?.status);
 assert.equal(liveItem(l)?.text, l.text);
+assert.deepEqual(liveItem(l)?.progress, { count: 2, answerStart: '調べます\n\n🔍確認中\n\n'.length });
+assert.equal(l.text.slice(liveItem(l)?.progress?.answerStart), '回答\n\n補足');
 assert.equal(liveFrame(l, 'tool.start', { tool_id: 'late' }), l);
 
 // A partial prefix is replaced by the full resend, not kept as a separate paragraph.
@@ -229,6 +232,26 @@ frame('message.interim', { text: 'one', already_streamed: true });
 frame('message.interim', { text: 'two', already_streamed: false });
 frame('message.delta', { text: 'three' });
 assert.equal(l.text, 'one\n\ntwo\n\nthree');
+frame('message.complete', {});
+assert.deepEqual(liveItem(l)?.progress, { count: 2, answerStart: 'one\n\ntwo\n\n'.length });
+
+// Joining after message.start may leave us with only an interim until the stored transcript loads.
+const joined = frameTail([], 'joined', 'message.interim', interim, 10);
+for (const text of [undefined, interim.text, '回答', '調べます\n\n回答']) {
+  const end = completeTail(joined, 'joined', { text })[0];
+  assert(end.t === 'live');
+  const item = liveItem(end);
+  assert(item);
+  if (!text || text === interim.text) {
+    assert.equal(item.progress, undefined);
+    assert.equal(item.text, interim.text);
+  } else {
+    assert.deepEqual(item.progress, { count: 1, answerStart: '調べます\n\n'.length });
+    assert.equal(item.text, '調べます\n\n回答');
+  }
+}
+const stopped = completeTail(joined, 'joined', { status: 'interrupted', text: '停止' })[0];
+assert(stopped.t === 'live' && !liveItem(stopped)?.progress);
 
 const shown = { text: workspace, since: 100 };
 assert.equal(steadyStatus(shown, testing, 200).wakeAt, 1100);
@@ -255,6 +278,24 @@ assert.deepEqual(buildChatItems(hidden, now), []);
 assert.deepEqual(buildChatItems([...hidden, { role: 'assistant', row_id: 4, text: '回答', timestamp }], now), [
   { kind: 'day', key: 'day:4', label: '今日' }, { kind: 'bot', key: '4', ts: timestamp, text: '回答' },
 ]);
+
+// Stored rows, including a reply crossing midnight. Only visible assistant messages count, never paragraphs.
+const answer = '回答\n\n| 日 |\n| -- |\n| 1 |';
+const turn = [
+  { role: 'user', text: '質問', timestamp: timestamp - 180 },
+  { role: 'assistant', text: '調べます', timestamp: timestamp - 120 },
+  ...hidden,
+  { role: 'assistant', content: [{ type: 'text', text: '🔍確認中' }], timestamp: timestamp - 1 },
+  { role: 'assistant', text: answer, timestamp: timestamp + 3 },
+];
+const stored = buildChatItems([...turn, { role: 'user', text: '次' }, { role: 'assistant', text: answer }], now)
+  .filter(item => item.kind === 'bot');
+assert.equal(stored.length, 2);
+assert.deepEqual(stored[0].progress, { count: 2, answerStart: '調べます\n\n🔍確認中\n\n'.length, seconds: 183 });
+assert.equal(stored[0].text, '調べます\n\n🔍確認中\n\n' + answer);
+assert.equal(stored[1].progress, undefined);
+const paged = buildChatItems(turn.slice(1), now).find(item => item.kind === 'bot');
+assert.deepEqual(paged?.progress, { count: 2, answerStart: '調べます\n\n🔍確認中\n\n'.length });
 const cursors: (string | undefined)[] = [];
 const earlier = [{ role: 'user', text: '質問' }];
 const page = await readChatPage(async (cursor) => {
