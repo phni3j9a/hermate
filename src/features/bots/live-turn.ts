@@ -1,3 +1,4 @@
+import type { TurnProgress } from '../../hermes/bots/canonical-chat';
 import type { ToolLabel } from '../../hermes/vendor/gateway-contract.generated';
 import { previewRefsFromCall, type PreviewRef } from '../browser/preview-cards';
 import { toolStatusText } from './live-status';
@@ -7,6 +8,8 @@ interface Tool { id: string; text?: string; percent?: number }
 export interface Live {
   id: string; text: string; started: boolean; done: boolean; ts: number;
   turnId?: string; segment: number; segStart: number; offset: number; paragraph?: boolean;
+  /** Boundary after the last visible interim, including the separator before the next segment. */
+  progress?: TurnProgress;
   tools: Tool[]; generating?: string; compacting?: boolean; subagents: { id: string; text?: string }[];
   /** Preview tool calls of this turn (URL/label only), kept through message.complete until history replaces it. */
   previews: PreviewRef[];
@@ -41,7 +44,10 @@ function reply(l: Live, p: Loose, interim: boolean): Live {
     if ((!p.already_streamed || segStart === text.length) && typeof p.text === 'string' && p.text.trim()) {
       text = paragraph(text.slice(0, segStart)) + p.text;
     }
-    return { ...l, text, turnId, segment: segment + 1, segStart: text.length, offset: 0, paragraph: true };
+    const progress = text.slice(segStart).trim()
+      ? { count: (l.progress?.count ?? 0) + 1, answerStart: paragraph(text).length }
+      : l.progress;
+    return { ...l, text, turnId, progress, segment: segment + 1, segStart: text.length, offset: 0, paragraph: true };
   }
   if (p.text === null) return { ...l, paragraph: true };
   if (!l.started || typeof p.text !== 'string') return l; // joined midway: no partial answer
@@ -104,8 +110,17 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
       const text = p.tool_name ? toolStatusText(p.tool_name) : undefined;
       return { ...l, subagents: [...l.subagents.filter((s) => s !== prev), { id, text }] };
     }
-    case 'message.complete':
-      return { ...l, done: true, tools: [], generating: undefined, subagents: [] };
+    case 'message.complete': {
+      let { text } = l;
+      const progress = p.status === 'error' || p.status === 'interrupted' ? undefined : l.progress;
+      // A late join can miss all the final deltas. The complete may carry the answer alone or the full reply.
+      if (progress && !text.slice(progress.answerStart).trim() && typeof p.text === 'string' && p.text.trim()) {
+        const prefix = paragraph(text);
+        if (p.text.startsWith(prefix)) text = p.text;
+        else if (p.text.trim() !== text.trim()) text = prefix + p.text;
+      }
+      return { ...l, text, progress, done: true, tools: [], generating: undefined, subagents: [] };
+    }
     default: return l;
   }
 }

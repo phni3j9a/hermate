@@ -22,6 +22,7 @@ import { previewCards, tapPreviewCard, type PreviewRef } from '../browser/previe
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { steadyStatus } from './live-status';
+import { turnText } from './turn-text';
 
 // Card taps share the Gateway preview.open ownership gate; showing the browser happens only after a tab opened.
 const previewTap = { open: openPreviewCard, show: (sessionId: string) => browserStore.show(sessionId) };
@@ -146,11 +147,34 @@ function PreviewCards({ refs, sessionId }: { refs: readonly PreviewRef[]; sessio
   );
 }
 
-export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, previewSessionId, actions, highlighted, onRegen, onRoutine }: {
-  profile: string; sessionId: string | null; previewSessionId?: string | null;
-  highlighted: boolean; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
+function ProgressDisclosure({ progress, profile, sessionId }: {
+  progress: NonNullable<ReturnType<typeof turnText>['progress']>; profile: string; sessionId: string | null;
 }) {
   const { theme } = useTheme();
+  const [open, setOpen] = useState(progress.hit);
+  // The inverted list grows upwards. Keep the toggle next to the answer so it stays in reach when opened.
+  return (
+    <View style={{ marginBottom: 6, borderBottomWidth: 1, borderBottomColor: theme.line }}>
+      {open && <View style={{ paddingTop: 6 }}>
+        {progress.hit && <Fill radius={8} color={theme.blue_t} />}
+        <AssistantText text={progress.text} complete profile={profile} sessionId={sessionId} />
+      </View>}
+      <Tap accessibilityLabel={progress.label} accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Text style={{ ...fontStyle(), ...TABULAR_NUMS, flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{progress.label}</Text>
+        <BotIcon name={open ? 'chevron-down' : 'chevron-right'} size={14} strokeWidth={2.4} color={theme.fg2} />
+      </Tap>
+    </View>
+  );
+}
+
+export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, previewSessionId, actions, highlightQuery, onRegen, onRoutine }: {
+  profile: string; sessionId: string | null; previewSessionId?: string | null;
+  highlightQuery?: string; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
+}) {
+  const { theme } = useTheme();
+  const { answer, answerHit, progress } = turnText(item, highlightQuery);
   const title = item.routine?.title;
   const hasContent = !!(item.text || title);
   const liveStatus = item.live && item.status ? item.status : undefined;
@@ -173,9 +197,10 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, pr
           </View>
         </Tap>
       ) : null}
-      {item.text ? <View>
-        {highlighted && <Fill radius={8} color={theme.blue_t} />}
-        <AssistantText text={item.text} complete={!item.live} profile={profile} sessionId={sessionId} />
+      {progress && <ProgressDisclosure key={progress.hit ? highlightQuery : undefined} progress={progress} profile={profile} sessionId={sessionId} />}
+      {answer ? <View>
+        {answerHit && <Fill radius={8} color={theme.blue_t} />}
+        <AssistantText text={answer} complete={!item.live} profile={profile} sessionId={sessionId} />
       </View> : null}
       {liveStatus ? (
         <View style={{ height: 28, marginTop: hasContent ? 2 : 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -184,9 +209,9 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, pr
         </View>
       ) : null}
       {item.previews?.length ? <PreviewCards refs={item.previews} sessionId={previewSessionId ?? null} /> : null}
-      {!liveStatus && actions && (item.text || onRegen) ? (
+      {!liveStatus && actions && (answer || onRegen) ? (
         <View style={{ flexDirection: 'row', marginTop: -4, marginBottom: -8, marginLeft: -13 }}>
-          {item.text ? <CopyButton text={item.text} /> : null}
+          {answer ? <CopyButton text={answer} /> : null}
           {onRegen ? (
             <Tap accessibilityLabel="もう一度生成" onPress={onRegen} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
               <BotIcon name="rotate-cw" size={18} color={theme.fg2} />

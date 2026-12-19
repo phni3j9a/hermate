@@ -40,10 +40,12 @@ export function parseRoutineDelivery(text: string): RoutineDelivery | null {
   const jobName = /scheduled routine "([^"]+)"/i.exec(line)?.[1] ?? '';
   return { jobName, title: jobName || 'ルーティン', body: rest.join('\n').trim() };
 }
+/** The complete text stays searchable. Only the last visible assistant message is the answer. */
+export interface TurnProgress { count: number; answerStart: number; seconds?: number }
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[]; /** shown as its invocation (`/work …`) */ skill?: true }
-  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; live?: boolean; status?: string; previews?: PreviewRef[] }
+  | { kind: 'bot'; key: string; ts?: number; text: string; progress?: TurnProgress; routine?: RoutineDelivery; live?: boolean; status?: string; previews?: PreviewRef[] }
   | { kind: 'notice'; key: string; text: string; ts?: number };
 function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
@@ -82,6 +84,7 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
   const items: ChatItem[] = [];
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
   let lastDay = '', bot: Extract<ChatItem, { kind: 'bot' }> | undefined;
+  let startedAt: number | undefined;
   // Hidden assistant tool-call rows precede the visible reply they opened pages from; hold their previews
   // until the turn's first visible assistant row creates the Bot item.
   let pendingPreviews: PreviewRef[] = [];
@@ -96,7 +99,9 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
       return;
     }
     const key = r.row_id == null ? `i:${i}` : String(r.row_id), ts = r.timestamp ?? undefined, text = rowText(r);
-    if (ts !== undefined) {
+    if (kind !== 'assistant') startedAt = kind === 'notice' ? undefined : ts;
+    // Keep a reply spanning midnight in a single turn.
+    if (ts !== undefined && !(kind === 'assistant' && bot)) {
       const d = new Date(ts*1000), day = d.toDateString();
       if (day !== lastDay) {
         bot = undefined; lastDay = day;
@@ -116,7 +121,13 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
         bot.previews = [...(bot.previews ?? []), ...incoming];
       }
       pendingPreviews = [];
-      bot.text += (bot.text ? '\n\n' : '') + text;
+      if (bot.text) {
+        bot.text += '\n\n';
+        const seconds = startedAt != null && startedAt > 0 && ts != null ? Math.round(ts - startedAt) : 0;
+        bot.progress = { count: (bot.progress?.count ?? 0) + 1, answerStart: bot.text.length,
+          ...(Number.isFinite(seconds) && seconds > 0 && { seconds }) };
+      }
+      bot.text += text;
     } else if (kind === 'user') {
       bot = undefined; pendingPreviews = [];
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names
