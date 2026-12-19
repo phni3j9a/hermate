@@ -156,7 +156,11 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
                 {shown.map((i, n) => (
                   <React.Fragment key={i.name}>
                     {n ? <Separator /> : null}
-                    <CardRow strong label={i.label} note={i.note} toggle={{ value: i.on, onChange: (on) => flip(tab, i.name, on) }} />
+                    <CardRow strong label={i.label} note={i.note}
+                      onPress={tab === 'skills' ? () => navigation.navigate('BotSkill', { profile, name: i.name }) : undefined}
+                      accessibilityLabel={tab === 'skills' ? `${i.label} の SKILL.md` : undefined}
+                      hint={tab === 'skills' ? 'SKILL.md を開いて閲覧・編集します' : undefined}
+                      toggle={{ value: i.on, onChange: (on) => flip(tab, i.name, on) }} />
                   </React.Fragment>
                 ))}
               </Card>
