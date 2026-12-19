@@ -1096,6 +1096,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [client, profile, writable, markRead]);
 
   const dismissCommand = useCallback((id: string) => setTail((t) => t.filter((x) => x.t !== 'command' || x.item.id !== id)), []);
+  /** ModelPicker route params carrying this chat's profile and session (or draft) context, so its Fast / Approve
+   *  card can act on this conversation; Settings / BotDetail / BotEdit navigate without it. */
+  const chatPickerParams = (sessionId?: string | null) => {
+    const draft = startedAsDraft && !promoted.current && !sid.current;
+    const id = sessionId ?? sid.current;
+    return { profile, chat: { profile, ...(draft ? { draft: true } : {}), ...(!draft && id ? { sessionId: id } : {}) } };
+  };
   // C's /new, /model scope choice and draft slash handling live here: `switchTo` starts a side-chat draft and
   // commands that need a session state so instead of being silently dropped before the draft's first send.
   const runSlash = useCallback(async function run(line: string, depth = 0, id = 'cmd:' + uuid()): Promise<void> {
@@ -1131,7 +1138,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       }
       // /model: main changes the Agent default; a side chat or draft chooses this conversation vs the default.
       if (depth) dismissCommand(id);
-      if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile });
+      if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams(session).chat });
       else setModelChoiceOpen(true);
       return;
     }
@@ -1154,7 +1161,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     } catch (e) {
       note(slashErrorText(e), 'error');
     }
-  }, [writable, client, profile, navigation, compact, stop, send, dismissCommand, switchTo, isMain]);
+  }, [writable, client, profile, navigation, compact, stop, send, dismissCommand, switchTo, isMain, startedAsDraft]);
 
   // initialPrompt (branch / edit-resend / Quick Send → main) is held once and sent when this conversation is ready.
   // Edit-resend text is literal: a line like `/new` is the user's message, never a slash command.
@@ -1275,7 +1282,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         scope: 'session',
         currentModel: isDraftNow ? draftModel?.model ?? null : model,
         currentProvider: isDraftNow ? draftModel?.provider ?? null : provider,
-        profile,
+        ...chatPickerParams(),
       });
     } catch (e) {
       clearSessionModelSwitch();
@@ -1720,7 +1727,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           run: () => { setModelChoiceOpen(false); openSessionModelPicker(); },
         }, {
           title: 'Agent の既定モデル', icon: 'bot', hint: '新しい会話から使われます',
-          run: () => { setModelChoiceOpen(false); navigation.navigate('ModelPicker', { scope: 'bot', profile }); },
+          run: () => { setModelChoiceOpen(false); navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams().chat }); },
         }] as const).map(({ title, icon, hint, run }) => (
           <PressableRow key={title} accessibilityLabel={title} accessibilityHint={hint} onPress={run}
             style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}>

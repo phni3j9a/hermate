@@ -57,7 +57,7 @@ export function LockSettingsSection() {
       </Card>
       <View style={{ marginTop: 8, gap: 4 }}>
         {failed ? <FieldNote alert>生体認証の設定を読み書きできませんでした。</FieldNote> : null}
-        <FieldNote>Vault の解除・変更、API キー・環境変数・MCP・コネクタの変更、Computer Use の開始・引き継ぎ、ツールの「常に許可」で端末認証を求めます。</FieldNote>
+        <FieldNote>Vault の解除・変更、API キー・環境変数・MCP・コネクタの変更、Computer Use の開始・引き継ぎ、ツールの「常に許可」やコマンド承認のオフで端末認証を求めます。</FieldNote>
       </View>
     </>
   );

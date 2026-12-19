@@ -11,6 +11,7 @@ import { normalizeHttpSession, normalizeLiveSession } from './history';
 import { parseDirective, type Directive } from './slash';
 import { matchesQuery } from './thread-search';
 import { receiptOutcome, transcript, type ChatSnapshot, type Wire } from './thread';
+import { normalizeApprovalMode, type ApprovalMode, type SessionFast } from './model-controls';
 export type ChatTransport = Pick<HermesClient, 'readRpc' | 'writeRpc' | 'getSnapshot' | 'requestJson' | 'requestHttp'>;
 export const chatProfile = () => (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
 /** Every call names its profile: the normal chat's (chatProfile) unless a Bot Chat passes its Bot's. */
@@ -498,6 +499,58 @@ export async function setProfileReasoning(t: ChatTransport, profile: string, lev
   });
   // a key an administrator pins is left out of the save, which still answers ok (config.py `_strip_managed_keys_for_save`)
   if ((await configReasoning(t, profile)) !== level) throw Error('思考の設定がサーバーに反映されませんでした（管理者が固定している可能性があります）');
+}
+// ---- Chat model screen's Fast / Approve card (gateway/session_config.py, gateway/session_tui_config.py) ----
+/** `config.get service_tier`: session-scoped tier and the route's options (`[]` when fast is unavailable).
+ *  The server requires a live session id; a draft never calls this. */
+export async function getSessionFast(t: ChatTransport, profile: string, sessionId: string): Promise<SessionFast> {
+  const r = await t.readRpc<ConfigGetResult & { options?: unknown }>('config.get', { key: 'service_tier', profile, session_id: sessionId });
+  return {
+    value: typeof r?.value === 'string' ? r.value : null,
+    options: Array.isArray(r?.options) ? r.options.filter((v): v is string => typeof v === 'string') : [],
+  };
+}
+/** `config.set fast`: validates against the session's route (`fast_unavailable` otherwise) and never writes config.yaml. */
+export async function setSessionFast(t: ChatTransport, profile: string, sessionId: string, value: 'fast' | 'normal'): Promise<void> {
+  await t.writeRpc<ConfigSetResult>('config.set', { key: 'fast', value, profile, session_id: sessionId });
+}
+// approvals.mode is profile-wide; HTTP /api/config reaches any profile and is the fallback when the socket cannot
+// route config.get/set to a sibling profile (profile_mismatch / runtime_draining). A managed scope key is refused
+// by the RPC (permission_denied field approvals.mode) and silently dropped by the HTTP save, so verify by reading back.
+const HTTP_APPROVAL_DEFAULT: ApprovalMode = 'smart'; // Hermes DEFAULT_CONFIG approvals.mode
+const approvalFromHttpConfig = (cfg: { approvals?: { mode?: unknown } } | null | undefined): ApprovalMode => {
+  const raw = cfg?.approvals?.mode;
+  if (raw === undefined) return HTTP_APPROVAL_DEFAULT;
+  return normalizeApprovalMode(raw) ?? 'manual'; // approval.context._normalize_approval_mode's fallback
+};
+const configApproval = async (t: ChatTransport, profile: string) =>
+  approvalFromHttpConfig(await t.requestJson<{ approvals?: { mode?: unknown } }>(configPath(profile)));
+export async function getProfileApprovalMode(t: ChatTransport, profile: string): Promise<ApprovalMode> {
+  try {
+    const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'approvals.mode', profile });
+    const mode = normalizeApprovalMode(value);
+    if (!mode) throw Error('承認の設定を確認できませんでした');
+    return mode;
+  } catch (e) {
+    if (!unrouted(e)) throw e;
+    // no HTTP (dev attach): the RPC's error says more than that
+    return configApproval(t, profile).catch((h: unknown) => { throw noHttp(h) ? e : h; });
+  }
+}
+export async function setProfileApprovalMode(t: ChatTransport, profile: string, mode: ApprovalMode): Promise<void> {
+  try {
+    await t.writeRpc<ConfigSetResult>('config.set', { key: 'approvals.mode', value: mode, profile });
+    return;
+  } catch (e) {
+    if (!unrouted(e)) throw e;
+  }
+  // no body `profile`, which Hermes would prefer over the query the test guard checks (isTestHttpWrite)
+  await t.requestHttp(configPath(profile), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config: { approvals: { mode } } }),
+  });
+  if ((await configApproval(t, profile)) !== mode)
+    throw Error('承認の設定がサーバーに反映されませんでした（管理者が固定されている可能性があります）');
 }
 type ModelWriteOptions = { confirmExpensive?: boolean };
 export async function setBotModel(t: ChatTransport, profile: string, model: string | null, provider: string | null, opts?: ModelWriteOptions) {

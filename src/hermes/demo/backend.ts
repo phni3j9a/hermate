@@ -7,6 +7,8 @@ import {
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
+const refusal = (reason: string): never => { throw Object.assign(Error(reason), { data: { reason } }); };
+type DemoApprovalMode = 'manual' | 'smart' | 'off';
 const summary = (c: Conversation) => ({
   id: c.id, resolved_id: c.id, session_id: c.id, title: c.title, model: c.model, source: c.source,
   last_active: c.messages.at(-1)?.timestamp ?? c.started_at, started_at: c.started_at, message_count: c.messages.length,
@@ -55,6 +57,8 @@ export class DemoBackend {
   private timers = new Map<string, ReturnType<typeof setInterval>>();
   private profileState = new Map<string, ProfileState>();
   private reasoning = new Map<string, string>();
+  private approvalModes = new Map<string, DemoApprovalMode>();
+  private serviceTiers = new Map<string, 'normal' | 'fast'>();
   private jobs: JobRecord[] = [];
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
@@ -64,6 +68,7 @@ export class DemoBackend {
     for (const [name, , description] of bots) {
       this.profileState.set(name, { model, provider, description, metaRev: 0 });
       this.reasoning.set(name, 'medium');
+      this.approvalModes.set(name, 'smart');
     }
     this.jobs = jobFixtures.map((j) => {
       const run = this.chat(j.runId);
@@ -95,6 +100,11 @@ export class DemoBackend {
   }
   private chat(id: unknown) {
     return this.chats.get(String(id)) ?? unavailable();
+  }
+  /** Demo route support: every demo model offers fast except Sonnet (the mock's non-supporting example). */
+  private fastOptions(c: Conversation) {
+    const effective = c.id === 'bot-' + c.profile ? this.profileState.get(c.profile)?.model : c.model;
+    return effective === 'Sonnet' ? [] : ['normal', 'fast', 'auto', 'cold'];
   }
   private httpChat(id: string): Conversation {
     const chat = this.chats.get(id);
@@ -409,11 +419,34 @@ export class DemoBackend {
       case 'commands.catalog': return { pairs: [], commands: {} };
       case 'complete.slash': return { items: [] };
       case 'config.get': {
+        if (p.key === 'approvals.mode' || p.key === 'approval_mode') {
+          return { value: this.approvalModes.get(profile) ?? 'smart' };
+        }
+        if (p.key === 'service_tier') {
+          if (typeof p.session_id !== 'string' || !p.session_id) return refusal('invalid_params');
+          const c = this.chat(p.session_id);
+          return { value: this.serviceTiers.get(c.id) ?? 'normal', options: this.fastOptions(c) };
+        }
         if (p.key !== 'reasoning') return unavailable();
         const c = typeof p.session_id === 'string' ? this.chats.get(p.session_id) : undefined;
         return { value: c?.reasoning ?? this.reasoning.get(profile) ?? 'medium' };
       }
       case 'config.set': {
+        if (p.key === 'approvals.mode' || p.key === 'approval_mode') {
+          const raw = typeof p.value === 'string' ? p.value.trim().toLowerCase() : '';
+          if (raw !== 'manual' && raw !== 'smart' && raw !== 'off') return refusal('invalid_params');
+          this.approvalModes.set(profile, raw);
+          return { key: 'approvals.mode', value: raw };
+        }
+        if (p.key === 'fast') {
+          if (typeof p.session_id !== 'string' || !p.session_id) return refusal('invalid_params');
+          const c = this.chat(p.session_id);
+          const word = typeof p.value === 'string' ? p.value.trim().toLowerCase() : '';
+          if (word !== 'fast' && word !== 'normal') return refusal('invalid_params');
+          if (word === 'fast' && !this.fastOptions(c).includes('fast')) return refusal('fast_unavailable');
+          this.serviceTiers.set(c.id, word);
+          return { key: 'fast', value: word };
+        }
         if (p.key !== 'reasoning') return unavailable();
         const value = typeof p.value === 'string' ? p.value : unavailable();
         this.reasoning.set(profile, value);
@@ -481,9 +514,16 @@ export class DemoBackend {
     const profile = params.get('profile') ?? 'default';
     const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
     if (method === 'PUT' && route === '/api/config') {
-      const body = init?.body ? JSON.parse(String(init.body)) as { config?: { agent?: { reasoning_effort?: unknown } } } : undefined;
+      const body = init?.body ? JSON.parse(String(init.body)) as {
+        config?: { agent?: { reasoning_effort?: unknown }; approvals?: { mode?: unknown } };
+      } : undefined;
       const raw = body?.config?.agent?.reasoning_effort;
       if (typeof raw === 'string' || typeof raw === 'boolean') this.reasoning.set(profile, String(raw));
+      const modeRaw = body?.config?.approvals?.mode;
+      if (typeof modeRaw === 'string') {
+        const mode = modeRaw.trim().toLowerCase();
+        if (mode === 'manual' || mode === 'smart' || mode === 'off') this.approvalModes.set(profile, mode);
+      }
       return json({ ok: true });
     }
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
@@ -513,7 +553,10 @@ export class DemoBackend {
       case '/api/cron/jobs': return json(profile === 'all' ? this.jobs.map(j => this.jobRecord(j))
         : this.jobs.filter(j => j.profile === profile).map(j => this.jobRecord(j)));
       case '/api/cron/delivery-targets': return json({ targets: [] });
-      case '/api/config': return json({ agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' } });
+      case '/api/config': return json({
+        agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' },
+        approvals: { mode: this.approvalModes.get(profile) ?? 'smart' },
+      });
       case '/api/env': return json({});
       case '/api/providers/oauth': return json({ providers: [] });
     }
