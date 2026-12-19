@@ -1,6 +1,8 @@
 // D-ModelPicker. `app`: the server's default model, the one new chats start with; `bot`: one Bot profile's model. Both
 // are written to the server (profiles.configure); a guarded (expensive) model asks first. `session`: the open
-// conversation's model, switched through the chat screen (session-model-handoff.ts). Models come grouped by AI
+// conversation's model, switched through the chat screen (session-model-handoff.ts). Opened from a chat's /model
+// (main or side, whose route params carry `chat`), a Fast / Approve card sits above the list (ModelControlsCard);
+// Settings' app default and BotDetail / BotEdit carry no chat context and never show it. Models come grouped by AI
 // provider, newest first, the provider in use on top; hidden, unavailable and (for a long list) older models wait
 // behind 「ほかの N 件を表示」, providers with nothing to show at the foot (logic/model-list.ts). Each row is one line with a
 // ★ for the model popover. 思考 lives in the model popover.
@@ -20,6 +22,8 @@ import { saveDefaultModel } from './default-model';
 import { setBotModel, shortModelName } from './logic/api';
 import { resolveBotModel } from './logic/bot-model';
 import { partitionProviderModels, sortProviders } from './logic/model-list';
+import { pickerChatContext } from './logic/model-controls';
+import { ModelControlsCard } from './ModelControlsCard';
 import { ChatIcon, joinName, StarToggle, useSettled } from './parts';
 import { takeSessionModelSwitch } from './session-model-handoff';
 import { InlineNotice } from './thread/ChatBanner';
@@ -55,6 +59,9 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   const settled = useSettled(o.loading);
   const profile = bot ? profiles.find((p) => p.name === bot) : undefined;
   const botName = profile?.display_name || profile?.name || bot || '';
+  const chatContext = pickerChatContext(params);
+  const chatProfile = chatContext ? profiles.find((p) => p.name === chatContext.profile) : undefined;
+  const chatAgentName = chatContext ? (chatProfile?.display_name || chatProfile?.name || chatContext.profile) : '';
 
   const [failure, setFailure] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -126,6 +133,11 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom + (failure ? 72 : 0) }}>
+        {chatContext ? (
+          <ModelControlsCard key={`${chatContext.profile}\n${chatContext.sessionId ?? ''}\n${chatContext.draft ? 'draft' : ''}`}
+            chat={chatContext} agentName={chatAgentName} connected={snap.state === 'connected'}
+            modelKey={own ? `${own.provider}\n${own.model}` : ''} />
+        ) : null}
         <View accessibilityRole="radiogroup" accessibilityLabel="モデル">
           {bot ? (
             <Card style={{ marginBottom: 8 }}>

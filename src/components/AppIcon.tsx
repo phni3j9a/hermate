@@ -46,6 +46,7 @@ import Monitor from 'lucide-react-native/icons/monitor';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import Pause from 'lucide-react-native/icons/pause';
 import GripHorizontal from 'lucide-react-native/icons/grip-horizontal';
+import Hand from 'lucide-react-native/icons/hand';
 import LayoutGridCircles from 'lucide-react-native/icons/layout-grid-circles';
 import PinOff from 'lucide-react-native/icons/pin-off';
 import Pin from 'lucide-react-native/icons/pin';
@@ -60,6 +61,8 @@ import Search from 'lucide-react-native/icons/search';
 import Send from 'lucide-react-native/icons/send';
 import Server from 'lucide-react-native/icons/server';
 import Settings from 'lucide-react-native/icons/settings';
+import Shield from 'lucide-react-native/icons/shield';
+import ShieldBan from 'lucide-react-native/icons/shield-ban';
 import ShieldCheck from 'lucide-react-native/icons/shield-check';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Square from 'lucide-react-native/icons/square';
@@ -71,6 +74,7 @@ import UserRound from 'lucide-react-native/icons/user-round';
 import Volume2 from 'lucide-react-native/icons/volume-2';
 import Wifi from 'lucide-react-native/icons/wifi';
 import X from 'lucide-react-native/icons/x';
+import Zap from 'lucide-react-native/icons/zap';
 import { useTheme } from '../theme';
 
 const LUCIDE = {
@@ -118,6 +122,7 @@ const LUCIDE = {
   paperclip: Paperclip,
   pause: Pause,
   'grip-horizontal': GripHorizontal,
+  hand: Hand,
   'layout-grid-circles': LayoutGridCircles,
   'pin-off': PinOff,
   pin: Pin,
@@ -132,6 +137,8 @@ const LUCIDE = {
   send: Send,
   server: Server,
   settings: Settings,
+  shield: Shield,
+  'shield-ban': ShieldBan,
   'shield-check': ShieldCheck,
   sparkles: Sparkles,
   square: Square,
@@ -143,6 +150,7 @@ const LUCIDE = {
   'volume-2': Volume2,
   wifi: Wifi,
   x: X,
+  zap: Zap,
 } satisfies Record<string, LucideIcon>;
 
 /** A path of a custom mark; `filled` parts take the icon colour as their fill (`fill="currentColor"`). */
@@ -198,9 +206,11 @@ export interface AppIconProps {
   strokeWidth?: number;
   /** A theme token value; defaults to theme.fg. */
   color?: string;
+  /** Fill for Lucide marks (e.g. a lit ⚡); defaults to none. */
+  fill?: string;
 }
 
-export function AppIcon({ name, size = 24, strokeWidth = 2, color }: AppIconProps) {
+export function AppIcon({ name, size = 24, strokeWidth = 2, color, fill }: AppIconProps) {
   const { theme } = useTheme();
   const c = color ?? theme.fg;
   if (name in CUSTOM) {
@@ -216,5 +226,5 @@ export function AppIcon({ name, size = 24, strokeWidth = 2, color }: AppIconProp
     );
   }
   const Icon = LUCIDE[name as keyof typeof LUCIDE];
-  return <Icon size={size} strokeWidth={strokeWidth} color={c} />;
+  return <Icon size={size} strokeWidth={strokeWidth} color={c} fill={fill} />;
 }

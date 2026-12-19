@@ -28,6 +28,11 @@ export type MainTabParamList = {
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
 
+/** Chat context carried by a ModelPicker opened from /model inside an Agent chat (main or side).
+ *  `draft` means the chat has no session yet; BotDetail / Settings / BotEdit pass no context, so they
+ *  never show the chat-scoped Fast/Approve card. */
+export type ModelPickerChatContext = { profile: string; sessionId?: string | null; draft?: boolean };
+
 /** Agents are identified by profile name. */
 export type RootStackParamList = {
   Welcome: undefined;
@@ -38,8 +43,8 @@ export type RootStackParamList = {
   // session: the open conversation's model (its switch waits in features/chat/session-model-handoff.ts)
   ModelPicker:
     | { scope: 'app' }
-    | { scope: 'bot'; profile: string }
-    | { scope: 'session'; currentModel?: string | null; currentProvider?: string | null; profile?: string };
+    | { scope: 'bot'; profile: string; chat?: ModelPickerChatContext }
+    | { scope: 'session'; currentModel?: string | null; currentProvider?: string | null; profile?: string; chat?: ModelPickerChatContext };
   ModelManage: undefined;
   // 1C Bots. BotEdit without a profile creates a Bot.
   BotDetail: { profile: string };
