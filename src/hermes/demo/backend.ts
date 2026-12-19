@@ -111,6 +111,7 @@ export class DemoBackend {
   private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
   private skillDocs = new Map<string, Map<string, string>>(
     Object.entries(skillContents).map(([profile, docs]) => [profile, new Map(Object.entries(docs))]));
+  private disabledSkills = new Map<string, Set<string>>();
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -344,7 +345,8 @@ export class DemoBackend {
         const state = this.profileState.get(name);
         return { name: p.name, description: state?.description, soul: this.soulDocs.get(name) ?? '',
           model: { default: state?.model ?? model, provider: state?.provider ?? provider },
-          skills: [...(this.skillDocs.get(name)?.keys() ?? [])].map((skill) => ({ name: skill, enabled: true })),
+          skills: [...(this.skillDocs.get(name)?.keys() ?? [])].map((skill) => ({
+            name: skill, enabled: !this.disabledSkills.get(name)?.has(skill) })),
           toolsets: [{ name: 'demo-calendar', label: '架空のカレンダー', enabled: true, tool_count: 1 }], mcp_servers: [] };
       }
       case 'profiles.configure': {
@@ -352,6 +354,10 @@ export class DemoBackend {
         const state = this.profileState.get(name) ?? unavailable();
         const applied: Record<string, boolean> = {};
         if (typeof p.description === 'string') { state.description = p.description; applied.description = true; }
+        if (Array.isArray(p.disabled_skills)) {
+          this.disabledSkills.set(name, new Set(p.disabled_skills.filter((s): s is string => typeof s === 'string')));
+          applied.skills = true;
+        }
         if (typeof p.soul === 'string') this.soulDocs.set(name, p.soul);
         if (p.soul !== undefined) applied.soul = true;
         if (typeof p.model === 'string' && typeof p.provider === 'string') {

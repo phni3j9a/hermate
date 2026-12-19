@@ -353,6 +353,19 @@ assert.equal((await fetchSkill(client, 'research-bot', 'demo-notes')).content, s
 assert.equal((await fetchSkill(client, 'daily-helper', 'demo-notes')).content, skillTexts.get('daily-helper/demo-notes'));
 assert.deepEqual(await loadSkillDocument(client, 'default', 'demo-notes'), { exists: true, text: updatedSkill });
 
+// the Skills screen's switch writes disabled_skills and reads the enabled flag back, per profile
+const describeSkill = (name: string) =>
+  client.readRpc<{ skills?: { name: string; enabled?: boolean }[] }>('profiles.describe', { name });
+const off = await client.writeRpc<{ ok: boolean; applied: { skills?: boolean } }>('profiles.configure',
+  { name: 'default', disabled_skills: ['demo-notes'] });
+assert.deepEqual(off, { ok: true, applied: { skills: true } });
+assert.equal((await describeSkill('default')).skills?.[0]?.enabled, false);
+assert.equal((await describeSkill('research-bot')).skills?.[0]?.enabled, true);
+const on = await client.writeRpc<{ ok: boolean; applied: { skills?: boolean } }>('profiles.configure',
+  { name: 'default', disabled_skills: [] });
+assert.deepEqual(on, { ok: true, applied: { skills: true } });
+assert.equal((await describeSkill('default')).skills?.[0]?.enabled, true);
+
 // validation errors come back as user-facing DocumentSaveErrors that keep the server's detail; nothing is overwritten
 for (const [content, detailPattern, summaryPattern] of [
   ['frontmatter のない本文', /SKILL\.md must start with YAML frontmatter/, /YAML frontmatter（---）/],
