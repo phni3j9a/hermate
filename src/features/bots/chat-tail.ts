@@ -36,7 +36,7 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
 export function liveItem(l: Live) {
   if (l.done && !l.text.trim()) return null;
   return { kind: 'bot' as const, key: 'live:' + l.id, ts: l.ts, text: l.text, live: !l.done,
-    status: l.done ? undefined : liveStatusText(l) };
+    status: l.done ? undefined : liveStatusText(l), ...(l.previews.length ? { previews: l.previews } : {}) };
 }
 
 /** A complete pending list replaces reservations. message.start can precede the started row, so insert

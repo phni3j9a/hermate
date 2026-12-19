@@ -1,6 +1,7 @@
 import type { ProfileRow } from '../transport/client';
 import type { CanonicalSnapshot, TranscriptMessage } from '../vendor/gateway-contract.generated';
 import { splitAttachments, type Attachment } from '../../features/chat/logic/attachments';
+import { previewRefsFromHistoryRow, type PreviewRef } from '../../features/browser/preview-cards';
 import { canonicalIds } from './roster';
 
 export interface ChatDeps {
@@ -42,7 +43,7 @@ export function parseRoutineDelivery(text: string): RoutineDelivery | null {
 export type ChatItem =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'user'; key: string; text: string; ts?: number; attachments?: Attachment[]; /** shown as its invocation (`/work …`) */ skill?: true }
-  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; live?: boolean; status?: string }
+  | { kind: 'bot'; key: string; ts?: number; text: string; routine?: RoutineDelivery; live?: boolean; status?: string; previews?: PreviewRef[] }
   | { kind: 'notice'; key: string; text: string; ts?: number };
 function rowText(r: TranscriptMessage): string {
   return r.text ?? (typeof r.content === 'string' ? r.content : Array.isArray(r.content)
@@ -81,9 +82,19 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
   const items: ChatItem[] = [];
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
   let lastDay = '', bot: Extract<ChatItem, { kind: 'bot' }> | undefined;
+  // Hidden assistant tool-call rows precede the visible reply they opened pages from; hold their previews
+  // until the turn's first visible assistant row creates the Bot item.
+  let pendingPreviews: PreviewRef[] = [];
   rows.forEach((r, i) => {
     const kind = classifyRow(r);
-    if (kind === 'skip') return;
+    const previews = previewRefsFromHistoryRow(r);
+    if (kind === 'skip') {
+      if (previews.length) {
+        if (bot) bot.previews = [...(bot.previews ?? []), ...previews];
+        else pendingPreviews.push(...previews);
+      }
+      return;
+    }
     const key = r.row_id == null ? `i:${i}` : String(r.row_id), ts = r.timestamp ?? undefined, text = rowText(r);
     if (ts !== undefined) {
       const d = new Date(ts*1000), day = d.toDateString();
@@ -93,18 +104,22 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
       }
     }
     if (kind === 'assistant' || kind === 'routine') {
+      const incoming = [...pendingPreviews, ...previews];
       if (!bot || kind === 'routine') {
-        bot = { kind: 'bot', key, ts, text: '' }; items.push(bot);
+        bot = { kind: 'bot', key, ts, text: '', ...(incoming.length ? { previews: incoming } : {}) }; items.push(bot);
+      } else if (incoming.length) {
+        bot.previews = [...(bot.previews ?? []), ...incoming];
       }
+      pendingPreviews = [];
       if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
       else bot.text += (bot.text ? '\n\n' : '') + text;
     } else if (kind === 'user') {
-      bot = undefined;
+      bot = undefined; pendingPreviews = [];
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names
       items.push({ kind, key, ts, text: v.text, ...(v.attachments.length && { attachments: v.attachments }),
         ...(r.display_kind === 'skill_invocation' && { skill: true as const }) });
     } else {
-      bot = undefined; items.push({ kind, key, ts, text });
+      bot = undefined; pendingPreviews = []; items.push({ kind, key, ts, text });
     }
   });
   return items;

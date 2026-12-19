@@ -39,7 +39,6 @@ export interface ChatLivePanelController {
   engaged: boolean;
   covered: boolean;
   snapshot: BrowserSnapshot;
-  hasTab: boolean;
   botAvailable: boolean;
   open: () => void;
   expand: () => void;
@@ -49,7 +48,7 @@ export interface ChatLivePanelController {
 }
 
 export function useChatLivePanel({ sessionId, online, conversationId }: ChatLivePanelOptions): ChatLivePanelController {
-  const { focused, covered: locked, snapshot, hasTab } = usePreviewPresence(sessionId);
+  const { focused, covered: locked, snapshot } = usePreviewPresence(sessionId);
   // The fullscreen browser covers the chat like the lock screen: pause the Bot Screen stream, keep the lease.
   const covered = locked || (!!sessionId && snapshot.shownSessionId === sessionId);
   const [panelRaw, setPanelRaw] = useState<LivePanelState | null>(null);
@@ -133,7 +132,7 @@ export function useChatLivePanel({ sessionId, online, conversationId }: ChatLive
   }, [conversationId]);
 
   return {
-    sessionId, panel, botSummary, onBotSummary, engaged, covered, snapshot, hasTab, botAvailable,
+    sessionId, panel, botSummary, onBotSummary, engaged, covered, snapshot, botAvailable,
     open, expand, collapse, minimize, maybeAutoOpen,
   };
 }

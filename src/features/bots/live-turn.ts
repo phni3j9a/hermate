@@ -1,4 +1,5 @@
 import type { ToolLabel } from '../../hermes/vendor/gateway-contract.generated';
+import { previewRefFromCall, type PreviewRef } from '../browser/preview-cards';
 import { toolStatusText } from './live-status';
 
 // Keep only sanitized phrases. Completed IDs suppress late progress frames.
@@ -7,6 +8,8 @@ export interface Live {
   id: string; text: string; started: boolean; done: boolean; ts: number;
   turnId?: string; segment: number; segStart: number; offset: number; paragraph?: boolean;
   tools: Tool[]; generating?: string; compacting?: boolean; subagents: { id: string; text?: string }[];
+  /** Preview tool calls of this turn (URL/label only), kept through message.complete until history replaces it. */
+  previews: PreviewRef[];
 }
 export interface Loose {
   text?: unknown; turn_id?: string | null; segment?: number | null; offset?: number | null; already_streamed?: boolean;
@@ -18,7 +21,7 @@ export interface Loose {
 }
 
 export const newLive = (id: string, ts: number): Live => ({ id, ts, text: '', started: false, done: false,
-  segment: 0, segStart: 0, offset: 0, tools: [], subagents: [] });
+  segment: 0, segStart: 0, offset: 0, tools: [], subagents: [], previews: [] });
 
 function paragraph(text: string) {
   return text && !text.endsWith('\n\n') ? text + '\n\n' : text;
@@ -72,6 +75,12 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
       const prev = l.tools.find((t) => t.id === id);
       if (prev && !prev.text) return l;
       const name = p.name || (!prev && l.generating) || 'tool';
+      // Tool frames carry full args (tool.start / tool.complete; args_text when stringified). Keep only the
+      // preview tool call's URL + label; no other argument ever enters the turn state.
+      const ref = previewRefFromCall(p.name || (!prev ? l.generating : undefined), p.args)
+        ?? previewRefFromCall(p.name || (!prev ? l.generating : undefined), p.args_text);
+      const previews = ref && !l.previews.some((x) => x.url === ref.url && x.label === ref.label)
+        ? [...l.previews, ref] : l.previews;
       const tool: Tool = { id };
       if (type !== 'tool.complete') {
         tool.text = type === 'tool.progress' && prev ? prev.text : toolStatusText(name, p.args ?? p.args_text, p.labels);
@@ -80,7 +89,7 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
         }
       }
       const tools = prev ? l.tools.map((t) => t === prev ? tool : t) : [...l.tools, tool];
-      return { ...l, tools, generating: name === l.generating ? undefined : l.generating };
+      return { ...l, previews, tools, generating: name === l.generating ? undefined : l.generating };
     }
     case 'subagent.spawn_requested': case 'subagent.start': case 'subagent.thinking':
     case 'subagent.tool': case 'subagent.progress': case 'subagent.complete': {

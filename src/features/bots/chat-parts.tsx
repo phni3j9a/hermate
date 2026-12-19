@@ -1,6 +1,6 @@
 // D-BotChat: Markdown turns, live status, attachments and approval / clarification cards.
-import React, { memo, useEffect, useRef, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import React, { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Keyboard, Text, TextInput, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import Terminal from 'lucide-react-native/icons/terminal';
@@ -16,6 +16,8 @@ import { timeLabel } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { browserStore } from '../browser/store';
+import { previewCards, tapPreviewCard, type PreviewRef } from '../browser/preview-cards';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { steadyStatus } from './live-status';
@@ -115,8 +117,33 @@ function LiveStatus({ target }: { target: string }) {
   </Animated.View>;
 }
 
-export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, onRegen, onRoutine }: {
-  profile: string; sessionId: string | null;
+function PreviewCards({ refs, sessionId }: { refs: readonly PreviewRef[]; sessionId: string | null }) {
+  const { theme } = useTheme();
+  const snapshot = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
+  const cards = previewCards(refs, { blockedHost: browserStore.blockedHost, sessionId, snapshot });
+  if (!cards.length) return null;
+  return (
+    <View style={{ gap: 6 }}>
+      {cards.map((card) => (
+        <Tap key={card.url} accessibilityRole="link" accessibilityLabel={`「${card.title}」をアプリ内ブラウザで開く`}
+          accessibilityHint={card.title === card.host ? undefined : card.host} haptic="light"
+          onPress={() => { Keyboard.dismiss(); tapPreviewCard(browserStore, sessionId, card); }}
+          style={{ minHeight: 44, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1,
+            borderColor: theme.line, backgroundColor: theme.surface, gap: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <BotIcon name="globe" size={14} strokeWidth={2.2} color={theme.fg2} />
+            <Text numberOfLines={1} ellipsizeMode="middle"
+              style={{ flexShrink: 1, ...fontStyle('500'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{card.host}</Text>
+          </View>
+          <Text numberOfLines={2} style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 21, color: theme.fg }}>{card.title}</Text>
+        </Tap>
+      ))}
+    </View>
+  );
+}
+
+export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, previewSessionId, actions, highlighted, onRegen, onRoutine }: {
+  profile: string; sessionId: string | null; previewSessionId?: string | null;
   highlighted: boolean; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
 }) {
   const { theme } = useTheme();
@@ -152,6 +179,7 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
           <LiveStatus target={liveStatus} />
         </View>
       ) : null}
+      {item.previews?.length ? <PreviewCards refs={item.previews} sessionId={previewSessionId ?? null} /> : null}
       {!liveStatus && actions && (item.text || onRegen) ? (
         <View style={{ flexDirection: 'row', marginTop: -4, marginBottom: -8, marginLeft: -13 }}>
           {item.text ? <CopyButton text={item.text} /> : null}

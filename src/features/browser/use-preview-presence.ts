@@ -31,6 +31,5 @@ export function usePreviewPresence(sessionId: string | null) {
     };
   }, [focused, sessionId]);
   const snapshot = useSyncExternalStore(browserStore.subscribe, browserStore.getSnapshot);
-  const hasTab = !!sessionId && snapshot.activeTabBySession.has(sessionId);
-  return { focused, covered, snapshot, hasTab };
+  return { focused, covered, snapshot };
 }
