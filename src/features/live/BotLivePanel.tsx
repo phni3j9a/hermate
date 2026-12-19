@@ -5,18 +5,18 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BackHandler, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Hand from 'lucide-react-native/icons/hand';
-import Keyboard from 'lucide-react-native/icons/keyboard';
+import Touchpad from 'lucide-react-native/icons/touchpad';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
-import Minimize2 from 'lucide-react-native/icons/minimize-2';
 import Minus from 'lucide-react-native/icons/minus';
 import Power from 'lucide-react-native/icons/power';
 import RotateCw from 'lucide-react-native/icons/rotate-cw';
 import WifiOff from 'lucide-react-native/icons/wifi-off';
 import { Spinner, StatusDot, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
+import { DisplayControls } from '../computer/DisplayControls';
 import { DisplaySurface } from '../computer/DisplaySurface';
 import { splitLabel } from '../computer/display-logic';
-import { DisplayKeys, Pulse, Tool } from '../computer/display-ui';
+import { Pulse, Tool } from '../computer/display-ui';
 import { useDisplayViewer } from '../computer/use-display-viewer';
 import { continueAfterRelease, LIVE_DOCK_FOOTER_HEIGHT, LIVE_DOCK_SURFACE_HEIGHT, type LiveView } from './live-panel';
 
@@ -180,7 +180,7 @@ export function BotLivePanel(props: BotLivePanelProps) {
       <View pointerEvents="none" style={{ width: 16, alignItems: 'center' }}>{statusMark}</View>
       <Text numberOfLines={1} accessibilityLabel={viewer.label} accessibilityLiveRegion="polite"
         style={{ flex: 1, minWidth: 0, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{compactLabel}</Text>
-      {headerAction}
+      {dockFooter && viewer.live ? <DockPill label="トラックパッド" icon={Touchpad} onPress={onExpand} /> : headerAction}
       <Tool icon={Minus} label="パネルを最小化" onPress={onMinimize} />
     </View>
   );
@@ -210,41 +210,29 @@ export function BotLivePanel(props: BotLivePanelProps) {
         <View style={showDock ? undefined : { display: 'none' }}>{header}</View>
         <DisplaySurface key="surface" viewer={viewer} expanded={showFull} onExpand={showDock ? onExpand : undefined}
           height={LIVE_DOCK_SURFACE_HEIGHT} radius={0} elevated={false}
-          style={showFull ? { marginTop: insets.top, marginBottom: dockBottom } : undefined} />
+          style={showFull ? { marginTop: insets.top } : undefined} />
         {footerRow ? <View style={showDock ? undefined : { display: 'none' }}>{footerRow}</View> : null}
       </View>
       {showFull ? (
-        <>
-          <View style={{ position: 'absolute', alignSelf: 'center', bottom: keyboard ? keyboard + 56 : dockBottom + 12,
-            maxWidth: '100%', paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface + 'eb',
-            borderRadius: 26, boxShadow: theme.elev2 }}>
-            <View accessible accessibilityLabel={viewer.label} style={{ paddingHorizontal: 8 }}>{statusMark}</View>
-            {viewer.off ? <ToolbarTextAction label="画面を起動" icon={Power} busy={viewer.busy} onPress={() => void viewer.start()} />
-              : viewer.lost ? <ToolbarTextAction label="再接続" icon={RotateCw} busy={viewer.busy} onPress={() => void viewer.reconnect()} />
-              : !viewer.live && !viewer.unavailable && !viewer.restricted ? (
-                <View style={{ height: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Spinner size={15} />
-                  <Text style={{ ...fontStyle('500'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>接続しています…</Text>
-                </View>
-              ) : viewer.mode === 'you' ? (
-                <>
-                  <Tool icon={Hand} label={`${botName}に戻す`} disabled={viewer.busy || continuing} onPress={handBack} />
-                  <Tool icon={Keyboard} label="キーボードを切り替える" onPress={() => viewer.control(true)} />
-                  {canContinue ? <Tool icon={CircleCheck} label="完了して続きを依頼" disabled={viewer.busy || continuing}
-                    onPress={() => void finish()} /> : null}
-                </>
-              ) : viewer.mode === 'bot' || viewer.mode === 'other-human' ? (
-                <Tool icon={Hand} label="引き継ぐ" disabled={viewer.busy || !viewer.live} onPress={() => void viewer.takeOver()} />
-              ) : null}
-            {viewer.zoom > 1 ? <Tool icon={RotateCw} label="ズームをリセット" onPress={() => viewer.inject('screenZoomReset?.()')} /> : null}
-            <Tool icon={Minimize2} label="全画面表示を終了" onPress={onCollapseFull} />
-          </View>
-          {viewer.mode === 'you' && keyboard > 0 ? (
-            <View style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, backgroundColor: theme.bg }}>
-              <DisplayKeys viewer={viewer} />
-            </View>
-          ) : null}
-        </>
+        <DisplayControls viewer={viewer} keyboard={keyboard} bottom={dockBottom} onCollapse={onCollapseFull}>
+          <View accessible accessibilityLabel={viewer.label} style={{ paddingHorizontal: 8 }}>{statusMark}</View>
+          {viewer.off ? <ToolbarTextAction label="画面を起動" icon={Power} busy={viewer.busy} onPress={() => void viewer.start()} />
+            : viewer.lost ? <ToolbarTextAction label="再接続" icon={RotateCw} busy={viewer.busy} onPress={() => void viewer.reconnect()} />
+            : !viewer.live && !viewer.unavailable && !viewer.restricted ? (
+              <View style={{ height: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Spinner size={15} />
+                <Text style={{ ...fontStyle('500'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>接続しています…</Text>
+              </View>
+            ) : viewer.mode === 'you' ? (
+              <>
+                <Tool icon={Hand} label={`${botName}に戻す`} disabled={viewer.busy || continuing} onPress={handBack} />
+                {canContinue ? <Tool icon={CircleCheck} label="完了して続きを依頼" disabled={viewer.busy || continuing}
+                  onPress={() => void finish()} /> : null}
+              </>
+            ) : viewer.mode === 'bot' || viewer.mode === 'other-human' ? (
+              <Tool icon={Hand} label="引き継ぐ" disabled={viewer.busy || !viewer.live} onPress={() => void viewer.takeOver()} />
+            ) : null}
+        </DisplayControls>
       ) : null}
       {shown && viewer.notice ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: showFull ? 16 : 8, right: showFull ? 16 : 8,

@@ -63,7 +63,11 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   async function refresh() { apply(await api.displayStatus(client, profile)); }
   function drop() { setZoom(1); setMods({ ctrl: false, alt: false }); setExpanded(false); session.current = ''; setUrl(''); setLive(false); }
   function restart() { drop(); setLost(''); retry(n => n + 1); }
-  function control(keyboard = false) { web.current?.injectJavaScript(`window.screenControl?.(${mode !== 'you'},${keyboard});true;`); }
+  function control(keyboard?: boolean) {
+    // A trackpad click need not have focused the native WebView.
+    if (keyboard && live && mode === 'you') web.current?.requestFocus();
+    web.current?.injectJavaScript(`window.screenControl?.(${mode !== 'you'},${keyboard});true;`);
+  }
   function inject(call: string) { web.current?.injectJavaScript(`window.${call};true;`); }
   function sendKey(key: string) { inject(`screenKey?.(${JSON.stringify(key)})`); }
   function toggleModifier(name: 'ctrl' | 'alt') {

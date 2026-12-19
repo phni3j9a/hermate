@@ -79,6 +79,8 @@ export function useChatLivePanel({ sessionId, online, conversationId }: ChatLive
     });
   }, []);
   const expand = useCallback(() => {
+    // Never let the chat composer keep keyboard focus behind the remote desktop.
+    Keyboard.dismiss();
     setPanelRaw(prev => {
       const cur = reconcilePanel(prev, stateRef.current.botAvailable);
       const next = expandPanel(cur, stateRef.current.botAvailable);
