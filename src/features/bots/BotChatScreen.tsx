@@ -28,7 +28,6 @@ import { promptText, stageAttachments, type Attachment } from '../chat/logic/att
 import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
-import { BrowserHeaderButton } from '../browser/BrowserChrome';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
 import { LIVE_PILL_HEIGHT, liveDockHeight, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
@@ -1388,12 +1387,15 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       default: {
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
-        const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
-        return <BotTurn profile={profile} sessionId={sessionId}
+        const isLive = item.live !== undefined;
+        const sessionId = isLive ? liveStoredId : history.sessionId;
+        // History rows are inert until their session is settled; their cards must not open into a new runtime session.
+        const previewSessionId = isLive || history.sessionId ? runtimeSessionId : null;
+        return <BotTurn profile={profile} sessionId={sessionId} previewSessionId={previewSessionId}
           highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
+  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
@@ -1662,13 +1664,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           </View>
         }
         right={
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            {live.hasTab && live.sessionId ? <BrowserHeaderButton sessionId={live.sessionId} state={live.snapshot} /> : null}
-            <View style={{ position: 'relative' }}>
-              <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
-              {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
-                style={{ position: 'absolute', top: 5, right: 5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: theme.blue, borderWidth: 1.5, borderColor: theme.bg }} /> : null}
-            </View>
+          <View style={{ position: 'relative' }}>
+            <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
+            {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
+              style={{ position: 'absolute', top: 5, right: 5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: theme.blue, borderWidth: 1.5, borderColor: theme.bg }} /> : null}
           </View>
         }
       />

@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, Globe, Info, Lock, RotateCw, Square, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Keyboard, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, BottomSheet, EmptyState, FloatingPopover, type FloatingPopoverProps, HEADER_GAP, HeaderCircleButton,
   PressableRow, PrimaryButton, StatusDot, TAB_ROW, Tap, useDockFoot, useReducedMotion } from '../../components';
@@ -8,7 +8,7 @@ import { tabBarGeometry } from '../../navigation/hub-layout';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { PopRow, RoundRow } from '../chat/parts';
 import { downloadBlocked, pageTitle } from './navigation';
-import { pillStatus, siteInitial } from './presentation';
+import { siteInitial } from './presentation';
 import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
 
 export function ActDot({ paused }: { paused: boolean }) {
@@ -58,27 +58,6 @@ export function ActStatus({ sessionId, state }: { sessionId: string; state: Brow
       </View>
     </Tap>
   </View>;
-}
-
-/** Chat header button for a session that has an in-app browser tab: opens the fullscreen browser directly.
- *  The small dot shows long-running preview state (paused / acting / error / loading). */
-export function BrowserHeaderButton({ sessionId, state }: { sessionId: string; state: BrowserSnapshot }) {
-  const { theme } = useTheme();
-  const tab = state.tabs.find(t => t.id === state.activeTabBySession.get(sessionId));
-  if (!tab) return null;
-  const paused = state.actPaused.has(sessionId), acting = state.acting.has(sessionId);
-  const status = pillStatus(state, tab);
-  const label = ['ブラウザを開く', status, pageTitle(tab)].filter(Boolean).join('、');
-  const dot = paused || acting ? <ActDot paused={paused} />
-    : tab.error ? <StatusDot tone="error" /> : tab.loading ? <StatusDot tone="busy" /> : null;
-  return (
-    <View style={{ position: 'relative' }}>
-      <HeaderCircleButton icon="globe" label={label} iconSize={19} onPress={() => { Keyboard.dismiss(); browserStore.show(sessionId); }}
-        accessibilityState={{ busy: tab.loading || acting }} />
-      {dot ? <View pointerEvents="none" style={{ position: 'absolute', top: 4, right: 4, width: 11, height: 11, borderRadius: 5.5,
-        backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center' }}>{dot}</View> : null}
-    </View>
-  );
 }
 
 export function BrowserHeader({ tab, visible, progress, minimize, copy, openExternal, confirmClear, clearDisabled }: {

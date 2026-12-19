@@ -16,6 +16,8 @@ interface PageController {
 }
 const pages = new Map<string, PageController>();
 const messages = new Set<(tabId: string, raw: string, sourceUrl?: string) => void>();
+type PreviewOpener = (sessionId: string, url: string, label?: string) => string | null;
+let previewOpener: PreviewOpener | null = null;
 
 export function registerPageController(tabId: string, page: PageController) {
   pages.set(tabId, page);
@@ -34,6 +36,11 @@ interface Dependencies {
   owner: { read(): Promise<string | null | undefined>; write(scope: string | null): Promise<void> };
 }
 const validSession = (id: unknown): id is string => typeof id === 'string' && !!id.trim();
+/** Preview cards open through the attached bridge's account-ownership gate; no bridge attached is a no-op. */
+export function openPreviewCard(sessionId: string | null | undefined, url: string, label?: string): string | null {
+  if (!previewOpener || !validSession(sessionId) || typeof url !== 'string') return null;
+  return previewOpener(sessionId, url, label);
+}
 const RETRY = 'Page text is not available yet. Retry in a moment.';
 
 const PAUSED = 'ユーザーが操作を停止しました（「再開」をタップするまで操作できません）';
@@ -217,6 +224,25 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     clearing = task;
     void task.then(() => { if (clearing === task) clearing = undefined; });
   };
+  const openGated = (sessionId: string, input: string, label?: string): string | null => {
+    if (deps.clearData) {
+      // Socket events can precede the account-change notification during sign-in.
+      const snapshot = client.getSnapshot();
+      if (snapshot.demo) return null;
+      const scope = scopeOf(snapshot);
+      if (clearing || !scope || scope !== verifiedScope) {
+        const failed = mustClear && !clearing;
+        if (!clearing && scope) {
+          reset();
+          ensureOwner(scope);
+        }
+        store.setNotice(sessionId, failed ? 'ブラウザデータを消去できないため開けません' : 'ブラウザデータを消去中です。もう一度開いてください');
+        return null;
+      }
+    }
+    return store.open(sessionId, input, label);
+  };
+  previewOpener = openGated;
   store.setGatewayOrigin(client.getSnapshot().origin);
   const off = [
     onAccountChange(() => {
@@ -233,22 +259,7 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
     client.on('preview.open', ({ session_id, payload }) => {
       if (!validSession(session_id) || typeof payload?.url !== 'string' ||
           (payload.label !== undefined && typeof payload.label !== 'string')) return;
-      if (deps.clearData) {
-        // Socket events can precede the account-change notification during sign-in.
-        const snapshot = client.getSnapshot();
-        if (snapshot.demo) return;
-        const scope = scopeOf(snapshot);
-        if (clearing || !scope || scope !== verifiedScope) {
-          const failed = mustClear && !clearing;
-          if (!clearing && scope) {
-            reset();
-            ensureOwner(scope);
-          }
-          store.setNotice(session_id, failed ? 'ブラウザデータを消去できないため開けません' : 'ブラウザデータを消去中です。もう一度開いてください');
-          return;
-        }
-      }
-      store.open(session_id, payload.url, payload.label);
+      openGated(session_id, payload.url, payload.label);
     }),
     client.on('preview.close', ({ session_id, payload }) => {
       if (validSession(session_id) && payload && typeof payload === 'object' && !Array.isArray(payload) &&
@@ -339,5 +350,9 @@ export function attachInAppBrowser(client: HermesClient, store: BrowserStore, de
       return true;
     }),
   ];
-  return () => { for (const unsubscribe of off) unsubscribe(); reset(); };
+  return () => {
+    for (const unsubscribe of off) unsubscribe();
+    if (previewOpener === openGated) previewOpener = null;
+    reset();
+  };
 }
