@@ -11,7 +11,7 @@ import { SvgXml } from 'react-native-svg';
 import { BrandMark, BrandTile, Spinner, StatusDot, Tap } from '../../components';
 import type { Badge } from '../../hermes/connectors/connectors-format';
 import { currentAccount } from '../../storage/account-data';
-import { fontStyle, MONO, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { brandKey } from '../../theme/brand-icons';
 import { Icon, type ConnectorIconName } from './icons';
 
@@ -375,7 +375,7 @@ export function Field({ label, mono, left, right, flat, error, children, ...inpu
         boxShadow: ring, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {left}
         <TextInput accessibilityLabel={label} placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
-          style={{ flex: 1, height: 52, padding: 0, fontSize: mono ? 14 : 16, ...fontStyle('400'), ...(mono && { fontFamily: MONO }), color: theme.fg }}
+          style={{ flex: 1, height: 52, padding: 0, fontSize: mono ? 14 : 16, ...fontStyle('400', mono), color: theme.fg }}
           {...input} />
         {right}
       </View>
