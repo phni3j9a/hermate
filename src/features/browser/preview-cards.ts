@@ -53,6 +53,40 @@ export function previewRefFromCall(name: unknown, args: unknown): PreviewRef | n
   return label !== undefined ? { url, label } : { url };
 }
 
+// Nested deferred-tools bridges (`tool_call` inside `tool_call`) beyond this depth are ignored.
+const MAX_TOOL_CALL_DEPTH = 3;
+
+function collectPreviewRefs(name: unknown, args: unknown, depth: number): PreviewRef[] {
+  if (typeof name !== 'string') return [];
+  if (name.trim() !== 'tool_call') {
+    const ref = previewRefFromCall(name, args);
+    return ref ? [ref] : [];
+  }
+  if (depth <= 0) return [];
+  const data = parseToolArgs(args);
+  if (!isRecord(data)) return [];
+  let calls: unknown = data.calls;
+  if (typeof calls === 'string') calls = parseToolArgs(calls);
+  if (calls !== undefined) {
+    if (!Array.isArray(calls)) return [];
+    const refs: PreviewRef[] = [];
+    for (const call of calls) {
+      if (!isRecord(call)) continue;
+      refs.push(...collectPreviewRefs(call.name, call.arguments ?? call.args, depth - 1));
+    }
+    return refs;
+  }
+  if (typeof data.name === 'string') {
+    return collectPreviewRefs(data.name, data.arguments ?? data.args, depth - 1);
+  }
+  return [];
+}
+
+/** A tool call (including Gateway's deferred-tools `tool_call` wrapper) → preview refs in call order. */
+export function previewRefsFromCall(name: unknown, args: unknown): PreviewRef[] {
+  return collectPreviewRefs(name, args, MAX_TOOL_CALL_DEPTH);
+}
+
 /** Assistant `tool_calls` (object/array/stringified arguments) → preview refs in call order. */
 export function previewRefsFromToolCalls(calls: unknown): PreviewRef[] {
   let list: unknown = calls;
@@ -66,8 +100,7 @@ export function previewRefsFromToolCalls(calls: unknown): PreviewRef[] {
     const fn = isRecord(call.function) ? call.function : call;
     const name = fn.name ?? call.name;
     const args = fn.arguments ?? fn.args ?? call.arguments ?? call.args;
-    const ref = previewRefFromCall(name, args);
-    if (ref) refs.push(ref);
+    refs.push(...previewRefsFromCall(name, args));
   }
   return refs;
 }
@@ -77,9 +110,10 @@ export function previewRefsFromHistoryRow(row: unknown): PreviewRef[] {
   if (!isRecord(row)) return [];
   const refs = previewRefsFromToolCalls(row.tool_calls);
   if (row.role === 'tool') {
-    const ref = previewRefFromCall(row.name ?? row.tool_name, row.args ?? row.arguments)
-      ?? previewRefFromCall(row.name ?? row.tool_name, row.args_text);
-    if (ref) refs.push(ref);
+    const name = row.name ?? row.tool_name;
+    let fromRow = previewRefsFromCall(name, row.args ?? row.arguments);
+    if (!fromRow.length) fromRow = previewRefsFromCall(name, row.args_text);
+    refs.push(...fromRow);
   }
   return refs;
 }

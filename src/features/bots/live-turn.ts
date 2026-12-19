@@ -1,5 +1,5 @@
 import type { ToolLabel } from '../../hermes/vendor/gateway-contract.generated';
-import { previewRefFromCall, type PreviewRef } from '../browser/preview-cards';
+import { previewRefsFromCall, type PreviewRef } from '../browser/preview-cards';
 import { toolStatusText } from './live-status';
 
 // Keep only sanitized phrases. Completed IDs suppress late progress frames.
@@ -77,10 +77,14 @@ export function liveFrame(l: Live, type: string, p: Loose, _at?: number): Live {
       const name = p.name || (!prev && l.generating) || 'tool';
       // Tool frames carry full args (tool.start / tool.complete; args_text when stringified). Keep only the
       // preview tool call's URL + label; no other argument ever enters the turn state.
-      const ref = previewRefFromCall(p.name || (!prev ? l.generating : undefined), p.args)
-        ?? previewRefFromCall(p.name || (!prev ? l.generating : undefined), p.args_text);
-      const previews = ref && !l.previews.some((x) => x.url === ref.url && x.label === ref.label)
-        ? [...l.previews, ref] : l.previews;
+      const previewName = p.name || (!prev ? l.generating : undefined);
+      let refs = previewRefsFromCall(previewName, p.args);
+      if (!refs.length) refs = previewRefsFromCall(previewName, p.args_text);
+      let previews = l.previews;
+      for (const ref of refs) {
+        if (previews.some((x) => x.url === ref.url && x.label === ref.label)) continue;
+        previews = [...previews, ref];
+      }
       const tool: Tool = { id };
       if (type !== 'tool.complete') {
         tool.text = type === 'tool.progress' && prev ? prev.text : toolStatusText(name, p.args ?? p.args_text, p.labels);
