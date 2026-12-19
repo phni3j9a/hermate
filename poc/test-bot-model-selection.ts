@@ -69,7 +69,7 @@ mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => 
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop }));
 mock.module('../src/components', () => ({
   Card: noop, ConfirmDialog: noop, HeaderBack: noop, PillButton: noop, PressableRow: noop, ScreenHeader: noop,
-  Separator: noop, Spinner: noop, Tap: noop, useHeaderPad: noop, AppIcon: noop, BotFace: noop, BottomSheet: noop,
+  Separator: noop, Spinner: noop, Tap: noop, useHeaderPad: noop, AppIcon: noop, AppSwitch: noop, FloatingPopover: noop, BotFace: noop, BottomSheet: noop,
   BrandMark: noop, hapticSelection: noop, FieldNote: noop, HeaderCircleButton: noop, TextField: noop, faceOf: noop, EmptyState: noop,
 }));
 mock.module('../src/hermes/client-context', () => ({
@@ -103,11 +103,11 @@ function propsOf(node: any): any[] {
   if (Array.isArray(node)) return node.flatMap(propsOf);
   return node?.props ? [node.props, ...propsOf(node.props.children)] : [];
 }
-function mount(screen: Function) {
+function mount(screen: Function, params: any = { scope: 'bot', profile }) {
   const state: any[] = [], effects: Function[] = [];
   function render() {
     slots = state; cleanups = effects; cursor = 0;
-    return propsOf(screen({ route: { params: { scope: 'bot', profile } } }));
+    return propsOf(screen({ route: { params } }));
   }
   return {
     render, close: () => effects.forEach(f => f()),
@@ -170,4 +170,19 @@ saved = { model: '', provider: '' };
 await picker.render().find(p => p.label === '再読み込み').onPress();
 assert.deepEqual(picker.checked(), ['アプリの既定に合わせる']);
 picker.close(); edit.close(); detail.close();
+
+// Fast/Approve card: only a chat's /model carries chat context; app scope and plain bot pickers do not.
+function showsControls(params: any) {
+  const controlPicker = mount(ModelPickerScreen, params);
+  const tree = controlPicker.render();
+  const shown = tree.some(p => p && typeof p.chat === 'object' && p.chat !== null && 'agentName' in p && 'connected' in p);
+  controlPicker.close();
+  return shown;
+}
+assert.equal(showsControls({ scope: 'app' }), false);
+assert.equal(showsControls({ scope: 'bot', profile }), false);
+assert.equal(showsControls({ scope: 'session', profile }), false);
+assert.equal(showsControls({ scope: 'bot', profile, chat: { profile } }), true); // draft: card shown, Fast disabled
+assert.equal(showsControls({ scope: 'session', profile, chat: { profile, sessionId: 'side-1' } }), true);
+assert.equal(showsControls({ scope: 'bot', profile, chat: { profile, draft: true } }), true);
 console.log('Bot model selection, confirmation, reload and fallback passed');
