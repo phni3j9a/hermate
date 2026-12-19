@@ -59,6 +59,7 @@ assert.equal(parseRfbEvent('{"type":"zoom","scale":0}'), null);
 assert.equal(parseRfbEvent('{"type":"zoom","scale":6}'), null);
 assert.equal(parseRfbEvent('{"type":"zoom","scale":"2"}'), null);
 assert.deepEqual(parseRfbEvent('{"type":"modifiers","ctrl":1,"alt":0}'), { kind: 'modifiers', ctrl: true, alt: false });
+assert.deepEqual(parseRfbEvent('{"type":"keyboard"}'), { kind: 'keyboard' });
 assert.deepEqual(parseRfbEvent('{"type":"connected"}'), { kind: 'connected' });
 assert.deepEqual(parseRfbEvent('{"type":"closed","code":4401}'), { kind: 'closed', code: 4401 });
 assert.deepEqual(parseRfbEvent('{"type":"closed"}'), { kind: 'closed' });

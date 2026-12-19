@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Image, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { findNodeHandle, Image, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import WebView from 'react-native-webview';
 import Maximize2 from 'lucide-react-native/icons/maximize-2';
 import MonitorOff from 'lucide-react-native/icons/monitor-off';
@@ -25,6 +25,7 @@ export interface DisplaySurfaceProps {
  *  docked and expanded, so the WebView is never remounted by the layout switch. */
 export function DisplaySurface({ viewer, expanded, onExpand, height = 226, radius = 18, elevated = true, style }: DisplaySurfaceProps) {
   const { theme } = useTheme();
+  const viewTag = useRef<number | undefined>(undefined);
   const corner = expanded ? 0 : radius;
   const color = expanded ? theme.bg : theme.fill2;
   useEffect(() => { if (viewer.live) viewer.inject(`screenTheme?.(${JSON.stringify(color)})`); }, [viewer.live, color]);
@@ -38,8 +39,9 @@ export function DisplaySurface({ viewer, expanded, onExpand, height = 226, radiu
   return <View style={[{ height: expanded ? undefined : height, flex: expanded ? 1 : undefined, borderRadius: corner, boxShadow: expanded || !elevated ? undefined : theme.elev }, style]}>
     <View style={{ flex: 1, backgroundColor: color, borderRadius: corner, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
       {source && running ? <WebView<object> key={viewer.url} ref={viewer.web} source={source} nestedScrollEnabled javaScriptEnabled originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false} javaScriptCanOpenWindowsAutomatically={false} onOpenWindow={() => {}} keyboardDisplayRequiresUserAction={false}
+        onLayout={e => { viewTag.current = findNodeHandle(e.currentTarget); }}
         onShouldStartLoadWithRequest={req => req.url === source.baseUrl || req.url === 'about:blank'} containerStyle={StyleSheet.absoluteFill} style={{ backgroundColor: color }}
-        onError={() => viewer.onMessage('{"type":"error","reason":"画面を読み込めませんでした。"}')} onMessage={e => viewer.onMessage(e.nativeEvent.data)} /> : thumb && running && !human ? <Image accessibilityLabel="最後に取得した画面" source={{ uri: thumb }} resizeMode="contain" style={[StyleSheet.absoluteFill, { opacity: lost ? 0.4 : 1 }]} /> : null}
+        onError={() => viewer.onMessage('{"type":"error","reason":"画面を読み込めませんでした。"}')} onMessage={e => viewer.onMessage(e.nativeEvent.data, viewTag.current)} /> : thumb && running && !human ? <Image accessibilityLabel="最後に取得した画面" source={{ uri: thumb }} resizeMode="contain" style={[StyleSheet.absoluteFill, { opacity: lost ? 0.4 : 1 }]} /> : null}
       {!live && !lost && !off && !unavailable && !restricted ? <Spinner size={26} /> : !live ? (off ? <View style={{ alignItems: 'center', gap: 8 }}><MonitorOff size={30} strokeWidth={1.7} color={theme.fg2} /><Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>画面はオフです</Text></View>
         : thumb && !human ? <View style={{ position: 'absolute', left: 10, bottom: 10, height: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: theme.surface, boxShadow: theme.elev, justifyContent: 'center' }}><Text style={{ fontSize: 13, ...fontStyle('500'), lineHeight: 20, color: theme.fg }}>最後に表示した画面</Text></View>
         : <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>画面の表示はありません</Text>) : null}
