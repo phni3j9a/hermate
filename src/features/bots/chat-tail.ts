@@ -36,6 +36,7 @@ export function frameTail(tail: Tail[], id: string | undefined, type: string, p:
 export function liveItem(l: Live) {
   if (l.done && !l.text.trim()) return null;
   return { kind: 'bot' as const, key: 'live:' + l.id, ts: l.ts, text: l.text, live: !l.done,
+    ...(l.done && l.progress && l.text.slice(l.progress.answerStart).trim() && { progress: l.progress }),
     status: l.done ? undefined : liveStatusText(l), ...(l.previews.length ? { previews: l.previews } : {}) };
 }
 
@@ -123,9 +124,9 @@ export function resumeTail(tail: Tail[], seen: Set<string>, idle: boolean, start
 }
 
 /** A provisional prompt belongs to its answer even when a different device owns the stop button. */
-export function completeTail(tail: Tail[], admission: string): Tail[] {
+export function completeTail(tail: Tail[], admission: string, payload: Loose = {}): Tail[] {
   return tail.map((x) => {
-    if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', {}), t: 'live' };
+    if (x.t === 'live' && x.id === admission) return { ...liveFrame(x, 'message.complete', payload), t: 'live' };
     return x.t === 'mine' && x.admission === admission ? { ...x, done: true } : x;
   });
 }

@@ -843,7 +843,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       }
       case 'message.complete':
         setBusy(false);
-        if (id) { ended.current.add(id); setTail((t) => completeTail(t, id)); }
+        if (id) { ended.current.add(id); setTail((t) => completeTail(t, id, p)); }
         if (o && (!id || o.admission === id)) {
           finish(o);
           if (p.status === 'error') toast('応答を作れませんでした');
@@ -1392,10 +1392,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         // History rows are inert until their session is settled; their cards must not open into a new runtime session.
         const previewSessionId = isLive || history.sessionId ? runtimeSessionId : null;
         return <BotTurn profile={profile} sessionId={sessionId} previewSessionId={previewSessionId}
-          highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+          highlightQuery={item.key === highlight ? query : undefined} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, canResend, retryMine, dropMine, openSelection]);
+  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, query, canResend, retryMine, dropMine, openSelection]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
