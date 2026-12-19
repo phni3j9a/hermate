@@ -17,7 +17,6 @@ import { SignInScreen } from '../features/auth/SignInScreen';
 import { WelcomeScreen } from '../features/auth/WelcomeScreen';
 import { getPrefs, loadPrefs, updatePrefs, usePrefs } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
-import { AgentArtifactsScreen } from '../features/artifacts-hub/AgentArtifactsScreen';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
 import { BotChatScreen } from '../features/bots/BotChatScreen';
 import { BotDetailScreen } from '../features/bots/BotDetailScreen';
@@ -25,8 +24,6 @@ import { BotEditScreen } from '../features/bots/BotEditScreen';
 import { BotSearchScreen } from '../features/bots/BotSearchScreen';
 import { BotsScreen, RoomAttention } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
-import { MemoryLearningScreen } from '../features/memory/MemoryLearningScreen';
-import { PluginsScreen } from '../features/plugins/PluginsScreen';
 import { ComputerScreen } from '../features/computer/ComputerScreen';
 import { ModelPickerScreen } from '../features/chat/ModelPickerScreen';
 import { AppDetailScreen } from '../features/connectors/AppDetailScreen';
@@ -38,7 +35,6 @@ import { GroupDetailScreen } from '../features/groups/GroupDetailScreen';
 import { GroupNewScreen } from '../features/groups/GroupNewScreen';
 import { GroupScreen } from '../features/groups/GroupScreen';
 import { HubHomeScreen } from '../features/hub/HubHomeScreen';
-import { KanbanScreen } from '../features/kanban/KanbanScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
 import { InboxScreen } from '../features/notifications/InboxScreen';
@@ -53,9 +49,9 @@ import { AboutScreen } from '../features/settings/AboutScreen';
 import { ApiKeysScreen } from '../features/settings/ApiKeysScreen';
 import { ModelManageScreen } from '../features/settings/ModelManageScreen';
 import { ProvidersScreen } from '../features/settings/ProvidersScreen';
+import { RateLimitsScreen } from '../features/settings/RateLimitsScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
-import { UsageScreen } from '../features/usage/UsageScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
 import { VaultScreen } from '../features/vault/VaultScreen';
@@ -72,7 +68,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
 /** Agents, Connectors and the search docks supply their own backing below the dock. */
-const DOCKED = ['Agents', 'Connectors', 'KanbanTab', 'HubHome', 'HubAgents', 'HubConnectors', 'HubKanban'] as const;
+const DOCKED = ['Agents', 'Connectors', 'HubHome', 'HubAgents', 'HubConnectors'] as const;
 
 function BotsScreens() {
   const { theme } = useTheme();
@@ -96,8 +92,7 @@ function HubScreens() {
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
         <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubKanban" component={KanbanScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubUsage" component={UsageScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
     </InHub.Provider>
@@ -185,8 +180,7 @@ function MainTabs() {
           {/* Keep the inbox monitor running even when Agents isn't pinned. */}
           <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
           <Tab.Screen name="Connectors" component={ConnectorsScreen} />
-          <Tab.Screen name="KanbanTab" component={KanbanScreen} />
-          <Tab.Screen name="UsageTab" component={UsageScreen} />
+          <Tab.Screen name="RateLimitsTab" component={RateLimitsScreen} />
           <Tab.Screen name="SettingsTab" component={SettingsScreen} />
           <Tab.Screen name="Hub" component={HubScreens} />
         </Tab.Navigator>
@@ -298,9 +292,6 @@ export function AppNavigator() {
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
-            <Stack.Screen name="Plugins" component={PluginsScreen} options={{ title: 'プラグイン' }} />
-            <Stack.Screen name="MemoryLearning" component={MemoryLearningScreen} options={{ title: 'メモリと学習' }} />
-            <Stack.Screen name="AgentArtifacts" component={AgentArtifactsScreen} options={{ title: '成果物' }} />
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
@@ -314,7 +305,7 @@ export function AppNavigator() {
             <Stack.Screen name="VaultItem" component={VaultItemScreen} />
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
-            <Stack.Screen name="Usage" component={UsageScreen} options={{ title: 'Usage' }} />
+            <Stack.Screen name="RateLimits" component={RateLimitsScreen} options={{ title: '使用状況とレート制限' }} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
             <Stack.Screen name="GroupNew" component={GroupNewScreen} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />

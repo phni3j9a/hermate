@@ -2,7 +2,6 @@ import { scopedKey } from './account-scope';
 
 export const SEARCH_KEY = 'hermate.chat.recentSearches.v2';
 export const BOTS_KEY = 'hermate.bots.v2';
-export const SESSION_DISPLAY_KEY = 'hermate.sessionDisplay.v1';
 const legacy = ['hermate.chat.recentSearches.v1', 'hermate.bots.v1'];
 
 interface Cleanup {
@@ -56,7 +55,7 @@ export function switchAccount(scope: string | null, cleanup: Cleanup) {
   const purge = accountTask(async () => {
     const keys = await cleanup.storage.getAllKeys().catch(() => []);
     const stale = new Set(legacy);
-    for (const base of [SEARCH_KEY, BOTS_KEY, SESSION_DISPLAY_KEY]) {
+    for (const base of [SEARCH_KEY, BOTS_KEY]) {
       if (prev && prev !== scope) stale.add(scopedKey(base, prev));
       for (const key of keys) if (key.startsWith(`${base}:`) && (!scope || key !== scopedKey(base, scope))) stale.add(key);
     }

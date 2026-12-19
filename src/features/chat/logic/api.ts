@@ -4,9 +4,7 @@ import type {
   ConfigGetResult, ConfigSetResult, ProfilesConfigureResult, StoredTranscriptResult, TranscriptMessage,
   ModelOptionsResult,
   CommandsCatalogResult, CompleteSlashResult, SessionContextBreakdownResult, PromptReceiptResult,
-  ProjectInfo, ProjectsPayload,
 } from '../../../hermes/vendor/gateway-contract.generated';
-import { JSON_RPC_METHOD_NOT_FOUND } from '../../../hermes/vendor/json-rpc-channel';
 import { currentAccount, onAccountChange } from '../../../storage/account-data';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
 import { normalizeHttpSession, normalizeLiveSession } from './history';
@@ -63,11 +61,7 @@ export async function listSessions(
     while (count < size) {
       const limit = Math.min(100, size - count);
       const start = offset + count;
-      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(
-        sessionsPath(archived, limit, start, profile),
-        // Keep Android OkHttp from caching (or serving stale) stored session pages to artifact scans.
-        { headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
-      );
+      const { sessions, total } = await t.requestJson<{ sessions: Wire[]; total?: number }>(sessionsPath(archived, limit, start, profile));
       raw.push(...sessions);
       // Hermes can append pins from outside the requested window. Display them, but don't skip ahead.
       count += Math.min(sessions.length, limit);
@@ -217,7 +211,7 @@ export async function sessionMeta(
   t: ChatTransport,
   id: string,
   profile = chatProfile(),
-): Promise<{ archived: boolean | null; title?: string; cwd?: string }> {
+): Promise<{ archived: boolean | null; title?: string }> {
   try {
     const r = await t.requestJson<Wire>(
       `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
@@ -225,8 +219,7 @@ export async function sessionMeta(
     const v = r?.archived;
     const archived = typeof v === 'boolean' ? v : v === 0 || v === 1 ? v === 1 : null;
     const rawTitle = typeof r?.title === 'string' ? r.title.trim() : '';
-    const rawCwd = typeof r?.cwd === 'string' ? r.cwd.trim() : '';
-    return { archived, ...(rawTitle ? { title: rawTitle } : {}), ...(rawCwd ? { cwd: rawCwd } : {}) };
+    return { archived, ...(rawTitle ? { title: rawTitle } : {}) };
   } catch (e) {
     const status = (e as { status?: number })?.status;
     if (noHttp(e) || status === 404 || /HTTP 404/.test(String(e))) return { archived: null };
@@ -264,14 +257,14 @@ const unknownOutcome = (e: unknown) => {
 export async function mutateSession(
   t: ChatTransport,
   id: string,
-  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'workspace' | 'compress' | 'branch',
+  operation: 'rename' | 'sidebar' | 'archive' | 'delete' | 'model' | 'reasoning' | 'compress' | 'branch',
   payload: Wire,
   f: Fence = {},
   timeoutMs?: number,
   profile = chatProfile(),
 ) {
   const owner = currentAccount();
-  const fenced = ['delete', 'model', 'reasoning', 'workspace', 'compress', 'branch'].includes(operation);
+  const fenced = ['delete', 'model', 'reasoning', 'compress', 'branch'].includes(operation);
   const key = operation === 'branch' ? JSON.stringify([profile, id, operation, payload]) : '';
   const replay = key && pendingBranches.get(key);
   if (replay) {
@@ -335,28 +328,6 @@ export const branchSession = async (
 };
 export const renameSession = (t: ChatTransport, id: string, title: string, f?: Fence, profile = chatProfile()) =>
   mutateSession(t, id, 'rename', { title }, f, undefined, profile);
-/** Session workspace (cwd) move: `session.mutate workspace` needs `expected_generation` like compress. */
-export const setSessionWorkspace = (t: ChatTransport, id: string, cwd: string, f?: Fence, profile = chatProfile()) =>
-  mutateSession(t, id, 'workspace', { cwd }, f, undefined, profile);
-export type ProjectsListResult = { supported: true; projects: ProjectInfo[] } | { supported: false };
-const isMethodNotFoundError = (e: unknown): boolean => {
-  if ((e as { code?: unknown } | null)?.code === JSON_RPC_METHOD_NOT_FOUND) return true;
-  const message = e instanceof Error ? e.message : typeof e === 'string' ? e : String((e as { message?: unknown } | null)?.message ?? '');
-  return /method not found|-32601/i.test(message);
-};
-/** Projects (for the workspace picker). An older gateway without `projects.list` answers -32601 → unsupported. */
-export async function listProjects(t: ChatTransport, profile = chatProfile()): Promise<ProjectsListResult> {
-  try {
-    const raw = await t.readRpc<ProjectsPayload>('projects.list', routed({}, profile));
-    const projects = Array.isArray(raw?.projects)
-      ? raw.projects.filter((p): p is ProjectInfo => !!p && typeof p === 'object' && typeof p.id === 'string' && !!p.id && typeof p.name === 'string')
-      : [];
-    return { supported: true, projects };
-  } catch (e) {
-    if (isMethodNotFoundError(e)) return { supported: false };
-    throw e;
-  }
-}
 export const setPinned = (t: ChatTransport, id: string, pinned: boolean, f?: Fence, profile = chatProfile()) =>
   mutateSession(t, id, 'sidebar', { pinned }, f, undefined, profile);
 export const setArchived = (t: ChatTransport, id: string, archived: boolean, f?: Fence, profile = chatProfile()) =>
@@ -469,8 +440,6 @@ const levelOf = (v: unknown): ReasoningLevel | null => {
   if (level === 'off') return 'off';
   return Object.hasOwn(effortLabels, level) ? fromHermesEffort(level as HermesEffort) : null;
 };
-/** A Hermes reasoning word (`none` / `medium` / …, or a level) as the app's ReasoningLevel; null when unknown. */
-export const parseReasoningLevel = levelOf;
 /** A config.yaml `agent.reasoning_effort` as Hermes reads it (hermes_constants.py `parse_reasoning_effort`): false /
  *  'none' / 'disabled' / `{ enabled: false }` are off, an unset or unknown word is its default (medium), and an
  *  unknown `{ effort }` (passed through verbatim) is null. */
@@ -530,32 +499,6 @@ export async function setProfileReasoning(t: ChatTransport, profile: string, lev
   // a key an administrator pins is left out of the save, which still answers ok (config.py `_strip_managed_keys_for_save`)
   if ((await configReasoning(t, profile)) !== level) throw Error('思考の設定がサーバーに反映されませんでした（管理者が固定している可能性があります）');
 }
-/** Session-only thinking: `session.mutate` reasoning rewrites this session's frozen policy, never the Agent default. */
-export const setSessionReasoning = (t: ChatTransport, id: string, level: ReasoningLevel, f?: Fence, profile?: string) =>
-  mutateSession(t, id, 'reasoning', { effort: toHermesEffort(level) }, f, undefined, profile);
-/** A session's live service tier (`config.get fast`): fast / normal / ultrafast, null when unreadable. */
-export async function getSessionFast(t: ChatTransport, id: string, profile?: string): Promise<'fast' | 'normal' | 'ultrafast' | null> {
-  const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'fast', session_id: id, ...(profile && { profile }) });
-  const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return word === 'fast' || word === 'normal' || word === 'ultrafast' ? word : null;
-}
-/** Session Fast: `config.set service_tier` with only session_id/profile/key/value (adding `scope` is invalid_params). */
-export const setSessionServiceTier = (t: ChatTransport, id: string, fast: boolean, profile?: string) =>
-  t.writeRpc<ConfigSetResult>('config.set', { key: 'service_tier', value: fast ? 'fast' : 'normal', session_id: id, ...(profile && { profile }) });
-/** Session approval bypass (`config.get yolo`): '1' on, '0' off; null when unreadable. */
-export async function getSessionYolo(t: ChatTransport, id: string, profile?: string): Promise<boolean | null> {
-  const { value } = await t.readRpc<ConfigGetResult>('config.get', { key: 'yolo', session_id: id, ...(profile && { profile }) });
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') {
-    const word = value.trim().toLowerCase();
-    if (word === '1' || word === 'on' || word === 'true') return true;
-    if (word === '0' || word === 'off' || word === 'false') return false;
-  }
-  return null;
-}
-/** Session Approve (YOLO): `config.set yolo on|off` with only session_id/profile/key/value (no `scope`). */
-export const setSessionYolo = (t: ChatTransport, id: string, on: boolean, profile?: string) =>
-  t.writeRpc<ConfigSetResult>('config.set', { key: 'yolo', value: on ? 'on' : 'off', session_id: id, ...(profile && { profile }) });
 type ModelWriteOptions = { confirmExpensive?: boolean };
 export async function setBotModel(t: ChatTransport, profile: string, model: string | null, provider: string | null, opts?: ModelWriteOptions) {
   if (!model || !provider) throw Error('このサーバーではモデルの指定を解除できません');

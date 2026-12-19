@@ -11,7 +11,6 @@ export interface SegmentedControlProps<T extends string> {
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
-  disabled?: boolean;
   /** The group's name for TalkBack. */
   label: string;
   /** `seg` on a card, `seg0` on the page background (default). */
@@ -22,12 +21,10 @@ export interface SegmentedControlProps<T extends string> {
   stretch?: boolean;
   /** Narrow label padding, so up to seven short labels share one row (the model popover's 思考). */
   compact?: boolean;
-  /** Allow extra room for large type on screens that can grow vertically. */
-  pillHeight?: number;
 }
 
 export function SegmentedControl<T extends string>({
-  options, value, onChange, disabled, label, track = 'seg0', minWidth = 44, stretch, compact, pillHeight = 30,
+  options, value, onChange, label, track = 'seg0', minWidth = 44, stretch, compact,
 }: SegmentedControlProps<T>) {
   const { theme } = useTheme();
   // segment boxes by value (onLayout); the pill's x / width on the UI thread, hidden until first placed
@@ -56,14 +53,14 @@ export function SegmentedControl<T extends string>({
   const pill = useAnimatedStyle(() => ({ opacity: shown.value, width: w.value, transform: [{ translateX: x.value }] }));
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={label}
-      style={{ flexDirection: 'row', padding: 3, borderRadius: pillHeight / 2 + 3, backgroundColor: theme[track] }}>
+      style={{ flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: theme[track] }}>
       {/* 6 dp down: the 44 dp target starts 1 dp above the track's content (3 padding − 4 margin), the pill 7 dp into it */}
       <Animated.View pointerEvents="none"
-        style={[{ position: 'absolute', left: 0, top: 6, height: pillHeight, borderRadius: pillHeight / 2, backgroundColor: theme.segon, boxShadow: theme.elev }, pill]} />
+        style={[{ position: 'absolute', left: 0, top: 6, height: 30, borderRadius: 15, backgroundColor: theme.segon, boxShadow: theme.elev }, pill]} />
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Tap key={o.value} accessibilityRole="radio" accessibilityState={{ checked: on, disabled }} accessibilityLabel={o.label} disabled={disabled}
+          <Tap key={o.value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
             onPress={() => {
               if (!on) hapticSelection();
               onChange(o.value);
@@ -72,8 +69,8 @@ export function SegmentedControl<T extends string>({
               cells.set(o.value, { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width });
               if (o.value === valueRef.current) place();
             }}
-            style={{ height: pillHeight + 14, marginVertical: -4, justifyContent: 'center', flex: stretch ? 1 : undefined }}>
-            <View style={{ minWidth, height: pillHeight, paddingHorizontal: compact ? 2 : 10, alignItems: 'center', justifyContent: 'center' }}>
+            style={{ height: 44, marginVertical: -4, justifyContent: 'center', flex: stretch ? 1 : undefined }}>
+            <View style={{ minWidth, height: 30, paddingHorizontal: compact ? 2 : 10, alignItems: 'center', justifyContent: 'center' }}>
               <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
             </View>
           </Tap>

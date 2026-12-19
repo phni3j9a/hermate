@@ -118,8 +118,6 @@ export const CHAT_UPLOAD_PATH = '/api/chat/file-upload';
 export const AUDIO_TRANSCRIBE_PATH = '/api/audio/transcribe';
 /** A profile's config.yaml (setProfileReasoning). */
 export const CONFIG_PATH = '/api/config';
-/** A profile's memory/learning node (edit/delete `learning_mutations`). */
-export const LEARNING_NODE_PATH = '/api/learning/node';
 // Hermes prefers a body's `profile` over the query's (config_env.py `body.profile or profile`)
 const bodyNamesNoProfile = (body: unknown) => {
   try {
@@ -136,19 +134,6 @@ const isUpdatesBody = (body: unknown) => {
     return !!v && typeof v === 'object' && Object.keys(v).length === 1 && !!u && typeof u === 'object' && !Array.isArray(u);
   } catch { return false; }
 };
-/** The body's `profile` for a learning-node write: JSON-string object only (non-string bodies are invalid);
- *  absent/null (query pins it), 'test' (same as TEST_PROFILE), or invalid. */
-const learningBodyProfile = (body: unknown): 'absent' | 'test' | 'invalid' => {
-  if (body == null) return 'absent';
-  if (typeof body !== 'string') return 'invalid';
-  try {
-    const v: unknown = JSON.parse(body);
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return 'invalid';
-    const profile = (v as { profile?: unknown }).profile;
-    if (profile == null) return 'absent';
-    return profile === TEST_PROFILE ? 'test' : 'invalid';
-  } catch { return 'invalid'; }
-};
 /** The job id of a cron job write (isTestHttpWrite's PUT / trigger / cancel), else null. */
 export function cronJobOfWrite(path: string): string | null {
   return CRON_JOB_WRITE.exec(path.split('?')[0])?.[1] ?? null;
@@ -158,10 +143,6 @@ export function cronJobOfWrite(path: string): string | null {
  * - POST / DELETE of `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`
  * - POST of `CHAT_UPLOAD_PATH?profile=<TEST_PROFILE>` and `AUDIO_TRANSCRIBE_PATH?profile=<TEST_PROFILE>`
  * - PUT of `CONFIG_PATH?profile=<TEST_PROFILE>` with a JSON object body that names no `profile`
- * - PUT/DELETE of `LEARNING_NODE_PATH` when the profile Hermes will use is `<TEST_PROFILE>`: the JSON
- *   string body's `profile` is `<TEST_PROFILE>` (Hermes prefers body.profile over the query), or with no body
- *   profile a single `?profile=<TEST_PROFILE>` query; extra query params/conflicting profiles and non-string
- *   bodies (Blob/ArrayBuffer/FormData/...) are refused
  * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
@@ -169,20 +150,7 @@ export function cronJobOfWrite(path: string): string | null {
 export function isTestHttpWrite(path: string, method: string, body?: unknown): boolean {
   const m = method.toUpperCase();
   const [route, query, ...rest] = path.split('?');
-  if (rest.length || path.includes('#')) return false;
-  if (route === LEARNING_NODE_PATH) {
-    if (m !== 'PUT' && m !== 'DELETE') return false;
-    const bodyProfile = learningBodyProfile(body);
-    if (bodyProfile === 'invalid') return false;
-    if (query === undefined) return bodyProfile === 'test';
-    // A single plain `profile=...` query is allowed; extra params/fragments are rejected.
-    if (!query.startsWith('profile=') || query.length <= 'profile='.length || query.includes('&')) return false;
-    // Hermes prefers `body.profile` over the query (`body.profile or profile`), so a test body
-    // safely overrides any query profile; without a body profile the query must name the test profile.
-    if (bodyProfile === 'test') return true;
-    return query === 'profile=' + TEST_PROFILE;
-  }
-  if (query !== 'profile=' + TEST_PROFILE) return false;
+  if (rest.length || path.includes('#') || query !== 'profile=' + TEST_PROFILE) return false;
   if (route === PUSH_PAIR_PATH) return m === 'POST' || m === 'DELETE';
   if (route === CHAT_UPLOAD_PATH || route === AUDIO_TRANSCRIBE_PATH) return m === 'POST';
   if (route === CONFIG_PATH) return m === 'PUT' && bodyNamesNoProfile(body);

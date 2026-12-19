@@ -17,14 +17,10 @@ assert.equal(resolveBotModel({ ...empty, model }, { model: 'different', provider
 assert.equal(resolveBotModel(empty, { model: ' ', provider: ' ' }).state, 'unset');
 
 let saved = original, failOptions = false, failList = false, guarded = false;
-const writes: any[] = [], configWrites: any[] = [];
-let currentReasoning = 'medium';
+const writes: any[] = [];
 const client = {
   async readRpc(method: string, params: any) {
-    if (method === 'config.get') {
-      assert.equal(params.key, 'reasoning');
-      return { value: currentReasoning };
-    }
+    if (method === 'config.get') return { value: 'medium' };
     if (method === 'profiles.describe') {
       assert.deepEqual(params, { name: profile });
       return { name: profile, model: { default: saved.model, provider: saved.provider } };
@@ -35,11 +31,6 @@ const client = {
     return { providers, ...saved };
   },
   async writeRpc(method: string, params: any) {
-    if (method === 'config.set') {
-      configWrites.push(params);
-      currentReasoning = params.value;
-      return { key: 'reasoning', value: params.value, scope: params.scope };
-    }
     assert.equal(method, 'profiles.configure');
     writes.push(params);
     if (guarded && !params.confirm_expensive_model) return { confirm_required: true };
@@ -108,7 +99,6 @@ mock.module('../src/features/bots/bots-store', () => ({ updateBotsLocal: noop, u
 const { ModelPickerScreen } = await import('../src/features/chat/ModelPickerScreen');
 const { BotDetailScreen } = await import('../src/features/bots/BotDetailScreen');
 const { BotEditScreen } = await import('../src/features/bots/BotEditScreen');
-const { liveBotSession } = await import('../src/features/bots/use-bot');
 function propsOf(node: any): any[] {
   if (Array.isArray(node)) return node.flatMap(propsOf);
   return node?.props ? [node.props, ...propsOf(node.props.children)] : [];
@@ -148,19 +138,12 @@ await Bun.sleep(0);
 assert.deepEqual(detail.current(), original);
 
 guarded = true;
-// #170 finding 3: the bot-scope picker clamps the Agent's thinking with the open live session id.
-// 'off' is not a level claude-opus-5-5 accepts, so it clamps to the weakest allowed level.
-liveBotSession.set(profile, 'live-main-session');
-currentReasoning = 'off';
 await picker.select('other');
 assert.deepEqual(picker.checked(), [original]);
-assert.deepEqual(configWrites, []); // confirmation required: no thinking write yet
 picker.render().find(p => p.confirmLabel === '変更').onConfirm();
 assert.deepEqual(picker.checked(), [switched]);
 await Bun.sleep(0);
 assert.deepEqual(writes, [{ name: profile, ...switched }, { name: profile, ...switched, confirm_expensive_model: true }]);
-assert.deepEqual(configWrites, [{ key: 'reasoning', value: 'low', scope: 'global', profile, session_id: 'live-main-session' }]);
-assert.equal(currentReasoning, 'low');
 assert.deepEqual(picker.checked(), [switched]);
 assert.deepEqual(edit.current(), switched); // the old describe snapshot cannot win
 assert.deepEqual(detail.current(), switched);

@@ -8,7 +8,7 @@ import type { VaultKind } from '../hermes/vendor/gateway-contract.generated';
 
 export type BotsStackParamList = {
   BotsHome: undefined;
-  BotChat: { profile: string; sessionId?: string; draftId?: string; searchQuery?: string; openSidebar?: boolean };
+  BotChat: { profile: string; sessionId?: string; draftId?: string; searchQuery?: string };
   Group: { groupId: string; profile?: string };
 };
 
@@ -16,16 +16,14 @@ export type HubStackParamList = {
   HubHome: undefined;
   HubAgents: NavigatorScreenParams<BotsStackParamList> | undefined;
   HubConnectors: undefined;
-  HubKanban: undefined;
-  HubUsage: undefined;
+  HubRateLimits: undefined;
   HubSettings: undefined;
 };
 
 export type MainTabParamList = {
   Agents: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
-  KanbanTab: undefined;
-  UsageTab: undefined;
+  RateLimitsTab: undefined;
   SettingsTab: undefined;
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
@@ -49,10 +47,6 @@ export type RootStackParamList = {
   BotSearch: undefined;
   Avatar: { profile: string };
   Skills: { profile: string };
-  MemoryLearning: { profile: string };
-  // #184: cross-Agent artifact hub and per-profile plugin management.
-  AgentArtifacts: { profile: string };
-  Plugins: { profile: string };
   // 1D Routines & Inbox. Routines without a profile lists every Bot's routines.
   Routines: { profile?: string } | undefined;
   RoutineNew: { profile?: string; jobId?: string } | undefined;
@@ -75,7 +69,7 @@ export type RootStackParamList = {
   VaultItem: { id?: string; profile?: string; initialKind?: VaultKind } | undefined;
   Managers: { profile?: string } | undefined;
   Providers: undefined;
-  Usage: { profile?: string; provider?: string } | undefined;
+  RateLimits: { profile?: string; provider?: string } | undefined;
   ApiKeys: undefined;
   // 2D Groups & Computer Use
   GroupNew: undefined;

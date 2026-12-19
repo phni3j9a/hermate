@@ -43,7 +43,6 @@ export function branchItems(items: readonly ChatItem[]): ThreadItem[] {
   const out: ThreadItem[] = [];
   for (const item of items) {
     if (item.kind === 'day') continue;
-    if (item.kind === 'bot' && item.metaOnly) continue;
     const rowId = branchRowId(item.key);
     if (item.kind === 'user') {
       const id = rowId ?? `local:${item.key}`;

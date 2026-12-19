@@ -13,8 +13,7 @@ import { fontStyle, useTheme } from '../../theme';
 export const FEATURES = {
   agents: { label: 'Agents', rest: 'face', open: 'face-fill' },
   connectors: { label: 'Connectors', rest: 'plug', open: 'plug-fill' },
-  kanban: { label: 'Kanban', rest: 'clipboard-list', open: 'clipboard-list' },
-  usage: { label: 'Usage', rest: 'activity', open: 'activity' },
+  rateLimits: { label: 'Rate Limits', rest: 'activity', open: 'activity' },
   settings: { label: 'Settings', rest: 'settings', open: 'settings' },
 } as const;
 

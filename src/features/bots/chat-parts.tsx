@@ -1,15 +1,13 @@
 // D-BotChat: Markdown turns, live status, attachments and approval / clarification cards.
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { Text, TextInput, useWindowDimensions, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated';
+import { Text, TextInput, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import Terminal from 'lucide-react-native/icons/terminal';
-import { hapticSuccess, SecondaryButton, Spinner, SPRING_SNAPPY, Tap, useReducedMotion } from '../../components';
+import { hapticSuccess, SecondaryButton, Tap, useReducedMotion } from '../../components';
 import type { Attachment } from '../chat/logic/attachments';
 import { Fill } from '../chat/thread/Fill';
-import { Icon } from '../chat/thread/Icon';
 import { AssistantText } from '../artifacts/Artifacts';
-import { memoryNoteLabel } from '../memory/memory-note';
 import { MessageAttachments } from '../chat/thread/Attachments';
 import { SendProblem } from '../chat/thread/Messages';
 import type { BotMeta } from '../../hermes/bots/bot-meta';
@@ -17,12 +15,10 @@ import type { ChatItem } from '../../hermes/bots/canonical-chat';
 import { timeLabel } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
-import { fontStyle, mix, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { steadyStatus } from './live-status';
-import type { DetailTool } from './live-turn';
-import { summarizeBotTools } from './tool-summary';
 
 export type BotItem = Extract<ChatItem, { kind: 'bot' }>;
 export type Prompt = CanonicalPendingPrompt;
@@ -119,84 +115,7 @@ function LiveStatus({ target }: { target: string }) {
   </Animated.View>;
 }
 
-const activityRow = { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 } as const;
-
-/** Only animate the disclosure, not the height of a streaming turn in the inverted list. */
-function Disclosure({ icon, label, hint, busy, expanded, onPress }: {
-  icon: 'brain' | 'wrench'; label: string; hint?: string; busy?: boolean; expanded: boolean; onPress: () => void;
-}) {
-  const { theme } = useTheme();
-  const rotation = useAnimatedStyle(() => ({ transform: [{ rotate: withSpring(expanded ? '90deg' : '0deg', SPRING_SNAPPY) }] }));
-  return (
-    <Tap accessibilityRole="button" accessibilityLabel={[label, busy && '思考中', hint].filter(Boolean).join('、')}
-      accessibilityState={{ expanded, busy }} accessibilityHint={expanded ? '折りたたむ' : '展開する'}
-      onPress={onPress} style={activityRow}>
-      {busy ? <Spinner size={16} /> : <Icon name={icon} size={16} strokeWidth={2.1} color={theme.fg2} />}
-      <Text style={{ flexShrink: 1, ...fontStyle(), ...TABULAR_NUMS, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
-        {label}{hint ? <Text style={{ color: mix(theme.red, theme.fg, 0.65) }}> · {hint}</Text> : null}
-      </Text>
-      <Animated.View style={rotation}><BotIcon name="chevron-right" size={14} strokeWidth={2.4} color={theme.fg2} /></Animated.View>
-    </Tap>
-  );
-}
-
-const ThinkingBlock = memo(function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
-  const { theme } = useTheme();
-  const { fontScale } = useWindowDimensions();
-  const [open, setOpen] = useState(streaming);
-  return (
-    <>
-      <Disclosure icon="brain" label="Thinking" busy={streaming} expanded={open} onPress={() => setOpen((v) => !v)} />
-      {open ? (
-        <View style={{ borderLeftWidth: 3, borderLeftColor: theme.fill2, paddingLeft: 14, marginBottom: 8,
-          ...(streaming && { maxHeight: Math.ceil(22 * fontScale) * 4, overflow: 'scroll', justifyContent: 'flex-end' }) }}>
-          {/* 'scroll' lets Yoga measure the tail at full height before clipping it, without a nested ScrollView. */}
-          <Text selectable={!streaming} style={{ ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-            {streaming ? text.slice(-512).trimEnd() : text.trim()}
-          </Text>
-        </View>
-      ) : null}
-    </>
-  );
-});
-
-type OpenTool = (itemKey: string, tool: DetailTool) => void;
-const ToolRow = memo(function ToolRow({ itemKey, tool, onTool }: { itemKey: string; tool: DetailTool; onTool: OpenTool }) {
-  const { theme } = useTheme();
-  const state = !tool.done ? '実行中' : tool.failed ? '失敗' : '完了';
-  const detail = tool.done ? '' : tool.progress;
-  const text = { ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 };
-  return (
-    <Tap accessibilityRole="button" accessibilityLabel={[tool.label, state, detail].filter(Boolean).join('、')}
-      accessibilityHint="ツールの詳細を開く" onPress={() => onTool(itemKey, tool)} style={activityRow}>
-      {!tool.done ? <Spinner size={16} /> : <BotIcon name={tool.failed ? 'x' : 'check'} size={16} strokeWidth={2.6} color={tool.failed ? theme.red : theme.green} />}
-      <Text numberOfLines={1} style={[text, { flexShrink: 1 }]}>{tool.label}</Text>
-      {detail ? <Text numberOfLines={1} style={[text, TABULAR_NUMS, { maxWidth: '48%' }]}>· {detail}</Text> : null}
-      <BotIcon name="chevron-right" size={14} strokeWidth={2.4} color={theme.fg2} />
-    </Tap>
-  );
-});
-
-interface ToolControls {
-  expanded: boolean; onToggleTools: (itemKey: string) => void; onTool: OpenTool;
-}
-
-const ToolRows = memo(function ToolRows({ itemKey, tools, expanded, onToggleTools, onTool }: ToolControls & { itemKey: string; tools: DetailTool[] }) {
-  // Keep running calls visible without reopening the entire history on every new call.
-  const completed = tools.filter((tool) => tool.done);
-  const summary = summarizeBotTools(completed);
-  const row = (tool: DetailTool) => <ToolRow key={tool.key} itemKey={itemKey} tool={tool} onTool={onTool} />;
-  return (
-    <>
-      {summary ? <Disclosure icon="wrench" label={summary.summary} hint={summary.progress} expanded={expanded}
-        onPress={() => onToggleTools(itemKey)} /> : null}
-      {summary ? expanded && <View style={{ paddingLeft: 24 }}>{completed.map(row)}</View> : completed.map(row)}
-      {tools.filter((tool) => !tool.done).map(row)}
-    </>
-  );
-});
-
-export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, expanded, onToggleTools, onTool, onRegen, onRoutine }: ToolControls & {
+export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, actions, highlighted, onRegen, onRoutine }: {
   profile: string; sessionId: string | null;
   highlighted: boolean; item: BotItem; who: Who; actions: boolean; onRegen?: () => void; onRoutine: () => void;
 }) {
@@ -204,16 +123,13 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
   const title = item.routine?.title;
   const hasContent = !!(item.text || title);
   const liveStatus = item.live && item.status ? item.status : undefined;
-  const hasDetails = !!(item.thinking || item.tools?.length);
-  const hasActivity = hasDetails || !!item.memoryNotes?.length;
-  const thinking = !!item.live && !item.thinkingDone;
   return (
     <View style={{ gap: 6 }}>
-      {!liveStatus || hasActivity ? (
+      {!liveStatus ? (
         <View style={{ height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running={item.live} /></View>
           <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{who.name}</Text>
-          {liveStatus ? <LiveStatus target={liveStatus} /> : item.ts ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{timeLabel(item.ts, new Date(item.ts * 1000))}</Text> : null}
+          {item.ts ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, lineHeight: 20, color: theme.fg2 }}>{timeLabel(item.ts, new Date(item.ts * 1000))}</Text> : null}
         </View>
       ) : null}
       {title ? (
@@ -226,29 +142,17 @@ export const BotTurn = memo(function BotTurn({ item, who, profile, sessionId, ac
           </View>
         </Tap>
       ) : null}
-      {hasDetails ? (
-        <View style={{ marginVertical: -4 }}>
-          {item.thinking ? <ThinkingBlock key={thinking ? 'stream' : 'done'} text={item.thinking} streaming={thinking} /> : null}
-          {item.tools?.length ? <ToolRows itemKey={item.key} tools={item.tools} expanded={expanded} onToggleTools={onToggleTools} onTool={onTool} /> : null}
-        </View>
-      ) : null}
-      {item.memoryNotes?.map(note => (
-        <View key={note.key} accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <BotIcon name={note.kind === 'skill' ? 'puzzle' : 'brain-circuit'} size={14} color={theme.fg2} />
-          <Text style={{ ...fontStyle(), flexShrink: 1, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{memoryNoteLabel(note.kind)}</Text>
-        </View>
-      ))}
       {item.text ? <View>
         {highlighted && <Fill radius={8} color={theme.blue_t} />}
         <AssistantText text={item.text} complete={!item.live} profile={profile} sessionId={sessionId} />
       </View> : null}
-      {liveStatus && !hasActivity ? (
+      {liveStatus ? (
         <View style={{ height: 28, marginTop: hasContent ? 2 : 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={{ marginLeft: -2 }}><BotAvatar row={who.row} meta={who.meta} size={32} box={24} running /></View>
           <LiveStatus target={liveStatus} />
         </View>
       ) : null}
-      {!item.metaOnly && !liveStatus && actions && (item.text || onRegen) ? (
+      {!liveStatus && actions && (item.text || onRegen) ? (
         <View style={{ flexDirection: 'row', marginTop: -4, marginBottom: -8, marginLeft: -13 }}>
           {item.text ? <CopyButton text={item.text} /> : null}
           {onRegen ? (

@@ -1,7 +1,8 @@
-// Session Settings shares this context meter between its summary and its usage / compaction detail (#57, #180).
+// The context sheet (#57), from the header's context ring: how full the window is (used / max, an estimate or the
+// provider's count), the session's token counters, the optional breakdown shared with the ring and /compact.
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { AppIcon, Card, PressableRow, PrimaryButton, Spinner } from '../../../components';
+import { BottomSheet, PrimaryButton, Spinner } from '../../../components';
 import { TABULAR_NUMS, fontStyle, mix, useTheme, type Theme } from '../../../theme';
 import { UsageLimitsSection, type UsageLimitsData } from '../../rate-limits/UsageLimitsSection';
 import {
@@ -50,43 +51,13 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Bar({ usage, breakdown }: { usage?: ContextUsage | null; breakdown?: ContextBreakdown | null }) {
+function Bar({ children }: { children: React.ReactNode }) {
   const { theme } = useTheme();
-  const categories = breakdown?.categories.filter(c => c.tokens > 0);
-  // The categories are estimates. On the summary, fit their proportions to the actual window occupancy.
-  const percent = usage ? usage.percent : breakdown ? 100 * breakdown.categories.reduce((sum, c) => sum + c.tokens, 0) / breakdown.scale : 0;
   return (
-    <View style={{ height: 10, borderRadius: 5, overflow: 'hidden', backgroundColor: theme.fill2 }}>
-      <View style={{ width: `${percent}%`, flex: 1, flexDirection: 'row', borderRadius: 5, overflow: 'hidden',
-        backgroundColor: tierColor(theme, contextTier(percent)) }}>
-        {categories?.map(c => <View key={c.id} style={{ flex: c.tokens, backgroundColor: categoryColor(theme, c.id) }} />)}
-      </View>
+    <View style={{ height: 10, borderRadius: 5, overflow: 'hidden', backgroundColor: theme.fill2, flexDirection: 'row' }}>
+      {children}
     </View>
   );
-}
-
-export function ContextSummary({ usage, breakdown, loading, onPress }: Pick<ContextDetailsProps, 'usage' | 'breakdown' | 'loading'> & { onPress: () => void }) {
-  const { theme } = useTheme();
-  const status = loading ? '読み込んでいます…' : '未取得';
-  const value = usage ? `${formatTokens(usage.used)} / ${formatTokens(usage.max)} トークン、${usage.estimated ? '約' : ''}${usage.percent}%` : status;
-  return <Card style={{ boxShadow: theme.elevSoft }}>
-    <PressableRow accessibilityLabel={`コンテキスト使用量、${value}。使用状況を開く`} accessibilityState={{ busy: !usage && loading }}
-      onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}>
-      <View style={{ flex: 1, gap: 10 }}>
-        {usage ? <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 8 }}>
-          <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 28, lineHeight: 34, color: theme.fg }}>{formatTokens(usage.used)}</Text>
-          <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>/ {formatTokens(usage.max)} トークン</Text>
-          <Text style={{ marginLeft: 'auto', ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 16, lineHeight: 22, color: theme.fg2 }}>{percentLabel(usage)}</Text>
-        </View> : <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-          <Label>コンテキスト使用量</Label>
-          {loading && <Spinner size={16} />}
-          <Quiet>{status}</Quiet>
-        </View>}
-        {(usage || breakdown) && <Bar usage={usage} breakdown={breakdown} />}
-      </View>
-      <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-    </PressableRow>
-  </Card>;
 }
 
 function BreakdownView({ data }: { data: ContextBreakdown }) {
@@ -96,16 +67,20 @@ function BreakdownView({ data }: { data: ContextBreakdown }) {
   return (
     <View style={{ gap: 10 }}>
       <View accessible accessibilityLabel={'内訳: ' + shown.map((c) => `${c.label} ${c.percent}%`).join('、')}>
-        <Bar breakdown={data} />
+        <Bar>
+          {shown.map((c) => (
+            <View key={c.id} style={{ width: `${(c.tokens / data.scale) * 100}%`, backgroundColor: categoryColor(theme, c.id) }} />
+          ))}
+        </Bar>
       </View>
       <View>
         {data.categories.map((c) => (
           <View key={c.id} accessible accessibilityLabel={`${c.label} ${formatTokens(c.tokens)} トークン、${c.percent}%`}
             style={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: categoryColor(theme, c.id) }} />
-            <Text style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>{c.label}</Text>
+            <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>{c.label}</Text>
             <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 14, lineHeight: 20, color: theme.fg }}>{formatTokens(c.tokens)}</Text>
-            <Text style={{ minWidth: 52, textAlign: 'right', ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+            <Text style={{ width: 52, textAlign: 'right', ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
               {c.percent}%
             </Text>
           </View>
@@ -123,7 +98,7 @@ function BreakdownView({ data }: { data: ContextBreakdown }) {
   );
 }
 
-export interface ContextDetailsProps {
+export interface ContextSheetProps {
   visible: boolean;
   onClose: () => void;
   usage: ContextUsage | null;
@@ -139,9 +114,9 @@ export interface ContextDetailsProps {
   loading: boolean;
 }
 
-export function ContextDetails({ visible, onClose, usage, limits, sessionId, running, offline, compacting, onCompact, breakdown, loading }: ContextDetailsProps) {
+export function ContextSheet({ visible, onClose, usage, limits, sessionId, running, offline, compacting, onCompact, breakdown, loading }: ContextSheetProps) {
   const { theme } = useTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const [result, setResult] = useState<'ok' | 'error' | null>(null);
   const open = useRef({ visible, sessionId });
   open.current = { visible, sessionId };
@@ -155,6 +130,7 @@ export function ContextDetails({ visible, onClose, usage, limits, sessionId, run
   };
 
   const tier = usage ? contextTier(usage.percent) : 'normal';
+  const color = tierColor(theme, tier);
   const stats = usage
     ? ([
         usage.input !== null && ['入力トークン', formatTokens(usage.input)],
@@ -166,8 +142,9 @@ export function ContextDetails({ visible, onClose, usage, limits, sessionId, run
   const blocked = running ? '応答の実行中は圧縮できません' : offline ? '接続していません' : null;
 
   return (
-    <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 4, paddingTop: 8, paddingBottom: 4, gap: 18 }}
-      showsVerticalScrollIndicator={false}>
+    <BottomSheet visible={visible} onClose={onClose} title="使用状況">
+      <ScrollView style={{ maxHeight: height * 0.72 }} contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 4, gap: 18 }}
+        showsVerticalScrollIndicator={false}>
         <View style={{ gap: 4 }}>
           <Label>プロバイダーの利用枠（残り）</Label>
           <UsageLimitsSection limits={limits} onClose={onClose} />
@@ -185,7 +162,9 @@ export function ContextDetails({ visible, onClose, usage, limits, sessionId, run
                   {formatTokens(usage.used)} / {formatTokens(usage.max)} トークン
                 </Text>
               </View>
-              <Bar usage={usage} />
+              <Bar>
+                <View style={{ width: `${usage.percent}%`, borderRadius: 5, backgroundColor: color }} />
+              </Bar>
             </View>
             {usage.estimated ? <Quiet>推定値です（プロバイダーが返した実測ではありません）。</Quiet> : null}
             {tier !== 'normal' ? (
@@ -210,7 +189,7 @@ export function ContextDetails({ visible, onClose, usage, limits, sessionId, run
         {loading || breakdown ? <View style={{ gap: 8 }}>
           <Label>内訳</Label>
           {breakdown ? <BreakdownView data={breakdown} /> : (
-            <View accessible accessibilityLabel="内訳を読み込んでいます" style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View accessible accessibilityLabel="内訳を読み込んでいます" style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Spinner size={16} />
               <Quiet>読み込んでいます…</Quiet>
             </View>
@@ -218,8 +197,7 @@ export function ContextDetails({ visible, onClose, usage, limits, sessionId, run
         </View> : null}
 
         <View style={{ gap: 8 }}>
-          <PrimaryButton label={width - 40 < 184 * fontScale ? '会話を圧縮' : '会話を圧縮（/compact）'}
-            style={{ height: 'auto', minHeight: 52, paddingVertical: 10 }} accessibilityLabel="会話を圧縮してコンテキストを空ける"
+          <PrimaryButton label="会話を圧縮（/compact）" accessibilityLabel="会話を圧縮してコンテキストを空ける"
             busy={compacting} disabled={!!blocked || !sessionId} onPress={() => void compact()} />
           <View accessibilityLiveRegion="polite">
             <Quiet>
@@ -230,6 +208,7 @@ export function ContextDetails({ visible, onClose, usage, limits, sessionId, run
             </Quiet>
           </View>
         </View>
-    </ScrollView>
+      </ScrollView>
+    </BottomSheet>
   );
 }
