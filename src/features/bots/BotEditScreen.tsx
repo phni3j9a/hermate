@@ -1,4 +1,4 @@
-// D-BotEdit: create a Bot (no profile) or edit one — its look, name, description and role, its model and capabilities,
+// D-BotEdit: create a Bot (no profile) or edit one — its look, name, description, its model and capabilities,
 // and (edit) deleting it. The look is drafted in avatar-draft.ts so the Avatar screen can change it before saving.
 // While the face is not fixed it follows the name (faceOf(profile name), as the list draws it).
 import React, { useEffect, useRef, useState } from 'react';
@@ -85,8 +85,6 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const [name, setName] = useState(init.name);
   const [desc, setDesc] = useState(init.desc);
   const [soul, setSoul] = useState('');
-  const [soulState, setSoulState] = useState<'loading' | 'ready' | 'failed'>(profile ? 'loading' : 'ready');
-  const loadedSoul = useRef('');
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [asking, setAsking] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -126,12 +124,8 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     if (!profile) return;
     let live = true;
     client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }).then((res) => {
-      if (!live) return;
-      setPin({ name: res.name, model: res.model });
-      loadedSoul.current = res.soul ?? '';
-      setSoul(loadedSoul.current);
-      setSoulState('ready');
-    }, () => { if (live) setSoulState('failed'); });
+      if (live) setPin({ name: res.name, model: res.model });
+    }, () => {});
     return () => { live = false; };
   }, [client, profile]);
 
@@ -164,7 +158,6 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
       if (profile) {
         const params: Record<string, unknown> = {};
         if (d !== init.desc.trim()) params.description = d;
-        if (soulState === 'ready' && soul !== loadedSoul.current) params.soul = soul;
         if (Object.keys(params).length) await configure(profile, params);
         // the picture first, so the metadata never points at one that is not there
         if (draft.image !== undefined) await setAvatar(profile, draft.image);
@@ -227,15 +220,12 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         <View style={{ marginTop: 16 }}>
           <TextField label="説明" value={desc} onChangeText={setDesc} placeholder="この Agent は何を手伝いますか？" editable={!locked} />
         </View>
-        <View style={{ marginTop: 16 }}>
-          <AreaField label="役割・指示" aside="任意" height={96} value={soul} onChangeText={setSoul} editable={soulState === 'ready' && !locked}
-            placeholder={soulState === 'ready' ? '口調や進め方、いつもやってほしいこと。\n空のままなら、説明をもとに用意します。' : ''}>
-            {soulState === 'loading' ? (
-              <View accessible accessibilityLabel="読み込んでいます" style={{ position: 'absolute', top: 14, left: 16 }}><Spinner size={16} /></View>
-            ) : null}
-          </AreaField>
-          {soulState === 'failed' ? <View style={{ marginTop: 6 }}><FieldNote>{'役割・指示を読み込めませんでした。\nここは変更されません。'}</FieldNote></View> : null}
-        </View>
+        {!profile ? (
+          <View style={{ marginTop: 16 }}>
+            <AreaField label="SOUL.md" aside="任意・Markdown" height={96} value={soul} onChangeText={setSoul} editable={!locked}
+              placeholder={'例：結論から手短に答える。\n空欄なら、説明をもとに用意します。'} />
+          </View>
+        ) : null}
 
         <Card style={{ marginTop: 20 }}>
           <CardRow icon="cpu" label="モデル" note={current?.choice?.provider}
@@ -243,6 +233,13 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
             onPress={profile ? () => navigation.navigate('ModelPicker', { scope: 'bot', profile }) : () => setModelOpen(true)} />
           <Separator left={48} />
           <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
+          {profile ? (
+            <>
+              <Separator left={48} />
+              <CardRow icon="book-open" label="SOUL.md" disabled={!!busy}
+                onPress={() => navigation.navigate('BotSoul', { profile })} />
+            </>
+          ) : null}
           <Separator left={48} />
           <CardRow icon="sliders-horizontal" label="詳細設定" value="スキル、ツール、MCP" disabled={!profile}
             onPress={() => profile && navigation.navigate('Skills', { profile })} />

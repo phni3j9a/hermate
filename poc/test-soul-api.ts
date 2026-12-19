@@ -213,6 +213,23 @@ assert.equal(isTestHttpWrite(`/api/profiles/${TEST_PROFILE}/soul?profile=${TEST_
 
   await client.writeRpc('profiles.configure', { name: 'default', soul: '# 設定経由' });
   assert.deepEqual(await fetchSoul(client, 'default'), { content: '# 設定経由', exists: true });
+
+  // a listed profile without a SOUL.md is an existing empty document; saving even '' makes it exist
+  await client.writeRpc('profiles.create', { name: 'quiet-bot', description: '静かな係', clone_channels: false });
+  assert((await client.refreshProfiles()).some((r) => r.name === 'quiet-bot'), 'created profile is listed');
+  assert.deepEqual(await fetchSoul(client, 'quiet-bot'), { content: '', exists: false });
+  await saveSoul(client, 'quiet-bot', '');
+  assert.deepEqual(await fetchSoul(client, 'quiet-bot'), { content: '', exists: true }, 'saved empty soul still exists');
+
+  // clone_from inherits the source SOUL.md; an explicit soul overrides it
+  await saveSoul(client, 'quiet-bot', '# 静かな方針');
+  await client.writeRpc('profiles.create', { name: 'soul-copy', clone_from: 'quiet-bot', clone_channels: false });
+  assert.deepEqual(await fetchSoul(client, 'soul-copy'), { content: '# 静かな方針', exists: true });
+  await client.writeRpc('profiles.create', { name: 'own-copy', clone_from: 'quiet-bot', soul: '# 独自', clone_channels: false });
+  assert.deepEqual(await fetchSoul(client, 'own-copy'), { content: '# 独自', exists: true });
+  await client.writeRpc('profiles.create', { name: 'empty-source', clone_channels: false });
+  await client.writeRpc('profiles.create', { name: 'empty-copy', clone_from: 'empty-source', clone_channels: false });
+  assert.deepEqual(await fetchSoul(client, 'empty-copy'), { content: '', exists: false }, 'cloning a soul-less profile stays soul-less');
   client.stopDemo();
 
   const backend = new DemoBackend();

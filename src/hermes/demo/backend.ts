@@ -28,6 +28,7 @@ interface InboxRecord {
 interface ProfileState {
   model: string; provider: string; description: string;
   uiMeta?: Record<string, unknown>; metaRev: number;
+  displayName?: string;
 }
 
 function demoLimits() {
@@ -64,6 +65,7 @@ export class DemoBackend {
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
   private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
+  private extraProfiles: string[] = [];
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -86,14 +88,18 @@ export class DemoBackend {
     });
   }
 
+  private profileRow(name: string, displayName: string, isDefault: boolean) {
+    const state = this.profileState.get(name)!;
+    return { name, display_name: displayName, description: state.description, path: `demo/profiles/${name}`,
+      model: state.model, provider: state.provider, is_default: isDefault, skill_count: 1, has_avatar: false,
+      canonical_session: summary(this.chat('bot-' + name)),
+      ...(state.uiMeta ? { ui_meta: state.uiMeta, ui_meta_revisions: { 'hermes-bots': state.metaRev } } : {}) };
+  }
   get profiles() {
-    return bots.map(([name, display_name]) => {
-      const state = this.profileState.get(name)!;
-      return { name, display_name, description: state.description, path: `demo/profiles/${name}`,
-        model: state.model, provider: state.provider, is_default: name === 'default', skill_count: 1, has_avatar: false,
-        canonical_session: summary(this.chat('bot-' + name)),
-        ...(state.uiMeta ? { ui_meta: state.uiMeta, ui_meta_revisions: { 'hermes-bots': state.metaRev } } : {}) };
-    });
+    return [
+      ...bots.map(([name, displayName]) => this.profileRow(name, displayName, name === 'default')),
+      ...this.extraProfiles.map((name) => this.profileRow(name, this.profileState.get(name)!.displayName ?? name, false)),
+    ];
   }
   dispose() {
     for (const timer of this.timers.values()) clearInterval(timer);
@@ -325,6 +331,25 @@ export class DemoBackend {
         }
         return { ok: true, applied };
       }
+      case 'profiles.create': {
+        const name = typeof p.name === 'string' ? p.name.trim() : '';
+        if (!name || this.profileState.has(name)) return unavailable();
+        const sourceName = typeof p.clone_from === 'string' && p.clone_from ? p.clone_from : undefined;
+        const source = sourceName ? this.profileState.get(sourceName) : undefined;
+        if (sourceName && !source) return unavailable();
+        const description = typeof p.description === 'string' ? p.description : source?.description ?? '';
+        this.profileState.set(name, {
+          model: source?.model ?? model, provider: source?.provider ?? provider, description, metaRev: 0, displayName: name,
+        });
+        this.reasoning.set(name, 'medium');
+        this.approvalModes.set(name, 'smart');
+        if (typeof p.soul === 'string') this.soulDocs.set(name, p.soul);
+        else if (sourceName && this.soulDocs.has(sourceName)) this.soulDocs.set(name, this.soulDocs.get(sourceName)!);
+        const canonical = conversation('bot-' + name, 'Bot Chat', [], name, true, 0, { source: 'gui' });
+        this.chats.set(canonical.id, canonical);
+        this.extraProfiles.push(name);
+        return { ok: true, name, path: `demo/profiles/${name}`, soul_written: typeof p.soul === 'string', mirrored: {} };
+      }
       case 'profiles.get_asset': return { data: null };
       case 'session.list': return { sessions: this.list(profile).filter(c => p.include_hidden || !c.hidden).map(summary) };
       case 'session.create': {
@@ -533,9 +558,11 @@ export class DemoBackend {
     const soul = /^\/api\/profiles\/([^/]+)\/soul$/.exec(route);
     if (soul) {
       const name = decodeURIComponent(soul[1]);
-      const content = this.soulDocs.get(name);
-      if (content === undefined) throw Object.assign(Error('HTTP 404'), { status: 404 });
-      if (method === 'GET') return json({ content, exists: true });
+      if (!this.profileState.has(name)) throw Object.assign(Error('HTTP 404'), { status: 404 });
+      if (method === 'GET') {
+        const content = this.soulDocs.get(name);
+        return json(content === undefined ? { content: '', exists: false } : { content, exists: true });
+      }
       if (method === 'PUT') {
         let body: unknown;
         try { body = init?.body ? JSON.parse(String(init.body)) : null; } catch { body = null; }

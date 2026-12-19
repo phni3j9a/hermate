@@ -46,3 +46,22 @@ export async function saveSoul(client: SoulClient, profile: string, content: str
   });
   if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) throw Error('SOUL.md was not saved');
 }
+
+/** The document screen's load contract: an unsupported gateway is a value, every other failure rejects. */
+export type SoulDocumentLoad = { exists: boolean; text: string } | { unsupported: true };
+
+export async function loadSoulDocument(client: SoulClient, profile: string): Promise<SoulDocumentLoad> {
+  try {
+    const doc = await fetchSoul(client, profile);
+    return { exists: doc.exists, text: doc.content };
+  } catch (e) {
+    if (e instanceof SoulUnavailable) return { unsupported: true };
+    throw e;
+  }
+}
+
+/** The gateway confirms with `{ok: true}` and sends no body back, so the text just sent is the saved one. */
+export async function saveSoulDocument(client: SoulClient, profile: string, text: string): Promise<{ exists: boolean; text: string }> {
+  await saveSoul(client, profile, text);
+  return { exists: true, text };
+}

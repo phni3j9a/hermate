@@ -11,9 +11,12 @@ export interface TextBase {
   fontSize: number;
   lineHeight: number;
   color: string;
+  /** Document variant only: links are fg in light mode and blue in dark mode. */
+  linkColor?: string;
 }
 
 type BlockBase = TextBase & { quoted?: boolean };
+export type MarkdownVariant = 'chat' | 'document';
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 
@@ -57,7 +60,7 @@ function renderInline(nodes: MdInline[], theme: Theme, base: BlockBase): React.R
         if (!SAFE_LINK.test(n.url)) return <Text key={i}>{renderInline(n.children, theme, base)}</Text>;
         return (
           <Text key={i} accessibilityRole="link" onPress={() => openLink(n.url)}
-            style={{ color: theme.blue, textDecorationLine: 'underline' }}>
+            style={{ color: base.linkColor ?? theme.blue, textDecorationLine: 'underline' }}>
             {renderInline(n.children, theme, base)}
           </Text>
         );
@@ -130,7 +133,7 @@ function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; ba
   );
 }
 
-function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, { type: 'list' }>; base: BlockBase; depth: number; onSurface: boolean }) {
+function ListBlock({ block, base, depth, onSurface, variant }: { block: Extract<MdBlock, { type: 'list' }>; base: BlockBase; depth: number; onSurface: boolean; variant: MarkdownVariant }) {
   const { theme } = useTheme();
   const digits = String(block.start + block.items.length - 1).length;
   const dot = (base.lineHeight - 5) / 2;
@@ -147,7 +150,7 @@ function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, 
               ...(depth > 0 ? { borderWidth: 1.5, borderColor: theme.fg2 } : { backgroundColor: theme.fg2 }) }} />
           )}
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Blocks blocks={item} base={base} depth={depth + 1} onSurface={onSurface} gap={6} />
+            <Blocks blocks={item} base={base} depth={depth + 1} onSurface={onSurface} gap={6} variant={variant} />
           </View>
         </View>
       ))}
@@ -156,13 +159,23 @@ function ListBlock({ block, base, depth, onSurface }: { block: Extract<MdBlock, 
 }
 
 const HEADING: Record<number, [number, number]> = { 1: [22, 30], 2: [19, 28] };
+const DOCUMENT_HEADING: Record<number, [number, number]> = { 1: [24, 32], 2: [20, 30], 3: [18, 28] };
+const DOCUMENT_HEADING_TOP: Record<number, number> = { 1: 20, 2: 16 };
 
-function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base: BlockBase; depth: number; first: boolean; onSurface: boolean }) {
+function Block({ block, base, depth, first, prev, onSurface, variant }: {
+  block: MdBlock; base: BlockBase; depth: number; first: boolean; prev: MdBlock['type'] | undefined;
+  onSurface: boolean; variant: MarkdownVariant;
+}) {
   const { theme } = useTheme();
   switch (block.type) {
     case 'heading': {
-      const [fontSize, lineHeight] = HEADING[block.level] ?? [17, 26];
-      const style: TextStyle = { marginTop: first ? 0 : 6, fontSize, lineHeight, ...fontStyle('600'), color: base.color };
+      const top = variant === 'document' && depth === 0;
+      const [fontSize, lineHeight] = top ? DOCUMENT_HEADING[block.level] ?? [18, 28] : HEADING[block.level] ?? [17, 26];
+      const afterTight = prev === 'heading' || prev === 'hr';
+      const marginTop = first ? 0 : top
+        ? (afterTight ? 0 : DOCUMENT_HEADING_TOP[block.level] ?? 12)
+        : 6;
+      const style: TextStyle = { marginTop, fontSize, lineHeight, ...fontStyle('600'), color: base.color };
       return (
         <Text selectable accessibilityRole="header" style={style}>
           {renderInline(block.children, theme, { ...base, fontSize, lineHeight })}
@@ -178,12 +191,15 @@ function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base:
     case 'code':
       return <CodeBlock lang={block.lang} text={block.text} onSurface={onSurface} />;
     case 'list':
-      return <ListBlock block={block} base={base} depth={depth} onSurface={onSurface} />;
+      return <ListBlock block={block} base={base} depth={depth} onSurface={onSurface} variant={variant} />;
     case 'blockquote': {
-      const quote = { quoted: true, fontSize: base.fontSize - 1, lineHeight: base.lineHeight - 2, color: theme.fg2 };
+      const quote = {
+        quoted: true, fontSize: base.fontSize - 1, lineHeight: base.lineHeight - 2, color: theme.fg2,
+        ...(base.linkColor ? { linkColor: base.linkColor } : {}),
+      };
       return (
         <View style={{ paddingVertical: 2, paddingLeft: 14, borderLeftWidth: 3, borderLeftColor: theme.fill2 }}>
-          <Blocks blocks={block.children} base={quote} depth={depth + 1} onSurface={onSurface} gap={6} />
+          <Blocks blocks={block.children} base={quote} depth={depth + 1} onSurface={onSurface} gap={6} variant={variant} />
         </View>
       );
     }
@@ -194,29 +210,39 @@ function Block({ block, base, depth, first, onSurface }: { block: MdBlock; base:
   }
 }
 
-export function Blocks({ blocks, base, depth = 0, onSurface = false, gap = 10 }: {
+export function Blocks({ blocks, base, depth = 0, onSurface = false, gap, variant = 'chat' }: {
   blocks: MdBlock[];
   base: BlockBase;
   depth?: number;
   onSurface?: boolean;
   gap?: number;
+  variant?: MarkdownVariant;
 }) {
   return (
-    <View style={{ gap }}>
+    <View style={{ gap: gap ?? (variant === 'document' ? 12 : 10) }}>
       {blocks.map((b, i) => (
-        <Block key={i} block={b} base={base} depth={depth} first={i === 0} onSurface={onSurface} />
+        <Block key={i} block={b} base={base} depth={depth} first={i === 0} prev={i > 0 ? blocks[i - 1].type : undefined}
+          onSurface={onSurface} variant={variant} />
       ))}
     </View>
   );
 }
 
 /** Markdown source → blocks, parsed once per text (a streaming reply re-parses only the part that grew). */
-export const Markdown = memo(function Markdown({ text, base, onSurface }: { text: string; base?: Partial<TextBase>; onSurface?: boolean }) {
+export const Markdown = memo(function Markdown({ text, base, onSurface, variant = 'chat' }: {
+  text: string; base?: Partial<TextBase>; onSurface?: boolean; variant?: MarkdownVariant;
+}) {
   const { theme } = useTheme();
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   const style = useMemo<TextBase>(
-    () => ({ fontSize: 16, lineHeight: 26, color: theme.fg, ...base }),
-    [theme.fg, base?.fontSize, base?.lineHeight, base?.color],
+    () => ({
+      fontSize: 16,
+      lineHeight: variant === 'document' ? 28 : 26,
+      color: theme.fg,
+      ...(variant === 'document' ? { linkColor: theme.dark ? theme.blue : theme.fg } : {}),
+      ...base,
+    }),
+    [theme.fg, theme.dark, theme.blue, variant, base?.fontSize, base?.lineHeight, base?.color, base?.linkColor],
   );
-  return <Blocks blocks={blocks} base={style} onSurface={onSurface} />;
+  return <Blocks blocks={blocks} base={style} onSurface={onSurface} variant={variant} />;
 });

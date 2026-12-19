@@ -1,0 +1,414 @@
+// A shared Markdown document screen (view, full-screen edit, save, discard guard). Generic over the document:
+// titles, empty wording, placeholder and load/save come from the caller; no Agent or Gateway concepts live here.
+import { usePreventRemove } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon, ConfirmDialog, EmptyState, FieldNote, hapticSuccess, HeaderBack, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
+import { fontStyle, useTheme } from '../../theme';
+import { HeaderAction } from '../bots/bot-parts';
+import { Markdown } from '../chat/thread/Markdown';
+import { isDocumentDirty, isDocumentEmpty, resolveBack, type DocumentLoadResult, type DocumentValue } from './document-logic';
+
+export type DocumentScreenProps = {
+  title: string;
+  subtitle?: string;
+  onBack: () => void;
+  load: () => Promise<DocumentLoadResult>;
+  save?: (text: string) => Promise<DocumentValue>;
+  empty: { title: string; body?: string; actionLabel?: string };
+  placeholder?: string;
+};
+
+type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean } | { kind: 'ready' };
+
+const EMPTY_STATE = { flex: 0, paddingHorizontal: 32 } as const;
+const PRIMARY_ACTION = { marginTop: 16, paddingLeft: 22, paddingRight: 28, height: 'auto', minHeight: 52, paddingVertical: 10 } as const;
+
+function HeaderCenter({ title, subtitle }: { title: string; subtitle?: string }) {
+  const { theme } = useTheme();
+  const sub = subtitle?.trim() ? subtitle : undefined;
+  return (
+    <View pointerEvents="none" accessible accessibilityRole="header"
+      accessibilityLabel={sub ? `${title}、${sub}` : title}
+      style={{ flex: 1, height: 44, marginHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}>
+      {sub ? (
+        <>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.1}
+            style={{ fontSize: 17, lineHeight: 22, ...fontStyle('600'), color: theme.fg, textAlign: 'center' }}>{title}</Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.1}
+            style={{ fontSize: 12, lineHeight: 16, ...fontStyle('400'), color: theme.fg2, textAlign: 'center' }}>{sub}</Text>
+        </>
+      ) : (
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.1}
+          style={{ fontSize: 17, lineHeight: 24, ...fontStyle('600'), color: theme.fg, textAlign: 'center' }}>{title}</Text>
+      )}
+    </View>
+  );
+}
+
+export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder }: DocumentScreenProps) {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const top = useHeaderPad(72);
+  const keyboard = useKeyboardHeight();
+  const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
+  const [saved, setSaved] = useState<DocumentValue>({ exists: false, text: '' });
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const alive = useRef(true);
+  const loadSeq = useRef(0);
+  const loadingRef = useRef(false);
+  const savingRef = useRef(false);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const offsetRef = useRef(0);
+  const viewportRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const pendingRestore = useRef<number | null>(null);
+  const kbBeforeDialog = useRef(false);
+
+  const dirty = isDocumentDirty(draft, saved.text);
+  const isEmpty = isDocumentEmpty(saved);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  const runLoad = useCallback(() => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    const seq = ++loadSeq.current;
+    setLoadState({ kind: 'loading' });
+    setEditing(false);
+    setConfirming(false);
+    savingRef.current = false;
+    setSaving(false);
+    setSaveFailed(false);
+    pendingRestore.current = null;
+    loadRef.current().then(
+      (res) => {
+        if (!alive.current || seq !== loadSeq.current) return;
+        loadingRef.current = false;
+        if ('unsupported' in res) {
+          setLoadState({ kind: 'failed', unsupported: true });
+          return;
+        }
+        setSaved(res);
+        setDraft(res.text);
+        setLoadState({ kind: 'ready' });
+      },
+      () => {
+        if (!alive.current || seq !== loadSeq.current) return;
+        loadingRef.current = false;
+        setLoadState({ kind: 'failed', unsupported: false });
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    runLoad();
+    return () => { loadSeq.current++; loadingRef.current = false; };
+  }, [runLoad]);
+
+  const maybeRestore = useCallback(() => {
+    const target = pendingRestore.current;
+    if (target == null || !scrollRef.current) return;
+    const viewport = viewportRef.current;
+    const content = contentHeightRef.current;
+    if (viewport <= 0 || content <= 0) return;
+    pendingRestore.current = null;
+    scrollRef.current.scrollTo({ y: Math.max(0, Math.min(target, Math.max(0, content - viewport))), animated: false });
+  }, []);
+
+  const onContentSize = useCallback((_width: number, height: number) => {
+    contentHeightRef.current = height;
+    maybeRestore();
+  }, [maybeRestore]);
+
+  const onViewLayout = useCallback((height: number) => {
+    viewportRef.current = height;
+    maybeRestore();
+  }, [maybeRestore]);
+
+  // Focus the empty input's start on entering edit (once; never pin `selection` for later typing).
+  useEffect(() => {
+    if (!editing) return;
+    const frame = requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelection(0, 0);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editing]);
+
+  const startEdit = () => {
+    if (!save) return;
+    viewportRef.current = 0;
+    contentHeightRef.current = 0;
+    setDraft(saved.text);
+    setSaveFailed(false);
+    setEditing(true);
+  };
+
+  const exitEdit = () => {
+    setConfirming(false);
+    setEditing(false);
+    setSaving(false);
+    setSaveFailed(false);
+    if (isEmpty) {
+      offsetRef.current = 0;
+      pendingRestore.current = null;
+    } else {
+      pendingRestore.current = offsetRef.current;
+    }
+  };
+
+  const openConfirm = () => {
+    kbBeforeDialog.current = keyboard > 0;
+    setConfirming(true);
+    Keyboard.dismiss();
+  };
+
+  const requestCancel = () => {
+    const outcome = resolveBack({ editing, saving, dirty, confirming });
+    if (outcome === 'close-edit') exitEdit();
+    else if (outcome === 'confirm-discard') openConfirm();
+  };
+
+  usePreventRemove(editing, () => {
+    const outcome = resolveBack({ editing, saving, dirty, confirming });
+    if (outcome === 'close-edit') exitEdit();
+    else if (outcome === 'confirm-discard') openConfirm();
+  });
+
+  const submit = () => {
+    const doSave = saveRef.current;
+    if (!doSave || savingRef.current || saving || !dirty) return;
+    savingRef.current = true;
+    const text = draft;
+    setSaving(true);
+    setSaveFailed(false);
+    Keyboard.dismiss();
+    doSave(text).then(
+      (res) => {
+        savingRef.current = false;
+        if (!alive.current) return;
+        const nextEmpty = isDocumentEmpty(res);
+        setSaved(res);
+        setDraft(res.text);
+        setConfirming(false);
+        setEditing(false);
+        setSaving(false);
+        setSaveFailed(false);
+        if (nextEmpty) {
+          offsetRef.current = 0;
+          pendingRestore.current = null;
+        } else {
+          pendingRestore.current = offsetRef.current;
+        }
+        hapticSuccess();
+        AccessibilityInfo.announceForAccessibility('保存しました');
+      },
+      () => {
+        savingRef.current = false;
+        if (!alive.current) return;
+        setSaving(false);
+        setSaveFailed(true);
+        if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility('保存できませんでした');
+      },
+    );
+  };
+
+  const onChangeText = (next: string) => {
+    setDraft(next);
+    if (saveFailed && !isDocumentDirty(next, saved.text)) setSaveFailed(false);
+  };
+
+  const cancelDialog = () => {
+    setConfirming(false);
+    if (kbBeforeDialog.current) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  };
+
+  const confirmDiscard = () => {
+    setDraft(saved.text);
+    exitEdit();
+  };
+
+  const headerLeft = (
+    <View pointerEvents="box-none" style={{ minWidth: 92, height: 44, alignItems: 'flex-start', justifyContent: 'center' }}>
+      {editing ? (
+        <View pointerEvents={saving ? 'none' : 'auto'} style={{ opacity: saving ? 0.5 : 1 }}>
+          <HeaderCircleButton icon="x" label="編集をキャンセル" onPress={requestCancel}
+            accessibilityState={{ disabled: saving }} />
+        </View>
+      ) : (
+        <HeaderBack label="戻る" onPress={onBack} />
+      )}
+    </View>
+  );
+
+  const editable = loadState.kind === 'ready' && !!save;
+  const showEdit = editable && !isEmpty && !editing;
+  const headerRight = (
+    <View pointerEvents="box-none" style={{ minWidth: 92, height: 44, alignItems: 'flex-end', justifyContent: 'center' }}>
+      {editing ? (
+        <HeaderAction label="保存" disabled={!dirty} busy={saving} onPress={submit} />
+      ) : showEdit ? (
+        <Tap accessibilityLabel={`${title} を編集`} onPress={startEdit}
+          style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
+            flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <AppIcon name="pencil" size={17} strokeWidth={2.2} color={theme.fg} />
+          <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>編集</Text>
+        </Tap>
+      ) : null}
+    </View>
+  );
+
+  const statusPadding = {
+    paddingTop: top,
+    paddingBottom: insets.bottom + 40,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
+  };
+
+  let body: React.ReactNode;
+  if (loadState.kind === 'loading') {
+    body = (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[statusPadding, { flexGrow: 1, justifyContent: 'center' }]}>
+        <View accessible accessibilityLabel="読み込んでいます" accessibilityState={{ busy: true }}
+          style={{ alignItems: 'center', justifyContent: 'center' }}>
+          <Spinner size={24} />
+        </View>
+      </ScrollView>
+    );
+  } else if (loadState.kind === 'failed') {
+    body = (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[statusPadding, { flexGrow: 1, justifyContent: 'center' }]}>
+        <View style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
+          <EmptyState
+            icon={loadState.unsupported ? 'info' : 'circle-alert'}
+            title={loadState.unsupported ? 'Gateway が未対応です' : '読み込めませんでした'}
+            body={loadState.unsupported ? 'Gateway を更新してから\nもう一度お試しください。' : '接続を確認して、\nもう一度お試しください。'}
+            style={EMPTY_STATE}>
+            <PrimaryButton label="再試行" icon="refresh-cw" onPress={runLoad} style={PRIMARY_ACTION} />
+          </EmptyState>
+        </View>
+      </ScrollView>
+    );
+  } else if (editing && save) {
+    body = (
+      <View style={{
+        flex: 1,
+        paddingTop: top,
+        paddingBottom: Math.max(insets.bottom, keyboard) + 12,
+        paddingLeft: 20 + insets.left,
+        paddingRight: 20 + insets.right,
+      }}>
+        <View style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
+          <TextInput
+            ref={inputRef}
+            multiline
+            scrollEnabled
+            submitBehavior="newline"
+            disableFullscreenUI
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            smartInsertDelete={false}
+            value={draft}
+            onChangeText={onChangeText}
+            editable={!saving}
+            placeholder={placeholder}
+            placeholderTextColor={theme.fg2}
+            cursorColor={theme.fg}
+            selectionColor={Platform.OS === 'ios' ? theme.fg : theme.badge}
+            selectionHandleColor={Platform.OS === 'android' ? theme.fg : undefined}
+            underlineColorAndroid={theme.bg0}
+            textAlignVertical="top"
+            accessibilityLabel={`${title} の本文`}
+            style={{ flex: 1, minHeight: 0, padding: 0, ...fontStyle('400'), fontSize: 16, lineHeight: 26, color: theme.fg }}
+          />
+          {saveFailed ? (
+            <View style={{ marginTop: 8, marginHorizontal: -4 }}>
+              <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
+                保存できませんでした
+              </FieldNote>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  } else if (isEmpty) {
+    body = (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[statusPadding, { flexGrow: 1, justifyContent: 'center' }]}>
+        <View style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
+          <EmptyState
+            icon="book-open"
+            title={empty.title}
+            body={save ? empty.body : undefined}
+            style={EMPTY_STATE}>
+            {save ? (
+              <PrimaryButton label={empty.actionLabel ?? '書き始める'} icon="square-pen" onPress={startEdit} style={PRIMARY_ACTION} />
+            ) : null}
+          </EmptyState>
+        </View>
+      </ScrollView>
+    );
+  } else {
+    body = (
+      <ScrollView
+        ref={scrollRef}
+        showsVerticalScrollIndicator={false}
+        contentInsetAdjustmentBehavior="never"
+        scrollEventThrottle={16}
+        onScroll={(e) => { offsetRef.current = e.nativeEvent.contentOffset.y; }}
+        onLayout={(e) => onViewLayout(e.nativeEvent.layout.height)}
+        onContentSizeChange={onContentSize}
+        contentContainerStyle={{
+          paddingTop: top,
+          paddingBottom: insets.bottom + 40,
+          paddingLeft: 20 + insets.left,
+          paddingRight: 20 + insets.right,
+        }}
+      >
+        <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center' }}>
+          <Markdown text={saved.text} variant="document" onSurface={false} />
+        </View>
+      </ScrollView>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      {body}
+      <ScreenHeader
+        left={headerLeft}
+        center={<HeaderCenter title={title} subtitle={subtitle} />}
+        right={headerRight}
+      />
+      <ConfirmDialog
+        visible={confirming}
+        title="変更を破棄しますか？"
+        body={'保存せずに編集を終了します。\nこの操作は取り消せません。'}
+        confirmLabel="破棄"
+        confirmIcon="trash-2"
+        onCancel={cancelDialog}
+        onConfirm={confirmDiscard}
+      />
+    </View>
+  );
+}

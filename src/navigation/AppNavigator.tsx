@@ -22,6 +22,7 @@ import { BotChatScreen } from '../features/bots/BotChatScreen';
 import { BotDetailScreen } from '../features/bots/BotDetailScreen';
 import { BotEditScreen } from '../features/bots/BotEditScreen';
 import { BotSearchScreen } from '../features/bots/BotSearchScreen';
+import { BotSoulScreen } from '../features/bots/BotSoulScreen';
 import { BotsScreen, RoomAttention } from '../features/bots/BotsScreen';
 import { SkillsScreen } from '../features/bots/SkillsScreen';
 import { ComputerScreen } from '../features/computer/ComputerScreen';
@@ -292,6 +293,7 @@ export function AppNavigator() {
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
             <Stack.Screen name="Avatar" component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
+            <Stack.Screen name="BotSoul" component={BotSoulScreen} />
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />

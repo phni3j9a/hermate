@@ -51,6 +51,7 @@ import LayoutGridCircles from 'lucide-react-native/icons/layout-grid-circles';
 import PinOff from 'lucide-react-native/icons/pin-off';
 import Pin from 'lucide-react-native/icons/pin';
 import Play from 'lucide-react-native/icons/play';
+import Pencil from 'lucide-react-native/icons/pencil';
 import Plug from 'lucide-react-native/icons/plug';
 import Plus from 'lucide-react-native/icons/plus';
 import Power from 'lucide-react-native/icons/power';
@@ -127,6 +128,7 @@ const LUCIDE = {
   'pin-off': PinOff,
   pin: Pin,
   play: Play,
+  pencil: Pencil,
   plug: Plug,
   plus: Plus,
   power: Power,
