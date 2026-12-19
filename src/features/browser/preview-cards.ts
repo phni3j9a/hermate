@@ -1,6 +1,6 @@
 // Inline preview cards for Bot replies: a turn's desktop_preview (action "open") / open_preview tool calls
 // become one card per URL (domain + title), opening the full-screen in-app browser when tapped.
-import { validateBrowserUrl, type BrowserSnapshot, type BrowserStore, type BrowserTab } from './store';
+import { validateBrowserUrl, type BrowserSnapshot } from './store';
 
 export interface PreviewRef {
   readonly url: string;
@@ -101,14 +101,9 @@ export function previewTitle(
   snapshot: Pick<BrowserSnapshot, 'tabs'> | null | undefined,
 ): string {
   if (sessionId && snapshot) {
-    let latest: BrowserTab | undefined;
-    for (const tab of snapshot.tabs) {
-      if (tab.sessionId !== sessionId || tab.url !== card.url) continue;
-      if (!latest || tab.lastUsedAt > latest.lastUsedAt || (tab.lastUsedAt === latest.lastUsedAt && tab.createdAt >= latest.createdAt)) {
-        latest = tab;
-      }
-    }
-    const title = latest?.title?.trim();
+    // Same rule as BrowserStore.open(): the first tab in array order for this session and URL.
+    const tab = snapshot.tabs.find(tab => tab.sessionId === sessionId && tab.url === card.url);
+    const title = tab?.title?.trim();
     if (title) return title;
   }
   return card.label || card.host;
@@ -141,15 +136,20 @@ export function previewCards(refs: readonly PreviewRef[], context: PreviewCardCo
   return cards;
 }
 
-/** Tap a preview card: activate an existing tab for the same URL or open a new one, then show full screen. */
+export interface PreviewCardTap {
+  open(sessionId: string, url: string, label?: string): string | null;
+  show(sessionId: string): void;
+}
+
+/** Tap a preview card: open through the injected (ownership-gated) opener, then show full screen if a tab opened. */
 export function tapPreviewCard(
-  store: Pick<BrowserStore, 'open' | 'show'>,
+  tap: PreviewCardTap,
   sessionId: string | null | undefined,
   card: Pick<PreviewCard, 'url'> & { label?: string },
 ): boolean {
   if (!sessionId) return false;
-  const id = store.open(sessionId, card.url, card.label);
+  const id = tap.open(sessionId, card.url, card.label);
   if (!id) return false;
-  store.show(sessionId);
+  tap.show(sessionId);
   return true;
 }

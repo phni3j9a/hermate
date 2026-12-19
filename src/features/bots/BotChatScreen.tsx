@@ -1387,8 +1387,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       default: {
         const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
-        const sessionId = item.live !== undefined ? liveStoredId : history.sessionId;
-        return <BotTurn profile={profile} sessionId={sessionId} previewSessionId={runtimeSessionId}
+        const isLive = item.live !== undefined;
+        const sessionId = isLive ? liveStoredId : history.sessionId;
+        // History rows are inert until their session is settled; their cards must not open into a new runtime session.
+        const previewSessionId = isLive || history.sessionId ? runtimeSessionId : null;
+        return <BotTurn profile={profile} sessionId={sessionId} previewSessionId={previewSessionId}
           highlighted={item.key === highlight} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }

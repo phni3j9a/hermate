@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BrowserStore } from '../src/features/browser/store';
 import {
   normalizePreviewUrl, previewCards, previewRefFromCall, previewRefsFromHistoryRow, previewRefsFromToolCalls,
-  previewTitle, tapPreviewCard, type PreviewRef,
+  previewTitle, tapPreviewCard, type PreviewCardTap, type PreviewRef,
 } from '../src/features/browser/preview-cards';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import { liveFrame, newLive } from '../src/features/bots/live-turn';
@@ -113,6 +113,31 @@ const plain = buildChatItems([{ row_id: 9, role: 'assistant', text: 'ok' }] as u
 assert.equal(plain.length, 1);
 assert.equal(plain[0].kind === 'bot' && 'previews' in plain[0], false);
 
+// --- a routine row starts a new turn: stale pending previews are discarded, its own tool_calls stay ---
+const routineItems = buildChatItems([
+  {
+    row_id: 1, role: 'assistant', text: '', timestamp: 100,
+    tool_calls: [{ function: { name: 'open_preview', arguments: '{"url":"https://stale.example"}' } }],
+  },
+  {
+    row_id: 2, role: 'user', timestamp: 101, text: '[bot-mode:routine] scheduled routine "Morning"\n本文',
+    tool_calls: [{ function: { name: 'desktop_preview', arguments: '{"action":"open","url":"https://routine.example"}' } }],
+  },
+  { row_id: 3, role: 'assistant', text: '完了', timestamp: 102 },
+] as unknown as TranscriptMessage[], new Date(102_000));
+const routineBot = routineItems.find((x) => x.kind === 'bot');
+assert(routineBot?.kind === 'bot');
+assert.equal(routineBot.routine?.title, 'Morning');
+assert.deepEqual(routineBot.previews, [{ url: 'https://routine.example' }]);
+assert.equal(routineBot.text, '完了');
+const bareRoutine = buildChatItems([
+  { row_id: 1, role: 'assistant', text: '', tool_calls: [{ function: { name: 'open_preview', args: { url: 'https://stale.example' } } }] },
+  { row_id: 2, role: 'user', text: '[bot-mode:routine] scheduled routine "Bare"\n本文' },
+] as unknown as TranscriptMessage[], new Date());
+const bareBot = bareRoutine.find((x) => x.kind === 'bot');
+assert(bareBot?.kind === 'bot');
+assert.equal('previews' in bareBot, false);
+
 // --- URL normalization/validation: bare domains get https, unsafe/non-http/Gateway hosts drop ---
 assert.equal(normalizePreviewUrl('example.com'), 'https://example.com/');
 assert.equal(normalizePreviewUrl('  HTTPS://EXAMPLE.org:443/path  '), 'https://example.org/path');
@@ -161,22 +186,29 @@ assert.equal(previewCards([ref], { snapshot: store.getSnapshot() })[0].title, 'T
 store.patchTab(id, { title: '   ' });
 assert.equal(previewCards([{ url }], { sessionId: 's', snapshot: store.getSnapshot() })[0].title, 'example.com');
 const tab = store.getSnapshot().tabs[0];
+// Same first-matching-tab rule as BrowserStore.open(), not the most recently used one.
 assert.equal(previewTitle({ url, host: 'example.com', label: 'Tool Label' }, 's', { tabs: [
   { ...tab, id: 'old', url, title: 'Old Title', lastUsedAt: 10, createdAt: 1 },
   { ...tab, id: 'new', url, title: 'New Title', lastUsedAt: 20, createdAt: 2 },
   { ...tab, id: 'else', sessionId: 'other', url, title: 'Other Session', lastUsedAt: 30, createdAt: 3 },
   { ...tab, id: 'different', url: url + '/other', title: 'Different URL', lastUsedAt: 40, createdAt: 4 },
-] }), 'New Title');
+] }), 'Old Title');
+assert.equal(previewTitle({ url, host: 'example.com', label: 'Tool Label' }, 's', { tabs: [
+  { ...tab, id: 'blank', url, title: '   ', lastUsedAt: 1, createdAt: 1 },
+  { ...tab, id: 'new', url, title: 'New Title', lastUsedAt: 20, createdAt: 2 },
+] }), 'Tool Label');
 
 // --- tap: no session is a no-op; existing tab switches; closed tab reopens; rejection shows notice ---
 const tapStore = new BrowserStore();
+const tap: PreviewCardTap = { open: (sessionId, url, label) => tapStore.open(sessionId, url, label),
+  show: (sessionId) => tapStore.show(sessionId) };
 const card = { url: 'https://example.org/a', label: 'Example A' };
-assert.equal(tapPreviewCard(tapStore, null, card), false);
-assert.equal(tapPreviewCard(tapStore, undefined, card), false);
-assert.equal(tapPreviewCard(tapStore, '', card), false);
+assert.equal(tapPreviewCard(tap, null, card), false);
+assert.equal(tapPreviewCard(tap, undefined, card), false);
+assert.equal(tapPreviewCard(tap, '', card), false);
 assert.equal(tapStore.getSnapshot().tabs.length, 0);
 assert.equal(tapStore.getSnapshot().shownSessionId, null);
-assert.equal(tapPreviewCard(tapStore, 's', card), true);
+assert.equal(tapPreviewCard(tap, 's', card), true);
 const opened = tapStore.getSnapshot().tabs[0];
 assert.equal(opened.url, card.url);
 assert.equal(opened.label, card.label);
@@ -184,13 +216,13 @@ assert.equal(tapStore.getSnapshot().shownSessionId, 's');
 assert.equal(tapStore.getSnapshot().activeTabBySession.get('s'), opened.id);
 tapStore.open('s', 'https://example.org/b', 'Example B');
 tapStore.show(null);
-assert.equal(tapPreviewCard(tapStore, 's', { url: 'https://EXAMPLE.org/a' }), true);
+assert.equal(tapPreviewCard(tap, 's', { url: 'https://EXAMPLE.org/a' }), true);
 assert.equal(tapStore.getSnapshot().tabs.length, 2);
 assert.equal(tapStore.getSnapshot().activeTabBySession.get('s'), opened.id);
 assert.equal(tapStore.getSnapshot().shownSessionId, 's');
 tapStore.closeTab(opened.id);
 tapStore.show(null);
-assert.equal(tapPreviewCard(tapStore, 's', card), true);
+assert.equal(tapPreviewCard(tap, 's', card), true);
 const reopened = tapStore.getSnapshot().tabs.find((t) => t.url === card.url)!;
 assert.notEqual(reopened.id, opened.id);
 assert.equal(tapStore.getSnapshot().tabs.length, 2);
@@ -199,10 +231,23 @@ assert.equal(tapStore.getSnapshot().shownSessionId, 's');
 assert.equal(reopened.label, card.label);
 tapStore.show(null);
 const before = tapStore.getSnapshot().tabs.length;
-assert.equal(tapPreviewCard(tapStore, 's', { url: 'http://localhost' }), false);
+assert.equal(tapPreviewCard(tap, 's', { url: 'http://localhost' }), false);
 assert.equal(tapStore.getSnapshot().tabs.length, before);
 assert.equal(tapStore.getSnapshot().shownSessionId, null);
 assert(tapStore.getSnapshot().notice.has('s'));
 tapStore.clearAll();
+
+// --- injected open/show: a refused open (ownership gate) never shows full screen ---
+const calls: unknown[][] = [];
+assert.equal(tapPreviewCard({
+  open: (sessionId, url, label) => { calls.push(['open', sessionId, url, label]); return null; },
+  show: () => { calls.push(['show']); },
+}, 's', { url: 'https://example.org/gated', label: 'Gated' }), false);
+assert.deepEqual(calls, [['open', 's', 'https://example.org/gated', 'Gated']]);
+assert.equal(tapPreviewCard({
+  open: () => 'tab-1',
+  show: (sessionId) => { calls.push(['show', sessionId]); },
+}, 's', { url: 'https://example.org/gated' }), true);
+assert.deepEqual(calls.at(-1), ['show', 's']);
 
 console.log('preview cards tests passed');

@@ -103,16 +103,20 @@ export function buildChatItems(rows: TranscriptMessage[], now: Date): ChatItem[]
         items.push({ kind: 'day', key: 'day:'+key, label: day === now.toDateString() ? '今日' : day === yesterday.toDateString() ? '昨日' : `${d.getMonth()+1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）` });
       }
     }
-    if (kind === 'assistant' || kind === 'routine') {
+    if (kind === 'routine') {
+      // A routine delivery starts a new turn: previews held for an earlier hidden tool row cannot belong to it.
+      pendingPreviews = [];
+      bot = { kind: 'bot', key, ts, text: '', ...(previews.length ? { previews } : {}) }; items.push(bot);
+      bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
+    } else if (kind === 'assistant') {
       const incoming = [...pendingPreviews, ...previews];
-      if (!bot || kind === 'routine') {
+      if (!bot) {
         bot = { kind: 'bot', key, ts, text: '', ...(incoming.length ? { previews: incoming } : {}) }; items.push(bot);
       } else if (incoming.length) {
         bot.previews = [...(bot.previews ?? []), ...incoming];
       }
       pendingPreviews = [];
-      if (kind === 'routine') bot.routine = parseRoutineDelivery(text) ?? { jobName: '', title: 'ルーティン', body: text };
-      else bot.text += (bot.text ? '\n\n' : '') + text;
+      bot.text += (bot.text ? '\n\n' : '') + text;
     } else if (kind === 'user') {
       bot = undefined; pendingPreviews = [];
       const v = splitAttachments(text); // D-ChatRich: the images / files the row names

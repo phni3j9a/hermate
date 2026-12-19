@@ -16,11 +16,15 @@ import { timeLabel } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { CanonicalPendingPrompt } from '../../hermes/vendor/gateway-contract.generated';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { openPreviewCard } from '../browser/bridge';
 import { browserStore } from '../browser/store';
 import { previewCards, tapPreviewCard, type PreviewRef } from '../browser/preview-cards';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { steadyStatus } from './live-status';
+
+// Card taps share the Gateway preview.open ownership gate; showing the browser happens only after a tab opened.
+const previewTap = { open: openPreviewCard, show: (sessionId: string) => browserStore.show(sessionId) };
 
 export type BotItem = Extract<ChatItem, { kind: 'bot' }>;
 export type Prompt = CanonicalPendingPrompt;
@@ -127,7 +131,7 @@ function PreviewCards({ refs, sessionId }: { refs: readonly PreviewRef[]; sessio
       {cards.map((card) => (
         <Tap key={card.url} accessibilityRole="link" accessibilityLabel={`「${card.title}」をアプリ内ブラウザで開く`}
           accessibilityHint={card.title === card.host ? undefined : card.host} haptic="light"
-          onPress={() => { Keyboard.dismiss(); tapPreviewCard(browserStore, sessionId, card); }}
+          onPress={() => { Keyboard.dismiss(); tapPreviewCard(previewTap, sessionId, card); }}
           style={{ minHeight: 44, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1,
             borderColor: theme.line, backgroundColor: theme.surface, gap: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>

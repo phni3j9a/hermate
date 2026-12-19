@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory, pageTitle } from '../src/features/browser/navigation';
 import { pillStatus, siteInitial } from '../src/features/browser/presentation';
 import { BrowserStore, validateBrowserUrl } from '../src/features/browser/store';
-import { attachInAppBrowser, handlePageMessage, registerPageController } from '../src/features/browser/bridge';
+import { attachInAppBrowser, handlePageMessage, openPreviewCard, registerPageController } from '../src/features/browser/bridge';
+import { tapPreviewCard } from '../src/features/browser/preview-cards';
 import { parseActMessage, parseTapRequest, toActAction } from '../src/features/browser/act';
 import { PREVIEW_ACT_MESSAGE, PREVIEW_ORIGIN_CHANGED } from '../src/features/browser/act-engine';
 import { buildReadScript, parseReadMessage } from '../src/features/browser/reader';
@@ -13,6 +14,7 @@ import { accountScopeKey } from '../src/storage/account-scope';
 import { enterDemoAccount, switchAccount } from '../src/storage/account-data';
 
 const url = 'https://example.org/';
+assert.equal(openPreviewCard('s', url), null); // No bridge attached: card taps are a safe no-op.
 assert.deepEqual(validateBrowserUrl(' HTTPS://EXAMPLE.ORG:443 '), { url });
 assert.deepEqual(validateBrowserUrl('http://example.org/a b'), { url: 'http://example.org/a%20b' });
 for (const input of ['javascript:void(0)', 'file:///etc', 'data:text/plain,test', 'blob:' + url, 'content://x',
@@ -315,6 +317,9 @@ const detach = attachInAppBrowser(client, store, {
   },
 });
 const event = (type: string, payload: unknown, session_id?: string) => send({ method: 'event', params: { type, payload, session_id } });
+const cardUrl = url + 'card';
+const tapCard = (sessionId: string, label?: string) => tapPreviewCard(
+  { open: openPreviewCard, show: (id) => store.show(id) }, sessionId, { url: cardUrl, label });
 const request = (id: string, method = 'preview.read') => send({ id, method, params: { session_id: 's', start: 2, count: 4 } });
 const act = (id: string, action = 'elements', fields = {}) => send({ id, method: 'preview.act', params: { session_id: 's', action, ...fields } });
 const resultOf = async (id: string) => JSON.parse((await reply(id)).result.value);
@@ -757,6 +762,12 @@ try {
   username = 'c';
   await changeAccount(cScope);
   assert.equal(clears, 1);
+  // A preview-card tap goes through the same gate: refused with the clearing notice while the clear is in flight.
+  assert.equal(tapCard('card', 'Card'), false);
+  assert.match(snap().notice.get('card')!, /消去中/);
+  assert.equal(snap().shownSessionId, null);
+  assert(!snap().tabs.some(t => t.sessionId === 'card'));
+  store.setNotice('card', null);
   event('preview.open', { url }, 's');
   await until(() => snap().notice.has('s'));
   assert.equal(snap().tabs.length, 0);
@@ -785,6 +796,21 @@ try {
   await Bun.sleep(0);
   assert.deepEqual([clears, owner], [6, 'dirty']);
   fail = false;
+  // After a failed clear, a card tap is refused with the failure notice; once the retry clear verifies, it opens.
+  assert.equal(tapCard('card', 'Card'), false);
+  assert.match(snap().notice.get('card')!, /消去できない/);
+  assert.equal(snap().shownSessionId, null);
+  assert(!snap().tabs.some(t => t.sessionId === 'card'));
+  await until(() => owner === dScope);
+  assert.deepEqual([clears, owner], [7, dScope]);
+  assert.equal(tapCard('card', 'Card'), true);
+  const cardTab = snap().tabs.find(t => t.sessionId === 'card')!;
+  assert.equal(cardTab.url, cardUrl);
+  assert.equal(cardTab.label, 'Card');
+  assert.equal(snap().shownSessionId, 'card');
+  store.closeTab(cardTab.id);
+  store.setNotice('card', null);
+  store.show(null);
   await changeAccount(dScope);
   await Bun.sleep(0);
   assert.deepEqual([clears, owner], [7, dScope]);
@@ -841,6 +867,7 @@ try {
   client.dispose();
   gateway.stop(true);
 }
+assert.equal(openPreviewCard('s', url), null); // Detach clears the shared card-open gate.
 store.setGatewayOrigin('https://another.example');
 assert(store.open('s', 'https://gateway.example:8080/'));
 store.show('s');
