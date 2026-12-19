@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { BrowserStore } from '../src/features/browser/store';
 import {
-  normalizePreviewUrl, previewCards, previewRefFromCall, previewRefsFromHistoryRow, previewRefsFromToolCalls,
-  previewTitle, tapPreviewCard, type PreviewCardTap, type PreviewRef,
+  normalizePreviewUrl, previewCards, previewRefFromCall, previewRefsFromCall, previewRefsFromHistoryRow,
+  previewRefsFromToolCalls, previewTitle, tapPreviewCard, type PreviewCardTap, type PreviewRef,
 } from '../src/features/browser/preview-cards';
 import { buildChatItems } from '../src/hermes/bots/canonical-chat';
 import { liveFrame, newLive } from '../src/features/bots/live-turn';
@@ -45,6 +45,63 @@ assert.deepEqual(previewRefsFromToolCalls(JSON.stringify([
 ]);
 assert.deepEqual(previewRefsFromToolCalls([{ name: 'open_preview', args: { url: 'https://direct.example' } }]),
   [{ url: 'https://direct.example' }]);
+
+// --- Gateway deferred-tools bridge: `tool_call` wrapper expands inner preview calls in order ---
+assert.deepEqual(previewRefsFromCall('desktop_preview', { action: 'open', url: 'https://direct.example' }),
+  [{ url: 'https://direct.example' }]);
+assert.deepEqual(previewRefsFromCall('desktop_preview', { action: 'close', url: 'https://closed.example' }), []);
+assert.deepEqual(previewRefsFromCall('read', { url: 'https://ignored.example' }), []);
+assert.deepEqual(previewRefsFromCall('tool_call', { calls: [
+  { name: 'desktop_preview', arguments: { action: 'open', url: 'https://one.example', label: 'One' } },
+  { name: 'read', arguments: { path: 'a' } },
+  { name: 'skill_view', args: { name: 'x' } },
+  { name: 'desktop_preview', arguments: { action: 'close', url: 'https://closed.example' } },
+  { name: 'open_preview', arguments: '{"url":"https://two.example"}' },
+] }), [{ url: 'https://one.example', label: 'One' }, { url: 'https://two.example' }]);
+assert.deepEqual(previewRefsFromCall(' tool_call ', JSON.stringify({ calls: [
+  { name: 'open_preview', args: { url: 'https://json.example' } },
+] })), [{ url: 'https://json.example' }]);
+assert.deepEqual(previewRefsFromCall('tool_call', { calls: JSON.stringify([
+  { name: 'desktop_preview', arguments: JSON.stringify({ action: 'open', url: 'https://calls-json.example' }) },
+]) }), [{ url: 'https://calls-json.example' }]);
+assert.deepEqual(previewRefsFromCall('tool_call', { name: 'desktop_preview', arguments: { action: 'open', url: 'https://single.example' } }),
+  [{ url: 'https://single.example' }]);
+assert.deepEqual(previewRefsFromCall('tool_call', { calls: [null, 3, 'x', { name: 42 }, { name: 'tool_call', arguments: '{bad' }] }), []);
+assert.deepEqual(previewRefsFromCall('tool_call', '{bad'), []);
+assert.deepEqual(previewRefsFromCall('tool_call', null), []);
+// depth guard: deeply nested tool_call stops without throwing; nesting within the limit expands.
+let deep: unknown = { calls: [{ name: 'desktop_preview', arguments: { action: 'open', url: 'https://deep.example' } }] };
+for (let i = 0; i < 5; i++) deep = { calls: [{ name: 'tool_call', arguments: deep }] };
+assert.deepEqual(previewRefsFromCall('tool_call', deep), []);
+assert.deepEqual(previewRefsFromCall('tool_call', { calls: [
+  { name: 'open_preview', arguments: { url: 'https://kept.example' } },
+  { name: 'tool_call', arguments: deep },
+] }), [{ url: 'https://kept.example' }]);
+let shallow: unknown = { calls: [{ name: 'desktop_preview', arguments: { action: 'open', url: 'https://shallow.example' } }] };
+shallow = { calls: [{ name: 'tool_call', arguments: shallow }] };
+assert.deepEqual(previewRefsFromCall('tool_call', shallow), [{ url: 'https://shallow.example' }]);
+assert.deepEqual(previewRefsFromToolCalls([{ function: { name: 'tool_call', arguments: JSON.stringify({ calls: [
+  { name: 'desktop_preview', arguments: { action: 'open', url: 'https://assistant-bridge.example' } },
+] }) } }]), [{ url: 'https://assistant-bridge.example' }]);
+assert.deepEqual(previewRefsFromHistoryRow({
+  role: 'tool', name: 'tool_call',
+  args: { calls: [{ name: 'desktop_preview', arguments: { action: 'open', url: 'https://gateway-row.example', label: 'GW' } }] },
+}), [{ url: 'https://gateway-row.example', label: 'GW' }]);
+assert.deepEqual(previewRefsFromHistoryRow({
+  role: 'tool', name: 'tool_call', args: JSON.stringify({ calls: [
+    { name: 'skill_view', arguments: {} },
+    { name: 'desktop_preview', arguments: JSON.stringify({ action: 'open', url: 'https://args-json.example' }) },
+    { name: 'desktop_preview', args: { action: 'open', url: 'https://inner-args.example' } },
+    { name: 'desktop_preview', arguments: { action: 'close', url: 'https://closed.example' } },
+  ] }),
+}), [{ url: 'https://args-json.example' }, { url: 'https://inner-args.example' }]);
+assert.deepEqual(previewRefsFromHistoryRow({
+  role: 'tool', name: 'tool_call', args: { name: 'open_preview', arguments: { url: 'https://single-row.example' } },
+}), [{ url: 'https://single-row.example' }]);
+assert.deepEqual(previewRefsFromHistoryRow({
+  role: 'tool', name: 'tool_call',
+  args_text: JSON.stringify({ calls: [{ name: 'desktop_preview', arguments: { action: 'open', url: 'https://args-text.example' } }] }),
+}), [{ url: 'https://args-text.example' }]);
 assert.deepEqual(previewRefsFromHistoryRow({
   role: 'assistant',
   tool_calls: [{ function: { name: 'open_preview', arguments: '{"url":"https://row.example"}' } }],
@@ -76,6 +133,25 @@ live = liveFrame(live, 'message.delta', { text: '見てください' });
 live = liveFrame(live, 'message.complete', {});
 assert.deepEqual(liveItem(live)?.previews, live.previews, 'cards stay until history replaces the live turn');
 assert.equal(liveItem(live)?.live, false);
+
+// deferred-tools bridge live frames: tool.start carries both opens; repeated tool.complete does not duplicate.
+let bridged = newLive('bridge', 1);
+const bridgeArgs = { calls: [
+  { name: 'desktop_preview', arguments: { action: 'open', url: 'https://live-one.example', label: 'One' } },
+  { name: 'desktop_preview', arguments: { action: 'open', url: 'https://live-two.example' } },
+] };
+bridged = liveFrame(bridged, 'tool.start', { tool_id: 'b1', name: 'tool_call', args: bridgeArgs });
+assert.deepEqual(bridged.previews, [
+  { url: 'https://live-one.example', label: 'One' },
+  { url: 'https://live-two.example' },
+]);
+const bridgePreviewsRef = bridged.previews;
+bridged = liveFrame(bridged, 'tool.complete', { tool_id: 'b1', name: 'tool_call', args: bridgeArgs });
+assert.deepEqual(bridged.previews, [
+  { url: 'https://live-one.example', label: 'One' },
+  { url: 'https://live-two.example' },
+]);
+assert.equal(bridged.previews, bridgePreviewsRef, 'unchanged previews reference when nothing new is added');
 
 // A tool.start without args still yields its preview from tool.complete.
 let late = newLive('late', 1);
@@ -112,6 +188,18 @@ assert.equal('previews' in items.find((x) => x.kind === 'user')!, false);
 const plain = buildChatItems([{ row_id: 9, role: 'assistant', text: 'ok' }] as unknown as TranscriptMessage[], new Date());
 assert.equal(plain.length, 1);
 assert.equal(plain[0].kind === 'bot' && 'previews' in plain[0], false);
+
+// history reload via deferred-tools bridge: a role=tool tool_call row attaches its preview to the Bot turn.
+const bridgedItems = buildChatItems([
+  { row_id: 1, role: 'user', text: 'これを見て', timestamp: 100 },
+  { row_id: 2, role: 'tool', name: 'tool_call', timestamp: 101, args: { calls: [
+    { name: 'desktop_preview', arguments: { action: 'open', url: 'https://bridge-row.example', label: 'Bridge' } },
+  ] } },
+  { row_id: 3, role: 'assistant', text: '開きました', timestamp: 102 },
+] as unknown as TranscriptMessage[], new Date(102_000));
+const bridgedBot = bridgedItems.find((x) => x.kind === 'bot');
+assert(bridgedBot?.kind === 'bot');
+assert.deepEqual(bridgedBot.previews, [{ url: 'https://bridge-row.example', label: 'Bridge' }]);
 
 // --- a routine row starts a new turn: stale pending previews are discarded, its own tool_calls stay ---
 const routineItems = buildChatItems([
