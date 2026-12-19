@@ -18,9 +18,11 @@ assert.equal(resolveBotModel(empty, { model: ' ', provider: ' ' }).state, 'unset
 
 let saved = original, failOptions = false, failList = false, guarded = false;
 const writes: any[] = [];
+let approval = 'smart', authorized = false, authRequests = 0;
+const approvalWrites: any[] = [];
 const client = {
   async readRpc(method: string, params: any) {
-    if (method === 'config.get') return { value: 'medium' };
+    if (method === 'config.get') return { value: params.key === 'approvals.mode' ? approval : 'medium' };
     if (method === 'profiles.describe') {
       assert.deepEqual(params, { name: profile });
       return { name: profile, model: { default: saved.model, provider: saved.provider } };
@@ -31,6 +33,11 @@ const client = {
     return { providers, ...saved };
   },
   async writeRpc(method: string, params: any) {
+    if (method === 'config.set') {
+      approvalWrites.push(params);
+      approval = params.value;
+      return {};
+    }
     assert.equal(method, 'profiles.configure');
     writes.push(params);
     if (guarded && !params.confirm_expensive_model) return { confirm_required: true };
@@ -61,8 +68,11 @@ mock.module('react', () => ({
     if (!(i in slots)) { slots[i] = true; cleanups.push(fn() || noop); }
   },
 }));
+mock.module('../src/features/lock/use-step-up', () => ({
+  useStepUp: () => async () => { authRequests++; return authorized; },
+}));
 mock.module('react-native', () => ({
-  View: noop, ScrollView: noop, Text: noop, FlatList: noop, KeyboardAvoidingView: noop, useWindowDimensions: noop,
+  View: noop, ScrollView: noop, Text: noop, FlatList: noop, KeyboardAvoidingView: noop, useWindowDimensions: () => ({ width: 390 }),
 }));
 mock.module('@react-navigation/native', () => ({ useFocusEffect: noop }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
@@ -185,4 +195,27 @@ assert.equal(showsControls({ scope: 'session', profile }), false);
 assert.equal(showsControls({ scope: 'bot', profile, chat: { profile } }), true); // draft: card shown, Fast disabled
 assert.equal(showsControls({ scope: 'session', profile, chat: { profile, sessionId: 'side-1' } }), true);
 assert.equal(showsControls({ scope: 'bot', profile, chat: { profile, draft: true } }), true);
+// Off requires confirmation and the existing device authorization, even for a draft.
+const { ModelControlsCard } = await import('../src/features/chat/ModelControlsCard');
+const controls = mount(() => ModelControlsCard({ chat: { profile, draft: true }, agentName: 'ルナ', connected: true }));
+controls.render();
+await Bun.sleep(0);
+const chooseOff = () => controls.render().find(p => p.accessibilityLabel?.startsWith('Off、')).onPress();
+const dialog = () => controls.render().find(p => p.confirmLabel === 'オフにする');
+chooseOff();
+assert.equal(dialog().visible, true);
+dialog().onCancel();
+assert.equal(authRequests, 0);
+chooseOff();
+dialog().onConfirm();
+await Bun.sleep(0);
+assert.equal(authRequests, 1);
+assert.deepEqual(approvalWrites, []);
+authorized = true;
+chooseOff();
+dialog().onConfirm();
+await Bun.sleep(0);
+assert.deepEqual(approvalWrites, [{ key: 'approvals.mode', value: 'off', profile }]);
+assert(controls.render().some(p => p.accessibilityLabel?.endsWith('、Off')));
+controls.close();
 console.log('Bot model selection, confirmation, reload and fallback passed');

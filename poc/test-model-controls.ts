@@ -406,6 +406,13 @@ try {
   assert.equal((await httpGet('daily-helper')).approvals?.mode, 'off');
   assert.equal((await httpGet('default')).approvals?.mode, 'manual');
   // A model without fast support advertises no options and refuses turning fast on.
+  // The main chat follows the profile default, while existing side chats retain their own model.
+  demo.rpc('profiles.configure', { name: 'default', model: 'Sonnet', provider: 'anthropic-demo' });
+  assert.deepEqual(demo.rpc('config.get', { profile: 'default', key: 'service_tier', session_id: 'bot-default' }),
+    { value: 'normal', options: [] });
+  assert.throws(() => demo.rpc('config.set', { profile: 'default', key: 'fast', value: 'fast', session_id: 'bot-default' }),
+    (e: { data?: { reason?: string } }) => e?.data?.reason === 'fast_unavailable');
+  assert.ok((demo.rpc('config.get', { profile: 'default', key: 'service_tier', session_id: 'demo-books' }) as { options: string[] }).options.includes('fast'));
   demo.rpc('session.mutate', { profile: 'default', session_id: 'demo-books', operation: 'model', payload: { model: 'Sonnet', provider: 'anthropic-demo' } });
   assert.deepEqual(demo.rpc('config.get', { profile: 'default', key: 'service_tier', session_id: 'demo-books' }), { value: 'fast', options: [] });
   assert.throws(() => demo.rpc('config.set', { profile: 'default', key: 'fast', value: 'fast', session_id: 'demo-books' }),

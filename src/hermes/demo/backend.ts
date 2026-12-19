@@ -103,7 +103,8 @@ export class DemoBackend {
   }
   /** Demo route support: every demo model offers fast except Sonnet (the mock's non-supporting example). */
   private fastOptions(c: Conversation) {
-    return c.model === 'Sonnet' ? [] : ['normal', 'fast', 'auto', 'cold'];
+    const effective = c.id === 'bot-' + c.profile ? this.profileState.get(c.profile)?.model : c.model;
+    return effective === 'Sonnet' ? [] : ['normal', 'fast', 'auto', 'cold'];
   }
   private httpChat(id: string): Conversation {
     const chat = this.chats.get(id);

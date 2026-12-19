@@ -11,6 +11,7 @@ import {
 import { useHermesClient } from '../../hermes/client-context';
 import type { ModelPickerChatContext } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
+import { useStepUp } from '../lock/use-step-up';
 import { getProfileApprovalMode, getSessionFast } from './logic/api';
 import {
   APPROVAL_OPTIONS, approvalModeLabel, approvalOffBody, approvalOffTitle, approvalRowSub, approvalScope,
@@ -36,6 +37,7 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   modelKey?: string;
 }) {
   const client = useHermesClient();
+  const authorize = useStepUp(client, chat.profile, connected);
   const { theme } = useTheme();
   const { width: screenW } = useWindowDimensions();
   const menuWidth = Math.min(370, Math.max(260, screenW - 32));
@@ -116,6 +118,8 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
 
   useEffect(() => {
     if (!connected) {
+      setConfirmOff(false);
+      setMenuOpen(false);
       setApproveStatus('idle');
       setApprovalMode(null);
       setApproveError(null);
@@ -165,10 +169,15 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   };
 
   const applyApproval = async (next: ApprovalMode) => {
-    if (approvePending) return;
+    if (approvePending || approvalState.kind !== 'ready') return;
     setMenuOpen(false);
     setNotice(null);
     setApprovePending(true);
+    // Disabling prompts for the entire profile is at least as sensitive as “always allow”.
+    if (next === 'off' && !await authorize(`${agentName}のコマンド承認をオフにする`)) {
+      if (alive.current) setApprovePending(false);
+      return;
+    }
     const outcome = await changeApprovalMode(client, chat.profile, next);
     if (!alive.current) return;
     if (outcome.ok) {
@@ -318,7 +327,7 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
         </View>
       </FloatingPopover>
 
-      <ConfirmDialog visible={confirmOff} title={approvalOffTitle()} body={approvalOffBody(agentName)}
+      <ConfirmDialog visible={confirmOff && approveReady} title={approvalOffTitle()} body={approvalOffBody(agentName)}
         confirmLabel="オフにする" confirmIcon="shield-ban"
         onCancel={() => { setConfirmOff(false); setMenuOpen(true); }}
         onConfirm={() => { setConfirmOff(false); void applyApproval('off'); }} />
