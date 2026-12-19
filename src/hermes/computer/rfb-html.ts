@@ -6,8 +6,10 @@ export const RFB_PAUSE_CLOSE = 4002;
 /** RFB 3.8, SecurityType None. Raw is deliberately used instead of Tight/zlib: no codec or CDN. */
 export function rfbHtml(url: string, bg: string): string {
   const endpoint = JSON.stringify(url).replace(/</g, '\\u003c');
+  // Keep a normal, selectable line box even for the transparent IME field. With a 1px box
+  // Android WebView reset the caret and ended Gboard composition after the first character.
   return String.raw`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws: wss:">
-<style>*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}body{background:${colorPattern.test(bg) ? bg : '#333'}}#stage{position:absolute;transform-origin:0 0}canvas{width:100%;height:100%;display:block;touch-action:none}#tag{position:absolute;transform-origin:0 0;height:17px;padding:0 7px;border-radius:9px;font:600 10px/17px system-ui,sans-serif;white-space:nowrap;pointer-events:none}input{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}</style>
+<style>*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}body{background:${colorPattern.test(bg) ? bg : '#333'}}#stage{position:absolute;transform-origin:0 0}canvas{width:100%;height:100%;display:block;touch-action:none}#tag{position:absolute;transform-origin:0 0;height:17px;padding:0 7px;border-radius:9px;font:600 10px/17px system-ui,sans-serif;white-space:nowrap;pointer-events:none}input{position:fixed;top:0;left:0;width:100%;height:40px;font-size:16px;opacity:0;pointer-events:none;-webkit-user-select:text;user-select:text}</style>
 <style>#cursor{position:absolute;transform-origin:0 0;pointer-events:none;width:15px;height:15px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #151515,inset 0 0 0 1px #151515}</style>
 <div id="stage"><canvas aria-label="デスクトップ"></canvas><span id="cursor" hidden></span><span id="tag" hidden></span></div><input aria-label="デスクトップへの入力" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"><script>
 const canvas = document.querySelector('canvas'),
@@ -345,9 +347,6 @@ window.screenControl = (only, keyboard) => {
   } else if (keyboard === true && !paused) {
     // Android Back can dismiss the keyboard without blurring the field.
     if (document.activeElement === input) input.blur();
-    // Give Gboard a fresh composing range. Starting beside the sentinel can commit
-    // the first romaji character separately when the IME reopens.
-    input.value = '';
     input.focus();
     if (document.activeElement === input) post('keyboard');
   } else if (keyboard === false) {
