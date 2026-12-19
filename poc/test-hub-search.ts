@@ -37,21 +37,9 @@ assert.equal(local.status, 'results');
 assert.equal(local.warning, offline.warning);
 assert.deepEqual(local.sections.map(s => s.title), ['機能と設定']);
 assert.equal(searchSections('all', 'xyz', { ...disconnected, agents: { data: [], loading: true } }).status, 'loading');
-for (const [q, target] of [
-  ['使用状況', 'usage'], ['使用量', 'usage'], ['レート制限', 'usage'], ['利用枠', 'usage'], [' Rate Limits ', 'usage'], ['rate limit', 'usage'],
-  ['usage', 'usage'], ['コスト', 'usage'], ['cost', 'usage'], ['トークン', 'usage'], ['tokens', 'usage'], ['analytics', 'usage'],
-  ['料金', 'usage'], ['セッション数', 'usage'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['Agents', 'agents'], ['ボット', 'agents'],
-  ['カンバン', 'kanban'], ['kanban', 'kanban'], ['看板', 'kanban'], ['ボード', 'kanban'], ['board', 'kanban'],
-  ['タスク', 'kanban'], ['tasks', 'kanban'], ['todo', 'kanban'], ['進捗', 'kanban'], ['チケット', 'kanban'],
-]) {
+for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['Agents', 'agents'], ['ボット', 'agents']]) {
   assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target), `${q} -> ${target}`);
 }
-const kanbanHit = searchSections('all', 'カンバン', results).sections.at(-1)?.data.find(r => r.target === 'kanban');
-assert.equal(kanbanHit?.title, 'Kanban');
-assert.equal(kanbanHit?.icon, 'clipboard-list');
-const usageHit = searchSections('all', '使用状況', results).sections.at(-1)?.data.find(r => r.target === 'usage');
-assert.equal(usageHit?.title, 'Usage');
-assert.equal(usageHit?.icon, 'activity');
 assert.deepEqual(snippetParts('...a\n>>>答え<<<...', '別'), [
   { text: '…a ', hit: false }, { text: '答え', hit: true }, { text: '…', hit: false },
 ]);

@@ -2,7 +2,7 @@
 // confirm dialog (the `_confirm` macro). Both close on the shade, the back button or their own controls; the sheet
 // also follows a drag on its grab and header. All motion runs on the UI thread.
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,10 +25,10 @@ function Shade({ onPress, label = '閉じる' }: { onPress: () => void; label?: 
 }
 
 /** A Modal is a separate native root on Android, so it carries its own gesture root. */
-function Overlay({ shade, onClose, onBack, children }: { shade: AnimatedViewStyle; onClose: () => void; onBack?: () => void; children: React.ReactNode }) {
+function Overlay({ shade, onClose, children }: { shade: AnimatedViewStyle; onClose: () => void; children: React.ReactNode }) {
   const hidden = useLockCovered();
   return (
-    <Modal transparent visible={!hidden} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onBack ?? onClose}>
+    <Modal transparent visible={!hidden} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Animated.View style={[StyleSheet.absoluteFill, shade]}>
           <Shade onPress={onClose} />
@@ -43,9 +43,6 @@ export interface BottomSheetProps {
   visible: boolean;
   onClose: () => void;
   title: string;
-  /** Within-sheet drill-down: the arrow and Android back go up one level; ×, shade and drag still dismiss. */
-  onBack?: () => void;
-  headerAction?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -55,7 +52,7 @@ function rubber(d: number, limit = 48): number {
   return limit * (1 - 1 / ((d * 0.55) / limit + 1));
 }
 
-export function BottomSheet({ visible, onClose, title, onBack, headerAction, children }: BottomSheetProps) {
+export function BottomSheet({ visible, onClose, title, children }: BottomSheetProps) {
   const { theme } = useTheme();
   const bottom = useSafeAreaInsets().bottom;
   const screen = useWindowDimensions().height;
@@ -158,7 +155,7 @@ export function BottomSheet({ visible, onClose, title, onBack, headerAction, chi
 
   if (!mounted) return null;
   return (
-    <Overlay shade={shade} onClose={onClose} onBack={onBack}>
+    <Overlay shade={shade} onClose={onClose}>
       <Animated.View
         accessibilityViewIsModal
         onLayout={onLayout}
@@ -186,15 +183,10 @@ export function BottomSheet({ visible, onClose, title, onBack, headerAction, chi
           <View>
             <View style={{ alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: theme.fill2 }} />
             <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {onBack && <Tap accessibilityLabel="戻る" onPress={onBack}
-                style={{ width: 44, height: 44, marginLeft: -6, alignItems: 'center', justifyContent: 'center' }}>
-                <AppIcon name="arrow-left" size={20} />
-              </Tap>}
               <Text accessibilityRole="header"
-                style={{ flex: 1, paddingLeft: onBack ? 0 : 4, ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
+                style={{ flex: 1, paddingLeft: 4, ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
                 {title}
               </Text>
-              {headerAction}
               <Tap accessibilityLabel="閉じる" onPress={onClose}
                 style={{ width: 44, height: 44, marginRight: -6, alignItems: 'center', justifyContent: 'center' }}>
                 <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
@@ -223,9 +215,6 @@ export interface ConfirmDialogProps {
 
 export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon, onConfirm, onCancel }: ConfirmDialogProps) {
   const { theme } = useTheme();
-  const { fontScale } = useWindowDimensions();
-  // Allow room for five Japanese glyphs plus the icon; wrap whole buttons rather than splitting their labels.
-  const button = { flexBasis: 108 * fontScale, flexShrink: 1 };
   const { mounted, progress } = useSpringPresence(visible, SPRING_POPOVER);
   const shade = useAnimatedStyle(() => ({ opacity: Math.min(progress.value, 1) }));
   const pop = useAnimatedStyle(() => ({
@@ -241,7 +230,6 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
           accessibilityViewIsModal
           style={[
             {
-              maxHeight: '90%',
               paddingTop: 22,
               paddingHorizontal: 20,
               paddingBottom: 16,
@@ -254,13 +242,10 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
           ]}
         >
           <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
-          {/* Long server-provided goals or commands must not push the confirmation controls off screen. */}
-          <ScrollView style={{ flexShrink: 1 }}>
-            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
-          </ScrollView>
-          <View style={{ marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <SecondaryButton label="キャンセル" style={button} onPress={onCancel} />
-            <DangerButton label={confirmLabel} icon={confirmIcon} style={button}
+          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
+          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
+            <SecondaryButton label="キャンセル" onPress={onCancel} />
+            <DangerButton label={confirmLabel} icon={confirmIcon}
               onPress={() => {
                 hapticWarning();
                 onConfirm();

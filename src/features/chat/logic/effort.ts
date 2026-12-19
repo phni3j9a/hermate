@@ -57,18 +57,6 @@ export function clampEffortToModel(current: ReasoningLevel, allowed: readonly Re
   return enabled.filter(v => ladder.indexOf(v) < ladder.indexOf(current)).pop() ?? enabled[0] ?? current;
 }
 
-/** The level to write after switching to *model*, or null when the current level already fits (or is unknown /
- *  the model takes no levels). Matches the saveDefaultModel clamp-on-model-change rule. */
-export function clampedThinking(
-  current: ReasoningLevel | null | undefined,
-  allowed: readonly ReasoningLevel[],
-  model?: Id,
-): ReasoningLevel | null {
-  if (current == null || !allowed.length) return null;
-  const next = clampEffortToModel(current, allowed, model);
-  return next === current ? null : next;
-}
-
 export function capabilitiesForModel(o: ModelOptionsResult, model: Id = o.model, provider: Id = model === o.model ? o.provider : undefined): ModelCapabilities | null {
   if (!model) return null;
   const p = provider ? o.providers.find(p => p.slug === provider) : o.providers.find(p => p.models?.includes(model));

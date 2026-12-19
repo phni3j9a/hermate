@@ -114,11 +114,6 @@ export function useReading<T extends { key: string }>(entry: Entry, list: React.
     if (reading || y <= FOLLOW_LATEST) entry.update({ reading });
   }
   return {
-    /** An explicit jump to the newest message (#165): cancel a pending restore and forget the saved position. */
-    toLatest() {
-      stop();
-      entry.update({ reading: undefined });
-    },
     onFailed({ index, averageItemLength }: { index: number; averageItemLength: number }) {
       if (!restoring.current) return false;
       list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });

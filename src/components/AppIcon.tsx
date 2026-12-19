@@ -5,7 +5,6 @@ import type { LucideIcon } from 'lucide-react-native';
 import Activity from 'lucide-react-native/icons/activity';
 import AppWindow from 'lucide-react-native/icons/app-window';
 import Archive from 'lucide-react-native/icons/archive';
-import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ArrowLeftRight from 'lucide-react-native/icons/arrow-left-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
@@ -78,7 +77,6 @@ const LUCIDE = {
   activity: Activity,
   'app-window': AppWindow,
   archive: Archive,
-  'arrow-down': ArrowDown,
   'arrow-left': ArrowLeft,
   'arrow-left-right': ArrowLeftRight,
   'arrow-up': ArrowUp,

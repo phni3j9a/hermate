@@ -95,7 +95,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
     const { pinnedTabs } = getPrefs();
     if (typeof target === 'string') {
       switch (target) {
-        case 'agents': case 'connectors': case 'kanban': case 'usage': case 'settings':
+        case 'agents': case 'connectors': case 'rateLimits': case 'settings':
           return navigation.navigate('Main', featureLink(pinnedTabs, target));
         default: return navigation.navigate(target);
       }

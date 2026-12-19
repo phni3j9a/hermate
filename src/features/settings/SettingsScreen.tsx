@@ -110,7 +110,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           <Separator />
           <ListRow {...countRow('AI プロバイダー', providerCount)} onPress={() => navigation.navigate('Providers')} />
           <Separator />
-          <ListRow label="Usage" onPress={() => navigation.navigate('Usage')} />
+          <ListRow label="Rate Limits" onPress={() => navigation.navigate('RateLimits')} />
           <Separator />
           <ListRow label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
         </Card>
@@ -127,25 +127,11 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           <ListRow label="テーマ" minHeight={56} style={{ paddingRight: 10 }}
             accessory={<SegmentedControl label="テーマ" options={THEME_OPTIONS} value={mode} onChange={setMode} track="seg" minWidth={58} />} />
           <Separator />
-          <ListRow label="ツール呼び出しを表示" style={{ paddingRight: 12 }}
-            accessory={<AppSwitch label="ツール呼び出しを表示" value={prefs.showToolCalls}
-              onValueChange={(on) => void updatePrefs({ showToolCalls: on }).catch(() => {})} />} />
-          <Separator />
-          <ListRow label="Thinking を表示" style={{ paddingRight: 12 }}
-            accessory={<AppSwitch label="Thinking を表示" value={prefs.showThinking}
-              onValueChange={(on) => void updatePrefs({ showThinking: on }).catch(() => {})} />} />
-          <Separator />
-          <ListRow label="記憶の更新を表示" style={{ paddingRight: 12 }}
-            accessory={<AppSwitch label="記憶の更新を表示" value={prefs.showMemoryUpdates}
-              onValueChange={(on) => void updatePrefs({ showMemoryUpdates: on }).catch(() => {})} />} />
-          <Separator />
           <ListRow label="ライブパネルを自動で開く" style={{ paddingRight: 12 }}
             accessory={<AppSwitch label="ライブパネルを自動で開く" value={prefs.liveAutoOpen}
               onValueChange={(on) => void updatePrefs({ liveAutoOpen: on }).catch(() => {})} />} />
         </Card>
-        <View style={{ marginTop: 8, gap: 4 }}>
-          <FieldNote>ツール呼び出しと Thinking は、Agent との個別チャットにのみ表示されます。</FieldNote>
-          <FieldNote>Agent が記憶やスキルを更新したとき、個別チャットにひとこと表示します。</FieldNote>
+        <View style={{ marginTop: 8 }}>
           <FieldNote>Computer Use や内蔵ブラウザの操作が始まると、チャット内にライブパネルを自動で開きます。</FieldNote>
         </View>
 
