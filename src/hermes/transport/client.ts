@@ -118,11 +118,22 @@ export const CHAT_UPLOAD_PATH = '/api/chat/file-upload';
 export const AUDIO_TRANSCRIBE_PATH = '/api/audio/transcribe';
 /** A profile's config.yaml (setProfileReasoning). */
 export const CONFIG_PATH = '/api/config';
+/** A profile's SOUL.md (`GET` reads, `PUT` saves); no query string. */
+const SOUL_WRITE_PATH = `/api/profiles/${TEST_PROFILE}/soul`;
 // Hermes prefers a body's `profile` over the query's (config_env.py `body.profile or profile`)
 const bodyNamesNoProfile = (body: unknown) => {
   try {
     const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
     return !!v && typeof v === 'object' && !Array.isArray(v) && !('profile' in v);
+  } catch { return false; }
+};
+// A SOUL.md save: exactly one `content` key, a string.
+const isSoulBody = (body: unknown) => {
+  try {
+    const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    const keys = Object.keys(v);
+    return keys.length === 1 && keys[0] === 'content' && typeof (v as { content?: unknown }).content === 'string';
   } catch { return false; }
 };
 // A cron job's edit (PUT) or its run-now / stop (POST); Hermes job ids are hex, so the id is one plain segment
@@ -143,14 +154,17 @@ export function cronJobOfWrite(path: string): string | null {
  * - POST / DELETE of `PUSH_PAIR_PATH?profile=<TEST_PROFILE>`
  * - POST of `CHAT_UPLOAD_PATH?profile=<TEST_PROFILE>` and `AUDIO_TRANSCRIBE_PATH?profile=<TEST_PROFILE>`
  * - PUT of `CONFIG_PATH?profile=<TEST_PROFILE>` with a JSON object body that names no `profile`
+ * - PUT of `/api/profiles/<TEST_PROFILE>/soul` with no query and a `{"content": "<string>"}` JSON object body only
  * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
  */
 export function isTestHttpWrite(path: string, method: string, body?: unknown): boolean {
   const m = method.toUpperCase();
+  if (path.includes('#')) return false;
   const [route, query, ...rest] = path.split('?');
-  if (rest.length || path.includes('#') || query !== 'profile=' + TEST_PROFILE) return false;
+  if (route === SOUL_WRITE_PATH) return m === 'PUT' && query === undefined && isSoulBody(body);
+  if (rest.length || query !== 'profile=' + TEST_PROFILE) return false;
   if (route === PUSH_PAIR_PATH) return m === 'POST' || m === 'DELETE';
   if (route === CHAT_UPLOAD_PATH || route === AUDIO_TRANSCRIBE_PATH) return m === 'POST';
   if (route === CONFIG_PATH) return m === 'PUT' && bodyNamesNoProfile(body);

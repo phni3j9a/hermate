@@ -64,11 +64,14 @@ export interface ScreenHeaderProps {
   /** A control in the middle of the row (the model pill); the title is drawn over the row instead. */
   center?: React.ReactNode;
   right?: React.ReactNode;
+  /** The fade's height at the bottom (dp); the rest stays solid bg. Default: the bottom 18% fades. */
+  fade?: number;
 }
 
-export function ScreenHeader({ title, left, center, right }: ScreenHeaderProps) {
+export function ScreenHeader({ title, left, center, right, fade }: ScreenHeaderProps) {
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
+  const solid = fade == null ? '82%' : `${Math.max(0, (1 - fade / (top + 64)) * 100).toFixed(1)}%`;
   const space = <View style={{ width: 44, height: 44 }} />;
   // the title comes first so a screen reader reads it before the controls (it sits between them, 68 dp in)
   return (
@@ -86,7 +89,7 @@ export function ScreenHeader({ title, left, center, right }: ScreenHeaderProps) 
         flexDirection: 'row',
         alignItems: 'flex-start',
         justifyContent: 'space-between',
-        backgroundImage: `linear-gradient(${theme.bg} 82%, ${theme.bg0})`,
+        backgroundImage: `linear-gradient(${theme.bg} ${solid}, ${theme.bg0})`,
       }}
     >
       {title ? (
