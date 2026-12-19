@@ -2,7 +2,8 @@
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import {
-  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, type Conversation,
+  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, souls as soulFixtures,
+  type Conversation,
 } from './data';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
@@ -62,6 +63,7 @@ export class DemoBackend {
   private jobs: JobRecord[] = [];
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
+  private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -293,7 +295,7 @@ export class DemoBackend {
       case 'profiles.describe': {
         const name = String(p.name ?? '');
         const state = this.profileState.get(name);
-        return { name: p.name, description: state?.description, soul: '',
+        return { name: p.name, description: state?.description, soul: this.soulDocs.get(name) ?? '',
           model: { default: state?.model ?? model, provider: state?.provider ?? provider },
           skills: [{ name: 'demo-notes', enabled: true }],
           toolsets: [{ name: 'demo-calendar', label: '架空のカレンダー', enabled: true, tool_count: 1 }], mcp_servers: [] };
@@ -303,6 +305,7 @@ export class DemoBackend {
         const state = this.profileState.get(name) ?? unavailable();
         const applied: Record<string, boolean> = {};
         if (typeof p.description === 'string') { state.description = p.description; applied.description = true; }
+        if (typeof p.soul === 'string') this.soulDocs.set(name, p.soul);
         if (p.soul !== undefined) applied.soul = true;
         if (typeof p.model === 'string' && typeof p.provider === 'string') {
           state.model = p.model; state.provider = p.provider; applied.model = true;
@@ -527,6 +530,23 @@ export class DemoBackend {
       return json({ ok: true });
     }
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
+    const soul = /^\/api\/profiles\/([^/]+)\/soul$/.exec(route);
+    if (soul) {
+      const name = decodeURIComponent(soul[1]);
+      const content = this.soulDocs.get(name);
+      if (content === undefined) throw Object.assign(Error('HTTP 404'), { status: 404 });
+      if (method === 'GET') return json({ content, exists: true });
+      if (method === 'PUT') {
+        let body: unknown;
+        try { body = init?.body ? JSON.parse(String(init.body)) : null; } catch { body = null; }
+        const next = body && typeof body === 'object' && !Array.isArray(body)
+          ? (body as { content?: unknown }).content : undefined;
+        if (typeof next !== 'string') throw Object.assign(Error('HTTP 400'), { status: 400 });
+        this.soulDocs.set(name, next);
+        return json({ ok: true });
+      }
+      throw Object.assign(Error('HTTP 405'), { status: 405 });
+    }
     if (method !== 'GET') return unavailable();
     switch (route) {
       case '/api/sessions': {
