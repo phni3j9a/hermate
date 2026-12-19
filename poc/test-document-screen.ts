@@ -1,6 +1,7 @@
 // bun poc/test-document-screen.ts — pure decisions of the shared document screen and SOUL.md load/save mapping.
 import assert from 'node:assert/strict';
-import { isDocumentDirty, isDocumentEmpty, resolveBack } from '../src/features/documents/document-logic';
+import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText } from '../src/features/documents/document-logic';
+import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, SAVE_FAILED_TEXT } from '../src/features/documents/document-logic';
 import { loadSoulDocument, saveSoulDocument, SoulUnavailable, type SoulClient } from '../src/hermes/bots/soul-api';
 
 // ---------------------------------------------------------------- empty detection
@@ -136,6 +137,33 @@ for (const error of [
   assert.deepEqual(await backend.http(soulPath('default'), { method: 'PUT', body: JSON.stringify({ content: '' }) }).json(), { ok: true });
   assert.deepEqual(await backend.http(soulPath('default')).json(), { content: '', exists: true });
   assert.equal((backend.rpc('profiles.describe', { name: 'default' }) as { soul?: string }).soul, '');
+}
+
+// ---------------------------------------------------------------- save failure text for the editor
+assert.equal(SAVE_FAILED_TEXT, '保存できませんでした');
+for (const error of [
+  Error('Network request failed'),
+  Object.assign(Error('Gateway HTTP 500'), { status: 500 }),
+  'not an error',
+  new DocumentSaveError(''),
+  new DocumentSaveError('   \n '),
+]) {
+  assert.equal(saveFailureText(error), SAVE_FAILED_TEXT, String(error));
+}
+{
+  const message = 'frontmatter の終わりの --- がありません。\nSKILL.md frontmatter is not closed.';
+  assert.equal(saveFailureText(new DocumentSaveError(message)), message);
+  assert.equal(saveFailureText(new DocumentSaveError(`  ${message}  `)), message);
+}
+// a long server error is clipped with an ellipsis so it cannot push the editor away
+{
+  const long = 'あ'.repeat(MAX_SAVE_FAILURE_CHARS * 2);
+  const shown = saveFailureText(new DocumentSaveError(long));
+  assert.equal(shown.length, MAX_SAVE_FAILURE_CHARS);
+  assert(shown.endsWith('…'));
+  assert(shown.slice(0, -1) === long.slice(0, MAX_SAVE_FAILURE_CHARS - 1));
+  const exact = 'x'.repeat(MAX_SAVE_FAILURE_CHARS);
+  assert.equal(saveFailureText(new DocumentSaveError(exact)), exact, 'a message at the limit stays verbatim');
 }
 
 console.log('document screen: empty, dirty, back outcomes and SOUL.md load/save mapping OK');

@@ -2,7 +2,7 @@
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import {
-  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, souls as soulFixtures,
+  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, skillContents, souls as soulFixtures,
   type Conversation,
 } from './data';
 
@@ -28,6 +28,51 @@ interface InboxRecord {
 interface ProfileState {
   model: string; provider: string; description: string;
   uiMeta?: Record<string, unknown>; metaRev: number;
+}
+
+const skillFailure = (status: number, detail: string) => Object.assign(Error(`HTTP ${status}`), { status, detail });
+const SKILL_FRONTMATTER_END = /\n---\s*\n/;
+/** A small subset of tools/skill_manager_tool.py's frontmatter checks, enough to exercise the editor's errors. */
+function demoSkillFrontmatter(content: string): { fields: Record<string, string> } | string {
+  const text = content.replace(/^\ufeff/, '');
+  if (!text.trim()) return 'Content cannot be empty.';
+  if (!text.startsWith('---')) return 'SKILL.md must start with YAML frontmatter (---). See existing skills for format.';
+  const end = SKILL_FRONTMATTER_END.exec(text.slice(3));
+  if (!end) return "SKILL.md frontmatter is not closed. Ensure you have a closing '---' line.";
+  const block = text.slice(3, 3 + end.index);
+  const body = text.slice(3 + end.index + end[0].length);
+  if (!block.trim()) return 'Frontmatter must be a YAML mapping (key: value pairs).';
+  const fields: Record<string, string> = {};
+  for (const line of block.split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    if (/^\s/.test(line)) continue;
+    const match = /^([A-Za-z0-9_.-]+):\s*(.*)$/.exec(line);
+    if (!match) return 'Frontmatter must be a YAML mapping (key: value pairs).';
+    let value = match[2].trim();
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"'))
+      || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1);
+    fields[match[1]] = value;
+  }
+  if (!('name' in fields)) return "Frontmatter must include 'name' field.";
+  if (!('description' in fields)) return "Frontmatter must include 'description' field.";
+  if (fields.description.length > 1024) return 'Description exceeds 1024 characters.';
+  if (!body.trim()) return 'SKILL.md must have content after the frontmatter (instructions, procedures, etc.).';
+  return { fields };
+}
+function demoSkillError(content: string, before?: string): string | null {
+  const parsed = demoSkillFrontmatter(content);
+  if (typeof parsed === 'string') return parsed;
+  if (content.length > 100_000) {
+    return `SKILL.md content is ${content.length.toLocaleString('en-US')} characters (limit: 100,000). Consider splitting into a smaller SKILL.md with supporting files in references/ or templates/.`;
+  }
+  if (parsed.fields.description.length > 60) {
+    const previous = before === undefined ? undefined : demoSkillFrontmatter(before);
+    const previousDesc = previous && typeof previous !== 'string' ? previous.fields.description : undefined;
+    if (parsed.fields.description !== previousDesc) {
+      return `Description is ${parsed.fields.description.length} chars; a skill description must fit the 60-char skill index (one sentence, trigger first, ends with a period, without repeating the category name). The index clips anything longer. Move detail into the skill body.`;
+    }
+  }
+  return null;
 }
 
 function demoLimits() {
@@ -64,6 +109,8 @@ export class DemoBackend {
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
   private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
+  private skillDocs = new Map<string, Map<string, string>>(
+    Object.entries(skillContents).map(([profile, docs]) => [profile, new Map(Object.entries(docs))]));
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -297,7 +344,7 @@ export class DemoBackend {
         const state = this.profileState.get(name);
         return { name: p.name, description: state?.description, soul: this.soulDocs.get(name) ?? '',
           model: { default: state?.model ?? model, provider: state?.provider ?? provider },
-          skills: [{ name: 'demo-notes', enabled: true }],
+          skills: [...(this.skillDocs.get(name)?.keys() ?? [])].map((skill) => ({ name: skill, enabled: true })),
           toolsets: [{ name: 'demo-calendar', label: '架空のカレンダー', enabled: true, tool_count: 1 }], mcp_servers: [] };
       }
       case 'profiles.configure': {
@@ -530,6 +577,34 @@ export class DemoBackend {
       return json({ ok: true });
     }
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
+    if (route === '/api/skills/content') {
+      if (method === 'PUT') {
+        let body: unknown;
+        try { body = init?.body ? JSON.parse(String(init.body)) : null; } catch { body = null; }
+        const rec = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+        const name = typeof rec?.name === 'string' ? rec.name : null;
+        const content = typeof rec?.content === 'string' ? rec.content : null;
+        const bodyProfile = typeof rec?.profile === 'string' && rec.profile ? rec.profile : undefined;
+        const targetProfile = bodyProfile ?? profile;
+        if (name === null || content === null) throw skillFailure(400, 'name and content must be strings.');
+        const docs = this.skillDocs.get(targetProfile);
+        const before = docs?.get(name);
+        if (before === undefined) throw skillFailure(404, `Skill '${name}' not found in active profile '${targetProfile}'.`);
+        const error = demoSkillError(content, before);
+        if (error) throw skillFailure(400, error);
+        docs!.set(name, content);
+        return json({ success: true, message: `Skill '${name}' updated (full rewrite).`,
+          path: `demo/profiles/${targetProfile}/skills/${name}/SKILL.md` });
+      }
+      if (method === 'GET') {
+        const name = params.get('name');
+        if (!name) throw skillFailure(400, 'name query parameter is required.');
+        const content = this.skillDocs.get(profile)?.get(name);
+        if (content === undefined) throw skillFailure(404, `Skill '${name}' not found.`);
+        return json({ name, content, path: `demo/profiles/${profile}/skills/${name}/SKILL.md` });
+      }
+      throw Object.assign(Error('HTTP 405'), { status: 405 });
+    }
     const soul = /^\/api\/profiles\/([^/]+)\/soul$/.exec(route);
     if (soul) {
       const name = decodeURIComponent(soul[1]);

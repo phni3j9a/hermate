@@ -8,7 +8,7 @@ import { AppIcon, ConfirmDialog, EmptyState, FieldNote, hapticSuccess, HeaderBac
 import { fontStyle, useTheme } from '../../theme';
 import { HeaderAction } from '../bots/bot-parts';
 import { Markdown } from '../chat/thread/Markdown';
-import { isDocumentDirty, isDocumentEmpty, resolveBack, type DocumentLoadResult, type DocumentValue } from './document-logic';
+import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText, type DocumentLoadResult, type DocumentValue } from './document-logic';
 
 export type DocumentScreenProps = {
   title: string;
@@ -57,7 +57,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
   const alive = useRef(true);
@@ -94,7 +94,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     setConfirming(false);
     savingRef.current = false;
     setSaving(false);
-    setSaveFailed(false);
+    setSaveFailure(null);
     pendingRestore.current = null;
     loadRef.current().then(
       (res) => {
@@ -158,7 +158,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     viewportRef.current = 0;
     contentHeightRef.current = 0;
     setDraft(saved.text);
-    setSaveFailed(false);
+    setSaveFailure(null);
     setEditing(true);
   };
 
@@ -166,7 +166,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     setConfirming(false);
     setEditing(false);
     setSaving(false);
-    setSaveFailed(false);
+    setSaveFailure(null);
     if (isEmpty) {
       offsetRef.current = 0;
       pendingRestore.current = null;
@@ -199,7 +199,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     savingRef.current = true;
     const text = draft;
     setSaving(true);
-    setSaveFailed(false);
+    setSaveFailure(null);
     Keyboard.dismiss();
     doSave(text).then(
       (res) => {
@@ -211,7 +211,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         setConfirming(false);
         setEditing(false);
         setSaving(false);
-        setSaveFailed(false);
+        setSaveFailure(null);
         if (nextEmpty) {
           offsetRef.current = 0;
           pendingRestore.current = null;
@@ -221,19 +221,20 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         hapticSuccess();
         AccessibilityInfo.announceForAccessibility('保存しました');
       },
-      () => {
+      (error) => {
         savingRef.current = false;
         if (!alive.current) return;
         setSaving(false);
-        setSaveFailed(true);
-        if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility('保存できませんでした');
+        const message = saveFailureText(error);
+        setSaveFailure(message);
+        if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
       },
     );
   };
 
   const onChangeText = (next: string) => {
     setDraft(next);
-    if (saveFailed && !isDocumentDirty(next, saved.text)) setSaveFailed(false);
+    if (saveFailure && !isDocumentDirty(next, saved.text)) setSaveFailure(null);
   };
 
   const cancelDialog = () => {
@@ -342,11 +343,13 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
             accessibilityLabel={`${title} の本文`}
             style={{ flex: 1, minHeight: 0, padding: 0, ...fontStyle('400'), fontSize: 16, lineHeight: 26, color: theme.fg }}
           />
-          {saveFailed ? (
+          {saveFailure ? (
             <View style={{ marginTop: 8, marginHorizontal: -4 }}>
-              <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
-                保存できませんでした
-              </FieldNote>
+              <ScrollView style={{ maxHeight: 120 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+                <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
+                  {saveFailure}
+                </FieldNote>
+              </ScrollView>
             </View>
           ) : null}
         </View>

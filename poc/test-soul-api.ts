@@ -175,6 +175,77 @@ for (const body of [
     assert.equal(isTestHttpWrite(path, method, body), false, `${method} ${path} ${String(body)}`);
   }
 }
+// ---------------------------------------------------------------- SKILL.md content write guard
+const skillRoute = '/api/skills/content';
+const skillBody = (name: string, content: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ name, content, ...extra });
+for (const [path, body] of [
+  [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('demo-notes', '---\nname: demo-notes\ndescription: x\n---\n\n# body')],
+  [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('demo-notes', '')],
+  [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('mlops/axolotl', '# 全文')],
+  [`${skillRoute}?profile=${TEST_PROFILE}`, skillBody('demo-notes', 'x', { profile: TEST_PROFILE })],
+  [skillRoute, skillBody('demo-notes', 'x', { profile: TEST_PROFILE })],
+] as const) {
+  assert.equal(isTestHttpWrite(path, 'PUT', body), true, `${path} ${body}`);
+  assert.equal(isTestHttpWrite(path, 'put', body), true, `${path} ${body}`);
+}
+{
+  const rejected: [string, string, unknown?][] = [
+    // target profile: query and body must both name the test profile
+    [`${skillRoute}?profile=default`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=research-bot`, 'PUT', skillBody('demo-notes', 'x')],
+    [skillRoute, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x', { profile: 'default' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x', { profile: '' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x', { profile: null })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x', { profile: 1 })],
+    [`${skillRoute}?profile=default`, 'PUT', skillBody('demo-notes', 'x', { profile: TEST_PROFILE })],
+    [`${skillRoute}?`, 'PUT', skillBody('demo-notes', 'x')],
+    // query extras / shape
+    [`${skillRoute}?profile=${TEST_PROFILE}&name=demo-notes`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?x=1&profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}&x=1`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}&profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}&profile=default`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}?x=1`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}#x`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}#x?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    // path shape (raw path, no normalization)
+    [`${skillRoute}/?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`${skillRoute}/../content?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`/api/skills//content?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`//api/skills/content?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`/api/skills/%63ontent?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`/api/skills/content%2f?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x')],
+    [`/api/skills/content?profile=hermate%2dtest`, 'PUT', skillBody('demo-notes', 'x')],
+    // methods
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'POST', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'GET', skillBody('demo-notes', 'x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'DELETE', undefined],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PATCH', skillBody('demo-notes', 'x')],
+    // body shape: name + content strings, optional profile = TEST_PROFILE only
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 'demo-notes' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ content: 'x' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 'demo-notes', content: 'x', extra: true })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', skillBody('demo-notes', 'x', { profile: TEST_PROFILE, extra: true })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 1, content: 'x' })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 'demo-notes', content: 1 })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 'demo-notes', content: null })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 'demo-notes', content: ['x'] })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ name: 'demo-notes', content: {} })],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({})],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify([])],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify('x')],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify(null)],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', 'not json'],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', ''],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', undefined],
+    [`${skillRoute}?profile=${TEST_PROFILE}`, 'PUT', { name: 'demo-notes', content: 'x' }],
+  ];
+  for (const [path, method, body] of rejected) {
+    assert.equal(isTestHttpWrite(path, method, body), false, `${method} ${path} ${String(body)}`);
+  }
+}
 // existing routes keep their own rules
 assert.equal(isTestHttpWrite(`/api/config?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ config: {} })), true);
 assert.equal(isTestHttpWrite(`/api/cron/jobs/abc123?profile=${TEST_PROFILE}`, 'PUT', JSON.stringify({ updates: {} })), true);

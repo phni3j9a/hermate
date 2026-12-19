@@ -4,6 +4,20 @@ import { nativeTokens, type NativeTokens } from './native-auth';
 export type Bearer = ({ mode: 'native-bearer'; provider: string } & NativeTokens)
   | { mode: 'session-token'; sessionToken: string };
 const httpError = (status: number) => Object.assign(Error(`Gateway HTTP ${status}`), { status });
+// Hermes' FastAPI errors carry `{"detail": "..."}`; keep it on the thrown error so callers can show the server's words.
+// Non-JSON bodies (an HTML fallback page, an empty body) carry no detail.
+async function withDetail(response: Response, error: Error): Promise<Error> {
+  try {
+    const text = await response.text();
+    if (!text) return error;
+    const data: unknown = JSON.parse(text);
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const detail = (data as { detail?: unknown }).detail;
+      if (typeof detail === 'string' && detail) return Object.assign(error, { detail });
+    }
+  } catch { /* non-JSON body */ }
+  return error;
+}
 
 export interface SocketTicket {
   url: string;
@@ -93,7 +107,7 @@ export class GatewaySession {
       response = await send(this.bearer);
     }
     if (!used && this.jar.apply(response.headers)) this.options.onCookiesChanged?.(this.jar.snapshot());
-    if (!response.ok) throw httpError(response.status);
+    if (!response.ok) throw await withDetail(response, httpError(response.status));
     return response;
   }
 

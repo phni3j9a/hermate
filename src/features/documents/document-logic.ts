@@ -26,3 +26,23 @@ export function resolveBack({ editing, saving, dirty, confirming }: {
   if (!dirty) return 'close-edit';
   return 'confirm-discard';
 }
+
+export const SAVE_FAILED_TEXT = '保存できませんでした';
+/** The message under the editor is capped so a long server error cannot squeeze the editor away. */
+export const MAX_SAVE_FAILURE_CHARS = 400;
+
+/** A save failure with a message written for the user (the screen shows it instead of the fixed line). */
+export class DocumentSaveError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DocumentSaveError';
+  }
+}
+
+/** The line under the editor after a failed save: the caller's user-facing message, else the generic text. */
+export function saveFailureText(error: unknown): string {
+  const message = error instanceof DocumentSaveError ? error.message.trim() : '';
+  if (!message) return SAVE_FAILED_TEXT;
+  if (message.length <= MAX_SAVE_FAILURE_CHARS) return message;
+  return message.slice(0, MAX_SAVE_FAILURE_CHARS - 1).trimEnd() + '…';
+}
