@@ -172,7 +172,9 @@ export function cronJobOfWrite(path: string): string | null {
  * - PUT of `/api/profiles/<TEST_PROFILE>/soul` with no query and a `{"content": "<string>"}` JSON object body only
  * - PUT of `/api/skills/content` with a `{"name": "<string>", "content": "<string>"}` JSON body (optionally
  *   `profile: <TEST_PROFILE>`) and either `?profile=<TEST_PROFILE>` or that body profile naming `<TEST_PROFILE>`;
- *   any other query key, body key or profile is refused (Hermes prefers `body.profile` over `?profile=`)
+ *   any other query key, body key or profile is refused (Hermes prefers `body.profile` over `?profile=`).
+ *   shortcut: the gateway resolves the name (incl. `skills.external_dirs` and symlinks) and the client cannot see the
+ *   real file; keep the test profile free of external dirs/linked skills (create-test-profile uses `no_skills`).
  * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.

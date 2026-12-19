@@ -107,6 +107,7 @@ for (const detail of [
   "Skill 'demo-notes' not found.",
   "Skill 'demo-notes' has no SKILL.md.",
   "Skill 'demo-notes' not found in active profile 'default'. A skill by that name exists in profile 'other'.",
+  "Profile 'gone' does not exist.", // the Agent was deleted elsewhere after the list loaded
 ]) {
   const error = Object.assign(Error('Gateway HTTP 404'), { status: 404, detail });
   const { client: fc } = fake(() => { throw error; });

@@ -35,17 +35,15 @@ const detailOf = (e: unknown) => {
 const noHttp = (e: unknown) => e instanceof Error && e.message === 'No HTTP session';
 const isJsonParse = (e: unknown) =>
   e instanceof SyntaxError || /JSON|Unexpected token|Unexpected end/i.test(String((e as Error | null)?.message ?? ''));
-/** The endpoint's own 404s name the skill; a bare `Not Found` (or no detail) is an old gateway without the route. */
-const skillNotFound = (detail: string) => /^Skill '.*' (?:not found|has no SKILL\.md)/.test(detail);
+/** Only a bare `Not Found` (or no detail) is an old gateway without the route; any specific 404 detail (a missing
+ * skill, `Profile '…' does not exist.`) comes from the route itself and is an ordinary failure. */
+const routeMissing = (detail: string | undefined) => !detail || detail === 'Not Found';
 
 function unsupported(e: unknown): boolean {
   if (noHttp(e) || isJsonParse(e)) return true;
   const status = statusOf(e);
   if (status === 405 || status === 501) return true;
-  if (status === 404) {
-    const detail = detailOf(e);
-    return !(detail && skillNotFound(detail));
-  }
+  if (status === 404) return routeMissing(detailOf(e));
   return false;
 }
 
