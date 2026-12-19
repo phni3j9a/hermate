@@ -1,7 +1,7 @@
 // bun poc/test-document-screen.ts — pure decisions of the shared document screen and SOUL.md load/save mapping.
 import assert from 'node:assert/strict';
 import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText } from '../src/features/documents/document-logic';
-import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, SAVE_FAILED_TEXT } from '../src/features/documents/document-logic';
+import { DocumentSaveError, frontmatterAsCode, MAX_SAVE_FAILURE_CHARS, SAVE_FAILED_TEXT } from '../src/features/documents/document-logic';
 import { loadSoulDocument, saveSoulDocument, SoulUnavailable, type SoulClient } from '../src/hermes/bots/soul-api';
 
 // ---------------------------------------------------------------- empty detection
@@ -164,6 +164,14 @@ for (const error of [
   assert(shown.slice(0, -1) === long.slice(0, MAX_SAVE_FAILURE_CHARS - 1));
   const exact = 'x'.repeat(MAX_SAVE_FAILURE_CHARS);
   assert.equal(saveFailureText(new DocumentSaveError(exact)), exact, 'a message at the limit stays verbatim');
+}
+
+// ---------------------------------------------------------------- SKILL.md frontmatter (view only)
+assert.equal(frontmatterAsCode('---\nname: a\ndescription: b\n---\n\n# Body\n'), '```yaml\nname: a\ndescription: b\n```\n\n\n# Body\n');
+assert.equal(frontmatterAsCode('---\r\nname: a\r\n---\r\nBody'), '```yaml\nname: a\n```\n\nBody');
+assert.equal(frontmatterAsCode('---\nx: "```"\n---\n'), '````yaml\nx: "```"\n````\n\n');
+for (const text of ['# No frontmatter\n', 'intro\n---\nname: a\n---\n', '---\nname: unclosed\n', '']) {
+  assert.equal(frontmatterAsCode(text), text);
 }
 
 console.log('document screen: empty, dirty, back outcomes and SOUL.md load/save mapping OK');

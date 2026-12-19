@@ -18,6 +18,8 @@ export type DocumentScreenProps = {
   save?: (text: string) => Promise<DocumentValue>;
   empty: { title: string; body?: string; actionLabel?: string };
   placeholder?: string;
+  /** View-only rewrite of the saved text before it is drawn as Markdown (editing keeps the raw text). */
+  viewText?: (text: string) => string;
 };
 
 type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean } | { kind: 'ready' };
@@ -47,7 +49,7 @@ function HeaderCenter({ title, subtitle }: { title: string; subtitle?: string })
   );
 }
 
-export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder }: DocumentScreenProps) {
+export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, viewText }: DocumentScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(72);
@@ -389,7 +391,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         }}
       >
         <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center' }}>
-          <Markdown text={saved.text} variant="document" onSurface={false} />
+          <Markdown text={viewText ? viewText(saved.text) : saved.text} variant="document" onSurface={false} />
         </View>
       </ScrollView>
     );

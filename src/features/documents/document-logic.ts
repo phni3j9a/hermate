@@ -46,3 +46,13 @@ export function saveFailureText(error: unknown): string {
   if (message.length <= MAX_SAVE_FAILURE_CHARS) return message;
   return message.slice(0, MAX_SAVE_FAILURE_CHARS - 1).trimEnd() + '…';
 }
+
+/** View-only: a leading YAML frontmatter (SKILL.md) shown as a fenced `yaml` block instead of Markdown that collapses
+ * it into one paragraph between rules. The stored and edited text is untouched. */
+export function frontmatterAsCode(text: string): string {
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return text;
+  const longest = Math.max(2, ...(m[1].match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}yaml\n${m[1]}\n${fence}\n\n${text.slice(m[0].length)}`;
+}
