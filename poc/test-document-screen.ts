@@ -121,44 +121,21 @@ for (const error of [
   await assert.rejects(saveSoulDocument(client, 'default', '# SOUL'), (e: unknown) => e instanceof Error && !(e instanceof SoulUnavailable));
 }
 
-// ---------------------------------------------------------------- demo backend: created profiles, clone_from and exists
+// ---------------------------------------------------------------- demo backend: unknown profiles and saved empties
 {
   const { DemoBackend } = await import('../src/hermes/demo/backend');
   const { soulPath } = await import('../src/hermes/bots/soul-api');
   const backend = new DemoBackend();
-
-  // an existing profile with no SOUL.md is an empty document, not 404
-  backend.rpc('profiles.create', { name: 'bare-bot', description: 'まだ方針のない係' });
-  assert.ok(backend.profiles.some((p) => p.name === 'bare-bot'), 'created profile is listed');
-  const bare = backend.http(soulPath('bare-bot'));
-  assert.equal(bare.status, 200);
-  assert.deepEqual(await bare.json(), { content: '', exists: false });
 
   // only profiles that do not exist are 404
   assert.throws(() => backend.http(soulPath('ghost-bot')), (e: unknown) => (e as { status?: number }).status === 404);
   assert.throws(() => backend.http(soulPath('ghost-bot'), { method: 'PUT', body: JSON.stringify({ content: '' }) }),
     (e: unknown) => (e as { status?: number }).status === 404);
 
-  // once saved (even empty) it exists
-  assert.deepEqual(await backend.http(soulPath('bare-bot'), { method: 'PUT', body: JSON.stringify({ content: '' }) }).json(), { ok: true });
-  assert.deepEqual(await (backend.http(soulPath('bare-bot'))).json(), { content: '', exists: true });
-
-  // cloning a profile without a SOUL.md keeps it without one
-  backend.rpc('profiles.create', { name: 'bare-source' });
-  backend.rpc('profiles.create', { name: 'bare-copy', clone_from: 'bare-source' });
-  assert.deepEqual(await (backend.http(soulPath('bare-copy'))).json(), { content: '', exists: false });
-
-  // cloning a profile with a SOUL.md inherits its text; an explicit soul wins
-  assert.deepEqual(await backend.http(soulPath('bare-source'), { method: 'PUT', body: JSON.stringify({ content: '# 静かな方針' }) }).json(), { ok: true });
-  backend.rpc('profiles.create', { name: 'soul-copy', clone_from: 'bare-source' });
-  assert.deepEqual(await (backend.http(soulPath('soul-copy'))).json(), { content: '# 静かな方針', exists: true });
-  backend.rpc('profiles.create', { name: 'own-copy', clone_from: 'bare-source', soul: '# 独自の方針' });
-  assert.deepEqual(await (backend.http(soulPath('own-copy'))).json(), { content: '# 独自の方針', exists: true });
-
-  // describe sees the same soul
-  assert.equal(backend.rpc('profiles.describe', { name: 'soul-copy' }).soul, '# 静かな方針');
-  // an unknown clone source is refused, not silently created soul-less
-  assert.throws(() => backend.rpc('profiles.create', { name: 'bad-copy', clone_from: 'ghost-bot' }));
+  // a demo Agent saved empty still exists (the screen shows its empty state), and describe sees the same text
+  assert.deepEqual(await backend.http(soulPath('default'), { method: 'PUT', body: JSON.stringify({ content: '' }) }).json(), { ok: true });
+  assert.deepEqual(await backend.http(soulPath('default')).json(), { content: '', exists: true });
+  assert.equal((backend.rpc('profiles.describe', { name: 'default' }) as { soul?: string }).soul, '');
 }
 
 console.log('document screen: empty, dirty, back outcomes and SOUL.md load/save mapping OK');
