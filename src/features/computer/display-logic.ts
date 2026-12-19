@@ -46,6 +46,7 @@ export type RfbEvent =
   | { kind: 'zoom'; scale: number }
   | { kind: 'modifiers'; ctrl: boolean; alt: boolean }
   | { kind: 'connected' }
+  | { kind: 'keyboard' }
   | { kind: 'closed'; code?: number }
   | { kind: 'error'; reason: string };
 
@@ -59,6 +60,7 @@ export function parseRfbEvent(raw: string): RfbEvent | null {
     return typeof scale === 'number' && Number.isFinite(scale) && scale >= 1 && scale <= 5 ? { kind: 'zoom', scale } : null;
   }
   if (m.type === 'modifiers') return { kind: 'modifiers', ctrl: !!m.ctrl, alt: !!m.alt };
+  if (m.type === 'keyboard') return { kind: 'keyboard' };
   if (m.type === 'connected') return { kind: 'connected' };
   if (m.type === 'closed') return { kind: 'closed', ...(typeof m.code === 'number' ? { code: m.code } : {}) };
   if (m.type === 'error') return { kind: 'error', reason: String(m.reason) };

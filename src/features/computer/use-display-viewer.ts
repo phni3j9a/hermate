@@ -8,6 +8,7 @@ import { rfbHtml } from '../../hermes/computer/rfb-html';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { DisplayLease, DisplayLeasePayload, DisplayStatus } from '../../hermes/vendor/gateway-contract.generated';
 import { useTheme } from '../../theme';
+import { nativeBrowser } from '../browser/native';
 import { useBot } from '../bots/use-bot';
 import { useStepUp } from '../lock/use-step-up';
 import { closeDecision, displayTexts, mergeStatus, parseRfbEvent, streamPlan, takeOverOutcome, type DisplaySource } from './display-logic';
@@ -75,10 +76,15 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     setMods({ ...mods, [name]: next });
     inject(`screenModifier?.(${JSON.stringify(name)},${next})`);
   }
-  function onMessage(raw: string) {
+  function onMessage(raw: string, viewTag?: number) {
     if (!url || url !== session.current) return;
     const event = parseRfbEvent(raw);
     if (!event) return;
+    if (event.kind === 'keyboard') {
+      // Android WebView can focus the DOM field but suppress the IME until a native touch.
+      if (viewTag != null && live && visible && engaged && mode === 'you') nativeBrowser?.showKeyboard?.(viewTag);
+      return;
+    }
     if (event.kind === 'zoom') { setZoom(event.scale); return; }
     if (event.kind === 'modifiers') { setMods({ ctrl: event.ctrl, alt: event.alt }); return; }
     if (event.kind === 'connected') { retries.current = 0; setLive(true); return; }

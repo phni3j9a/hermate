@@ -345,7 +345,11 @@ window.screenControl = (only, keyboard) => {
   } else if (keyboard === true && !paused) {
     // Android Back can dismiss the keyboard without blurring the field.
     if (document.activeElement === input) input.blur();
+    // Give Gboard a fresh composing range. Starting beside the sentinel can commit
+    // the first romaji character separately when the IME reopens.
+    input.value = '';
     input.focus();
+    if (document.activeElement === input) post('keyboard');
   } else if (keyboard === false) {
     input.blur();
   }

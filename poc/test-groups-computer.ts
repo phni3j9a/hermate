@@ -272,8 +272,11 @@ assert.ok(!dhtml('wss://gateway/custom','red;}</style><script>').includes('red;}
  focusEvents.length=0;
  win.screenControl(false,true);
  Object.assign(env.document,{activeElement:input}); // Android Back hides the IME but leaves the input focused.
- win.screenControl(false,true);win.screenControl(false,false);
+ input.value='\u200b';win.screenControl(false,true);
+ assert.equal(input.value,'','reopened IME starts with an empty composing field');
+ win.screenControl(false,false);
  assert.deepEqual(focusEvents,['focus','blur','focus','blur']);
+ assert.deepEqual(lastPost,{type:'keyboard'},'request the native IME only after the DOM input receives focus');
  win.screenControl(true,false);down(a);down(b);move(p(110,80,2));up(a);up(b);
  assert.deepEqual(lastPost,{type:'zoom',scale:1.5});assert.equal(sent.length,0);
  win.screenControl(false,false);down(a);move(p(0,80));up(p(0,80));assert.equal(sent.length,0,'zoomed drag pans locally');

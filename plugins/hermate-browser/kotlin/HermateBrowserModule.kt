@@ -11,6 +11,8 @@ import android.webkit.PermissionRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
@@ -43,6 +45,25 @@ class HermateBrowserModule(context: ReactApplicationContext) : ReactContextBaseJ
   }
 
   override fun getName() = "HermateBrowser"
+
+  @ReactMethod
+  fun showKeyboard(viewTag: Int) {
+    reactApplicationContext.runOnUiQueueThread {
+      val wrapper = try {
+        val manager = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, viewTag)
+        manager?.resolveView(viewTag) as? RNCWebViewWrapper
+      } catch (_: Exception) { null } ?: return@runOnUiQueueThread
+      val view = wrapper.webView
+      if (!view.isAttachedToWindow) return@runOnUiQueueThread
+      // Wait for WebView's input connection. Never steal focus from a different field.
+      view.post {
+        val window = reactApplicationContext.currentActivity?.window ?: return@post
+        if (wrapper.id != viewTag || view.parent !== wrapper || view.rootView !== window.decorView ||
+          !view.isAttachedToWindow || !view.isShown || !view.isFocused || !view.hasWindowFocus()) return@post
+        WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+      }
+    }
+  }
 
   @ReactMethod
   fun clearData(promise: Promise) {
