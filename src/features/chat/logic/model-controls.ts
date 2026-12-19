@@ -46,8 +46,8 @@ export function normalizeFastTier(raw: unknown): FastTier | null {
   return (FAST_TIERS as readonly string[]).includes(word) ? (word as FastTier) : null;
 }
 
-/** The switch is on for any mode other than normal: fast, ultrafast, auto and cold all accelerate. */
-export const fastIsOn = (tier: FastTier) => tier !== 'normal';
+/** Only the static fast tiers are shown on: fast (priority) and ultrafast; auto, cold and normal are off. */
+export const fastIsOn = (tier: FastTier) => tier === 'fast' || tier === 'ultrafast';
 /** The card writes the static fast tier on, normal off. */
 export const fastWriteValue = (on: boolean): 'fast' | 'normal' => (on ? 'fast' : 'normal');
 /** `config.get service_tier` lists the route's choices; an unsupported model/provider answers `[]`. */

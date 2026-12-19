@@ -39,8 +39,9 @@ for (const [raw, expected] of [
 ] as const) {
   assert.equal(normalizeFastTier(raw), expected, `tier ${JSON.stringify(raw)}`);
 }
-assert.equal(fastIsOn('normal'), false);
-for (const tier of ['fast', 'ultrafast', 'auto', 'cold'] as const) assert.equal(fastIsOn(tier), true, tier);
+assert.equal(fastIsOn('fast'), true);
+assert.equal(fastIsOn('ultrafast'), true);
+for (const tier of ['normal', 'auto', 'cold'] as const) assert.equal(fastIsOn(tier), false, tier);
 assert.equal(fastWriteValue(true), 'fast');
 assert.equal(fastWriteValue(false), 'normal');
 assert.equal(fastSupported(['normal', 'fast', 'auto', 'cold']), true);
@@ -59,7 +60,7 @@ assert.deepEqual(resolveFastState({ ...baseFast, loading: true, result: null }),
 assert.deepEqual(resolveFastState({ ...baseFast, error: Error('offline') }), { kind: 'error', on: false, sub: '読み込みに失敗しました' });
 assert.deepEqual(resolveFastState({ ...baseFast, result: { value: 'normal', options: [] } }), { kind: 'unsupported', on: false, sub: 'このモデルは非対応' });
 assert.equal(resolveFastState({ ...baseFast, result: { value: 'fast', options: [] } }).kind, 'unsupported');
-for (const [value, on] of [['normal', false], ['fast', true], [' FAST ', true], ['auto', true], ['cold', true], ['ultrafast', true]] as const) {
+for (const [value, on] of [['normal', false], ['fast', true], [' FAST ', true], ['auto', false], ['cold', false], ['ultrafast', true]] as const) {
   const state = resolveFastState({ ...baseFast, result: { value, options: opts } });
   assert.equal(state.kind, 'ready');
   if (state.kind === 'ready') { assert.equal(state.on, on, value); assert.equal(state.sub, 'このチャットだけ高速化'); }
@@ -113,7 +114,7 @@ assert.match(fastErrorMessage(Error('boom'), 'load'), /読み込めませんで�
 // ---- RPC / HTTP transport ----
 let readReply: unknown, readError: unknown = null;
 let writeReply: unknown = { key: 'x' }, writeError: unknown = null;
-let jsonReply: unknown = {}, jsonError: unknown = null;
+let jsonReply: unknown = {}, jsonError: unknown = null, jsonErrorOnce: unknown[] = [];
 let httpReply: Response = new Response('{"ok":true}'), httpError: unknown = null;
 const calls: unknown[][] = [];
 const client = {
@@ -129,6 +130,7 @@ const client = {
   },
   async requestJson(path: string, init?: RequestInit) {
     calls.push(['json', path, ...(init ? [init.method, JSON.parse(String(init.body))] : [])]);
+    if (jsonErrorOnce.length) throw jsonErrorOnce.shift();
     if (jsonError) throw jsonError;
     return jsonReply;
   },
@@ -141,7 +143,7 @@ const client = {
 function reset() {
   readReply = undefined; readError = null;
   writeReply = { key: 'x' }; writeError = null;
-  jsonReply = {}; jsonError = null;
+  jsonReply = {}; jsonError = null; jsonErrorOnce.length = 0;
   httpReply = new Response('{"ok":true}'); httpError = null;
   calls.length = 0;
 }
@@ -221,16 +223,21 @@ assert.deepEqual(await changeApprovalMode(client, 'bot', 'manual'), { ok: true, 
 assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 reset();
 writeError = managed();
+readReply = { value: 'smart' }; // refused write still re-reads the actual server mode
 let out = await changeApprovalMode(client, 'bot', 'off');
 assert.equal(out.ok, false);
-if (!out.ok) { assert.equal(out.reason, 'write'); assert.equal(out.message, '管理者が固定しているため、承認の設定は変更できません'); }
-assert.deepEqual(calls.splice(0).map(c => c[0]), ['write']); // old displayed value stays; no re-read
+if (!out.ok) {
+  assert.equal(out.reason, 'write'); assert.equal(out.value, 'smart');
+  assert.equal(out.message, '管理者が固定しているため、承認の設定は変更できません');
+}
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 reset();
 writeError = Error('Not connected');
+readError = Error('Not connected'); // re-read fails too: no value -> card shows the error row
 out = await changeApprovalMode(client, 'bot', 'manual');
 assert.equal(out.ok, false);
-if (!out.ok) { assert.equal(out.reason, 'write'); assert.match(out.message, /接続していません/); }
-assert.deepEqual(calls.splice(0).map(c => c[0]), ['write']);
+if (!out.ok) { assert.equal(out.reason, 'write'); assert.equal(out.value, undefined); assert.match(out.message, /接続していません/); }
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 reset();
 writeReply = { key: 'approvals.mode', value: 'manual' };
 readReply = { value: 'smart' }; // server kept the old value
@@ -251,7 +258,58 @@ readError = refusal('profile_mismatch');
 jsonReply = { approvals: { mode: 'manual' } };
 assert.deepEqual(await changeApprovalMode(client, 'bot', 'manual'), { ok: true, value: 'manual' });
 assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'http', 'json', 'read', 'json']);
+reset();
+// HTTP fallback PUT succeeds, its read-back verification GET fails, and the action still re-reads the actual value.
+writeError = refusal('profile_mismatch');
+readError = refusal('profile_mismatch');
+jsonErrorOnce = [Error('Not connected')];
+jsonReply = { approvals: { mode: 'off' } };
+out = await changeApprovalMode(client, 'bot', 'off');
+assert.equal(out.ok, false);
+if (!out.ok) {
+  assert.equal(out.reason, 'write'); assert.equal(out.value, 'off'); assert.match(out.message, /接続していません/);
+}
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'http', 'json', 'read', 'json']);
+reset();
+// PUT succeeds and both confirmation GETs fail: no value -> card shows the error row, not the old mode.
+writeError = refusal('profile_mismatch');
+readError = refusal('profile_mismatch');
+jsonError = Error('Not connected');
+out = await changeApprovalMode(client, 'bot', 'off');
+assert.equal(out.ok, false);
+if (!out.ok) { assert.equal(out.reason, 'write'); assert.equal(out.value, undefined); assert.match(out.message, /接続していません/); }
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'http', 'json', 'read', 'json']);
+reset();
+// HTTP fallback PUT succeeds but the read-back keeps the old value (managed key): notify and show the actual mode.
+writeError = refusal('profile_mismatch');
+readError = refusal('profile_mismatch');
+jsonReply = { approvals: { mode: 'smart' } };
+out = await changeApprovalMode(client, 'bot', 'off');
+assert.equal(out.ok, false);
+if (!out.ok) {
+  assert.equal(out.reason, 'write'); assert.equal(out.value, 'smart'); assert.match(out.message, /反映されませんでした/);
+}
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'http', 'json', 'read', 'json']);
 
+for (const value of ['auto', 'cold'] as const) {
+  const shown = resolveFastState({ ...baseFast, result: { value, options: opts } });
+  assert.equal(shown.kind, 'ready');
+  if (shown.kind !== 'ready') continue;
+  assert.equal(shown.on, false, `${value} is shown off`);
+  reset();
+  writeReply = { key: 'fast', value: 'fast' };
+  readReply = { value: 'fast', options: opts };
+  const toggled = await changeSessionFast(client, 'bot', 's1', !shown.on);
+  assert.equal(toggled.ok, true);
+  if (toggled.ok) {
+    const next = resolveFastState({ ...baseFast, result: toggled.value });
+    assert.equal(next.kind === 'ready' && next.on, true, value);
+  }
+  assert.deepEqual(calls.splice(0), [
+    ['write', 'config.set', { key: 'fast', value: 'fast', profile: 'bot', session_id: 's1' }],
+    ['read', 'config.get', { key: 'service_tier', profile: 'bot', session_id: 's1' }],
+  ]);
+}
 reset();
 writeReply = { key: 'fast', value: 'fast' };
 readReply = { value: 'fast', options: opts };
@@ -273,16 +331,30 @@ assert.deepEqual(calls.splice(0), [
 ]);
 reset();
 writeError = refusal('fast_unavailable');
+readReply = { value: 'fast', options: [] }; // the re-read moves the route to unsupported
 out = await changeSessionFast(client, 'bot', 's1', true);
 assert.equal(out.ok, false);
-if (!out.ok) { assert.equal(out.reason, 'write'); assert.equal(out.message, 'このモデルでは Fast を使えません'); }
-assert.deepEqual(calls.splice(0).map(c => c[0]), ['write']);
+if (!out.ok) {
+  assert.equal(out.reason, 'write'); assert.equal(out.message, 'このモデルでは Fast を使えません');
+  assert.deepEqual(out.value, { value: 'fast', options: [] });
+  const afterRefusal = resolveFastState({ ...baseFast, result: out.value });
+  assert.deepEqual(afterRefusal, { kind: 'unsupported', on: false, sub: 'このモデルは非対応' });
+}
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 reset();
 writeError = Error('Not connected');
+readError = Error('Not connected');
 out = await changeSessionFast(client, 'bot', 's1', true);
 assert.equal(out.ok, false);
-if (!out.ok) { assert.equal(out.reason, 'write'); assert.match(out.message, /接続していません/); }
-assert.deepEqual(calls.splice(0).map(c => c[0]), ['write']);
+if (!out.ok) { assert.equal(out.reason, 'write'); assert.equal(out.value, undefined); assert.match(out.message, /接続していません/); }
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
+reset();
+writeError = Error('timed out');
+readError = Error('timed out');
+out = await changeSessionFast(client, 'bot', 's1', true);
+assert.equal(out.ok, false);
+if (!out.ok) { assert.equal(out.reason, 'write'); assert.equal(out.value, undefined); assert.match(out.message, /時間内/); }
+assert.deepEqual(calls.splice(0).map(c => c[0]), ['write', 'read']);
 reset();
 writeReply = { key: 'fast', value: 'fast' };
 readReply = { value: 'normal', options: opts };

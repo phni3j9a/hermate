@@ -226,5 +226,5 @@ export function AppIcon({ name, size = 24, strokeWidth = 2, color, fill }: AppIc
     );
   }
   const Icon = LUCIDE[name as keyof typeof LUCIDE];
-  return <Icon size={size} strokeWidth={strokeWidth} color={c} fill={fill} />;
+  return <Icon size={size} strokeWidth={strokeWidth} color={c} fill={fill ?? 'none'} />;
 }

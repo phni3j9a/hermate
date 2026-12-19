@@ -143,21 +143,23 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
     if (fastState.kind !== 'ready' || fastPending || !chat.sessionId) return;
     setNotice(null);
     setFastPending(true);
+    // Share fastSeq with loadFast so the post-write re-read cannot overwrite a newer model's options.
+    const seq = ++fastSeq.current;
     const outcome = await changeSessionFast(client, chat.profile, chat.sessionId, on);
     if (!alive.current) return;
-    if (outcome.ok) {
-      setFastResult(outcome.value);
-      setFastStatus('ready');
-    } else if (outcome.reason === 'write') {
-      setNotice(outcome.message); // keep the value shown before the failed write
-    } else if (outcome.value) {
-      setFastResult(outcome.value);
-      setFastStatus('ready');
-      setNotice(outcome.message);
-    } else {
-      setFastError(outcome.message);
-      setFastStatus('error');
-      setNotice(outcome.message);
+    if (seq === fastSeq.current) {
+      if (outcome.ok) {
+        setFastResult(outcome.value);
+        setFastStatus('ready');
+      } else if (outcome.value) {
+        setFastResult(outcome.value);
+        setFastStatus('ready');
+        setNotice(outcome.message);
+      } else {
+        setFastError(outcome.message);
+        setFastStatus('error');
+        setNotice(outcome.message);
+      }
     }
     setFastPending(false);
   };
@@ -172,8 +174,6 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
     if (outcome.ok) {
       setApprovalMode(outcome.value);
       setApproveStatus('ready');
-    } else if (outcome.reason === 'write') {
-      setNotice(outcome.message); // keep the value shown before the failed write
     } else if (outcome.value) {
       setApprovalMode(outcome.value);
       setApproveStatus('ready');
