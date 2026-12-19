@@ -396,6 +396,8 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       {body}
       <ScreenHeader
+        // the two-line title reaches T + 50: text scrolled under it stays hidden until then
+        fade={14}
         left={headerLeft}
         center={<HeaderCenter title={title} subtitle={subtitle} />}
         right={headerRight}
