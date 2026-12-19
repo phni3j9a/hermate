@@ -311,7 +311,8 @@ input.onbeforeinput = e => {
 const sentinel = '\u200b';
 input.value = sentinel;
 const commit = () => {
-  const text = input.value.startsWith(sentinel) ? input.value.slice(1) : input.value;
+  // Chromium can insert before the sentinel after cancelling an IME composition.
+  const text = input.value.replace(sentinel, '');
   for (const ch of text) {
     const n = ch.codePointAt(0);
     key(n < 256 ? n : n + 0x1000000);

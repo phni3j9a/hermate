@@ -265,6 +265,8 @@ assert.ok(!dhtml('wss://gateway/custom','red;}</style><script>').includes('red;}
  assert.deepEqual(sent.splice(0),[key(1,97),key(0,97),key(1,98),key(0,98),key(1,99),key(0,99)]);
  compose('a');win.screenKey('Enter');finishComposition();
  assert.deepEqual(sent.splice(0),[key(1,97),key(0,97),key(1,0xff0d),key(0,0xff0d)],'toolbar Enter follows the pending word');
+ input.value='伊\u200b';finishComposition();
+ assert.deepEqual(sent.splice(0),[[4,1,0,0,1,0,0x4f,0x0a],[4,0,0,0,1,0,0x4f,0x0a]],'IME cancellation may leave the sentinel after the text');
  compose('discard');win.screenControl(true,false);win.screenControl(false,false);finishComposition();
  assert.equal(sent.length,0,'pending input cannot cross a lease change');
  focusEvents.length=0;
