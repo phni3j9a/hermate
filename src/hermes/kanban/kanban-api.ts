@@ -84,10 +84,12 @@ export function parseConflictDetail(detail: string): KanbanConflictDetail {
   const ready = /^Cannot move to '([^']+)': blocked by parent\(s\) not done — ([\s\S]*)$/.exec(raw);
   if (ready) {
     const blockers: KanbanConflictBlocker[] = [];
-    const re = /'((?:\\.|[^'\\])*)' \(([^,()]+), status=([^)]+)\)/g;
+    // Python `!r` uses single quotes normally, but double quotes when the title
+    // contains an apostrophe (e.g. "Alice's Task"). Accept both forms.
+    const re = /(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")\s*\(([^,()]+), status=([^)]+)\)/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(ready[2])) !== null) {
-      blockers.push({ title: unescapePy(m[1]), id: m[2], status: m[3] });
+      blockers.push({ title: unescapePy(m[1] !== undefined ? m[1] : m[2]), id: m[3], status: m[4] });
     }
     return { raw, reason: 'parents', target: ready[1], blockers };
   }
@@ -477,7 +479,7 @@ export interface KanbanApi {
   patchTask(id: string, patch: KanbanTaskPatch): Promise<KanbanTask>;
   deleteTask(id: string): Promise<KanbanDeleted>;
   dispatch(options?: { dryRun?: boolean; max?: number }): Promise<KanbanDispatchResult>;
-  /** Cancel any pending debounced dispatch (unmount / client swap). */
+  /** Flush any pending debounced dispatch immediately (unmount / client swap). */
   dispose(): void;
 }
 
@@ -491,36 +493,35 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
     return typeof raw === 'string' ? raw.trim() : '';
   };
 
-  let pending: unknown = null;
+  // One debounced (400 ms) nudge per board slug, like Desktop's api.ts, but
+  // pinned to the board the write started on: a switch within the window still
+  // dispatches the board that was written. Failures are non-events (the
+  // periodic dispatcher tick still runs).
+  const pending = new Map<string, unknown>();
   let disposed = false;
 
-  const clearPending = () => {
-    if (pending !== null) {
-      timer.clear(pending);
-      pending = null;
-    }
-  };
-
-  // Debounced (400 ms) nudge after a successful create/update/delete, like
-  // Desktop's api.ts. The firing board is read at fire time; failures are
-  // non-events (the periodic dispatcher tick still runs).
-  const nudge = () => {
+  const nudge = (board: string) => {
     if (disposed) return;
-    clearPending();
-    pending = timer.set(() => {
-      pending = null;
+    if (pending.has(board)) {
+      timer.clear(pending.get(board));
+      pending.delete(board);
+    }
+    const handle = timer.set(() => {
+      pending.delete(board);
       if (disposed) return;
-      void dispatchKanban(client, boardOf()).catch(() => undefined);
+      void dispatchKanban(client, board).catch(() => undefined);
     }, delayMs);
+    pending.set(board, handle);
   };
 
   const patchTask = async (id: string, patch: KanbanTaskPatch): Promise<KanbanTask> => {
+    const board = boardOf();
     const body = buildPatchBody(patch);
     const res = await request<{ task: KanbanTask | null }>(
-      client, boardOf(), `/tasks/${encodeURIComponent(id)}`, jsonInit('PATCH', body),
+      client, board, `/tasks/${encodeURIComponent(id)}`, jsonInit('PATCH', body),
     );
     if (!res || !res.task) throw new KanbanRequestError('task not found', 404, 'task not found');
-    nudge();
+    nudge(board);
     return res.task;
   };
 
@@ -558,6 +559,7 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       request<KanbanTaskDetail>(client, boardOf(), `/tasks/${encodeURIComponent(id)}`),
     patchTask,
     createTask: async (input) => {
+      const board = boardOf();
       const desiredStage = input.stage !== undefined ? input.stage : input.triage === true ? 'triage' : undefined;
       // Build the follow-up before POST so a missing scheduled time never loses a created card.
       const followUp = desiredStage
@@ -567,24 +569,27 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       if (followUp && desiredStage === 'done' && completionNote) followUp.result = completionNote;
       const body = buildCreateTaskBody(input);
       const res = await request<{ task: KanbanTask | null; warning?: string | null }>(
-        client, boardOf(), '/tasks', jsonInit('POST', body),
+        client, board, '/tasks', jsonInit('POST', body),
       );
       if (!res || !res.task) throw new KanbanRequestError('task was not created');
       const created = res.task;
-      nudge();
       let task = created;
       let error: KanbanError | undefined;
       if (desiredStage && followUp && created.status !== desiredStage) {
+        // Nudge only after the follow-up PATCH succeeds; a failed follow-up
+        // leaves the card in the POST status (e.g. ready) without dispatching it.
         try {
           const patched = await request<{ task: KanbanTask | null }>(
-            client, boardOf(), `/tasks/${encodeURIComponent(created.id)}`, jsonInit('PATCH', followUp),
+            client, board, `/tasks/${encodeURIComponent(created.id)}`, jsonInit('PATCH', followUp),
           );
           if (!patched || !patched.task) throw new KanbanRequestError('task not found', 404, 'task not found');
           task = patched.task;
-          nudge();
+          nudge(board);
         } catch (e) {
           error = toKanbanError(e);
         }
+      } else {
+        nudge(board);
       }
       const result: KanbanCreateResult = { task, created };
       if (typeof res.warning === 'string' && res.warning) result.warning = res.warning;
@@ -595,10 +600,10 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
           const patchBody = followUp;
           result.retry = async () => {
             const patched = await request<{ task: KanbanTask | null }>(
-              client, boardOf(), `/tasks/${encodeURIComponent(created.id)}`, jsonInit('PATCH', patchBody),
+              client, board, `/tasks/${encodeURIComponent(created.id)}`, jsonInit('PATCH', patchBody),
             );
             if (!patched || !patched.task) throw new KanbanRequestError('task not found', 404, 'task not found');
-            nudge();
+            nudge(board);
             return patched.task;
           };
         }
@@ -606,14 +611,23 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       return result;
     },
     deleteTask: async (id: string) => {
-      const res = await request<KanbanDeleted>(client, boardOf(), `/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      nudge();
+      const board = boardOf();
+      const res = await request<KanbanDeleted>(client, board, `/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      nudge(board);
       return res;
     },
     dispatch: (opts = {}) => dispatchKanban(client, boardOf(), opts),
     dispose: () => {
+      if (disposed) return;
       disposed = true;
-      clearPending();
+      const entries = [...pending.entries()];
+      pending.clear();
+      for (const [board, handle] of entries) {
+        if (handle !== undefined) timer.clear(handle);
+        // Fire the pending nudge now instead of dropping it: the screen may be
+        // unmounting right after a delete/patch and the dispatcher still needs it.
+        void dispatchKanban(client, board).catch(() => undefined);
+      }
     },
   };
 }

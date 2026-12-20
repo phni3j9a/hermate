@@ -18,6 +18,7 @@ import {
   serializeKanbanFilters,
 } from '../src/hermes/kanban/scope';
 import { scopeOf } from '../src/storage/account-scope';
+import { TEST_PROFILE_ONLY } from '../src/hermes/transport/client';
 
 // ---------------------------------------------------------------- workflow
 
@@ -298,6 +299,12 @@ assert.deepEqual(buildReasoningPatch(' none '), { reasoning_effort: 'none' });
     blockers: [{ title: '月面の灯り', id: 't_p1', status: 'todo' }, { title: "It's done", id: 't_p2', status: 'blocked' }],
   });
   assert.deepEqual(parseConflictDetail('Cannot move to \'ready\': blocked by parent(s) not done — ').blockers, []);
+  // Python !r switches to double quotes when a title contains an apostrophe.
+  const doubleQuoted = `Cannot move to 'ready': blocked by parent(s) not done — "Alice's Task" (t_p2, status=todo), '月面の灯り' (t_p1, status=ready)`;
+  assert.deepEqual(parseConflictDetail(doubleQuoted), {
+    raw: doubleQuoted, reason: 'parents', target: 'ready',
+    blockers: [{ title: "Alice's Task", id: 't_p2', status: 'todo' }, { title: '月面の灯り', id: 't_p1', status: 'ready' }],
+  });
   const unsat = "cannot move t_c1 to 'done': unsatisfied parent dependencies: t_p1 (ready), t_p2 (blocked); complete the parents first (done or archived)";
   assert.deepEqual(parseConflictDetail(unsat), {
     raw: unsat, reason: 'unsatisfied-parents', target: 'done',
@@ -334,8 +341,10 @@ assert.deepEqual(buildReasoningPatch(' none '), { reasoning_effort: 'none' });
   assert.notEqual(kanbanScopeKey(snap, 'a|b', 'c'), kanbanScopeKey(snap, 'a', 'b|c'));
   assert.equal(kanbanScopeKey(snap, '  ', ''), kanbanScopeKey(snap));
 
-  assert.equal(kanbanWritable({ devAttach: false, demo: true, writable: false }), true);
-  assert.equal(kanbanWritable({ devAttach: false, demo: false, writable: true }), true);
+  assert.equal(TEST_PROFILE_ONLY, false);
+  assert.equal(kanbanWritable({ devAttach: false, demo: true, writable: false }), true, 'demo stays writable');
+  assert.equal(kanbanWritable({ devAttach: false, demo: false, writable: true }), !TEST_PROFILE_ONLY,
+    'TEST_PROFILE_ONLY hides Kanban writes up front');
   assert.equal(kanbanWritable({ devAttach: false, demo: false, writable: false }), false);
   assert.equal(kanbanWritable({ devAttach: true, demo: false, writable: true }), false);
 

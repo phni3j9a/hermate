@@ -1,10 +1,12 @@
 // Pure Kanban UI logic (no React Native): local search + filter application,
 // peek-paging column math, schedule presets/parsing, create-stage selection,
 // priority steps, idempotency keys and Japanese error/conflict copy.
-import { KanbanConflict, type KanbanConflictDetail, type KanbanTaskPatch } from '../../hermes/kanban/kanban-api';
+import {
+  KanbanConflict, type KanbanConflictDetail, type KanbanTaskPatch, type NewKanbanTaskInput,
+} from '../../hermes/kanban/kanban-api';
 import { scheduledUntilFromReason } from '../../hermes/kanban/schedule';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
-import type { KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
+import type { KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { RUNNING, stageLabel } from '../../hermes/kanban/workflow';
 
 /** Filter value for cards with no assignee (`KanbanFilters.assignee`). */
@@ -157,16 +159,50 @@ export function schedulePresets(nowMs = Date.now()): SchedulePreset[] {
   ];
 }
 
-/** Epoch ms of a scheduled card: `scheduled_until` (seconds) first, else the SCHEDULED_UNTIL reason. */
-export function taskScheduledUntilMs(task: Pick<KanbanTask, 'scheduled_until' | 'latest_summary'>): number | null {
+const latestStageEvent = (
+  events: readonly KanbanEvent[] | null | undefined,
+  kind: 'blocked' | 'scheduled',
+): { found: boolean; reason: string | null } => {
+  if (!events?.length) return { found: false, reason: null };
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.kind !== kind) continue;
+    const rawReason = event.payload && typeof event.payload.reason === 'string' ? event.payload.reason : '';
+    const reason = rawReason.trim();
+    return { found: true, reason: reason || null };
+  }
+  return { found: false, reason: null };
+};
+
+/**
+ * Epoch ms of a scheduled card (only while `status === 'scheduled'`):
+ * `scheduled_until` (seconds) first, then the latest `scheduled` event's
+ * `payload.reason`, else the legacy `latest_summary` marker.
+ */
+export function taskScheduledUntilMs(
+  task: Pick<KanbanTask, 'status' | 'scheduled_until' | 'latest_summary'>,
+  events?: readonly KanbanEvent[] | null,
+): number | null {
+  if (task.status !== 'scheduled') return null;
   if (typeof task.scheduled_until === 'number' && Number.isFinite(task.scheduled_until) && task.scheduled_until > 0) {
     return task.scheduled_until * 1000;
   }
+  const event = latestStageEvent(events, 'scheduled');
+  if (event.found) return scheduledUntilFromReason(event.reason);
   return scheduledUntilFromReason(task.latest_summary);
 }
 
-/** Short blocked reason Hermes hands back through the latest run summary. */
-export function taskBlockedReason(task: Pick<KanbanTask, 'latest_summary'>): string | null {
+/**
+ * Short blocked reason (only while `status === 'blocked'`): the latest
+ * `blocked` event's `payload.reason` wins over the newest run summary.
+ */
+export function taskBlockedReason(
+  task: Pick<KanbanTask, 'status' | 'latest_summary'>,
+  events?: readonly KanbanEvent[] | null,
+): string | null {
+  if (task.status !== 'blocked') return null;
+  const event = latestStageEvent(events, 'blocked');
+  if (event.found) return event.reason;
   const summary = (task.latest_summary ?? '').trim();
   return summary || null;
 }
@@ -232,6 +268,27 @@ export function createIdempotencyKey(nowMs = Date.now()): string {
       return (c === 'x' ? n : (n & 3) | 8).toString(16);
     });
   return `kanban-${nowMs.toString(36)}-${uuid}`;
+}
+
+/** Fingerprint of a create input minus its idempotency key (retry-rotation unit). */
+export function createPayloadSignature(input: NewKanbanTaskInput): string {
+  const { idempotencyKey: _ignored, ...rest } = input;
+  return JSON.stringify(rest);
+}
+
+/**
+ * After an uncertain POST failure, keep the idempotency key for an unchanged
+ * resubmit (lost-response retry dedupes) and rotate it once the payload changed.
+ */
+export function retryIdempotencyKey(
+  current: string,
+  failedSignature: string | null,
+  signature: string,
+  makeKey: () => string = createIdempotencyKey,
+): string {
+  if (!current) return makeKey();
+  if (failedSignature !== null && failedSignature !== signature) return makeKey();
+  return current;
 }
 
 /** What the move sheet hands back for one status transition. */
@@ -387,7 +444,11 @@ export function conflictText(conflict: KanbanConflictDetail, workflow?: KanbanWo
       head = conflict.raw ? `操作できませんでした。${conflict.raw}` : '操作できませんでした。';
   }
   const blockers = conflict.blockers ?? [];
-  return blockers.length ? `${head}\n${blockers.map((b) => blockerLine(b, workflow)).join('\n')}` : head;
+  if (blockers.length) return `${head}\n${blockers.map((b) => blockerLine(b, workflow)).join('\n')}`;
+  if ((conflict.reason === 'parents' || conflict.reason === 'unsatisfied-parents') && conflict.raw) {
+    return `${head}\n${conflict.raw}`;
+  }
+  return head;
 }
 
 type ErrorLike = {

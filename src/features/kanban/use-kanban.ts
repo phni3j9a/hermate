@@ -147,10 +147,10 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       let stored = boardRef.current || explicitBoard;
       if (!preparedRef.current) {
         const fromStore = await loadKanbanBoard(AsyncStorage, snapshot, scopeProfile).catch(() => '');
+        if (n !== seq.current || owner !== currentAccount()) return;
         stored = explicitBoard || fromStore || '';
         preparedRef.current = true;
       }
-      if (n !== seq.current || owner !== currentAccount()) return;
       const boardsRes = await api.fetchBoards();
       if (n !== seq.current || owner !== currentAccount()) return;
       const list = Array.isArray(boardsRes.boards) ? boardsRes.boards : [];
@@ -162,9 +162,23 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       } else if (list.length && !has(chosen)) {
         chosen = has(boardsRes.current) ? boardsRes.current : list[0]?.slug ?? '';
       }
+      const boardChanged = chosen !== boardRef.current;
+      if (boardChanged) {
+        // Drop the previous board's cards/loaded flag before any await so stale
+        // cards can never be acted on against the new effective board.
+        boardRef.current = chosen;
+        boardLoadedRef.current = false;
+        setBoardSlug(chosen);
+        setBoardData(null);
+        setConflict(null);
+        setError(null);
+        setNotice(null);
+        setState('loading');
+      }
       let nextFilters = filtersRef.current;
-      if (needFiltersRef.current || chosen !== boardRef.current) {
+      if (needFiltersRef.current || boardChanged) {
         const loaded = await loadKanbanFilters(AsyncStorage, snapshot, scopeProfile, chosen).catch(() => emptyKanbanFilters());
+        if (n !== seq.current || owner !== currentAccount()) return;
         const presetKey = `${scopeKey}|${chosen}|${presetAssignee}`;
         if (presetAssignee && appliedPresetRef.current !== presetKey) {
           appliedPresetRef.current = presetKey;
@@ -285,7 +299,9 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       await load();
       return result;
     } catch (e) {
-      recordFailure(e);
+      // An uncertain POST failure may still have created the task server-side.
+      recordFailure(e, false);
+      await load();
       throw e;
     }
   }, [api, load, recordFailure]);

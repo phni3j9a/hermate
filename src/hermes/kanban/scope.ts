@@ -2,7 +2,7 @@
 // (query caches, selected board, filters) and tiny AsyncStorage-shaped helpers
 // for the persisted board + filter selection. Pure TS: the caller hands in
 // AsyncStorage, so bun tests use a Map and no React Native module is imported.
-import type { HermesSnapshot } from '../transport/client';
+import { TEST_PROFILE_ONLY, type HermesSnapshot } from '../transport/client';
 import { scopeOf, scopedKey } from '../../storage/account-scope';
 
 export type KanbanScopeSnapshot = Pick<
@@ -34,9 +34,10 @@ export function kanbanScopeKey(s: KanbanScopeSnapshot, profile?: string | null, 
     .map((part) => encodeURIComponent(part)).join('|');
 }
 
-/** Whether the connection can attempt Kanban writes (demo or a writable real session, not dev-attach). */
+/** Whether Kanban writes are allowed up front (demo or a writable real session;
+ * not dev-attach, and not the TEST_PROFILE_ONLY HTTP write guard). */
 export function kanbanWritable(s: Pick<HermesSnapshot, 'devAttach' | 'demo' | 'writable'>): boolean {
-  return !s.devAttach && (s.demo || s.writable);
+  return !s.devAttach && (s.demo || (s.writable && !TEST_PROFILE_ONLY));
 }
 
 // ---------------------------------------------------------------- persisted view selection

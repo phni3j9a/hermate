@@ -368,9 +368,9 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   if (task) {
     const text = (task.body ?? '').trim();
     const isBlocked = task.status === 'blocked';
-    const blocked = isBlocked ? (taskBlockedReason(task) ?? '理由は書かれていません。') : null;
-    const scheduledMs = taskScheduledUntilMs(task);
-    const showScheduledRow = task.status === 'scheduled' || (scheduledMs !== null && !isBlocked);
+    const blocked = isBlocked ? (taskBlockedReason(task, detail?.events) ?? '理由は書かれていません。') : null;
+    const scheduledMs = taskScheduledUntilMs(task, detail?.events);
+    const showScheduledRow = task.status === 'scheduled';
     const createdText = task.created_at ? formatTaskTime(task.created_at) : '';
     const startedText = task.started_at ? formatTaskTime(task.started_at) : '';
     const completedText = task.completed_at ? formatTaskTime(task.completed_at) : '';
@@ -412,11 +412,6 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             <View style={{ padding: 12, gap: 4 }}>
               <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.red }}>ブロック中</Text>
               <Text selectable style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg }}>{blocked}</Text>
-              {scheduledMs !== null ? (
-                <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                  予定 {formatTaskTime(Math.floor(scheduledMs / 1000))}
-                </Text>
-              ) : null}
             </View>
           </Card>
         ) : null}
@@ -554,7 +549,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             {assigneeError ? <Notice tone="error" text={assigneeError} /> : null}
             <View accessibilityRole="radiogroup" accessibilityLabel="担当"
               style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-              <ChoiceRow title="未割当" subtitle="割り当てるまで実行されません"
+              <ChoiceRow title="未割当" subtitle="Ready では既定の担当が割り当てられる場合があります"
                 selected={(task?.assignee ?? '').trim() === ''}
                 leading={<View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
                   <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>

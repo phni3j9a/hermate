@@ -159,7 +159,7 @@ const BASE = '/api/plugins/kanban';
   // Follow-up PATCH because POST returned ready while 'todo' was chosen.
   assert.equal(f.calls[1]?.method, 'PATCH');
   assert.deepEqual(f.calls[1]?.body, { status: 'todo' });
-  // The follow-up reset the debounce: exactly one pending 400 ms timer.
+  // Only the successful follow-up schedules the 400 ms nudge: one pending timer.
   assert.equal(timer.pending.size, 1);
   assert.equal([...timer.pending.values()][0]?.ms, 400);
   assert(timer.run());
@@ -180,6 +180,7 @@ const BASE = '/api/plugins/kanban';
   const f = fake({
     [`POST ${BASE}/tasks?board=library`]: { task: created, warning: 'ディスパッチャが動いていません' },
     [`PATCH ${BASE}/tasks/t_sched?board=library`]: { task: scheduled },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [] },
   });
   const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
   const result = await api.createTask({ title: '夜の点検', stage: 'scheduled', scheduledUntil: when });
@@ -193,8 +194,11 @@ const BASE = '/api/plugins/kanban';
   assert.equal(parseScheduledMarker(reason).deadline, when.getTime());
   assert.equal(timer.pending.size, 1);
   api.dispose();
-  assert.equal(timer.pending.size, 0, 'dispose cancels the pending dispatch');
+  await Bun.sleep(0);
+  assert.equal(timer.pending.size, 0, 'dispose clears the pending timer');
   assert(!timer.run());
+  assert.equal(f.calls.at(-1)?.method, 'POST');
+  assert.equal(f.calls.at(-1)?.path, `${BASE}/dispatch?board=library`, 'dispose flushes the pending dispatch');
 }
 
 {
@@ -211,20 +215,23 @@ const BASE = '/api/plugins/kanban';
 }
 
 {
-  // POST succeeded, follow-up PATCH failed (409): keep the created task + error + pending stage; retry works.
+  // POST succeeded, follow-up PATCH failed (409): keep the created task + error + pending stage;
+  // no nudge on the failed follow-up; retry() pins the original board and nudges on success.
   const timer = manualTimer();
   const created = task({ id: 't_keep', status: 'todo' });
   const blockerDetail = "Cannot move to 'ready': blocked by parent(s) not done — '親タスク' (t_p1, status=todo)";
   let patchAttempts = 0;
+  let selected = 'library';
   const f = fake({
-    [`POST ${BASE}/tasks?board=library`]: { task: created },
+    [`POST ${BASE}/tasks?board=library`]: () => { selected = 'other'; return { task: created }; },
     [`PATCH ${BASE}/tasks/t_keep?board=library`]: () => {
       patchAttempts++;
       if (patchAttempts === 1) throw httpError(409, blockerDetail);
       return { task: task({ id: 't_keep', status: 'ready' }) };
     },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [] },
   });
-  const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
+  const api = createKanbanApi(f.client, { board: () => selected, timer: timer.timer });
   const result = await api.createTask({ title: '子タスク', stage: 'ready', parents: ['t_p1'] });
   assert.equal(result.created.id, 't_keep');
   assert.equal(result.created.status, 'todo');
@@ -236,13 +243,21 @@ const BASE = '/api/plugins/kanban';
   assert.equal(result.error?.detail, blockerDetail);
   assert.deepEqual(result.error?.blockers, [{ title: '親タスク', id: 't_p1', status: 'todo' }]);
   assert.equal((result.error as KanbanConflict).conflict.reason, 'parents');
-  assert.equal(timer.pending.size, 1, 'the POST success still nudged the dispatcher');
+  assert.equal(timer.pending.size, 0, 'a failed follow-up does not nudge the dispatcher');
+  assert(!timer.run());
   // Retrying only the follow-up PATCH succeeds without re-POSTing the card.
   assert(result.retry);
   const retried = await result.retry!();
   assert.equal(retried.status, 'ready');
   assert.equal(patchAttempts, 2);
+  assert.equal(f.calls.filter((c) => c.method === 'PATCH').every((c) => c.path === `${BASE}/tasks/t_keep?board=library`), true,
+    'follow-up PATCH and retry stay pinned to the board the create started on');
   assert.equal(f.calls.filter((c) => c.method === 'POST' && c.path.startsWith(`${BASE}/tasks`)).length, 1);
+  assert.equal(timer.pending.size, 1, 'retry nudges after the PATCH succeeds');
+  assert(timer.run());
+  await Bun.sleep(0);
+  assert.equal(f.calls.at(-1)?.method, 'POST');
+  assert.equal(f.calls.at(-1)?.path, `${BASE}/dispatch?board=library`);
   api.dispose();
 }
 
@@ -310,6 +325,38 @@ const BASE = '/api/plugins/kanban';
   assert.equal(f2.calls.at(-1)?.init?.body, undefined);
   assert.equal(timer.pending.size, 1);
   api.dispose(); api3.dispose();
+}
+
+{
+  // Writes pin their board for the debounced dispatch: debounce is per board
+  // slug, a switch within 400 ms still dispatches the written board, and
+  // dispose flushes every pending nudge.
+  const timer = manualTimer();
+  const t1 = task({ id: 't_a' });
+  let selected = 'library';
+  const f = fake({
+    [`PATCH ${BASE}/tasks/t_a?board=library`]: { task: t1 },
+    [`PATCH ${BASE}/tasks/t_a?board=other`]: { task: t1 },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [] },
+    [`POST ${BASE}/dispatch?board=other`]: { spawned: [] },
+  });
+  const api = createKanbanApi(f.client, { board: () => selected, timer: timer.timer });
+  await api.patchTask('t_a', { priority: 1 });
+  selected = 'other';
+  await api.patchTask('t_a', { priority: 2 });
+  assert.equal(timer.pending.size, 2, 'debounce is per board slug');
+  selected = 'third';
+  assert(timer.run(), 'library timer fires');
+  await Bun.sleep(0);
+  assert.equal(f.calls.filter((c) => c.method === 'POST').at(-1)?.path, `${BASE}/dispatch?board=library`);
+  api.dispose();
+  await Bun.sleep(0);
+  assert.equal(timer.pending.size, 0, 'dispose flushes the remaining board timer');
+  assert(!timer.run());
+  assert.deepEqual(
+    f.calls.filter((c) => c.method === 'POST').map((c) => c.path),
+    [`${BASE}/dispatch?board=library`, `${BASE}/dispatch?board=other`],
+  );
 }
 
 {

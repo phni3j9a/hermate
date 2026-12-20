@@ -19,8 +19,8 @@ import { fontStyle, useTheme } from '../../theme';
 import { Field, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import {
-  REASONING_EFFORT_OPTIONS, autoAssigneeName, createIdempotencyKey, createStages, defaultCreateStage,
-  describeKanbanFailure, validateDateTimeInput,
+  REASONING_EFFORT_OPTIONS, autoAssigneeName, createIdempotencyKey, createPayloadSignature, createStages,
+  defaultCreateStage, describeKanbanFailure, retryIdempotencyKey, validateDateTimeInput,
 } from './kanban-logic';
 import {
   BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, useAgentName, WarnCallout,
@@ -87,6 +87,7 @@ export function NewTaskSheet({
   const [pendingError, setPendingError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const idKeyRef = useRef('');
+  const failedPayloadRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
   const retryingRef = useRef(false);
 
@@ -109,6 +110,7 @@ export function NewTaskSheet({
     setBusy(false); setError(null); setFieldError(null);
     setPending(null); setPendingError(null); setRetrying(false);
     sendingRef.current = false; retryingRef.current = false;
+    failedPayloadRef.current = null;
     idKeyRef.current = createIdempotencyKey();
     void loadOptionsRef.current();
   }, [visible]);
@@ -123,6 +125,8 @@ export function NewTaskSheet({
   const parentOptions = useMemo(() => boardTasks.filter((t) => t.status !== 'archived'), [boardTasks]);
   const defaultAgent = autoAssigneeName(orchestration, profiles);
   const effectiveAssignee = autoAssign ? defaultAgent : assignee.trim();
+  const orchestrationDefault = (orchestration?.default_assignee ?? '').trim()
+    || (orchestration?.resolved_default_assignee ?? '').trim();
   const stages = useMemo(() => { const list = createStages(workflow); return list.length ? list : ['triage', 'todo']; }, [workflow]);
   const modelChoices = useMemo(() => {
     const providers = modelOptions ?? [];
@@ -151,7 +155,6 @@ export function NewTaskSheet({
       workspaceKind,
       workspacePath: workspaceKind !== 'scratch' && workspacePath.trim() ? workspacePath.trim() : undefined,
       parents,
-      idempotencyKey: idKeyRef.current || createIdempotencyKey(),
       skills: skills.split(/[,、]/).map((s) => s.trim()).filter(Boolean),
       goalMode,
       reasoningEffort: reasoningEffort || undefined,
@@ -194,11 +197,17 @@ export function NewTaskSheet({
       input.providerOverride = providerOverride || undefined;
     }
     if (!input.skills?.length) delete input.skills;
+    // Unchanged resubmit after an uncertain POST keeps the key (lost-response
+    // dedupe); editing any field rotates it so a changed task is created.
+    const signature = createPayloadSignature(input);
+    idKeyRef.current = retryIdempotencyKey(idKeyRef.current, failedPayloadRef.current, signature);
+    input.idempotencyKey = idKeyRef.current;
 
     sendingRef.current = true;
     setBusy(true);
     try {
       const result = await onCreate(input);
+      failedPayloadRef.current = null;
       if (result.error) {
         setPending(result);
         setPendingError(describeKanbanFailure(result.error, workflow));
@@ -208,6 +217,7 @@ export function NewTaskSheet({
       setBusy(false);
       onClose();
     } catch (e) {
+      failedPayloadRef.current = signature;
       setError(describeKanbanFailure(e, workflow));
     } finally {
       sendingRef.current = false;
@@ -239,7 +249,7 @@ export function NewTaskSheet({
         <View style={{ gap: 10, paddingTop: 6, paddingBottom: 8 }}>
           <Notice tone="error" text={pendingError ?? '移動できませんでした'} />
           <Note icon="info">
-            {`タスクは作成されました（ID: ${pending.created.id}）。ボードには表示されています。移動だけ再試行できます。`}
+            {`タスクは作成されました（ID: ${pending.created.id}）。現在のステータスは「${stageLabel(pending.created.status, workflow)}」です。担当や既定の担当がいれば、このままワーカーが実行することがあります。ボードには表示されています。移動だけ再試行できます。`}
           </Note>
           {pending.warning ? <Note icon="info">{pending.warning}</Note> : null}
         </View>
@@ -256,7 +266,16 @@ export function NewTaskSheet({
     ? <WarnCallout title="Ready に割り当てて作成します">{`「${nameOf(effectiveAssignee)}」がすぐに実行を始めます。`}</WarnCallout>
     : null;
   const readyUnassigned = stage === 'ready' && !effectiveAssignee
-    ? <Note icon="info">担当を割り当てるまで実行されません。</Note>
+    ? (
+      <WarnCallout title="Ready に担当なしで作成します">
+        {orchestrationDefault
+          ? `ディスパッチャが既定の担当「${nameOf(orchestrationDefault)}」を割り当てて実行します。`
+          : '担当を割り当てるか、既定の担当を設定するまで実行されません。'}
+      </WarnCallout>
+    )
+    : null;
+  const todoPromotion = stage === 'todo'
+    ? <Note icon="info">未完了の親タスクがなければ、ディスパッチャが Ready に移します。</Note>
     : null;
 
   return (
@@ -293,6 +312,7 @@ export function NewTaskSheet({
                 {stageHelp(stage) ? <Note icon="info">{stageHelp(stage)}</Note> : null}
                 {readyWarning}
                 {readyUnassigned}
+                {todoPromotion}
               </View>
 
               <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -305,7 +325,7 @@ export function NewTaskSheet({
               {!autoAssign ? (
                 <View accessibilityRole="radiogroup" accessibilityLabel="担当"
                   style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-                  <ChoiceRow title="未割当" subtitle="割り当てるまで実行されません" selected={assignee === ''}
+                  <ChoiceRow title="未割当" subtitle="Ready では既定の担当が割り当てられる場合があります" selected={assignee === ''}
                     leading={<View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
                       <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
                     </View>}

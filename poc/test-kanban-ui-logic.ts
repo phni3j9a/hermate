@@ -3,18 +3,19 @@
 import assert from 'node:assert/strict';
 import {
   REASONING_EFFORT_OPTIONS, assigneeMatches, autoAssigneeName, columnIndexAtOffset, columnOffsetFor,
-  columnWidthFor, conflictText, createIdempotencyKey, createStages, defaultAssigneeName, defaultCreateStage,
-  describeKanbanFailure, filterKanbanTasks, formatDateTimeInput, formatScheduleShort, formatTaskTime,
+  columnWidthFor, conflictText, createIdempotencyKey, createPayloadSignature, createStages, defaultAssigneeName,
+  defaultCreateStage, describeKanbanFailure, filterKanbanTasks, formatDateTimeInput, formatScheduleShort, formatTaskTime,
   hasActiveFilters, isValidCreateStage, matchesTaskQuery, openTaskCount, overrideDraftFromTask, overridePatch,
-  parseDateTimeInput, pillScrollX, reasoningEffortLabel, schedulePresets, shortTaskId, stageMovePatch, stepPriority,
-  taskBlockedReason, taskScheduledUntilMs, titleBodyPatch, UNASSIGNED_FILTER, validateDateTimeInput,
+  parseDateTimeInput, pillScrollX, reasoningEffortLabel, retryIdempotencyKey, schedulePresets, shortTaskId,
+  stageMovePatch, stepPriority, taskBlockedReason, taskScheduledUntilMs, titleBodyPatch, UNASSIGNED_FILTER,
+  validateDateTimeInput,
 } from '../src/features/kanban/kanban-logic';
 import {
   KanbanConflict, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, buildPatchBody,
 } from '../src/hermes/kanban/kanban-api';
 import { buildScheduleBlockReason } from '../src/hermes/kanban/schedule';
 import { DEFAULT_WORKFLOW, fallbackWorkflow, normalizeWorkflow } from '../src/hermes/kanban/workflow';
-import type { KanbanTask } from '../src/hermes/kanban/types';
+import type { KanbanEvent, KanbanTask } from '../src/hermes/kanban/types';
 
 const task = (over: Partial<KanbanTask> & { id: string; title: string }): KanbanTask => ({
   id: over.id, title: over.title, body: over.body ?? null, assignee: over.assignee ?? null,
@@ -115,12 +116,38 @@ assert.deepEqual(validateDateTimeInput('2026-10-14 09:00', wedMorning), { ok: fa
 assert.deepEqual(validateDateTimeInput('2026-10-14 10:00', wedMorning), { ok: false, error: '未来の日時を指定してください' });
 assert.deepEqual(validateDateTimeInput('2026-10-14 10:01', wedMorning), { ok: true, at: new Date(2026, 9, 14, 10, 1).getTime() });
 
-assert.equal(taskScheduledUntilMs({ scheduled_until: 1760000000, latest_summary: null }), 1760000000 * 1000);
+assert.equal(taskScheduledUntilMs({ status: 'scheduled', scheduled_until: 1760000000, latest_summary: null }), 1760000000 * 1000);
 const markerAt = new Date(2026, 9, 14, 7, 30, 0, 0);
-assert.equal(taskScheduledUntilMs({ latest_summary: buildScheduleBlockReason(markerAt), scheduled_until: null }), markerAt.getTime());
-assert.equal(taskScheduledUntilMs({ latest_summary: 'just text', scheduled_until: null }), null);
-assert.equal(taskBlockedReason({ latest_summary: '  会場の予約を確認してください  ' }), '会場の予約を確認してください');
-assert.equal(taskBlockedReason({ latest_summary: null }), null);
+assert.equal(taskScheduledUntilMs({ status: 'scheduled', latest_summary: buildScheduleBlockReason(markerAt), scheduled_until: null }), markerAt.getTime());
+assert.equal(taskScheduledUntilMs({ status: 'scheduled', latest_summary: 'just text', scheduled_until: null }), null);
+assert.equal(taskScheduledUntilMs({ status: 'ready', scheduled_until: 1760000000, latest_summary: buildScheduleBlockReason(markerAt) }), null,
+  'a lingering schedule is hidden outside scheduled');
+assert.equal(taskBlockedReason({ status: 'blocked', latest_summary: '  会場の予約を確認してください  ' }), '会場の予約を確認してください');
+assert.equal(taskBlockedReason({ status: 'blocked', latest_summary: null }), null);
+assert.equal(taskBlockedReason({ status: 'ready', latest_summary: '古いブロック理由' }), null,
+  'a lingering block reason is hidden outside blocked');
+{
+  const events = (kind: string, reason: string | null, id: number): KanbanEvent => ({
+    id, task_id: 't', kind, payload: { reason }, created_at: id, run_id: null,
+  });
+  const oldMarker = new Date(2026, 8, 1, 7, 30, 0, 0);
+  assert.equal(taskScheduledUntilMs(
+    { status: 'scheduled', scheduled_until: null, latest_summary: buildScheduleBlockReason(oldMarker) },
+    [events('scheduled', buildScheduleBlockReason(markerAt), 1)],
+  ), markerAt.getTime(), 'the latest scheduled event reason wins over latest_summary');
+  assert.equal(taskScheduledUntilMs(
+    { status: 'scheduled', scheduled_until: null, latest_summary: buildScheduleBlockReason(oldMarker) },
+    [events('scheduled', null, 1)],
+  ), null, 'a latest scheduled event without a marker does not fall back to a stale summary');
+  assert.equal(taskBlockedReason(
+    { status: 'blocked', latest_summary: '古い理由' },
+    [events('blocked', '最初の理由', 1), events('unblocked', null, 2), events('blocked', ' 最新の理由 ', 3)],
+  ), '最新の理由');
+  assert.equal(taskBlockedReason(
+    { status: 'blocked', latest_summary: '古い理由' },
+    [events('blocked', null, 1)],
+  ), null, 'a latest blocked event without a reason does not reuse a stale summary');
+}
 
 // ---------------------------------------------------------------- create stage + helpers
 
@@ -164,6 +191,17 @@ assert.deepEqual(stageMovePatch({ status: 'ready', completionNote: 'x' }), { sta
 const key1 = createIdempotencyKey(1000), key2 = createIdempotencyKey(1000);
 assert.notEqual(key1, key2);
 assert(key1.startsWith('kanban-') && key1.length > 12);
+{
+  const sig = createPayloadSignature({ title: 'アイデア', stage: 'triage', idempotencyKey: 'k1' });
+  assert.equal(sig, createPayloadSignature({ title: 'アイデア', stage: 'triage', idempotencyKey: 'k2' }));
+  assert.notEqual(sig, createPayloadSignature({ title: '別の案', stage: 'triage', idempotencyKey: 'k1' }));
+  let made = 0;
+  const make = () => `key-${++made}`;
+  assert.equal(retryIdempotencyKey('k1', null, sig, make), 'k1', 'first submit keeps the open key');
+  assert.equal(retryIdempotencyKey('k1', sig, sig, make), 'k1', 'unchanged resubmit keeps the key for dedupe');
+  assert.equal(retryIdempotencyKey('k1', sig, 'changed', make), 'key-1', 'editing after a failed POST rotates the key');
+  assert.equal(retryIdempotencyKey('', null, sig, make), 'key-2', 'empty key is generated');
+}
 
 // ---------------------------------------------------------------- detail helpers / orchestration default
 
@@ -244,6 +282,15 @@ const reassign = new KanbanConflict('cannot reassign t_r1: currently running (cl
 assert.equal(conflictText(reassign.conflict, DEFAULT_WORKFLOW), '実行中のタスクの担当は変更できません。');
 const unknown = new KanbanConflict('something odd');
 assert.equal(conflictText(unknown.conflict, DEFAULT_WORKFLOW), '操作できませんでした。something odd');
+const apostrophe = new KanbanConflict(`Cannot move to 'ready': blocked by parent(s) not done — "Alice's Task" (t_p1, status=todo)`);
+assert.equal(conflictText(apostrophe.conflict, DEFAULT_WORKFLOW),
+  '「Ready」へ移動できません。親タスクが未完了です。\n・Alice\'s Task（ID: t_p1、状態: Todo）');
+const unparsedParents = new KanbanConflict("Cannot move to 'ready': blocked by parent(s) not done — ???");
+assert.equal(conflictText(unparsedParents.conflict, DEFAULT_WORKFLOW),
+  "「Ready」へ移動できません。親タスクが未完了です。\nCannot move to 'ready': blocked by parent(s) not done — ???",
+  'unparseable blockers still show the raw server detail');
+const unparsedUnsat = new KanbanConflict("cannot move t_c1 to 'done': unsatisfied parent dependencies: ???; complete the parents first (done or archived)");
+assert.match(conflictText(unparsedUnsat.conflict, DEFAULT_WORKFLOW), /unsatisfied parent dependencies: \?\?\?/);
 
 assert.equal(describeKanbanFailure(parents, DEFAULT_WORKFLOW), conflictText(parents.conflict, DEFAULT_WORKFLOW));
 assert.equal(describeKanbanFailure(new KanbanRequestError('completion blocked: t_x has no result or summary evidence', 400), DEFAULT_WORKFLOW),

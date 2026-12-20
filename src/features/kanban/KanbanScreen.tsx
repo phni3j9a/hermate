@@ -69,6 +69,25 @@ export function KanbanScreen({ navigation, route }: Props) {
   const pillViewport = useRef(0);
   const [listHeight, setListHeight] = useState(0);
 
+  // Effective board slug changed (switch or vanished-board fallback): close
+  // sheets and reset search / column paging so nothing stale is acted on.
+  const slugRef = useRef(boardSlug);
+  useEffect(() => {
+    if (slugRef.current === boardSlug) return;
+    slugRef.current = boardSlug;
+    setQuery('');
+    setActiveIndex(0);
+    setNewOpen(false);
+    setMoveOpen(false);
+    setMoveTask(null);
+    setFilterOpen(false);
+    setBoardMenu((m) => ({ ...m, open: false }));
+    setMenu((m) => ({ ...m, open: false }));
+    programmaticRef.current = false;
+    columnsRef.current?.scrollToOffset({ offset: 0, animated: false });
+    pillScrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+  }, [boardSlug]);
+
   const allTasks = useMemo(() => board?.columns.flatMap((c) => c.tasks) ?? [], [board]);
   const columnKeys = useMemo(() => {
     const keys = workflow.columns.map((c) => c.key);

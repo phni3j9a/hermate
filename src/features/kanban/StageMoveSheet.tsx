@@ -104,13 +104,18 @@ export function StageMoveSheet({ visible, task, workflow, onClose, onMove }: Sta
     void run(chosen, move);
   };
 
+  const close = () => {
+    if (busyRef.current !== null || busy !== null) return;
+    onClose();
+  };
+
   const labels: Record<string, string> = {
     scheduled: 'スケジュールする', blocked: 'ブロックする', done: '完了にする',
   };
   const sub = { ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 } as const;
 
   return (
-    <KeyboardSheet visible={visible} onClose={onClose} title="タスクを移動">
+    <KeyboardSheet visible={visible} onClose={close} title="タスクを移動">
       <ScrollView style={{ maxHeight: Math.max(140, Math.min(height * 0.58, height - keyboard - 190)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 10, paddingTop: 4, paddingBottom: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
