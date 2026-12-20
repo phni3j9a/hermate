@@ -105,6 +105,70 @@ const learningHttpError = (status: number, detail: string) =>
 const demoCompareIds = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const demoFormatInt = (n: number): string => String(Math.trunc(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
+export type DemoGraphEdge = { source: string; target: string };
+
+/** `agent/learning_graph.py _tokenize`: lowercase ASCII alphanumerics, keeping tokens of 3+ chars. */
+export function tokenizeLikeServer(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length >= 3));
+}
+
+/**
+ * `agent/learning_graph.py _memory_skill_edges`: per memory card, score every skill by
+ * name-substring bonus 6 plus overlapping name tokens (the skill name is tokenized, not
+ * the text); keep score > 0, sort by (-score, name) with plain code-unit order, top 4.
+ * `text` is the card's `title\nbody` (body already sliced to 1,200 code points like the
+ * server's `chunk[:1200]`).
+ */
+export function memorySkillEdges(
+  cards: readonly { id: string; title: string; body: string }[],
+  skills: readonly { name: string }[],
+): DemoGraphEdge[] {
+  const edges: DemoGraphEdge[] = [];
+  const skillMeta = skills.map((skill) => ({
+    name: skill.name,
+    tokens: tokenizeLikeServer(skill.name),
+    nameLower: skill.name.toLowerCase(),
+  }));
+  for (const card of cards) {
+    const text = `${card.title}\n${card.body}`.toLowerCase();
+    const textTokens = tokenizeLikeServer(text);
+    const scored = skillMeta
+      .map((skill) => {
+        let overlap = 0;
+        for (const token of skill.tokens) if (textTokens.has(token)) overlap++;
+        const score = (text.includes(skill.nameLower) ? 6 : 0) + overlap;
+        return { name: skill.name, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || demoCompareIds(a.name, b.name))
+      .slice(0, 4);
+    for (const { name } of scored) edges.push({ source: card.id, target: name });
+  }
+  return edges;
+}
+
+/**
+ * `agent/learning_graph.py build_edges`: undirected declared related_skills links where
+ * both endpoints exist (target != self), deduped as sorted name pairs in first-seen order.
+ */
+export function buildSkillEdges(skills: readonly Pick<DemoLearningSkillFixture, 'name' | 'related'>[]): DemoGraphEdge[] {
+  const present = new Set(skills.map((skill) => skill.name));
+  const seen = new Set<string>();
+  const edges: DemoGraphEdge[] = [];
+  for (const skill of skills) {
+    for (const target of skill.related) {
+      if (!present.has(target) || target === skill.name) continue;
+      const a = demoCompareIds(skill.name, target) <= 0 ? skill.name : target;
+      const b = a === skill.name ? target : skill.name;
+      const key = `${a}\u0000${b}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push({ source: a, target: b });
+    }
+  }
+  return edges;
+}
+
 /** Demo-only 12-hex content fingerprint (stands in for the server's sha256[:12] memory id part). */
 function demoMemoryFingerprint(content: string): string {
   let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
@@ -209,7 +273,7 @@ export class DemoBackend {
         memory: [...(memory?.memory ?? [])],
         profile: [...(memory?.profile ?? [])],
         skills: (memory?.skills ?? []).map((skill) => ({
-          ...skill, related: [...skill.related], keywords: [...skill.keywords],
+          ...skill, related: [...skill.related],
         })),
       });
     }
@@ -645,34 +709,8 @@ export class DemoBackend {
 
   private learningGraphPayload(state: DemoMemoryState) {
     const cards = demoLearningCards(state);
-    const presentSkills = new Set(state.skills.map((skill) => skill.name));
-    const skillEdges: { source: string; target: string }[] = [];
-    const seenSkillEdges = new Set<string>();
-    for (const skill of state.skills) {
-      for (const target of skill.related) {
-        if (!presentSkills.has(target) || target === skill.name) continue;
-        const a = demoCompareIds(skill.name, target) <= 0 ? skill.name : target;
-        const b = a === skill.name ? target : skill.name;
-        const key = `${a}\u0000${b}`;
-        if (seenSkillEdges.has(key)) continue;
-        seenSkillEdges.add(key);
-        skillEdges.push({ source: a, target: b });
-      }
-    }
-    const memoryEdges: { source: string; target: string }[] = [];
-    for (const card of cards) {
-      const text = `${card.title}\n${card.body}`;
-      const scored = state.skills
-        .map((skill) => ({
-          skill,
-          score: skill.keywords.reduce((sum, keyword) => sum + (keyword && text.includes(keyword) ? 1 : 0), 0)
-            + (text.includes(skill.name) ? 6 : 0),
-        }))
-        .filter((entry) => entry.score > 0)
-        .sort((a, b) => b.score - a.score || demoCompareIds(a.skill.name, b.skill.name))
-        .slice(0, 4);
-      for (const { skill } of scored) memoryEdges.push({ source: card.id, target: skill.name });
-    }
+    const skillEdges = buildSkillEdges(state.skills);
+    const memoryEdges = memorySkillEdges(cards, state.skills);
     const counts = new Map<string, number>();
     for (const skill of state.skills) counts.set(skill.category, (counts.get(skill.category) ?? 0) + 1);
     if (cards.length) counts.set('memory', cards.length);

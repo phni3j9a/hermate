@@ -2,7 +2,7 @@
 // disambiguation, document load/save contract, id-after-save, the test-profile HTTP write
 // guard and the demo backend round-trip (including over-limit saves); no network.
 import assert from 'node:assert/strict';
-import { DemoBackend } from '../src/hermes/demo/backend';
+import { DemoBackend, buildSkillEdges, memorySkillEdges, tokenizeLikeServer } from '../src/hermes/demo/backend';
 import { memoryFixtures } from '../src/hermes/demo/data';
 import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, saveFailureText } from '../src/features/documents/document-logic';
 import {
@@ -707,6 +707,86 @@ for (const [path, body] of [
     { id: 'memory:memory:0:aaa', content: '更新', profile: TEST_PROFILE });
   await assert.rejects(saveMemoryDocument(guarded, 'default', 'memory:memory:0:aaa', '更新'), /Test authority required/);
   assert.equal(httpCalls.length, 1, 'a non-test profile write is refused before the request');
+}
+
+// ---------------------------------------------------------------- demo graph edges match agent/learning_graph.py
+{
+  // _tokenize: lowercase ASCII alphanumerics split on non [a-z0-9], tokens < 3 chars dropped
+  assert.deepEqual([...tokenizeLikeServer('Comet-Tracker v2 x_y 12 ab 1234')].sort(),
+    ['1234', 'comet', 'tracker']);
+  assert.deepEqual([...tokenizeLikeServer('go-ai')], []);
+  // Japanese-only cards have no ASCII tokens and no skill name substring -> no edges
+  assert.deepEqual(memorySkillEdges(
+    [{ id: 'memory:memory:0:aaa', title: '観測メモ', body: '月夜のほうき星を観測した。' }],
+    [{ name: 'comet-tracker' }, { name: 'demo-notes' }, { name: 'observation-log' }],
+  ), []);
+  // name substring bonus 6 + both name tokens = 8, beating a 7-token overlap that sorts earlier
+  const overlap7 = { name: 'alpha-beta-gamma-delta-epsilon-zeta-eta' };
+  assert.deepEqual(memorySkillEdges(
+    [{ id: 'memory:memory:0:aaa', title: '観測メモ',
+      body: '`comet-tracker` alpha beta gamma delta epsilon zeta eta' }],
+    [overlap7, { name: 'comet-tracker' }],
+  ).map((edge) => edge.target), ['comet-tracker', overlap7.name]);
+  // without the full name only overlapping name tokens count: "comet" alone still links (score 1)
+  assert.deepEqual(memorySkillEdges(
+    [{ id: 'memory:profile:0:bbb', title: '観測メモ', body: 'comet の尾を追う。' }],
+    [{ name: 'comet-tracker' }, { name: 'demo-notes' }],
+  ), [{ source: 'memory:profile:0:bbb', target: 'comet-tracker' }]);
+  // tokens shorter than 3 are ignored in skill names and text
+  assert.deepEqual(memorySkillEdges(
+    [{ id: 'memory:memory:0:aaa', title: 'ab', body: 'go ai' }],
+    [{ name: 'go-ai' }, { name: 'ab-skill' }],
+  ), []);
+  // tie-break at equal score is ascending plain code-unit name order (not localeCompare)
+  assert.deepEqual(memorySkillEdges(
+    [{ id: 'memory:memory:0:aaa', title: 'メモ', body: 'skill' }],
+    [{ name: 'a-skill' }, { name: 'Zoo-skill' }, { name: 'B-skill' }],
+  ).map((edge) => edge.target), ['B-skill', 'Zoo-skill', 'a-skill']);
+  assert.deepEqual(memorySkillEdges(
+    [{ id: 'memory:memory:0:aaa', title: 'メモ', body: 'skill' }],
+    [{ name: 'zeta-skill' }, { name: 'alpha-skill' }, { name: 'mid-skill' }],
+  ).map((edge) => edge.target), ['alpha-skill', 'mid-skill', 'zeta-skill']);
+  // at most 4 skill edges per memory card, each card scored independently
+  const capSkills = ['a-common', 'b-common', 'c-common', 'd-common', 'e-common'].map((name) => ({ name }));
+  const capped = memorySkillEdges([
+    { id: 'memory:memory:0:aaa', title: 'メモ', body: 'common' },
+    { id: 'memory:profile:0:bbb', title: 'メモ', body: 'common' },
+  ], capSkills);
+  assert.deepEqual(capped.map((edge) => `${edge.source}->${edge.target}`), [
+    'memory:memory:0:aaa->a-common', 'memory:memory:0:aaa->b-common',
+    'memory:memory:0:aaa->c-common', 'memory:memory:0:aaa->d-common',
+    'memory:profile:0:bbb->a-common', 'memory:profile:0:bbb->b-common',
+    'memory:profile:0:bbb->c-common', 'memory:profile:0:bbb->d-common',
+  ]);
+  // related_skills edges: both endpoints present, no self edge, sorted pair, deduped first-seen
+  assert.deepEqual(buildSkillEdges([
+    { name: 'b-skill', related: ['a-skill', 'missing', 'b-skill', 'a-skill'] },
+    { name: 'a-skill', related: ['b-skill'] },
+  ]), [{ source: 'a-skill', target: 'b-skill' }]);
+
+  // scoring uses the card's exposed body cut at 1,200 code points (chunk[:1200])
+  const backend = new DemoBackend();
+  const load = async () => normalizeMemoryGraph(await (await backend.http('/api/learning/graph?profile=default')).json());
+  const firstMemory = async () => buildMemoryEntries(await load())
+    .find((entry) => entry.source === 'memory' && entry.globalIndex === 0)!;
+  const saveFirst = async (content: string) => {
+    const target = await firstMemory();
+    const res = await (await backend.http('/api/learning/node?profile=default', {
+      method: 'PUT', body: JSON.stringify({ id: target.nodeId, content, profile: 'default' }),
+    })).json() as { ok: boolean };
+    assert.equal(res.ok, true);
+  };
+  await saveFirst(`${'あ'.repeat(1200)} demo-notes`);
+  let graph = await load();
+  let first = buildMemoryEntries(graph).find((entry) => entry.source === 'memory' && entry.globalIndex === 0)!;
+  assert.equal(graph.cards.find((card) => card.index === 0)?.body, 'あ'.repeat(1200));
+  assert(!graph.edges.some((edge) => edge.source === first.nodeId && edge.target === 'demo-notes'),
+    'a mention past the 1,200-char body preview is not scored');
+  await saveFirst(`${'あ'.repeat(120)} demo-notes ${'い'.repeat(1000)}`);
+  graph = await load();
+  first = buildMemoryEntries(graph).find((entry) => entry.source === 'memory' && entry.globalIndex === 0)!;
+  assert(graph.edges.some((edge) => edge.source === first.nodeId && edge.target === 'demo-notes'),
+    'a mention inside the 1,200-char body preview scores');
 }
 
 // ---------------------------------------------------------------- demo backend: fixtures, routes, id re-hash, over-limit
