@@ -155,7 +155,7 @@ export function MemoryGraphView({
         importantForAccessibility="no-hide-descendants"
       >
         {layout.nodes.map((node) => {
-          if (layout.mode !== 'name' || !node.labelBox || node.labelText == null) return null;
+          if (!node.labelBox || node.labelText == null) return null;
           const box = node.labelBox;
           return (
             <View key={`label-${node.id}`} style={{

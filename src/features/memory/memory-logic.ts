@@ -360,6 +360,25 @@ export function formatMemoryLimitMessage(fileName: string, limit: number): strin
   return `${fileName} の上限は ${formatNumberJa(limit)} 文字です。本文を短くしてください。`;
 }
 
+// ---------------------------------------------------------------- delimiter guard
+
+/** Python's universal-newline text reads (`ENTRY_DELIMITER` parsing and node detail). */
+export function normalizeMemoryNewlines(text: string): string {
+  return (typeof text === 'string' ? text : '').replace(/\r\n?/g, '\n');
+}
+
+/** `tools/memory_tool_store.py` `ENTRY_DELIMITER` line: a line holding only `§` splits entries. */
+export const MEMORY_DELIMITER_LINE_ERROR_TEXT = '「§」だけの行は項目の区切りになるため使えません。';
+
+/**
+ * The server parses entries with `raw.split("\n§\n")` after Python's universal-newline
+ * decoding, so any line consisting solely of `§` (including at the start/end of the text)
+ * is a delimiter line and would split the saved entry. Inline `§` (e.g. `a § b`) is safe.
+ */
+export function memoryContentHasDelimiterLine(content: string): boolean {
+  return normalizeMemoryNewlines(content).split('\n').some((line) => line === '§');
+}
+
 // ---------------------------------------------------------------- id after save
 
 /** `memory:<source>:<index>:<fingerprint>` (legacy id without `:fingerprint` when absent). */
@@ -370,34 +389,86 @@ export function memoryNodeIdForCard(card: Pick<MemoryCard, 'source' | 'index' | 
     : `memory:${card.source}:${card.index}`;
 }
 
+/** The first 1,200 code points of the saved stripped text, exactly as a card preview stores it. */
+export function memorySavedPreview(savedContent: string): string {
+  return sliceMemoryChars(normalizeMemoryNewlines(savedContent).trim(), MEMORY_BODY_PREVIEW_LIMIT);
+}
+
+/** Same-source cards whose 1,200-char preview matches the saved stripped text. */
+export function memoryCardCandidatesAfterSave(
+  graph: MemoryGraph,
+  source: MemorySource,
+  savedContent: string,
+): MemoryCard[] {
+  const saved = normalizeMemoryNewlines(savedContent).trim();
+  if (!saved) return [];
+  const preview = memorySavedPreview(saved);
+  return graph.cards.filter((card) => card.source === source && normalizeMemoryNewlines(card.body) === preview);
+}
+
+function memoryNodeIdForCardInGraph(graph: MemoryGraph, card: MemoryCard): string | null {
+  const entry = buildMemoryEntries(graph).find((item) =>
+    item.source === card.source && item.globalIndex === card.index);
+  return entry?.nodeId ?? null;
+}
+
 /**
- * Resolve the node id after an edit. The gateway's PUT returns only `{ok, message}` today
- * (no id), and the id embeds a new content hash; after refetching the graph, the card at
- * the same source + index carries the new fingerprint. When `savedContent` is given the
- * card body must match it (cut at 1,200 chars, as the server does) so a concurrent shift
- * never opens the wrong entry. A response id, when a newer gateway provides one, wins.
+ * Resolve the node id after an edit from the saved full content, never from the old index
+ * alone (the server dedupes entries on write, shifting indices). The gateway's PUT returns
+ * only `{ok, message}` today, so the refreshed graph is matched by the saved preview; when
+ * exactly one same-source card has that preview its node id is returned. When several cards
+ * share the preview the synchronous form is unresolved; use the fetch form to compare full
+ * contents via `/api/learning/node`. A response id, when a newer gateway provides one, wins.
  */
 export function resolveMemoryNodeIdAfterSave(params: {
   responseId?: string | null;
   graph?: MemoryGraph | null;
   source?: MemorySource | null;
-  index?: number | null;
   savedContent?: string;
 }): string | null {
   const responseId = typeof params.responseId === 'string' ? params.responseId.trim() : '';
   if (responseId) return responseId;
-  const { graph, source, index, savedContent } = params;
-  if (!graph || !isMemorySource(source) || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) {
-    return null;
+  const { graph, source, savedContent } = params;
+  if (!graph || !isMemorySource(source) || typeof savedContent !== 'string') return null;
+  if (!normalizeMemoryNewlines(savedContent).trim()) return null;
+  const candidates = memoryCardCandidatesAfterSave(graph, source, savedContent);
+  if (candidates.length !== 1) return null;
+  return memoryNodeIdForCardInGraph(graph, candidates[0]);
+}
+
+/** Async form: when several same-source cards share the saved preview, fetch each full entry. */
+export async function resolveMemoryNodeIdAfterSaveWithFetch(params: {
+  responseId?: string | null;
+  graph?: MemoryGraph | null;
+  source?: MemorySource | null;
+  savedContent?: string;
+  fetchContent: (id: string) => Promise<string>;
+}): Promise<string | null> {
+  const responseId = typeof params.responseId === 'string' ? params.responseId.trim() : '';
+  if (responseId) return responseId;
+  const { graph, source, savedContent, fetchContent } = params;
+  if (!graph || !isMemorySource(source) || typeof savedContent !== 'string') return null;
+  const saved = normalizeMemoryNewlines(savedContent).trim();
+  if (!saved) return null;
+  const candidates = memoryCardCandidatesAfterSave(graph, source, saved);
+  if (!candidates.length) return null;
+  if (candidates.length === 1) return memoryNodeIdForCardInGraph(graph, candidates[0]);
+
+  const entries = buildMemoryEntries(graph);
+  const tried = new Set<string>();
+  for (const card of candidates) {
+    const nodeId = entries.find((item) =>
+      item.source === card.source && item.globalIndex === card.index)?.nodeId ?? null;
+    if (!nodeId || tried.has(nodeId)) continue;
+    tried.add(nodeId);
+    try {
+      const content = await fetchContent(nodeId);
+      if (typeof content === 'string' && normalizeMemoryNewlines(content).trim() === saved) return nodeId;
+    } catch {
+      // A failed candidate lookup is not a match; try the remaining candidates.
+    }
   }
-  const card = graph.cards.find((entry) => entry.source === source && entry.index === index);
-  if (!card) return null;
-  if (typeof savedContent === 'string') {
-    const saved = savedContent.trim();
-    if (!saved) return null;
-    if (card.body !== sliceMemoryChars(saved, MEMORY_BODY_PREVIEW_LIMIT)) return null;
-  }
-  return memoryNodeIdForCard(card);
+  return null;
 }
 
 // ---------------------------------------------------------------- deterministic graph layout
@@ -418,7 +489,6 @@ export type MemoryGraphLayoutNode = {
   label: string;
   labelText: string | null;
   labelSide: 'left' | 'right' | null;
-  labelMaxChars: number | null;
   labelBox: MemoryLayoutRect | null;
   kind: MemoryNodeKind;
   nodeClass: MemoryNodeClass;
@@ -469,11 +539,37 @@ export function normalizeMemoryLabel(text: string): string {
   return text.replace(/\r\n|\r|\n/g, ' ');
 }
 
-/** Truncate to at most `maxChars` code points, including the trailing `…`. */
-export function truncateMemoryLabel(text: string, maxChars: number): string {
-  const chars = Array.from(text);
-  if (chars.length <= maxChars) return text;
-  return chars.slice(0, Math.max(0, maxChars - 1)).join('') + '…';
+/** Estimated rendered width at 13dp: ASCII ≈ 0.6em, CJK / full-width / other non-ASCII ≈ 1em. */
+export function estimateMemoryLabelWidth(text: string, fontSize = 13): number {
+  let width = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    width += code <= 0x7f ? fontSize * 0.6 : fontSize;
+  }
+  return width;
+}
+
+/**
+ * Fit a graph label inside `maxWidth` using the estimated rendered width. The trailing `…`
+ * is added only when the full text does not fit; labels are clipped by `numberOfLines={1}`
+ * as a final safety net.
+ */
+export function truncateMemoryLabelToWidth(text: string, maxWidth: number, fontSize = 13): string {
+  if (!(maxWidth > 0)) return '';
+  if (estimateMemoryLabelWidth(text, fontSize) <= maxWidth + 1e-9) return text;
+  const ellipsis = '…';
+  const ellipsisWidth = estimateMemoryLabelWidth(ellipsis, fontSize);
+  if (ellipsisWidth > maxWidth + 1e-9) return '';
+  const budget = maxWidth - ellipsisWidth;
+  let used = 0;
+  let out = '';
+  for (const char of text) {
+    const width = estimateMemoryLabelWidth(char, fontSize);
+    if (used + width > budget + 1e-9) break;
+    out += char;
+    used += width;
+  }
+  return out + ellipsis;
 }
 
 function symbolFor(nodeClass: MemoryNodeClass, mode: 'name' | 'number'): MemoryGraphSymbol {
@@ -545,6 +641,7 @@ export function layoutMemoryGraph(graph: MemoryGraph, width: number | null | und
   type Positioned = { node: MemoryNode; x: number; y: number; group: 'A' | 'B' };
   const positioned: Positioned[] = [];
   let H: number;
+  let numberLabels = false;
 
   if (nameMode) {
     H = 48 * Math.max(2, a, b);
@@ -574,23 +671,57 @@ export function layoutMemoryGraph(graph: MemoryGraph, width: number | null | und
     const dx = Math.min(68, (W - gap) / K);
     const dy = Math.max(44, Math.min(56, 240 / R));
     H = R * dy;
-    let left = (W - K * dx - gap) / 2;
-    const groups: { nodes: MemoryNode[]; group: 'A' | 'B' }[] = [];
-    if (a) groups.push({ nodes: A, group: 'A' });
-    if (b) groups.push({ nodes: B, group: 'B' });
-    for (const { nodes, group } of groups) {
-      const n = nodes.length;
-      const k = Math.ceil(n / R);
-      const rows = Math.ceil(n / k);
-      for (let i = 0; i < n; i++) {
-        const row = Math.floor(i / k);
-        const col = i % k;
-        const m = Math.min(k, n - row * k);
-        const x = left + (k / 2 + col - (m - 1) / 2) * dx;
-        const y = H / 2 + (row - (rows - 1) / 2) * dy;
-        positioned.push({ node: nodes[i], x, y, group });
+
+    // Number mode with a single-column B group: reserve a right-hand label column
+    // (96–120dp) and keep every 44dp target apart; otherwise fall back to the plain grid.
+    const labelColumnWidth = Math.min(120, Math.max(96, Math.round(W * 0.32)));
+    const xB = W - 16 - labelColumnWidth;
+    const kA = a ? Math.ceil(a / R) : 0;
+    const kB = b ? Math.ceil(b / R) : 0;
+    const canLabelB = b > 0 && kB === 1 && labelColumnWidth >= 96
+      && xB >= 22 && xB + 22 <= W
+      && (a === 0 || 44 * kA <= xB - 22 + 1e-9);
+
+    if (canLabelB) {
+      numberLabels = true;
+      const rowsA = a ? Math.ceil(a / kA) : 0;
+      if (a) {
+        const minCenter = 22;
+        const maxCenter = xB - 44;
+        const dxA = kA > 1 ? Math.min(68, (maxCenter - minCenter) / (kA - 1)) : 0;
+        const centerA = (minCenter + maxCenter) / 2;
+        for (let i = 0; i < a; i++) {
+          const row = Math.floor(i / kA);
+          const col = i % kA;
+          const m = Math.min(kA, a - row * kA);
+          const x = centerA + (col - (m - 1) / 2) * dxA;
+          const y = H / 2 + (row - (rowsA - 1) / 2) * dy;
+          positioned.push({ node: A[i], x, y, group: 'A' });
+        }
       }
-      left += k * dx + gap;
+      for (let i = 0; i < b; i++) {
+        const y = H / 2 + (i - (b - 1) / 2) * dy;
+        positioned.push({ node: B[i], x: xB, y, group: 'B' });
+      }
+    } else {
+      let left = (W - K * dx - gap) / 2;
+      const groups: { nodes: MemoryNode[]; group: 'A' | 'B' }[] = [];
+      if (a) groups.push({ nodes: A, group: 'A' });
+      if (b) groups.push({ nodes: B, group: 'B' });
+      for (const { nodes, group } of groups) {
+        const n = nodes.length;
+        const k = Math.ceil(n / R);
+        const rows = Math.ceil(n / k);
+        for (let i = 0; i < n; i++) {
+          const row = Math.floor(i / k);
+          const col = i % k;
+          const m = Math.min(k, n - row * k);
+          const x = left + (k / 2 + col - (m - 1) / 2) * dx;
+          const y = H / 2 + (row - (rows - 1) / 2) * dy;
+          positioned.push({ node: nodes[i], x, y, group });
+        }
+        left += k * dx + gap;
+      }
     }
   }
 
@@ -599,20 +730,24 @@ export function layoutMemoryGraph(graph: MemoryGraph, width: number | null | und
     const entry = entryByNodeId.get(node.id) ?? null;
     const rawLabel = node.label.trim() || entry?.displayTitle || UNTITLED_MEMORY_ENTRY;
     const label = normalizeMemoryLabel(rawLabel);
-    const labelSide = mode === 'name' ? (both && group === 'A' ? 'left' : 'right') : null;
-    const labelMaxChars = mode === 'name' ? (both ? 7 : 12) : null;
-    const labelText = labelMaxChars === null ? null : truncateMemoryLabel(label, labelMaxChars);
-    const labelBox = mode === 'name' && labelSide
-      ? (labelSide === 'left'
+    const numberLabel = mode === 'number' && numberLabels && group === 'B';
+    const labelSide = mode === 'name'
+      ? (both && group === 'A' ? 'left' : 'right')
+      : numberLabel ? 'right' : null;
+    let labelBox: MemoryLayoutRect | null = null;
+    if (mode === 'name' && labelSide) {
+      labelBox = labelSide === 'left'
         ? { x: 0, y: y - 22, width: Math.max(0, x - 16), height: 44 }
-        : { x: x + 16, y: y - 22, width: Math.max(0, W - (x + 16)), height: 44 })
-      : null;
+        : { x: x + 16, y: y - 22, width: Math.max(0, W - (x + 16)), height: 44 };
+    } else if (numberLabel) {
+      labelBox = { x: x + 16, y: y - 22, width: Math.max(0, W - (x + 16)), height: 44 };
+    }
+    const labelText = labelBox ? truncateMemoryLabelToWidth(label, labelBox.width) : null;
     return {
       id: node.id,
       label,
       labelText,
       labelSide,
-      labelMaxChars,
       labelBox,
       kind: node.kind,
       nodeClass,

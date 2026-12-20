@@ -5,7 +5,7 @@ import {
   bots, conversation, fixtures, inboxFixtures, jobFixtures, memoryFixtures, model, now, provider, runtime, skillContents,
   souls as soulFixtures, type Conversation, type DemoLearningSkillFixture,
 } from './data';
-import { parseMemoryNodeId } from '../../features/memory/memory-logic';
+import { memoryCharCount, parseMemoryNodeId, sliceMemoryChars } from '../../features/memory/memory-logic';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
@@ -123,7 +123,7 @@ function demoMemoryFirstLine(content: string): string {
 
 function demoMemoryTitle(content: string): string {
   const first = demoMemoryFirstLine(content);
-  return first.length > 80 ? `${first.slice(0, 80)}…` : first;
+  return memoryCharCount(first) > 80 ? `${sliceMemoryChars(first, 80)}…` : first;
 }
 
 function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
@@ -141,7 +141,7 @@ function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
       localIndex: entry.localIndex,
       id: `memory:${entry.source}:${index}:${fingerprint}`,
       title: demoMemoryTitle(content),
-      body: content.slice(0, DEMO_MEMORY_PREVIEW),
+      body: sliceMemoryChars(content, DEMO_MEMORY_PREVIEW),
       content,
       fingerprint,
       timestamp: timestamp - 7200 + index,
@@ -756,11 +756,15 @@ export class DemoBackend {
       const card = locateDemoMemory(state, id);
       if (!card) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
       if (typeof body.content !== 'string') throw learningHttpError(400, 'content is required');
-      const content = body.content.trim();
+      const content = body.content.replace(/\r\n?/g, '\n').trim();
       if (!content) throw learningHttpError(400, 'empty memory — use delete to remove it');
-      const entries = [...state[card.source]];
-      entries[card.localIndex] = content;
-      const total = entries.join(DEMO_MEMORY_DELIMITER).length;
+      // Mirror MemoryStore._mutate: stored entries are stripped, de-duplicated before the
+      // edit (so indices can shift like the server), then the selected text is replaced.
+      const entries = [...new Set(state[card.source].map((entry) => entry.trim()).filter(Boolean))];
+      const at = entries.indexOf(card.content);
+      if (at < 0) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
+      entries[at] = content;
+      const total = memoryCharCount(entries.join(DEMO_MEMORY_DELIMITER));
       const limit = DEMO_MEMORY_LIMITS[card.source];
       if (total > limit) {
         throw learningHttpError(400,

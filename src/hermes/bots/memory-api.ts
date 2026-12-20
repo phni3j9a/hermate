@@ -13,10 +13,12 @@
 // ordinary failures. This keeps unknown profiles and vanished nodes distinct from an old Gateway.
 import { DocumentSaveError, type DocumentLoadResult, type DocumentValue } from '../../features/documents/document-logic';
 import {
-  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, MEMORY_FILE_NAMES,
-  formatMemoryLimitMessage, formatNumberJa, isMemorySource, memoryCharCount,
-  parseMemoryNodeId, type MemoryCard, type MemoryEdge, type MemoryGraph, type MemoryLimits,
-  type MemoryNode, type MemoryNodeDetail, type MemoryNodeKind, type MemorySource,
+  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, MEMORY_DELIMITER_LINE_ERROR_TEXT,
+  MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryLimitMessage, formatNumberJa,
+  isMemorySource, memoryCharCount, memoryContentHasDelimiterLine, parseMemoryNodeId,
+  resolveMemoryNodeIdAfterSaveWithFetch, type MemoryCard, type MemoryEdge, type MemoryEntry,
+  type MemoryGraph, type MemoryLimits, type MemoryNode, type MemoryNodeDetail,
+  type MemoryNodeKind, type MemorySource,
 } from '../../features/memory/memory-logic';
 
 /** A gateway without these routes, or a connection with no HTTP session (dev-attach). */
@@ -334,6 +336,68 @@ export type MemorySaveDocumentOptions = {
   limits?: MemoryLimits;
 };
 
+/** Shown when the entry could not be re-identified after a save; never PUT a stale id. */
+export const MEMORY_SAVE_UNRESOLVED_TEXT =
+  '保存後の項目を確認できませんでした。メモリー一覧から開き直してください。';
+
+export type MemorySaveReconciliation = {
+  id: string;
+  graph: MemoryGraph | null;
+  limits: MemoryLimits | null;
+  entry: MemoryEntry | null;
+};
+
+/**
+ * After a successful PUT, refetch the graph and resolve the entry by its saved full content
+ * (same-source preview, then `/api/learning/node` for same-preview candidates). Returns null
+ * when the graph/entry cannot be confirmed; callers keep an unresolved state and retry later.
+ */
+export async function reconcileMemorySave(
+  client: MemoryClient,
+  profile: string,
+  params: { responseId?: string | null; source: MemorySource; savedContent: string },
+): Promise<MemorySaveReconciliation | null> {
+  let graph: MemoryGraph | null = null;
+  let limits: MemoryLimits | null = null;
+  try {
+    const loaded = await loadMemoryGraph(client, profile);
+    if (!('unsupported' in loaded)) {
+      graph = loaded.graph;
+      limits = loaded.limits;
+    }
+  } catch {
+    // Keep the explicit response id path usable even when the graph refetch fails.
+  }
+  let id: string | null = null;
+  try {
+    id = await resolveMemoryNodeIdAfterSaveWithFetch({
+      responseId: params.responseId ?? null,
+      graph,
+      source: params.source,
+      savedContent: params.savedContent,
+      fetchContent: async (nodeId) => (await fetchMemoryEntry(client, profile, nodeId)).content,
+    });
+  } catch {
+    id = null;
+  }
+  if (!id) return null;
+  const entry = graph
+    ? buildMemoryEntries(graph).find((item) => item.nodeId === id && item.source === params.source) ?? null
+    : null;
+  return { id, graph, limits, entry };
+}
+
+/** Same as `reconcileMemorySave`, but fails with a plain Japanese `DocumentSaveError`. */
+export async function resolveMemorySaveOrThrow(
+  client: MemoryClient,
+  profile: string,
+  params: { responseId?: string | null; source: MemorySource; savedContent: string },
+): Promise<MemorySaveReconciliation> {
+  const resolved = await reconcileMemorySave(client, profile, params);
+  if (!resolved) throw new DocumentSaveError(MEMORY_SAVE_UNRESOLVED_TEXT);
+  return resolved;
+}
+
 /**
  * The document screen's save contract. The server stores memory entries stripped
  * (`_edit_memory`), so the returned `text` is the trimmed draft. The PUT response carries no
@@ -346,6 +410,7 @@ export async function saveMemoryDocument(
   text: string,
   options: MemorySaveDocumentOptions = {},
 ): Promise<DocumentValue & { id: string | null }> {
+  if (memoryContentHasDelimiterLine(text)) throw new DocumentSaveError(MEMORY_DELIMITER_LINE_ERROR_TEXT);
   try {
     const result = await saveMemoryEntry(client, profile, id, text);
     return { exists: true, text: text.trim(), id: result.id };

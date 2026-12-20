@@ -3,11 +3,14 @@
 // (including the design-spec H values and no-overlap checks for representative sizes).
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, buildMemoryEntries, formatMemoryEditFooter,
-  formatMemoryFileCount, formatMemoryLimitMessage, formatNumberJa, layoutMemoryGraph, memoryEntryForNodeId,
-  memoryEntryTitle, memoryFileEntries, memoryFileTotalChars, memoryFileTotalCharsWithDraft, memoryFileTotals,
-  memoryCharCount, memoryNodeClass, memoryNodeIdForCard, normalizeMemoryLabel, parseMemoryNodeId,
-  resolveMemoryNodeIdAfterSave, sliceMemoryChars, truncateMemoryLabel, type MemoryCard, type MemoryEdge, type MemoryGraph, type MemoryNode,
+  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, MEMORY_DELIMITER_LINE_ERROR_TEXT,
+  buildMemoryEntries, estimateMemoryLabelWidth, formatMemoryEditFooter, formatMemoryFileCount,
+  formatMemoryLimitMessage, formatNumberJa, layoutMemoryGraph, memoryCardCandidatesAfterSave,
+  memoryCharCount, memoryContentHasDelimiterLine, memoryEntryForNodeId, memoryEntryTitle,
+  memoryFileEntries, memoryFileTotalChars, memoryFileTotalCharsWithDraft, memoryFileTotals,
+  memoryNodeClass, memoryNodeIdForCard, normalizeMemoryLabel, parseMemoryNodeId,
+  resolveMemoryNodeIdAfterSave, resolveMemoryNodeIdAfterSaveWithFetch, sliceMemoryChars,
+  truncateMemoryLabelToWidth, type MemoryCard, type MemoryEdge, type MemoryGraph, type MemoryNode,
 } from '../src/features/memory/memory-logic';
 
 // ---------------------------------------------------------------- ids / classes / titles
@@ -38,6 +41,15 @@ assert.equal(memoryCharCount('😀😀'), 2);
 assert.equal(sliceMemoryChars('あい😀う', 3), 'あい😀');
 assert.equal(sliceMemoryChars('😀😀😀', 2), '😀😀');
 assert.equal(sliceMemoryChars('abc', 0), '');
+
+// delimiter lines split MemoryStore entries (`raw.split("\n§\n")` after newline normalization)
+assert.equal(MEMORY_DELIMITER_LINE_ERROR_TEXT, '「§」だけの行は項目の区切りになるため使えません。');
+for (const text of ['a\n§\nb', 'a\r\n§\r\nb', '§', '§\nfoo', 'foo\n§', 'a\r§\rb']) {
+  assert.equal(memoryContentHasDelimiterLine(text), true, JSON.stringify(text));
+}
+for (const text of ['', 'a § b', '§§', 'a\n § \nb', 'foo\n§ bar', 'a\n§§\nb']) {
+  assert.equal(memoryContentHasDelimiterLine(text), false, JSON.stringify(text));
+}
 
 // ---------------------------------------------------------------- entries: order, numbering, source+index+fingerprint matching
 {
@@ -198,30 +210,145 @@ assert.deepEqual(DEFAULT_MEMORY_LIMITS, { memory: 2200, profile: 1375 });
 // ---------------------------------------------------------------- id after save
 {
   const graph: MemoryGraph = {
-    nodes: [], edges: [], hasMemoryCards: true,
+    nodes: [
+      n('memory:memory:0:f0', '', 'memory', 'memory'),
+      n('memory:memory:1:f1', '', 'memory', 'memory'),
+      n('memory:memory:2:f2', '', 'memory', 'memory'),
+      n('memory:profile:3:p3', '', 'memory', 'profile'),
+      n('memory:profile:4', 'legacy', 'memory', 'profile'),
+    ],
+    edges: [], hasMemoryCards: true,
     cards: [
-      { index: 2, source: 'memory', title: 't', body: 'updated', bodyComplete: true, fingerprint: 'newfp' },
-      { index: 3, source: 'memory', title: 'old', body: 'x'.repeat(1200), bodyComplete: false, fingerprint: null },
+      { index: 0, source: 'memory', title: 't', body: 'updated', bodyComplete: true, fingerprint: 'f0' },
+      { index: 1, source: 'memory', title: 'other', body: 'other', bodyComplete: true, fingerprint: 'f1' },
+      { index: 2, source: 'memory', title: 'old', body: 'x'.repeat(1200), bodyComplete: false, fingerprint: 'f2' },
+      { index: 3, source: 'profile', title: 'u', body: 'user', bodyComplete: true, fingerprint: 'p3' },
+      { index: 4, source: 'profile', title: 'legacy', body: 'legacy body', bodyComplete: true, fingerprint: null },
     ],
   };
   assert.equal(memoryNodeIdForCard({ source: 'memory', index: 2, fingerprint: 'newfp' }), 'memory:memory:2:newfp');
   assert.equal(memoryNodeIdForCard({ source: 'profile', index: 3, fingerprint: null }), 'memory:profile:3');
-  assert.equal(resolveMemoryNodeIdAfterSave({ responseId: 'memory:profile:9:resp', graph, source: 'memory', index: 2 }), 'memory:profile:9:resp');
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 2 }), 'memory:memory:2:newfp');
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 2, savedContent: ' updated\n' }), 'memory:memory:2:newfp');
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 2, savedContent: 'other' }), null);
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'profile', index: 2 }), null);
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 3 }), 'memory:memory:3');
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 3, savedContent: 'x'.repeat(1400) }), 'memory:memory:3');
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 3, savedContent: 'y'.repeat(1200) }), null);
-  // 1,200 code points (emoji) is compared code-point-wise, like the server's chunk[:1200]
+  // response id wins, even without a graph or saved content
+  assert.equal(resolveMemoryNodeIdAfterSave({ responseId: 'memory:profile:9:resp' }), 'memory:profile:9:resp');
+  assert.equal(resolveMemoryNodeIdAfterSave({ responseId: ' memory:profile:9:resp ', graph, source: 'memory', savedContent: 'updated' }), 'memory:profile:9:resp');
+  // never fall back to the same index without a verified saved full content
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 0 }), null);
+  assert.equal(resolveMemoryNodeIdAfterSave({ responseId: '', source: 'memory', index: 2 }), null);
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: '   ' }), null);
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'updated' }), 'memory:memory:0:f0');
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: ' updated\n' }), 'memory:memory:0:f0');
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'updated\r\n' }), 'memory:memory:0:f0');
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'other' }), 'memory:memory:1:f1');
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'profile', savedContent: 'updated' }), null);
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'unknown' }), null);
+  // 1,200 code points (emoji) compare code-point-wise, like the server's chunk[:1200]
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'x'.repeat(1400) }), 'memory:memory:2:f2');
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'y'.repeat(1200) }), null);
   const emojiGraph: MemoryGraph = {
-    nodes: [], edges: [], hasMemoryCards: true,
+    nodes: [n('memory:memory:0:em', '', 'memory', 'memory')],
+    edges: [], hasMemoryCards: true,
     cards: [{ index: 0, source: 'memory', title: 'e', body: '😀'.repeat(1200), bodyComplete: false, fingerprint: 'em' }],
   };
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph: emojiGraph, source: 'memory', index: 0, savedContent: '😀'.repeat(1300) }), 'memory:memory:0:em');
-  assert.equal(resolveMemoryNodeIdAfterSave({ responseId: '', source: 'memory', index: 2 }), null);
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', index: 2, savedContent: '   ' }), null);
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: emojiGraph, source: 'memory', savedContent: '😀'.repeat(1300) }), 'memory:memory:0:em');
+  // unique preview with a legacy node resolves via the card's source+index node match
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'profile', savedContent: 'legacy body' }), 'memory:profile:4');
+  // a card whose node is missing cannot be resolved
+  const noNode: MemoryGraph = {
+    nodes: [], edges: [], hasMemoryCards: true,
+    cards: [{ index: 0, source: 'memory', title: 't', body: 'only card', bodyComplete: true, fingerprint: 'f' }],
+  };
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: noNode, source: 'memory', savedContent: 'only card' }), null);
+}
+// [A, A, B, C] dedupe: the server's dict.fromkeys collapses the duplicate before replacing B,
+// so B moves from old index 2 to index 1 and old index 2 is now C — never trust index 2.
+{
+  const after: MemoryGraph = {
+    nodes: [
+      n('memory:memory:0:fa', 'A', 'memory', 'memory'),
+      n('memory:memory:1:fx', 'B2', 'memory', 'memory'),
+      n('memory:memory:2:fc', 'C', 'memory', 'memory'),
+    ],
+    edges: [], hasMemoryCards: true,
+    cards: [
+      { index: 0, source: 'memory', title: 'A', body: 'A', bodyComplete: true, fingerprint: 'fa' },
+      { index: 1, source: 'memory', title: 'B2', body: 'B2', bodyComplete: true, fingerprint: 'fx' },
+      { index: 2, source: 'memory', title: 'C', body: 'C', bodyComplete: true, fingerprint: 'fc' },
+    ],
+  };
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: after, source: 'memory', savedContent: 'B2' }), 'memory:memory:1:fx');
+  assert.notEqual(resolveMemoryNodeIdAfterSave({ graph: after, source: 'memory', savedContent: 'B2' }), 'memory:memory:2:fc');
+  // old index 2 now names C; asking for B2 must not match C even when the saved preview is crafted
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: after, source: 'memory', savedContent: 'C' }), 'memory:memory:2:fc');
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: after, source: 'memory', savedContent: 'B' }), null);
+}
+// same-preview candidates: only a full node GET picks the entry with the saved full content
+{
+  const prefix = 'P'.repeat(MEMORY_BODY_PREVIEW_LIMIT);
+  const graph: MemoryGraph = {
+    nodes: [
+      n('memory:memory:0:a0', 'long1', 'memory', 'memory'),
+      n('memory:memory:1:a1', 'long2', 'memory', 'memory'),
+    ],
+    edges: [], hasMemoryCards: true,
+    cards: [
+      { index: 0, source: 'memory', title: 'long1', body: prefix, bodyComplete: false, fingerprint: 'a0' },
+      { index: 1, source: 'memory', title: 'long2', body: prefix, bodyComplete: false, fingerprint: 'a1' },
+    ],
+  };
+  const saved = `${prefix}TAIL-1`;
+  assert.equal(memoryCardCandidatesAfterSave(graph, 'memory', saved).length, 2);
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: saved }), null);
+  const fetched: string[] = [];
+  const id = await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: saved,
+    fetchContent: async (nodeId) => {
+      fetched.push(nodeId);
+      return nodeId === 'memory:memory:0:a0' ? `${prefix}TAIL-2` : `${prefix}TAIL-1`;
+    },
+  });
+  assert.equal(id, 'memory:memory:1:a1');
+  assert.deepEqual(fetched, ['memory:memory:0:a0', 'memory:memory:1:a1']);
+  // first matching candidate stops without fetching the rest
+  const firstFetched: string[] = [];
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: `${prefix}TAIL-2`,
+    fetchContent: async (nodeId) => {
+      firstFetched.push(nodeId);
+      return `${prefix}TAIL-2`;
+    },
+  }), 'memory:memory:0:a0');
+  assert.deepEqual(firstFetched, ['memory:memory:0:a0']);
+  // CRLF saved content compares after universal-newline normalization
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: `${prefix}\r\nTAIL-1`,
+    fetchContent: async (nodeId) => (nodeId === 'memory:memory:0:a0' ? `${prefix}\nTAIL-2` : `${prefix}\nTAIL-1`),
+  }), 'memory:memory:1:a1');
+  // failing / non-matching candidate GETs stay unresolved
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: saved,
+    fetchContent: async () => { throw Error('network'); },
+  }), null);
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: saved,
+    fetchContent: async () => `${prefix}OTHER`,
+  }), null);
+  // unique candidate never issues a node GET; response id skips resolution entirely
+  let fetches = 0;
+  const uniqueGraph: MemoryGraph = {
+    nodes: [n('memory:memory:0:u0', 'lonely', 'memory', 'memory')],
+    edges: [], hasMemoryCards: true,
+    cards: [{ index: 0, source: 'memory', title: 'lonely', body: 'lonely body', bodyComplete: true, fingerprint: 'u0' }],
+  };
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph: uniqueGraph, source: 'memory', savedContent: 'lonely body',
+    fetchContent: async () => { fetches++; return 'nope'; },
+  }), 'memory:memory:0:u0');
+  assert.equal(fetches, 0);
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    responseId: 'memory:memory:7:direct', graph, source: 'memory', savedContent: saved,
+    fetchContent: async () => { fetches++; return 'nope'; },
+  }), 'memory:memory:7:direct');
+  assert.equal(fetches, 0);
 }
 
 // ---------------------------------------------------------------- graph layout
@@ -274,13 +401,15 @@ for (const [a, b, w, mode, height] of [
     assert(node.hitBox.y >= -1e-9 && node.hitBox.y + node.hitBox.height <= height + 1e-9, `${node.id} hit y bounds`);
     if (mode === 'name') {
       assert(node.labelText !== null && node.labelBox !== null && node.labelSide !== null, `${node.id} label`);
-      assert(Array.from(node.labelText!).length <= node.labelMaxChars!, `${node.id} label length`);
+      assert(estimateMemoryLabelWidth(node.labelText!) <= node.labelBox!.width + 1e-9, `${node.id} label width`);
+      assert.equal(node.labelText, truncateMemoryLabelToWidth(node.label, node.labelBox!.width), `${node.id} truncation`);
       assert(node.labelBox!.x >= -1e-9 && node.labelBox!.x + node.labelBox!.width <= w + 1e-9, `${node.id} label x bounds`);
       assert(node.labelBox!.y >= -1e-9 && node.labelBox!.y + node.labelBox!.height <= height + 1e-9, `${node.id} label y bounds`);
       // label lives inside its own hit target
       assert(node.labelBox!.x >= node.hitBox.x - 1e-9 && node.labelBox!.x + node.labelBox!.width <= node.hitBox.x + node.hitBox.width + 1e-9);
       assert.equal(node.showNumber, false);
     } else {
+      // these representative sizes keep B multi-column, so the plain grid stays unlabeled
       assert.equal(node.labelText, null);
       assert.equal(node.labelBox, null);
       assert.equal(node.labelSide, null);
@@ -387,12 +516,17 @@ assert.equal(layoutMemoryGraph(layoutGraph(0, 0), 320).visible, false);
   assert.equal(layout.nodes[8].nodeClass, 'other');
 }
 
-// labels: newlines → spaces, 7 chars both groups / 12 single group including …, fallback 無題
+// labels: newlines → spaces, width-based truncation (ASCII ≈ 0.6em / CJK ≈ 1em), ellipsis only when cut
 assert.equal(normalizeMemoryLabel('一行目\n二行目'), '一行目 二行目');
-assert.equal(truncateMemoryLabel('あいうえおかき', 7), 'あいうえおかき');
-assert.equal(truncateMemoryLabel('あいうえおかきく', 7), 'あいうえおか…');
-assert.equal(truncateMemoryLabel('あいうえおかきくけこさし', 12), 'あいうえおかきくけこさし');
-assert.equal(truncateMemoryLabel('あいうえおかきくけこさしす', 12), 'あいうえおかきくけこさ…');
+assert.ok(Math.abs(estimateMemoryLabelWidth('ab', 13) - 15.6) < 1e-9);
+assert.equal(estimateMemoryLabelWidth('あ', 13), 13);
+assert.equal(truncateMemoryLabelToWidth('短い', 26), '短い');
+assert.equal(truncateMemoryLabelToWidth('library-guide', 102), 'library-guide');
+assert.equal(truncateMemoryLabelToWidth('library-guide', 100), 'library-gui…');
+assert.equal(truncateMemoryLabelToWidth('あいうえおかき', 86), 'あいうえお…');
+assert.equal(truncateMemoryLabelToWidth('あいうえおかき', 91), 'あいうえおかき');
+assert(estimateMemoryLabelWidth('library-gui…') <= 100 + 1e-9);
+assert(estimateMemoryLabelWidth('あいうえお…') <= 86 + 1e-9);
 {
   const graph: MemoryGraph = {
     nodes: [
@@ -404,20 +538,90 @@ assert.equal(truncateMemoryLabel('あいうえおかきくけこさしす', 12),
   const layout = layoutMemoryGraph(graph, 320);
   assert.equal(layout.nodes[0].label, '一行目 二行目です長い名前');
   assert.equal(layout.nodes[0].labelText, '一行目 二行…');
+  assert.equal(layout.nodes[0].labelText, truncateMemoryLabelToWidth(layout.nodes[0].label, 86));
   assert.equal(layout.nodes[0].labelSide, 'left');
-  assert.equal(layout.nodes[0].labelMaxChars, 7);
   assert.equal(layout.nodes[1].labelText, '短い');
   assert.equal(layout.nodes[1].labelSide, 'right');
   assert.deepEqual(layout.nodes[0].labelBox, { x: 0, y: layout.nodes[0].y - 22, width: layout.nodes[0].x - 16, height: 44 });
   assert.deepEqual(layout.nodes[1].labelBox, { x: layout.nodes[1].x + 16, y: layout.nodes[1].y - 22, width: 320 - layout.nodes[1].x - 16, height: 44 });
-  // single group: all names on the right, max 12 chars
-  const single = layoutMemoryGraph({ nodes: [n('skill-a', 'あいうえおかきくけこさしす', 'skill', null)], edges: [], cards: [], hasMemoryCards: false }, 320);
+  // ASCII names use the wider budget instead of the old fixed 7-character cut
+  const ascii = layoutMemoryGraph({
+    nodes: [
+      n('memory:memory:0:m0', 'library-guide', 'memory', 'memory'),
+      n('skill-a', 'demo-notes', 'skill', null),
+    ],
+    edges: [], cards: [], hasMemoryCards: false,
+  }, 320);
+  assert.equal(ascii.nodes[0].labelText, 'library-g…');
+  assert.notEqual(ascii.nodes[0].labelText, 'librar…');
+  assert.equal(ascii.nodes[1].labelText, 'demo-notes');
+  // single group: all names on the right; a full ASCII name is no longer cut at 12 chars
+  const single = layoutMemoryGraph({ nodes: [n('skill-a', 'あ'.repeat(30), 'skill', null)], edges: [], cards: [], hasMemoryCards: false }, 320);
   assert.equal(single.nodes[0].labelSide, 'right');
-  assert.equal(single.nodes[0].labelMaxChars, 12);
-  assert.equal(single.nodes[0].labelText, 'あいうえおかきくけこさ…');
+  assert.equal(single.nodes[0].labelBox!.width, 202);
+  assert.equal(single.nodes[0].labelText, `${'あ'.repeat(14)}…`);
+  assert(estimateMemoryLabelWidth(single.nodes[0].labelText) <= 202);
+  const singleAscii = layoutMemoryGraph({ nodes: [n('skill-a', 'library-guide', 'skill', null)], edges: [], cards: [], hasMemoryCards: false }, 320);
+  assert.equal(singleAscii.nodes[0].labelText, 'library-guide');
+  const singleFits = layoutMemoryGraph({ nodes: [n('skill-a', 'あ'.repeat(15), 'skill', null)], edges: [], cards: [], hasMemoryCards: false }, 320);
+  assert.equal(singleFits.nodes[0].labelText, 'あ'.repeat(15));
   // no label, no entry → 無題
   const untitled = layoutMemoryGraph({ nodes: [n('skill-a', '  ', 'skill', null)], edges: [], cards: [], hasMemoryCards: false }, 320);
   assert.equal(untitled.nodes[0].label, '無題');
+}
+
+// number mode, single-column B: reserve a right label column (96–120dp), no label/hit overlaps
+for (const [a, b, w] of [
+  [15, 4, 320], [15, 4, 372],
+  [6, 2, 320], [6, 2, 372],
+  [10, 2, 320], [10, 2, 372],
+  [0, 4, 200],
+] as const) {
+  const layout = layoutMemoryGraph(layoutGraph(a, b), w);
+  assert.equal(layout.visible, true);
+  assert.equal(layout.mode, 'number', `${a}+${b} W=${w}`);
+  const bNodes = layout.nodes.slice(a);
+  assert.equal(bNodes.length, b);
+  const bx = bNodes[0].x;
+  for (const node of layout.nodes.slice(0, a)) {
+    assert.equal(node.labelText, null, `${a}+${b} W=${w}: A ${node.id} keeps numbers only`);
+    assert.equal(node.labelBox, null);
+    assert.equal(node.labelSide, null);
+  }
+  for (const node of bNodes) {
+    assert.equal(node.x, bx, `${a}+${b} W=${w}: B single column`);
+    assert.equal(node.labelSide, 'right');
+    assert(node.labelBox !== null && node.labelText !== null && node.labelText.length > 0, `${a}+${b} W=${w}: B label ${node.id}`);
+    assert(node.labelBox!.width >= 96 - 1e-9 && node.labelBox!.width <= 120 + 1e-9, `${a}+${b} W=${w}: label column ${node.labelBox!.width}`);
+    assert.equal(node.labelBox!.x, node.x + 16);
+    assert.equal(node.labelBox!.width, w - (node.x + 16));
+    assert.equal(node.labelText, truncateMemoryLabelToWidth(node.label, node.labelBox!.width));
+    assert(estimateMemoryLabelWidth(node.labelText!) <= node.labelBox!.width + 1e-9);
+    assert(node.hitBox.x >= -1e-9 && node.hitBox.x + node.hitBox.width <= w + 1e-9);
+    assert(node.hitBox.y >= -1e-9 && node.hitBox.y + node.hitBox.height <= layout.height + 1e-9);
+    assert(node.labelBox!.x >= -1e-9 && node.labelBox!.x + node.labelBox!.width <= w + 1e-9);
+    assert(node.labelBox!.y >= -1e-9 && node.labelBox!.y + node.labelBox!.height <= layout.height + 1e-9);
+  }
+  for (let i = 0; i < layout.nodes.length; i++) {
+    for (let j = i + 1; j < layout.nodes.length; j++) {
+      const x = layout.nodes[i], y = layout.nodes[j];
+      assert(!overlaps(x.hitBox, y.hitBox), `${a}+${b} W=${w}: hit overlap ${x.id}/${y.id}`);
+      if (x.labelBox && y.labelBox) assert(!overlaps(x.labelBox, y.labelBox), `${a}+${b} W=${w}: label overlap ${x.id}/${y.id}`);
+      if (x.labelBox) assert(!overlaps(x.labelBox, y.hitBox), `${a}+${b} W=${w}: label-hit ${x.id}/${y.id}`);
+      if (y.labelBox) assert(!overlaps(y.labelBox, x.hitBox), `${a}+${b} W=${w}: label-hit ${y.id}/${x.id}`);
+    }
+  }
+  // deterministic
+  assert.deepEqual(layoutMemoryGraph(layoutGraph(a, b), w), layout);
+}
+// fallback to the unlabeled grid when B does not fit one column or labels cannot fit with 44dp spacing
+{
+  const multiColumn = layoutMemoryGraph(layoutGraph(15, 8), 320);
+  assert.equal(multiColumn.mode, 'number');
+  assert(multiColumn.nodes.every((node) => node.labelBox === null && node.labelText === null));
+  const noRoom = layoutMemoryGraph(layoutGraph(15, 4), 279);
+  assert.equal(noRoom.mode, 'number');
+  assert(noRoom.nodes.every((node) => node.labelBox === null && node.labelText === null));
 }
 
 // edges: deduped, no self/dangling, cubic across groups / quadratic same group with shifts and number-mode y bow

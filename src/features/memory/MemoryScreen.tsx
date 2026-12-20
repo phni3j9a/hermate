@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, Spinner, useHeaderPad } from '../../components';
+import { AppIcon, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, Spinner, Tap, useHeaderPad } from '../../components';
 import { loadMemoryGraph } from '../../hermes/bots/memory-api';
 import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
@@ -91,6 +91,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const alive = useRef(true);
   const seqRef = useRef(0);
   const retryRef = useRef(false);
+  const refreshingRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -108,10 +109,12 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       retryRef.current = true;
     }
     const seq = ++seqRef.current;
+    refreshingRef.current = mode === 'refresh';
     if (mode !== 'refresh') setState({ kind: 'loading' });
     loadMemoryGraph(client, profile).then((res) => {
       if (mode === 'retry') retryRef.current = false;
       if (!alive.current || seq !== seqRef.current) return;
+      refreshingRef.current = false;
       if ('unsupported' in res) {
         setState((prev) => (mode === 'refresh' && prev.kind === 'ready' ? prev : { kind: 'unsupported' }));
         return;
@@ -120,6 +123,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     }, () => {
       if (mode === 'retry') retryRef.current = false;
       if (!alive.current || seq !== seqRef.current) return;
+      refreshingRef.current = false;
       setState((prev) => (mode === 'refresh' && prev.kind === 'ready' ? prev : { kind: 'failed' }));
     });
   }, [client, profile]);
@@ -128,6 +132,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     load(stateRef.current.kind === 'ready' ? 'refresh' : 'initial');
     return () => {
       seqRef.current++;
+      refreshingRef.current = false;
       setPressedId(null);
       setFocusedId(null);
     };
@@ -153,14 +158,19 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     ? graphLayout.nodes.find((node) => node.id === activeId) ?? null
     : null;
   const selectedLabel = activeNode?.label ?? '';
+  const selectedSkill = activeNode && activeNode.nodeClass === 'skill' && activeNode.id === selectedId
+    ? activeNode
+    : null;
 
   const openEntry = useCallback((entry: MemoryEntry, nodeId?: string) => {
+    if (refreshingRef.current) return;
     const id = nodeId ?? entry.nodeId ?? `memory:${entry.source}:${entry.globalIndex}`;
     setSelectedId(null);
     navigation.navigate('MemoryEntry', { profile, id, source: entry.source });
   }, [navigation, profile]);
 
   const pressNode = useCallback((node: MemoryGraphLayoutNode) => {
+    if (refreshingRef.current) return;
     const entry = memoryEntryForNodeId(entries, node.id);
     if (entry) {
       openEntry(entry, node.id);
@@ -244,7 +254,26 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                 <MemoryLegend showOther={graphLayout.nodes.some((node) => node.nodeClass === 'other')} />
               </View>
               <View style={{ marginTop: 4, minHeight: 20, justifyContent: 'center' }}>
-                {selectedLabel ? (
+                {selectedLabel && selectedSkill ? (
+                  <Tap
+                    key="selected-skill"
+                    accessibilityRole="link"
+                    accessibilityLabel={`${selectedLabel} を開く`}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    onPress={() => navigation.navigate('BotSkill', { profile, name: selectedSkill.id })}
+                    style={{
+                      alignSelf: 'center', maxWidth: '100%', minHeight: 20, paddingHorizontal: 8,
+                      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={{ flexShrink: 1, fontSize: 13, lineHeight: 20, ...fontStyle('500'), color: theme.fg }}
+                    >{selectedLabel}</Text>
+                    <AppIcon name="chevron-right" size={14} strokeWidth={2.2} color={theme.fg2} />
+                  </Tap>
+                ) : selectedLabel ? (
                   <Text
                     key="selected-name"
                     numberOfLines={1}

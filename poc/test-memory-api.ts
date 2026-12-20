@@ -6,13 +6,14 @@ import { DemoBackend } from '../src/hermes/demo/backend';
 import { memoryFixtures } from '../src/hermes/demo/data';
 import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, saveFailureText } from '../src/features/documents/document-logic';
 import {
-  DEFAULT_MEMORY_LIMITS, buildMemoryEntries, layoutMemoryGraph, memoryEntryForNodeId, memoryFileTotalChars,
-  resolveMemoryNodeIdAfterSave,
+  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, buildMemoryEntries, layoutMemoryGraph,
+  memoryEntryForNodeId, memoryFileTotalChars, resolveMemoryNodeIdAfterSave,
 } from '../src/features/memory/memory-logic';
 import {
-  MemoryUnavailable, fetchMemoryEntry, fetchMemoryGraph, fetchMemoryLimits, formatMemorySaveError,
-  loadMemoryDocument, loadMemoryGraph, memoryConfigPath, memoryGraphPath, memoryNodePath, memoryNodeWritePath,
-  normalizeMemoryGraph, parseMemoryLimits, saveMemoryDocument, saveMemoryEntry, type MemoryClient,
+  MEMORY_SAVE_UNRESOLVED_TEXT, MemoryUnavailable, fetchMemoryEntry, fetchMemoryGraph,
+  fetchMemoryLimits, formatMemorySaveError, loadMemoryDocument, loadMemoryGraph, memoryConfigPath,
+  memoryGraphPath, memoryNodePath, memoryNodeWritePath, normalizeMemoryGraph, parseMemoryLimits,
+  reconcileMemorySave, resolveMemorySaveOrThrow, saveMemoryDocument, saveMemoryEntry, type MemoryClient,
 } from '../src/hermes/bots/memory-api';
 import { GatewaySession } from '../src/hermes/transport/session';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
@@ -468,6 +469,135 @@ for (const [detail, summary] of [
   });
 }
 
+// ---------------------------------------------------------------- delimiter guard before PUT
+{
+  for (const bad of ['a\n§\nb', 'a\r\n§\r\nb', '§', 'x\n§', '§\nfoo']) {
+    const { client, calls } = fake(() => { throw Error('must not send'); });
+    await assert.rejects(saveMemoryDocument(client, 'default', 'memory:memory:0:abc', bad), (e: unknown) => {
+      assert(e instanceof DocumentSaveError);
+      assert.equal(e.message, '「§」だけの行は項目の区切りになるため使えません。');
+      return true;
+    }, JSON.stringify(bad));
+    assert.equal(calls.length, 0, 'delimiter content never reaches PUT');
+  }
+  // inline section signs are not delimiter lines and are sent normally
+  const { client, calls } = fake(() => ({ ok: true, message: 'updated memory in MEMORY.md' }));
+  await saveMemoryDocument(client, 'default', 'memory:memory:0:abc', 'a § b\n§§');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init?.method, 'PUT');
+}
+
+// ---------------------------------------------------------------- reconcile after save: retry, same-preview GET, unresolved error
+{
+  const updatedRaw = {
+    nodes: [{ id: 'memory:memory:0:n1', label: 'new', kind: 'memory', memorySource: 'memory' }],
+    edges: [],
+    memory: [{ source: 'memory', title: 'new', body: 'fresh', fingerprint: 'n1' }],
+  };
+  const { client } = fake((path) => {
+    if (path.startsWith('/api/learning/graph')) return updatedRaw;
+    if (path.startsWith('/api/config')) return { memory: { memory_char_limit: 2200, user_char_limit: 1375 } };
+    throw Error(`unexpected ${path}`);
+  });
+  const reconciled = await resolveMemorySaveOrThrow(client, 'default', { source: 'memory', savedContent: ' fresh\n' });
+  assert.equal(reconciled.id, 'memory:memory:0:n1');
+  assert.equal(reconciled.entry?.displayTitle, 'new');
+  assert.equal(reconciled.graph?.cards.length, 1);
+  assert.deepEqual(reconciled.limits, DEFAULT_MEMORY_LIMITS);
+  assert.deepEqual(await reconcileMemorySave(client, 'default', { source: 'memory', savedContent: 'fresh' }), reconciled);
+}
+{
+  // save succeeds, graph refetch fails -> unresolved DocumentSaveError; a later retry resolves
+  let failGraph = true;
+  let puts = 0;
+  const updatedRaw = {
+    nodes: [{ id: 'memory:memory:0:n1', label: 'new', kind: 'memory', memorySource: 'memory' }],
+    edges: [],
+    memory: [{ source: 'memory', title: 'new', body: 'fresh', fingerprint: 'n1' }],
+  };
+  const { client } = fake((path, init) => {
+    if (path.startsWith('/api/learning/node') && init?.method === 'PUT') {
+      puts++;
+      return { ok: true, message: 'updated memory in MEMORY.md' };
+    }
+    if (path.startsWith('/api/learning/graph')) {
+      if (failGraph) throw Error('Network request failed');
+      return updatedRaw;
+    }
+    if (path.startsWith('/api/config')) return { memory: { memory_char_limit: 2200, user_char_limit: 1375 } };
+    throw Error(`unexpected ${path}`);
+  });
+  const saved = await saveMemoryDocument(client, 'default', 'memory:memory:0:old', ' fresh\n');
+  assert.equal(saved.id, null);
+  assert.equal(saved.text, 'fresh');
+  await assert.rejects(resolveMemorySaveOrThrow(client, 'default', { source: 'memory', savedContent: saved.text }), (e: unknown) => {
+    assert(e instanceof DocumentSaveError);
+    assert.equal(e.message, '保存後の項目を確認できませんでした。メモリー一覧から開き直してください。');
+    assert.equal(e.message, MEMORY_SAVE_UNRESOLVED_TEXT);
+    return true;
+  });
+  assert.equal(puts, 1, 'failed reconciliation sends no second PUT');
+  assert.equal(await reconcileMemorySave(client, 'default', { source: 'memory', savedContent: saved.text }), null);
+  failGraph = false;
+  const retried = await resolveMemorySaveOrThrow(client, 'default', { source: 'memory', savedContent: saved.text });
+  assert.equal(retried.id, 'memory:memory:0:n1');
+  assert.equal(puts, 1);
+}
+{
+  // explicit response id resolves even when the graph refetch fails
+  const { client } = fake((path) => {
+    if (path.startsWith('/api/learning/graph')) throw Error('Network request failed');
+    throw Error(`unexpected ${path}`);
+  });
+  const resolved = await resolveMemorySaveOrThrow(client, 'default', {
+    responseId: 'memory:memory:0:direct', source: 'memory', savedContent: 'fresh',
+  });
+  assert.equal(resolved.id, 'memory:memory:0:direct');
+  assert.equal(resolved.graph, null);
+  assert.equal(resolved.entry, null);
+}
+{
+  // same-preview cards: fetch /api/learning/node for each and pick the full-content match
+  const prefix = 'x'.repeat(MEMORY_BODY_PREVIEW_LIMIT);
+  const cardsRaw = {
+    nodes: [
+      { id: 'memory:memory:0:f0', label: 'long1', kind: 'memory', memorySource: 'memory' },
+      { id: 'memory:memory:1:f1', label: 'long2', kind: 'memory', memorySource: 'memory' },
+    ],
+    edges: [],
+    memory: [
+      { source: 'memory', title: 'long1', body: prefix, fingerprint: 'f0' },
+      { source: 'memory', title: 'long2', body: prefix, fingerprint: 'f1' },
+    ],
+  };
+  const nodeGets: string[] = [];
+  let failNode = false;
+  const { client } = fake((path, init) => {
+    if (path.startsWith('/api/learning/graph')) return cardsRaw;
+    if (path.startsWith('/api/config')) return { memory: { memory_char_limit: 2200, user_char_limit: 1375 } };
+    if (path.startsWith('/api/learning/node') && (init?.method ?? 'GET') === 'GET') {
+      const id = new URL(path, 'https://x').searchParams.get('id') ?? '';
+      nodeGets.push(id);
+      if (failNode) throw Error('Network request failed');
+      return {
+        ok: true, kind: 'memory', id, label: id,
+        content: id.endsWith(':f0') ? `${prefix}TAIL-0` : `${prefix}TAIL-1`,
+      };
+    }
+    throw Error(`unexpected ${path}`);
+  });
+  const resolved = await resolveMemorySaveOrThrow(client, 'default', {
+    source: 'memory', savedContent: `${prefix}TAIL-1`,
+  });
+  assert.equal(resolved.id, 'memory:memory:1:f1');
+  assert.equal(resolved.entry?.globalIndex, 1);
+  assert.deepEqual(nodeGets, ['memory:memory:0:f0', 'memory:memory:1:f1']);
+  nodeGets.length = 0;
+  failNode = true;
+  assert.equal(await reconcileMemorySave(client, 'default', { source: 'memory', savedContent: `${prefix}TAIL-1` }), null);
+  assert.deepEqual(nodeGets, ['memory:memory:0:f0', 'memory:memory:1:f1']);
+}
+
 // ---------------------------------------------------------------- isTestHttpWrite guard for PUT /api/learning/node
 const nodeRoute = '/api/learning/node';
 const nodeBody = (id: string, content: string, extra: Record<string, unknown> = {}) =>
@@ -738,6 +868,81 @@ for (const [path, body] of [
   assert.equal((await (await backend.http('/api/learning/node?id=library-guide&profile=default')).json() as { content: string }).content, '# 更新\n手順');
   const originalResearchAgain = await (await backend.http(`/api/learning/node?id=${encodeURIComponent(updated.nodeId!)}&profile=research-bot`)).json() as { content: string };
   assert.equal(originalResearchAgain.content, '更新した観測方針');
+}
+
+// ---------------------------------------------------------------- demo [A,A,B,C] dedupe shift + code-point counts/slices
+{
+  const backend = new DemoBackend();
+  const loadEntries = async () => buildMemoryEntries(normalizeMemoryGraph(
+    await (await backend.http('/api/learning/graph?profile=research-bot')).json()));
+  const initial = await loadEntries();
+  const [first, second, third, fourth] = initial.filter((entry) => entry.source === 'memory');
+  assert.equal(initial.filter((entry) => entry.source === 'memory').length, 8);
+  // Save entry 2 to entry 1's content: creates [A, A, C, D, ...] (duplicate kept until next mutation)
+  const dupRes = await (await backend.http('/api/learning/node?profile=research-bot', {
+    method: 'PUT', body: JSON.stringify({ id: second.nodeId, content: first.body, profile: 'research-bot' }),
+  })).json() as { ok: boolean };
+  assert.equal(dupRes.ok, true);
+  const duplicated = (await loadEntries()).filter((entry) => entry.source === 'memory');
+  assert.equal(duplicated.length, 8);
+  assert.equal(duplicated[0].displayTitle, first.displayTitle);
+  assert.equal(duplicated[1].displayTitle, first.displayTitle);
+  const thirdAfterDup = duplicated[2];
+  assert.equal(thirdAfterDup.displayTitle, third.displayTitle);
+  assert.equal(duplicated[3].displayTitle, fourth.displayTitle);
+  // Save C (old index 2) -> server dedupes [A,A,C,D,...] to [A,C,D,...], replaces C at index 1 ->
+  // X moves to index 1 and old index 2 becomes D; resolution must follow the content, not index 2.
+  const savedX = '更新した第三項目';
+  const putRes = await (await backend.http('/api/learning/node?profile=research-bot', {
+    method: 'PUT', body: JSON.stringify({ id: thirdAfterDup.nodeId, content: savedX, profile: 'research-bot' }),
+  })).json() as { ok: boolean };
+  assert.equal(putRes.ok, true);
+  const graphAfter = normalizeMemoryGraph(await (await backend.http('/api/learning/graph?profile=research-bot')).json());
+  const afterEntries = buildMemoryEntries(graphAfter);
+  const memoryAfter = afterEntries.filter((entry) => entry.source === 'memory');
+  assert.equal(memoryAfter.length, 7);
+  assert.equal(memoryAfter[0].displayTitle, first.displayTitle);
+  assert.equal(memoryAfter[1].displayTitle, savedX);
+  assert.equal(memoryAfter[2].displayTitle, fourth.displayTitle);
+  assert.notEqual(memoryAfter[2].nodeId, thirdAfterDup.nodeId);
+  const resolved = resolveMemoryNodeIdAfterSave({ graph: graphAfter, source: 'memory', savedContent: savedX });
+  assert.equal(resolved, memoryAfter[1].nodeId);
+  assert.notEqual(resolved, memoryAfter[2].nodeId);
+  assert.equal(await reconcileMemorySave(
+    { getSnapshot: () => ({ devAttach: false }), requestJson: async <T>(path: string, init?: RequestInit) =>
+      backend.http(path, init).json() as Promise<T> },
+    'research-bot', { source: 'memory', savedContent: savedX },
+  ).then((r) => r?.id), memoryAfter[1].nodeId);
+}
+{
+  // Demo backend counts/slices by code points: 1,201 emoji (2,402 UTF-16 units) fits, preview is 1,200
+  const backend = new DemoBackend();
+  const initial = buildMemoryEntries(normalizeMemoryGraph(
+    await (await backend.http('/api/learning/graph?profile=default')).json()));
+  const target = initial.find((entry) => entry.source === 'memory' && entry.globalIndex === 0)!;
+  const emojiText = '😀'.repeat(1201);
+  const saved = await (await backend.http('/api/learning/node?profile=default', {
+    method: 'PUT', body: JSON.stringify({ id: target.nodeId, content: emojiText, profile: 'default' }),
+  })).json() as { ok: boolean };
+  assert.equal(saved.ok, true);
+  const raw = await (await backend.http('/api/learning/graph?profile=default')).json() as {
+    memory: { source: string; title: string; body: string }[];
+  };
+  const card = raw.memory.find((entry) => entry.source === 'memory')!;
+  assert.equal(Array.from(card.body).length, MEMORY_BODY_PREVIEW_LIMIT);
+  assert.equal(card.body, '😀'.repeat(MEMORY_BODY_PREVIEW_LIMIT));
+  assert.equal(Array.from(card.title).length, 81);
+  assert.equal(card.title, `${'😀'.repeat(80)}…`);
+  const normalized = normalizeMemoryGraph(raw);
+  assert.equal(normalized.cards[0].bodyComplete, false);
+  // over-limit total is also in code points (2,3xx, not doubled to 4,xxx by UTF-16 length)
+  await assert.rejects(async () => backend.http('/api/learning/node?profile=default', {
+    method: 'PUT', body: JSON.stringify({ id: normalized.nodes.find((node) => node.kind === 'memory')!.id, content: '😀'.repeat(2200), profile: 'default' }),
+  }), (e: unknown) => {
+    const detail = (e as { detail?: string }).detail ?? '';
+    assert.match(detail, /^Replacement would put memory at 2,\d{3}\/2,200 chars\. Shorten the new content\.$/);
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------- demo via HermesClient: load, save, resolve new id, over-limit DocumentSaveError

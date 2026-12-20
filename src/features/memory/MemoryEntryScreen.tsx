@@ -1,16 +1,20 @@
 // The memory entry screen (#199): binds one MEMORY.md / USER.md entry to the shared DocumentScreen.
 // The entry id embeds a content hash, so after a save the refreshed graph yields the new id and
-// subsequent loads/saves on this screen use it.
+// subsequent loads/saves on this screen use it. If that resolution fails the entry stays
+// unresolved: the next save/load retries reconciliation and never writes with the stale id.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { loadMemoryGraph, loadMemoryDocument, saveMemoryDocument } from '../../hermes/bots/memory-api';
+import {
+  loadMemoryGraph, loadMemoryDocument, resolveMemorySaveOrThrow, saveMemoryDocument,
+  type MemorySaveReconciliation,
+} from '../../hermes/bots/memory-api';
 import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { DocumentScreen } from '../documents/DocumentScreen';
 import {
   DEFAULT_MEMORY_LIMITS, MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryEditFooter,
-  memoryFileTotalCharsWithDraft, parseMemoryNodeId, resolveMemoryNodeIdAfterSave,
+  memoryFileTotalCharsWithDraft, parseMemoryNodeId,
   type MemoryGraph, type MemoryLimits, type MemorySource,
 } from './memory-logic';
 
@@ -21,13 +25,14 @@ export function MemoryEntryScreen({ navigation, route }: RootScreenProps<'Memory
   const initialId = useRef(route.params.id).current;
   const parsed = parseMemoryNodeId(initialId);
   const source: MemorySource = route.params.source ?? parsed?.source ?? 'memory';
-  const index = parsed?.index ?? null;
-  const entryKey = index !== null ? `${source}:${index}` : null;
+  const initialEntryKey = parsed ? `${source}:${parsed.index}` : null;
   const fileName = MEMORY_FILE_NAMES[source];
 
   const { theme } = useTheme();
   const client = useHermesClient();
   const idRef = useRef(initialId);
+  const [id, setId] = useState(initialId);
+  const [entryKey, setEntryKey] = useState<string | null>(initialEntryKey);
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const [limits, setLimits] = useState<MemoryLimits>(DEFAULT_MEMORY_LIMITS);
   const graphRef = useRef(graph);
@@ -35,6 +40,9 @@ export function MemoryEntryScreen({ navigation, route }: RootScreenProps<'Memory
   const limitsRef = useRef(limits);
   limitsRef.current = limits;
   const alive = useRef(true);
+  /** Last successful PUT whose new id has not been confirmed yet. */
+  const pendingSaveRef = useRef<{ content: string; responseId: string | null } | null>(null);
+  const unresolvedRef = useRef(false);
 
   useEffect(() => {
     alive.current = true;
@@ -45,47 +53,76 @@ export function MemoryEntryScreen({ navigation, route }: RootScreenProps<'Memory
     let live = true;
     loadMemoryGraph(client, profile).then((res) => {
       if (!live || 'unsupported' in res) return;
+      graphRef.current = res.graph;
+      limitsRef.current = res.limits;
       setGraph(res.graph);
       setLimits(res.limits);
     }, () => {});
     return () => { live = false; };
   }, [client, profile]);
 
-  const load = useCallback(() => loadMemoryDocument(client, profile, idRef.current), [client, profile]);
+  const applyReconciled = useCallback((res: MemorySaveReconciliation) => {
+    const previousId = idRef.current;
+    idRef.current = res.id;
+    pendingSaveRef.current = null;
+    unresolvedRef.current = false;
+    const nextKey = res.entry ? `${res.entry.source}:${res.entry.globalIndex}` : null;
+    if (!alive.current) return;
+    setId(res.id);
+    setEntryKey(nextKey);
+    if (res.graph) {
+      graphRef.current = res.graph;
+      setGraph(res.graph);
+    }
+    if (res.limits) {
+      limitsRef.current = res.limits;
+      setLimits(res.limits);
+    }
+    if (res.id !== previousId) navigation.setParams({ id: res.id });
+  }, [navigation]);
+
+  /** Retry refetch + id resolution for a successful PUT whose entry is still unresolved. */
+  const reconcile = useCallback(async () => {
+    const pending = pendingSaveRef.current;
+    if (!pending) {
+      unresolvedRef.current = false;
+      return;
+    }
+    const resolved = await resolveMemorySaveOrThrow(client, profile, {
+      responseId: pending.responseId, source, savedContent: pending.content,
+    });
+    applyReconciled(resolved);
+  }, [client, profile, source, applyReconciled]);
+
+  const load = useCallback(async () => {
+    if (unresolvedRef.current || pendingSaveRef.current) await reconcile();
+    return loadMemoryDocument(client, profile, idRef.current);
+  }, [client, profile, reconcile]);
 
   const save = useCallback(async (text: string) => {
+    if (unresolvedRef.current || pendingSaveRef.current) await reconcile();
     const saved = await saveMemoryDocument(client, profile, idRef.current, text, {
       source, limits: limitsRef.current,
     });
-    let refreshed: MemoryGraph | null = graphRef.current;
+    pendingSaveRef.current = { content: saved.text, responseId: saved.id };
+    unresolvedRef.current = true;
     try {
-      const loaded = await loadMemoryGraph(client, profile);
-      if (!('unsupported' in loaded)) {
-        refreshed = loaded.graph;
-        if (alive.current) {
-          setGraph(loaded.graph);
-          setLimits(loaded.limits);
-        }
-      }
+      await reconcile();
     } catch {
-      // keep the last graph; the id below resolves only when the refreshed card can be verified
-    }
-    const resolved = resolveMemoryNodeIdAfterSave({
-      responseId: saved.id, graph: refreshed, source, index, savedContent: saved.text,
-    });
-    if (resolved && resolved !== idRef.current) {
-      idRef.current = resolved;
-      navigation.setParams({ id: resolved });
+      // The PUT succeeded; keep the unresolved state so the next save/load retries and no
+      // request ever goes out with the stale id. This save itself still succeeded.
     }
     return { exists: saved.exists, text: saved.text };
-  }, [client, profile, source, index, navigation]);
+  }, [client, profile, source, reconcile]);
 
   const subtitle = useMemo(() => {
     if (!graph) return undefined;
-    const entry = buildMemoryEntries(graph).find((item) =>
-      item.source === source && (item.globalIndex === index || item.nodeId === idRef.current));
-    return entry?.displayTitle;
-  }, [graph, source, index]);
+    const entries = buildMemoryEntries(graph);
+    const byId = entries.find((item) => item.source === source && item.nodeId === id);
+    if (byId) return byId.displayTitle;
+    if (!entryKey) return undefined;
+    return entries.find((item) => item.key === entryKey)?.displayTitle;
+  }, [graph, source, id, entryKey]);
 
   const renderEditFooter = useCallback((draft: string) => {
     const total = graph && entryKey ? memoryFileTotalCharsWithDraft(graph, source, entryKey, draft) : null;
