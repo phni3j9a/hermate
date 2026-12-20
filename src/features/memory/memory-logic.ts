@@ -643,6 +643,18 @@ function curveClearsNodes(
   targetId: string,
   clearance: number,
 ): boolean {
+  // A Bézier stays inside its control points' hull, so only nodes near that box can collide.
+  const pts = [edge.from, edge.to, edge.control, edge.control1, edge.control2].filter((p): p is MemoryLayoutPoint => !!p);
+  const minX = Math.min(...pts.map((p) => p.x)) - clearance;
+  const maxX = Math.max(...pts.map((p) => p.x)) + clearance;
+  const minY = Math.min(...pts.map((p) => p.y)) - clearance;
+  const maxY = Math.max(...pts.map((p) => p.y)) + clearance;
+  const near = nodes.filter((node) => {
+    if (node.id === sourceId || node.id === targetId) return false;
+    const half = node.symbol.size / 2;
+    return node.x + half >= minX && node.x - half <= maxX && node.y + half >= minY && node.y - half <= maxY;
+  });
+  if (!near.length) return true;
   const steps = 128;
   for (let step = 0; step <= steps; step++) {
     const t = step / steps;
@@ -664,8 +676,7 @@ function curveClearsNodes(
       px = edge.from.x + (edge.to.x - edge.from.x) * t;
       py = edge.from.y + (edge.to.y - edge.from.y) * t;
     }
-    for (const node of nodes) {
-      if (node.id === sourceId || node.id === targetId) continue;
+    for (const node of near) {
       if (distancePointToNodeBounds(px, py, node) < clearance) return false;
     }
   }
