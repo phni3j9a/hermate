@@ -15,7 +15,7 @@ import { DocumentSaveError, type DocumentLoadResult, type DocumentValue } from '
 import {
   DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, MEMORY_DELIMITER_LINE_ERROR_TEXT,
   MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryLimitMessage, formatNumberJa,
-  isMemorySource, memoryCharCount, memoryContentHasDelimiterLine, parseMemoryNodeId,
+  isMemorySource, memoryCharCount, memoryContentHasDelimiterLine, parseMemoryNodeId, pythonStrip,
   resolveMemoryNodeIdAfterSaveWithFetch, type MemoryCard, type MemoryEdge, type MemoryEntry,
   type MemoryGraph, type MemoryLimits, type MemoryNode, type MemoryNodeDetail,
   type MemoryNodeKind, type MemorySource,
@@ -400,7 +400,7 @@ export async function resolveMemorySaveOrThrow(
 
 /**
  * The document screen's save contract. The server stores memory entries stripped
- * (`_edit_memory`), so the returned `text` is the trimmed draft. The PUT response carries no
+ * (`_edit_memory`), so the returned `text` is the draft after Python's `strip()`. The PUT response carries no
  * new id today; resolve it from the refreshed graph with `resolveMemoryNodeIdAfterSave`.
  */
 export async function saveMemoryDocument(
@@ -413,7 +413,7 @@ export async function saveMemoryDocument(
   if (memoryContentHasDelimiterLine(text)) throw new DocumentSaveError(MEMORY_DELIMITER_LINE_ERROR_TEXT);
   try {
     const result = await saveMemoryEntry(client, profile, id, text);
-    return { exists: true, text: text.trim(), id: result.id };
+    return { exists: true, text: pythonStrip(text), id: result.id };
   } catch (e) {
     if (e instanceof MemoryUnavailable) {
       throw new DocumentSaveError('この Gateway はメモリーの保存に対応していません。Gateway を更新してからもう一度お試しください。');

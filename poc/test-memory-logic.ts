@@ -8,7 +8,7 @@ import {
   formatMemoryLimitMessage, formatNumberJa, layoutMemoryGraph, memoryCardCandidatesAfterSave,
   memoryCharCount, memoryContentHasDelimiterLine, memoryEntryForNodeId, memoryEntryTitle,
   memoryFileEntries, memoryFileTotalChars, memoryFileTotalCharsWithDraft, memoryFileTotals,
-  memoryNodeClass, memoryNodeIdForCard, normalizeMemoryLabel, parseMemoryNodeId,
+  memoryNodeClass, memoryNodeIdForCard, normalizeMemoryLabel, parseMemoryNodeId, pythonStrip,
   resolveMemoryNodeIdAfterSave, resolveMemoryNodeIdAfterSaveWithFetch, sliceMemoryChars,
   truncateMemoryLabelToWidth, type MemoryCard, type MemoryEdge, type MemoryGraph, type MemoryNode,
 } from '../src/features/memory/memory-logic';
@@ -44,7 +44,7 @@ assert.equal(sliceMemoryChars('abc', 0), '');
 
 // delimiter lines split MemoryStore entries (`raw.split("\n§\n")` after newline normalization)
 assert.equal(MEMORY_DELIMITER_LINE_ERROR_TEXT, '「§」だけの行は項目の区切りになるため使えません。');
-for (const text of ['a\n§\nb', 'a\r\n§\r\nb', '§', '§\nfoo', 'foo\n§', 'a\r§\rb']) {
+for (const text of ['a\n§\nb', 'a\r\n§\r\nb', '§', '§\nfoo', 'foo\n§', 'a\r§\rb', 'foo\n§ ', ' §\nfoo', 'foo\n§\u3000']) {
   assert.equal(memoryContentHasDelimiterLine(text), true, JSON.stringify(text));
 }
 for (const text of ['', 'a § b', '§§', 'a\n § \nb', 'foo\n§ bar', 'a\n§§\nb']) {
@@ -242,14 +242,16 @@ assert.deepEqual(DEFAULT_MEMORY_LIMITS, { memory: 2200, profile: 1375 });
   assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'profile', savedContent: 'updated' }), null);
   assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'unknown' }), null);
   // 1,200 code points (emoji) compare code-point-wise, like the server's chunk[:1200]
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'x'.repeat(1400) }), 'memory:memory:2:f2');
+  // a unique but cut preview proves only 1,200 chars: the sync form stays unresolved
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'x'.repeat(1400) }), null);
   assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'memory', savedContent: 'y'.repeat(1200) }), null);
   const emojiGraph: MemoryGraph = {
     nodes: [n('memory:memory:0:em', '', 'memory', 'memory')],
     edges: [], hasMemoryCards: true,
     cards: [{ index: 0, source: 'memory', title: 'e', body: '😀'.repeat(1200), bodyComplete: false, fingerprint: 'em' }],
   };
-  assert.equal(resolveMemoryNodeIdAfterSave({ graph: emojiGraph, source: 'memory', savedContent: '😀'.repeat(1300) }), 'memory:memory:0:em');
+  assert.deepEqual(memoryCardCandidatesAfterSave(emojiGraph, 'memory', '😀'.repeat(1300)).map((c) => c.fingerprint), ['em']);
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: emojiGraph, source: 'memory', savedContent: '😀'.repeat(1300) }), null);
   // unique preview with a legacy node resolves via the card's source+index node match
   assert.equal(resolveMemoryNodeIdAfterSave({ graph, source: 'profile', savedContent: 'legacy body' }), 'memory:profile:4');
   // a card whose node is missing cannot be resolved
@@ -734,6 +736,33 @@ for (const [a, b, w] of [
   assert.equal(less.edges.length, 24);
   assert.equal(less.edgeOpacity, 0.3);
   assert.equal(less.denseEdges, false);
+}
+
+// Python str.strip() whitespace set (server side), not JS trim()
+assert.equal(pythonStrip(' \u3000A\x1c\n'), 'A');
+assert.equal(pythonStrip('A\uFEFF'), 'A\uFEFF');
+
+// a single cut-preview candidate is verified against the full text before it is trusted
+{
+  const graph: MemoryGraph = {
+    nodes: [n('memory:memory:0:lg', '', 'memory', 'memory')],
+    edges: [], hasMemoryCards: true,
+    cards: [{ index: 0, source: 'memory', title: 'l', body: 'z'.repeat(1200), bodyComplete: false, fingerprint: 'lg' }],
+  };
+  const saved = 'z'.repeat(1300);
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: saved, fetchContent: async () => saved,
+  }), 'memory:memory:0:lg');
+  assert.equal(await resolveMemoryNodeIdAfterSaveWithFetch({
+    graph, source: 'memory', savedContent: saved, fetchContent: async () => 'z'.repeat(1250),
+  }), null);
+  // a stored `A` is not the saved `A\uFEFF` (Python keeps U+FEFF)
+  const feff: MemoryGraph = {
+    nodes: [n('memory:memory:0:a', '', 'memory', 'memory')],
+    edges: [], hasMemoryCards: true,
+    cards: [{ index: 0, source: 'memory', title: 'A', body: 'A', bodyComplete: true, fingerprint: 'a' }],
+  };
+  assert.equal(resolveMemoryNodeIdAfterSave({ graph: feff, source: 'memory', savedContent: 'A\uFEFF' }), null);
 }
 
 console.log('memory logic: entries, numbering, matching, totals, formatting, id resolution and layout OK');

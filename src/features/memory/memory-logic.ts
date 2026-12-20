@@ -367,6 +367,16 @@ export function normalizeMemoryNewlines(text: string): string {
   return (typeof text === 'string' ? text : '').replace(/\r\n?/g, '\n');
 }
 
+/** Python `str.strip()` (the server strips entries): its whitespace set differs from JS `trim()` (e.g. U+FEFF, U+001C–U+001F). */
+export function pythonStrip(text: string): string {
+  return text.replace(/^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g, '');
+}
+
+/** Saved entry text as the server stores it: universal newlines, then `strip()`. */
+function normalizeSavedMemory(text: string): string {
+  return pythonStrip(normalizeMemoryNewlines(text));
+}
+
 /** `tools/memory_tool_store.py` `ENTRY_DELIMITER` line: a line holding only `§` splits entries. */
 export const MEMORY_DELIMITER_LINE_ERROR_TEXT = '「§」だけの行は項目の区切りになるため使えません。';
 
@@ -376,7 +386,9 @@ export const MEMORY_DELIMITER_LINE_ERROR_TEXT = '「§」だけの行は項目�
  * is a delimiter line and would split the saved entry. Inline `§` (e.g. `a § b`) is safe.
  */
 export function memoryContentHasDelimiterLine(content: string): boolean {
-  return normalizeMemoryNewlines(content).split('\n').some((line) => line === '§');
+  // Check after the server's strip() too: `本文\n§ ` becomes `本文\n§`, a delimiter next to the following entry.
+  const text = normalizeMemoryNewlines(content);
+  return [text, pythonStrip(text)].some((t) => t.split('\n').some((line) => line === '§'));
 }
 
 // ---------------------------------------------------------------- id after save
@@ -391,7 +403,7 @@ export function memoryNodeIdForCard(card: Pick<MemoryCard, 'source' | 'index' | 
 
 /** The first 1,200 code points of the saved stripped text, exactly as a card preview stores it. */
 export function memorySavedPreview(savedContent: string): string {
-  return sliceMemoryChars(normalizeMemoryNewlines(savedContent).trim(), MEMORY_BODY_PREVIEW_LIMIT);
+  return sliceMemoryChars(normalizeSavedMemory(savedContent), MEMORY_BODY_PREVIEW_LIMIT);
 }
 
 /** Same-source cards whose 1,200-char preview matches the saved stripped text. */
@@ -400,7 +412,7 @@ export function memoryCardCandidatesAfterSave(
   source: MemorySource,
   savedContent: string,
 ): MemoryCard[] {
-  const saved = normalizeMemoryNewlines(savedContent).trim();
+  const saved = normalizeSavedMemory(savedContent);
   if (!saved) return [];
   const preview = memorySavedPreview(saved);
   return graph.cards.filter((card) => card.source === source && normalizeMemoryNewlines(card.body) === preview);
@@ -416,7 +428,7 @@ function memoryNodeIdForCardInGraph(graph: MemoryGraph, card: MemoryCard): strin
  * Resolve the node id after an edit from the saved full content, never from the old index
  * alone (the server dedupes entries on write, shifting indices). The gateway's PUT returns
  * only `{ok, message}` today, so the refreshed graph is matched by the saved preview; when
- * exactly one same-source card has that preview its node id is returned. When several cards
+ * exactly one same-source card has that preview and an uncut body its node id is returned. When several cards
  * share the preview the synchronous form is unresolved; use the fetch form to compare full
  * contents via `/api/learning/node`. A response id, when a newer gateway provides one, wins.
  */
@@ -430,9 +442,10 @@ export function resolveMemoryNodeIdAfterSave(params: {
   if (responseId) return responseId;
   const { graph, source, savedContent } = params;
   if (!graph || !isMemorySource(source) || typeof savedContent !== 'string') return null;
-  if (!normalizeMemoryNewlines(savedContent).trim()) return null;
+  if (!normalizeSavedMemory(savedContent)) return null;
   const candidates = memoryCardCandidatesAfterSave(graph, source, savedContent);
-  if (candidates.length !== 1) return null;
+  // A cut preview only proves the first 1,200 chars; the fetch form verifies the full text.
+  if (candidates.length !== 1 || !candidates[0].bodyComplete) return null;
   return memoryNodeIdForCardInGraph(graph, candidates[0]);
 }
 
@@ -448,11 +461,11 @@ export async function resolveMemoryNodeIdAfterSaveWithFetch(params: {
   if (responseId) return responseId;
   const { graph, source, savedContent, fetchContent } = params;
   if (!graph || !isMemorySource(source) || typeof savedContent !== 'string') return null;
-  const saved = normalizeMemoryNewlines(savedContent).trim();
+  const saved = normalizeSavedMemory(savedContent);
   if (!saved) return null;
   const candidates = memoryCardCandidatesAfterSave(graph, source, saved);
   if (!candidates.length) return null;
-  if (candidates.length === 1) return memoryNodeIdForCardInGraph(graph, candidates[0]);
+  if (candidates.length === 1 && candidates[0].bodyComplete) return memoryNodeIdForCardInGraph(graph, candidates[0]);
 
   const entries = buildMemoryEntries(graph);
   const tried = new Set<string>();
@@ -463,7 +476,7 @@ export async function resolveMemoryNodeIdAfterSaveWithFetch(params: {
     tried.add(nodeId);
     try {
       const content = await fetchContent(nodeId);
-      if (typeof content === 'string' && normalizeMemoryNewlines(content).trim() === saved) return nodeId;
+      if (typeof content === 'string' && normalizeSavedMemory(content) === saved) return nodeId;
     } catch {
       // A failed candidate lookup is not a match; try the remaining candidates.
     }
