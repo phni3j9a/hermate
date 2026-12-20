@@ -149,6 +149,106 @@ description: 月面基地の朝の予定を、短く読みやすいおたより�
 時刻の早い順に並べ、大事な予定は**太字**にします。忙しい日は休憩時間も書き添え、専門的な略語は避けます。`,
   },
 };
+/** Each demo Agent's learning-graph skills (skill nodes and their related_skills / keyword links). */
+export interface DemoLearningSkillFixture {
+  name: string;
+  category: string;
+  content: string;
+  related: string[];
+  keywords: string[];
+}
+
+/** Each demo Agent's MEMORY.md / USER.md entries (the §-delimited memory store). */
+export interface DemoMemoryFixture {
+  memory: string[];
+  profile: string[];
+  skills: DemoLearningSkillFixture[];
+}
+
+const demoLearningSkill = (
+  name: string, category: string, description: string, body: string, related: string[], keywords: string[],
+): DemoLearningSkillFixture => ({
+  name, category, related, keywords,
+  content: `---\nname: ${name}\ndescription: ${description}\ncategory: ${category}\n---\n\n# ${description}\n\n${body}`,
+});
+
+export const memoryFixtures: Record<string, DemoMemoryFixture> = {
+  default: {
+    memory: [
+      '月面図書館の開館時間は毎日 10:00〜18:00（月曜休館）。金曜の夜は 19:00 から星の読み聞かせ会を開く。',
+      '星空ピクニックの持ち物は、星図・月の石のランタン・温かいココア。',
+      '案内ツアーは星図コーナーから始めると館内の移動が少ない。閉架書庫の鍵は司書室の棚にある。',
+    ],
+    profile: [
+      '利用者は日本語で話し、やわらかく簡潔な案内を好む。',
+      '星の絵本と月面のお菓子（特に月見だんご）が好き。',
+    ],
+    skills: [
+      { name: 'demo-notes', category: 'library', related: ['library-guide', 'reading-aloud'],
+        keywords: ['図書館', '蔵書', 'メモ', '記録', '案内', '本'], content: skillContents.default['demo-notes'] },
+      demoLearningSkill('library-guide', 'library', '月面図書館の館内案内手順',
+        '来館者にはまず星図コーナーを案内し、金曜の夜の読み聞かせ会は 19:00 開始と伝える。\n閉架書庫は司書室で鍵を借りる。',
+        ['demo-notes', 'reading-aloud'], ['図書館', '開館', '案内', 'ツアー', '閉架', '書庫', '星図']),
+      demoLearningSkill('reading-aloud', 'events', '星の絵本の読み聞かせ会',
+        '月の石のランタンの下で星の絵本を読む。持ち物は星図と温かいココア。\n読み終えたら星図コーナーへ案内する。',
+        ['library-guide'], ['読み聞かせ', '絵本', '星', '金曜', 'ランタン', 'ココア']),
+    ],
+  },
+  'research-bot': {
+    memory: [
+      'ほうき星の尾は夕方より深夜のほうが長く見える。観測時刻と月齢を必ず記録する。',
+      '月夜のオーロラは肉眼では淡く、長秒露光で緑色がはっきり写る。',
+      '流星群の観測数は時間帯ごとに集計し、見えた数と機材を一覧にする。',
+      '望遠鏡の冷却は観測開始の 30 分前に始め、結露が出たらファンを弱める。',
+      '観測記録には天気と気温、風速を添え、推測は「推測」と明記する。',
+      'ほうき星の尾の色の変化は、同じ露出で続けて撮ると比較しやすい。',
+      '未確認の現象は「未確認」と書き、翌週の観測で確認する。',
+      '観測メモの見出しは日付から始め、最後に今回の要点を三行でまとめる。',
+    ],
+    profile: [
+      '利用者は観測の再現性を大切にし、数値と時刻の正確さを求める。',
+      '推測と観測を分けて書くことを好む。',
+      '報告は日本語で簡潔にまとめてほしい。',
+      '観測日誌の見出しは日付と現象名の順が読みやすい。',
+      '数値には単位を付け、計測できない値は「計測できず」と書く。',
+      '写真は観測メモと一緒に整理し、露出時間を添える。',
+      '週次のまとめでは、前週との違いを一つ挙げてほしい。',
+    ],
+    skills: [
+      { name: 'demo-notes', category: 'research', related: ['observation-log', 'comet-tracker'],
+        keywords: ['観測', '記録', 'メモ', '整理', '推測', '事実'], content: skillContents['research-bot']['demo-notes'] },
+      demoLearningSkill('observation-log', 'research', '観測記録を読み返しやすく整理する手順',
+        '観測した日時、天気、月齢、使った機材を先に書く。見えた数値と気づいた推測を分けて残す。',
+        ['demo-notes', 'comet-tracker', 'lunar-aurora'], ['観測', '日誌', '記録', '日時', '機材', '天気', '月齢', '流星群']),
+      demoLearningSkill('comet-tracker', 'research', 'ほうき星の尾の変化を追う観測手順',
+        'ほうき星の尾は観測時刻と露出をそろえて撮り、長さと色の変化を一覧で比べる。',
+        ['observation-log'], ['ほうき星', '尾', '観測', '時刻', '色', '露出']),
+      demoLearningSkill('lunar-aurora', 'research', '月夜のオーロラを記録する手順',
+        '月夜のオーロラは明るさが淡いため、長秒露光と肉眼の見え方を並べて記録する。',
+        ['observation-log'], ['オーロラ', '月夜', '観測', '明るさ', '露出']),
+    ],
+  },
+  'daily-helper': {
+    memory: [
+      '朝のたよりは毎朝 7:30 までに配信し、日付と月夜の天気を最初に書く。',
+      '月面基地の朝礼は 8:00 から。水曜は点検のため 30 分遅れる。',
+      '昼食の献立は月曜と木曜が月面スープ、金曜は星空カレー。',
+      '夕方の申し送りは 17:00 までにまとめ、担当者の名前を添える。',
+    ],
+    profile: [
+      '基地のみんなは一読で動ける短い朝のたよりを好む。',
+      '専門的な略語は避け、時刻の早い順に予定を並べてほしい。',
+    ],
+    skills: [
+      { name: 'demo-notes', category: 'morning', related: ['morning-digest'],
+        keywords: ['たより', '予定', '朝', '献立', '天気', '申し送り'], content: skillContents['daily-helper']['demo-notes'] },
+      demoLearningSkill('morning-digest', 'morning', '朝の予定を時系列でまとめる手順',
+        '日付と月夜の天気を先頭に置き、午前と午後の予定を時刻順に並べる。昼食の献立と申し送りも添える。',
+        ['demo-notes'], ['たより', '朝', '予定', '献立', '天気', '時系列', '朝礼', '申し送り']),
+    ],
+  },
+};
+
 const dailyJobName = '[bot:daily-helper] 朝の基地だより';
 export const jobName = dailyJobName;
 export const researchJobName = '[bot:research-bot] 週次の観測まとめ';

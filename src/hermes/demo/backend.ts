@@ -2,9 +2,10 @@
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import {
-  bots, conversation, fixtures, inboxFixtures, jobFixtures, model, now, provider, runtime, skillContents, souls as soulFixtures,
-  type Conversation,
+  bots, conversation, fixtures, inboxFixtures, jobFixtures, memoryFixtures, model, now, provider, runtime, skillContents,
+  souls as soulFixtures, type Conversation, type DemoLearningSkillFixture,
 } from './data';
+import { parseMemoryNodeId } from '../../features/memory/memory-logic';
 
 export const DEMO_UNAVAILABLE = 'デモモードでは利用できません';
 const unavailable = (): never => { throw Error(DEMO_UNAVAILABLE); };
@@ -75,6 +76,89 @@ function demoSkillError(content: string, before?: string): string | null {
   return null;
 }
 
+// ---------------------------------------------------------------- Memory & learning demo state (#199)
+
+interface DemoMemoryState {
+  memory: string[];
+  profile: string[];
+  skills: DemoLearningSkillFixture[];
+}
+
+interface DemoLearningCard {
+  source: 'memory' | 'profile';
+  /** Global index in the combined MEMORY.md + USER.md card list. */
+  index: number;
+  localIndex: number;
+  id: string;
+  title: string;
+  body: string;
+  content: string;
+  fingerprint: string;
+  timestamp: number;
+}
+
+const DEMO_MEMORY_DELIMITER = '\n§\n';
+const DEMO_MEMORY_PREVIEW = 1200;
+const DEMO_MEMORY_LIMITS: Record<'memory' | 'profile', number> = { memory: 2200, profile: 1375 };
+const learningHttpError = (status: number, detail: string) =>
+  Object.assign(Error(`HTTP ${status}`), { status, detail });
+const demoCompareIds = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const demoFormatInt = (n: number): string => String(Math.trunc(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/** Demo-only 12-hex content fingerprint (stands in for the server's sha256[:12] memory id part). */
+function demoMemoryFingerprint(content: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  const text = content.trim();
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).slice(0, 12);
+}
+
+function demoMemoryFirstLine(content: string): string {
+  return content.trim().split(/\r?\n/)[0]?.trim().replace(/^[#\s]+/, '').trim() ?? '';
+}
+
+function demoMemoryTitle(content: string): string {
+  const first = demoMemoryFirstLine(content);
+  return first.length > 80 ? `${first.slice(0, 80)}…` : first;
+}
+
+function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
+  const entries = [
+    ...state.memory.map((content, localIndex) => ({ source: 'memory' as const, localIndex, content })),
+    ...state.profile.map((content, localIndex) => ({ source: 'profile' as const, localIndex, content })),
+  ];
+  const timestamp = now();
+  return entries.map((entry, index) => {
+    const content = entry.content.trim();
+    const fingerprint = demoMemoryFingerprint(content);
+    return {
+      source: entry.source,
+      index,
+      localIndex: entry.localIndex,
+      id: `memory:${entry.source}:${index}:${fingerprint}`,
+      title: demoMemoryTitle(content),
+      body: content.slice(0, DEMO_MEMORY_PREVIEW),
+      content,
+      fingerprint,
+      timestamp: timestamp - 7200 + index,
+    };
+  });
+}
+
+/** Exact fingerprinted id, or a legacy `memory:<source>:<index>` resolved by position. */
+function locateDemoMemory(state: DemoMemoryState, id: string): DemoLearningCard | null {
+  const cards = demoLearningCards(state);
+  const exact = cards.find((card) => card.id === id);
+  if (exact) return exact;
+  const parsed = parseMemoryNodeId(id);
+  if (!parsed || parsed.fingerprint) return null;
+  return cards.find((card) => card.source === parsed.source && card.index === parsed.index) ?? null;
+}
+
 function demoLimits() {
   const at = Date.now(), reset = (minutes: number) => new Date(at + minutes * 60000).toISOString();
   const session = { label: 'Session', used_percent: 61, resets_at: reset(130) };
@@ -109,6 +193,7 @@ export class DemoBackend {
   private jobRuns = new Map<string, string[]>();
   private inbox: InboxRecord[] = [];
   private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
+  private memoryState = new Map<string, DemoMemoryState>();
   private skillDocs = new Map<string, Map<string, string>>(
     Object.entries(skillContents).map(([profile, docs]) => [profile, new Map(Object.entries(docs))]));
   private disabledSkills = new Map<string, Set<string>>();
@@ -119,6 +204,14 @@ export class DemoBackend {
       this.profileState.set(name, { model, provider, description, metaRev: 0 });
       this.reasoning.set(name, 'medium');
       this.approvalModes.set(name, 'smart');
+      const memory = memoryFixtures[name];
+      this.memoryState.set(name, {
+        memory: [...(memory?.memory ?? [])],
+        profile: [...(memory?.profile ?? [])],
+        skills: (memory?.skills ?? []).map((skill) => ({
+          ...skill, related: [...skill.related], keywords: [...skill.keywords],
+        })),
+      });
     }
     this.jobs = jobFixtures.map((j) => {
       const run = this.chat(j.runId);
@@ -544,6 +637,146 @@ export class DemoBackend {
     }
   }
 
+  private learningState(profile: string): DemoMemoryState {
+    const state = this.memoryState.get(profile);
+    if (!state) throw learningHttpError(404, `Profile '${profile}' does not exist.`);
+    return state;
+  }
+
+  private learningGraphPayload(state: DemoMemoryState) {
+    const cards = demoLearningCards(state);
+    const presentSkills = new Set(state.skills.map((skill) => skill.name));
+    const skillEdges: { source: string; target: string }[] = [];
+    const seenSkillEdges = new Set<string>();
+    for (const skill of state.skills) {
+      for (const target of skill.related) {
+        if (!presentSkills.has(target) || target === skill.name) continue;
+        const a = demoCompareIds(skill.name, target) <= 0 ? skill.name : target;
+        const b = a === skill.name ? target : skill.name;
+        const key = `${a}\u0000${b}`;
+        if (seenSkillEdges.has(key)) continue;
+        seenSkillEdges.add(key);
+        skillEdges.push({ source: a, target: b });
+      }
+    }
+    const memoryEdges: { source: string; target: string }[] = [];
+    for (const card of cards) {
+      const text = `${card.title}\n${card.body}`;
+      const scored = state.skills
+        .map((skill) => ({
+          skill,
+          score: skill.keywords.reduce((sum, keyword) => sum + (keyword && text.includes(keyword) ? 1 : 0), 0)
+            + (text.includes(skill.name) ? 6 : 0),
+        }))
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score || demoCompareIds(a.skill.name, b.skill.name))
+        .slice(0, 4);
+      for (const { skill } of scored) memoryEdges.push({ source: card.id, target: skill.name });
+    }
+    const counts = new Map<string, number>();
+    for (const skill of state.skills) counts.set(skill.category, (counts.get(skill.category) ?? 0) + 1);
+    if (cards.length) counts.set('memory', cards.length);
+    const clusters = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || demoCompareIds(a[0], b[0]))
+      .map(([category, count]) => ({ category, count }));
+    const linked = new Set(skillEdges.flatMap((edge) => [edge.source, edge.target]));
+    const timestamp = now();
+    return {
+      nodes: [
+        ...state.skills.map((skill) => ({
+          id: skill.name, label: skill.name, kind: 'skill', timestamp: timestamp - 3600,
+          category: skill.category, useCount: 2, state: 'active', createdBy: 'agent', pinned: false,
+        })),
+        ...cards.map((card) => ({
+          id: card.id, label: card.title, kind: 'memory', memorySource: card.source,
+          timestamp: card.timestamp, category: 'memory', useCount: 0, state: 'active', createdBy: 'memory', pinned: false,
+        })),
+      ],
+      edges: [...skillEdges, ...memoryEdges],
+      clusters,
+      memory: cards.map((card) => ({
+        source: card.source, timestamp: card.timestamp, title: card.title, body: card.body, fingerprint: card.fingerprint,
+      })),
+      stats: {
+        nodes: state.skills.length,
+        related_edges: skillEdges.length,
+        edges_per_node: Math.round((skillEdges.length / (state.skills.length || 1)) * 1000) / 1000,
+        linked_nodes: linked.size,
+        isolated_pct: state.skills.length
+          ? Math.round((1000 * (state.skills.length - linked.size)) / state.skills.length) / 10 : 0,
+        categories: clusters.length,
+        agent_created: state.skills.length,
+        used: state.skills.length,
+        top_categories: clusters.slice(0, 8).map((cluster) => [cluster.category, cluster.count]),
+        memory_nodes: cards.length,
+        memory_skill_edges: memoryEdges.length,
+        learned_skills: state.skills.length,
+      },
+    };
+  }
+
+  private learningHttp(route: string, method: string, params: URLSearchParams, init?: RequestInit): unknown {
+    if (route === '/api/learning/graph') {
+      if (method !== 'GET') throw learningHttpError(405, 'Method Not Allowed');
+      return this.learningGraphPayload(this.learningState(params.get('profile') ?? 'default'));
+    }
+    if (route !== '/api/learning/node') throw learningHttpError(404, 'not found');
+    if (method === 'GET') {
+      const state = this.learningState(params.get('profile') ?? 'default');
+      const id = params.get('id') ?? '';
+      const skill = state.skills.find((entry) => entry.name === id);
+      if (skill) return { ok: true, kind: 'skill', id: skill.name, label: skill.name, content: skill.content };
+      if (id.startsWith('memory:')) {
+        const parsed = parseMemoryNodeId(id);
+        if (!parsed) throw learningHttpError(404, `bad memory node id: '${id}'`);
+        const card = locateDemoMemory(state, id);
+        if (!card) throw learningHttpError(404, 'memory node id is stale — refresh the graph');
+        return { ok: true, kind: 'memory', id, label: demoMemoryFirstLine(card.content).slice(0, 80), content: card.content };
+      }
+      throw learningHttpError(404, `skill '${id}' not found`);
+    }
+    if (method !== 'PUT') throw learningHttpError(405, 'Method Not Allowed');
+    let body: Record<string, unknown> = {};
+    if (init?.body) {
+      try {
+        const parsed: unknown = JSON.parse(String(init.body));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('bad body');
+        body = parsed as Record<string, unknown>;
+      } catch {
+        throw learningHttpError(400, 'Invalid JSON body');
+      }
+    }
+    const bodyProfile = typeof body.profile === 'string' && body.profile ? body.profile : undefined;
+    const state = this.learningState(bodyProfile ?? params.get('profile') ?? 'default');
+    const id = typeof body.id === 'string' ? body.id : '';
+    if (!id) throw learningHttpError(400, 'id is required');
+    if (id.startsWith('memory:')) {
+      const parsed = parseMemoryNodeId(id);
+      if (!parsed) throw learningHttpError(400, `bad memory node id: '${id}'`);
+      const card = locateDemoMemory(state, id);
+      if (!card) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
+      if (typeof body.content !== 'string') throw learningHttpError(400, 'content is required');
+      const content = body.content.trim();
+      if (!content) throw learningHttpError(400, 'empty memory — use delete to remove it');
+      const entries = [...state[card.source]];
+      entries[card.localIndex] = content;
+      const total = entries.join(DEMO_MEMORY_DELIMITER).length;
+      const limit = DEMO_MEMORY_LIMITS[card.source];
+      if (total > limit) {
+        throw learningHttpError(400,
+          `Replacement would put memory at ${demoFormatInt(total)}/${demoFormatInt(limit)} chars. Shorten the new content.`);
+      }
+      state[card.source] = entries;
+      return { ok: true, message: `updated memory in ${card.source === 'memory' ? 'MEMORY.md' : 'USER.md'}` };
+    }
+    const skill = state.skills.find((entry) => entry.name === id);
+    if (!skill) throw learningHttpError(400, `skill '${id}' not found`);
+    if (typeof body.content !== 'string') throw learningHttpError(400, 'content is required');
+    if (!body.content.trim()) throw learningHttpError(400, 'Content cannot be empty.');
+    skill.content = body.content;
+    return { ok: true, message: `updated '${skill.name}'` };
+  }
+
   private cronWrite(route: string, params: URLSearchParams, init?: RequestInit): unknown {
     const match = /^\/api\/cron\/jobs\/([^/]+)(\/trigger|\/cancel)?$/.exec(route);
     if (!match) return unavailable();
@@ -611,6 +844,9 @@ export class DemoBackend {
       }
       throw Object.assign(Error('HTTP 405'), { status: 405 });
     }
+    if (route === '/api/learning/graph' || route === '/api/learning/node') {
+      return json(this.learningHttp(route, method, params, init));
+    }
     const soul = /^\/api\/profiles\/([^/]+)\/soul$/.exec(route);
     if (soul) {
       const name = decodeURIComponent(soul[1]);
@@ -659,6 +895,10 @@ export class DemoBackend {
       case '/api/config': return json({
         agent: { reasoning_effort: this.reasoning.get(profile) ?? 'medium' },
         approvals: { mode: this.approvalModes.get(profile) ?? 'smart' },
+        memory: {
+          memory_enabled: true, user_profile_enabled: true,
+          memory_char_limit: DEMO_MEMORY_LIMITS.memory, user_char_limit: DEMO_MEMORY_LIMITS.profile,
+        },
       });
       case '/api/env': return json({});
       case '/api/providers/oauth': return json({ providers: [] });

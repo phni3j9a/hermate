@@ -122,6 +122,8 @@ export const CONFIG_PATH = '/api/config';
 const SOUL_WRITE_PATH = `/api/profiles/${TEST_PROFILE}/soul`;
 /** A skill's SKILL.md (`GET` reads, `PUT` saves); the profile travels in `?profile=` (or `body.profile`). */
 const SKILL_CONTENT_WRITE_PATH = '/api/skills/content';
+/** A memory entry (`GET` reads, `PUT` saves); the profile travels in `?profile=` and the body. */
+const LEARNING_NODE_PATH = '/api/learning/node';
 // Hermes prefers a body's `profile` over the query's (config_env.py `body.profile or profile`)
 const bodyNamesNoProfile = (body: unknown) => {
   try {
@@ -138,6 +140,18 @@ const skillContentBody = (body: unknown): { profile?: string } | null => {
     const rec = v as Record<string, unknown>;
     if (typeof rec.name !== 'string' || typeof rec.content !== 'string') return null;
     if (!Object.keys(rec).every((k) => k === 'name' || k === 'content' || k === 'profile')) return null;
+    if ('profile' in rec && rec.profile !== TEST_PROFILE) return null;
+    return { profile: rec.profile === TEST_PROFILE ? TEST_PROFILE : undefined };
+  } catch { return null; }
+};
+// A memory entry save: `{id, content}` strings, optionally `profile: <TEST_PROFILE>`; no other keys.
+const learningNodeBody = (body: unknown): { profile?: string } | null => {
+  try {
+    const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const rec = v as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || !rec.id.trim() || typeof rec.content !== 'string') return null;
+    if (!Object.keys(rec).every((k) => k === 'id' || k === 'content' || k === 'profile')) return null;
     if ('profile' in rec && rec.profile !== TEST_PROFILE) return null;
     return { profile: rec.profile === TEST_PROFILE ? TEST_PROFILE : undefined };
   } catch { return null; }
@@ -175,6 +189,9 @@ export function cronJobOfWrite(path: string): string | null {
  *   any other query key, body key or profile is refused (Hermes prefers `body.profile` over `?profile=`).
  *   shortcut: the gateway resolves the name (incl. `skills.external_dirs` and symlinks) and the client cannot see the
  *   real file; keep the test profile free of external dirs/linked skills (create-test-profile uses `no_skills`).
+ * - PUT of `/api/learning/node` with a `{"id": "<string>", "content": "<string>"}` JSON body (optionally
+ *   `profile: <TEST_PROFILE>`, which Hermes prefers over the query) and either `?profile=<TEST_PROFILE>` or that
+ *   body profile naming `<TEST_PROFILE>`; any other query key, body key or profile is refused.
  * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
@@ -184,11 +201,11 @@ export function isTestHttpWrite(path: string, method: string, body?: unknown): b
   if (path.includes('#')) return false;
   const [route, query, ...rest] = path.split('?');
   if (route === SOUL_WRITE_PATH) return m === 'PUT' && query === undefined && isSoulBody(body);
-  if (route === SKILL_CONTENT_WRITE_PATH) {
+  if (route === SKILL_CONTENT_WRITE_PATH || route === LEARNING_NODE_PATH) {
     if (m !== 'PUT' || rest.length) return false;
     const q = query === undefined ? undefined : query === 'profile=' + TEST_PROFILE ? TEST_PROFILE : null;
     if (q === null) return false;
-    const bodyProfile = skillContentBody(body);
+    const bodyProfile = route === SKILL_CONTENT_WRITE_PATH ? skillContentBody(body) : learningNodeBody(body);
     if (!bodyProfile) return false;
     return bodyProfile.profile === TEST_PROFILE || q === TEST_PROFILE;
   }
