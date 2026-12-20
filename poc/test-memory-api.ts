@@ -797,6 +797,9 @@ for (const [path, body] of [
     assert(fixture.memory.length >= 2, `${profile} MEMORY.md entries`);
     assert(fixture.profile.length >= 2, `${profile} USER.md entries`);
     assert(fixture.skills.length >= 2, `${profile} skills`);
+    for (const text of [...fixture.memory, ...fixture.profile]) {
+      assert(!text.includes('`'), `${profile} memory texts are plain (no backticks): ${text}`);
+    }
     const raw = await backend.http(`/api/learning/graph?profile=${profile}`).json() as {
       nodes: { id: string; kind: string; memorySource?: string }[];
       edges: { source: string; target: string }[];

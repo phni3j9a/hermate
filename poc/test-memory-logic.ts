@@ -10,7 +10,8 @@ import {
   memoryFileEntries, memoryFileTotalChars, memoryFileTotalCharsWithDraft, memoryFileTotals,
   memoryNodeClass, memoryNodeIdForCard, normalizeMemoryLabel, parseMemoryNodeId, pythonStrip,
   resolveMemoryNodeIdAfterSave, resolveMemoryNodeIdAfterSaveWithFetch, sliceMemoryChars,
-  truncateMemoryLabelToWidth, type MemoryCard, type MemoryEdge, type MemoryGraph, type MemoryNode,
+  truncateMemoryLabelToWidth, type MemoryCard, type MemoryEdge, type MemoryGraph, type MemoryGraphLayout,
+  type MemoryNode,
 } from '../src/features/memory/memory-logic';
 
 // ---------------------------------------------------------------- ids / classes / titles
@@ -375,6 +376,105 @@ function layoutGraph(a: number, b: number, edges: MemoryEdge[] = []): MemoryGrap
   return { nodes, edges, cards, hasMemoryCards: true };
 }
 
+type PathPoint = { x: number; y: number };
+type PathSegment = PathPoint[];
+function parsePathSegments(d: string): PathSegment[] {
+  const tokens = d.match(/[MLQC]|-?\d+(?:\.\d+)?/g) ?? [];
+  const segments: PathSegment[] = [];
+  let index = 0;
+  let command = '';
+  let current: PathPoint = { x: 0, y: 0 };
+  const next = (): number => {
+    const value = Number(tokens[index++]);
+    assert.ok(Number.isFinite(value), `path number in ${d}`);
+    return value;
+  };
+  while (index < tokens.length) {
+    if (/^[MLQC]$/.test(tokens[index])) {
+      command = tokens[index];
+      index++;
+    }
+    if (command === 'M') {
+      current = { x: next(), y: next() };
+    } else if (command === 'L') {
+      const point = { x: next(), y: next() };
+      segments.push([current, point]);
+      current = point;
+    } else if (command === 'Q') {
+      const control = { x: next(), y: next() };
+      const point = { x: next(), y: next() };
+      segments.push([current, control, point]);
+      current = point;
+    } else if (command === 'C') {
+      const control1 = { x: next(), y: next() };
+      const control2 = { x: next(), y: next() };
+      const point = { x: next(), y: next() };
+      segments.push([current, control1, control2, point]);
+      current = point;
+    } else {
+      assert.fail(`unsupported path command ${command} in ${d}`);
+    }
+  }
+  return segments;
+}
+
+function samplePath(d: string, perSegment = 64): PathPoint[] {
+  const points: PathPoint[] = [];
+  for (const segment of parsePathSegments(d)) {
+    for (let step = 0; step <= perSegment; step++) {
+      const t = step / perSegment;
+      const mt = 1 - t;
+      if (segment.length === 2) {
+        points.push({
+          x: segment[0].x + (segment[1].x - segment[0].x) * t,
+          y: segment[0].y + (segment[1].y - segment[0].y) * t,
+        });
+      } else if (segment.length === 3) {
+        points.push({
+          x: mt * mt * segment[0].x + 2 * mt * t * segment[1].x + t * t * segment[2].x,
+          y: mt * mt * segment[0].y + 2 * mt * t * segment[1].y + t * t * segment[2].y,
+        });
+      } else {
+        points.push({
+          x: mt * mt * mt * segment[0].x + 3 * mt * mt * t * segment[1].x + 3 * mt * t * t * segment[2].x + t * t * t * segment[3].x,
+          y: mt * mt * mt * segment[0].y + 3 * mt * mt * t * segment[1].y + 3 * mt * t * t * segment[2].y + t * t * t * segment[3].y,
+        });
+      }
+    }
+  }
+  return points;
+}
+
+function nodeBoundsDistance(point: PathPoint, node: MemoryGraphLayout['nodes'][number]): number {
+  const half = node.symbol.size / 2;
+  const dx = Math.max(node.x - half - point.x, 0, point.x - (node.x + half));
+  const dy = Math.max(node.y - half - point.y, 0, point.y - (node.y + half));
+  return Math.hypot(dx, dy);
+}
+
+/** Every sampled point stays inside the drawing area and >= 4 dp from non-endpoint bounds. */
+function assertEdgeClearance(layout: MemoryGraphLayout, width: number, label: string): void {
+  for (const edge of layout.edges) {
+    const points = samplePath(edge.d);
+    assert.ok(points.length > 0, `${label}: ${edge.key} has path geometry`);
+    for (const point of points) {
+      assert(
+        point.x >= -1e-9 && point.x <= width + 1e-9
+        && point.y >= -1e-9 && point.y <= layout.height + 1e-9,
+        `${label}: ${edge.key} stays inside the drawing area at (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
+      );
+      for (const node of layout.nodes) {
+        if (node.id === edge.source || node.id === edge.target) continue;
+        const distance = nodeBoundsDistance(point, node);
+        assert(
+          distance >= 4 - 1e-6,
+          `${label}: ${edge.key} passes within ${distance.toFixed(2)}dp of ${node.id} at (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
+        );
+      }
+    }
+  }
+}
+
 // design-spec §3 H values for the representative sizes at W=320 and 372
 for (const [a, b, w, mode, height] of [
   [3, 0, 320, 'name', 144],
@@ -674,21 +774,28 @@ for (const [a, b, w] of [
   }, W);
   assert.equal(single.edges[0].control!.x, (single.edges[0].from.x + single.edges[0].to.x) / 2 - 36);
 }
-// number mode horizontal same-row edges bow vertically toward the roomier side (ties down)
+// number mode same-row non-adjacent edges route through the row gap (rounded corners);
+// adjacent edges stay direct and the narrow single-column fallback keeps its clamped quadratic
 {
   const graph = layoutGraph(10, 0, [
-    { source: 'memory:memory:0:m0', target: 'memory:memory:2:m2' }, // row 0, 136dp apart → down
-    { source: 'memory:memory:0:m0', target: 'memory:memory:1:m1' }, // 68dp apart → no bow
-    { source: 'memory:memory:6:m6', target: 'memory:memory:8:m8' }, // row 2, closer to bottom → up
+    { source: 'memory:memory:0:m0', target: 'memory:memory:2:m2' }, // row 0, node 1 in between
+    { source: 'memory:memory:0:m0', target: 'memory:memory:1:m1' }, // adjacent → direct
+    { source: 'memory:memory:6:m6', target: 'memory:memory:8:m8' }, // row 2, node 7 in between
   ]);
   const layout = layoutMemoryGraph(graph, 320);
   assert.equal(layout.mode, 'number');
   assert.equal(layout.edges.length, 3);
-  const [down, close, up] = layout.edges;
-  assert.equal(down.control!.y, down.from.y + 24);
+  const [down, close, second] = layout.edges;
+  assert.equal(down.curve, 'route');
+  assert.equal(down.control, undefined);
+  assert.match(down.d, /^M .* L .* Q .* L .* Q .* L .*$/);
+  assert.match(down.d, /Q 92 56 100 56/); // lane between rows y=28 and y=84
+  assert.equal(close.curve, 'quadratic');
   assert.equal(close.control!.y, close.from.y);
-  assert.equal(up.control!.y, up.from.y - 24);
-  // clamp to [4, W-4]
+  assert.equal(second.curve, 'route');
+  assert.match(second.d, /^M .* L .* Q .* L .* Q .* L .*$/);
+  assert.match(second.d, /Q 92 168 100 168/); // lane between rows y=140 and y=196
+  // clamp to [4, W-4] for an adjacent single-column edge
   const clamp = layoutMemoryGraph({
     nodes: [
       n('memory:memory:0:m0', 'm0', 'memory', 'memory'),
@@ -701,22 +808,133 @@ for (const [a, b, w] of [
   assert.equal(edge.curve, 'quadratic');
   assert.equal(edge.control!.x, 4);
 }
-// number mode long horizontal cross-group edges bow too; short ones stay straight
+// number mode cross-group edges leave vertically to the row gap, run to the inter-group
+// corridor and enter the skill from the left; edges sharing a lane are offset 4 dp apart
 {
   const cross = layoutMemoryGraph(layoutGraph(10, 15, [
-    { source: 'memory:memory:0:m0', target: 'skill-00' }, // 144dp apart, same row → +24
-    { source: 'memory:memory:2:m2', target: 'skill-00' }, // 56dp apart → straight
+    { source: 'memory:memory:0:m0', target: 'skill-00' },
+    { source: 'memory:memory:2:m2', target: 'skill-00' },
   ]), 320);
   assert.equal(cross.mode, 'number');
   assert.equal(cross.edges.length, 2);
-  const [long, short] = cross.edges;
-  assert.equal(long.curve, 'cubic');
-  assert.equal(long.control1!.y, long.from.y + 24);
-  assert.equal(long.control2!.y, long.from.y + 24);
-  assert.equal(short.curve, 'cubic');
-  assert.equal(short.control1!.y, short.from.y);
-  assert.equal(short.control2!.y, short.from.y);
+  for (const edge of cross.edges) {
+    assert.equal(edge.curve, 'route');
+    assert.equal(edge.control1, undefined);
+    assert.equal(edge.control2, undefined);
+    assert.match(edge.d, / Q /); // rounded corners
+    assert.match(edge.d, /^M .* L .*$/);
+  }
+  const laneYs = [...new Set(cross.edges.flatMap((edge) => parsePathSegments(edge.d)
+    .filter((segment) => segment.length === 2
+      && Math.abs(segment[0].y - segment[1].y) < 1e-6
+      && Math.abs(segment[1].x - segment[0].x) > 10)
+    .map((segment) => segment[0].y))
+    .filter((y) => y > 28 && y < 84))].sort((a, b) => a - b);
+  assert.equal(laneYs.length, 2, `shared row-gap lanes: ${laneYs}`);
+  assert(Math.abs((laneYs[1] - laneYs[0]) - 4) < 1e-6, `lane offset ${laneYs}`);
+  const corridorXs = [...new Set(cross.edges.flatMap((edge) => parsePathSegments(edge.d)
+    .filter((segment) => segment.length === 2
+      && Math.abs(segment[0].x - segment[1].x) < 1e-6
+      && Math.abs(segment[1].y - segment[0].y) > 5)
+    .map((segment) => segment[0].x))
+    .filter((x) => x > 110 && x < 166))].sort((a, b) => a - b);
+  assert.equal(corridorXs.length, 2, `shared corridor lanes: ${corridorXs}`);
+  assert(Math.abs((corridorXs[1] - corridorXs[0]) - 4) < 1e-6, `corridor offset ${corridorXs}`);
+  assertEdgeClearance(cross, 320, '10+15 cross');
 }
+// number mode: every routed edge keeps >= 4 dp clearance from non-endpoint symbols for
+// representative sizes and many edge directions (inner grid cells, skill↔skill, memory↔memory)
+{
+  // research-bot shape: 8 MEMORY.md + 7 USER.md + 4 skills, including the demo's edges
+  const researchCards: MemoryCard[] = [];
+  const researchNodes: MemoryNode[] = [];
+  for (let i = 0; i < 15; i++) {
+    const source = i < 8 ? 'memory' as const : 'profile' as const;
+    const fp = `r${i}`;
+    researchCards.push({ index: i, source, title: `記録${i + 1}`, body: `本文${i + 1}`, bodyComplete: true, fingerprint: fp });
+    researchNodes.push(n(`memory:${source}:${i}:${fp}`, `記録${i + 1}`, 'memory', source));
+  }
+  for (const name of ['comet-tracker', 'demo-notes', 'lunar-aurora', 'observation-log']) {
+    researchNodes.push(n(name, name, 'skill', null));
+  }
+  const researchEdges: MemoryEdge[] = [
+    { source: 'memory:memory:5:r5', target: 'comet-tracker' },
+    { source: 'memory:memory:7:r7', target: 'observation-log' },
+    { source: 'memory:profile:14:r14', target: 'demo-notes' },
+    { source: 'memory:profile:9:r9', target: 'lunar-aurora' },
+    { source: 'memory:memory:6:r6', target: 'demo-notes' },
+    { source: 'demo-notes', target: 'observation-log' },
+    { source: 'comet-tracker', target: 'demo-notes' },
+    { source: 'comet-tracker', target: 'observation-log' },
+    { source: 'lunar-aurora', target: 'observation-log' },
+    { source: 'memory:memory:0:r0', target: 'memory:memory:3:r3' },
+    { source: 'memory:profile:8:r8', target: 'memory:profile:11:r11' },
+    { source: 'memory:memory:0:r0', target: 'memory:profile:8:r8' },
+  ];
+  const researchGraph: MemoryGraph = { nodes: researchNodes, edges: researchEdges, cards: researchCards, hasMemoryCards: true };
+
+  const edgesFor = (a: number, b: number): MemoryEdge[] => {
+    const mem = Array.from({ length: a }, (_, i) => `memory:memory:${i}:m${i}`);
+    const other = Array.from({ length: b }, (_, i) => `${i % 2 === 0 ? 'skill' : 'other'}-${String(i).padStart(2, '0')}`);
+    const edges: MemoryEdge[] = [];
+    if (a > 0 && b > 0) {
+      const cells = [...new Set([0, Math.floor(a / 2), Math.max(0, a - 1), Math.min(a - 2, a > 4 ? 4 : 1)])].filter((i) => i >= 0 && i < a);
+      const targets = [...new Set([0, Math.floor(b / 2), b - 1, Math.min(b - 2, b > 3 ? 3 : 1)])].filter((i) => i >= 0 && i < b);
+      for (const cell of cells) {
+        for (const target of targets) {
+          if ((cell + target) % 2 === 0 || cells.length === 1 || targets.length === 1) {
+            edges.push({ source: mem[cell], target: other[target] });
+          }
+        }
+      }
+      edges.push({ source: other[b - 1], target: mem[Math.min(a - 1, 3)] }); // reverse direction
+    }
+    if (a >= 4) {
+      edges.push({ source: mem[0], target: mem[Math.min(a - 1, 2)] }); // same row non-adjacent
+      edges.push({ source: mem[0], target: mem[Math.min(a - 1, 3)] });
+      edges.push({ source: mem[a - 1], target: mem[Math.floor(a / 3)] });
+    }
+    if (a >= 6) edges.push({ source: mem[0], target: mem[Math.min(a - 1, 6)] }); // same column, lower row
+    if (b >= 4) {
+      edges.push({ source: other[0], target: other[b - 1] });
+      edges.push({ source: other[1], target: other[Math.min(b - 1, 3)] });
+      edges.push({ source: other[0], target: other[2] }); // same row non-adjacent when multi-column
+    }
+    const seen = new Set<string>();
+    return edges.filter((edge) => {
+      if (edge.source === edge.target) return false;
+      const key = edge.source < edge.target ? `${edge.source}\0${edge.target}` : `${edge.target}\0${edge.source}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  // 3+4 is name mode at 320/372 (unchanged) and number mode below 280
+  for (const width of [320, 372]) {
+    const name = layoutMemoryGraph(layoutGraph(3, 4, edgesFor(3, 4)), width);
+    assert.equal(name.mode, 'name', `3+4 W=${width} stays name mode`);
+    assertEdgeClearance(name, width, `3+4 name W=${width}`);
+  }
+  for (const width of [279, 200]) {
+    const numbered = layoutMemoryGraph(layoutGraph(3, 4, edgesFor(3, 4)), width);
+    assert.equal(numbered.mode, 'number', `3+4 W=${width} number mode`);
+    assertEdgeClearance(numbered, width, `3+4 number W=${width}`);
+  }
+  for (const width of [320, 372]) {
+    const research = layoutMemoryGraph(researchGraph, width);
+    assert.equal(research.mode, 'number');
+    assert.equal(research.height, 224);
+    assertEdgeClearance(research, width, `research-bot W=${width}`);
+
+    for (const [a, b] of [[10, 15], [25, 30], [10, 0], [0, 15], [6, 4]] as const) {
+      const layout = layoutMemoryGraph(layoutGraph(a, b, edgesFor(a, b)), width);
+      assert.equal(layout.mode, 'number', `${a}+${b} W=${width}`);
+      assertEdgeClearance(layout, width, `${a}+${b} W=${width}`);
+    }
+  }
+}
+
 // 25+ edges lower the whole-layer opacity
 {
   const skills = Array.from({ length: 10 }, (_, i) => n(`skill-${String(i).padStart(2, '0')}`, `S${i}`, 'skill', null));

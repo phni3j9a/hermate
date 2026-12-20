@@ -518,7 +518,11 @@ export type MemoryGraphLayoutEdge = {
   key: string;
   source: string;
   target: string;
-  curve: 'cubic' | 'quadratic';
+  /**
+   * Name mode keeps cubic / quadratic curves; number mode routes edges around
+   * nodes through grid gaps as rounded orthogonal polylines (`route`).
+   */
+  curve: 'cubic' | 'quadratic' | 'route';
   from: MemoryLayoutPoint;
   to: MemoryLayoutPoint;
   /** Cubic (opposite groups): `(midX, y1)`. */
@@ -596,6 +600,496 @@ function formatCoord(value: number): string {
   if (Number.isInteger(value)) return String(value);
   const rounded = Math.round(value * 100) / 100;
   return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+// ---------------------------------------------------------------- number-mode edge routing
+// Number mode routes edges through the free lanes between grid rows / columns so that no
+// edge crosses a non-endpoint symbol. Lanes are deterministic, shared lanes get small
+// 3–4 dp offsets, corners are rounded (8 dp) and every sample stays >= 4 dp away from
+// non-endpoint symbol bounds.
+
+const EDGE_CLEARANCE = 4;
+const ROUTE_CORNER_RADIUS = 8;
+const ROUTE_EDGE_PAD = 3;
+const ROUTE_LANE_STEP = 4;
+const ROUTE_LANE_INSET_MAX = 1;
+const ROUTE_EPS = 1e-6;
+
+type RouteCoord = number | { token: number };
+type RouteSpec = {
+  reversed: boolean;
+  points: { x: RouteCoord; y: RouteCoord }[];
+};
+type GapBand = { key: string; lo: number; hi: number };
+type RawLayoutEdge = {
+  key: string;
+  sourceId: string;
+  targetId: string;
+  from: MemoryGraphLayoutNode;
+  to: MemoryGraphLayoutNode;
+};
+
+function distancePointToNodeBounds(px: number, py: number, node: MemoryGraphLayoutNode): number {
+  const half = node.symbol.size / 2;
+  const dx = Math.max(node.x - half - px, 0, px - (node.x + half));
+  const dy = Math.max(node.y - half - py, 0, py - (node.y + half));
+  return Math.hypot(dx, dy);
+}
+
+function curveClearsNodes(
+  edge: MemoryGraphLayoutEdge,
+  nodes: readonly MemoryGraphLayoutNode[],
+  sourceId: string,
+  targetId: string,
+  clearance: number,
+): boolean {
+  const steps = 128;
+  for (let step = 0; step <= steps; step++) {
+    const t = step / steps;
+    let px: number;
+    let py: number;
+    if (edge.curve === 'cubic' && edge.control1 && edge.control2) {
+      const mt = 1 - t;
+      const a = mt * mt * mt;
+      const b = 3 * mt * mt * t;
+      const c = 3 * mt * t * t;
+      const e = t * t * t;
+      px = a * edge.from.x + b * edge.control1.x + c * edge.control2.x + e * edge.to.x;
+      py = a * edge.from.y + b * edge.control1.y + c * edge.control2.y + e * edge.to.y;
+    } else if (edge.curve === 'quadratic' && edge.control) {
+      const mt = 1 - t;
+      px = mt * mt * edge.from.x + 2 * mt * t * edge.control.x + t * t * edge.to.x;
+      py = mt * mt * edge.from.y + 2 * mt * t * edge.control.y + t * t * edge.to.y;
+    } else {
+      px = edge.from.x + (edge.to.x - edge.from.x) * t;
+      py = edge.from.y + (edge.to.y - edge.from.y) * t;
+    }
+    for (const node of nodes) {
+      if (node.id === sourceId || node.id === targetId) continue;
+      if (distancePointToNodeBounds(px, py, node) < clearance) return false;
+    }
+  }
+  return true;
+}
+
+function uniqueSortedRows(groupNodes: readonly MemoryGraphLayoutNode[]): number[] {
+  const ys = groupNodes.map((node) => node.y).sort((a, b) => a - b);
+  const rows: number[] = [];
+  for (const y of ys) {
+    if (!rows.length || Math.abs(y - rows[rows.length - 1]) > ROUTE_EPS) rows.push(y);
+  }
+  return rows;
+}
+
+function nearestRowIndex(rows: readonly number[], y: number): number {
+  let best = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < rows.length; i++) {
+    const dist = Math.abs(rows[i] - y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** Free horizontal band above/below a grid row (outside the grid for the first/last row). */
+function gridGapBand(
+  group: 'A' | 'B',
+  rows: readonly number[],
+  rowIndex: number,
+  dir: 'up' | 'down',
+  H: number,
+): GapBand {
+  const clearance = (group === 'A' ? 13 : 7) + EDGE_CLEARANCE;
+  if (dir === 'up') {
+    if (rowIndex > 0) {
+      return { key: `${group}:gap:${rowIndex - 1}`, lo: rows[rowIndex - 1] + clearance, hi: rows[rowIndex] - clearance };
+    }
+    return { key: `${group}:top`, lo: ROUTE_EDGE_PAD, hi: rows[0] - clearance };
+  }
+  if (rowIndex < rows.length - 1) {
+    return { key: `${group}:gap:${rowIndex}`, lo: rows[rowIndex] + clearance, hi: rows[rowIndex + 1] - clearance };
+  }
+  return { key: `${group}:bottom`, lo: rows[rows.length - 1] + clearance, hi: H - ROUTE_EDGE_PAD };
+}
+
+function bandWidth(band: GapBand): number {
+  return Math.max(0, band.hi - band.lo);
+}
+
+function chooseRowGapSide(group: 'A' | 'B', rows: readonly number[], rowIndex: number, H: number): 'up' | 'down' {
+  const up = gridGapBand(group, rows, rowIndex, 'up', H);
+  const down = gridGapBand(group, rows, rowIndex, 'down', H);
+  const upWidth = bandWidth(up);
+  const downWidth = bandWidth(down);
+  if (upWidth > downWidth + ROUTE_EPS) return 'up';
+  if (downWidth > upWidth + ROUTE_EPS) return 'down';
+  return 'down';
+}
+
+function simplifyRoutePoints(points: readonly MemoryLayoutPoint[]): MemoryLayoutPoint[] {
+  const out: MemoryLayoutPoint[] = [];
+  for (const point of points) {
+    const last = out[out.length - 1];
+    if (last && Math.hypot(point.x - last.x, point.y - last.y) < ROUTE_EPS) continue;
+    out.push({ x: point.x, y: point.y });
+  }
+  let changed = true;
+  while (changed && out.length > 2) {
+    changed = false;
+    for (let i = 1; i < out.length - 1; i++) {
+      const a = out[i - 1];
+      const b = out[i];
+      const c = out[i + 1];
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      const dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+      if (Math.abs(cross) < ROUTE_EPS && dot >= 0) {
+        out.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+function roundedRoutePath(points: readonly MemoryLayoutPoint[], radius: number): string {
+  if (!points.length) return '';
+  let lastX = points[0].x;
+  let lastY = points[0].y;
+  let d = `M ${formatCoord(lastX)} ${formatCoord(lastY)}`;
+  const appendLine = (x: number, y: number) => {
+    if (Math.hypot(x - lastX, y - lastY) < 1e-3) return;
+    d += ` L ${formatCoord(x)} ${formatCoord(y)}`;
+    lastX = x;
+    lastY = y;
+  };
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    const next = points[i + 1];
+    const lenPrev = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const lenNext = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const rr = Math.min(radius, lenPrev / 2, lenNext / 2);
+    if (rr < 1e-3) {
+      appendLine(cur.x, cur.y);
+      continue;
+    }
+    const inX = cur.x - ((cur.x - prev.x) / lenPrev) * rr;
+    const inY = cur.y - ((cur.y - prev.y) / lenPrev) * rr;
+    const outX = cur.x + ((next.x - cur.x) / lenNext) * rr;
+    const outY = cur.y + ((next.y - cur.y) / lenNext) * rr;
+    appendLine(inX, inY);
+    d += ` Q ${formatCoord(cur.x)} ${formatCoord(cur.y)} ${formatCoord(outX)} ${formatCoord(outY)}`;
+    lastX = outX;
+    lastY = outY;
+  }
+  const last = points[points.length - 1];
+  appendLine(last.x, last.y);
+  return d;
+}
+
+function buildNumberModeEdges(
+  rawEdges: readonly RawLayoutEdge[],
+  nodes: readonly MemoryGraphLayoutNode[],
+  W: number,
+  H: number,
+  both: boolean,
+  singleColumn: boolean,
+): MemoryGraphLayoutEdge[] {
+  const nodesA = nodes.filter((node) => node.group === 'A');
+  const nodesB = nodes.filter((node) => node.group === 'B');
+  const rowsA = uniqueSortedRows(nodesA);
+  const rowsB = uniqueSortedRows(nodesB);
+
+  const laneBands = new Map<string, { lo: number; hi: number }>();
+  const laneRequests: { key: string; lo: number; hi: number }[] = [];
+  const requestLane = (band: GapBand): number => {
+    let stored = laneBands.get(band.key);
+    if (!stored) {
+      let lo = band.lo;
+      let hi = band.hi;
+      if (lo > hi) {
+        const mid = (lo + hi) / 2;
+        lo = mid;
+        hi = mid;
+      }
+      stored = { lo, hi };
+      laneBands.set(band.key, stored);
+    }
+    const token = laneRequests.length;
+    laneRequests.push({ key: band.key, lo: stored.lo, hi: stored.hi });
+    return token;
+  };
+
+  const minX = (list: readonly MemoryGraphLayoutNode[]): number =>
+    list.reduce((min, node) => Math.min(min, node.x), Number.POSITIVE_INFINITY);
+  const maxX = (list: readonly MemoryGraphLayoutNode[]): number =>
+    list.reduce((max, node) => Math.max(max, node.x), Number.NEGATIVE_INFINITY);
+
+  const corridorBand: GapBand | null = both
+    ? { key: 'corridor', lo: maxX(nodesA) + 13 + EDGE_CLEARANCE, hi: minX(nodesB) - 7 - EDGE_CLEARANCE }
+    : null;
+
+  const singleGroupBands = new Map<'A' | 'B', GapBand>();
+  const sideBandFor = (group: 'A' | 'B'): GapBand => {
+    const existing = singleGroupBands.get(group);
+    if (existing) return existing;
+    const list = group === 'A' ? nodesA : nodesB;
+    const half = group === 'A' ? 13 : 7;
+    const left: GapBand = { key: `${group}:side-left`, lo: ROUTE_EDGE_PAD, hi: minX(list) - half - EDGE_CLEARANCE };
+    const right: GapBand = { key: `${group}:side-right`, lo: maxX(list) + half + EDGE_CLEARANCE, hi: W - ROUTE_EDGE_PAD };
+    const leftWidth = bandWidth(left);
+    const rightWidth = bandWidth(right);
+    const band = rightWidth >= leftWidth ? right : left;
+    singleGroupBands.set(group, band);
+    return band;
+  };
+
+  const singleColumnBands = (() => {
+    if (!singleColumn) return null;
+    const x0 = nodes[0]?.x ?? W / 2;
+    const maxHalf = nodes.reduce((max, node) => Math.max(max, node.symbol.size / 2), 0);
+    const clearance = maxHalf + EDGE_CLEARANCE;
+    return {
+      left: { key: 'single:left', lo: ROUTE_EDGE_PAD, hi: x0 - clearance } as GapBand,
+      right: { key: 'single:right', lo: x0 + clearance, hi: W - ROUTE_EDGE_PAD } as GapBand,
+    };
+  })();
+
+  const buildDirect = (raw: RawLayoutEdge): MemoryGraphLayoutEdge => {
+    const from = raw.from;
+    const to = raw.to;
+    const horizontal = from.y === to.y && Math.abs(to.x - from.x) >= 88;
+    const bowY = horizontal ? ((H - from.y) >= from.y ? 24 : -24) : 0;
+    if (from.group !== to.group) {
+      const midX = (from.x + to.x) / 2;
+      const control1 = { x: midX, y: from.y + bowY };
+      const control2 = { x: midX, y: to.y + bowY };
+      return {
+        key: raw.key, source: raw.sourceId, target: raw.targetId, curve: 'cubic',
+        from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, control1, control2,
+        d: `M ${formatCoord(from.x)} ${formatCoord(from.y)} C ${formatCoord(control1.x)} ${formatCoord(control1.y)} ${formatCoord(control2.x)} ${formatCoord(control2.y)} ${formatCoord(to.x)} ${formatCoord(to.y)}`,
+      };
+    }
+    const shift = both ? (from.group === 'A' ? 36 : -36) : -36;
+    const controlX = clamp((from.x + to.x) / 2 + shift, 4, W - 4);
+    const controlY = (from.y + to.y) / 2 + bowY;
+    const control = { x: controlX, y: controlY };
+    return {
+      key: raw.key, source: raw.sourceId, target: raw.targetId, curve: 'quadratic',
+      from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, control,
+      d: `M ${formatCoord(from.x)} ${formatCoord(from.y)} Q ${formatCoord(control.x)} ${formatCoord(control.y)} ${formatCoord(to.x)} ${formatCoord(to.y)}`,
+    };
+  };
+
+  const plans: { raw: RawLayoutEdge; direct?: MemoryGraphLayoutEdge; spec?: RouteSpec }[] = [];
+  let singleSideCounter = 0;
+  const bSingleColumn = nodesB.length > 0
+    && nodesB.every((node) => Math.abs(node.x - nodesB[0].x) < ROUTE_EPS);
+
+  for (const raw of rawEdges) {
+    if (singleColumn) {
+      const direct = buildDirect(raw);
+      if (curveClearsNodes(direct, nodes, raw.sourceId, raw.targetId, EDGE_CLEARANCE + 0.5)) {
+        plans.push({ raw, direct });
+      } else {
+        const bands = singleColumnBands!;
+        const leftWidth = bandWidth(bands.left);
+        const rightWidth = bandWidth(bands.right);
+        let side: 'left' | 'right';
+        if (Math.abs(leftWidth - rightWidth) > ROUTE_EPS) side = rightWidth >= leftWidth ? 'right' : 'left';
+        else side = singleSideCounter++ % 2 === 0 ? 'right' : 'left';
+        const tokenX = requestLane(bands[side]);
+        plans.push({
+          raw,
+          spec: {
+            reversed: false,
+            points: [
+              { x: raw.from.x, y: raw.from.y },
+              { x: { token: tokenX }, y: raw.from.y },
+              { x: { token: tokenX }, y: raw.to.y },
+              { x: raw.to.x, y: raw.to.y },
+            ],
+          },
+        });
+      }
+      continue;
+    }
+
+    if (raw.from.group !== raw.to.group) {
+      const aNode = raw.from.group === 'A' ? raw.from : raw.to;
+      const bNode = raw.from.group === 'A' ? raw.to : raw.from;
+      const reversed = raw.from.group !== 'A';
+      const rs = nearestRowIndex(rowsA, aNode.y);
+      let aDir: 'up' | 'down';
+      if (bNode.y < aNode.y - ROUTE_EPS) aDir = 'up';
+      else if (bNode.y > aNode.y + ROUTE_EPS) aDir = 'down';
+      else aDir = chooseRowGapSide('A', rowsA, rs, H);
+      const aBand = gridGapBand('A', rowsA, rs, aDir, H);
+      const aToken = requestLane(aBand);
+      const corridorToken = requestLane(corridorBand!);
+
+      const sameRowB = nodesB.filter((node) => Math.abs(node.y - bNode.y) < ROUTE_EPS);
+      const leftNeighbor = sameRowB
+        .filter((node) => node.x < bNode.x - ROUTE_EPS)
+        .sort((a, b) => b.x - a.x)[0] ?? null;
+
+      if (bSingleColumn || !leftNeighbor) {
+        plans.push({
+          raw,
+          spec: {
+            reversed,
+            points: [
+              { x: aNode.x, y: aNode.y },
+              { x: aNode.x, y: { token: aToken } },
+              { x: { token: corridorToken }, y: { token: aToken } },
+              { x: { token: corridorToken }, y: bNode.y },
+              { x: bNode.x, y: bNode.y },
+            ],
+          },
+        });
+        continue;
+      }
+
+      const entryX = (leftNeighbor.x + bNode.x) / 2;
+      const rt = nearestRowIndex(rowsB, bNode.y);
+      const aNominal = (aBand.lo + aBand.hi) / 2;
+      const bDir: 'up' | 'down' = aNominal < bNode.y - ROUTE_EPS ? 'up' : 'down';
+      const bBand = gridGapBand('B', rowsB, rt, bDir, H);
+      const bToken = requestLane(bBand);
+      plans.push({
+        raw,
+        spec: {
+          reversed,
+          points: [
+            { x: aNode.x, y: aNode.y },
+            { x: aNode.x, y: { token: aToken } },
+            { x: { token: corridorToken }, y: { token: aToken } },
+            { x: { token: corridorToken }, y: { token: bToken } },
+            { x: entryX, y: { token: bToken } },
+            { x: entryX, y: bNode.y },
+            { x: bNode.x, y: bNode.y },
+          ],
+        },
+      });
+      continue;
+    }
+
+    const direct = buildDirect(raw);
+    if (curveClearsNodes(direct, nodes, raw.sourceId, raw.targetId, EDGE_CLEARANCE + 0.5)) {
+      plans.push({ raw, direct });
+      continue;
+    }
+
+    const group = raw.from.group;
+    const rows = group === 'A' ? rowsA : rowsB;
+    const rs = nearestRowIndex(rows, raw.from.y);
+    const rt = nearestRowIndex(rows, raw.to.y);
+    if (Math.abs(raw.from.y - raw.to.y) < ROUTE_EPS) {
+      const dir = chooseRowGapSide(group, rows, rs, H);
+      const band = gridGapBand(group, rows, rs, dir, H);
+      const tokenY = requestLane(band);
+      plans.push({
+        raw,
+        spec: {
+          reversed: false,
+          points: [
+            { x: raw.from.x, y: raw.from.y },
+            { x: raw.from.x, y: { token: tokenY } },
+            { x: raw.to.x, y: { token: tokenY } },
+            { x: raw.to.x, y: raw.to.y },
+          ],
+        },
+      });
+      continue;
+    }
+    const srcDir: 'up' | 'down' = rt > rs ? 'down' : 'up';
+    const srcBand = gridGapBand(group, rows, rs, srcDir, H);
+    const dstDir: 'up' | 'down' = rt > rs ? 'up' : 'down';
+    const dstBand = gridGapBand(group, rows, rt, dstDir, H);
+    if (srcBand.key === dstBand.key) {
+      const tokenY = requestLane(srcBand);
+      plans.push({
+        raw,
+        spec: {
+          reversed: false,
+          points: [
+            { x: raw.from.x, y: raw.from.y },
+            { x: raw.from.x, y: { token: tokenY } },
+            { x: raw.to.x, y: { token: tokenY } },
+            { x: raw.to.x, y: raw.to.y },
+          ],
+        },
+      });
+      continue;
+    }
+    const srcToken = requestLane(srcBand);
+    const dstToken = requestLane(dstBand);
+    const corrBand = both ? corridorBand! : sideBandFor(group);
+    const corrToken = requestLane(corrBand);
+    plans.push({
+      raw,
+      spec: {
+        reversed: false,
+        points: [
+          { x: raw.from.x, y: raw.from.y },
+          { x: raw.from.x, y: { token: srcToken } },
+          { x: { token: corrToken }, y: { token: srcToken } },
+          { x: { token: corrToken }, y: { token: dstToken } },
+          { x: raw.to.x, y: { token: dstToken } },
+          { x: raw.to.x, y: raw.to.y },
+        ],
+      },
+    });
+  }
+
+  // Assign deterministic offsets inside each shared lane band (3–4 dp apart when width allows).
+  const requestGroups = new Map<string, number[]>();
+  laneRequests.forEach((request, index) => {
+    const list = requestGroups.get(request.key);
+    if (list) list.push(index);
+    else requestGroups.set(request.key, [index]);
+  });
+  const laneValues = new Array<number>(laneRequests.length).fill(0);
+  for (const ids of requestGroups.values()) {
+    const first = laneRequests[ids[0]];
+    const lo = Math.min(first.lo, first.hi);
+    const hi = Math.max(first.lo, first.hi);
+    const width = Math.max(0, hi - lo);
+    const inset = Math.min(ROUTE_LANE_INSET_MAX, width / 4);
+    const usable = Math.max(0, width - 2 * inset);
+    const mid = (lo + hi) / 2;
+    const step = ids.length > 1 ? Math.min(ROUTE_LANE_STEP, usable / (ids.length - 1)) : 0;
+    ids.forEach((token, index) => {
+      laneValues[token] = mid + (index - (ids.length - 1) / 2) * step;
+    });
+  }
+
+  const resolve = (coord: RouteCoord): number => (typeof coord === 'number' ? coord : laneValues[coord.token]);
+  const edges: MemoryGraphLayoutEdge[] = [];
+  for (const plan of plans) {
+    if (plan.direct) {
+      edges.push(plan.direct);
+      continue;
+    }
+    const spec = plan.spec!;
+    const points = spec.points.map((point) => ({ x: resolve(point.x), y: resolve(point.y) }));
+    if (spec.reversed) points.reverse();
+    const simplified = simplifyRoutePoints(points);
+    edges.push({
+      key: plan.raw.key,
+      source: plan.raw.sourceId,
+      target: plan.raw.targetId,
+      curve: 'route',
+      from: { x: plan.raw.from.x, y: plan.raw.from.y },
+      to: { x: plan.raw.to.x, y: plan.raw.to.y },
+      d: roundedRoutePath(simplified, ROUTE_CORNER_RADIUS),
+    });
+  }
+  return edges;
 }
 
 function hitBoxAt(x: number, y: number, width: number, mode: 'name' | 'number', labelSide: 'left' | 'right' | null): MemoryLayoutRect {
@@ -775,8 +1269,8 @@ export function layoutMemoryGraph(graph: MemoryGraph, width: number | null | und
   });
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const edges: MemoryGraphLayoutEdge[] = [];
   const seen = new Set<string>();
+  const rawEdges: RawLayoutEdge[] = [];
   for (const edge of graph.edges) {
     const from = byId.get(edge.source);
     const to = byId.get(edge.target);
@@ -784,34 +1278,35 @@ export function layoutMemoryGraph(graph: MemoryGraph, width: number | null | und
     const pairKey = from.id < to.id ? `${from.id}\u0000${to.id}` : `${to.id}\u0000${from.id}`;
     if (seen.has(pairKey)) continue;
     seen.add(pairKey);
-    const key = `${from.id}\u0000${to.id}`;
-    // Number mode: a long horizontal edge bows toward the roomier vertical side (ties down).
-    const horizontal = from.y === to.y && Math.abs(to.x - from.x) >= 88;
-    const bowY = mode === 'number' && horizontal ? ((H - from.y) >= from.y ? 24 : -24) : 0;
-    if (from.group !== to.group) {
-      const midX = (from.x + to.x) / 2;
-      const control1 = { x: midX, y: from.y + bowY };
-      const control2 = { x: midX, y: to.y + bowY };
-      edges.push({
-        key, source: from.id, target: to.id, curve: 'cubic',
-        from: { x: from.x, y: from.y },
-        to: { x: to.x, y: to.y },
-        control1, control2,
-        d: `M ${formatCoord(from.x)} ${formatCoord(from.y)} C ${formatCoord(control1.x)} ${formatCoord(control1.y)} ${formatCoord(control2.x)} ${formatCoord(control2.y)} ${formatCoord(to.x)} ${formatCoord(to.y)}`,
-      });
-    } else {
+    rawEdges.push({ key: `${from.id}\u0000${to.id}`, sourceId: from.id, targetId: to.id, from, to });
+  }
+
+  let edges: MemoryGraphLayoutEdge[];
+  if (mode === 'name') {
+    // Name mode keeps the design-spec curves unchanged.
+    edges = rawEdges.map(({ key, sourceId, targetId, from, to }) => {
+      if (from.group !== to.group) {
+        const midX = (from.x + to.x) / 2;
+        const control1 = { x: midX, y: from.y };
+        const control2 = { x: midX, y: to.y };
+        return {
+          key, source: sourceId, target: targetId, curve: 'cubic' as const,
+          from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, control1, control2,
+          d: `M ${formatCoord(from.x)} ${formatCoord(from.y)} C ${formatCoord(control1.x)} ${formatCoord(control1.y)} ${formatCoord(control2.x)} ${formatCoord(control2.y)} ${formatCoord(to.x)} ${formatCoord(to.y)}`,
+        };
+      }
       const shift = both ? (from.group === 'A' ? 36 : -36) : -36;
       const controlX = clamp((from.x + to.x) / 2 + shift, 4, W - 4);
-      const controlY = (from.y + to.y) / 2 + bowY;
+      const controlY = (from.y + to.y) / 2;
       const control = { x: controlX, y: controlY };
-      edges.push({
-        key, source: from.id, target: to.id, curve: 'quadratic',
-        from: { x: from.x, y: from.y },
-        to: { x: to.x, y: to.y },
-        control,
+      return {
+        key, source: sourceId, target: targetId, curve: 'quadratic' as const,
+        from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, control,
         d: `M ${formatCoord(from.x)} ${formatCoord(from.y)} Q ${formatCoord(control.x)} ${formatCoord(control.y)} ${formatCoord(to.x)} ${formatCoord(to.y)}`,
-      });
-    }
+      };
+    });
+  } else {
+    edges = buildNumberModeEdges(rawEdges, nodes, W, H, both, W < 100);
   }
 
   return {
