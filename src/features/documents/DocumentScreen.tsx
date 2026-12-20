@@ -20,6 +20,8 @@ export type DocumentScreenProps = {
   placeholder?: string;
   /** View-only: a leading YAML frontmatter is shown as quiet fields above the Markdown body (editing keeps the raw text). */
   frontmatter?: boolean;
+  /** Optional caller-rendered line directly under the edit input, above any save error. Nothing is rendered when omitted. */
+  renderEditFooter?: (draft: string) => React.ReactNode;
 };
 
 type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean } | { kind: 'ready' };
@@ -68,7 +70,7 @@ function FrontmatterFields({ view }: { view: FrontmatterView }) {
   );
 }
 
-export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter }: DocumentScreenProps) {
+export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter, renderEditFooter }: DocumentScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(72);
@@ -365,6 +367,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
             accessibilityLabel={`${title} の本文`}
             style={{ flex: 1, minHeight: 0, padding: 0, ...fontStyle('400'), fontSize: 16, lineHeight: 26, color: theme.fg }}
           />
+          {renderEditFooter ? renderEditFooter(draft) : null}
           {saveFailure ? (
             <View style={{ marginTop: 8, marginHorizontal: -4 }}>
               <ScrollView style={{ maxHeight: 120 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>

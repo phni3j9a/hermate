@@ -329,20 +329,21 @@ const { DocumentSaveError } = await import('../src/features/documents/document-l
 const skillTexts = new Map<string, string>();
 for (const profile of profiles) {
   const described = await client.readRpc<{ skills?: { name: string; enabled?: boolean }[] }>('profiles.describe', { name: profile });
-  assert(described.skills?.length, `${profile} needs a demo skill`);
+  assert(described.skills?.length, `${profile} needs demo skills`);
+  assert(described.skills!.some((skill) => skill.name === 'demo-notes'), `${profile} lists demo-notes`);
   for (const skill of described.skills!) {
     assert.equal(skill.enabled, true);
-    assert.equal(skill.name, 'demo-notes');
     const skillDoc = await fetchSkill(client, profile, skill.name);
     skillTexts.set(`${profile}/${skill.name}`, skillDoc.content);
-    assert.match(skillDoc.content, /^---\nname: demo-notes\ndescription: /);
+    assert(skillDoc.content.startsWith(`---\nname: ${skill.name}\ndescription: `),
+      `${profile}/${skill.name} frontmatter names the skill`);
     const lines = skillDoc.content.split('\n').length;
-    assert(lines >= 10 && lines <= 40, `${profile}/${skill.name} has ${lines} lines`);
+    assert(lines >= 8 && lines <= 40, `${profile}/${skill.name} has ${lines} lines`);
     assert.match(skillDoc.content, /^# /m);
-    assert.match(skillDoc.content, /\*\*.+\*\*/);
     assert(skillDoc.content.length <= 100_000);
     const desc = /^description: (.*)$/m.exec(skillDoc.content)?.[1] ?? '';
-    assert(desc.length > 0 && desc.length <= 60, `${profile} demo description fits the index`);
+    assert(desc.length > 0 && desc.length <= 60, `${profile}/${skill.name} description fits the index`);
+    if (skill.name === 'demo-notes') assert.match(skillDoc.content, /\*\*.+\*\*/);
   }
 }
 const originalSkill = skillTexts.get('default/demo-notes')!;

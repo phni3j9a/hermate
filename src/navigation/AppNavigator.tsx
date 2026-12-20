@@ -39,6 +39,8 @@ import { GroupScreen } from '../features/groups/GroupScreen';
 import { HubHomeScreen } from '../features/hub/HubHomeScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
+import { MemoryEntryScreen } from '../features/memory/MemoryEntryScreen';
+import { MemoryScreen } from '../features/memory/MemoryScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
 import { currentAccount } from '../storage/account-data';
 import { pushEnabled } from '../config/release';
@@ -296,6 +298,8 @@ export function AppNavigator() {
             <Stack.Screen name="Skills" component={SkillsScreen} />
             <Stack.Screen name="BotSoul" component={BotSoulScreen} />
             <Stack.Screen name="BotSkill" component={BotSkillScreen} />
+            <Stack.Screen name="Memory" component={MemoryScreen} />
+            <Stack.Screen name="MemoryEntry" component={MemoryEntryScreen} />
             <Stack.Screen name="Routines" component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
