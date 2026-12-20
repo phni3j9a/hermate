@@ -9,6 +9,9 @@ export const RING_OUTER = 340
 export const ZOOM_MIN = 0.3
 export const ZOOM_MAX = 5
 export const FIT_PADDING = 80
+// Mobile page gutter shared by the memory screen's list and the star map's
+// overlay controls (timeline row, legend, share button).
+export const PAGE_PADDING = 20
 export const TILT = 1 // vertical squash → "looking down at a tilted disk"
 export const RING_STEPS = 4
 

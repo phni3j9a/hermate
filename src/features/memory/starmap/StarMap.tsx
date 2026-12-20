@@ -26,7 +26,7 @@ import {
 
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../../theme'
 import { computePalette, rgba } from './color'
-import { RING_OUTER } from './constants'
+import { PAGE_PADDING, RING_OUTER } from './constants'
 import { clamp, fitPhoneViewport } from './geometry'
 import { buildAdjacency, memoryCardsById } from './graph'
 import {
@@ -97,6 +97,8 @@ export interface StarMapProps {
   height: number
   selectedId: string | null
   imported?: boolean
+  // Horizontal inset for the overlay controls so they line up with the page list.
+  overlayInset?: number
   onSelect: (id: string | null) => void
   onOpenMemory: (id: string) => void
   onLongPressNode: (node: StarMapNodeTarget) => void
@@ -109,6 +111,7 @@ export function StarMap({
   height,
   selectedId,
   imported = false,
+  overlayInset = PAGE_PADDING,
   onSelect,
   onOpenMemory,
   onLongPressNode,
@@ -649,24 +652,28 @@ export function StarMap({
         </View>
       </GestureDetector>
 
-      {/* Timeline scrubber — centered along the top. */}
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 4, paddingHorizontal: 8 }}>
-        <Timeline
-          axis={timeAxis}
-          memoryColor={memoryColor}
-          skillColor={skillColor}
-          onScrub={onScrub}
-          onTogglePlay={onTogglePlay}
-          playing={playing}
-          revealSignal={revealSignal}
-          ringStops={ringStops}
-        />
+      {/* Timeline scrubber — centered along the top. The row shifts left by half
+          the play button's touch slop so the 34dp disc (not the 44dp hit area)
+          sits on the page gutter while the track ends on the right gutter too. */}
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 4, paddingHorizontal: overlayInset }}>
+        <View style={{ marginLeft: -5 }}>
+          <Timeline
+            axis={timeAxis}
+            memoryColor={memoryColor}
+            skillColor={skillColor}
+            onScrub={onScrub}
+            onTogglePlay={onTogglePlay}
+            playing={playing}
+            revealSignal={revealSignal}
+            ringStops={ringStops}
+          />
+        </View>
       </View>
 
       {/* Legend — bottom-left, one entry per line like a conventional key. */}
       <View
         pointerEvents="none"
-        style={{ position: 'absolute', left: 10, bottom: 8, gap: 2 }}
+        style={{ position: 'absolute', left: overlayInset, bottom: 8, gap: 2 }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: skillColor }} />
@@ -683,7 +690,7 @@ export function StarMap({
       </View>
 
       {/* Share / import (WoW-talent-style code) — bottom-right. */}
-      <View style={{ position: 'absolute', right: 6, bottom: 6 }}>
+      <View style={{ position: 'absolute', right: overlayInset, bottom: 6 }}>
         <ShareControls shareCode={shareCode} onImport={onImport} />
       </View>
     </View>

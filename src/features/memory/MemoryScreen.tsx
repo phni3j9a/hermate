@@ -16,6 +16,7 @@ import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { StarMap, type StarMapNodeTarget } from './starmap/StarMap';
+import { PAGE_PADDING } from './starmap/constants';
 import { phoneMapHeight } from './starmap/geometry';
 import { toStarmapGraph } from './starmap/graph';
 import type { StarmapGraph } from './starmap/types';
@@ -284,6 +285,9 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   // extra height for the timeline and legend/share bands.
   const mapWidth = Math.min(width, 640);
   const mapHeight = phoneMapHeight(mapWidth);
+  // Overlay controls sit inside the same gutter as the list below, even when the
+  // 640dp map is centered in the wider (up to 680dp) column.
+  const overlayInset = PAGE_PADDING + Math.max(0, width - mapWidth) / 2;
 
   const statusPadding = {
     paddingTop: top,
@@ -349,7 +353,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
           }}
           style={{ width: '100%', maxWidth: 680, alignSelf: 'center' }}
         >
-          <View style={{ paddingHorizontal: 20 }}>
+          <View style={{ paddingHorizontal: PAGE_PADDING }}>
             {staleAfterChange ? (
               <View style={{
                 marginBottom: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16,
@@ -403,6 +407,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                   height={mapHeight}
                   selectedId={selectedId}
                   imported={imported !== null}
+                  overlayInset={overlayInset}
                   onSelect={(id) => { if (!staleRef.current) setSelectedId(id); }}
                   onOpenMemory={openMemoryNode}
                   onLongPressNode={(node) => {
@@ -415,7 +420,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                 />
               </View>
 
-              <View style={{ paddingHorizontal: 20 }}>
+              <View style={{ paddingHorizontal: PAGE_PADDING }}>
                 {/* Selection bar: name + the primary action for the selected node. */}
                 <View style={{
                   minHeight: 48, marginTop: 2, flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -465,7 +470,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
             </>
           ) : null}
 
-          <View style={{ paddingHorizontal: 20 }}>
+          <View style={{ paddingHorizontal: PAGE_PADDING }}>
             {hasEntries ? (
               <View style={{ marginTop: showMap ? 4 : 0 }}>
                 <Section source="memory" entries={memoryEntries} total={totals?.memory ?? null}
