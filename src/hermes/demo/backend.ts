@@ -2,7 +2,7 @@
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
 import {
-  bots, conversation, fixtures, inboxFixtures, jobFixtures, memoryFixtures, model, now, provider, runtime, skillContents,
+  bots, conversation, fixtures, inboxFixtures, jobFixtures, memoryFixtures, model, now, provider, runtime,
   souls as soulFixtures, type Conversation, type DemoLearningSkillFixture,
 } from './data';
 import { memoryCharCount, parseMemoryNodeId, sliceMemoryChars } from '../../features/memory/memory-logic';
@@ -217,13 +217,19 @@ function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
   });
 }
 
-/** Exact fingerprinted id, or a legacy `memory:<source>:<index>` resolved by position. */
+/**
+ * Resolve a memory node id like the server's `agent/learning_mutations.py _locate_memory`:
+ * a fingerprinted id names the entry by source + text fingerprint (its index may have
+ * shifted after an earlier delete/edit); a legacy id without a fingerprint resolves by
+ * the global card index within its source.
+ */
 function locateDemoMemory(state: DemoMemoryState, id: string): DemoLearningCard | null {
-  const cards = demoLearningCards(state);
-  const exact = cards.find((card) => card.id === id);
-  if (exact) return exact;
   const parsed = parseMemoryNodeId(id);
-  if (!parsed || parsed.fingerprint) return null;
+  if (!parsed) return null;
+  const cards = demoLearningCards(state);
+  if (parsed.fingerprint) {
+    return cards.find((card) => card.source === parsed.source && card.fingerprint === parsed.fingerprint) ?? null;
+  }
   return cards.find((card) => card.source === parsed.source && card.index === parsed.index) ?? null;
 }
 
@@ -262,8 +268,6 @@ export class DemoBackend {
   private inbox: InboxRecord[] = [];
   private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
   private memoryState = new Map<string, DemoMemoryState>();
-  private skillDocs = new Map<string, Map<string, string>>(
-    Object.entries(skillContents).map(([profile, docs]) => [profile, new Map(Object.entries(docs))]));
   private disabledSkills = new Map<string, Set<string>>();
   dispatch: (event: GatewayEvent) => void = () => {};
 
@@ -304,7 +308,8 @@ export class DemoBackend {
     return bots.map(([name, display_name]) => {
       const state = this.profileState.get(name)!;
       return { name, display_name, description: state.description, path: `demo/profiles/${name}`,
-        model: state.model, provider: state.provider, is_default: name === 'default', skill_count: 1, has_avatar: false,
+        model: state.model, provider: state.provider, is_default: name === 'default',
+        skill_count: this.memoryState.get(name)?.skills.length ?? 0, has_avatar: false,
         canonical_session: summary(this.chat('bot-' + name)),
         ...(state.uiMeta ? { ui_meta: state.uiMeta, ui_meta_revisions: { 'hermes-bots': state.metaRev } } : {}) };
     });
@@ -509,10 +514,11 @@ export class DemoBackend {
       case 'profiles.describe': {
         const name = String(p.name ?? '');
         const state = this.profileState.get(name);
+        const skills = this.memoryState.get(name)?.skills ?? [];
         return { name: p.name, description: state?.description, soul: this.soulDocs.get(name) ?? '',
           model: { default: state?.model ?? model, provider: state?.provider ?? provider },
-          skills: [...(this.skillDocs.get(name)?.keys() ?? [])].map((skill) => ({
-            name: skill, enabled: !this.disabledSkills.get(name)?.has(skill) })),
+          skills: skills.map((skill) => ({
+            name: skill.name, enabled: !this.disabledSkills.get(name)?.has(skill.name) })),
           toolsets: [{ name: 'demo-calendar', label: '架空のカレンダー', enabled: true, tool_count: 1 }], mcp_servers: [] };
       }
       case 'profiles.configure': {
@@ -912,21 +918,21 @@ export class DemoBackend {
         const bodyProfile = typeof rec?.profile === 'string' && rec.profile ? rec.profile : undefined;
         const targetProfile = bodyProfile ?? profile;
         if (name === null || content === null) throw skillFailure(400, 'name and content must be strings.');
-        const docs = this.skillDocs.get(targetProfile);
-        const before = docs?.get(name);
-        if (before === undefined) throw skillFailure(404, `Skill '${name}' not found in active profile '${targetProfile}'.`);
-        const error = demoSkillError(content, before);
+        const state = this.memoryState.get(targetProfile);
+        const skill = state?.skills.find((entry) => entry.name === name);
+        if (!skill) throw skillFailure(404, `Skill '${name}' not found in active profile '${targetProfile}'.`);
+        const error = demoSkillError(content, skill.content);
         if (error) throw skillFailure(400, error);
-        docs!.set(name, content);
+        skill.content = content;
         return json({ success: true, message: `Skill '${name}' updated (full rewrite).`,
           path: `demo/profiles/${targetProfile}/skills/${name}/SKILL.md` });
       }
       if (method === 'GET') {
         const name = params.get('name');
         if (!name) throw skillFailure(400, 'name query parameter is required.');
-        const content = this.skillDocs.get(profile)?.get(name);
-        if (content === undefined) throw skillFailure(404, `Skill '${name}' not found.`);
-        return json({ name, content, path: `demo/profiles/${profile}/skills/${name}/SKILL.md` });
+        const skill = this.memoryState.get(profile)?.skills.find((entry) => entry.name === name);
+        if (!skill) throw skillFailure(404, `Skill '${name}' not found.`);
+        return json({ name, content: skill.content, path: `demo/profiles/${profile}/skills/${name}/SKILL.md` });
       }
       throw Object.assign(Error('HTTP 405'), { status: 405 });
     }

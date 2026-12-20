@@ -3,6 +3,7 @@
 // modules, graph parsing of the new fields, archive/delete API mapping, the
 // test-profile write guard for DELETE and the demo backend's archive/delete.
 import assert from 'node:assert/strict';
+import { deflateSync } from 'fflate';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import { memoryFixtures } from '../src/hermes/demo/data';
 import {
@@ -10,7 +11,7 @@ import {
   normalizeMemoryGraph, type MemoryClient,
 } from '../src/hermes/bots/memory-api';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
-import { buildMemoryEntries, type MemoryGraph } from '../src/features/memory/memory-logic';
+import { buildMemoryEntries, memoryActionMatches, type MemoryGraph } from '../src/features/memory/memory-logic';
 import {
   computePalette, darken, luminance, memoryInkFor, mixRgb, resolveRgb, rgba,
 } from '../src/features/memory/starmap/color';
@@ -18,14 +19,15 @@ import {
   MODE_DEFAULTS, RING_INNER, RING_OUTER, TILT, ZOOM_MAX, ZOOM_MIN,
 } from '../src/features/memory/starmap/constants';
 import {
-  clamp, distToSegmentSq, fitScale, fitViewport, hash, nodeRadius, radiusForRecency,
-  recencyInk, shapePoints, zoomAt,
+  PHONE_FIT, clamp, distToSegmentSq, fitPhoneViewport, fitScale, fitViewport, hash, nodeRadius,
+  phoneMapHeight, radiusForRecency, recencyInk, shapePoints, zoomAt,
 } from '../src/features/memory/starmap/geometry';
 import { buildAdjacency, memoryCardsById, toStarmapGraph } from '../src/features/memory/starmap/graph';
 import {
-  cineEase, invCineEase, pickLinkAt, pickNodeAt, pickRingLabelAt, projectPoint, rectsOverlap,
-  revealLabel, targetRevealRadius, visibleRingLabels, zoomViewportAt,
+  cineEase, invCineEase, pickLinkAt, pickNodeAt, pickNodeHitAt, pickRingLabelAt, projectPoint,
+  rectsOverlap, revealLabel, targetRevealRadius, visibleRingLabels, zoomViewportAt,
 } from '../src/features/memory/starmap/interaction';
+import { BitWriter } from '../src/features/memory/starmap/loadout';
 import { decodeShareCode, encodeShareCode, ShareCodeError } from '../src/features/memory/starmap/share-code';
 import { buildSimulation } from '../src/features/memory/starmap/simulation';
 import {
@@ -35,7 +37,7 @@ import {
   LEAD_IN, buildTimeAxis, computeRecency, dateAtReveal, recForRatio,
 } from '../src/features/memory/starmap/time-axis';
 import { buildTimelineStars, mulberry32 } from '../src/features/memory/starmap/timeline-stars';
-import type { SimNode, StarmapGraph, StarmapNode } from '../src/features/memory/starmap/types';
+import type { NodeHit, SimNode, StarmapGraph, StarmapNode } from '../src/features/memory/starmap/types';
 import { THEMES } from '../src/theme/tokens';
 
 const DAY = 86_400;
@@ -260,6 +262,26 @@ assert.equal(recencyInk(9), recencyInk(1));
   assert.equal((80 - zoomed.y) / zoomed.k, 80);
   assert.equal(zoomAt(vp, 50, 80, 100).k, ZOOM_MAX);
   assert.equal(zoomAt(vp, 50, 80, 0.0001).k, ZOOM_MIN);
+}
+{
+  // mobile "fit to phone width": the outer ring spans ~85-92% of the canvas
+  // width at rest and stays clear of the timeline top and legend/share bottom.
+  assert.deepEqual(fitPhoneViewport(0, 0), { k: 1, x: 0, y: 0 });
+  for (const w of [320, 360, 412, 430]) {
+    const h = phoneMapHeight(w);
+    const fit = fitPhoneViewport(w, h, RING_OUTER);
+    const fraction = (2 * RING_OUTER * fit.k) / w;
+    assert(fraction >= 0.85 && fraction <= 0.92, `w=${w} ring fraction ${fraction}`);
+    const top = fit.y - RING_OUTER * fit.k;
+    const bottom = fit.y + RING_OUTER * fit.k;
+    assert(top >= PHONE_FIT.top - 0.01, `w=${w} ring top ${top}`);
+    assert(bottom <= h - PHONE_FIT.bottom + 0.01, `w=${w} ring bottom ${bottom}`);
+    // playback's 0.35-band reveal target (larger than RING_OUTER) never shrinks
+    // the final rest fit below the 85% floor.
+    const settled = fitPhoneViewport(w, h, RING_OUTER * 1.07);
+    assert.equal(settled.k, fit.k);
+  }
+  assert.equal(phoneMapHeight(0), 0);
 }
 
 // ---------------------------------------------------------------- palette (pure hermate theme tokens)
@@ -540,6 +562,93 @@ const topology = (g: StarmapGraph): [number, number][] => {
   });
 }
 
+{
+  // all-identical timestamps (span === 0): the writer still writes 12 position
+  // bits for present timestamps, so the reader must consume them (deviation
+  // from upstream's truncation bug) and complete-roundtrip nodes + edge.
+  const ts = 1_700_000_000;
+  const g = graphOf([
+    node({ id: 'a', label: 'alpha', timestamp: ts }),
+    node({ id: 'memory:memory:0', kind: 'memory', memorySource: 'memory', label: 'a fact', timestamp: ts }),
+  ], [{ source: 'a', target: 'memory:memory:0' }]);
+  const decoded = decodeShareCode(encodeShareCode(g));
+  assert.equal(decoded.nodes.length, 2);
+  assert.equal(decoded.nodes[0]!.timestamp, ts);
+  assert.equal(decoded.nodes[1]!.timestamp, ts);
+  assert.equal(decoded.nodes[1]!.kind, 'memory');
+  assert.equal(decoded.nodes[1]!.memorySource, 'memory');
+  assert.equal(decoded.edges.length, 1);
+}
+{
+  // untrusted share-code input is bounded before allocating/looping
+  const rejects = (run: () => unknown, pattern?: RegExp) => assert.throws(run, (e: unknown) => {
+    assert(e instanceof ShareCodeError, String(e));
+    assert.match(e.message, /マップコード/);
+    if (pattern) assert.match(e.message, pattern);
+    return true;
+  });
+  rejects(() => decodeShareCode('HML' + 'A'.repeat(100_000)), /長すぎ/);
+
+  const checksum16 = (buf: Uint8Array): number => {
+    let h = 0x811c9dc5;
+    for (const b of buf) {
+      h ^= b;
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0) & 0xffff;
+  };
+  const frameBytes = (rawBody: Uint8Array, prefix = 'HML'): string => {
+    const payload = deflateSync(rawBody, { level: 9 });
+    const head = new BitWriter();
+    head.uint(3, 8);
+    head.uint(checksum16(payload), 16);
+    const hb = head.bytes();
+    const framed = new Uint8Array(hb.length + payload.length);
+    framed.set(hb, 0);
+    framed.set(payload, hb.length);
+    let bin = '';
+    for (const b of framed) bin += String.fromCharCode(b);
+    return prefix + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+
+  // inflated size cap (a small compressed bomb expands past the body cap)
+  rejects(() => decodeShareCode(frameBytes(new Uint8Array(600_000).fill(65))), /展開後|大きすぎ/);
+
+  // string length exceeding the remaining payload is rejected before allocating
+  {
+    const body = new BitWriter();
+    body.varint(0); body.varint(0); body.varint(1); body.varint(500);
+    rejects(() => decodeShareCode(frameBytes(body.bytes())), /文字列/);
+  }
+  // per-string byte cap
+  {
+    const body = new BitWriter();
+    body.varint(0); body.varint(0); body.varint(1); body.varint(5000);
+    rejects(() => decodeShareCode(frameBytes(body.bytes())), /文字列が長すぎ/);
+  }
+  // overlong varint
+  {
+    const body = new BitWriter();
+    for (let i = 0; i < 8; i += 1) { body.bit(1); body.uint(0, 7); }
+    body.bit(0); body.uint(0, 7);
+    rejects(() => decodeShareCode(frameBytes(body.bytes())), /数値/);
+  }
+  // dict / node / edge count caps (all with a valid frame + checksum)
+  {
+    const dict = new BitWriter();
+    dict.varint(0); dict.varint(0); dict.varint(9000);
+    rejects(() => decodeShareCode(frameBytes(dict.bytes())), /文字列数/);
+    const nodes = new BitWriter();
+    nodes.varint(0); nodes.varint(0); nodes.varint(0); nodes.varint(5000);
+    rejects(() => decodeShareCode(frameBytes(nodes.bytes())), /ノード数/);
+    const edges = new BitWriter();
+    edges.varint(0); edges.varint(0); edges.varint(0); edges.varint(0); edges.varint(20000);
+    rejects(() => decodeShareCode(frameBytes(edges.bytes())), /リンク数/);
+  }
+  // malicious prefix-less frames are bounded the same way
+  rejects(() => decodeShareCode(frameBytes(new Uint8Array(600_000).fill(65), '')), /展開後|大きすぎ/);
+}
+
 // ---------------------------------------------------------------- interaction helpers / timeline stars
 {
   assert.equal(cineEase(0), 0);
@@ -588,6 +697,15 @@ const topology = (g: StarmapGraph): [number, number][] => {
   assert.equal(pickNodeAt(simNodes, vp, 100, 104, 1)?.id, 'mem'); // memory radius 4.4 + 6 beats skill radius 3 + 6
   assert.equal(pickNodeAt(simNodes, vp, 0, 0, 1), null);
   assert.equal(pickNodeAt([mkSim('zoomed', 50, 50)], { k: 2, x: 10, y: 20 }, 110, 120, 1)?.id, 'zoomed');
+  const hits: NodeHit[] = [
+    { id: 'a', kind: 'skill', label: 'A', x: 100, y: 100, radius: 5 },
+    { id: 'b', kind: 'memory', label: 'B', x: 140, y: 100, radius: 6 },
+  ];
+  assert.equal(pickNodeHitAt(hits, 100, 100, 14)?.id, 'a');
+  assert.equal(pickNodeHitAt(hits, 110, 100, 14)?.id, 'a');
+  assert.equal(pickNodeHitAt(hits, 121, 100, 14)?.id, 'b');
+  assert.equal(pickNodeHitAt(hits, 0, 0, 14), null);
+  assert.equal(pickNodeHitAt([], 100, 100, 14), null);
   const byId = new Map(simNodes.map((n) => [n.id, n]));
   const links = [{ source: 'near', target: 'far' }, { source: simNodes[0]!, target: 'mem' }];
   assert.equal(pickLinkAt(links, byId, vp, 200, 201), 'near->far');
@@ -737,6 +855,15 @@ function fake(handler: (path: string, init?: RequestInit) => unknown, opts: { de
 const httpError = (status: number, detail?: string) =>
   Object.assign(Error(`Gateway HTTP ${status}`), { status, ...(detail !== undefined ? { detail } : {}) });
 
+assert.equal(memoryActionMatches('delete', 'memory', 'memory:memory:0:abc'), true);
+assert.equal(memoryActionMatches('delete', 'memory', 'memory:profile:1'), true);
+assert.equal(memoryActionMatches('delete', 'memory', 'memory:bad'), false);
+assert.equal(memoryActionMatches('delete', 'skill', 'memory:memory:0:abc'), false);
+assert.equal(memoryActionMatches('delete', 'memory', 'skill-a'), false);
+assert.equal(memoryActionMatches('archive', 'skill', 'skill-a'), true);
+assert.equal(memoryActionMatches('archive', 'skill', 'memory:memory:0:abc'), false);
+assert.equal(memoryActionMatches('archive', 'skill', 'memory:bad'), false);
+assert.equal(memoryActionMatches('archive', 'memory', 'skill-a'), false);
 assert.equal(memoryDeleteKind('memory:memory:0:abc'), 'memory');
 assert.equal(memoryDeleteKind('memory:bad'), 'memory');
 assert.equal(memoryDeleteKind('skill-a'), 'skill');
@@ -1021,6 +1148,20 @@ for (const [path, body] of [
     return true;
   });
 
+  // demo skill list + SKILL.md content agree with the graph before any archive
+  const describedDefaultBefore = backend.rpc('profiles.describe', { name: 'default' }) as {
+    skills?: { name: string; enabled?: boolean }[];
+  };
+  const skillNamesBefore = (describedDefaultBefore.skills ?? []).map((skill) => skill.name);
+  assert(skillNamesBefore.includes('demo-notes'));
+  assert(skillNamesBefore.includes('library-guide'));
+  assert(skillNamesBefore.includes('closed-stack-map'));
+  const closedDocBefore = await (await backend.http('/api/skills/content?name=closed-stack-map&profile=default')).json() as {
+    name: string; content: string;
+  };
+  assert.equal(closedDocBefore.name, 'closed-stack-map');
+  assert.match(closedDocBefore.content, /^---\nname: closed-stack-map\ndescription: /);
+
   // archive skill: vanishes from the graph together with all its edges (like the server)
   const linkedBefore = beforeDelete.edges.filter((e) => e.source === 'library-guide' || e.target === 'library-guide');
   assert(linkedBefore.length >= 2, 'library-guide has skill and memory edges before archive');
@@ -1035,6 +1176,15 @@ for (const [path, body] of [
   assert.equal((afterSkill.stats.learned_skills as number), (beforeDelete.stats.learned_skills as number) - 1);
   assert.equal(afterSkill.clusters.find((c) => c.category === 'library')!.count,
     beforeDelete.clusters.find((c) => c.category === 'library')!.count - 1);
+  // archived skill also leaves the Agent's skill list and its SKILL.md read
+  const describedDefaultAfter = backend.rpc('profiles.describe', { name: 'default' }) as {
+    skills?: { name: string; enabled?: boolean }[];
+  };
+  assert(!(describedDefaultAfter.skills ?? []).some((skill) => skill.name === 'library-guide'));
+  assert((describedDefaultAfter.skills ?? []).some((skill) => skill.name === 'closed-stack-map'));
+  assert.throws(() => backend.http('/api/skills/content?name=library-guide&profile=default'),
+    (e: unknown) => (e as { status?: number }).status === 404
+      && (e as { detail?: string }).detail === "Skill 'library-guide' not found.");
   // deleting the archived skill again is a missing-skill error
   assert.throws(() => backend.http('/api/learning/node?profile=default', {
     method: 'DELETE', body: JSON.stringify({ id: 'library-guide', profile: 'default' }),
@@ -1047,6 +1197,37 @@ for (const [path, body] of [
   });
   const afterArchived = await (await backend.http('/api/learning/graph?profile=default')).json() as typeof beforeDelete;
   assert(!afterArchived.nodes.some((n) => n.id === 'closed-stack-map'));
+  assert.throws(() => backend.http('/api/skills/content?name=closed-stack-map&profile=default'),
+    (e: unknown) => (e as { status?: number }).status === 404
+      && (e as { detail?: string }).detail === "Skill 'closed-stack-map' not found.");
+  const describedDefaultArchived = backend.rpc('profiles.describe', { name: 'default' }) as {
+    skills?: { name: string }[];
+  };
+  assert(!(describedDefaultArchived.skills ?? []).some((skill) => skill.name === 'closed-stack-map'));
+
+  // archiving a non-pinned skill on another Agent updates list doc API and graph together
+  {
+    const researchDocBefore = await (await backend.http('/api/skills/content?name=demo-notes&profile=research-bot')).json() as {
+      content: string;
+    };
+    assert(researchDocBefore.content.length > 0);
+    const researchArchived = await (await backend.http('/api/learning/node?profile=research-bot', {
+      method: 'DELETE', body: JSON.stringify({ id: 'demo-notes', profile: 'research-bot' }),
+    })).json() as { ok: boolean; message: string };
+    assert.equal(researchArchived.ok, true);
+    const researchDescribed = backend.rpc('profiles.describe', { name: 'research-bot' }) as {
+      skills?: { name: string }[];
+    };
+    assert(!(researchDescribed.skills ?? []).some((skill) => skill.name === 'demo-notes'));
+    assert((researchDescribed.skills ?? []).some((skill) => skill.name === 'observation-log'));
+    assert.throws(() => backend.http('/api/skills/content?name=demo-notes&profile=research-bot'),
+      (e: unknown) => (e as { status?: number }).status === 404
+        && (e as { detail?: string }).detail === "Skill 'demo-notes' not found.");
+    const otherDoc = await (await backend.http('/api/skills/content?name=observation-log&profile=research-bot')).json() as {
+      content: string;
+    };
+    assert.match(otherDoc.content, /^---\nname: observation-log\ndescription: /);
+  }
 
   // delete memory: removes the entry, later indices/fingerprints shift, edges follow
   const fresh = new DemoBackend();
@@ -1132,6 +1313,45 @@ for (const [path, body] of [
     assert(afterMemory[0]! > beforeMemory[0]! + 3600, 'editing MEMORY.md bumps its mtime to now');
     afterMemory.forEach((t, i) => assert.equal(t, afterMemory[0]! + i));
     assert.deepEqual(afterProfile, beforeProfile, 'editing MEMORY.md leaves USER.md mtime unchanged');
+  }
+
+  // deleting by a fingerprinted id resolves the entry by source + fingerprint even after
+  // an earlier delete shifted its index (mirrors server `_locate_memory`)
+  {
+    const shifted = new DemoBackend();
+    const beforeShift = normalizeMemoryGraph(await (await shifted.http('/api/learning/graph?profile=default')).json());
+    const mem = buildMemoryEntries(beforeShift).filter((entry) => entry.source === 'memory');
+    assert(mem.length >= 3);
+    const firstId = mem[0]!.nodeId!;
+    const oldSecondId = mem[1]!.nodeId!;
+    const lastTitle = mem[2]!.displayTitle;
+    assert.match(oldSecondId, /^memory:memory:1:[0-9a-f]{12}$/);
+    const firstOk = await (await shifted.http('/api/learning/node?profile=default', {
+      method: 'DELETE', body: JSON.stringify({ id: firstId, profile: 'default' }),
+    })).json() as { ok: boolean };
+    assert.equal(firstOk.ok, true);
+    // oldSecondId now names index 0 of MEMORY.md, but its fingerprint resolves the entry
+    const secondOk = await (await shifted.http('/api/learning/node?profile=default', {
+      method: 'DELETE', body: JSON.stringify({ id: oldSecondId, profile: 'default' }),
+    })).json() as { ok: boolean; message: string };
+    assert.deepEqual(secondOk, { ok: true, message: 'deleted memory from MEMORY.md' });
+    const afterShift = normalizeMemoryGraph(await (await shifted.http('/api/learning/graph?profile=default')).json());
+    const remaining = buildMemoryEntries(afterShift).filter((entry) => entry.source === 'memory');
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0]!.displayTitle, lastTitle);
+  }
+  // legacy un-fingerprinted ids still resolve by index
+  {
+    const legacy = new DemoBackend();
+    const beforeLegacy = normalizeMemoryGraph(await (await legacy.http('/api/learning/graph?profile=default')).json());
+    const mem = buildMemoryEntries(beforeLegacy).filter((entry) => entry.source === 'memory');
+    const secondLegacy = await (await legacy.http('/api/learning/node?profile=default', {
+      method: 'DELETE', body: JSON.stringify({ id: 'memory:memory:1', profile: 'default' }),
+    })).json() as { ok: boolean };
+    assert.equal(secondLegacy.ok, true);
+    const afterLegacy = normalizeMemoryGraph(await (await legacy.http('/api/learning/graph?profile=default')).json());
+    const remaining = buildMemoryEntries(afterLegacy).filter((entry) => entry.source === 'memory');
+    assert.deepEqual(remaining.map((entry) => entry.displayTitle), [mem[0]!.displayTitle, mem[2]!.displayTitle]);
   }
 
   // stale / bad / missing ids, invalid body, unknown profile

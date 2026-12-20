@@ -116,6 +116,55 @@ export function fitViewport(w: number, h: number, outer: number = RING_OUTER): V
   return { k, x: w / 2, y: h / 2 + h * 0.05 }
 }
 
+// Mobile "fit to the phone width" adaptation. The desktop fit reserves
+// FIT_PADDING (80px) on every side, which on a 360dp phone leaves the disk at
+// ~50% of the width. On mobile the ring should span ~85-92% of the phone width
+// at rest while the timeline (top) and legend/share controls (bottom) keep
+// their own bands. `phoneMapHeight` adds exactly those bands to the canvas and
+// `fitPhoneViewport` keeps the desktop fit math but with these insets instead.
+export const PHONE_FIT = {
+  /** Top band for the timeline row. */
+  top: 58,
+  /** Bottom band for the legend + share pill. */
+  bottom: 74,
+  /** Minimum side breathing room (labels/tooltip stay clamped inside). */
+  side: 14,
+  /** Keep the outermost ring inside a sensible fraction on tablets too. */
+  maxFraction: 0.92
+} as const
+
+// Vertical overhead beyond the canvas width: keeps the target extent at
+// ~85-92% of a phone width even after playback's 0.35-band reveal padding.
+export const PHONE_MAP_EXTRA_HEIGHT = 102
+
+export function phoneMapHeight(w: number): number {
+  return w > 0 ? Math.round(w + PHONE_MAP_EXTRA_HEIGHT) : 0
+}
+
+export function fitPhoneViewport(w: number, h: number, outer: number = RING_OUTER): Viewport {
+  if (w <= 0 || h <= 0) {
+    return { k: 1, x: w / 2, y: h / 2 }
+  }
+
+  const availW = Math.max(1, w - PHONE_FIT.side * 2)
+  const availH = Math.max(1, h - PHONE_FIT.top - PHONE_FIT.bottom)
+  const kFor = (r: number): number => {
+    const diameter = Math.max(1e-6, 2 * r)
+
+    return Math.min(
+      availW / diameter,
+      availH / (diameter * TILT),
+      (w * PHONE_FIT.maxFraction) / diameter,
+      2.2
+    )
+  }
+
+  // Same floor as the desktop fit: never zoom out past the full 5-ring extent.
+  const k = clamp(Math.max(kFor(outer), kFor(RING_OUTER)), ZOOM_MIN, ZOOM_MAX)
+
+  return { k, x: w / 2, y: PHONE_FIT.top + availH / 2 }
+}
+
 // Target radius for a node at recency `rec` (oldest at the core), scaled to a
 // disk of the given outer radius.
 export function radiusForRecency(rec: number, outer: number = RING_OUTER): number {

@@ -134,6 +134,17 @@ export interface RingLabelRect {
   y: number
 }
 
+/** One node actually painted in the last frame (drawn position + radius).
+ *  Hit-testing uses this list so invisible/not-yet-revealed nodes are not pickable. */
+export interface NodeHit {
+  id: string
+  kind: 'memory' | 'skill'
+  label: string
+  radius: number
+  x: number
+  y: number
+}
+
 export interface FadeBuckets {
   // Per-element "birth" progress 0→1 used to ease position (nodes rise outward
   // into place, rings grow out) as the scrubber reveals them. Separate from the

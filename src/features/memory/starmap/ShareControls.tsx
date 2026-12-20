@@ -79,7 +79,7 @@ export function ShareControls({ shareCode, onImport }: ShareControlsProps) {
       <BottomSheet visible={open} onClose={() => setOpen(false)} title="マップを共有・読み込み" avoidKeyboard>
         <View style={{ paddingTop: 10, paddingBottom: 4, gap: 10 }}>
           <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-            {'このマップのコードをコピーして共有できます。貼り付けたコードのマップは読み取り専用で表示します。\nコードには配置だけが含まれ、メモリーやスキルの本文は含まれません。'}
+            {'このマップのコードをコピーして共有できます。貼り付けたコードのマップは読み取り専用で表示します。\nコードにはスキル名、メモリーの先頭行（最大64文字）、カテゴリ、使用回数、相対的な時期、リンクが含まれます。メモリーや SKILL.md の残りの本文は含まれません。'}
           </Text>
           <TextInput
             multiline

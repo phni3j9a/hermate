@@ -10,7 +10,7 @@ import { RING_OUTER, TILT, ZOOM_MAX, ZOOM_MIN } from './constants'
 import { clamp, distToSegmentSq, nodeRadius } from './geometry'
 import { formatDate } from './text'
 import { dateAtReveal, type TimeAxis } from './time-axis'
-import type { Rect, Ring, RingLabelRect, SimLink, SimNode, Viewport } from './types'
+import type { NodeHit, Rect, Ring, RingLabelRect, SimLink, SimNode, Viewport } from './types'
 
 // How long a full play-through sweep takes (ms), reveal 0 → 1 (desktop star-map).
 export const SWEEP_MS = 15000
@@ -100,6 +100,29 @@ export function pickNodeAt(
     if (d < r * r && d < bestD) {
       bestD = d
       best = n
+    }
+  }
+
+  return best
+}
+
+/** Pick only among nodes the renderer actually drew in its last picture. */
+export function pickNodeHitAt(
+  hits: readonly NodeHit[],
+  cssX: number,
+  cssY: number,
+  extra = 14
+): null | NodeHit {
+  let best: null | NodeHit = null
+  let bestD = Infinity
+
+  for (const hit of hits) {
+    const r = hit.radius + extra
+    const d = (hit.x - cssX) ** 2 + (hit.y - cssY) ** 2
+
+    if (d < r * r && d < bestD) {
+      bestD = d
+      best = hit
     }
   }
 

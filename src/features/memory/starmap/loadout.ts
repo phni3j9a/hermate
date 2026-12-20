@@ -73,12 +73,23 @@ export class BitWriter {
   }
 }
 
+export interface BitReaderLimits {
+  /** Largest UTF-8 byte length one `str()` may declare. */
+  maxStringBytes?: number
+  /** Largest value one varint may encode. */
+  maxVarint?: number
+}
+
 export class BitReader {
   private readonly buf: Uint8Array
+  private readonly maxStringBytes: number
+  private readonly maxVarint: number
   private pos = 0
 
-  constructor(buf: Uint8Array) {
+  constructor(buf: Uint8Array, limits: BitReaderLimits = {}) {
     this.buf = buf
+    this.maxStringBytes = limits.maxStringBytes ?? 1024 * 1024
+    this.maxVarint = limits.maxVarint ?? 0xffffffff
   }
 
   bit(): number {
@@ -103,21 +114,41 @@ export class BitReader {
 
   varint(): number {
     let v = 0
-    let shift = 0
+    let factor = 1
 
-    for (;;) {
+    for (let groups = 0; ; groups += 1) {
+      if (groups >= 7) {
+        throw new LoadoutError('数値が大きすぎます')
+      }
+
       const cont = this.bit()
-      v += this.uint(7) * 2 ** shift
-      shift += 7
+      v += this.uint(7) * factor
+
+      if (v > this.maxVarint) {
+        throw new LoadoutError('数値が大きすぎます')
+      }
 
       if (!cont) {
         return v
       }
+
+      factor *= 128
     }
   }
 
   str(): string {
     const len = this.varint()
+
+    if (len > this.maxStringBytes) {
+      throw new LoadoutError('文字列が長すぎます')
+    }
+
+    // Check the remaining bytes BEFORE allocating the string buffer: a
+    // hostile length must never make the reader reserve memory it cannot fill.
+    if (len > Math.floor((this.buf.length * 8 - this.pos) / 8)) {
+      throw new LoadoutError('文字列の長さがデータを超えています')
+    }
+
     const bytes = new Uint8Array(len)
 
     for (let i = 0; i < len; i += 1) {
@@ -202,6 +233,19 @@ export interface Loadout<T> {
   encode(value: T): string
 }
 
+export interface LoadoutLimits {
+  /** Max pasted code length in UTF-16 code units (before base64url decode). */
+  maxCodeLength?: number
+  /** Max compressed payload bytes carried in the code frame. */
+  maxPackedBytes?: number
+  /** Max DEFLATE-inflated body bytes before the domain reader runs. */
+  maxInflatedBytes?: number
+  /** Max UTF-8 bytes of one string decoded by `BitReader.str()`. */
+  maxStringBytes?: number
+  /** Max value of one varint decoded by `BitReader.varint()`. */
+  maxVarint?: number
+}
+
 export interface LoadoutSpec<T> {
   /** Namespacing prefix (like WoW's leading bytes), e.g. 'HML'. */
   prefix: string
@@ -215,6 +259,8 @@ export interface LoadoutSpec<T> {
   noun?: string
   /** Error subclass to throw, so callers can `instanceof` their own type. */
   error?: new (message: string) => LoadoutError
+  /** Optional hard limits applied before allocating/decoding untrusted input. */
+  limits?: LoadoutLimits
 }
 
 const HEAD_BYTES = 3 // 8-bit version + 16-bit checksum
@@ -226,6 +272,10 @@ export function createLoadout<T>(spec: LoadoutSpec<T>): Loadout<T> {
   const Err = spec.error ?? LoadoutError
   const noun = spec.noun ?? 'コード'
   const Noun = capitalize(noun)
+  const limits = spec.limits ?? {}
+  const maxCodeLength = limits.maxCodeLength ?? Infinity
+  const maxPackedBytes = limits.maxPackedBytes ?? Infinity
+  const maxInflatedBytes = limits.maxInflatedBytes ?? Infinity
 
   const encode = (value: T): string => {
     const body = new BitWriter()
@@ -245,6 +295,14 @@ export function createLoadout<T>(spec: LoadoutSpec<T>): Loadout<T> {
   }
 
   const decode = (code: string): T => {
+    if (typeof code !== 'string') {
+      throw new Err(`${Noun}として読み取れません。`)
+    }
+
+    if (code.length > maxCodeLength) {
+      throw new Err(`${Noun}が長すぎます（上限 ${maxCodeLength} 文字）。`)
+    }
+
     // Strip ALL whitespace, not just the ends — a pasted code often picks up soft
     // wraps / newlines, and base64 decoding chokes on any of it.
     const cleaned = code.replace(/\s+/g, '')
@@ -266,6 +324,10 @@ export function createLoadout<T>(spec: LoadoutSpec<T>): Loadout<T> {
       throw new Err(`${Noun}が短すぎて有効ではありません。`)
     }
 
+    if (framed.length - HEAD_BYTES > maxPackedBytes) {
+      throw new Err(`${Noun}の圧縮データが大きすぎます（上限 ${maxPackedBytes} バイト）。`)
+    }
+
     const head = new BitReader(framed.subarray(0, HEAD_BYTES))
     const version = head.uint(8)
     const storedSum = head.uint(16)
@@ -281,8 +343,24 @@ export function createLoadout<T>(spec: LoadoutSpec<T>): Loadout<T> {
     }
 
     try {
-      return spec.read(new BitReader(inflateSync(payload)))
+      // Allocate one byte past the cap so a bomb is detected without letting it
+      // size its own output buffer (fflate writes up to `out.length` and stops).
+      const out = Number.isFinite(maxInflatedBytes) ? new Uint8Array(maxInflatedBytes + 1) : undefined
+      const inflated = out ? inflateSync(payload, { out }) : inflateSync(payload)
+
+      if (Number.isFinite(maxInflatedBytes) && inflated.length > maxInflatedBytes) {
+        throw new Err(`${Noun}の展開後の大きさが上限を超えています（上限 ${maxInflatedBytes} バイト）。`)
+      }
+
+      return spec.read(new BitReader(inflated, {
+        maxStringBytes: limits.maxStringBytes,
+        maxVarint: limits.maxVarint,
+      }))
     } catch (err) {
+      if (err instanceof Err) {
+        throw err
+      }
+
       throw new Err(err instanceof Error ? `${Noun}の形式が正しくありません: ${err.message}` : `${Noun}の形式が正しくありません。`)
     }
   }

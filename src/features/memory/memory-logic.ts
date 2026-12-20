@@ -131,6 +131,21 @@ export function parseMemoryNodeId(id: unknown): ParsedMemoryNodeId | null {
   return { source: parts[1], index, fingerprint };
 }
 
+export type MemoryActionKind = 'archive' | 'delete';
+
+/**
+ * Whether a confirmed action matches what the server will do for this node id
+ * (`agent/learning_mutations.py parse_node_kind`: `memory:` → delete a memory,
+ * everything else → archive a skill). A memory delete additionally requires a
+ * parseable memory id, and a skill archive rejects any `memory:`-routed id.
+ */
+export function memoryActionMatches(action: MemoryActionKind, nodeKind: MemoryNodeKind, nodeId: string): boolean {
+  if (action === 'delete') {
+    return nodeKind === 'memory' && parseMemoryNodeId(nodeId) !== null;
+  }
+  return nodeKind === 'skill' && !nodeId.startsWith('memory:');
+}
+
 /** Visual / layout class for a node (unknown kind or unknown memory source is `other`). */
 export function memoryNodeClass(node: Pick<MemoryNode, 'kind' | 'memorySource'>): MemoryNodeClass {
   if (node.kind === 'memory') {

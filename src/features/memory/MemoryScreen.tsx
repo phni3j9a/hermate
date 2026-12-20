@@ -16,10 +16,11 @@ import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { StarMap, type StarMapNodeTarget } from './starmap/StarMap';
+import { phoneMapHeight } from './starmap/geometry';
 import { toStarmapGraph } from './starmap/graph';
 import type { StarmapGraph } from './starmap/types';
 import {
-  MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryFileCount, memoryEntryForNodeId,
+  MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryFileCount, memoryActionMatches, memoryEntryForNodeId,
   memoryFileEntries, memoryFileTotals, parseMemoryNodeId, type MemoryEntry, type MemoryGraph,
   type MemoryLimits, type MemorySource,
 } from './memory-logic';
@@ -93,6 +94,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [staleAfterChange, setStaleAfterChange] = useState(false);
 
   const alive = useRef(true);
   const seqRef = useRef(0);
@@ -101,6 +103,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const busyRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const staleRef = useRef(false);
+  staleRef.current = staleAfterChange;
 
   useEffect(() => {
     alive.current = true;
@@ -110,28 +114,38 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     };
   }, []);
 
-  const load = useCallback((mode: 'initial' | 'refresh' | 'retry'): Promise<void> => {
+  const load = useCallback((mode: 'initial' | 'refresh' | 'retry' | 'after-change'): Promise<boolean> => {
     if (mode === 'retry') {
-      if (retryRef.current) return Promise.resolve();
+      if (retryRef.current) return Promise.resolve(false);
       retryRef.current = true;
     }
     const seq = ++seqRef.current;
-    refreshingRef.current = mode === 'refresh';
-    if (mode !== 'refresh') setState({ kind: 'loading' });
+    const background = mode === 'refresh' || mode === 'after-change';
+    refreshingRef.current = background;
+    if (!background) setState({ kind: 'loading' });
     return loadMemoryGraph(client, profile).then((res) => {
       if (mode === 'retry') retryRef.current = false;
-      if (!alive.current || seq !== seqRef.current) return;
+      if (!alive.current || seq !== seqRef.current) return false;
       refreshingRef.current = false;
       if ('unsupported' in res) {
-        setState((prev) => (mode === 'refresh' && prev.kind === 'ready' ? prev : { kind: 'unsupported' }));
-        return;
+        if (mode === 'after-change') setStaleAfterChange(true);
+        setState((prev) => (background && prev.kind === 'ready' ? prev : { kind: 'unsupported' }));
+        return false;
       }
       setState({ kind: 'ready', graph: res.graph, limits: res.limits });
+      setStaleAfterChange(false);
+      return true;
     }, () => {
       if (mode === 'retry') retryRef.current = false;
-      if (!alive.current || seq !== seqRef.current) return;
+      if (!alive.current || seq !== seqRef.current) return false;
       refreshingRef.current = false;
+      if (mode === 'after-change') {
+        setStaleAfterChange(true);
+        setState((prev) => (prev.kind === 'ready' ? prev : { kind: 'failed' }));
+        return false;
+      }
       setState((prev) => (mode === 'refresh' && prev.kind === 'ready' ? prev : { kind: 'failed' }));
+      return false;
     });
   }, [client, profile]);
 
@@ -174,14 +188,14 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, [selectedId, imported]);
 
   const openEntry = useCallback((entry: MemoryEntry, nodeId?: string) => {
-    if (refreshingRef.current) return;
+    if (refreshingRef.current || staleRef.current) return;
     const id = nodeId ?? entry.nodeId ?? `memory:${entry.source}:${entry.globalIndex}`;
     setSelectedId(null);
     navigation.navigate('MemoryEntry', { profile, id, source: entry.source });
   }, [navigation, profile]);
 
   const openMemoryNode = useCallback((nodeId: string) => {
-    if (refreshingRef.current) return;
+    if (refreshingRef.current || staleRef.current) return;
     const entry = memoryEntryForNodeId(entries, nodeId);
     if (entry) {
       openEntry(entry, nodeId);
@@ -193,7 +207,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, [entries, navigation, openEntry, profile]);
 
   const openSkill = useCallback((name: string) => {
-    if (refreshingRef.current) return;
+    if (refreshingRef.current || staleRef.current) return;
     navigation.navigate('BotSkill', { profile, name });
   }, [navigation, profile]);
 
@@ -215,6 +229,15 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
   const runAction = useCallback(async (kind: 'archive' | 'delete', target: StarMapNodeTarget) => {
     if (busyRef.current) return;
+    // Verify the confirmed action agrees with the id class the server routes on
+    // (`memory:` → delete memory, everything else → archive skill) BEFORE sending.
+    if (!memoryActionMatches(kind, target.kind, target.id)) {
+      setConfirmAction(null);
+      setActionError(kind === 'archive'
+        ? 'この項目はスキルとしてアーカイブできません。一覧を更新してからもう一度お試しください。'
+        : 'この項目はメモリーとして削除できません。一覧を更新してからもう一度お試しください。');
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     setConfirmAction(null);
@@ -224,7 +247,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       if (!alive.current) return;
       setSelectedId(null);
       setMenuTarget(null);
-      await load('refresh');
+      await load('after-change');
     } catch (e) {
       if (!alive.current) return;
       const deleteKind = memoryDeleteKind(target.id);
@@ -240,10 +263,27 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     }
   }, [client, load, profile]);
 
-  const horizontalInset = insets.left + insets.right + 40;
-  const fallbackWidth = Math.min(640, Math.max(0, window.width - horizontalInset));
+  const retryAfterChange = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await load('after-change');
+    } finally {
+      busyRef.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }, [load]);
+
+  const fullWidth = Math.max(0, window.width - insets.left - insets.right);
+  const fallbackWidth = Math.min(680, fullWidth);
   const width = measuredWidth ?? fallbackWidth;
-  const mapSize = Math.min(width, 520);
+  // Mobile fit-to-phone-width: the map spans the full content width (up to the
+  // 640dp cap) while the list below keeps its 20dp gutter; the canvas gets
+  // extra height for the timeline and legend/share bands.
+  const mapWidth = Math.min(width, 640);
+  const mapHeight = phoneMapHeight(mapWidth);
 
   const statusPadding = {
     paddingTop: top,
@@ -298,8 +338,6 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{
           ...statusPadding,
-          paddingLeft: insets.left + 20,
-          paddingRight: insets.right + 20,
           flexGrow: 1,
           justifyContent: centeredEmpty ? 'center' : 'flex-start',
         }}
@@ -309,42 +347,66 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
             const next = e.nativeEvent.layout.width;
             setMeasuredWidth((prev) => (prev != null && Math.abs(prev - next) < 0.5 ? prev : next));
           }}
-          style={{ width: '100%', maxWidth: 640, alignSelf: 'center' }}
+          style={{ width: '100%', maxWidth: 680, alignSelf: 'center' }}
         >
-          {imported ? (
-            <View style={{
-              marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 8,
-              paddingLeft: 12, paddingRight: 6, paddingVertical: 6, borderRadius: 16,
-              backgroundColor: theme.surface, boxShadow: theme.elevSoft,
-            }}>
-              <AppIcon name="info" size={16} strokeWidth={2.2} color={theme.fg2} />
-              <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
-                共有コードのマップ（読み取り専用）
-              </Text>
-              <Tap
-                accessibilityRole="button"
-                accessibilityLabel="自分のマップに戻る"
-                onPress={resetMap}
-                style={{ height: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: theme.fill2, justifyContent: 'center' }}
-              >
-                <Text style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 18, color: theme.fg }}>自分のマップに戻る</Text>
-              </Tap>
-            </View>
-          ) : null}
+          <View style={{ paddingHorizontal: 20 }}>
+            {staleAfterChange ? (
+              <View style={{
+                marginBottom: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16,
+                backgroundColor: theme.surface, boxShadow: theme.elevSoft,
+                flexDirection: 'row', alignItems: 'center', gap: 8,
+              }}>
+                <View style={{ flex: 1 }}>
+                  <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
+                    {'変更は完了しましたが、最新の状態を読み込めませんでした。再取得してから操作してください。'}
+                  </FieldNote>
+                </View>
+                <PillButton
+                  label={busy ? '再取得中' : '再取得'}
+                  icon="refresh-cw"
+                  disabled={busy}
+                  accessibilityLabel="最新の状態を再取得"
+                  onPress={() => void retryAfterChange()}
+                  style={{ paddingRight: 2 }}
+                />
+              </View>
+            ) : null}
+
+            {imported ? (
+              <View style={{
+                marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 8,
+                paddingLeft: 12, paddingRight: 6, paddingVertical: 6, borderRadius: 16,
+                backgroundColor: theme.surface, boxShadow: theme.elevSoft,
+              }}>
+                <AppIcon name="info" size={16} strokeWidth={2.2} color={theme.fg2} />
+                <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
+                  共有コードのマップ（読み取り専用）
+                </Text>
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel="自分のマップに戻る"
+                  onPress={resetMap}
+                  style={{ height: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: theme.fill2, justifyContent: 'center' }}
+                >
+                  <Text style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 18, color: theme.fg }}>自分のマップに戻る</Text>
+                </Tap>
+              </View>
+            ) : null}
+          </View>
 
           {showMap && shownGraph ? (
             <>
-              <View style={{ alignItems: 'center' }}>
+              <View style={{ alignItems: 'center' }} pointerEvents={staleAfterChange ? 'none' : 'auto'}>
                 <StarMap
                   graph={shownGraph}
-                  width={mapSize}
-                  height={mapSize}
+                  width={mapWidth}
+                  height={mapHeight}
                   selectedId={selectedId}
                   imported={imported !== null}
-                  onSelect={setSelectedId}
+                  onSelect={(id) => { if (!staleRef.current) setSelectedId(id); }}
                   onOpenMemory={openMemoryNode}
                   onLongPressNode={(node) => {
-                    if (imported) return;
+                    if (imported || staleRef.current || busyRef.current) return;
                     setSelectedId(node.id);
                     setMenuTarget(node);
                     setActionError(null);
@@ -353,69 +415,73 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                 />
               </View>
 
-              {/* Selection bar: name + the primary action for the selected node. */}
-              <View style={{
-                minHeight: 48, marginTop: 2, flexDirection: 'row', alignItems: 'center', gap: 8,
-              }}>
-                {selectedNode ? (
-                  <>
-                    <Text
-                      key="selected-name"
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                      accessibilityLabel={`選択中、${selectedNode.label}`}
-                      style={{ flex: 1, ...fontStyle('500'), fontSize: 14, lineHeight: 20, color: theme.fg }}
-                    >{selectedNode.label}</Text>
-                    {imported ? (
-                      <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>読み取り専用</Text>
-                    ) : selectedNode.kind === 'memory' ? (
-                      <PillButton
-                        label="開く"
-                        icon="book-open"
-                        disabled={busy}
-                        accessibilityLabel={`${selectedNode.label} を開く`}
-                        onPress={() => openMemoryNode(selectedNode.id)}
-                        style={{ paddingRight: 2 }}
-                      />
-                    ) : (
-                      <PillButton
-                        label="SKILL.md を開く"
-                        icon="book-open"
-                        disabled={busy}
-                        accessibilityLabel={`${selectedNode.label} の SKILL.md を開く`}
-                        onPress={() => openSkill(selectedNode.id)}
-                        style={{ paddingRight: 2 }}
-                      />
-                    )}
-                  </>
+              <View style={{ paddingHorizontal: 20 }}>
+                {/* Selection bar: name + the primary action for the selected node. */}
+                <View style={{
+                  minHeight: 48, marginTop: 2, flexDirection: 'row', alignItems: 'center', gap: 8,
+                }}>
+                  {selectedNode ? (
+                    <>
+                      <Text
+                        key="selected-name"
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        accessibilityLabel={`選択中、${selectedNode.label}`}
+                        style={{ flex: 1, ...fontStyle('500'), fontSize: 14, lineHeight: 20, color: theme.fg }}
+                      >{selectedNode.label}</Text>
+                      {imported ? (
+                        <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>読み取り専用</Text>
+                      ) : selectedNode.kind === 'memory' ? (
+                        <PillButton
+                          label="開く"
+                          icon="book-open"
+                          disabled={busy}
+                          accessibilityLabel={`${selectedNode.label} を開く`}
+                          onPress={() => openMemoryNode(selectedNode.id)}
+                          style={{ paddingRight: 2 }}
+                        />
+                      ) : (
+                        <PillButton
+                          label="SKILL.md を開く"
+                          icon="book-open"
+                          disabled={busy}
+                          accessibilityLabel={`${selectedNode.label} の SKILL.md を開く`}
+                          onPress={() => openSkill(selectedNode.id)}
+                          style={{ paddingRight: 2 }}
+                        />
+                      )}
+                    </>
+                  ) : null}
+                </View>
+
+                {actionError ? (
+                  <View style={{ marginBottom: 4, marginHorizontal: -4 }}>
+                    <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
+                      {actionError}
+                    </FieldNote>
+                  </View>
                 ) : null}
               </View>
-
-              {actionError ? (
-                <View style={{ marginBottom: 4, marginHorizontal: -4 }}>
-                  <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
-                    {actionError}
-                  </FieldNote>
-                </View>
-              ) : null}
             </>
           ) : null}
 
-          {hasEntries ? (
-            <View style={{ marginTop: showMap ? 4 : 0 }}>
-              <Section source="memory" entries={memoryEntries} total={totals?.memory ?? null}
-                limit={state.limits.memory} onOpen={openEntry} />
-              <View style={{ height: 24 }} />
-              <Section source="profile" entries={profileEntries} total={totals?.profile ?? null}
-                limit={state.limits.profile} onOpen={openEntry} />
-            </View>
-          ) : (
-            <View style={{
-              marginTop: showMap ? 24 : 0, width: '100%', maxWidth: 440, alignSelf: 'center',
-            }}>
-              <EmptyState icon="book-open" title="まだメモリーがありません" style={EMPTY_STATE} />
-            </View>
-          )}
+          <View style={{ paddingHorizontal: 20 }}>
+            {hasEntries ? (
+              <View style={{ marginTop: showMap ? 4 : 0 }}>
+                <Section source="memory" entries={memoryEntries} total={totals?.memory ?? null}
+                  limit={state.limits.memory} onOpen={openEntry} />
+                <View style={{ height: 24 }} />
+                <Section source="profile" entries={profileEntries} total={totals?.profile ?? null}
+                  limit={state.limits.profile} onOpen={openEntry} />
+              </View>
+            ) : (
+              <View style={{
+                marginTop: showMap ? 24 : 0, width: '100%', maxWidth: 440, alignSelf: 'center',
+              }}>
+                <EmptyState icon="book-open" title="まだメモリーがありません" style={EMPTY_STATE} />
+              </View>
+            )}
+          </View>
         </View>
       </ScrollView>
     );

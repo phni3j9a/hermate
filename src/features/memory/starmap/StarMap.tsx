@@ -27,10 +27,10 @@ import {
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../../theme'
 import { computePalette, rgba } from './color'
 import { RING_OUTER } from './constants'
-import { clamp, fitScale, fitViewport } from './geometry'
+import { clamp, fitPhoneViewport } from './geometry'
 import { buildAdjacency, memoryCardsById } from './graph'
 import {
-  cineEase, invCineEase, pickNodeAt, pickRingLabelAt, revealLabel, SWEEP_MS, targetRevealRadius,
+  cineEase, invCineEase, pickNodeHitAt, pickRingLabelAt, revealLabel, SWEEP_MS, targetRevealRadius,
   zoomViewportAt,
 } from './interaction'
 import { renderStarMapPicture } from './render'
@@ -42,7 +42,7 @@ import { buildSimulation } from './simulation'
 import { buildTimeAxis, type TimeAxis } from './time-axis'
 import { Timeline } from './Timeline'
 import type {
-  FadeBuckets, MemoryCard, Palette, Ring, RingLabelRect, SimLink, SimNode, StarmapGraph, Viewport,
+  FadeBuckets, MemoryCard, NodeHit, Palette, Ring, RingLabelRect, SimLink, SimNode, StarmapGraph, Viewport,
 } from './types'
 
 // Mobile minimum billboard scale: fitScale at phone width is ~0.3, which would
@@ -50,8 +50,6 @@ import type {
 const NODE_SCALE_FLOOR = 0.7
 const NODE_HIT_EXTRA = 14
 const DOUBLE_TAP_MS = 300
-
-const nodeScaleFor = (w: number, h: number, rings: Ring[]) => Math.max(fitScale(w, h, rings), NODE_SCALE_FLOOR)
 
 interface PictureHandle {
   setPicture: (picture: SkPicture | null) => void
@@ -63,6 +61,12 @@ const PictureView = React.forwardRef<PictureHandle, { width: number; height: num
 ) {
   const [picture, setPicture] = useState<SkPicture | null>(null)
   useImperativeHandle(ref, () => ({ setPicture }), [])
+  // Release the recorded native picture when a new frame replaces it or the
+  // view unmounts (keeps only the current frame alive).
+  useEffect(() => {
+    if (!picture) return
+    return () => picture.dispose()
+  }, [picture])
   return (
     <Canvas style={{ width, height }}>
       {picture ? <Picture picture={picture} /> : null}
@@ -120,6 +124,7 @@ export function StarMap({
   const memByIdRef = useRef(new Map<string, MemoryCard>())
   const ringsRef = useRef<Ring[]>([])
   const ringLabelRectsRef = useRef<RingLabelRect[]>([])
+  const nodeHitsRef = useRef<NodeHit[]>([])
   const fadeRef = useRef<FadeBuckets>({
     appear: new Map(),
     labels: new Map(),
@@ -141,6 +146,8 @@ export function StarMap({
   const pictureRef = useRef<PictureHandle | null>(null)
   const invalidateRef = useRef<() => void>(() => {})
   const pauseRef = useRef<(paused: boolean) => void>(() => {})
+  const simResumeRef = useRef(false)
+  const visibleRef = useRef(true)
   const lastTapRef = useRef({ hit: false, t: 0 })
   const pinchActiveRef = useRef(false)
   const panStartRef = useRef<Viewport | null>(null)
@@ -168,6 +175,7 @@ export function StarMap({
   const shareCode = useMemo(() => encodeShareCode(graph), [graph])
   const [playing, setPlaying] = useState(false)
   playingRef.current = playing
+  const [visible, setVisible] = useState(true)
   const [ringStops, setRingStops] = useState<number[]>([])
 
   const resetFades = useCallback(() => {
@@ -188,12 +196,12 @@ export function StarMap({
     const radius = targetRevealRadius(ringsRef.current, rev, RING_OUTER)
     camRadiusRef.current = radius
     const { h, w } = sizeRef.current
-    if (w > 0 && h > 0) viewportRef.current = fitViewport(w, h, radius)
+    if (w > 0 && h > 0) viewportRef.current = fitPhoneViewport(w, h, radius)
   }, [])
 
   const applyFit = useCallback((radius: number) => {
     const { h, w } = sizeRef.current
-    if (w > 0 && h > 0) viewportRef.current = fitViewport(w, h, radius)
+    if (w > 0 && h > 0) viewportRef.current = fitPhoneViewport(w, h, radius)
   }, [])
 
   // ── Render loop: idle at rest, repaints only when dirty/animating ──────────
@@ -241,6 +249,7 @@ export function StarMap({
       // One-shot: a scrub snaps this frame; hover/focus afterward eases as usual.
       snapMotionRef.current = false
       ringLabelRectsRef.current = result.ringLabelRects
+      nodeHitsRef.current = result.nodeHits
       pictureRef.current?.setPicture(result.picture)
       // Keep painting while fades are still easing.
       dirtyRef.current = result.animating
@@ -294,7 +303,10 @@ export function StarMap({
   const focusedRef = useRef(true)
   const appActiveRef = useRef(true)
   const syncPause = useCallback(() => {
-    pauseRef.current(!focusedRef.current || !appActiveRef.current)
+    const next = focusedRef.current && appActiveRef.current
+    visibleRef.current = next
+    pauseRef.current(!next)
+    setVisible((prev) => (prev === next ? prev : next))
   }, [])
   useFocusEffect(useCallback(() => {
     focusedRef.current = true
@@ -351,9 +363,17 @@ export function StarMap({
     setRingStops(rings.map((rg, i) => (rg.label != null ? (rings[i - 1]?.ratio ?? 0) : -1)).filter((v) => v >= 0))
     resetFades()
     // Fit the actual disk (outermost ring), so a 3-ring map frames like a 12-ring one.
-    viewportRef.current = fitViewport(width, height, rings[rings.length - 1]?.r ?? RING_OUTER)
+    viewportRef.current = fitPhoneViewport(width, height, rings[rings.length - 1]?.r ?? RING_OUTER)
     dirtyRef.current = true
     invalidateRef.current()
+
+    // Don't let d3-force run while the screen/app is hidden; remember whether
+    // it still had cooling work so focus can resume it.
+    simResumeRef.current = false
+    if (!visibleRef.current) {
+      sim.stop()
+      simResumeRef.current = sim.alpha() > sim.alphaMin()
+    }
 
     if (selectedIdRef.current && !byId.has(selectedIdRef.current)) {
       selectedIdRef.current = null
@@ -362,9 +382,26 @@ export function StarMap({
 
     return () => {
       sim.stop()
-      if (simRef.current === sim) simRef.current = null
+      if (simRef.current === sim) {
+        simRef.current = null
+        simResumeRef.current = false
+      }
     }
   }, [graph, height, resetFades, width])
+
+  // Pause/resume d3-force with visibility (it keeps its own d3-timer running
+  // until alpha cools, independently of the draw rAF).
+  useEffect(() => {
+    const sim = simRef.current
+    if (!sim) return
+    if (!visible) {
+      sim.stop()
+      simResumeRef.current = sim.alpha() > sim.alphaMin()
+    } else if (simResumeRef.current) {
+      simResumeRef.current = false
+      if (sim.alpha() > sim.alphaMin()) sim.restart()
+    }
+  }, [visible])
 
   // A fresh graph resets the scrubber to "fully built" (the idle default).
   useEffect(() => {
@@ -385,9 +422,11 @@ export function StarMap({
     invalidateRef.current()
   }, [selectedId])
 
-  // Playback: sweep reveal 0 → 1 over SWEEP_MS, then stop (play once).
+  // Playback: sweep reveal 0 → 1 over SWEEP_MS, then stop (play once). The
+  // effect re-runs on visibility so blur cancels its rAF and focus resumes from
+  // the current reveal (anchored by invCineEase).
   useEffect(() => {
-    if (!playing) return
+    if (!playing || !visible) return
     let raf = 0
     let start = 0
     let lastUpdate = 0
@@ -426,7 +465,7 @@ export function StarMap({
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
-  }, [applyFit, playing, setRevealValue])
+  }, [applyFit, playing, setRevealValue, visible])
 
   const onTogglePlay = useCallback(() => {
     if (playingRef.current) {
@@ -457,7 +496,7 @@ export function StarMap({
     setPlaying(false)
     const { h, w } = sizeRef.current
     if (w > 0 && h > 0) {
-      viewportRef.current = fitViewport(w, h, ringsRef.current[ringsRef.current.length - 1]?.r ?? RING_OUTER)
+      viewportRef.current = fitPhoneViewport(w, h, ringsRef.current[ringsRef.current.length - 1]?.r ?? RING_OUTER)
     }
     camRadiusRef.current = RING_OUTER
     selectedRingRef.current = null
@@ -471,8 +510,9 @@ export function StarMap({
     if (pinchActiveRef.current) return
     const { h, w } = sizeRef.current
     if (w <= 0 || h <= 0) return
-    // Nodes are drawn above the ring date labels, so pick a node first.
-    const node = pickNodeAt(nodesRef.current, viewportRef.current, x, y, nodeScaleFor(w, h, ringsRef.current), NODE_HIT_EXTRA)
+    // Nodes are drawn above the ring date labels, so pick a node first — only
+    // among nodes actually painted in the last frame (shared drawn positions).
+    const node = pickNodeHitAt(nodeHitsRef.current, x, y, NODE_HIT_EXTRA)
     const ringHit = node == null ? pickRingLabelAt(ringLabelRectsRef.current, x, y) : null
     const now = Date.now()
     const last = lastTapRef.current
@@ -515,7 +555,7 @@ export function StarMap({
     if (pinchActiveRef.current || importedRef.current) return
     const { h, w } = sizeRef.current
     if (w <= 0 || h <= 0) return
-    const node = pickNodeAt(nodesRef.current, viewportRef.current, x, y, nodeScaleFor(w, h, ringsRef.current), NODE_HIT_EXTRA)
+    const node = pickNodeHitAt(nodeHitsRef.current, x, y, NODE_HIT_EXTRA)
     if (!node) return
     selectedIdRef.current = node.id
     onSelectRef.current(node.id)

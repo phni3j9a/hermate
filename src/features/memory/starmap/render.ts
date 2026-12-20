@@ -24,7 +24,7 @@ import { rectsOverlap } from './interaction'
 import { drawText, ensureScrambleTypeface, getScrambleFont, measureText, renderableChars, scrambleTypefaceEpoch } from './skia-text'
 import { countLabel, ellipsize, metaBadges, nodeFooter, wrapText } from './text'
 import type {
-  FadeBuckets, MemoryCard, Palette, Rect, Rgb, Ring, RingLabelRect, Shape, SimLink, SimNode, Viewport,
+  FadeBuckets, MemoryCard, NodeHit, Palette, Rect, Rgb, Ring, RingLabelRect, Shape, SimLink, SimNode, Viewport,
 } from './types'
 
 export interface Scene {
@@ -56,6 +56,8 @@ export interface Scene {
 
 export interface DrawResult {
   animating: boolean
+  /** Painted nodes with their DRAWN screen positions/radii (shared with hit-testing). */
+  nodeHits: NodeHit[]
   ringLabelRects: RingLabelRect[]
 }
 
@@ -153,6 +155,7 @@ export function drawScene(scene: Scene): DrawResult {
 
   let animating = false
   const ringLabelRects: RingLabelRect[] = []
+  const nodeHits: NodeHit[] = []
 
   // Eased opacity per element: snaps up when newly highlighted, eases otherwise.
   const fadeAlpha = (
@@ -224,8 +227,6 @@ export function drawScene(scene: Scene): DrawResult {
   // visual-only/unlabeled, so the first selectable date naturally owns shell 0→1.
   const ringLo = ring && ringIdx != null ? (rings[ringIdx - 1]?.ratio ?? 0) - 1e-3 : 0
   const ringHi = ring ? ring.ratio + 1e-3 : 1
-
-  canvas.clear(TRANSPARENT)
 
   // Tilted world transform for the disk structure.
   canvas.save()
@@ -535,6 +536,10 @@ export function drawScene(scene: Scene): DrawResult {
       paint.setColor(skColor(nodeInk, 1))
       canvas.drawPath(polygonPath(shape, sx, sy, r + 4), paint)
     }
+
+    // Record the exact drawn position/radius only while the node is visible, so
+    // tap/long-press cannot pick reveal-hidden or not-yet-born nodes.
+    nodeHits.push({ id: n.id, kind: n.kind, label: n.label, radius: r, x: sx, y: sy })
   }
 
   resetPaint()
@@ -686,7 +691,7 @@ export function drawScene(scene: Scene): DrawResult {
 
   resetPaint()
 
-  return { animating, ringLabelRects }
+  return { animating, nodeHits, ringLabelRects }
 }
 
 // Glyph cells from the core's center to its rim — the target density. In the mid
@@ -840,11 +845,15 @@ export function renderStarMapPicture(params: {
   scene: Omit<Scene, 'canvas'>
   scrambleTimeMs: number
   focused: boolean
-}): { picture: SkPicture; animating: boolean; ringLabelRects: RingLabelRect[] } {
+}): { picture: SkPicture; animating: boolean; nodeHits: NodeHit[]; ringLabelRects: RingLabelRect[] } {
   const { scene, scrambleTimeMs, focused } = params
   const { w, h } = scene.size
   const recorder = Skia.PictureRecorder()
   const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, w, h))
+
+  // Clear once before both layers so the scramble drawn first in the focused
+  // branch stays visible in the background (desktop compositing order).
+  canvas.clear(TRANSPARENT)
 
   let result: DrawResult
   if (focused) {
@@ -859,5 +868,10 @@ export function renderStarMapPicture(params: {
   }
 
   const picture = recorder.finishRecordingAsPicture()
-  return { animating: result.animating, picture, ringLabelRects: result.ringLabelRects }
+  return {
+    animating: result.animating,
+    nodeHits: result.nodeHits,
+    picture,
+    ringLabelRects: result.ringLabelRects,
+  }
 }

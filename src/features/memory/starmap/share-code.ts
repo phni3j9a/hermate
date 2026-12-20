@@ -21,6 +21,19 @@ const VERSION = 3
 const PREFIX = 'HML' // "Hermes Memory Loadout" — namespaces our codes like WoW's leading bytes.
 const MAX_LABEL = 64 // trim runaway memory titles so one card can't bloat the code.
 
+// Untrusted clipboard input is bounded before allocating or looping. These are
+// far above any real star map (a 500-node graph is a few KB) while preventing a
+// pasted bomb from freezing JS or exhausting memory. The types stay identical to
+// the desktop codec, so real desktop codes still decode byte-for-byte.
+const MAX_CODE_LENGTH = 100_000
+const MAX_PACKED_BYTES = 64 * 1024
+const MAX_INFLATED_BYTES = 512 * 1024
+const MAX_STRING_BYTES = 1024
+const MAX_VARINT = 0xffffffff
+const MAX_DICT = 8192
+const MAX_NODES = 4096
+const MAX_EDGES = 16384
+
 const trim = (s: string): string => (s.length > MAX_LABEL ? s.slice(0, MAX_LABEL) : s)
 
 const KINDS = ['skill', 'memory'] as const
@@ -64,7 +77,13 @@ function readNode(r: BitReader, dict: string[], i: number, minTs: number, span: 
   const memSrc = MEM_SOURCES[r.uint(2)] ?? 'none'
   const createdBy = CREATED_BY[r.uint(2)] ?? 'none'
   const pinned = r.bit() === 1
-  const timestamp = r.bit() === 1 ? minTs + (span > 0 ? Math.round((r.uint(REC_BITS) / REC_MAX) * span) : 0) : null
+  // The writer always emits the 12-bit position when a timestamp is present,
+  // even when span === 0 (all nodes share one instant). Always consume those 12
+  // bits; only skip the interpolation when span === 0. This deviates from
+  // upstream, which skips the read and truncates such codes.
+  const hasTs = r.bit() === 1
+  const pos = hasTs ? r.uint(REC_BITS) : 0
+  const timestamp = hasTs ? minTs + (span > 0 ? Math.round((pos / REC_MAX) * span) : 0) : null
 
   // Ids are synthesized (they're never displayed); memory ids mirror the scan's
   // `memory:<source>:<index>` shape so the rest of the UI is none the wiser.
@@ -131,6 +150,10 @@ function readGraph(r: BitReader): StarmapGraph {
   const span = maxTs - minTs
 
   const dictLen = r.varint()
+  if (dictLen > MAX_DICT) {
+    throw new ShareCodeError(`マップコードの文字列数が多すぎます（上限 ${MAX_DICT} 件）。`)
+  }
+
   const dict: string[] = []
 
   for (let i = 0; i < dictLen; i += 1) {
@@ -138,6 +161,10 @@ function readGraph(r: BitReader): StarmapGraph {
   }
 
   const nodeCount = r.varint()
+  if (nodeCount > MAX_NODES) {
+    throw new ShareCodeError(`マップコードのノード数が多すぎます（上限 ${MAX_NODES} 件）。`)
+  }
+
   const nodes: StarmapNode[] = []
 
   for (let i = 0; i < nodeCount; i += 1) {
@@ -146,6 +173,10 @@ function readGraph(r: BitReader): StarmapGraph {
 
   const bits = indexBits(nodeCount)
   const edgeCount = r.varint()
+  if (edgeCount > MAX_EDGES) {
+    throw new ShareCodeError(`マップコードのリンク数が多すぎます（上限 ${MAX_EDGES} 件）。`)
+  }
+
   const edges: StarmapEdge[] = []
 
   for (let i = 0; i < edgeCount; i += 1) {
@@ -176,6 +207,13 @@ export class ShareCodeError extends LoadoutError {}
 
 const codec = createLoadout<StarmapGraph>({
   error: ShareCodeError,
+  limits: {
+    maxCodeLength: MAX_CODE_LENGTH,
+    maxInflatedBytes: MAX_INFLATED_BYTES,
+    maxPackedBytes: MAX_PACKED_BYTES,
+    maxStringBytes: MAX_STRING_BYTES,
+    maxVarint: MAX_VARINT,
+  },
   noun: 'マップコード',
   prefix: PREFIX,
   read: readGraph,
