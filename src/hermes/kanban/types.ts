@@ -252,6 +252,17 @@ export interface KanbanProject {
   profile?: string;
 }
 
+/** `GET /orchestration` — read-only dispatcher knobs plus the resolved values. */
+export interface KanbanOrchestration {
+  orchestrator_profile: string;
+  default_assignee: string;
+  auto_decompose: boolean;
+  auto_promote_children?: boolean;
+  resolved_orchestrator_profile: string;
+  resolved_default_assignee: string;
+  active_profile?: string;
+}
+
 /** `GET /model-options` provider row. */
 export interface KanbanModelProvider {
   slug: string;

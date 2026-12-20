@@ -15,8 +15,8 @@ import {
   saveKanbanBoard, saveKanbanFilters, type KanbanFilters,
 } from '../../hermes/kanban/scope';
 import type {
-  KanbanAssignee, KanbanBoard, KanbanBoardMeta, KanbanDeleted, KanbanModelProvider, KanbanProfile,
-  KanbanTask, KanbanWorkflow,
+  KanbanAssignee, KanbanBoard, KanbanBoardMeta, KanbanDeleted, KanbanModelProvider, KanbanOrchestration,
+  KanbanProfile, KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
@@ -41,6 +41,8 @@ export interface KanbanController {
   board: KanbanBoard | null;
   assignees: KanbanAssignee[];
   profiles: KanbanProfile[];
+  /** GET /orchestration (read-only); null when unavailable (fallback to `/profiles`). */
+  orchestration: KanbanOrchestration | null;
   filters: KanbanFilters;
   state: KanbanLoadKind;
   error: KanbanError | null;
@@ -102,6 +104,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   const [workflow, setWorkflow] = useState<KanbanWorkflow>(DEFAULT_WORKFLOW);
   const [assignees, setAssignees] = useState<KanbanAssignee[]>([]);
   const [profiles, setProfiles] = useState<KanbanProfile[]>([]);
+  const [orchestration, setOrchestration] = useState<KanbanOrchestration | null>(null);
   const [filters, setFiltersState] = useState<KanbanFilters>(initialFilters);
   const [state, setState] = useState<KanbanLoadKind>('loading');
   const [error, setError] = useState<KanbanError | null>(null);
@@ -128,7 +131,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     filtersRef.current = nextFilters;
     setFiltersState(nextFilters);
     setBoards([]); setBoardSlug(''); setBoardData(null); setWorkflow(DEFAULT_WORKFLOW);
-    setAssignees([]); setProfiles([]);
+    setAssignees([]); setProfiles([]); setOrchestration(null);
     setState('loading'); setError(null); setRefreshing(false); setGuardReadOnly(false);
     setConflict(null); setNotice(null); setModelOptions(null); setModelOptionsError(null);
   }
@@ -178,11 +181,12 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       boardRef.current = chosen;
       setBoards(list);
       setBoardSlug(chosen);
-      const [boardRes, workflowRes, assigneesRes, profilesRes] = await Promise.allSettled([
+      const [boardRes, workflowRes, assigneesRes, profilesRes, orchestrationRes] = await Promise.allSettled([
         api.fetchBoard({ includeArchived: nextFilters.includeArchived, tenant: nextFilters.tenant || undefined }),
         api.fetchWorkflow(),
         api.fetchAssignees(),
         api.fetchProfiles(),
+        api.fetchOrchestration(),
       ]);
       if (n !== seq.current || owner !== currentAccount()) return;
       if (boardRes.status === 'rejected') throw boardRes.reason;
@@ -191,6 +195,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       setWorkflow(workflowRes.status === 'fulfilled' ? normalizeWorkflow(workflowRes.value) : DEFAULT_WORKFLOW);
       setAssignees(assigneesRes.status === 'fulfilled' ? assigneesRes.value : []);
       setProfiles(profilesRes.status === 'fulfilled' ? profilesRes.value : []);
+      setOrchestration(orchestrationRes.status === 'fulfilled' ? orchestrationRes.value : null);
       setError(null);
       setState('ready');
     } catch (e) {
@@ -339,6 +344,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     board,
     assignees,
     profiles,
+    orchestration,
     filters,
     state,
     error,

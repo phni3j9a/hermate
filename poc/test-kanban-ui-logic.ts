@@ -2,14 +2,15 @@
 // schedule presets/parsing, create-stage selection, error/conflict copy and small helpers.
 import assert from 'node:assert/strict';
 import {
-  assigneeMatches, columnIndexAtOffset, columnOffsetFor, columnWidthFor, conflictText, createIdempotencyKey,
-  createStages, defaultAssigneeName, defaultCreateStage, describeKanbanFailure, filterKanbanTasks,
-  formatDateTimeInput, formatScheduleShort, hasActiveFilters, isValidCreateStage, matchesTaskQuery,
-  parseDateTimeInput, pillScrollX, schedulePresets, shortTaskId, stageMovePatch, stepPriority, taskBlockedReason,
-  taskScheduledUntilMs, UNASSIGNED_FILTER, validateDateTimeInput,
+  REASONING_EFFORT_OPTIONS, assigneeMatches, autoAssigneeName, columnIndexAtOffset, columnOffsetFor,
+  columnWidthFor, conflictText, createIdempotencyKey, createStages, defaultAssigneeName, defaultCreateStage,
+  describeKanbanFailure, filterKanbanTasks, formatDateTimeInput, formatScheduleShort, formatTaskTime,
+  hasActiveFilters, isValidCreateStage, matchesTaskQuery, openTaskCount, overrideDraftFromTask, overridePatch,
+  parseDateTimeInput, pillScrollX, reasoningEffortLabel, schedulePresets, shortTaskId, stageMovePatch, stepPriority,
+  taskBlockedReason, taskScheduledUntilMs, titleBodyPatch, UNASSIGNED_FILTER, validateDateTimeInput,
 } from '../src/features/kanban/kanban-logic';
 import {
-  KanbanConflict, KanbanReadOnly, KanbanRequestError, KanbanUnsupported,
+  KanbanConflict, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, buildPatchBody,
 } from '../src/hermes/kanban/kanban-api';
 import { buildScheduleBlockReason } from '../src/hermes/kanban/schedule';
 import { DEFAULT_WORKFLOW, fallbackWorkflow, normalizeWorkflow } from '../src/hermes/kanban/workflow';
@@ -163,6 +164,69 @@ assert.deepEqual(stageMovePatch({ status: 'ready', completionNote: 'x' }), { sta
 const key1 = createIdempotencyKey(1000), key2 = createIdempotencyKey(1000);
 assert.notEqual(key1, key2);
 assert(key1.startsWith('kanban-') && key1.length > 12);
+
+// ---------------------------------------------------------------- detail helpers / orchestration default
+
+assert.equal(autoAssigneeName({ resolved_default_assignee: 'research-bot' }, [{ name: 'default', is_default: true }]), 'research-bot');
+assert.equal(autoAssigneeName({ resolved_default_assignee: '  luna  ' }, []), 'luna');
+assert.equal(autoAssigneeName({ resolved_default_assignee: '' }, [{ name: 'research-bot', is_default: false }, { name: 'luna', is_default: true }]), 'luna');
+assert.equal(autoAssigneeName({ resolved_default_assignee: '   ' }, [{ name: 'default', is_default: false }, { name: 'other', is_default: true }]), 'other');
+assert.equal(autoAssigneeName(null, [{ name: 'only', is_default: false }]), 'only');
+assert.equal(autoAssigneeName(undefined, []), 'default');
+
+assert.equal(REASONING_EFFORT_OPTIONS[0]?.value, 'none');
+assert.equal(REASONING_EFFORT_OPTIONS[0]?.label, 'オフ');
+assert(REASONING_EFFORT_OPTIONS.some((o) => o.value === 'high' && o.label === '高'));
+assert.equal(reasoningEffortLabel(null), '継承');
+assert.equal(reasoningEffortLabel('  '), '継承');
+assert.equal(reasoningEffortLabel('none'), 'オフ');
+assert.equal(reasoningEffortLabel('high'), '高');
+assert.equal(reasoningEffortLabel('custom'), 'custom');
+
+const localAt = new Date(2026, 9, 14, 9, 30, 0, 0).getTime() / 1000;
+assert.equal(formatTaskTime(localAt, new Date(2026, 11, 1)), '10/14 (水) 09:30');
+assert.equal(formatTaskTime(localAt, new Date(2027, 0, 1)), '2026/10/14 (水) 09:30');
+assert.equal(formatTaskTime(null), '');
+assert.equal(formatTaskTime(0), '');
+assert.equal(formatTaskTime(NaN), '');
+
+const editBase = { title: '朝の点検', body: '内容' };
+assert.deepEqual(titleBodyPatch(editBase, { title: '朝の点検', body: '内容' }), {});
+assert.deepEqual(titleBodyPatch(editBase, { title: '  朝の点検 ', body: ' 内容 ' }), {});
+assert.deepEqual(titleBodyPatch(editBase, { title: ' 朝の点検2 ', body: '内容' }), { title: '朝の点検2' });
+assert.deepEqual(titleBodyPatch(editBase, { title: '朝の点検', body: '  ' }), { body: '' });
+assert.deepEqual(titleBodyPatch(editBase, { title: '   ', body: '内容2' }), { body: '内容2' });
+assert.deepEqual(buildPatchBody(titleBodyPatch(editBase, { title: '新しい', body: '新しい説明' })), { title: '新しい', body: '新しい説明' });
+assert.deepEqual(buildPatchBody(titleBodyPatch(editBase, { title: '朝の点検', body: '' })), { body: '' });
+
+const ovBase = { model_override: null, provider_override: null, reasoning_effort: null };
+assert.deepEqual(overrideDraftFromTask(ovBase), { model: '', provider: '', effort: '' });
+assert.deepEqual(overrideDraftFromTask({ model_override: ' Luna Plus ', provider_override: ' moon-demo ', reasoning_effort: ' none ' }),
+  { model: 'Luna Plus', provider: 'moon-demo', effort: 'none' });
+assert.deepEqual(overridePatch(ovBase, { model: '', provider: '', effort: '' }), {});
+assert.deepEqual(buildPatchBody(overridePatch(ovBase, { model: 'Luna Plus', provider: 'moon-demo', effort: 'none' })),
+  { model_override: 'Luna Plus', provider_override: 'moon-demo', reasoning_effort: 'none' });
+assert.deepEqual(buildPatchBody(overridePatch(ovBase, { model: 'Luna Plus', provider: '', effort: '' })),
+  { model_override: 'Luna Plus' });
+const ovSet = { model_override: 'Luna Plus', provider_override: 'moon-demo', reasoning_effort: 'high' };
+assert.deepEqual(overridePatch(ovSet, { model: 'Luna Plus', provider: 'moon-demo', effort: 'high' }), {});
+assert.deepEqual(buildPatchBody(overridePatch(ovSet, { model: '', provider: 'moon-demo', effort: '' })),
+  { clear_model_override: true, clear_reasoning_effort: true });
+assert.deepEqual(buildPatchBody(overridePatch(ovSet, { model: 'Luna Plus', provider: '', effort: 'high' })),
+  { model_override: 'Luna Plus' });
+assert.deepEqual(buildPatchBody(overridePatch(ovSet, { model: 'Luna Plus', provider: 'other', effort: 'high' })),
+  { model_override: 'Luna Plus', provider_override: 'other' });
+assert.deepEqual(buildPatchBody(overridePatch(ovSet, { model: 'Sonnet', provider: 'anthropic-demo', effort: 'none' })),
+  { model_override: 'Sonnet', provider_override: 'anthropic-demo', reasoning_effort: 'none' });
+assert.deepEqual(overridePatch({ model_override: null, provider_override: null, reasoning_effort: 'none' },
+  { model: '', provider: '', effort: '' }), { clearReasoningEffort: true });
+
+assert.equal(openTaskCount({ ready: 2, todo: 1, done: 3, archived: 1, triage: 1 }), 4);
+assert.equal(openTaskCount({ done: 2, archived: 3 }), 0);
+assert.equal(openTaskCount({}), 0);
+assert.equal(openTaskCount(null), 0);
+assert.equal(openTaskCount(undefined), 0);
+assert.equal(openTaskCount({ ready: NaN, todo: -1 }), 0);
 
 // ---------------------------------------------------------------- conflict + failure copy
 

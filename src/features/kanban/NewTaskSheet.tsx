@@ -12,32 +12,21 @@ import {
 } from '../../components';
 import type { KanbanCreateResult, NewKanbanTaskInput } from '../../hermes/kanban/kanban-api';
 import type {
-  KanbanAssignee, KanbanBoardMeta, KanbanModelProvider, KanbanProfile, KanbanTask, KanbanWorkflow,
+  KanbanAssignee, KanbanBoardMeta, KanbanModelProvider, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
 import { Field, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import {
-  createIdempotencyKey, createStages, defaultAssigneeName, defaultCreateStage, describeKanbanFailure,
-  validateDateTimeInput,
+  REASONING_EFFORT_OPTIONS, autoAssigneeName, createIdempotencyKey, createStages, defaultCreateStage,
+  describeKanbanFailure, validateDateTimeInput,
 } from './kanban-logic';
 import {
   BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, useAgentName, WarnCallout,
 } from './parts';
 
 const WORKSPACE_KINDS = ['scratch', 'worktree', 'dir'] as const;
-const REASONING_OPTIONS = [
-  { value: 'none', label: 'オフ' },
-  { value: 'minimal', label: '最小' },
-  { value: 'low', label: '低' },
-  { value: 'medium', label: '中' },
-  { value: 'high', label: '高' },
-  { value: 'xhigh', label: '特高' },
-  { value: 'max', label: '最大' },
-  { value: 'ultra', label: 'ウルトラ' },
-  { value: 'persistent', label: '永続' },
-] as const;
 
 type FieldError = { field: 'schedule' | 'done' | 'turns' | 'runtime' | 'model'; message: string };
 
@@ -52,6 +41,8 @@ export interface NewTaskSheetProps {
   boardTasks: KanbanTask[];
   profiles: KanbanProfile[];
   assignees: KanbanAssignee[];
+  /** GET /orchestration (read-only); null when unavailable -> `/profiles` fallback. */
+  orchestration: KanbanOrchestration | null;
   modelOptions: KanbanModelProvider[] | null;
   modelOptionsLoading: boolean;
   modelOptionsError: string | null;
@@ -61,7 +52,7 @@ export interface NewTaskSheetProps {
 }
 
 export function NewTaskSheet({
-  visible, onClose, initialStage, workflow, boardMeta, boardTasks, profiles, assignees,
+  visible, onClose, initialStage, workflow, boardMeta, boardTasks, profiles, assignees, orchestration,
   modelOptions, modelOptionsLoading, modelOptionsError, onLoadModelOptions, onCreate, onRetry,
 }: NewTaskSheetProps) {
   const { theme } = useTheme();
@@ -130,7 +121,7 @@ export function NewTaskSheet({
     return out;
   }, [profiles, assignees]);
   const parentOptions = useMemo(() => boardTasks.filter((t) => t.status !== 'archived'), [boardTasks]);
-  const defaultAgent = defaultAssigneeName(profiles);
+  const defaultAgent = autoAssigneeName(orchestration, profiles);
   const effectiveAssignee = autoAssign ? defaultAgent : assignee.trim();
   const stages = useMemo(() => { const list = createStages(workflow); return list.length ? list : ['triage', 'todo']; }, [workflow]);
   const modelChoices = useMemo(() => {
@@ -445,7 +436,7 @@ export function NewTaskSheet({
                     <Text style={label}>思考深度（Reasoning Effort）</Text>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
                       <OptionChip label="継承" on={reasoningEffort === ''} onPress={() => setReasoningEffort('')} />
-                      {REASONING_OPTIONS.map((o) => (
+                      {REASONING_EFFORT_OPTIONS.map((o) => (
                         <OptionChip key={o.value} label={o.label} on={reasoningEffort === o.value}
                           onPress={() => setReasoningEffort(o.value)} />
                       ))}

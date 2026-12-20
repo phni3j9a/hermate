@@ -5,8 +5,8 @@
 import { buildScheduleBlockReason, parseScheduledMarker } from '../kanban/schedule';
 import type {
   KanbanAssignee, KanbanAttachment, KanbanBoard, KanbanBoardMeta, KanbanBoardsResponse,
-  KanbanChildResult, KanbanComment, KanbanEvent, KanbanLinkTask, KanbanModelProvider, KanbanProfile,
-  KanbanProject, KanbanRun, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+  KanbanChildResult, KanbanComment, KanbanEvent, KanbanLinkTask, KanbanModelProvider, KanbanOrchestration,
+  KanbanProfile, KanbanProject, KanbanRun, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
 } from '../kanban/types';
 import { DEFAULT_WORKFLOW, fallbackWorkflow } from '../kanban/workflow';
 import { bots, now } from './data';
@@ -219,6 +219,10 @@ export class DemoKanban {
         if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
         return json({ providers: DEMO_MODEL_PROVIDERS });
       }
+      if (path === '/orchestration') {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        return json(this.getOrchestration());
+      }
       if (path === '/dispatch') {
         if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
         this.resolveBoard(params.get('board'));
@@ -265,6 +269,20 @@ export class DemoKanban {
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw httpError(400, 'invalid request body');
     return parsed as Record<string, unknown>;
+  }
+
+  private getOrchestration(): KanbanOrchestration {
+    const rows = this.profileRows();
+    const active = rows.find((p) => p.is_default)?.name || rows[0]?.name || 'default';
+    return {
+      orchestrator_profile: '',
+      default_assignee: '',
+      auto_decompose: true,
+      auto_promote_children: true,
+      resolved_orchestrator_profile: active,
+      resolved_default_assignee: active,
+      active_profile: active,
+    };
   }
 
   private profileRows(): ProfileRow[] {

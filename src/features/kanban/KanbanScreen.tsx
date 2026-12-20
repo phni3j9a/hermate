@@ -409,6 +409,7 @@ export function KanbanScreen({ navigation, route }: Props) {
 
       <NewTaskSheet visible={newOpen} onClose={() => setNewOpen(false)} initialStage={newStage}
         workflow={workflow} boardMeta={boardMeta} boardTasks={allTasks} profiles={profiles} assignees={assignees}
+        orchestration={kanban.orchestration}
         modelOptions={modelOptions} modelOptionsLoading={modelOptionsLoading} modelOptionsError={modelOptionsError}
         onLoadModelOptions={() => { void kanban.loadModelOptions(); }}
         onCreate={kanban.createTask} onRetry={kanban.retryCreate} />

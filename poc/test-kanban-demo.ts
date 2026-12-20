@@ -73,6 +73,13 @@ const providers = await api.fetchModelOptions();
 assert.equal(providers.length, 3);
 assert.deepEqual(providers[0], { slug: 'moon-demo', label: '月面デモ', models: ['Luna Mini', 'Luna Plus'] });
 
+const orchestration = await api.fetchOrchestration();
+assert.equal(orchestration.resolved_default_assignee, 'default');
+assert.equal(orchestration.resolved_orchestrator_profile, 'default');
+assert.equal(orchestration.active_profile, 'default');
+assert.equal(orchestration.auto_decompose, true);
+assert.equal(orchestration.auto_promote_children, true);
+
 // ---------------------------------------------------------------- board snapshot
 
 const board = await api.fetchBoard();
@@ -521,6 +528,10 @@ let editId = '';
   const response = raw('/api/plugins/kanban/workflow');
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), fallbackWorkflow());
+  const rawOrchestration = (await raw('/api/plugins/kanban/orchestration').json()) as { resolved_default_assignee: string };
+  assert.equal(rawOrchestration.resolved_default_assignee, 'default');
+  assert.throws(() => raw('/api/plugins/kanban/orchestration', { method: 'POST' }),
+    (e: unknown) => (e as { status?: number }).status === 405);
 
   assert.throws(() => raw('/api/plugins/kanban/nope'),
     (e: unknown) => (e as { status?: number }).status === 404 && (e as { detail?: string }).detail === 'Not Found');

@@ -10,6 +10,7 @@ import { displayStatus } from '../../hermes/computer/display-api';
 import { listConnectors, listMcpServers } from '../../hermes/connectors/connectors-api';
 import { appPhase } from '../../hermes/connectors/connectors-format';
 import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
+import { createKanbanApi } from '../../hermes/kanban/kanban-api';
 import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { featureLink } from '../../navigation/hub-layout';
@@ -26,6 +27,7 @@ import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { CardRow, EffortRow } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
+import { openTaskCount } from '../kanban/kanban-logic';
 import { FolderSheet } from './BotMenuSheet';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
 import { useToast } from './Toast';
@@ -46,6 +48,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const { saveMeta } = useBotActions();
   const toast = useToast();
   const [routines, setRoutines] = useState<number | null>(null);
+  const [kanbanCount, setKanbanCount] = useState<number | null>(null);
   const [connectors, setConnectors] = useState<number>();
   const [running, setRunning] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
@@ -58,6 +61,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   useFocusEffect(useCallback(() => {
     let live = true;
     setConnectors(undefined);
+    setKanbanCount(null);
     setRunning(false);
     Promise.all([listConnectors(client, profile), listMcpServers(client, profile)])
       .then(([apps, mcp]) => {
@@ -68,8 +72,20 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     getProfileReasoning(client, profile, liveBotSession.get(profile)).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
     displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
     // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
-    if (routineScope(profile) !== profile) setRoutines(null);
-    else fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
+    if (routineScope(profile) !== profile) {
+      setRoutines(null);
+      setKanbanCount(null);
+    } else {
+      fetchRoutines(client, profile).then((jobs) => { if (live) setRoutines(jobs.length); }, () => { if (live) setRoutines(null); });
+      // The board's `/assignees` counts give this Agent's open (non-archived, non-done) tasks cheaply;
+      // unsupported / failed reads just hide the count.
+      const kanban = createKanbanApi(client, { board: '' });
+      kanban.fetchAssignees().then((list) => {
+        if (!live) return;
+        const row = list.find((a) => a.name === profile);
+        setKanbanCount(row ? openTaskCount(row.counts) : 0);
+      }, () => { if (live) setKanbanCount(null); }).finally(() => kanban.dispose());
+    }
     return () => { live = false; };
   }, [client, profile]));
 
@@ -140,6 +156,9 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         <Card style={{ marginTop: 16 }}>
           <CardRow icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines} 件` : undefined}
             onPress={() => navigation.navigate('Routines', { profile })} />
+          <Separator left={48} />
+          <CardRow icon="clipboard-list" label="Kanban" value={kanbanCount != null ? `${kanbanCount} 件` : undefined}
+            onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} />
           <Separator left={48} />
           <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />

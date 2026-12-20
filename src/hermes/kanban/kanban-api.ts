@@ -8,7 +8,7 @@ import type { HermesClient } from '../transport/client';
 import { buildScheduleBlockReason } from './schedule';
 import type {
   KanbanAssignee, KanbanBoard, KanbanBoardsResponse, KanbanDeleted, KanbanDispatchResult,
-  KanbanModelProvider, KanbanProfile, KanbanProject, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+  KanbanModelProvider, KanbanOrchestration, KanbanProfile, KanbanProject, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
 } from './types';
 
 export type KanbanClient = Pick<HermesClient, 'getSnapshot' | 'requestJson'>;
@@ -471,6 +471,7 @@ export interface KanbanApi {
   fetchProfiles(): Promise<KanbanProfile[]>;
   fetchProjects(options?: { allAgents?: boolean }): Promise<KanbanProject[]>;
   fetchModelOptions(): Promise<KanbanModelProvider[]>;
+  fetchOrchestration(): Promise<KanbanOrchestration>;
   fetchTask(id: string): Promise<KanbanTaskDetail>;
   createTask(input: NewKanbanTaskInput): Promise<KanbanCreateResult>;
   patchTask(id: string, patch: KanbanTaskPatch): Promise<KanbanTask>;
@@ -552,6 +553,7 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       const res = await request<{ providers?: KanbanModelProvider[] }>(client, boardOf(), '/model-options');
       return emptyList<KanbanModelProvider>(res?.providers);
     },
+    fetchOrchestration: () => request<KanbanOrchestration>(client, boardOf(), '/orchestration'),
     fetchTask: (id: string) =>
       request<KanbanTaskDetail>(client, boardOf(), `/tasks/${encodeURIComponent(id)}`),
     patchTask,

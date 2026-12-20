@@ -72,6 +72,10 @@ const BASE = '/api/plugins/kanban';
   const board = { columns: [{ name: 'ready', tasks: [task()] }], tenants: ['基地'], assignees: ['daily-helper'], latest_event_id: 12, now: nowSec() };
   const workflow = { columns: [], manual: {}, archived: 'archived' };
   const detail = { task: task(), comments: [], events: [], attachments: [], links: { parents: [], children: [] }, runs: [] };
+  const orchestration = {
+    orchestrator_profile: '', default_assignee: '', auto_decompose: true, auto_promote_children: true,
+    resolved_orchestrator_profile: 'default', resolved_default_assignee: 'research-bot', active_profile: 'default',
+  };
   const f = fake({
     [`GET ${BASE}/boards?board=library`]: boards,
     [`GET ${BASE}/board?include_archived=true&tenant=${encodeURIComponent('図書館')}&board=library`]: board,
@@ -81,6 +85,7 @@ const BASE = '/api/plugins/kanban';
     [`GET ${BASE}/projects?board=library`]: { projects: [{ id: 'demo-library', slug: 'library', name: '月面図書館', primary_path: '/demo/projects/library', icon: '📚', color: '#fbbf24' }] },
     [`GET ${BASE}/projects?all_agents=1&board=library`]: { projects: [{ id: 'demo-library', name: '月面図書館', profile: 'default' }] },
     [`GET ${BASE}/model-options?board=library`]: { providers: [{ slug: 'moon-demo', label: '月面デモ', models: ['Luna Mini'] }] },
+    [`GET ${BASE}/orchestration?board=library`]: orchestration,
     [`GET ${BASE}/tasks/t%2F1%20a?board=library`]: detail,
   });
   const api = createKanbanApi(f.client, { board: 'library' });
@@ -92,8 +97,9 @@ const BASE = '/api/plugins/kanban';
   assert.deepEqual(await api.fetchProjects(), [{ id: 'demo-library', slug: 'library', name: '月面図書館', primary_path: '/demo/projects/library', icon: '📚', color: '#fbbf24' }]);
   assert.deepEqual(await api.fetchProjects({ allAgents: true }), [{ id: 'demo-library', name: '月面図書館', profile: 'default' }]);
   assert.deepEqual(await api.fetchModelOptions(), [{ slug: 'moon-demo', label: '月面デモ', models: ['Luna Mini'] }]);
+  assert.deepEqual(await api.fetchOrchestration(), orchestration);
   assert.deepEqual(await api.fetchTask('t/1 a'), detail);
-  assert.equal(f.calls.length, 9);
+  assert.equal(f.calls.length, 10);
   for (const call of f.calls) {
     assert.equal(call.method, 'GET');
     assert.equal(new URL('https://x' + call.path).searchParams.get('board'), 'library', call.path);
@@ -315,6 +321,23 @@ const BASE = '/api/plugins/kanban';
   const down = createKanbanApi(fake({}).client, { board: 'library' });
   await assert.rejects(down.dispatch(), (e: unknown) => e instanceof KanbanRequestError && e.status === 404);
   api.dispose(); down.dispose();
+}
+
+{
+  // GET /orchestration is read-only and has no board query when no board is selected; 404 stays a request error.
+  const orchestration = {
+    orchestrator_profile: '', default_assignee: '', auto_decompose: true, auto_promote_children: true,
+    resolved_orchestrator_profile: 'default', resolved_default_assignee: 'default', active_profile: 'default',
+  };
+  const f = fake({ [`GET ${BASE}/orchestration`]: orchestration });
+  const api = createKanbanApi(f.client);
+  assert.deepEqual(await api.fetchOrchestration(), orchestration);
+  assert.equal(f.calls[0]?.method, 'GET');
+  assert.equal(f.calls[0]?.path, `${BASE}/orchestration`);
+  const missing = createKanbanApi(fake({}).client, { board: 'library' });
+  await assert.rejects(missing.fetchOrchestration(), (e: unknown) =>
+    e instanceof KanbanRequestError && !(e instanceof KanbanUnsupported) && e.status === 404);
+  api.dispose(); missing.dispose();
 }
 
 // ---------------------------------------------------------------- errors

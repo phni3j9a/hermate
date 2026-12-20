@@ -4,7 +4,7 @@
 import { KanbanConflict, type KanbanConflictDetail, type KanbanTaskPatch } from '../../hermes/kanban/kanban-api';
 import { scheduledUntilFromReason } from '../../hermes/kanban/schedule';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
-import type { KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
+import type { KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { RUNNING, stageLabel } from '../../hermes/kanban/workflow';
 
 /** Filter value for cards with no assignee (`KanbanFilters.assignee`). */
@@ -211,6 +211,19 @@ export function defaultAssigneeName(profiles: readonly Pick<KanbanProfile, 'name
     || (list.some((p) => p.name === 'default') ? 'default' : list[0]?.name || 'default');
 }
 
+/**
+ * Create-time auto-assignee: `GET /orchestration`'s resolved default wins (like
+ * Desktop), falling back to `/profiles` is_default then `default` when it is
+ * absent or the request failed / 404'd.
+ */
+export function autoAssigneeName(
+  orchestration: Pick<KanbanOrchestration, 'resolved_default_assignee'> | null | undefined,
+  profiles: readonly Pick<KanbanProfile, 'name' | 'is_default'>[],
+): string {
+  const resolved = (orchestration?.resolved_default_assignee ?? '').trim();
+  return resolved || defaultAssigneeName(profiles);
+}
+
 /** One idempotency key per sheet open (prevents a double-tap duplicate). */
 export function createIdempotencyKey(nowMs = Date.now()): string {
   const uuid = globalThis.crypto?.randomUUID?.()
@@ -237,6 +250,109 @@ export function stageMovePatch(move: KanbanStageMove): KanbanTaskPatch {
   if (move.status === 'blocked' && move.blockReason !== undefined) patch.blockReason = move.blockReason;
   if (move.status === 'done' && move.completionNote !== undefined) patch.result = move.completionNote;
   return patch;
+}
+
+// ---------------------------------------------------------------- detail screen helpers
+
+/** Reasoning-effort choices (the task detail sheet and New Task Advanced share these). */
+export const REASONING_EFFORT_OPTIONS = [
+  { value: 'none', label: 'オフ' },
+  { value: 'minimal', label: '最小' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: '特高' },
+  { value: 'max', label: '最大' },
+  { value: 'ultra', label: 'ウルトラ' },
+  { value: 'persistent', label: '永続' },
+] as const;
+
+/** `none` → オフ (thinking OFF); blank → 継承; unknown values stay visible verbatim. */
+export function reasoningEffortLabel(value: string | null | undefined): string {
+  const effort = (value ?? '').trim();
+  if (!effort) return '継承';
+  return REASONING_EFFORT_OPTIONS.find((o) => o.value === effort)?.label ?? effort;
+}
+
+/** Hermes epoch seconds -> `10/14 (水) 09:30`, with the year only when it is not this year. */
+export function formatTaskTime(epochSeconds: number | null | undefined, now = new Date()): string {
+  if (typeof epochSeconds !== 'number' || !Number.isFinite(epochSeconds) || epochSeconds <= 0) return '';
+  const d = new Date(epochSeconds * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const year = d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}/`;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${year}${d.getMonth() + 1}/${d.getDate()} (${'日月火水木金土'[d.getDay()]}) ${hh}:${mm}`;
+}
+
+/** PATCH for the task detail title/Brief editor: only changed fields; blank title is ignored. */
+export function titleBodyPatch(
+  task: Pick<KanbanTask, 'title' | 'body'>,
+  draft: { title: string; body: string },
+): KanbanTaskPatch {
+  const patch: KanbanTaskPatch = {};
+  const title = draft.title.trim();
+  if (title && title !== task.title.trim()) patch.title = title;
+  const body = draft.body.trim();
+  if (body !== (task.body ?? '').trim()) patch.body = body;
+  return patch;
+}
+
+export interface KanbanOverrideDraft {
+  model: string;
+  provider: string;
+  /** '' = inherit, `none` = thinking OFF. */
+  effort: string;
+}
+
+export function overrideDraftFromTask(
+  task: Pick<KanbanTask, 'model_override' | 'provider_override' | 'reasoning_effort'>,
+): KanbanOverrideDraft {
+  return {
+    model: (task.model_override ?? '').trim(),
+    provider: (task.provider_override ?? '').trim(),
+    effort: (task.reasoning_effort ?? '').trim(),
+  };
+}
+
+/**
+ * PATCH for the model / provider / reasoning detail sheet: a blank model clears
+ * `model_override` (`clear_model_override`, provider is not sent); a changed
+ * model sends `model_override` (+ provider when chosen); blank effort clears
+ * via `clear_reasoning_effort`; `none` is a real value sent as-is.
+ */
+export function overridePatch(
+  current: Pick<KanbanTask, 'model_override' | 'provider_override' | 'reasoning_effort'>,
+  draft: KanbanOverrideDraft,
+): KanbanTaskPatch {
+  const patch: KanbanTaskPatch = {};
+  const curModel = (current.model_override ?? '').trim();
+  const curProvider = (current.provider_override ?? '').trim();
+  const model = draft.model.trim();
+  const provider = draft.provider.trim();
+  if (!model) {
+    if (curModel) patch.clearModelOverride = true;
+  } else if (model !== curModel || provider !== curProvider) {
+    patch.modelOverride = model;
+    if (provider) patch.providerOverride = provider;
+  }
+  const curEffort = (current.reasoning_effort ?? '').trim();
+  const effort = draft.effort.trim();
+  if (effort !== curEffort) {
+    if (effort) patch.reasoningEffort = effort;
+    else patch.clearReasoningEffort = true;
+  }
+  return patch;
+}
+
+/** Open (non-archived, non-done) task count from `/assignees` counts. */
+export function openTaskCount(counts: Record<string, number> | null | undefined): number {
+  let total = 0;
+  for (const [status, n] of Object.entries(counts ?? {})) {
+    if (status === 'done' || status === 'archived') continue;
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) total += n;
+  }
+  return total;
 }
 
 // ---------------------------------------------------------------- errors (JA)
