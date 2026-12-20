@@ -244,13 +244,22 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                 <MemoryLegend showOther={graphLayout.nodes.some((node) => node.nodeClass === 'other')} />
               </View>
               <View style={{ marginTop: 4, minHeight: 20, justifyContent: 'center' }}>
-                <Text
-                  accessible={!!selectedLabel}
-                  accessibilityLabel={selectedLabel || undefined}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                  style={{ fontSize: 13, lineHeight: 20, ...fontStyle('500'), color: theme.fg, textAlign: 'center' }}
-                >{selectedLabel || '\u200B'}</Text>
+                {selectedLabel ? (
+                  <Text
+                    key="selected-name"
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    style={{ fontSize: 13, lineHeight: 20, ...fontStyle('500'), color: theme.fg, textAlign: 'center' }}
+                  >{selectedLabel}</Text>
+                ) : (
+                  <Text
+                    key="empty-name"
+                    accessible={false}
+                    importantForAccessibility="no"
+                    accessibilityElementsHidden
+                    style={{ fontSize: 13, lineHeight: 20, ...fontStyle('500'), color: theme.fg, textAlign: 'center' }}
+                  >{'\u200B'}</Text>
+                )}
               </View>
             </>
           ) : null}
