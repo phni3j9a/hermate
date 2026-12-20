@@ -6,7 +6,7 @@ import { DemoBackend, buildSkillEdges, memorySkillEdges, tokenizeLikeServer } fr
 import { memoryFixtures } from '../src/hermes/demo/data';
 import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, saveFailureText } from '../src/features/documents/document-logic';
 import {
-  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, buildMemoryEntries, layoutMemoryGraph,
+  DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, buildMemoryEntries,
   memoryEntryForNodeId, memoryFileTotalChars, resolveMemoryNodeIdAfterSave,
 } from '../src/features/memory/memory-logic';
 import {
@@ -110,7 +110,7 @@ const rawGraph = {
     [3, 'memory', 'M2', 'body 2', true, null],
     [5, 'profile', 'no body', '', false, 'ccc'],
   ]);
-  // the normalized payload feeds entry matching / totals / layout directly
+  // the normalized payload feeds entry matching / totals directly
   const entries = buildMemoryEntries(graph);
   assert.deepEqual(entries.map((e) => [e.number, e.source, e.globalIndex, e.nodeId]), [
     [1, 'memory', 0, 'memory:memory:0:aaa'],
@@ -120,7 +120,6 @@ const rawGraph = {
   ]);
   // memory cards exist at indices 0 and 3 but a node points at card index 2 → incomplete cards, total unknown
   assert.equal(memoryFileTotalChars(graph, 'memory'), null);
-  assert.equal(layoutMemoryGraph(graph, 320).visible, true);
 }
 // invalid graph payloads are ordinary errors (not MemoryUnavailable); missing memory array means unknown totals
 for (const raw of [null, undefined, [], {}, { nodes: {} }, 'text', 42]) {
@@ -836,16 +835,6 @@ for (const [path, body] of [
   const config = await backend.http('/api/config?profile=default').json() as { memory?: { memory_char_limit?: number; user_char_limit?: number } };
   assert.equal(config.memory?.memory_char_limit, 2200);
   assert.equal(config.memory?.user_char_limit, 1375);
-  // name mode and number mode both exist among demo Agents at W=320
-  const modes = new Map<string, string>();
-  for (const profile of Object.keys(memoryFixtures)) {
-    const raw = await backend.http(`/api/learning/graph?profile=${profile}`).json();
-    modes.set(profile, layoutMemoryGraph(normalizeMemoryGraph(raw), 320).mode);
-  }
-  assert(modes.get('default') === 'name', 'default demo Agent uses name mode');
-  assert(modes.get('research-bot') === 'number', 'research-bot demo Agent uses number mode');
-  assert(modes.get('daily-helper') === 'number', 'daily-helper demo Agent uses number mode');
-
   // unknown profiles are route-level 404s with a detail (not bare "Not Found")
   for (const run of [
     () => backend.http('/api/learning/graph?profile=ghost'),
@@ -1049,8 +1038,6 @@ for (const [path, body] of [
     assert.deepEqual(entries.map((entry) => entry.number), entries.map((_, i) => i + 1));
     assert.equal(memoryFileTotalChars(loaded.graph, 'memory'), fixture.memory.join('\n§\n').length);
     assert.equal(memoryFileTotalChars(loaded.graph, 'profile'), fixture.profile.join('\n§\n').length);
-    const layout = layoutMemoryGraph(loaded.graph, 320);
-    assert.equal(layout.mode, profile === 'default' ? 'name' : 'number');
   }
 
   const loaded = await loadMemoryGraph(client, 'default');
