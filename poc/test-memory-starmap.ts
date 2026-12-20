@@ -960,11 +960,25 @@ for (const [path, body] of [
   const star = toStarmapGraph(graph);
   assert.equal(star.nodes.length, fixtureCount('default'));
   assert.equal(star.memory.length, memoryFixtures.default.memory.length + memoryFixtures.default.profile.length);
-  // varied timestamps spread over weeks/months (relative to now)
+  // skills keep varied timestamps spread over weeks/months (relative to now)
   const stamps = star.nodes.map((n) => n.timestamp).filter((t): t is number => typeof t === 'number');
   assert(stamps.length === star.nodes.length, 'every demo node is dated');
   assert(Math.max(...stamps) - Math.min(...stamps) > 60 * DAY, 'demo timestamps span months');
-  assert(new Set(stamps).size >= star.nodes.length - 1, 'varied demo timestamps');
+  const skillStamps = star.nodes.filter((n) => n.kind === 'skill').map((n) => n.timestamp!);
+  assert(new Set(skillStamps).size >= skillStamps.length - 1, 'varied skill timestamps');
+  // server rule (agent/learning_graph.py _memory_cards): each memory entry is its FILE mtime + chunk index,
+  // so entries of one file share a moment and MEMORY.md / USER.md have their own mtimes.
+  const memoryStamps = star.nodes
+    .filter((n) => n.kind === 'memory' && n.memorySource === 'memory')
+    .map((n) => n.timestamp!).sort((a, b) => a - b);
+  const profileStamps = star.nodes
+    .filter((n) => n.kind === 'memory' && n.memorySource === 'profile')
+    .map((n) => n.timestamp!).sort((a, b) => a - b);
+  assert.equal(memoryStamps.length, memoryFixtures.default.memory.length);
+  assert.equal(profileStamps.length, memoryFixtures.default.profile.length);
+  memoryStamps.forEach((t, i) => assert.equal(t, memoryStamps[0]! + i, `MEMORY.md chunk ${i} = mtime + i`));
+  profileStamps.forEach((t, i) => assert.equal(t, profileStamps[0]! + i, `USER.md chunk ${i} = mtime + i`));
+  assert.notEqual(memoryStamps[0], profileStamps[0], 'each file has its own mtime');
   // metadata variety: pinned, stale/archived, use counts, createdBy
   assert(star.nodes.some((n) => n.pinned));
   assert(star.nodes.some((n) => n.state === 'stale'));
@@ -1053,6 +1067,15 @@ for (const [path, body] of [
   })).json() as { ok: boolean; message: string };
   assert.deepEqual(deleted, { ok: true, message: 'deleted memory from MEMORY.md' });
   const after = normalizeMemoryGraph(await (await fresh.http('/api/learning/graph?profile=default')).json());
+  // deleting rewrites MEMORY.md: its file mtime bumps to now (entries keep mtime + index);
+  // USER.md was not rewritten, so its timestamps stay put.
+  const beforeMemoryStamps = before.cards.filter((c) => c.source === 'memory').map((c) => c.timestamp!).sort((a, b) => a - b);
+  const beforeProfileStamps = before.cards.filter((c) => c.source === 'profile').map((c) => c.timestamp!).sort((a, b) => a - b);
+  const afterMemoryStamps = after.cards.filter((c) => c.source === 'memory').map((c) => c.timestamp!).sort((a, b) => a - b);
+  const afterProfileStamps = after.cards.filter((c) => c.source === 'profile').map((c) => c.timestamp!).sort((a, b) => a - b);
+  assert(afterMemoryStamps[0]! > beforeMemoryStamps[0]! + 3600, 'MEMORY.md mtime bumped to now');
+  afterMemoryStamps.forEach((t, i) => assert.equal(t, afterMemoryStamps[0]! + i));
+  assert.deepEqual(afterProfileStamps, beforeProfileStamps, 'USER.md mtime unchanged');
   const entriesAfter = buildMemoryEntries(after);
   assert.equal(entriesAfter.length, 4);
   const memoryAfter = entriesAfter.filter((e) => e.source === 'memory');
@@ -1092,6 +1115,24 @@ for (const [path, body] of [
   const researchAfter = normalizeMemoryGraph(await (await fresh.http('/api/learning/graph?profile=research-bot')).json());
   assert.equal(researchAfter.cards.filter((c) => c.source === 'profile').length, 6);
   assert.equal(researchAfter.cards.filter((c) => c.source === 'memory').length, 8);
+
+  // editing a memory rewrites its file too: MEMORY.md's mtime bumps to now, USER.md's stays
+  {
+    const edited = new DemoBackend();
+    const beforeEdit = normalizeMemoryGraph(await (await edited.http('/api/learning/graph?profile=default')).json());
+    const editEntry = buildMemoryEntries(beforeEdit).find((e) => e.source === 'memory')!;
+    const beforeMemory = beforeEdit.cards.filter((c) => c.source === 'memory').map((c) => c.timestamp!).sort((a, b) => a - b);
+    const beforeProfile = beforeEdit.cards.filter((c) => c.source === 'profile').map((c) => c.timestamp!).sort((a, b) => a - b);
+    await edited.http('/api/learning/node?profile=default', {
+      method: 'PUT', body: JSON.stringify({ id: editEntry.nodeId!, content: `${editEntry.body} 追記`, profile: 'default' }),
+    });
+    const afterEdit = normalizeMemoryGraph(await (await edited.http('/api/learning/graph?profile=default')).json());
+    const afterMemory = afterEdit.cards.filter((c) => c.source === 'memory').map((c) => c.timestamp!).sort((a, b) => a - b);
+    const afterProfile = afterEdit.cards.filter((c) => c.source === 'profile').map((c) => c.timestamp!).sort((a, b) => a - b);
+    assert(afterMemory[0]! > beforeMemory[0]! + 3600, 'editing MEMORY.md bumps its mtime to now');
+    afterMemory.forEach((t, i) => assert.equal(t, afterMemory[0]! + i));
+    assert.deepEqual(afterProfile, beforeProfile, 'editing MEMORY.md leaves USER.md mtime unchanged');
+  }
 
   // stale / bad / missing ids, invalid body, unknown profile
   assert.throws(() => fresh.http('/api/learning/node?profile=default', {

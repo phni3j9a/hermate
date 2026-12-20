@@ -81,8 +81,10 @@ function demoSkillError(content: string, before?: string): string | null {
 interface DemoMemoryState {
   memory: string[];
   profile: string[];
-  memoryAges: number[];
-  profileAges: number[];
+  /** File mtimes (epoch seconds): `agent/learning_graph.py _memory_cards` dates every entry as
+   *  file mtime + chunk index; a write/delete rewrites the file, bumping its mtime to now. */
+  memoryMtime: number;
+  profileMtime: number;
   skills: DemoLearningSkillFixture[];
 }
 
@@ -197,12 +199,10 @@ function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
     ...state.memory.map((content, localIndex) => ({ source: 'memory' as const, localIndex, content })),
     ...state.profile.map((content, localIndex) => ({ source: 'profile' as const, localIndex, content })),
   ];
-  const timestamp = now();
   return entries.map((entry, index) => {
     const content = entry.content.trim();
     const fingerprint = demoMemoryFingerprint(content);
-    const ages = entry.source === 'memory' ? state.memoryAges : state.profileAges;
-    const age = ages[entry.localIndex];
+    const mtime = entry.source === 'memory' ? state.memoryMtime : state.profileMtime;
     return {
       source: entry.source,
       index,
@@ -212,7 +212,7 @@ function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
       body: sliceMemoryChars(content, DEMO_MEMORY_PREVIEW),
       content,
       fingerprint,
-      timestamp: timestamp - (typeof age === 'number' && Number.isFinite(age) ? age : 7200),
+      timestamp: mtime + entry.localIndex,
     };
   });
 }
@@ -275,11 +275,12 @@ export class DemoBackend {
       const memory = memoryFixtures[name];
       const memoryEntries = memory?.memory ?? [];
       const profileEntries = memory?.profile ?? [];
+      const builtAt = now();
       this.memoryState.set(name, {
         memory: [...memoryEntries],
         profile: [...profileEntries],
-        memoryAges: memoryEntries.map((_, i) => memory?.memoryAges?.[i] ?? 7200 + i * 3600),
-        profileAges: profileEntries.map((_, i) => memory?.profileAges?.[i] ?? 7200 + i * 3600),
+        memoryMtime: builtAt - (memory?.memoryAge ?? 2 * 86_400),
+        profileMtime: builtAt - (memory?.profileAge ?? 7 * 86_400),
         skills: (memory?.skills ?? []).map((skill) => ({
           ...skill, related: [...skill.related],
         })),
@@ -816,8 +817,7 @@ export class DemoBackend {
         if (at < 0) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
         entries.splice(at, 1);
         state[card.source] = entries;
-        const ages = card.source === 'memory' ? state.memoryAges : state.profileAges;
-        if (card.localIndex >= 0 && card.localIndex < ages.length) ages.splice(card.localIndex, 1);
+        if (card.source === 'memory') state.memoryMtime = now(); else state.profileMtime = now();
         return { ok: true, message: `deleted memory from ${card.source === 'memory' ? 'MEMORY.md' : 'USER.md'}` };
       }
       const skillIndex = state.skills.findIndex((entry) => entry.name === id);
@@ -852,6 +852,7 @@ export class DemoBackend {
           `Replacement would put memory at ${demoFormatInt(total)}/${demoFormatInt(limit)} chars. Shorten the new content.`);
       }
       state[card.source] = entries;
+      if (card.source === 'memory') state.memoryMtime = now(); else state.profileMtime = now();
       return { ok: true, message: `updated memory in ${card.source === 'memory' ? 'MEMORY.md' : 'USER.md'}` };
     }
     const skill = state.skills.find((entry) => entry.name === id);

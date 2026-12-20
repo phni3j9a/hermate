@@ -167,9 +167,10 @@ export interface DemoLearningSkillFixture {
 export interface DemoMemoryFixture {
   memory: string[];
   profile: string[];
-  /** Seconds before now for each entry, parallel to `memory` / `profile` (drives recency rings). */
-  memoryAges?: number[];
-  profileAges?: number[];
+  /** Seconds before now for the FILE mtime (`agent/learning_graph.py _memory_cards`): each entry's
+   *  timestamp is the file mtime + its chunk index, so entries of one file share one moment. */
+  memoryAge: number;
+  profileAge: number;
   skills: DemoLearningSkillFixture[];
 }
 
@@ -189,12 +190,12 @@ export const memoryFixtures: Record<string, DemoMemoryFixture> = {
       '星空ピクニックの持ち物は、星図・月の石のランタン・温かいココア。reading-aloud の回は、読み終えた絵本も一緒に返す。',
       '案内ツアーは星図コーナーから始めると館内の移動が少ない。閉架書庫の鍵は司書室の棚にある（library-guide 参照）。',
     ],
-    memoryAges: [2 * DEMO_DAY, 12 * DEMO_DAY, 38 * DEMO_DAY],
+    memoryAge: 2 * DEMO_DAY,
     profile: [
       '利用者は日本語で話し、やわらかく簡潔な案内を好む。',
       '星の絵本と月面のお菓子（特に月見だんご）が好き。',
     ],
-    profileAges: [7 * DEMO_DAY, 55 * DEMO_DAY],
+    profileAge: 7 * DEMO_DAY,
     skills: [
       { name: 'demo-notes', category: 'library', related: ['library-guide', 'reading-aloud'],
         content: skillContents.default['demo-notes'],
@@ -224,10 +225,7 @@ export const memoryFixtures: Record<string, DemoMemoryFixture> = {
       '未確認の現象は「未確認」と書き、翌週の観測で確認する。',
       '観測メモの見出しは日付から始め、最後に今回の要点を三行でまとめる。observation-log の書式に合わせる。',
     ],
-    memoryAges: [
-      1 * DEMO_DAY, 4 * DEMO_DAY, 9 * DEMO_DAY, 16 * DEMO_DAY,
-      24 * DEMO_DAY, 33 * DEMO_DAY, 48 * DEMO_DAY, 66 * DEMO_DAY,
-    ],
+    memoryAge: 1 * DEMO_DAY,
     profile: [
       '利用者は観測の再現性を大切にし、数値と時刻の正確さを求める。',
       '推測と観測を分けて書くことを好む。',
@@ -237,10 +235,7 @@ export const memoryFixtures: Record<string, DemoMemoryFixture> = {
       '写真は観測メモと一緒に整理し、露出時間を添える。',
       '週次のまとめでは、前週との違いを一つ挙げてほしい。demo-notes の手順で残す。',
     ],
-    profileAges: [
-      3 * DEMO_DAY, 6 * DEMO_DAY, 11 * DEMO_DAY, 19 * DEMO_DAY,
-      29 * DEMO_DAY, 41 * DEMO_DAY, 58 * DEMO_DAY,
-    ],
+    profileAge: 3 * DEMO_DAY,
     skills: [
       { name: 'demo-notes', category: 'research', related: ['observation-log', 'comet-tracker'],
         content: skillContents['research-bot']['demo-notes'],
@@ -266,12 +261,12 @@ export const memoryFixtures: Record<string, DemoMemoryFixture> = {
       '昼食の献立は月曜と木曜が月面スープ、金曜は星空カレー。morning-digest の手順では献立も時刻順に並べる。',
       '夕方の申し送りは 17:00 までにまとめ、担当者の名前を添える。',
     ],
-    memoryAges: [1 * DEMO_DAY, 5 * DEMO_DAY, 14 * DEMO_DAY, 31 * DEMO_DAY],
+    memoryAge: 1 * DEMO_DAY,
     profile: [
       '基地のみんなは一読で動ける短い朝のたよりを好む。',
       '専門的な略語は避け、時刻の早い順に予定を並べてほしい。下書きは demo-notes に残す。',
     ],
-    profileAges: [9 * DEMO_DAY, 44 * DEMO_DAY],
+    profileAge: 9 * DEMO_DAY,
     skills: [
       { name: 'demo-notes', category: 'morning', related: ['morning-digest'],
         content: skillContents['daily-helper']['demo-notes'],
