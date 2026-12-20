@@ -4,7 +4,6 @@ import { loadSkillDocument, saveSkillDocument } from '../../hermes/bots/skill-co
 import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { DocumentScreen } from '../documents/DocumentScreen';
-import { frontmatterAsCode } from '../documents/document-logic';
 
 const EMPTY = {
   title: 'まだ内容がありません',
@@ -25,7 +24,7 @@ export function BotSkillScreen({ navigation, route }: RootScreenProps<'BotSkill'
       load={load}
       save={save}
       empty={EMPTY}
-      viewText={frontmatterAsCode}
+      frontmatter
       placeholder={`---\nname: ${name}\ndescription: 何をするスキルか\n---\n\n# 手順`}
     />
   );

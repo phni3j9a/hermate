@@ -87,6 +87,11 @@ export const skillContents: Record<string, Record<string, string>> = {
     'demo-notes': `---
 name: demo-notes
 description: 月面図書館の蔵書メモを、あとから探しやすい形で残す手順。
+version: 1.0.0
+author: ルナ
+metadata:
+  hermes:
+    tags: [library, notes]
 ---
 
 # 蔵書メモの残し方
