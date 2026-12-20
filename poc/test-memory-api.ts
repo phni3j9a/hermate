@@ -95,7 +95,10 @@ const rawGraph = {
     ['memory:profile:2', 'memory', 'profile'],
     ['no-label', 'skill', null],
   ]);
-  assert.deepEqual(graph.nodes[7], { id: 'no-label', label: '', kind: 'skill', memorySource: null, category: null, useCount: 0 });
+  assert.deepEqual(graph.nodes[7], {
+    id: 'no-label', label: '', kind: 'skill', memorySource: null, category: null, useCount: 0,
+    timestamp: null, state: 'active', createdBy: null, pinned: false,
+  });
   assert.deepEqual(graph.edges, [
     { source: 'skill-a', target: 'skill-b' },
     { source: 'memory:memory:0:aaa', target: 'skill-b' },
@@ -860,6 +863,8 @@ for (const [path, body] of [
   assert.throws(() => backend.http('/api/learning/graph?profile=default', { method: 'PUT', body: '{}' }),
     (e: unknown) => (e as { status?: number }).status === 405);
   assert.throws(() => backend.http('/api/learning/node?profile=default', { method: 'DELETE' }),
+    (e: unknown) => (e as { status?: number }).status === 400 && (e as { detail?: string }).detail === 'id is required');
+  assert.throws(() => backend.http('/api/learning/node?profile=default', { method: 'POST', body: '{}' }),
     (e: unknown) => (e as { status?: number }).status === 405);
   assert.throws(() => backend.http('/api/learning/node?profile=default', { method: 'PUT', body: 'not json' }),
     (e: unknown) => (e as { status?: number }).status === 400 && (e as { detail?: string }).detail === 'Invalid JSON body');

@@ -3,6 +3,7 @@
 //   GET  /api/learning/graph?profile=         → nodes / edges / memory cards
 //   GET  /api/learning/node?id=&profile=      → full entry (or SKILL.md) content
 //   PUT  /api/learning/node {id, content, profile} → rewrite one entry (stripped by the server)
+//   DELETE /api/learning/node {id, profile}   → archive a skill / remove a memory entry
 //   GET  /api/config?profile=                 → memory.memory_char_limit / user_char_limit
 // Pure TS over the client's `requestJson` and snapshot, so bun tests drive it with a fake.
 // Unsupported gateways: old servers answer 404/405/501; a dev-attach connection has no HTTP
@@ -16,7 +17,7 @@ import {
   DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, MEMORY_DELIMITER_LINE_ERROR_TEXT,
   MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryLimitMessage, formatNumberJa,
   isMemorySource, memoryCharCount, memoryContentHasDelimiterLine, parseMemoryNodeId, pythonStrip,
-  resolveMemoryNodeIdAfterSaveWithFetch, type MemoryCard, type MemoryEdge, type MemoryEntry,
+  resolveMemoryNodeIdAfterSaveWithFetch, type MemoryCard, type MemoryCluster, type MemoryEdge, type MemoryEntry,
   type MemoryGraph, type MemoryLimits, type MemoryNode, type MemoryNodeDetail,
   type MemoryNodeKind, type MemorySource,
 } from '../../features/memory/memory-logic';
@@ -47,7 +48,7 @@ export function memoryNodePath(profile: string, id: string): string {
   return `${MEMORY_NODE_PATH}?id=${encodeURIComponent(id)}&profile=${encodeProfile(profile)}`;
 }
 
-/** `PUT /api/learning/node?profile=…` (the body also carries `profile`, per isTestHttpWrite). */
+/** `PUT` / `DELETE /api/learning/node?profile=…` (the body also carries `profile`, per isTestHttpWrite). */
 export function memoryNodeWritePath(profile: string): string {
   return `${MEMORY_NODE_PATH}?profile=${encodeProfile(profile)}`;
 }
@@ -118,6 +119,7 @@ function normalizeNode(raw: unknown): MemoryNode | null {
   const category = nonEmptyText(raw.category);
   const rawUse = raw.useCount;
   const useCount = typeof rawUse === 'number' && Number.isFinite(rawUse) && rawUse >= 0 ? Math.trunc(rawUse) : 0;
+  const timestamp = typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : null;
   return {
     id,
     label: typeof raw.label === 'string' ? raw.label.trim() : '',
@@ -125,6 +127,10 @@ function normalizeNode(raw: unknown): MemoryNode | null {
     memorySource,
     category,
     useCount,
+    timestamp,
+    state: nonEmptyText(raw.state) ?? 'active',
+    createdBy: nonEmptyText(raw.createdBy),
+    pinned: raw.pinned === true,
   };
 }
 
@@ -176,11 +182,27 @@ export function normalizeMemoryGraph(raw: unknown): MemoryGraph {
         // body) cannot be trusted as the full entry text.
         bodyComplete: typeof entry.body === 'string' && memoryCharCount(body) < MEMORY_BODY_PREVIEW_LIMIT,
         fingerprint: nonEmptyText(entry.fingerprint),
+        timestamp: typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) ? entry.timestamp : null,
       });
     });
   }
 
-  return { nodes, edges, cards, hasMemoryCards };
+  const clusters: MemoryCluster[] = [];
+  if (Array.isArray(raw.clusters)) {
+    for (const entry of raw.clusters) {
+      if (!isRecord(entry)) continue;
+      const category = nonEmptyText(entry.category);
+      const count = typeof entry.count === 'number' && Number.isFinite(entry.count) && entry.count >= 0
+        ? Math.trunc(entry.count)
+        : null;
+      if (!category || count === null) continue;
+      clusters.push({ category, count });
+    }
+  }
+
+  const stats = isRecord(raw.stats) ? { ...raw.stats } : {};
+
+  return { nodes, edges, cards, hasMemoryCards, clusters, stats };
 }
 
 export async function fetchMemoryGraph(client: MemoryClient, profile: string): Promise<MemoryGraph> {
@@ -279,6 +301,103 @@ export async function saveMemoryEntry(
   });
   if (!isRecord(raw) || raw.ok !== true) throw Error('Memory entry was not saved');
   return { ok: true, id: nonEmptyText(raw.id), message: nonEmptyText(raw.message) };
+}
+
+// ---------------------------------------------------------------- archive / delete
+
+/** Skills are archived (restorable), memories are removed; only the wording differs. */
+export type MemoryDeleteKind = 'memory' | 'skill';
+export type MemoryDeleteResponse = { ok: true; kind: MemoryDeleteKind; message: string | null };
+
+/** A delete/archive failure with a message written for the user. */
+export class MemoryDeleteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MemoryDeleteError';
+  }
+}
+
+/** Server `agent/learning_mutations.py parse_node_kind`: `memory:` prefix → memory, else skill. */
+export function memoryDeleteKind(id: string): MemoryDeleteKind {
+  return typeof id === 'string' && id.startsWith('memory:') ? 'memory' : 'skill';
+}
+
+const deleteVerb = (kind: MemoryDeleteKind): string => (kind === 'skill' ? 'アーカイブ' : '削除');
+
+function memoryDeleteSummary(raw: string): string | undefined {
+  if (/is pinned|unpin it first/i.test(raw)) return 'ピン留めされたスキルはアーカイブできません。先にピン留めを解除してください。';
+  if (/stale|refresh the graph/i.test(raw)) return '項目が古くなっています。一覧を更新してからもう一度お試しください。';
+  if (/bad memory node id|invalid memory node/i.test(raw)) return '項目を特定できませんでした。一覧を更新してからもう一度お試しください。';
+  if (/\b(?:MEMORY|USER)\.md not found\b/i.test(raw)) return 'メモリーファイルが見つかりません。';
+  if (/protected built-in/i.test(raw)) return '保護された組み込みスキルはアーカイブできません。';
+  if (/hub-installed|never archive/i.test(raw)) return 'ハブからインストールしたスキルはアーカイブできません。';
+  if (/bundled built-in|prune_builtins/i.test(raw)) return '組み込みスキルはアーカイブできません。';
+  if (/external_dirs|external skills are read-only/i.test(raw)) return '外部ディレクトリのスキルは変更できません。';
+  if (/skill '.*' not found|SKILL\.md missing/i.test(raw)) return 'スキルが見つかりません。一覧を更新してからもう一度お試しください。';
+  if (/not found|no such/i.test(raw)) return '項目が見つかりません。一覧を更新してからもう一度お試しください。';
+  if (/permission|forbidden/i.test(raw)) return 'この操作を行う権限がありません。';
+  return undefined;
+}
+
+/** A server delete/archive detail as the UI shows it: a Japanese summary plus the original line. */
+export function formatMemoryDeleteError(detail: string, kind: MemoryDeleteKind = 'memory'): string {
+  const raw = detail.trim();
+  if (!raw) return '';
+  const summary = memoryDeleteSummary(raw);
+  return summary ? `${summary}\n${raw}` : `${deleteVerb(kind)}できませんでした。\n${raw}`;
+}
+
+const isNetworkError = (e: unknown): boolean => {
+  const message = (e as Error | null)?.message ?? '';
+  return /network|fetch|connection|offline|timed?\s?out/i.test(message);
+};
+
+/**
+ * `DELETE /api/learning/node` with `{id, profile}` and `?profile=` (same shape as PUT, per
+ * isTestHttpWrite). The server archives a skill or removes a memory entry; a non-ok result is
+ * HTTP 400 with `detail`. Unsupported gateways, server details and network failures all become a
+ * Japanese `MemoryDeleteError` (skill wording = アーカイブ, memory wording = 削除).
+ */
+export async function deleteLearningNode(
+  client: MemoryClient,
+  profile: string,
+  id: string,
+): Promise<MemoryDeleteResponse> {
+  const nodeId = typeof id === 'string' ? id.trim() : '';
+  if (!nodeId) throw Error('Memory node id is required');
+  const kind = memoryDeleteKind(nodeId);
+  try {
+    const raw = await call<unknown>(client, memoryNodeWritePath(profile), {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: nodeId, profile }),
+    });
+    if (!isRecord(raw)) throw Error('Invalid memory node response');
+    if (raw.ok === false) {
+      const message = formatMemoryDeleteError(nonEmptyText(raw.message) ?? '', kind);
+      throw new MemoryDeleteError(message || `${deleteVerb(kind)}できませんでした。`);
+    }
+    if (raw.ok !== true) throw Error('Invalid memory node response');
+    return { ok: true, kind, message: nonEmptyText(raw.message) };
+  } catch (e) {
+    if (e instanceof MemoryDeleteError) throw e;
+    if (e instanceof MemoryUnavailable) {
+      throw new MemoryDeleteError(kind === 'skill'
+        ? 'この Gateway はスキルのアーカイブに対応していません。Gateway を更新してからもう一度お試しください。'
+        : 'この Gateway はメモリーの削除に対応していません。Gateway を更新してからもう一度お試しください。');
+    }
+    const detail = detailOf(e);
+    if (detail) {
+      const message = formatMemoryDeleteError(detail, kind);
+      if (message) throw new MemoryDeleteError(message);
+    }
+    if (isNetworkError(e)) {
+      throw new MemoryDeleteError(kind === 'skill'
+        ? 'スキルをアーカイブできませんでした。接続を確認してもう一度お試しください。'
+        : 'メモリーを削除できませんでした。接続を確認してもう一度お試しください。');
+    }
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- user-facing save errors

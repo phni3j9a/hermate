@@ -156,6 +156,18 @@ const learningNodeBody = (body: unknown): { profile?: string } | null => {
     return { profile: rec.profile === TEST_PROFILE ? TEST_PROFILE : undefined };
   } catch { return null; }
 };
+// A memory entry delete/archive: `{id}` string, optionally `profile: <TEST_PROFILE>`; no other keys.
+const learningNodeDeleteBody = (body: unknown): { profile?: string } | null => {
+  try {
+    const v: unknown = typeof body === 'string' ? JSON.parse(body) : null;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const rec = v as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || !rec.id.trim()) return null;
+    if (!Object.keys(rec).every((k) => k === 'id' || k === 'profile')) return null;
+    if ('profile' in rec && rec.profile !== TEST_PROFILE) return null;
+    return { profile: rec.profile === TEST_PROFILE ? TEST_PROFILE : undefined };
+  } catch { return null; }
+};
 // A SOUL.md save: exactly one `content` key, a string.
 const isSoulBody = (body: unknown) => {
   try {
@@ -192,6 +204,9 @@ export function cronJobOfWrite(path: string): string | null {
  * - PUT of `/api/learning/node` with a `{"id": "<string>", "content": "<string>"}` JSON body (optionally
  *   `profile: <TEST_PROFILE>`, which Hermes prefers over the query) and either `?profile=<TEST_PROFILE>` or that
  *   body profile naming `<TEST_PROFILE>`; any other query key, body key or profile is refused.
+ * - DELETE of `/api/learning/node` with a `{"id": "<string>"}` JSON body (optionally `profile: <TEST_PROFILE>`)
+ *   and either `?profile=<TEST_PROFILE>` or that body profile naming `<TEST_PROFILE>`; any other query key, body
+ *   key or profile is refused (Hermes prefers `body.profile` over `?profile=`).
  * - PUT of `/api/cron/jobs/<id>?profile=<TEST_PROFILE>` with a `{"updates":{…}}` body, and bodyless POST of its
  *   `/trigger` and `/cancel` (requestHttp also proves the test store holds `<id>`: Hermes takes `?profile=` as a hint)
  * The raw path is compared as sent (no normalization), so `..`, `%2e`, `//` or a second query key cannot slip past.
@@ -201,11 +216,19 @@ export function isTestHttpWrite(path: string, method: string, body?: unknown): b
   if (path.includes('#')) return false;
   const [route, query, ...rest] = path.split('?');
   if (route === SOUL_WRITE_PATH) return m === 'PUT' && query === undefined && isSoulBody(body);
-  if (route === SKILL_CONTENT_WRITE_PATH || route === LEARNING_NODE_PATH) {
+  if (route === SKILL_CONTENT_WRITE_PATH) {
     if (m !== 'PUT' || rest.length) return false;
     const q = query === undefined ? undefined : query === 'profile=' + TEST_PROFILE ? TEST_PROFILE : null;
     if (q === null) return false;
-    const bodyProfile = route === SKILL_CONTENT_WRITE_PATH ? skillContentBody(body) : learningNodeBody(body);
+    const bodyProfile = skillContentBody(body);
+    if (!bodyProfile) return false;
+    return bodyProfile.profile === TEST_PROFILE || q === TEST_PROFILE;
+  }
+  if (route === LEARNING_NODE_PATH) {
+    if ((m !== 'PUT' && m !== 'DELETE') || rest.length) return false;
+    const q = query === undefined ? undefined : query === 'profile=' + TEST_PROFILE ? TEST_PROFILE : null;
+    if (q === null) return false;
+    const bodyProfile = m === 'PUT' ? learningNodeBody(body) : learningNodeDeleteBody(body);
     if (!bodyProfile) return false;
     return bodyProfile.profile === TEST_PROFILE || q === TEST_PROFILE;
   }

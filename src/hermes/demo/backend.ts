@@ -81,6 +81,8 @@ function demoSkillError(content: string, before?: string): string | null {
 interface DemoMemoryState {
   memory: string[];
   profile: string[];
+  memoryAges: number[];
+  profileAges: number[];
   skills: DemoLearningSkillFixture[];
 }
 
@@ -199,6 +201,8 @@ function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
   return entries.map((entry, index) => {
     const content = entry.content.trim();
     const fingerprint = demoMemoryFingerprint(content);
+    const ages = entry.source === 'memory' ? state.memoryAges : state.profileAges;
+    const age = ages[entry.localIndex];
     return {
       source: entry.source,
       index,
@@ -208,7 +212,7 @@ function demoLearningCards(state: DemoMemoryState): DemoLearningCard[] {
       body: sliceMemoryChars(content, DEMO_MEMORY_PREVIEW),
       content,
       fingerprint,
-      timestamp: timestamp - 7200 + index,
+      timestamp: timestamp - (typeof age === 'number' && Number.isFinite(age) ? age : 7200),
     };
   });
 }
@@ -269,9 +273,13 @@ export class DemoBackend {
       this.reasoning.set(name, 'medium');
       this.approvalModes.set(name, 'smart');
       const memory = memoryFixtures[name];
+      const memoryEntries = memory?.memory ?? [];
+      const profileEntries = memory?.profile ?? [];
       this.memoryState.set(name, {
-        memory: [...(memory?.memory ?? [])],
-        profile: [...(memory?.profile ?? [])],
+        memory: [...memoryEntries],
+        profile: [...profileEntries],
+        memoryAges: memoryEntries.map((_, i) => memory?.memoryAges?.[i] ?? 7200 + i * 3600),
+        profileAges: profileEntries.map((_, i) => memory?.profileAges?.[i] ?? 7200 + i * 3600),
         skills: (memory?.skills ?? []).map((skill) => ({
           ...skill, related: [...skill.related],
         })),
@@ -718,12 +726,19 @@ export class DemoBackend {
       .sort((a, b) => b[1] - a[1] || demoCompareIds(a[0], b[0]))
       .map(([category, count]) => ({ category, count }));
     const linked = new Set(skillEdges.flatMap((edge) => [edge.source, edge.target]));
+    const skillCategoryCounts = new Map<string, number>();
+    for (const skill of state.skills) skillCategoryCounts.set(skill.category, (skillCategoryCounts.get(skill.category) ?? 0) + 1);
+    const topCategories = [...skillCategoryCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || demoCompareIds(a[0], b[0]))
+      .slice(0, 8)
+      .map(([category, count]) => [category, count]);
     const timestamp = now();
     return {
       nodes: [
         ...state.skills.map((skill) => ({
-          id: skill.name, label: skill.name, kind: 'skill', timestamp: timestamp - 3600,
-          category: skill.category, useCount: 2, state: 'active', createdBy: 'agent', pinned: false,
+          id: skill.name, label: skill.name, kind: 'skill', timestamp: timestamp - (skill.age ?? 3600),
+          category: skill.category, useCount: skill.useCount ?? 0, state: skill.state ?? 'active',
+          createdBy: skill.createdBy === undefined ? 'agent' : skill.createdBy, pinned: skill.pinned ?? false,
         })),
         ...cards.map((card) => ({
           id: card.id, label: card.title, kind: 'memory', memorySource: card.source,
@@ -742,10 +757,10 @@ export class DemoBackend {
         linked_nodes: linked.size,
         isolated_pct: state.skills.length
           ? Math.round((1000 * (state.skills.length - linked.size)) / state.skills.length) / 10 : 0,
-        categories: clusters.length,
-        agent_created: state.skills.length,
-        used: state.skills.length,
-        top_categories: clusters.slice(0, 8).map((cluster) => [cluster.category, cluster.count]),
+        categories: skillCategoryCounts.size,
+        agent_created: state.skills.filter((skill) => skill.createdBy === 'agent').length,
+        used: state.skills.filter((skill) => (skill.useCount ?? 0) > 0).length,
+        top_categories: topCategories,
         memory_nodes: cards.length,
         memory_skill_edges: memoryEdges.length,
         learned_skills: state.skills.length,
@@ -773,7 +788,7 @@ export class DemoBackend {
       }
       throw learningHttpError(404, `skill '${id}' not found`);
     }
-    if (method !== 'PUT') throw learningHttpError(405, 'Method Not Allowed');
+    if (method !== 'PUT' && method !== 'DELETE') throw learningHttpError(405, 'Method Not Allowed');
     let body: Record<string, unknown> = {};
     if (init?.body) {
       try {
@@ -788,6 +803,34 @@ export class DemoBackend {
     const state = this.learningState(bodyProfile ?? params.get('profile') ?? 'default');
     const id = typeof body.id === 'string' ? body.id : '';
     if (!id) throw learningHttpError(400, 'id is required');
+    if (method === 'DELETE') {
+      if (id.startsWith('memory:')) {
+        const parsed = parseMemoryNodeId(id);
+        if (!parsed) throw learningHttpError(400, `bad memory node id: '${id}'`);
+        const card = locateDemoMemory(state, id);
+        if (!card) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
+        // Mirror MemoryStore._mutate: entries are de-duplicated/stripped on every mutation,
+        // then the selected text is removed (later card indices/fingerprints shift).
+        const entries = [...new Set(state[card.source].map((entry) => entry.trim()).filter(Boolean))];
+        const at = entries.indexOf(card.content);
+        if (at < 0) throw learningHttpError(400, 'memory node id is stale — refresh the graph');
+        entries.splice(at, 1);
+        state[card.source] = entries;
+        const ages = card.source === 'memory' ? state.memoryAges : state.profileAges;
+        if (card.localIndex >= 0 && card.localIndex < ages.length) ages.splice(card.localIndex, 1);
+        return { ok: true, message: `deleted memory from ${card.source === 'memory' ? 'MEMORY.md' : 'USER.md'}` };
+      }
+      const skillIndex = state.skills.findIndex((entry) => entry.name === id);
+      if (skillIndex < 0) throw learningHttpError(400, `skill '${id}' not found`);
+      const skill = state.skills[skillIndex]!;
+      if (skill.pinned) {
+        throw learningHttpError(400, `'${id}' is pinned — unpin it first (hermes curator unpin ${id})`);
+      }
+      // Server `archive_skill` moves the skill dir into skills/.archive (excluded from the
+      // graph scan), so the skill and every edge touching it vanish from the next graph.
+      state.skills.splice(skillIndex, 1);
+      return { ok: true, message: `archived '${id}' — restore with: hermes curator restore ${id}` };
+    }
     if (id.startsWith('memory:')) {
       const parsed = parseMemoryNodeId(id);
       if (!parsed) throw learningHttpError(400, `bad memory node id: '${id}'`);

@@ -30,9 +30,18 @@ export type MemoryNode = {
   memorySource: MemorySource | null;
   category: string | null;
   useCount: number;
+  /** Epoch seconds from `/api/learning/graph` (null when missing/invalid). */
+  timestamp: number | null;
+  /** Usage lifecycle state (`active` / `stale` / `archived` / `disabled` / `draft`). */
+  state: string;
+  /** `agent` / `learn` / `user` / `memory` / …; null when absent. */
+  createdBy: string | null;
+  pinned: boolean;
 };
 
 export type MemoryEdge = { source: string; target: string };
+
+export type MemoryCluster = { category: string; count: number };
 
 export type MemoryCard = {
   /** Position in the server's `memory[]` array (global card index: MEMORY.md then USER.md). */
@@ -43,6 +52,8 @@ export type MemoryCard = {
   /** False when the server may have cut the body at 1,200 chars (or the body was not a string). */
   bodyComplete: boolean;
   fingerprint: string | null;
+  /** Epoch seconds (file mtime + card offset); null when missing/invalid. */
+  timestamp: number | null;
 };
 
 export type MemoryGraph = {
@@ -51,6 +62,10 @@ export type MemoryGraph = {
   cards: MemoryCard[];
   /** True when the payload carried a `memory` array (without it file totals are unknown). */
   hasMemoryCards: boolean;
+  /** Server `clusters` array (category counts), empty when missing/invalid. */
+  clusters: MemoryCluster[];
+  /** Server `stats` object (density/memory counts), empty when missing/invalid. */
+  stats: Record<string, unknown>;
 };
 
 export type MemoryEntry = {
