@@ -222,6 +222,8 @@ export interface NewKanbanTaskInput {
   scheduledUntil?: Date | number | string;
   /** For `stage: 'blocked'` (or an explicit scheduled reason). */
   blockReason?: string;
+  /** For `stage: 'done'` — sent as `result` on the follow-up PATCH (Hermes requires evidence). */
+  completionNote?: string;
 }
 
 const trimmed = (value: string | undefined | null) => {
@@ -559,6 +561,8 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       const followUp = desiredStage
         ? buildStatusPatch(desiredStage, { until: input.scheduledUntil, blockReason: input.blockReason })
         : null;
+      const completionNote = trimmed(input.completionNote);
+      if (followUp && desiredStage === 'done' && completionNote) followUp.result = completionNote;
       const body = buildCreateTaskBody(input);
       const res = await request<{ task: KanbanTask | null; warning?: string | null }>(
         client, boardOf(), '/tasks', jsonInit('POST', body),

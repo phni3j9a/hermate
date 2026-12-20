@@ -1,18 +1,18 @@
 import type { HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
-export const FEATURE_IDS = ['agents', 'connectors', 'rateLimits', 'settings'] as const;
+export const FEATURE_IDS = ['agents', 'connectors', 'rateLimits', 'settings', 'kanban'] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export const MIN_PINNED = 1;
 export const MAX_PINNED = 4;
 export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['agents', 'connectors'];
 export const DEFAULT_HUB_CARD_ORDER = FEATURE_IDS;
 
-export type TabRouteName = 'Agents' | 'Connectors' | 'RateLimitsTab' | 'SettingsTab';
+export type TabRouteName = 'Agents' | 'Connectors' | 'KanbanTab' | 'RateLimitsTab' | 'SettingsTab';
 export const FEATURE_TAB_ROUTE = {
-  agents: 'Agents', connectors: 'Connectors', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
+  agents: 'Agents', connectors: 'Connectors', kanban: 'KanbanTab', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
 } as const satisfies Record<FeatureId, TabRouteName>;
 export const FEATURE_HUB_ROUTE = {
-  agents: 'HubAgents', connectors: 'HubConnectors', rateLimits: 'HubRateLimits', settings: 'HubSettings',
+  agents: 'HubAgents', connectors: 'HubConnectors', kanban: 'HubKanban', rateLimits: 'HubRateLimits', settings: 'HubSettings',
 } as const satisfies Record<FeatureId, Exclude<keyof HubStackParamList, 'HubHome'>>;
 export const HUB_ROUTE = 'Hub';
 

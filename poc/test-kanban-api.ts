@@ -411,6 +411,21 @@ const BASE = '/api/plugins/kanban';
   api.dispose();
 }
 
+{
+  // New Task destination done: completionNote is sent as `result` on the follow-up PATCH.
+  const timer = manualTimer();
+  const created = task({ id: 't_done', status: 'ready' });
+  const f = fake({
+    [`POST ${BASE}/tasks?board=library`]: { task: created },
+    [`PATCH ${BASE}/tasks/t_done?board=library`]: { task: task({ id: 't_done', status: 'done' }) },
+  });
+  const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
+  const result = await api.createTask({ title: '完了済み', stage: 'done', completionNote: ' 配信しました ' });
+  assert.equal(result.task.status, 'done');
+  assert.deepEqual(f.calls[1]?.body, { status: 'done', result: '配信しました' });
+  api.dispose();
+}
+
 // Standalone parser sanity (also exercised in test-kanban-logic).
 assert.equal(parseConflictDetail('x').reason, 'unknown');
 

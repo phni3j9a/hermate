@@ -40,6 +40,8 @@ import { HubHomeScreen } from '../features/hub/HubHomeScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
 import { InboxScreen } from '../features/notifications/InboxScreen';
+import { KanbanScreen } from '../features/kanban/KanbanScreen';
+import { KanbanTaskScreen } from '../features/kanban/KanbanTaskScreen';
 import { currentAccount } from '../storage/account-data';
 import { pushEnabled } from '../config/release';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
@@ -94,6 +96,7 @@ function HubScreens() {
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
         <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubKanban" component={KanbanScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
@@ -182,6 +185,7 @@ function MainTabs() {
           {/* Keep the inbox monitor running even when Agents isn't pinned. */}
           <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
           <Tab.Screen name="Connectors" component={ConnectorsScreen} />
+          <Tab.Screen name="KanbanTab" component={KanbanScreen} />
           <Tab.Screen name="RateLimitsTab" component={RateLimitsScreen} />
           <Tab.Screen name="SettingsTab" component={SettingsScreen} />
           <Tab.Screen name="Hub" component={HubScreens} />
@@ -300,6 +304,8 @@ export function AppNavigator() {
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
+            <Stack.Screen name="Kanban" component={KanbanScreen} />
+            <Stack.Screen name="KanbanTask" component={KanbanTaskScreen} />
             {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
             <Stack.Screen name="Catalog" component={CatalogScreen} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} />

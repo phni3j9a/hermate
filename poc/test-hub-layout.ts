@@ -9,12 +9,13 @@ import {
 import { enterDemoAccount } from '../src/storage/account-data';
 
 const defaults = ['agents', 'connectors'] as const;
-assert.deepEqual(FEATURE_IDS, ['agents', 'connectors', 'rateLimits', 'settings']);
+assert.deepEqual(FEATURE_IDS, ['agents', 'connectors', 'rateLimits', 'settings', 'kanban']);
 assert.deepEqual(DEFAULT_HUB_CARD_ORDER, FEATURE_IDS);
 assert.deepEqual(DEFAULT_PINNED_TABS, defaults);
 for (const [feature, tab, hub] of [
   ['agents', 'Agents', 'HubAgents'], ['connectors', 'Connectors', 'HubConnectors'],
   ['rateLimits', 'RateLimitsTab', 'HubRateLimits'], ['settings', 'SettingsTab', 'HubSettings'],
+  ['kanban', 'KanbanTab', 'HubKanban'],
 ] as const) {
   assert.deepEqual(featureLink([feature], feature), { screen: tab, params: undefined });
   assert.deepEqual(featureLink([], feature), { screen: 'Hub', params: { screen: hub, params: undefined, initial: false } });
@@ -44,12 +45,14 @@ assert.deepEqual(normalizePinnedTabs(['chat', 'settings']), ['agents', 'settings
 assert.deepEqual(normalizePinnedTabs(['bots']), ['agents']);
 assert.deepEqual(normalizePinnedTabs(['settings', 'bots', 'chat', 'rateLimits']), ['settings', 'agents', 'rateLimits']);
 assert.deepEqual(normalizePinnedTabs(['chat', 'unknown', 'chat']), ['agents']);
+assert.deepEqual(normalizePinnedTabs(['kanban']), ['kanban']);
+assert.deepEqual(normalizePinnedTabs(['chat', 'kanban']), ['agents', 'kanban']);
 assert.deepEqual(normalizePinnedTabs(['unknown', 7, null]), defaults);
 const full = ['agents', 'connectors', 'settings', 'rateLimits'] as const;
 assert.deepEqual(normalizePinnedTabs(['chat', 'chat', 7, 'unknown', ...full, 'connectors']), full);
 assert.deepEqual(normalizeHubCardOrder(['settings', null, 'settings', 'bad', 'bots']),
-  ['settings', 'agents', 'connectors', 'rateLimits']);
-assert.deepEqual(normalizeHubCardOrder(['chat', 'settings']), ['agents', 'settings', 'connectors', 'rateLimits']);
+  ['settings', 'agents', 'connectors', 'rateLimits', 'kanban']);
+assert.deepEqual(normalizeHubCardOrder(['chat', 'settings']), ['agents', 'settings', 'connectors', 'rateLimits', 'kanban']);
 assert.deepEqual(normalizeHubCardOrder(normalizeHubCardOrder(['bots', 'chat'])), FEATURE_IDS);
 
 assert.deepEqual(pinFeature(defaults, 'settings'), ['agents', 'connectors', 'settings']);
@@ -85,14 +88,24 @@ assert.deepEqual(cardMenu(['agents'], 'agents'), { kind: 'pinned', canUnpin: fal
 assert.deepEqual(cardMenu(full, 'agents'), { kind: 'pinned', canUnpin: true, canReorder: true });
 assert.deepEqual(cardMenu(defaults, 'settings'), { kind: 'pin' });
 assert.deepEqual(cardMenu(['agents', 'connectors', 'settings'], 'rateLimits'), { kind: 'pin' });
-// All four features pinned: every card is pinned, so there is no unpinned card, no replacement candidate and no
-// empty "replace a pinned tab" menu; pinning or replacing anything is a no-op.
-for (const id of FEATURE_IDS) {
+// All four pins used: the four pinned cards are pinned (and pinning them is a no-op); Kanban is unpinned, so it
+// offers replacing one of the pinned tabs. tabMenu on a pinned full layout has no unpinned replacement left.
+for (const id of full) {
   assert.equal(cardMenu(full, id).kind, 'pinned');
-  assert.deepEqual(tabMenu(full, id), { canUnpin: true, canReorder: true, replacement: undefined });
+  assert.deepEqual(tabMenu(full, id), { canUnpin: true, canReorder: true, replacement: 'kanban' });
   assert.deepEqual(pinFeature(full, id), full);
   assert.deepEqual(replacePinned(full, id, id), full);
 }
+assert.deepEqual(cardMenu(full, 'kanban'), { kind: 'replace', candidates: full });
+assert.deepEqual(tabMenu(full, 'kanban'), { canUnpin: false, canReorder: false, replacement: undefined });
+assert.deepEqual(pinFeature(full, 'kanban'), full);
+assert.deepEqual(cardMenu(['agents', 'connectors', 'settings'], 'kanban'), { kind: 'pin' });
+assert.deepEqual(pinFeature(['agents', 'connectors', 'settings'], 'kanban'), ['agents', 'connectors', 'settings', 'kanban']);
+assert.deepEqual(replacePinned(full, 'settings', 'kanban'), ['agents', 'connectors', 'kanban', 'rateLimits']);
+for (const id of FEATURE_IDS) assert.deepEqual(replacePinned(full, id, id), full);
+// Pinned Kanban: unpinning/reordering only outside the minimum and a 4-pin layout offers the first unpinned feature.
+assert.deepEqual(tabMenu(['kanban'], 'kanban'), { canUnpin: false, canReorder: false, replacement: undefined });
+assert.deepEqual(tabMenu(['kanban', 'agents', 'connectors', 'settings'], 'kanban'), { canUnpin: true, canReorder: true, replacement: 'rateLimits' });
 assert.deepEqual(tabMenu(['agents'], 'agents'), { canUnpin: false, canReorder: false, replacement: undefined });
 assert.deepEqual(tabMenu(defaults, 'connectors'), { canUnpin: true, canReorder: true, replacement: undefined });
 assert.deepEqual(tabMenu(['agents', 'connectors', 'settings'], 'settings'), { canUnpin: true, canReorder: true, replacement: undefined });
@@ -100,8 +113,10 @@ for (const id of FEATURE_IDS) assert.equal(featureOfRoute(FEATURE_TAB_ROUTE[id])
 assert.equal(featureOfRoute('Hub'), undefined);
 assert.deepEqual(visibleTabRoutes(defaults), ['Agents', 'Connectors', 'Hub']);
 assert.deepEqual(visibleTabRoutes(full), ['Agents', 'Connectors', 'SettingsTab', 'RateLimitsTab', 'Hub']);
+assert.deepEqual(visibleTabRoutes(['kanban']), ['KanbanTab', 'Hub']);
 assert.equal(startupTabRoute([]), 'Agents');
 assert.equal(startupTabRoute(['connectors']), 'Connectors');
+assert.equal(startupTabRoute(['kanban']), 'KanbanTab');
 assert.equal(startupTabRoute(full), 'Agents');
 assert.equal(hubAttention(defaults, { agents: true }), false);
 assert.equal(hubAttention(['connectors'], { agents: false }), false);

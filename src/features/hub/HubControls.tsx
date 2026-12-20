@@ -15,6 +15,7 @@ export const FEATURES = {
   connectors: { label: 'Connectors', rest: 'plug', open: 'plug-fill' },
   rateLimits: { label: 'Rate Limits', rest: 'activity', open: 'activity' },
   settings: { label: 'Settings', rest: 'settings', open: 'settings' },
+  kanban: { label: 'Kanban', rest: 'clipboard-list', open: 'clipboard-list' },
 } as const;
 
 export function AttentionDot({ border }: { border: string }) {
