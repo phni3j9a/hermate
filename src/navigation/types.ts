@@ -53,6 +53,7 @@ export type RootStackParamList = {
   Avatar: { profile: string };
   Skills: { profile: string };
   BotSoul: { profile: string };
+  BotSkill: { profile: string; name: string };
   // 1D Routines & Inbox. Routines without a profile lists every Bot's routines.
   Routines: { profile?: string } | undefined;
   RoutineNew: { profile?: string; jobId?: string } | undefined;

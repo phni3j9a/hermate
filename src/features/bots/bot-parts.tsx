@@ -17,14 +17,17 @@ export function randomFace(except: string, pool: readonly string[] = Object.keys
 }
 
 /** row / navrow: icon 20 fg2, the label (and a one-line note under it), a value, then a chevron or a switch. */
-export function CardRow({ icon, label, note, value, onPress, disabled, toggle, strong }: {
+export function CardRow({ icon, label, note, value, onPress, disabled, toggle, strong, accessibilityLabel, hint }: {
   icon?: BotIconName; label: string; note?: string; value?: string; onPress?: () => void; disabled?: boolean;
   /** The label at 500 (a name in a list). */
   strong?: boolean;
   toggle?: { value: boolean; onChange: (on: boolean) => void };
+  /** Overrides the label read for the row's own action (the switch keeps `label`). */
+  accessibilityLabel?: string;
+  hint?: string;
 }) {
   const { theme } = useTheme();
-  const body = (
+  const contents = (
     <>
       {icon ? <BotIcon name={icon} size={20} strokeWidth={2} color={theme.fg2} /> : null}
       <View style={{ flex: 1, minWidth: 0, paddingVertical: note ? 10 : 0, gap: 2 }}>
@@ -32,8 +35,30 @@ export function CardRow({ icon, label, note, value, onPress, disabled, toggle, s
         {note ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{note}</Text> : null}
       </View>
       {value ? <Text numberOfLines={1} style={{ flexShrink: 1, maxWidth: '50%', ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
-      {toggle ? <AppSwitch label={label} value={toggle.value} onValueChange={toggle.onChange} />
-        : onPress || disabled ? <BotIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
+    </>
+  );
+  const chevron = <BotIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />;
+  // A row that both opens a screen and carries a switch: the label area is the button, the switch stays its own target
+  // (a nested pressable would let a switch tap open the screen too).
+  if (toggle && onPress) {
+    return (
+      <View style={{ minHeight: note ? 64 : 52, flexDirection: 'row', alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
+        <PressableRow accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? (value ? `${label}、${value}` : label)}
+          accessibilityHint={hint} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+          style={{ flex: 1, minHeight: note ? 64 : 52, paddingLeft: 16, paddingRight: 12,
+            flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          {contents}{chevron}
+        </PressableRow>
+        <View style={{ paddingRight: 12 }}>
+          <AppSwitch label={label} value={toggle.value} onValueChange={toggle.onChange} disabled={disabled} />
+        </View>
+      </View>
+    );
+  }
+  const body = (
+    <>
+      {contents}
+      {toggle ? <AppSwitch label={label} value={toggle.value} onValueChange={toggle.onChange} /> : onPress || disabled ? chevron : null}
     </>
   );
   const style = { minHeight: note ? 64 : 52, paddingLeft: 16, paddingRight: toggle ? 12 : 16,
@@ -42,7 +67,8 @@ export function CardRow({ icon, label, note, value, onPress, disabled, toggle, s
     return <View accessible={!toggle} accessibilityState={disabled ? { disabled: true } : undefined}
       accessibilityLabel={toggle ? undefined : [label, note, value].filter(Boolean).join('、')} style={style}>{body}</View>;
   }
-  return <PressableRow accessibilityLabel={value ? `${label}、${value}` : label} onPress={onPress} style={style}>{body}</PressableRow>;
+  return <PressableRow accessibilityLabel={accessibilityLabel ?? (value ? `${label}、${value}` : label)}
+    accessibilityHint={hint} onPress={onPress} style={style}>{body}</PressableRow>;
 }
 
 /** 思考: the levels the Bot's model takes, one tap each (blank until the current one is known); 非対応 when it takes none. */

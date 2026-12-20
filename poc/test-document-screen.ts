@@ -1,6 +1,7 @@
 // bun poc/test-document-screen.ts — pure decisions of the shared document screen and SOUL.md load/save mapping.
 import assert from 'node:assert/strict';
-import { isDocumentDirty, isDocumentEmpty, resolveBack } from '../src/features/documents/document-logic';
+import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText } from '../src/features/documents/document-logic';
+import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, SAVE_FAILED_TEXT, splitFrontmatter } from '../src/features/documents/document-logic';
 import { loadSoulDocument, saveSoulDocument, SoulUnavailable, type SoulClient } from '../src/hermes/bots/soul-api';
 
 // ---------------------------------------------------------------- empty detection
@@ -136,6 +137,100 @@ for (const error of [
   assert.deepEqual(await backend.http(soulPath('default'), { method: 'PUT', body: JSON.stringify({ content: '' }) }).json(), { ok: true });
   assert.deepEqual(await backend.http(soulPath('default')).json(), { content: '', exists: true });
   assert.equal((backend.rpc('profiles.describe', { name: 'default' }) as { soul?: string }).soul, '');
+}
+
+// ---------------------------------------------------------------- save failure text for the editor
+assert.equal(SAVE_FAILED_TEXT, '保存できませんでした');
+for (const error of [
+  Error('Network request failed'),
+  Object.assign(Error('Gateway HTTP 500'), { status: 500 }),
+  'not an error',
+  new DocumentSaveError(''),
+  new DocumentSaveError('   \n '),
+]) {
+  assert.equal(saveFailureText(error), SAVE_FAILED_TEXT, String(error));
+}
+{
+  const message = 'frontmatter の終わりの --- がありません。\nSKILL.md frontmatter is not closed.';
+  assert.equal(saveFailureText(new DocumentSaveError(message)), message);
+  assert.equal(saveFailureText(new DocumentSaveError(`  ${message}  `)), message);
+}
+// a long server error is clipped with an ellipsis so it cannot push the editor away
+{
+  const long = 'あ'.repeat(MAX_SAVE_FAILURE_CHARS * 2);
+  const shown = saveFailureText(new DocumentSaveError(long));
+  assert.equal(shown.length, MAX_SAVE_FAILURE_CHARS);
+  assert(shown.endsWith('…'));
+  assert(shown.slice(0, -1) === long.slice(0, MAX_SAVE_FAILURE_CHARS - 1));
+  const exact = 'x'.repeat(MAX_SAVE_FAILURE_CHARS);
+  assert.equal(saveFailureText(new DocumentSaveError(exact)), exact, 'a message at the limit stays verbatim');
+}
+
+// ---------------------------------------------------------------- SKILL.md frontmatter (view only)
+{
+  const view = splitFrontmatter('---\nname: a\ndescription: b\n---\n\n# Body\n');
+  assert.deepEqual(view, {
+    fields: [
+      { key: 'name', label: '名前', value: 'a', nested: false },
+      { key: 'description', label: '説明', value: 'b', nested: false },
+    ],
+    raw: 'name: a\ndescription: b',
+    body: '\n# Body\n',
+  });
+}
+assert.equal(splitFrontmatter('---\r\nname: a\r\n---\r\nBody')?.body, 'Body', 'CRLF frontmatter');
+{
+  // the shape of Hermes' bundled skills: quoted/flow values, a nested metadata map, a list and folded/literal scalars
+  const view = splitFrontmatter([
+    '---',
+    'name: linux-health-snapshot',
+    'description: "Use when: checking \\"health\\""  ',
+    'version: 1.0.0 # semver',
+    "author: 'Hermes ''Agent'''",
+    'platforms: [linux, macos]',
+    'tags:',
+    '  - a',
+    '  - "b"',
+    'metadata:',
+    '  hermes:',
+    '    tags: [linux, diagnostics]',
+    '',
+    'summary: >',
+    '  first line',
+    '  same paragraph',
+    '',
+    '  second',
+    'steps: |',
+    '  one',
+    '  two',
+    'note: plain words',
+    '  continued',
+    '---',
+    'Body',
+  ].join('\n'))!;
+  assert.deepEqual(view.fields!.map((f) => [f.label, f.value, f.nested]), [
+    ['名前', 'linux-health-snapshot', false],
+    ['説明', 'Use when: checking "health"', false],
+    ['バージョン', '1.0.0', false],
+    ['作成者', "Hermes 'Agent'", false],
+    ['対応環境', 'linux, macos', false],
+    ['tags', 'a, b', false],
+    ['metadata', 'hermes:\n  tags: [linux, diagnostics]', true],
+    ['summary', 'first line same paragraph\nsecond', false],
+    ['steps', 'one\ntwo', false],
+    ['note', 'plain words continued', false],
+  ]);
+  assert.equal(view.body, 'Body');
+}
+// YAML the shallow reader does not follow keeps the raw text for display
+for (const yaml of ['- a\n- b', '"quoted key": x', 'name a']) {
+  const view = splitFrontmatter(`---\n${yaml}\n---\nBody`)!;
+  assert.equal(view.fields, null, yaml);
+  assert.equal(view.raw, yaml);
+}
+assert.equal(splitFrontmatter('---\n# only a comment\n---\nBody')?.fields, null);
+for (const text of ['# No frontmatter\n', 'intro\n---\nname: a\n---\n', '---\nname: unclosed\n', '']) {
+  assert.equal(splitFrontmatter(text), null, text);
 }
 
 console.log('document screen: empty, dirty, back outcomes and SOUL.md load/save mapping OK');

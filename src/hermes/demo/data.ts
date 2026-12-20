@@ -80,6 +80,75 @@ export const souls: Record<string, string> = {
 
 > 小さな声でも、届けば朝の灯りになります。`,
 };
+
+/** Each demo Agent's skills (names match `profiles.describe`'s skills list; kept in memory by the demo gateway). */
+export const skillContents: Record<string, Record<string, string>> = {
+  default: {
+    'demo-notes': `---
+name: demo-notes
+description: 月面図書館の蔵書メモを、あとから探しやすい形で残す手順。
+version: 1.0.0
+author: ルナ
+metadata:
+  hermes:
+    tags: [library, notes]
+---
+
+# 蔵書メモの残し方
+
+月面図書館で見つけた本や、来館者に尋ねられたことを短く記録します。
+
+## 記録すること
+
+- 本の題名と著者、書架の場所
+- 来館者が知りたいと思っていたこと
+- 次に紹介するとよさそうな本を一冊
+
+## まとめ方
+
+一つのメモに一冊だけ書きます。最後に「おすすめのひと言」を添え、**やわらかい言葉**で残します。`,
+  },
+  'research-bot': {
+    'demo-notes': `---
+name: demo-notes
+description: 星の観測記録を、事実と推測に分けて読み返しやすく整理する手順。
+---
+
+# 観測メモの整理
+
+**観測した日時と使った機材**を先に書き、そこから考えたことを分けて残します。
+
+## 記録の順番
+
+1. 観測した日時、天気、月齢
+2. 見えたものと測った数値
+3. 気づいたことと、まだ確かめていない推測
+
+## 気をつけること
+
+数値には単位を付け、不明な値は「計測できず」と書きます。過去の記録と同じ現象なら、日付を添えて並べます。`,
+  },
+  'daily-helper': {
+    'demo-notes': `---
+name: demo-notes
+description: 月面基地の朝の予定を、短く読みやすいおたよりにまとめる手順。
+---
+
+# 朝のおたよりメモ
+
+月面基地のみんなが一読で動けるように、その日の予定を時系列でまとめます。
+
+## 載せること
+
+- 今日の日付と月夜の天気
+- 午前と午後の予定、昼食の献立
+- 夕方までに返事が必要なこと
+
+## 書き方
+
+時刻の早い順に並べ、大事な予定は**太字**にします。忙しい日は休憩時間も書き添え、専門的な略語は避けます。`,
+  },
+};
 const dailyJobName = '[bot:daily-helper] 朝の基地だより';
 export const jobName = dailyJobName;
 export const researchJobName = '[bot:research-bot] 週次の観測まとめ';

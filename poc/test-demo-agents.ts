@@ -321,5 +321,111 @@ assert(sideRowUnread(sideLocal, 'daily-helper', grown));
 assert(sessionUnread(sideLocal, 'daily-helper', grown) > 0);
 assert(!sideRowUnread(sideLocal, 'daily-helper', grown, grown.id));
 
+// --- SKILL.md: each Agent's listed skills have frontmatter content; edits stay in memory per profile; validation errors.
+const {
+  fetchSkill, loadSkillDocument, saveSkillDocument, SkillUnavailable,
+} = await import('../src/hermes/bots/skill-content-api');
+const { DocumentSaveError } = await import('../src/features/documents/document-logic');
+const skillTexts = new Map<string, string>();
+for (const profile of profiles) {
+  const described = await client.readRpc<{ skills?: { name: string; enabled?: boolean }[] }>('profiles.describe', { name: profile });
+  assert(described.skills?.length, `${profile} needs a demo skill`);
+  for (const skill of described.skills!) {
+    assert.equal(skill.enabled, true);
+    assert.equal(skill.name, 'demo-notes');
+    const skillDoc = await fetchSkill(client, profile, skill.name);
+    skillTexts.set(`${profile}/${skill.name}`, skillDoc.content);
+    assert.match(skillDoc.content, /^---\nname: demo-notes\ndescription: /);
+    const lines = skillDoc.content.split('\n').length;
+    assert(lines >= 10 && lines <= 40, `${profile}/${skill.name} has ${lines} lines`);
+    assert.match(skillDoc.content, /^# /m);
+    assert.match(skillDoc.content, /\*\*.+\*\*/);
+    assert(skillDoc.content.length <= 100_000);
+    const desc = /^description: (.*)$/m.exec(skillDoc.content)?.[1] ?? '';
+    assert(desc.length > 0 && desc.length <= 60, `${profile} demo description fits the index`);
+  }
+}
+const originalSkill = skillTexts.get('default/demo-notes')!;
+const updatedSkill = originalSkill.replace('# 蔵書メモの残し方', '# 更新した蔵書メモ');
+assert.deepEqual(await saveSkillDocument(client, 'default', 'demo-notes', updatedSkill), { exists: true, text: updatedSkill });
+assert.equal((await fetchSkill(client, 'default', 'demo-notes')).content, updatedSkill);
+assert.equal((await fetchSkill(client, 'research-bot', 'demo-notes')).content, skillTexts.get('research-bot/demo-notes'));
+assert.equal((await fetchSkill(client, 'daily-helper', 'demo-notes')).content, skillTexts.get('daily-helper/demo-notes'));
+assert.deepEqual(await loadSkillDocument(client, 'default', 'demo-notes'), { exists: true, text: updatedSkill });
+
+// the Skills screen's switch writes disabled_skills and reads the enabled flag back, per profile
+const describeSkill = (name: string) =>
+  client.readRpc<{ skills?: { name: string; enabled?: boolean }[] }>('profiles.describe', { name });
+const off = await client.writeRpc<{ ok: boolean; applied: { skills?: boolean } }>('profiles.configure',
+  { name: 'default', disabled_skills: ['demo-notes'] });
+assert.deepEqual(off, { ok: true, applied: { skills: true } });
+assert.equal((await describeSkill('default')).skills?.[0]?.enabled, false);
+assert.equal((await describeSkill('research-bot')).skills?.[0]?.enabled, true);
+const on = await client.writeRpc<{ ok: boolean; applied: { skills?: boolean } }>('profiles.configure',
+  { name: 'default', disabled_skills: [] });
+assert.deepEqual(on, { ok: true, applied: { skills: true } });
+assert.equal((await describeSkill('default')).skills?.[0]?.enabled, true);
+
+// validation errors come back as user-facing DocumentSaveErrors that keep the server's detail; nothing is overwritten
+for (const [content, detailPattern, summaryPattern] of [
+  ['frontmatter のない本文', /SKILL\.md must start with YAML frontmatter/, /YAML frontmatter（---）/],
+  ['', /Content cannot be empty\./, /内容が空です/],
+  ['---\nname: demo-notes\ndescription: x\n---\n\n', /SKILL\.md must have content after the frontmatter/, /本文がありません/],
+  ['---\ndescription: x\n---\n\n本文', /Frontmatter must include 'name' field/, /name がありません/],
+  ['---\nname: demo-notes\n---\n\n本文', /Frontmatter must include 'description' field/, /description がありません/],
+  [`---\nname: demo-notes\ndescription: ${'あ'.repeat(61)}\n---\n\n本文`, /Description is 61 chars; a skill description must fit the 60-char/, /スキル一覧に表示できる長さ/],
+  [`---\nname: demo-notes\ndescription: 更新\n---\n\n${'x'.repeat(100_001)}`, /SKILL\.md content is 100,\d{3} characters \(limit: 100,000\)/, /10 万字を超えています/],
+] as const) {
+  await assert.rejects(saveSkillDocument(client, 'default', 'demo-notes', content), (e: unknown) => {
+    assert(e instanceof DocumentSaveError, content.slice(0, 30));
+    assert.match(e.message, summaryPattern);
+    assert.match(e.message, detailPattern);
+    return true;
+  });
+}
+assert.equal((await fetchSkill(client, 'default', 'demo-notes')).content, updatedSkill, 'failed saves leave the skill alone');
+// a missing skill is a 404 with the skill's detail: load/save report a failure rather than "unsupported"
+await assert.rejects(fetchSkill(client, 'default', 'missing-skill'), (e: unknown) => {
+  const err = e as { status?: number; detail?: string };
+  return !(e instanceof SkillUnavailable) && err.status === 404 && /Skill 'missing-skill' not found\./.test(err.detail ?? '');
+});
+await assert.rejects(saveSkillDocument(client, 'default', 'missing-skill', originalSkill), (e: unknown) =>
+  e instanceof DocumentSaveError && /スキルが見つかりません/.test(e.message) && /not found in active profile/.test(e.message));
+
+// raw demo backend: GET/PUT, 400 validation, 404 missing skill and 405 method
+{
+  const backend = new DemoBackend();
+  const rawGet = backend.http('/api/skills/content?name=demo-notes&profile=default');
+  assert.equal(rawGet.status, 200);
+  const rawDoc = await rawGet.json() as { name: string; content: string; path: string };
+  assert.equal(rawDoc.name, 'demo-notes');
+  assert.equal(rawDoc.content, originalSkill);
+  assert.match(rawDoc.path, /demo\/profiles\/default\/skills\/demo-notes\/SKILL\.md$/);
+  const rawPut = (body: string, path = '/api/skills/content?profile=default') =>
+    backend.http(path, { method: 'PUT', body });
+  assert.throws(() => rawPut(JSON.stringify({ name: 'demo-notes', content: 'no frontmatter' })),
+    (e: unknown) => (e as { status?: number }).status === 400 && /frontmatter/.test((e as { detail?: string }).detail ?? ''));
+  assert.throws(() => rawPut(JSON.stringify({ content: 'x' })),
+    (e: unknown) => (e as { status?: number }).status === 400);
+  assert.throws(() => rawPut(JSON.stringify({ name: 'missing', content: originalSkill })),
+    (e: unknown) => (e as { status?: number }).status === 404
+      && /Skill 'missing' not found in active profile 'default'\./.test((e as { detail?: string }).detail ?? ''));
+  assert.throws(() => backend.http('/api/skills/content?name=missing&profile=default'),
+    (e: unknown) => (e as { status?: number }).status === 404
+      && (e as { detail?: string }).detail === "Skill 'missing' not found.");
+  assert.throws(() => backend.http('/api/skills/content?name=demo-notes&profile=default', { method: 'POST' }),
+    (e: unknown) => (e as { status?: number }).status === 405);
+  const changed = originalSkill + '\n追記\n';
+  assert.deepEqual(await rawPut(JSON.stringify({ name: 'demo-notes', content: changed })).json(),
+    { success: true, message: "Skill 'demo-notes' updated (full rewrite).",
+      path: 'demo/profiles/default/skills/demo-notes/SKILL.md' });
+  assert.equal(await (await backend.http('/api/skills/content?name=demo-notes&profile=default')).json().then((d: { content: string }) => d.content), changed);
+  // body.profile wins over the query, like Hermes' `body.profile or profile`
+  await rawPut(JSON.stringify({ name: 'demo-notes', content: changed + '研究', profile: 'research-bot' }),
+    '/api/skills/content?profile=default');
+  assert.equal((await (await backend.http('/api/skills/content?name=demo-notes&profile=research-bot')).json() as { content: string }).content, changed + '研究');
+  assert.equal((await (await backend.http('/api/skills/content?name=demo-notes&profile=default')).json() as { content: string }).content, changed);
+}
+
 client.stopDemo();
 console.log('demo agents: fixtures, search, branch, compress, mutations, models, routines, inbox and unread OK');

@@ -1,14 +1,14 @@
 // A shared Markdown document screen (view, full-screen edit, save, discard guard). Generic over the document:
 // titles, empty wording, placeholder and load/save come from the caller; no Agent or Gateway concepts live here.
 import { usePreventRemove } from '@react-navigation/native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, ConfirmDialog, EmptyState, FieldNote, hapticSuccess, HeaderBack, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { HeaderAction } from '../bots/bot-parts';
 import { Markdown } from '../chat/thread/Markdown';
-import { isDocumentDirty, isDocumentEmpty, resolveBack, type DocumentLoadResult, type DocumentValue } from './document-logic';
+import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText, splitFrontmatter, type DocumentLoadResult, type DocumentValue, type FrontmatterView } from './document-logic';
 
 export type DocumentScreenProps = {
   title: string;
@@ -18,6 +18,8 @@ export type DocumentScreenProps = {
   save?: (text: string) => Promise<DocumentValue>;
   empty: { title: string; body?: string; actionLabel?: string };
   placeholder?: string;
+  /** View-only: a leading YAML frontmatter is shown as quiet fields above the Markdown body (editing keeps the raw text). */
+  frontmatter?: boolean;
 };
 
 type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean } | { kind: 'ready' };
@@ -47,7 +49,26 @@ function HeaderCenter({ title, subtitle }: { title: string; subtitle?: string })
   );
 }
 
-export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder }: DocumentScreenProps) {
+/** Frontmatter as a two-column list in the secondary text colour, ruled off from the body; YAML the reader does not
+ * follow is shown verbatim instead, wrapped. */
+function FrontmatterFields({ view }: { view: FrontmatterView }) {
+  const { theme } = useTheme();
+  const value = { flex: 1, fontSize: 14, lineHeight: 22, color: theme.fg2 } as const;
+  return (
+    <View style={{ marginBottom: 24, paddingBottom: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.line, gap: 6 }}>
+      {view.fields ? view.fields.map((f, i) => (
+        <View key={`${f.key}\0${i}`} style={{ flexDirection: 'row', gap: 12 }}>
+          <Text style={{ width: 88, fontSize: 13, lineHeight: 22, ...fontStyle('400'), color: theme.fg2, opacity: 0.72 }}>{f.label}</Text>
+          <Text selectable style={{ ...value, ...(f.nested ? { ...fontStyle('400', true), fontSize: 13 } : fontStyle('400')) }}>{f.value}</Text>
+        </View>
+      )) : (
+        <Text selectable style={{ ...value, ...fontStyle('400', true), fontSize: 13 }}>{view.raw}</Text>
+      )}
+    </View>
+  );
+}
+
+export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter }: DocumentScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(72);
@@ -56,8 +77,9 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
   const [saved, setSaved] = useState<DocumentValue>({ exists: false, text: '' });
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
+  const front = useMemo(() => (frontmatter ? splitFrontmatter(saved.text) : null), [frontmatter, saved.text]);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
   const alive = useRef(true);
@@ -94,7 +116,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     setConfirming(false);
     savingRef.current = false;
     setSaving(false);
-    setSaveFailed(false);
+    setSaveFailure(null);
     pendingRestore.current = null;
     loadRef.current().then(
       (res) => {
@@ -158,7 +180,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     viewportRef.current = 0;
     contentHeightRef.current = 0;
     setDraft(saved.text);
-    setSaveFailed(false);
+    setSaveFailure(null);
     setEditing(true);
   };
 
@@ -166,7 +188,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     setConfirming(false);
     setEditing(false);
     setSaving(false);
-    setSaveFailed(false);
+    setSaveFailure(null);
     if (isEmpty) {
       offsetRef.current = 0;
       pendingRestore.current = null;
@@ -199,7 +221,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     savingRef.current = true;
     const text = draft;
     setSaving(true);
-    setSaveFailed(false);
+    setSaveFailure(null);
     Keyboard.dismiss();
     doSave(text).then(
       (res) => {
@@ -211,7 +233,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         setConfirming(false);
         setEditing(false);
         setSaving(false);
-        setSaveFailed(false);
+        setSaveFailure(null);
         if (nextEmpty) {
           offsetRef.current = 0;
           pendingRestore.current = null;
@@ -221,19 +243,20 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         hapticSuccess();
         AccessibilityInfo.announceForAccessibility('保存しました');
       },
-      () => {
+      (error) => {
         savingRef.current = false;
         if (!alive.current) return;
         setSaving(false);
-        setSaveFailed(true);
-        if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility('保存できませんでした');
+        const message = saveFailureText(error);
+        setSaveFailure(message);
+        if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
       },
     );
   };
 
   const onChangeText = (next: string) => {
     setDraft(next);
-    if (saveFailed && !isDocumentDirty(next, saved.text)) setSaveFailed(false);
+    if (saveFailure && !isDocumentDirty(next, saved.text)) setSaveFailure(null);
   };
 
   const cancelDialog = () => {
@@ -342,11 +365,13 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
             accessibilityLabel={`${title} の本文`}
             style={{ flex: 1, minHeight: 0, padding: 0, ...fontStyle('400'), fontSize: 16, lineHeight: 26, color: theme.fg }}
           />
-          {saveFailed ? (
+          {saveFailure ? (
             <View style={{ marginTop: 8, marginHorizontal: -4 }}>
-              <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
-                保存できませんでした
-              </FieldNote>
+              <ScrollView style={{ maxHeight: 120 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+                <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
+                  {saveFailure}
+                </FieldNote>
+              </ScrollView>
             </View>
           ) : null}
         </View>
@@ -386,7 +411,8 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         }}
       >
         <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center' }}>
-          <Markdown text={saved.text} variant="document" onSurface={false} />
+          {front ? <FrontmatterFields view={front} /> : null}
+          {!front || front.body.trim() ? <Markdown text={front ? front.body : saved.text} variant="document" onSurface={false} /> : null}
         </View>
       </ScrollView>
     );
