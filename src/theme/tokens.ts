@@ -75,6 +75,9 @@ export type ThemeMode = 'system' | ColorScheme;
 
 export type Theme = { [K in keyof (typeof BASE)['light']]: string } & { [K in `${Accent}_t`]: string } & {
   bg0: string;
+  /** Damp chart colours for symbols whose labels use them (MEMORY.md / USER.md nodes). */
+  graphBlue: string;
+  graphGold: string;
   scheme: ColorScheme;
   dark: boolean;
 };
@@ -129,6 +132,8 @@ function build(scheme: ColorScheme): Theme {
   for (const a of ACCENTS) t[a + '_t'] = mix(t[a], t.bg, TINT[scheme]);
   const [r, g, b] = rgb(t.bg);
   t.bg0 = `rgba(${r}, ${g}, ${b}, 0)`;
+  t.graphBlue = mix(t.blue, t.fg, 0.60);
+  t.graphGold = mix(t.yellow, t.fg, 0.60);
   return { ...(t as Omit<Theme, 'scheme' | 'dark'>), scheme, dark: scheme === 'dark' };
 }
 
@@ -169,4 +174,5 @@ export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
   ['fg', 'segon'], ['fg2', 'seg'], ['fg2', 'seg0'],
   ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
   ['invfg', 'inv'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
+  ['bg', 'graphBlue'], ['bg', 'graphGold'],
 ];
