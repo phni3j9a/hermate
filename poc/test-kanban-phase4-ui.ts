@@ -8,7 +8,7 @@ import {
   emptyKanbanBoardPrefs, kanbanBoardPrefsStorageKey, loadKanbanBoardPrefs, normalizeKanbanBoardPrefs,
   parseKanbanBoardPrefs, saveKanbanBoardPrefs, serializeKanbanBoardPrefs, type KanbanScopeSnapshot,
 } from '../src/hermes/kanban/scope';
-import type { KanbanBoardMeta, KanbanProject } from '../src/hermes/kanban/types';
+import type { KanbanBoardMeta, KanbanBoardStats, KanbanHomeChannel, KanbanOrchestration, KanbanProject } from '../src/hermes/kanban/types';
 import { DEFAULT_WORKFLOW } from '../src/hermes/kanban/workflow';
 import {
   BOARD_COLOR_PRESETS, BOARD_NAME_REQUIRED_MESSAGE, BOARD_SLUG_MESSAGE, BOARD_SLUG_REQUIRED_MESSAGE,
@@ -18,6 +18,10 @@ import {
   foldBulkDeleteSettled, groupProjectsByAgent, isBoardGoneError, isBoardPinned, moveBoardOrder, normalizeSelectedIds,
   orderBoardSlugs, orderKanbanBoards, pruneSelection, sameSelection, selectionAfterBulk, setColumnSelection,
   summarizeBulkResult, toggleBoardPin, toggleSelectedId, workspaceKindLabel, type KanbanBoardFormState,
+  UNASSIGNED_STATS_LABEL, buildOrchestrationPatch, canSaveOrchestration, canToggleSubscription,
+  formatKanbanAge, homeChannelTarget, kanbanPhase4Capabilities, oldestReadyAgeText, orchestrationDraftFrom,
+  orchestrationProfileSummary, planSubscriptionToggle, platformLabel, profileDescriptionState, sameProfileName,
+  statsAssigneeRows, statsStageRows, statsTotal, withChannelSubscription,
 } from '../src/features/kanban/kanban-phase4-logic';
 
 const snap: KanbanScopeSnapshot = {
@@ -401,4 +405,234 @@ const snap: KanbanScopeSnapshot = {
   assert.equal(findBoardProject(projects, ''), null);
 }
 
-console.log('kanban phase4 ui: board prefs, selection, bulk summary and board form OK');
+// ---------------------------------------------------------------- read-only gating
+
+{
+  const writable = kanbanPhase4Capabilities(false);
+  assert.deepEqual(writable, {
+    editBoards: true, bulkActions: true, saveOrchestration: true, editProfileDescriptions: true,
+    describeProfilesAuto: true, toggleSubscriptions: true,
+    viewOrchestration: true, viewStats: true, viewSubscriptions: true,
+  });
+  const readOnly = kanbanPhase4Capabilities(true);
+  assert.deepEqual(readOnly, {
+    editBoards: false, bulkActions: false, saveOrchestration: false, editProfileDescriptions: false,
+    describeProfilesAuto: false, toggleSubscriptions: false,
+    viewOrchestration: true, viewStats: true, viewSubscriptions: true,
+  });
+  assert.equal(canToggleSubscription(false, false), true);
+  assert.equal(canToggleSubscription(false, true), false);
+  assert.equal(canToggleSubscription(true, false), false);
+}
+
+// ---------------------------------------------------------------- orchestration settings
+
+{
+  const base: KanbanOrchestration = {
+    orchestrator_profile: '', default_assignee: 'research-bot', auto_decompose: true, auto_promote_children: false,
+    resolved_orchestrator_profile: 'default', resolved_default_assignee: 'research-bot', active_profile: 'default',
+  };
+  assert.deepEqual(orchestrationDraftFrom(null), {
+    orchestrator_profile: '', default_assignee: '', auto_decompose: false, auto_promote_children: false,
+  });
+  const draft = orchestrationDraftFrom(base);
+  assert.deepEqual(draft, {
+    orchestrator_profile: '', default_assignee: 'research-bot', auto_decompose: true, auto_promote_children: false,
+  });
+  assert.deepEqual(buildOrchestrationPatch(base, draft), {});
+  assert.deepEqual(buildOrchestrationPatch(null, draft), {}, 'unloaded base never sends a patch');
+  assert.deepEqual(buildOrchestrationPatch(base, { ...draft, orchestrator_profile: ' default ' }),
+    { orchestrator_profile: 'default' });
+  assert.deepEqual(buildOrchestrationPatch(base, { ...draft, default_assignee: '' }),
+    { default_assignee: '' }, 'empty string clears the override');
+  assert.deepEqual(buildOrchestrationPatch(base, { ...draft, auto_decompose: false, auto_promote_children: true }),
+    { auto_decompose: false, auto_promote_children: true });
+  assert.deepEqual(buildOrchestrationPatch(base, {
+    orchestrator_profile: ' daily-helper ', default_assignee: 'default', auto_decompose: false, auto_promote_children: true,
+  }), {
+    orchestrator_profile: 'daily-helper', default_assignee: 'default', auto_decompose: false, auto_promote_children: true,
+  });
+  assert.equal(canSaveOrchestration(false, base, draft), false);
+  assert.equal(canSaveOrchestration(false, base, { ...draft, orchestrator_profile: 'default' }), true);
+  assert.equal(canSaveOrchestration(false, base, { ...draft, orchestrator_profile: 'default' }, true), false);
+  assert.equal(canSaveOrchestration(true, base, { ...draft, orchestrator_profile: 'default' }), false);
+  assert.equal(canSaveOrchestration(false, null, { ...draft, orchestrator_profile: 'default' }), false);
+
+  assert.equal(sameProfileName(' Research-Bot ', 'research-bot'), true);
+  assert.equal(sameProfileName('', ''), false);
+  assert.equal(sameProfileName(null, 'default'), false);
+  assert.equal(orchestrationProfileSummary('', 'default', 'default'), '未設定（有効: default）');
+  assert.equal(orchestrationProfileSummary('research-bot', 'research-bot', 'default'), '有効: research-bot');
+  assert.equal(orchestrationProfileSummary('research-bot', 'default', 'default'),
+    '指定: research-bot（有効: default）');
+  assert.equal(orchestrationProfileSummary('Default', 'default', 'default'), '有効: default');
+  assert.equal(orchestrationProfileSummary('', '', '', () => ''), '未設定');
+  assert.equal(orchestrationProfileSummary('', 'default', 'default', (name) => (name === 'default' ? 'ルナ' : name)),
+    '未設定（有効: ルナ）');
+}
+
+// ---------------------------------------------------------------- profile descriptions
+
+{
+  const manual = { description: ' 手書きの説明 ', description_auto: false };
+  let state = profileDescriptionState(manual, '手書きの説明');
+  assert.deepEqual(state, {
+    trimmedDraft: '手書きの説明', dirty: false, canSave: false, canAuto: true, needsOverwriteConfirm: true,
+  });
+  state = profileDescriptionState(manual, ' 新しい説明 ');
+  assert.equal(state.trimmedDraft, '新しい説明');
+  assert.equal(state.dirty, true);
+  assert.equal(state.canSave, true);
+  assert.equal(state.canAuto, true);
+  assert.equal(state.needsOverwriteConfirm, true);
+  state = profileDescriptionState(manual, ' 手書きの説明 ');
+  assert.equal(state.dirty, false, 'whitespace-only edits are not dirty');
+  state = profileDescriptionState(manual, '');
+  assert.equal(state.dirty, true, 'empty draft clears a saved description');
+  assert.equal(state.canSave, true);
+
+  state = profileDescriptionState(manual, '新しい説明', { readOnly: true });
+  assert.equal(state.canSave, false);
+  assert.equal(state.canAuto, false);
+  assert.equal(state.needsOverwriteConfirm, false);
+  state = profileDescriptionState(manual, '新しい説明', { saving: true });
+  assert.equal(state.canSave, false);
+  assert.equal(state.canAuto, false);
+  state = profileDescriptionState(manual, '新しい説明', { describing: true });
+  assert.equal(state.canSave, false);
+  assert.equal(state.canAuto, false);
+
+  const auto = { description: '自動の説明', description_auto: true };
+  state = profileDescriptionState(auto, '自動の説明');
+  assert.equal(state.needsOverwriteConfirm, false, 'auto descriptions can be regenerated without confirm');
+  assert.equal(profileDescriptionState(auto, '書き換え').canSave, true);
+  const empty = { description: '  ', description_auto: false };
+  state = profileDescriptionState(empty, '');
+  assert.equal(state.dirty, false);
+  assert.equal(state.needsOverwriteConfirm, false);
+  assert.equal(state.canAuto, true);
+}
+
+// ---------------------------------------------------------------- home-channel subscriptions
+
+{
+  const channels: KanbanHomeChannel[] = [
+    { platform: 'discord', chat_id: 'd1', thread_id: 't1', name: 'スタッフ', subscribed: false },
+    { platform: 'telegram', chat_id: 'g1', thread_id: '', name: '基地', subscribed: true },
+  ];
+  const subscribe = planSubscriptionToggle(channels, 'discord', true);
+  assert.ok(subscribe);
+  assert.equal(subscribe.action, 'subscribe');
+  assert.equal(subscribe.previous, false);
+  assert.deepEqual(subscribe.optimistic.map((c) => [c.platform, c.subscribed]),
+    [['discord', true], ['telegram', true]]);
+  assert.equal(channels[0]!.subscribed, false, 'input list is not mutated');
+  assert.equal(planSubscriptionToggle(channels, 'discord', false), null, 'same state is a no-op');
+  assert.equal(planSubscriptionToggle(channels, 'slack', true), null, 'unknown platform is refused');
+  assert.equal(planSubscriptionToggle(null as never, 'discord', true), null);
+
+  const unsubscribe = planSubscriptionToggle(channels, 'telegram', false);
+  assert.ok(unsubscribe);
+  assert.equal(unsubscribe.action, 'unsubscribe');
+  assert.equal(unsubscribe.previous, true);
+  const rolledBack = withChannelSubscription(unsubscribe.optimistic, 'telegram', unsubscribe.previous);
+  assert.deepEqual(rolledBack.map((c) => [c.platform, c.subscribed]),
+    [['discord', false], ['telegram', true]], 'failure rollback restores the previous state');
+  assert.deepEqual(withChannelSubscription(channels, 'slack', true).map((c) => c.subscribed), [false, true]);
+
+  assert.equal(platformLabel('discord'), 'Discord');
+  assert.equal(platformLabel('TELEGRAM'), 'Telegram');
+  assert.equal(platformLabel('mastodon'), 'Mastodon');
+  assert.equal(platformLabel(''), '');
+  assert.equal(platformLabel(null), '');
+  assert.equal(homeChannelTarget(channels[0]), 'スタッフ（d1 / スレッド t1）');
+  assert.equal(homeChannelTarget(channels[1]), '基地（g1）');
+  assert.equal(homeChannelTarget({ name: '', chat_id: 'c1', thread_id: '' }), 'c1');
+  assert.equal(homeChannelTarget({ name: '', chat_id: '', thread_id: 't9' }), 'スレッド t9');
+  assert.equal(homeChannelTarget({ name: '', chat_id: '', thread_id: '' }), '');
+  assert.equal(homeChannelTarget(null), '');
+}
+
+// ---------------------------------------------------------------- board stats
+
+{
+  const stats: KanbanBoardStats = {
+    by_status: { triage: 1, ready: 2, running: 1, done: 3, custom: 1, archived: 9 },
+    by_assignee: {
+      'research-bot': { ready: 1, running: 1, done: 1, archived: 4 },
+      default: { triage: 1 },
+      'daily-helper': { done: 2 },
+      zero: { archived: 2 },
+    },
+    oldest_ready_age_seconds: 90061,
+    now: 1000000,
+  };
+  assert.equal(statsTotal(stats), 8);
+  assert.equal(statsTotal({ by_status: { archived: 5 } }), 0);
+  assert.equal(statsTotal(null), 0);
+
+  const stages = statsStageRows(stats, DEFAULT_WORKFLOW);
+  assert.deepEqual(stages.map((r) => [r.key, r.label, r.count]), [
+    ['triage', 'トリアージ', 1], ['todo', 'Todo', 0], ['scheduled', 'スケジュール', 0],
+    ['ready', 'Ready', 2], ['running', '実行中', 1], ['blocked', 'ブロック', 0],
+    ['review', 'レビュー', 0], ['done', '完了', 3], ['custom', 'custom', 1],
+  ]);
+  assert.equal(stages[0]!.icon, '◇');
+  assert.equal(stages[3]!.icon, '▶');
+  assert.equal(stages[7]!.icon, '✓');
+  assert.deepEqual(statsStageRows(null, null).map((r) => r.count), [0, 0, 0, 0, 0, 0, 0, 0]);
+
+  const rows = statsAssigneeRows(stats, DEFAULT_WORKFLOW);
+  assert.deepEqual(rows.map((r) => [r.unassigned ? UNASSIGNED_STATS_LABEL : r.name, r.total]), [
+    ['research-bot', 3], ['daily-helper', 2], ['default', 1], [UNASSIGNED_STATS_LABEL, 2],
+  ]);
+  assert.deepEqual(rows[0]!.breakdown, [
+    { key: 'ready', label: 'Ready', count: 1 },
+    { key: 'running', label: '実行中', count: 1 },
+    { key: 'done', label: '完了', count: 1 },
+  ]);
+  const unassigned = rows[3]!;
+  assert.deepEqual(unassigned.breakdown, [
+    { key: 'ready', label: 'Ready', count: 1 },
+    { key: 'custom', label: 'custom', count: 1 },
+  ]);
+  assert.equal(UNASSIGNED_STATS_LABEL, '未割当');
+
+  const tie = statsAssigneeRows({
+    by_status: { ready: 2 },
+    by_assignee: { beta: { ready: 1 }, Alpha: { ready: 1 }, gamma: { ready: 0, archived: 3 } },
+    oldest_ready_age_seconds: null,
+    now: 1,
+  }, DEFAULT_WORKFLOW);
+  assert.deepEqual(tie.map((r) => r.name), ['Alpha', 'beta']);
+  const onlyUnassigned = statsAssigneeRows({
+    by_status: { ready: 2 },
+    by_assignee: { zero: { archived: 1 } },
+    oldest_ready_age_seconds: null,
+    now: 1,
+  }, DEFAULT_WORKFLOW);
+  assert.equal(onlyUnassigned.length, 1);
+  assert.equal(onlyUnassigned[0]!.unassigned, true);
+  assert.equal(onlyUnassigned[0]!.total, 2);
+  assert.deepEqual(onlyUnassigned[0]!.breakdown, [{ key: 'ready', label: 'Ready', count: 2 }]);
+  assert.deepEqual(statsAssigneeRows(null, null), []);
+
+  assert.equal(formatKanbanAge(0), '0 秒');
+  assert.equal(formatKanbanAge(59.9), '59 秒');
+  assert.equal(formatKanbanAge(60), '1 分');
+  assert.equal(formatKanbanAge(3599), '59 分');
+  assert.equal(formatKanbanAge(3600), '1 時間');
+  assert.equal(formatKanbanAge(3660), '1 時間 1 分');
+  assert.equal(formatKanbanAge(86399), '23 時間 59 分');
+  assert.equal(formatKanbanAge(86400), '1 日');
+  assert.equal(formatKanbanAge(90061), '1 日 1 時間');
+  assert.equal(formatKanbanAge(-5), '0 秒');
+  assert.equal(formatKanbanAge(null), '');
+  assert.equal(formatKanbanAge(Number.NaN), '');
+  assert.equal(oldestReadyAgeText(null), 'Ready のタスクはありません');
+  assert.equal(oldestReadyAgeText(undefined), 'Ready のタスクはありません');
+  assert.equal(oldestReadyAgeText(90061), '1 日 1 時間');
+  assert.equal(oldestReadyAgeText(0), '0 秒');
+}
+
+console.log('kanban phase4 ui: board prefs, selection, bulk summary, board form, orchestration, descriptions, subscriptions, stats and gating OK');

@@ -32,7 +32,9 @@ import { BulkActionSheet, type KanbanBulkSheetMode } from './BulkActionSheet';
 import { BulkResultSheet } from './BulkResultSheet';
 import { FilterSheet } from './FilterSheet';
 import { NewTaskSheet } from './NewTaskSheet';
+import { OrchestrationSheet } from './OrchestrationSheet';
 import { StageMoveSheet } from './StageMoveSheet';
+import { StatsSheet } from './StatsSheet';
 import {
   KANBAN_COLUMN_GAP, KANBAN_SIDE_PAD, UNASSIGNED_FILTER, columnIndexAtOffset, columnOffsetFor,
   columnWidthFor, conflictText, defaultCreateStage, describeKanbanFailure, filterKanbanTasks, formatScheduleShort,
@@ -82,6 +84,8 @@ export function KanbanScreen({ navigation, route }: Props) {
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTask, setMoveTask] = useState<KanbanTask | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [orchestrationOpen, setOrchestrationOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   const [reassignTarget, setReassignTarget] = useState<KanbanTaskReassignTarget | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -129,6 +133,8 @@ export function KanbanScreen({ navigation, route }: Props) {
     setMoveTask(null);
     setFilterOpen(false);
     setDiagnosticsOpen(false);
+    setOrchestrationOpen(false);
+    setStatsOpen(false);
     setReassignTarget(null);
     setSelectMode(false);
     setSelectedIds(new Set());
@@ -206,6 +212,8 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBoardFormTarget(null);
     setArchiveTarget(null);
     setHardDeleteTarget(null);
+    setOrchestrationOpen(false);
+    setStatsOpen(false);
   }, []));
   const tasksByStage = useMemo(() => {
     const map = new Map<string, KanbanTask[]>();
@@ -336,6 +344,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     kanban.setBoardPrefs(moveBoardOrder(boards.map((b) => b.slug), boardPrefs, slug, direction));
   };
   const handleArchiveBoard = async (target: KanbanBoardMeta) => {
+    if (!canWrite) return;
     try {
       await kanban.deleteBoard(target.slug);
       toast.show(`ボード「${target.name || target.slug}」をアーカイブしました`);
@@ -344,6 +353,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     }
   };
   const handleHardDeleteBoard = async (target: KanbanBoardMeta) => {
+    if (!canWrite) return;
     try {
       await kanban.deleteBoard(target.slug, { hardDelete: true });
       toast.show(`ボード「${target.name || target.slug}」を完全に削除しました`);
@@ -768,7 +778,13 @@ export function KanbanScreen({ navigation, route }: Props) {
           {canWrite && boardReady ? (
             <MenuRow icon="check-check" label={selectMode ? '複数選択を終了' : '複数選択'} onPress={toggleSelectMode} />
           ) : null}
-          {/* Phase 4 step 3: オーケストレーション設定 / 統計の MenuRow はここに追加する。 */}
+          {boardReady ? (
+            <MenuRow icon="settings" label="オーケストレーション設定"
+              onPress={() => { closeMenu(); setOrchestrationOpen(true); }} />
+          ) : null}
+          {boardReady ? (
+            <MenuRow icon="activity" label="統計" onPress={() => { closeMenu(); setStatsOpen(true); }} />
+          ) : null}
           <MenuRow icon="archive" label={filters.includeArchived ? 'アーカイブを隠す' : 'アーカイブを表示'}
             onPress={() => { closeMenu(); kanban.setFilters({ includeArchived: !filters.includeArchived }); }} />
         </View>
@@ -800,6 +816,19 @@ export function KanbanScreen({ navigation, route }: Props) {
         onRequestReassign={(target) => { setDiagnosticsOpen(false); setReassignTarget(target); }}
         onToast={toast.show}
         onChanged={() => kanban.reload()} />
+
+      <OrchestrationSheet
+        visible={orchestrationOpen}
+        api={kanban.api}
+        readOnly={readOnly}
+        onClose={() => setOrchestrationOpen(false)}
+        onChanged={() => { void kanban.reload(); }} />
+
+      <StatsSheet
+        visible={statsOpen}
+        api={kanban.api}
+        workflow={workflow}
+        onClose={() => setStatsOpen(false)} />
 
       <TaskReassignSheet
         visible={!!reassignTarget}

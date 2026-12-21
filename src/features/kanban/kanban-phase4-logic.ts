@@ -1,15 +1,19 @@
 // Pure Kanban Phase 4 UI logic (no React Native): pinned board order + local
 // board layout, missing-board fallback choice, multi-select pruning, bulk result
-// summaries (incl. per-id bulk delete folding), and board form validation /
-// create-update body building. The React Native sheets/screens only render these
-// decisions; bun tests drive this module directly.
-import type { KanbanBoardPatch, NewKanbanBoardInput } from '../../hermes/kanban/kanban-api';
+// summaries (incl. per-id bulk delete folding), board form validation /
+// create-update body building, orchestration dirty patches, profile-description
+// state, home-channel subscription toggles/rollback, board stats aggregation +
+// Japanese age formatting, and read-only gating. The React Native sheets/screens
+// only render these decisions; bun tests drive this module directly.
+import type { KanbanBoardPatch, KanbanOrchestrationPatch, NewKanbanBoardInput } from '../../hermes/kanban/kanban-api';
 import {
   normalizeKanbanBoardPrefs, type KanbanBoardPrefs,
 } from '../../hermes/kanban/scope';
 import type {
-  KanbanBoardMeta, KanbanProject, KanbanTask, KanbanWorkflow,
+  KanbanBoardMeta, KanbanBoardStats, KanbanHomeChannel, KanbanOrchestration, KanbanProfile,
+  KanbanProject, KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
+import { DEFAULT_WORKFLOW, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 
 // ---------------------------------------------------------------- board layout / pins
 
@@ -549,4 +553,386 @@ export function findBoardProject(
     if (exact) return exact;
   }
   return list[0] ?? null;
+}
+
+// ---------------------------------------------------------------- read-only gating
+
+/** Phase 4 write toggles vs. always-available reads; `readOnly` = test guard / dev-attach. */
+export interface KanbanPhase4Capabilities {
+  editBoards: boolean;
+  bulkActions: boolean;
+  saveOrchestration: boolean;
+  editProfileDescriptions: boolean;
+  describeProfilesAuto: boolean;
+  toggleSubscriptions: boolean;
+  viewOrchestration: boolean;
+  viewStats: boolean;
+  viewSubscriptions: boolean;
+}
+
+export function kanbanPhase4Capabilities(readOnly: boolean): KanbanPhase4Capabilities {
+  const writable = !readOnly;
+  return {
+    editBoards: writable,
+    bulkActions: writable,
+    saveOrchestration: writable,
+    editProfileDescriptions: writable,
+    describeProfilesAuto: writable,
+    toggleSubscriptions: writable,
+    viewOrchestration: true,
+    viewStats: true,
+    viewSubscriptions: true,
+  };
+}
+
+// ---------------------------------------------------------------- orchestration settings
+
+export interface KanbanOrchestrationDraft {
+  orchestrator_profile: string;
+  default_assignee: string;
+  auto_decompose: boolean;
+  auto_promote_children: boolean;
+}
+
+export function orchestrationDraftFrom(settings: KanbanOrchestration | null | undefined): KanbanOrchestrationDraft {
+  return {
+    orchestrator_profile: (settings?.orchestrator_profile ?? '').trim(),
+    default_assignee: (settings?.default_assignee ?? '').trim(),
+    auto_decompose: settings?.auto_decompose === true,
+    auto_promote_children: settings?.auto_promote_children === true,
+  };
+}
+
+/** Compare profile names the way the server does (trimmed, case-insensitive). */
+export function sameProfileName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = (a ?? '').trim().toLowerCase();
+  const right = (b ?? '').trim().toLowerCase();
+  return !!left && left === right;
+}
+
+/**
+ * Partial `PUT /orchestration` body: only fields that differ from the loaded
+ * server state; an emptied profile is sent as `''` (clears the override).
+ * A missing base yields `{}` so an unloaded form can never overwrite settings.
+ */
+export function buildOrchestrationPatch(
+  base: KanbanOrchestration | null | undefined,
+  draft: KanbanOrchestrationDraft,
+): KanbanOrchestrationPatch {
+  if (!base) return {};
+  const patch: KanbanOrchestrationPatch = {};
+  const baseOrch = (base.orchestrator_profile ?? '').trim();
+  const nextOrch = (draft.orchestrator_profile ?? '').trim();
+  if (nextOrch !== baseOrch) patch.orchestrator_profile = nextOrch;
+  const baseDefault = (base.default_assignee ?? '').trim();
+  const nextDefault = (draft.default_assignee ?? '').trim();
+  if (nextDefault !== baseDefault) patch.default_assignee = nextDefault;
+  if ((draft.auto_decompose === true) !== (base.auto_decompose === true)) {
+    patch.auto_decompose = draft.auto_decompose === true;
+  }
+  if ((draft.auto_promote_children === true) !== (base.auto_promote_children === true)) {
+    patch.auto_promote_children = draft.auto_promote_children === true;
+  }
+  return patch;
+}
+
+export function canSaveOrchestration(
+  readOnly: boolean,
+  base: KanbanOrchestration | null | undefined,
+  draft: KanbanOrchestrationDraft,
+  busy = false,
+): boolean {
+  if (readOnly || busy) return false;
+  return Object.keys(buildOrchestrationPatch(base, draft)).length > 0;
+}
+
+/**
+ * Effective-value line under a profile picker. Uses the server's `resolved_*`
+ * for the fallback when unset and flags an explicit value the server had to
+ * fall back from; `labelOf` maps raw names to Agent display names.
+ */
+export function orchestrationProfileSummary(
+  explicit: string | null | undefined,
+  resolved: string | null | undefined,
+  active: string | null | undefined,
+  labelOf: (name: string) => string = (name) => name,
+): string {
+  const chosen = (explicit ?? '').trim();
+  const resolvedName = (resolved ?? '').trim();
+  const activeName = (active ?? '').trim();
+  const effective = resolvedName || chosen || activeName;
+  if (!effective) return '未設定';
+  const shown = labelOf(effective);
+  if (!chosen) return `未設定（有効: ${shown}）`;
+  if (resolvedName && chosen.toLowerCase() !== resolvedName.toLowerCase()) {
+    return `指定: ${labelOf(chosen)}（有効: ${shown}）`;
+  }
+  return `有効: ${shown}`;
+}
+
+// ---------------------------------------------------------------- profile descriptions
+
+export interface ProfileDescriptionState {
+  trimmedDraft: string;
+  dirty: boolean;
+  canSave: boolean;
+  canAuto: boolean;
+  /** Auto-describe would replace an existing user-authored description. */
+  needsOverwriteConfirm: boolean;
+}
+
+export function profileDescriptionState(
+  profile: Pick<KanbanProfile, 'description' | 'description_auto'>,
+  draft: string,
+  flags: { readOnly?: boolean; saving?: boolean; describing?: boolean } = {},
+): ProfileDescriptionState {
+  const saved = (profile.description ?? '').trim();
+  const trimmedDraft = (draft ?? '').trim();
+  const dirty = trimmedDraft !== saved;
+  const busy = flags.saving === true || flags.describing === true;
+  const writable = flags.readOnly !== true;
+  return {
+    trimmedDraft,
+    dirty,
+    canSave: writable && !busy && dirty,
+    canAuto: writable && !busy,
+    needsOverwriteConfirm: writable && saved !== '' && profile.description_auto !== true,
+  };
+}
+
+// ---------------------------------------------------------------- home-channel subscriptions
+
+export function withChannelSubscription(
+  channels: readonly KanbanHomeChannel[], platform: string, subscribed: boolean,
+): KanbanHomeChannel[] {
+  return (channels ?? []).map((channel) => (
+    channel.platform === platform ? { ...channel, subscribed } : channel
+  ));
+}
+
+export interface SubscriptionTogglePlan {
+  action: 'subscribe' | 'unsubscribe';
+  /** Subscription state before the optimistic flip (roll back to this on failure). */
+  previous: boolean;
+  /** Channel list with the requested state applied. */
+  optimistic: KanbanHomeChannel[];
+}
+
+/**
+ * Plan a home-channel toggle: optimistic list + server action. Returns null for
+ * an unknown platform or a no-op toggle, and never mutates the input list.
+ */
+export function planSubscriptionToggle(
+  channels: readonly KanbanHomeChannel[], platform: string, nextSubscribed: boolean,
+): SubscriptionTogglePlan | null {
+  const target = (channels ?? []).find((channel) => channel.platform === platform);
+  if (!target || target.subscribed === nextSubscribed) return null;
+  return {
+    action: nextSubscribed ? 'subscribe' : 'unsubscribe',
+    previous: target.subscribed === true,
+    optimistic: withChannelSubscription(channels, platform, nextSubscribed),
+  };
+}
+
+export function canToggleSubscription(readOnly: boolean, pending = false): boolean {
+  return !readOnly && !pending;
+}
+
+const PLATFORM_LABELS: Record<string, string> = {
+  telegram: 'Telegram',
+  discord: 'Discord',
+  slack: 'Slack',
+  whatsapp: 'WhatsApp',
+  signal: 'Signal',
+  matrix: 'Matrix',
+  email: 'Email',
+  teams: 'Teams',
+  line: 'LINE',
+};
+
+export function platformLabel(platform: string | null | undefined): string {
+  const key = (platform ?? '').trim();
+  if (!key) return '';
+  const known = PLATFORM_LABELS[key.toLowerCase()];
+  if (known) return known;
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/** `name（chat_id / スレッド thread_id）` for the subscription row subtitle. */
+export function homeChannelTarget(
+  channel: Pick<KanbanHomeChannel, 'name' | 'chat_id' | 'thread_id'> | null | undefined,
+): string {
+  if (!channel) return '';
+  const name = (channel.name ?? '').trim();
+  const chat = (channel.chat_id ?? '').trim();
+  const thread = (channel.thread_id ?? '').trim();
+  const target = [
+    chat ? `${chat}${thread ? ` / スレッド ${thread}` : ''}` : thread ? `スレッド ${thread}` : '',
+  ].filter(Boolean).join('');
+  if (name && target) return `${name}（${target}）`;
+  return name || target;
+}
+
+// ---------------------------------------------------------------- board stats
+
+const finiteCount = (value: unknown): number => (
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+);
+
+/** Non-archived total across all statuses in `GET /stats`. */
+export function statsTotal(stats: Pick<KanbanBoardStats, 'by_status'> | null | undefined): number {
+  let total = 0;
+  for (const [status, count] of Object.entries(stats?.by_status ?? {})) {
+    if (status === 'archived') continue;
+    total += finiteCount(count);
+  }
+  return total;
+}
+
+export interface KanbanStatsStageRow {
+  key: string;
+  label: string;
+  icon: string;
+  count: number;
+}
+
+/** Stage counts in board column order (zeros kept); unknown non-archived statuses appended A-Z. */
+export function statsStageRows(
+  stats: Pick<KanbanBoardStats, 'by_status'> | null | undefined,
+  workflow?: KanbanWorkflow | null,
+): KanbanStatsStageRow[] {
+  const wf = workflow ?? DEFAULT_WORKFLOW;
+  const archived = wf.archived || 'archived';
+  const counts = stats?.by_status ?? {};
+  const rows: KanbanStatsStageRow[] = [];
+  const seen = new Set<string>();
+  for (const column of wf.columns ?? []) {
+    const key = typeof column?.key === 'string' ? column.key.trim() : '';
+    if (!key || key === archived || seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ key, label: stageLabel(key, wf), icon: stageIcon(key, wf), count: finiteCount(counts[key]) });
+  }
+  const extras = Object.keys(counts)
+    .filter((key) => key && key !== archived && !seen.has(key))
+    .sort((a, b) => a.localeCompare(b));
+  for (const key of extras) {
+    rows.push({ key, label: stageLabel(key, wf), icon: stageIcon(key, wf), count: finiteCount(counts[key]) });
+  }
+  return rows;
+}
+
+export interface KanbanStatsAssigneeRow {
+  /** Empty string for the synthetic unassigned row. */
+  name: string;
+  unassigned: boolean;
+  total: number;
+  breakdown: Array<{ key: string; label: string; count: number }>;
+}
+
+export const UNASSIGNED_STATS_LABEL = '未割当';
+
+/**
+ * Per-assignee counts ordered by total desc then name; a synthetic unassigned
+ * row (from `by_status` total minus named assignees, since `/stats` omits
+ * `assignee IS NULL`) is appended last when there are unassigned tasks.
+ */
+export function statsAssigneeRows(
+  stats: Pick<KanbanBoardStats, 'by_status' | 'by_assignee'> | null | undefined,
+  workflow?: KanbanWorkflow | null,
+): KanbanStatsAssigneeRow[] {
+  const wf = workflow ?? DEFAULT_WORKFLOW;
+  const archived = wf.archived || 'archived';
+  const statusOrder: string[] = [];
+  const seenStatus = new Set<string>();
+  for (const column of wf.columns ?? []) {
+    const key = typeof column?.key === 'string' ? column.key.trim() : '';
+    if (!key || key === archived || seenStatus.has(key)) continue;
+    seenStatus.add(key);
+    statusOrder.push(key);
+  }
+  const extraStatuses = new Set<string>();
+  for (const key of Object.keys(stats?.by_status ?? {})) {
+    if (key && key !== archived && !seenStatus.has(key)) extraStatuses.add(key);
+  }
+  for (const rawCounts of Object.values(stats?.by_assignee ?? {})) {
+    if (!rawCounts || typeof rawCounts !== 'object') continue;
+    for (const key of Object.keys(rawCounts)) {
+      if (key && key !== archived && !seenStatus.has(key)) extraStatuses.add(key);
+    }
+  }
+  for (const key of [...extraStatuses].sort((a, b) => a.localeCompare(b))) statusOrder.push(key);
+
+  const breakdownOf = (counts: Record<string, number>) => statusOrder
+    .map((key) => ({ key, label: stageLabel(key, wf), count: finiteCount(counts[key]) }))
+    .filter((row) => row.count > 0);
+
+  const entries: Array<{ name: string; total: number; counts: Record<string, number> }> = [];
+  const assignedByStatus: Record<string, number> = {};
+  for (const [rawName, rawCounts] of Object.entries(stats?.by_assignee ?? {})) {
+    const name = (rawName ?? '').trim();
+    if (!name || !rawCounts || typeof rawCounts !== 'object') continue;
+    const counts: Record<string, number> = {};
+    let total = 0;
+    for (const [status, value] of Object.entries(rawCounts)) {
+      if (!status || status === archived) continue;
+      const count = finiteCount(value);
+      if (!count) continue;
+      counts[status] = (counts[status] ?? 0) + count;
+      assignedByStatus[status] = (assignedByStatus[status] ?? 0) + count;
+      total += count;
+    }
+    if (!total) continue;
+    entries.push({ name, total, counts });
+  }
+  entries.sort((a, b) => (
+    b.total - a.total
+    || a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    || a.name.localeCompare(b.name)
+  ));
+  const rows: KanbanStatsAssigneeRow[] = entries.map((entry) => ({
+    name: entry.name,
+    unassigned: false,
+    total: entry.total,
+    breakdown: breakdownOf(entry.counts),
+  }));
+
+  const unassignedCounts: Record<string, number> = {};
+  let unassignedTotal = 0;
+  for (const [status, value] of Object.entries(stats?.by_status ?? {})) {
+    if (!status || status === archived) continue;
+    const remain = Math.max(0, finiteCount(value) - (assignedByStatus[status] ?? 0));
+    if (!remain) continue;
+    unassignedCounts[status] = remain;
+    unassignedTotal += remain;
+  }
+  if (unassignedTotal > 0) {
+    rows.push({
+      name: '',
+      unassigned: true,
+      total: unassignedTotal,
+      breakdown: breakdownOf(unassignedCounts),
+    });
+  }
+  return rows;
+}
+
+/** Humanised Japanese duration: seconds / minutes / hours+minutes / days+hours (floor). */
+export function formatKanbanAge(seconds: number | null | undefined): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '';
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s} 秒`;
+  const totalMinutes = Math.floor(s / 60);
+  if (totalMinutes < 60) return `${totalMinutes} 分`;
+  const totalHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (totalHours < 24) return minutes ? `${totalHours} 時間 ${minutes} 分` : `${totalHours} 時間`;
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours ? `${days} 日 ${hours} 時間` : `${days} 日`;
+}
+
+/** Oldest-ready age line; null means there are no ready tasks to wait. */
+export function oldestReadyAgeText(seconds: number | null | undefined): string {
+  const age = formatKanbanAge(seconds);
+  return age || 'Ready のタスクはありません';
 }
