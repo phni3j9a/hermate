@@ -15,8 +15,8 @@ import {
   saveKanbanBoard, saveKanbanFilters, type KanbanFilters,
 } from '../../hermes/kanban/scope';
 import type {
-  KanbanAssignee, KanbanBoard, KanbanBoardMeta, KanbanDeleted, KanbanModelProvider, KanbanOrchestration,
-  KanbanProfile, KanbanTask, KanbanWorkflow,
+  KanbanActiveWorker, KanbanAssignee, KanbanBoard, KanbanBoardMeta, KanbanDeleted, KanbanModelProvider,
+  KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
@@ -40,6 +40,8 @@ export interface KanbanController {
   boardMeta: KanbanBoardMeta | null;
   workflow: KanbanWorkflow;
   board: KanbanBoard | null;
+  /** Running workers from `GET /workers/active`, refreshed with every board load. */
+  activeWorkers: KanbanActiveWorker[];
   assignees: KanbanAssignee[];
   profiles: KanbanProfile[];
   /** GET /orchestration (read-only); null when unavailable (fallback to `/profiles`). */
@@ -102,6 +104,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   const [boards, setBoards] = useState<KanbanBoardMeta[]>([]);
   const [boardSlug, setBoardSlug] = useState('');
   const [board, setBoardData] = useState<KanbanBoard | null>(null);
+  const [activeWorkers, setActiveWorkers] = useState<KanbanActiveWorker[]>([]);
   const [workflow, setWorkflow] = useState<KanbanWorkflow>(DEFAULT_WORKFLOW);
   const [assignees, setAssignees] = useState<KanbanAssignee[]>([]);
   const [profiles, setProfiles] = useState<KanbanProfile[]>([]);
@@ -131,7 +134,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     const nextFilters = initialFilters();
     filtersRef.current = nextFilters;
     setFiltersState(nextFilters);
-    setBoards([]); setBoardSlug(''); setBoardData(null); setWorkflow(DEFAULT_WORKFLOW);
+    setBoards([]); setBoardSlug(''); setBoardData(null); setActiveWorkers([]); setWorkflow(DEFAULT_WORKFLOW);
     setAssignees([]); setProfiles([]); setOrchestration(null);
     setState('loading'); setError(null); setRefreshing(false); setGuardReadOnly(false);
     setConflict(null); setNotice(null); setModelOptions(null); setModelOptionsError(null);
@@ -172,6 +175,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
         boardLoadedRef.current = false;
         setBoardSlug(chosen);
         setBoardData(null);
+        setActiveWorkers([]);
         setConflict(null);
         setError(null);
         setNotice(null);
@@ -197,17 +201,20 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       boardRef.current = chosen;
       setBoards(list);
       setBoardSlug(chosen);
-      const [boardRes, workflowRes, assigneesRes, profilesRes, orchestrationRes] = await Promise.allSettled([
+      const [boardRes, workflowRes, assigneesRes, profilesRes, orchestrationRes, workersRes] = await Promise.allSettled([
         api.fetchBoard({ includeArchived: nextFilters.includeArchived, tenant: nextFilters.tenant || undefined }),
         api.fetchWorkflow(),
         api.fetchAssignees(),
         api.fetchProfiles(),
         api.fetchOrchestration(),
+        api.fetchActiveWorkers(),
       ]);
       if (!valid()) return;
       if (boardRes.status === 'rejected') throw boardRes.reason;
       boardLoadedRef.current = true;
       setBoardData(boardRes.value);
+      setActiveWorkers(workersRes.status === 'fulfilled' && Array.isArray(workersRes.value?.workers)
+        ? workersRes.value.workers : []);
       setWorkflow(workflowRes.status === 'fulfilled' ? normalizeWorkflow(workflowRes.value) : DEFAULT_WORKFLOW);
       setAssignees(assigneesRes.status === 'fulfilled' ? assigneesRes.value : []);
       setProfiles(profilesRes.status === 'fulfilled' ? profilesRes.value : []);
@@ -257,6 +264,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     needFiltersRef.current = true;
     setBoardSlug(next);
     setBoardData(null);
+    setActiveWorkers([]);
     setError(null);
     setConflict(null);
     setNotice(null);
@@ -372,6 +380,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     boardMeta: boards.find((b) => b.slug === boardSlug) ?? null,
     workflow,
     board,
+    activeWorkers,
     assignees,
     profiles,
     orchestration,

@@ -7,12 +7,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, BotFace, FieldNote, PressableRow, PrimaryButton, SecondaryButton, SegmentedControl,
-  Tap, useKeyboardHeight,
+  AppIcon, AppSwitch, BotFace, FieldNote, PillButton, PressableRow, PrimaryButton, SecondaryButton, SegmentedControl,
+  Spinner, Tap, useKeyboardHeight,
 } from '../../components';
 import type { KanbanCreateResult, NewKanbanTaskInput } from '../../hermes/kanban/kanban-api';
 import type {
-  KanbanAssignee, KanbanBoardMeta, KanbanModelProvider, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow,
+  KanbanAssignee, KanbanBoardMeta, KanbanModelProvider, KanbanOrchestration, KanbanProfile, KanbanTask,
+  KanbanTaskEstimate, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
@@ -22,6 +23,7 @@ import {
   REASONING_EFFORT_OPTIONS, autoAssigneeName, createIdempotencyKey, createPayloadSignature, createStages,
   defaultCreateStage, describeKanbanFailure, retryIdempotencyKey, validateDateTimeInput,
 } from './kanban-logic';
+import { estimateFailureMessage, formatEstimateSummary } from './kanban-phase3-logic';
 import {
   BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, useAgentName, WarnCallout,
 } from './parts';
@@ -49,11 +51,16 @@ export interface NewTaskSheetProps {
   onLoadModelOptions: () => void;
   onCreate: (input: NewKanbanTaskInput) => Promise<KanbanCreateResult>;
   onRetry: (result: KanbanCreateResult) => Promise<KanbanTask>;
+  /** When read-only, the explicit estimate button is hidden. */
+  readOnly: boolean;
+  /** `POST /estimate` (pre-creation, explicit user action only). */
+  onEstimate: (title: string, body?: string) => Promise<KanbanTaskEstimate>;
 }
 
 export function NewTaskSheet({
   visible, onClose, initialStage, workflow, boardMeta, boardTasks, profiles, assignees, orchestration,
   modelOptions, modelOptionsLoading, modelOptionsError, onLoadModelOptions, onCreate, onRetry,
+  readOnly, onEstimate,
 }: NewTaskSheetProps) {
   const { theme } = useTheme();
   const height = useWindowDimensions().height;
@@ -86,6 +93,11 @@ export function NewTaskSheet({
   const [pending, setPending] = useState<KanbanCreateResult | null>(null);
   const [pendingError, setPendingError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [estimate, setEstimate] = useState<KanbanTaskEstimate | null>(null);
+  const [estimateBusy, setEstimateBusy] = useState(false);
+  const [estimateError, setEstimateError] = useState<string | null>(null);
+  const estimateSeqRef = useRef(0);
+  const estimateBusyRef = useRef(false);
   const idKeyRef = useRef('');
   const failedPayloadRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
@@ -109,11 +121,22 @@ export function NewTaskSheet({
     setGoalMode(false); setGoalMaxTurns(''); setMaxRuntime('');
     setBusy(false); setError(null); setFieldError(null);
     setPending(null); setPendingError(null); setRetrying(false);
+    setEstimate(null); setEstimateBusy(false); setEstimateError(null);
+    estimateSeqRef.current++; estimateBusyRef.current = false;
     sendingRef.current = false; retryingRef.current = false;
     failedPayloadRef.current = null;
     idKeyRef.current = createIdempotencyKey();
     void loadOptionsRef.current();
   }, [visible]);
+
+  // Editing the title or description invalidates any shown/in-flight estimate.
+  useEffect(() => {
+    estimateSeqRef.current++;
+    estimateBusyRef.current = false;
+    setEstimate(null);
+    setEstimateBusy(false);
+    setEstimateError(null);
+  }, [title, brief]);
 
   const agentNames = useMemo(() => {
     const out: string[] = [];
@@ -141,6 +164,35 @@ export function NewTaskSheet({
   const close = () => {
     if (busy || retrying || sendingRef.current || retryingRef.current) return;
     onClose();
+  };
+
+  const runEstimate = async () => {
+    const text = title.trim();
+    if (!text || readOnly || estimateBusyRef.current) return;
+    const seq = ++estimateSeqRef.current;
+    estimateBusyRef.current = true;
+    setEstimateBusy(true);
+    setEstimateError(null);
+    try {
+      const result = await onEstimate(text, brief.trim());
+      if (seq !== estimateSeqRef.current) return;
+      if (result.ok) {
+        setEstimate(result);
+        setEstimateError(null);
+      } else {
+        setEstimate(null);
+        setEstimateError(estimateFailureMessage(result));
+      }
+    } catch (e) {
+      if (seq !== estimateSeqRef.current) return;
+      setEstimate(null);
+      setEstimateError(describeKanbanFailure(e, workflow));
+    } finally {
+      if (seq === estimateSeqRef.current) {
+        estimateBusyRef.current = false;
+        setEstimateBusy(false);
+      }
+    }
   };
 
   const submit = async () => {
@@ -485,6 +537,40 @@ export function NewTaskSheet({
                     onChangeText={(v) => { setMaxRuntime(v); if (fieldError?.field === 'runtime') setFieldError(null); }}
                     placeholder="既定" keyboardType="number-pad" error={fieldError?.field === 'runtime'} />
                   {fieldError?.field === 'runtime' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
+
+                  {!readOnly ? (
+                    <View style={{ gap: 8 }}>
+                      <SectionTitle>規模の見積もり</SectionTitle>
+                      {estimate?.ok ? (
+                        <View style={{ borderRadius: 16, backgroundColor: theme.fill2, padding: 12, gap: 4 }}>
+                          <Text selectable style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
+                            {formatEstimateSummary(estimate) || '概算'}
+                          </Text>
+                          {estimate.rationale ? (
+                            <Text selectable style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+                              {estimate.rationale}
+                            </Text>
+                          ) : null}
+                          <Text style={sub}>補助モデルによる概算（目安であり、請求ではありません）。</Text>
+                        </View>
+                      ) : null}
+                      {estimateError ? (
+                        <Notice tone="error" text={estimateError} action="閉じる" onAction={() => setEstimateError(null)} />
+                      ) : null}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <PillButton
+                          label={estimateBusy ? '見積もり中…' : estimate?.ok ? '再見積もり' : '規模を見積もる'}
+                          icon={estimateBusy ? undefined : 'scale'}
+                          leading={estimateBusy ? <Spinner size={14} /> : undefined}
+                          disabled={!title.trim() || estimateBusy}
+                          onPress={() => void runEstimate()}
+                        />
+                        <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>
+                          補助モデルを呼び出します（目安であり、請求ではありません）。
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>
