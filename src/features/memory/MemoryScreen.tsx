@@ -361,6 +361,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     body = (
       <ScrollView
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{
           ...statusPadding,
