@@ -251,15 +251,15 @@ assert.deepEqual([...KANBAN_DISPATCH_NUDGED_ENDPOINTS], [
   });
   assert.equal(timer.pending.size, 1);
 
-  // Unassign: null / blank profile sends '' and gets back assignee: null.
+  // Unassign: null / blank profile omits `profile` (matches Hermes Optional[str] = None and avoids profile-guard).
   const fNull = fake({
     [`POST ${BASE}/tasks/t_1/reassign?board=library`]: { ok: true, task_id: 't_1', assignee: null },
   });
   const apiNull = createKanbanApi(fNull.client, { board: 'library', timer: timer.timer });
   assert.deepEqual(await apiNull.reassignTask('t_1', null), { ok: true, task_id: 't_1', assignee: null });
-  assert.deepEqual(fNull.calls[0]?.body, { profile: '', reclaim_first: true });
+  assert.deepEqual(fNull.calls[0]?.body, { reclaim_first: true });
   await apiNull.reassignTask('t_1', '   ');
-  assert.deepEqual(fNull.calls[1]?.body, { profile: '', reclaim_first: true });
+  assert.deepEqual(fNull.calls[1]?.body, { reclaim_first: true });
   assert.equal(timer.pending.size, 2, 'each api instance debounces independently (one per board)');
   assert(timer.run());
   await Bun.sleep(0);

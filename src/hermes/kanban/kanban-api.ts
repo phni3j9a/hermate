@@ -1277,9 +1277,12 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
     reassignTask: async (id: string, profile: string | null | undefined, opts: { reclaimFirst?: boolean; reason?: string } = {}) => {
       const board = boardOf();
       const body: Record<string, unknown> = {
-        profile: typeof profile === 'string' ? profile.trim() : '',
         reclaim_first: opts.reclaimFirst !== false,
       };
+      const nextProfile = typeof profile === 'string' ? profile.trim() : '';
+      // Omit `profile` when unassigning: Hermes treats omitted/None as unassign, while the transport's
+      // `unsafeProfileAlias` guard refuses an explicit empty `profile` field in JSON bodies.
+      if (nextProfile) body.profile = nextProfile;
       const reason = trimmed(opts.reason);
       if (reason) body.reason = reason;
       const res = await request<KanbanReassignResult>(
