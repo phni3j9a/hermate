@@ -2,12 +2,17 @@
 // peek-paging column math, schedule presets/parsing, create-stage selection,
 // priority steps, idempotency keys and Japanese error/conflict copy.
 import {
-  KanbanConflict, type KanbanConflictDetail, type KanbanTaskPatch, type NewKanbanTaskInput,
+  KanbanConflict, KanbanError, KanbanLinkError, type KanbanConflictDetail, type KanbanTaskPatch,
+  type NewKanbanTaskInput,
 } from '../../hermes/kanban/kanban-api';
 import { scheduledUntilFromReason } from '../../hermes/kanban/schedule';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
-import type { KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
-import { RUNNING, stageLabel } from '../../hermes/kanban/workflow';
+import type {
+  KanbanComment, KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+} from '../../hermes/kanban/types';
+import { DEFAULT_WORKFLOW, RUNNING, canCommentAndRequeue, stageLabel } from '../../hermes/kanban/workflow';
+
+export { canCommentAndRequeue };
 
 /** Filter value for cards with no assignee (`KanbanFilters.assignee`). */
 export const UNASSIGNED_FILTER = '__unassigned__';
@@ -309,6 +314,330 @@ export function stageMovePatch(move: KanbanStageMove): KanbanTaskPatch {
   return patch;
 }
 
+// ---------------------------------------------------------------- links & attachments
+
+/** One parent → child dependency edge (board-wide, used for cycle-safe link picking). */
+export interface KanbanTaskLinkEdge {
+  parent: string;
+  child: string;
+}
+
+/** Transitive children of `taskId` from `edges`. */
+export function linkDescendants(edges: readonly KanbanTaskLinkEdge[], taskId: string): Set<string> {
+  const out = new Set<string>();
+  const stack = [taskId];
+  while (stack.length) {
+    const node = stack.pop()!;
+    for (const edge of edges ?? []) {
+      if (edge.parent !== node || out.has(edge.child)) continue;
+      out.add(edge.child);
+      stack.push(edge.child);
+    }
+  }
+  return out;
+}
+
+/** Transitive parents of `taskId` from `edges`. */
+export function linkAncestors(edges: readonly KanbanTaskLinkEdge[], taskId: string): Set<string> {
+  const out = new Set<string>();
+  const stack = [taskId];
+  while (stack.length) {
+    const node = stack.pop()!;
+    for (const edge of edges ?? []) {
+      if (edge.child !== node || out.has(edge.parent)) continue;
+      out.add(edge.parent);
+      stack.push(edge.parent);
+    }
+  }
+  return out;
+}
+
+export interface KanbanLinkCandidateOptions {
+  /** The open task's id (never offered as its own parent/child). */
+  selfId: string;
+  /** `parent`: candidate would become a parent of self; `child`: candidate would become a child of self. */
+  direction: 'parent' | 'child';
+  /** Board dependency edges; enables cycle (ancestor/descendant) and direct-link exclusion. */
+  edges?: readonly KanbanTaskLinkEdge[];
+  /** Direct links on the chosen side when `edges` is unavailable. */
+  existingIds?: readonly string[];
+  /** The open task's status: a running child cannot gain a parent (`link_tasks` refuses). */
+  selfStatus?: string | null;
+  /** Search over title/body/id. */
+  query?: string;
+  /** Include archived cards (default false). */
+  includeArchived?: boolean;
+}
+
+/**
+ * Link picker candidates for the task detail sheet: excludes self, direct links
+ * on the chosen side, cycle-creating relatives (descendants when picking a
+ * parent, ancestors when picking a child), running child candidates, archived
+ * cards, and applies the local search query. Final authority stays the server.
+ */
+export function filterLinkCandidates(
+  tasks: readonly KanbanTask[],
+  options: KanbanLinkCandidateOptions,
+): KanbanTask[] {
+  const selfId = (options.selfId ?? '').trim();
+  if (!selfId) return [];
+  if (options.direction === 'parent' && options.selfStatus === RUNNING) return [];
+  const forbidden = new Set<string>([selfId, ...(options.existingIds ?? [])]);
+  const edges = options.edges ?? [];
+  if (edges.length) {
+    for (const edge of edges) {
+      if (options.direction === 'parent' && edge.child === selfId) forbidden.add(edge.parent);
+      if (options.direction === 'child' && edge.parent === selfId) forbidden.add(edge.child);
+    }
+    const related = options.direction === 'parent'
+      ? linkDescendants(edges, selfId)
+      : linkAncestors(edges, selfId);
+    for (const id of related) forbidden.add(id);
+  }
+  const query = (options.query ?? '').trim();
+  return tasks.filter((task) => {
+    if (!task || !task.id || forbidden.has(task.id)) return false;
+    if (!options.includeArchived && task.status === 'archived') return false;
+    if (options.direction === 'child' && task.status === RUNNING) return false;
+    return !query || matchesTaskQuery(task, query);
+  });
+}
+
+/** Attachment size label: `0 B`, `512 B`, `12 KB`, `1.2 MB`. */
+export function formatAttachmentSize(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+// ---------------------------------------------------------------- Phase 2: sync, comments, links, attachments
+
+/** Whether a Kanban surface should hold its live sync subscription (focused, foreground, connected). */
+export function kanbanSyncActive(
+  focused: boolean,
+  appState: string | null | undefined,
+  enabled = true,
+): boolean {
+  return !!focused && !!enabled && appState === 'active';
+}
+
+/** Comments oldest → newest (created_at, then id); never mutates the input. */
+export function sortKanbanComments(comments: readonly KanbanComment[] | null | undefined): KanbanComment[] {
+  return [...(comments ?? [])].sort((a, b) => {
+    const at = Number.isFinite(a.created_at) ? a.created_at : 0;
+    const bt = Number.isFinite(b.created_at) ? b.created_at : 0;
+    return at - bt || (a.id ?? 0) - (b.id ?? 0);
+  });
+}
+
+/**
+ * Why a failed "comment & requeue" retry can no longer run against the latest
+ * task status (null while `canCommentAndRequeue` still allows it). Keeps a
+ * retry from PATCHing `ready` once a worker has claimed the task (`running`).
+ */
+export function requeueRetryBlockedReason(
+  status: string | null | undefined,
+  workflow: KanbanWorkflow = DEFAULT_WORKFLOW,
+): string | null {
+  if (canCommentAndRequeue(status, workflow)) return null;
+  const from = (status ?? '').trim();
+  if (from === RUNNING) {
+    return 'タスクが実行中になったため再キューできません（ワーカーの再実行は未対応です）。コメントは投稿済みです。';
+  }
+  const label = from ? stageLabel(from, workflow) : '現在の状態';
+  return `タスクが${label}になったため再キューできません。コメントは投稿済みです。`;
+}
+
+/**
+ * Toast after a requeue PATCH succeeded: the server may settle on `todo`
+ * (unsatisfied parents), `review`, etc. instead of `ready`.
+ */
+export function requeueOutcomeMessage(
+  status: string | null | undefined,
+  workflow: KanbanWorkflow = DEFAULT_WORKFLOW,
+  opts: { commented?: boolean } = {},
+): string {
+  const to = (status ?? '').trim();
+  if (to === 'todo') return '依存待ちのため todo に戻しました';
+  if (!to || to === 'ready') return opts.commented ? 'コメントを投稿して再キューしました' : '再キューしました';
+  const label = stageLabel(to, workflow);
+  return opts.commented ? `コメントを投稿して${label}に戻しました` : `${label}に戻しました`;
+}
+
+export interface KanbanLinkedTaskRow {
+  id: string;
+  title: string;
+  status: string;
+}
+
+export interface KanbanLinkSections {
+  parents: KanbanLinkedTaskRow[];
+  children: KanbanLinkedTaskRow[];
+}
+
+/**
+ * Parent/child rows for the task detail: `GET /tasks/:id` lists ids in `links`,
+ * titles/statuses in `link_tasks`, and children also in `child_results` (used as
+ * a fallback when `link_tasks` is absent). Missing metadata keeps the id so the
+ * row can still open the task.
+ */
+export function kanbanLinkSections(
+  detail: Pick<KanbanTaskDetail, 'links' | 'link_tasks' | 'child_results'> | null | undefined,
+): KanbanLinkSections {
+  const meta = new Map<string, Pick<KanbanLinkedTaskRow, 'title' | 'status'>>();
+  for (const row of detail?.link_tasks ?? []) {
+    if (row?.id) meta.set(row.id, { title: row.title ?? '', status: row.status ?? '' });
+  }
+  for (const row of detail?.child_results ?? []) {
+    if (row?.id && !meta.has(row.id)) meta.set(row.id, { title: row.title ?? '', status: row.status ?? '' });
+  }
+  const pick = (ids: readonly string[] | null | undefined): KanbanLinkedTaskRow[] => {
+    const seen = new Set<string>();
+    const out: KanbanLinkedTaskRow[] = [];
+    for (const raw of ids ?? []) {
+      const id = (raw ?? '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const found = meta.get(id);
+      out.push({ id, title: found?.title ?? '', status: found?.status ?? '' });
+    }
+    return out;
+  };
+  return { parents: pick(detail?.links?.parents), children: pick(detail?.links?.children) };
+}
+
+/** Dependency edges from fetched task details (`GET /tasks/:id`), for the link picker's cycle exclusion. */
+export function linkEdgesFromDetails(
+  details: readonly Pick<KanbanTaskDetail, 'task' | 'links'>[] | null | undefined,
+): KanbanTaskLinkEdge[] {
+  const seen = new Set<string>();
+  const out: KanbanTaskLinkEdge[] = [];
+  const add = (parent: string, child: string) => {
+    if (!parent || !child || parent === child) return;
+    const key = `${parent}\u0000${child}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ parent, child });
+  };
+  for (const detail of details ?? []) {
+    const id = (detail?.task?.id ?? '').trim();
+    if (!id) continue;
+    for (const parent of detail?.links?.parents ?? []) add((parent ?? '').trim(), id);
+    for (const child of detail?.links?.children ?? []) add(id, (child ?? '').trim());
+  }
+  return out;
+}
+
+/** Whether a child result text is long enough to collapse (chars or lines). */
+export function isLongKanbanText(text: string | null | undefined, maxChars = 280, maxLines = 6): boolean {
+  const value = (text ?? '').trim();
+  if (!value) return false;
+  if (value.length > maxChars) return true;
+  return value.split('\n').length > maxLines;
+}
+
+export type KanbanAttachmentPreviewKind = 'image' | 'text' | 'download';
+
+const PREVIEW_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/bmp']);
+const PREVIEW_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
+const PREVIEW_TEXT_MIMES = new Set([
+  'application/json', 'application/xml', 'application/yaml', 'application/x-yaml', 'application/javascript',
+  'application/x-javascript', 'application/typescript', 'application/x-sh', 'application/x-patch',
+  'application/x-diff', 'application/sql',
+]);
+const PREVIEW_TEXT_EXTS = new Set([
+  'md', 'markdown', 'txt', 'log', 'csv', 'tsv', 'json', 'yaml', 'yml', 'xml', 'html', 'htm', 'css',
+  'js', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'sh', 'zsh', 'bash',
+  'patch', 'diff', 'ini', 'toml', 'cfg', 'conf', 'sql',
+]);
+
+const attachmentExt = (filename: string | null | undefined) => {
+  const name = (filename ?? '').trim().toLowerCase();
+  const dot = name.lastIndexOf('.');
+  return dot >= 0 ? name.slice(dot + 1) : '';
+};
+
+/** How to view an attachment: in-app image preview, in-app text sheet, or download/save only. */
+export function attachmentPreviewKind(
+  filename: string | null | undefined,
+  contentType?: string | null,
+): KanbanAttachmentPreviewKind {
+  const mime = (contentType ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  const ext = attachmentExt(filename);
+  if (PREVIEW_IMAGE_MIMES.has(mime)) return 'image';
+  if (mime.startsWith('text/') || PREVIEW_TEXT_MIMES.has(mime)) return 'text';
+  const generic = !mime || mime === 'application/octet-stream' || mime === 'binary/octet-stream';
+  if (generic) {
+    if (PREVIEW_IMAGE_EXTS.has(ext)) return 'image';
+    if (PREVIEW_TEXT_EXTS.has(ext)) return 'text';
+  }
+  return 'download';
+}
+
+/** Base64 encode bytes (for in-app image data URIs). */
+export function bytesToBase64(bytes: Uint8Array | ArrayBuffer): string {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = '';
+  const CHUNK = 0x2000;
+  for (let i = 0; i < view.length; i += CHUNK) {
+    binary += String.fromCharCode(...view.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/** `data:` URI for an in-app image preview. */
+export function attachmentDataUri(bytes: Uint8Array | ArrayBuffer, mime?: string | null): string {
+  const type = (mime ?? '').split(';', 1)[0]?.trim().toLowerCase() || 'application/octet-stream';
+  return `data:${type};base64,${bytesToBase64(bytes)}`;
+}
+
+/** UTF-8 decode of downloaded text bytes for the text viewer. */
+export function decodeKanbanText(bytes: Uint8Array | ArrayBuffer): string {
+  return new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+}
+
+/** Clip a text preview to a safe length; `truncated` tells the UI to show a note. */
+export function clipKanbanTextPreview(text: string, maxChars = 200_000): { text: string; truncated: boolean } {
+  const limit = Number.isFinite(maxChars) && maxChars >= 0 ? Math.trunc(maxChars) : 200_000;
+  if (text.length <= limit) return { text, truncated: false };
+  return { text: text.slice(0, limit), truncated: true };
+}
+
+const JA_TEXT = /[\u3000-\u30ff\u3400-\u9fff]/;
+
+const errorMessageOf = (error: unknown): string => {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  return '';
+};
+
+/**
+ * Japanese copy for attachment upload / preview / save / open failures. Demo
+ * mode and missing viewers get a friendly sentence instead of the raw exception.
+ */
+export function describeAttachmentFailure(error: unknown, action: 'upload' | 'open' | 'save'): string {
+  const raw = errorMessageOf(error).trim();
+  if (/デモモードでは利用できません/.test(raw)) {
+    return 'デモモードではファイルを保存したり、他のアプリで開いたりできません。';
+  }
+  if (/^No viewer$/i.test(raw)) return '開けるアプリがありません。「保存」をお試しください';
+  if (error instanceof KanbanError) {
+    if (error.kind === 'request') {
+      if (JA_TEXT.test(raw)) return raw;
+    } else {
+      return describeKanbanFailure(error);
+    }
+  }
+  if (raw && JA_TEXT.test(raw)) return raw;
+  if (action === 'upload') return 'アップロードできませんでした。接続を確かめてください';
+  if (action === 'save') return 'ファイルを保存できませんでした';
+  return 'ファイルを開けませんでした。「保存」をお試しください';
+}
+
 // ---------------------------------------------------------------- detail screen helpers
 
 /** Reasoning-effort choices (the task detail sheet and New Task Advanced share these). */
@@ -463,6 +792,7 @@ type ErrorLike = {
 export function describeKanbanFailure(error: unknown, workflow?: KanbanWorkflow): string {
   if (!error) return '操作できませんでした。';
   if (error instanceof KanbanConflict) return conflictText(error.conflict, workflow);
+  if (error instanceof KanbanLinkError) return error.message;
   const rec = (typeof error === 'object' && error ? error : {}) as ErrorLike;
   const kind = typeof rec.kind === 'string' ? rec.kind : '';
   const message = typeof rec.message === 'string' ? rec.message.trim() : '';

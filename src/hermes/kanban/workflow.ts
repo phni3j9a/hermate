@@ -115,6 +115,21 @@ export const STAGE_COPY: Record<string, { label: string; help: string }> = {
   archived: { label: 'アーカイブ', help: 'デフォルトのボード表示から非表示。' },
 };
 
+/**
+ * Whether "comment & requeue" (post a note, then move the card back to `ready`
+ * via the status PATCH) is valid from `status`. Mirrors the server's manual
+ * move matrix and never includes `running` — a running worker needs
+ * `POST /tasks/{id}/reclaim`, which is Phase 3.
+ */
+export function canCommentAndRequeue(
+  status: string | null | undefined,
+  workflow: KanbanWorkflow = DEFAULT_WORKFLOW,
+): boolean {
+  const from = (status ?? '').trim();
+  if (!from || from === RUNNING) return false;
+  return (workflow.manual[from] ?? []).includes('ready');
+}
+
 /** Stage label: JA copy when known, else the `/workflow` label, else the key. */
 export function stageLabel(key: string, workflow?: KanbanWorkflow): string {
   return STAGE_COPY[key]?.label ?? workflow?.columns.find((c) => c.key === key)?.label ?? key;

@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { HermesClient } from '../src/hermes/transport/client';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import {
-  createKanbanApi, KanbanConflict, KanbanRequestError, type KanbanTimer,
+  createKanbanApi, KanbanConflict, KanbanLinkError, KanbanRequestError, mintKanbanPluginTicket,
+  type KanbanTimer,
 } from '../src/hermes/kanban/kanban-api';
+import { createKanbanEvents } from '../src/hermes/kanban/kanban-events';
 import { fallbackWorkflow } from '../src/hermes/kanban/workflow';
 import { buildScheduleBlockReason, parseScheduledMarker } from '../src/hermes/kanban/schedule';
 import type { KanbanTask } from '../src/hermes/kanban/types';
@@ -101,7 +103,8 @@ assert.equal(readyCard.assignee, 'daily-helper');
 assert.equal(readyCard.priority, 2);
 assert.equal(readyCard.comment_count, 2);
 assert.equal(readyCard.attachment_count, 1, 'demo fills the additive attachment count');
-assert.deepEqual(readyCard.link_counts, { parents: 0, children: 0 });
+assert.deepEqual(readyCard.link_counts, { parents: 1, children: 0 });
+assert.deepEqual(readyCard.progress, null);
 assert.deepEqual(readyCard.progress, null);
 assert.equal(readyCard.latest_summary, null);
 assert(readyCard.age?.created_age_seconds != null);
@@ -139,6 +142,8 @@ assert(scheduledCard.scheduled_until != null && scheduledCard.scheduled_until > 
 const doneCard = board.columns.find((c) => c.name === 'done')!.tasks[0]!;
 assert.equal(doneCard.assignee, 'daily-helper');
 assert.equal(doneCard.result, '第12号を基地のチャットと朝のたよりに配信しました。');
+assert.deepEqual(doneCard.link_counts, { parents: 0, children: 1 });
+assert.deepEqual(doneCard.progress, { done: 0, total: 1 });
 assert.equal(doneCard.comment_count, 2);
 assert.equal(doneCard.attachment_count, 1);
 
@@ -590,6 +595,298 @@ let editId = '';
   const filtered = (await raw('/api/plugins/kanban/tasks/t_f6a7b8c9?board=default&run_state_type=status&run_state_name=running')
     .json()) as { runs: unknown[] };
   assert.equal(filtered.runs.length, 1);
+}
+
+// ---------------------------------------------------------------- comments (Phase 2)
+
+{
+  const before = await api.fetchBoard();
+  const res = await api.addComment('t_c3d4e5f6', '  確認お願いします  ');
+  assert.deepEqual(res, { ok: true });
+  const detail = await api.fetchTask('t_c3d4e5f6');
+  assert.equal(detail.comments.length, 2);
+  const comment = detail.comments.at(-1)!;
+  assert.equal(comment.body, '確認お願いします');
+  assert.equal(comment.author, 'demo');
+  const event = detail.events.at(-1)!;
+  assert.equal(event.kind, 'commented');
+  assert.deepEqual(event.payload, { author: 'demo', len: '確認お願いします'.length });
+  const after = await api.fetchBoard();
+  assert(after.latest_event_id > before.latest_event_id, 'comment advances latest_event_id');
+  assert.equal(after.latest_event_id, event.id);
+  assert.equal(findCard(after.columns, 't_c3d4e5f6')?.comment_count, 2);
+
+  await assert.rejects(api.addComment('t_c3d4e5f6', '   '), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 400 && /コメントを入力してください/.test(e.message));
+  assert.equal((await api.fetchBoard()).latest_event_id, after.latest_event_id);
+  await assert.rejects(api.addComment('t_missing', 'メモ'), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 404 && /task t_missing not found/.test(e.detail ?? ''));
+  assert.throws(() => raw('/api/plugins/kanban/tasks/t_c3d4e5f6/comments?board=default', {
+    method: 'POST', body: JSON.stringify({ body: '  ' }),
+  }), (e: unknown) => (e as { status?: number; detail?: string }).status === 400
+    && (e as { detail?: string }).detail === 'body is required');
+  assert.throws(() => raw('/api/plugins/kanban/tasks/t_missing/comments?board=default', {
+    method: 'POST', body: JSON.stringify({ body: 'x' }),
+  }), (e: unknown) => (e as { status?: number; detail?: string }).status === 404
+    && (e as { detail?: string }).detail === 'task t_missing not found');
+  // Author fallback (loopback) keeps a client-supplied author when present.
+  assert.deepEqual((await raw('/api/plugins/kanban/tasks/t_b2c3d4e5/comments?board=default', {
+    method: 'POST', body: JSON.stringify({ body: '作者つき', author: ' ルナ ' }),
+  })).status, 200);
+  const rawDetail = await raw('/api/plugins/kanban/tasks/t_b2c3d4e5?board=default').json() as {
+    comments: Array<{ author: string; body: string }>;
+  };
+  assert.equal(rawDetail.comments.at(-1)?.author, 'ルナ');
+  assert.equal(rawDetail.comments.at(-1)?.body, '作者つき');
+}
+
+// ---------------------------------------------------------------- links (Phase 2)
+
+function manualTimer() {
+  let seq = 0;
+  const pending = new Map<number, { fn: () => void; ms: number }>();
+  const timer: KanbanTimer = {
+    set(fn, ms) { const id = ++seq; pending.set(id, { fn, ms }); return id; },
+    clear(handle) { pending.delete(handle as number); },
+  };
+  return {
+    timer,
+    pending,
+    run() {
+      const first = pending.entries().next();
+      if (first.done) return false;
+      const [id, entry] = first.value;
+      pending.delete(id);
+      entry.fn();
+      return true;
+    },
+  };
+}
+
+{
+  const linkTimer = manualTimer();
+  const linkApi = createKanbanApi(client, { board: 'library', timer: linkTimer.timer });
+  // Self-link / missing task / running child: server 400s mapped to KanbanLinkError with JA copy.
+  await assert.rejects(linkApi.addLink('t_1a2b3c4d', 't_1a2b3c4d'), (e: unknown) =>
+    e instanceof KanbanLinkError && e.reason === 'self' && e.status === 400 && /タスク自身/.test(e.message));
+  await assert.rejects(linkApi.addLink('t_1a2b3c4d', 't_missing'), (e: unknown) =>
+    e instanceof KanbanLinkError && e.reason === 'missing-task' && e.status === 400 && /t_missing/.test(e.message));
+  await assert.rejects(linkApi.addLink('t_1a2b3c4d', 't_9a8b7c6d'), (e: unknown) =>
+    e instanceof KanbanLinkError && e.reason === 'missing-task');
+  assert.equal(linkTimer.pending.size, 0, 'failed links never nudge the dispatcher');
+
+  // Running-child refusal shape (checked on a fresh raw demo backend whose seeded running card is live).
+  assert.throws(() => raw('/api/plugins/kanban/links?board=default', {
+    method: 'POST', body: JSON.stringify({ parent_id: 't_e5f6a7b8', child_id: 't_f6a7b8c9' }),
+  }), (e: unknown) => (e as { status?: number; detail?: string }).status === 400
+    && (e as { detail?: string }).detail === 'cannot link t_e5f6a7b8 -> t_f6a7b8c9: child is already running');
+
+  // Create two ready cards, link parent -> child (gated: ready child demotes to todo).
+  const parent = await libraryApi.createTask({ title: '依存関係の親', stage: 'ready' });
+  const child = await libraryApi.createTask({ title: '依存関係の子', stage: 'ready' });
+  const parentId = parent.task.id, childId = child.task.id;
+  const beforeLinkBoard = await linkApi.fetchBoard();
+  const added = await linkApi.addLink(parentId, childId);
+  assert.deepEqual(added, { ok: true, gated: true });
+  const childDetail = await linkApi.fetchTask(childId);
+  assert.equal(childDetail.task.status, 'todo', 'open parent demotes a ready child');
+  assert.deepEqual(childDetail.links, { parents: [parentId], children: [] });
+  assert.deepEqual(childDetail.link_tasks, [{ id: parentId, title: '依存関係の親', status: 'ready' }]);
+  assert.equal(childDetail.events.at(-2)?.kind, 'dependency_wait');
+  assert.deepEqual(childDetail.events.at(-2)?.payload, {
+    reason: 'parent_not_done', demoted: true, parent: parentId,
+  });
+  assert.equal(childDetail.events.at(-1)?.kind, 'linked');
+  assert.deepEqual(childDetail.events.at(-1)?.payload, { parent: parentId, child: childId });
+  const parentDetail = await linkApi.fetchTask(parentId);
+  assert.deepEqual(parentDetail.links, { parents: [], children: [childId] });
+  assert.deepEqual(parentDetail.child_results?.map((c) => [c.id, c.status, c.result]), [[childId, 'todo', null]]);
+  const afterLinkBoard = await linkApi.fetchBoard();
+  assert(afterLinkBoard.latest_event_id > beforeLinkBoard.latest_event_id, 'linked + dependency_wait events advance');
+  assert.equal(afterLinkBoard.latest_event_id, childDetail.events.at(-1)?.id);
+  assert.equal(linkTimer.pending.size, 1, 'link add nudges the dispatcher');
+  assert.equal([...linkTimer.pending.values()][0]?.ms, 400);
+  assert(linkTimer.run());
+  await Bun.sleep(0);
+  assert.equal(linkTimer.pending.size, 0);
+
+  // Duplicate link is idempotent on the real server (INSERT OR IGNORE + linked event).
+  const duplicate = await linkApi.addLink(parentId, childId);
+  assert.deepEqual(duplicate, { ok: true, gated: false });
+  assert.equal((await linkApi.fetchTask(childId)).links.parents.length, 1);
+  assert.equal(linkTimer.pending.size, 1);
+  assert(linkTimer.run());
+  await Bun.sleep(0);
+
+  // Cycle: child -> parent would create a cycle (400, no edge, no event).
+  const beforeCycle = await linkApi.fetchTask(parentId);
+  await assert.rejects(linkApi.addLink(childId, parentId), (e: unknown) =>
+    e instanceof KanbanLinkError && e.reason === 'cycle' && e.status === 400 && /循環/.test(e.message));
+  const afterCycle = await linkApi.fetchTask(parentId);
+  assert.equal(afterCycle.links.parents.length, beforeCycle.links.parents.length);
+  assert.equal(afterCycle.events.length, beforeCycle.events.length, 'failed cycle link records no event');
+  assert.equal(linkTimer.pending.size, 0);
+
+  // Remove the edge: child promotes back to ready, unlinked event, dispatcher nudge.
+  const beforeRemoveBoard = await linkApi.fetchBoard();
+  assert.deepEqual(await linkApi.removeLink(parentId, childId), { ok: true });
+  const unlinked = await linkApi.fetchTask(childId);
+  assert.equal(unlinked.task.status, 'ready');
+  assert.deepEqual(unlinked.links, { parents: [], children: [] });
+  assert.equal(unlinked.events.at(-2)?.kind, 'unlinked');
+  assert.deepEqual(unlinked.events.at(-2)?.payload, { parent: parentId, child: childId });
+  assert.equal(unlinked.events.at(-1)?.kind, 'promoted', 'recompute_ready promotes the unblocked child');
+  const afterRemoveBoard = await linkApi.fetchBoard();
+  assert(afterRemoveBoard.latest_event_id > beforeRemoveBoard.latest_event_id);
+  assert.equal(afterRemoveBoard.latest_event_id, unlinked.events.at(-1)?.id);
+  assert.equal(linkTimer.pending.size, 1);
+  assert(linkTimer.run());
+  await Bun.sleep(0);
+  // Removing a missing edge answers ok:false without an event.
+  const beforeMissingRemove = (await linkApi.fetchBoard()).latest_event_id;
+  assert.deepEqual(await linkApi.removeLink(parentId, childId), { ok: false });
+  assert.equal((await linkApi.fetchBoard()).latest_event_id, beforeMissingRemove);
+  assert.equal(linkTimer.pending.size, 1, 'endpoint success still nudges');
+
+  // Cleanup created cards.
+  linkApi.dispose();
+  await Bun.sleep(0);
+  await libraryApi.deleteTask(childId);
+  await libraryApi.deleteTask(parentId);
+}
+
+// ---------------------------------------------------------------- attachments (Phase 2)
+
+{
+  const reviewDetail = await api.fetchTask('t_c3d4e5f6');
+  const seeded = reviewDetail.attachments[0]!;
+  assert.equal(seeded.filename, '観測記録.md');
+  const downloaded = await api.downloadAttachment(seeded);
+  assert.equal(downloaded.name, '観測記録.md');
+  assert.equal(downloaded.mime, 'text/markdown');
+  assert.equal(downloaded.size, seeded.size);
+  assert.equal(downloaded.saveOnly, false);
+  assert.match(new TextDecoder().decode(downloaded.bytes), /ほうき星の観測記録/);
+  assert.deepEqual((await api.fetchAttachments('t_c3d4e5f6')).map((a) => a.id), [seeded.id]);
+  // Raw GET /attachments/{id} mirrors FileResponse headers/bytes.
+  const rawDownload = await raw(`/api/plugins/kanban/attachments/${seeded.id}?board=default`);
+  assert.equal(rawDownload.headers.get('content-type'), 'text/markdown');
+  assert.match(rawDownload.headers.get('content-disposition') ?? '', /^attachment; filename="attachment"; filename\*=UTF-8''%E8%A6%B3%E6%B8%AC%E8%A8%98%E9%8C%B2\.md$/);
+  assert.deepEqual(new Uint8Array(await rawDownload.arrayBuffer()), downloaded.bytes);
+  assert.throws(() => raw('/api/plugins/kanban/attachments/999999?board=default'), (e: unknown) =>
+    (e as { status?: number; detail?: string }).status === 404 && (e as { detail?: string }).detail === 'attachment not found');
+
+  // Scheduled card was enriched with a downloadable small file.
+  const scheduledFiles = await api.fetchAttachments('t_d4e5f6a7');
+  assert.equal(scheduledFiles.length, 1);
+  assert.equal(scheduledFiles[0]!.filename, '点検チェックリスト.txt');
+  assert.match(new TextDecoder().decode((await api.downloadAttachment(scheduledFiles[0]!)).bytes), /冷却水/);
+
+  // Upload (multipart `file` field) through the demo; source path is sanitized.
+  const beforeUpload = await api.fetchBoard();
+  const content = new TextEncoder().encode('確認しました');
+  const uploaded = await api.uploadAttachment('t_c3d4e5f6', {
+    filename: '../確認メモ.txt', contentType: 'text/plain', bytes: content,
+  });
+  assert.equal(uploaded.filename, '確認メモ.txt');
+  assert.match(uploaded.content_type ?? '', /^text\/plain/);
+  assert.equal(uploaded.size, content.byteLength);
+  assert.equal(uploaded.uploaded_by, 'demo');
+  assert.equal(uploaded.stored_path, '/demo/attachments/t_c3d4e5f6/確認メモ.txt');
+  const detailAfterUpload = await api.fetchTask('t_c3d4e5f6');
+  const afterUpload = await api.fetchBoard();
+  assert(afterUpload.latest_event_id > beforeUpload.latest_event_id);
+  assert.equal(afterUpload.latest_event_id, detailAfterUpload.events.at(-1)?.id);
+  assert.equal(detailAfterUpload.attachments.length, 2);
+  assert.equal(detailAfterUpload.events.at(-1)?.kind, 'attached');
+  assert.deepEqual(detailAfterUpload.events.at(-1)?.payload, {
+    filename: '確認メモ.txt', size: content.byteLength, by: 'demo',
+  });
+  assert.equal(new TextDecoder().decode((await api.downloadAttachment(uploaded)).bytes), '確認しました');
+
+  // Filename collision gets the server's ` (1)` suffix.
+  const second = await api.uploadAttachment('t_c3d4e5f6', {
+    filename: '確認メモ.txt', contentType: 'text/plain', bytes: new TextEncoder().encode('2'),
+  });
+  assert.equal(second.filename, '確認メモ (1).txt');
+
+  // Delete removes metadata + bytes, records attachment_removed, advances latest_event_id.
+  const beforeDelete = (await api.fetchBoard()).latest_event_id;
+  assert.deepEqual(await api.deleteAttachment(uploaded.id), { ok: true, id: uploaded.id });
+  const detailAfterDelete = await api.fetchTask('t_c3d4e5f6');
+  const afterDelete = await api.fetchBoard();
+  assert(afterDelete.latest_event_id > beforeDelete);
+  assert.equal(afterDelete.latest_event_id, detailAfterDelete.events.at(-1)?.id);
+  assert.equal(detailAfterDelete.attachments.some((a) => a.id === uploaded.id), false);
+  assert.equal(detailAfterDelete.events.at(-1)?.kind, 'attachment_removed');
+  assert.deepEqual(detailAfterDelete.events.at(-1)?.payload, { filename: '確認メモ.txt' });
+  await assert.rejects(api.downloadAttachment(uploaded), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 404 && /添付ファイルが見つかりません/.test(e.message));
+
+  // Refusals mirror the server shapes: invalid filename 400, missing task 404, missing attachment 404.
+  await assert.rejects(api.uploadAttachment('t_c3d4e5f6', { filename: '...', bytes: new Uint8Array([1]) }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 400 && /添付ファイル名が不正/.test(e.message));
+  await assert.rejects(api.uploadAttachment('t_missing', { filename: 'a.txt', bytes: new Uint8Array([1]) }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 404 && /task t_missing not found/.test(e.detail ?? ''));
+  await assert.rejects(api.deleteAttachment(999999), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 404 && /attachment not found/.test(e.detail ?? ''));
+  await assert.rejects(Promise.resolve(raw('/api/plugins/kanban/tasks/t_c3d4e5f6/attachments?board=default', {
+    method: 'POST', body: new FormData(),
+  })), (e: unknown) => (e as { status?: number; detail?: string }).status === 400
+    && (e as { detail?: string }).detail === 'file is required');
+  // React Native's FormData exposes `_parts`/`getParts()` but no `get()`; the demo runs before the
+  // native fetch serializer, so uploads from the device demo use that shape.
+  {
+    const rnBytes = new TextEncoder().encode('rn upload');
+    const rnForm = {
+      _parts: [['file', { name: 'rn-upload.txt', type: 'text/plain', bytes: async () => rnBytes }]],
+      getParts: () => [],
+    } as unknown as FormData;
+    const res = await raw('/api/plugins/kanban/tasks/t_c3d4e5f6/attachments?board=default', { method: 'POST', body: rnForm });
+    const payload = await res.json() as { attachment: { id: number; filename: string; content_type: string | null; size: number } };
+    assert.equal(payload.attachment.filename, 'rn-upload.txt');
+    assert.equal(payload.attachment.size, rnBytes.byteLength);
+    const downloaded = await raw(`/api/plugins/kanban/attachments/${payload.attachment.id}?board=default`);
+    assert.equal(await downloaded.text(), 'rn upload');
+  }
+  // Unsafe attachment id segment is a 404 in the demo router.
+  assert.throws(() => raw('/api/plugins/kanban/attachments/not-a-number?board=default'), (e: unknown) =>
+    (e as { status?: number }).status === 404);
+
+  // Deleting a card removes its attachment blobs too.
+  const temp = await api.createTask({ title: '添付削除テスト', stage: 'ready' });
+  const tempAtt = await api.uploadAttachment(temp.task.id, { filename: 'temp.txt', bytes: new TextEncoder().encode('x') });
+  assert.equal((await api.fetchAttachments(temp.task.id)).length, 1);
+  await api.deleteTask(temp.task.id);
+  await assert.rejects(api.downloadAttachment(tempAtt), (e: unknown) => e instanceof KanbanRequestError && e.status === 404);
+}
+
+// ---------------------------------------------------------------- demo: WS unavailable → polling
+
+{
+  assert.equal(await mintKanbanPluginTicket(client), null, 'demo reports plugin sockets unavailable');
+  const clock = manualTimer();
+  const calls: string[] = [];
+  const controller = createKanbanEvents({
+    target: () => ({ origin: 'https://demo.hermate.invalid', account: 'demo', profile: '', board: 'default' }),
+    fetchLatestEventId: async () => (await api.fetchBoard()).latest_event_id,
+    mintTicket: () => mintKanbanPluginTicket(client),
+    onChange: (ctx) => { calls.push(ctx.reason); },
+    timer: clock.timer,
+    connectTimeoutMs: 0,
+  });
+  controller.setActive(true);
+  await Bun.sleep(0);
+  assert.deepEqual(calls, ['activate']);
+  assert.equal(controller.status(), 'polling');
+  assert.deepEqual([...clock.pending.values()].map((entry) => entry.ms), [30_000]);
+  const before = (await api.fetchBoard()).latest_event_id;
+  await api.addComment('t_b2c3d4e5', 'ポーリング確認');
+  assert((await api.fetchBoard()).latest_event_id > before);
+  assert(clock.run());
+  assert.deepEqual(calls, ['activate', 'poll']);
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
 }
 
 // Existing demo endpoints still work alongside the Kanban routes.

@@ -5,7 +5,6 @@
 // connection is read-only (test guard); 409s show the parsed reason + blockers
 // and refetch the latest task; every write nudges the dispatcher via the API layer.
 import * as Clipboard from 'expo-clipboard';
-import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,6 +36,11 @@ import {
 } from './kanban-logic';
 import { BriefField, ChoiceRow, KanbanLoading, OptionChip, PriorityStepper, SectionTitle, StageChip, useAgentName } from './parts';
 import { StageMoveSheet } from './StageMoveSheet';
+import { TaskAttachments } from './TaskAttachments';
+import { TaskChildResults } from './TaskChildResults';
+import { TaskComments } from './TaskComments';
+import { TaskLinks } from './TaskLinks';
+import { useKanbanSync } from './use-kanban-sync';
 
 type LoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
 
@@ -71,6 +75,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const [editOpen, setEditOpen] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editBody, setEditBody] = useState('');
+  const [editBase, setEditBase] = useState<{ title: string; body: string } | null>(null);
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
@@ -82,6 +87,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const [priorityError, setPriorityError] = useState<string | null>(null);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [ovDraft, setOvDraft] = useState<KanbanOverrideDraft>({ model: '', provider: '', effort: '' });
+  const [ovBase, setOvBase] = useState<Pick<KanbanTask, 'model_override' | 'provider_override' | 'reasoning_effort'> | null>(null);
   const [ovBusy, setOvBusy] = useState(false);
   const [ovError, setOvError] = useState<string | null>(null);
   const [modelOptions, setModelOptions] = useState<KanbanModelProvider[] | null>(null);
@@ -95,9 +101,10 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const readOnly = guardReadOnly || !kanbanWritable(snap);
   const task = detail?.task ?? null;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isCurrent?: () => boolean) => {
     if (!connected) return;
     const n = ++seq.current;
+    const valid = () => n === seq.current && (!isCurrent || isCurrent());
     try {
       const [detailRes, workflowRes, profilesRes, assigneesRes] = await Promise.allSettled([
         api.fetchTask(taskId),
@@ -105,7 +112,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         api.fetchProfiles(),
         api.fetchAssignees(),
       ]);
-      if (n !== seq.current) return;
+      if (!valid()) return;
       if (detailRes.status === 'rejected') throw detailRes.reason;
       detailRef.current = detailRes.value;
       setDetail(detailRes.value);
@@ -115,7 +122,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
       setError(null);
       setState('ready');
     } catch (e) {
-      if (n !== seq.current) return;
+      if (!valid()) return;
       const err = toKanbanError(e);
       setError(err);
       if (err.kind === 'read-only') setGuardReadOnly(true);
@@ -149,18 +156,26 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     setActionError(null);
     setMoveOpen(false);
     setEditOpen(false);
+    setEditBase(null);
     setAssigneeOpen(false);
     setPriorityOpen(false);
     setOverrideOpen(false);
+    setOvBase(null);
     setDeleteAsk(false);
     modelOptionsRef.current = null;
     setModelOptions(null);
     setModelOptionsError(null);
   }, [taskId, board]);
 
-  useFocusEffect(useCallback(() => {
-    if (connected) void load();
-  }, [connected, load]));
+  // One controller for the open task detail; while this screen is focused the
+  // board underneath is blurred and holds no active socket/polling loop.
+  useKanbanSync({
+    api,
+    board: board ?? '',
+    profile: route.params.profile,
+    enabled: connected,
+    onChange: (isCurrent) => load(isCurrent),
+  });
 
   const handleWriteError = useCallback((e: unknown) => {
     const err = toKanbanError(e);
@@ -171,6 +186,17 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     }
     return err;
   }, [load]);
+
+  const refreshDetail = useCallback(async () => { await load(); }, [load]);
+  const openTask = useCallback((id: string) => {
+    const params = route.params;
+    navigation.push('KanbanTask', {
+      taskId: id,
+      ...(params.board ? { board: params.board } : {}),
+      ...(params.profile ? { profile: params.profile } : {}),
+      ...(params.assignee ? { assignee: params.assignee } : {}),
+    });
+  }, [navigation, route.params]);
 
   const applyPatch = useCallback(async (patch: KanbanTaskPatch) => {
     try {
@@ -222,8 +248,10 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
 
   const openEdit = () => {
     if (!task) return;
-    setEditTitle(task.title);
-    setEditBody(task.body ?? '');
+    const base = { title: task.title, body: task.body ?? '' };
+    setEditBase(base);
+    setEditTitle(base.title);
+    setEditBody(base.body);
     setEditError(null);
     setEditOpen(true);
   };
@@ -231,7 +259,10 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const saveEdit = async () => {
     if (!task || editBusy) return;
     if (!editTitle.trim()) { setEditError('タイトルを入力してください'); return; }
-    const patch = titleBodyPatch(task, { title: editTitle, body: editBody });
+    // Compare against the values captured when the editor opened: a realtime
+    // refresh while typing must not send untouched fields back with stale values.
+    const base = editBase ?? { title: task.title, body: task.body ?? '' };
+    const patch = titleBodyPatch(base, { title: editTitle, body: editBody });
     if (!Object.keys(patch).length) { setEditOpen(false); return; }
     setEditBusy(true);
     setEditError(null);
@@ -293,7 +324,13 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
 
   const openOverrides = () => {
     if (!task) return;
-    setOvDraft(overrideDraftFromTask(task));
+    const base = {
+      model_override: task.model_override ?? null,
+      provider_override: task.provider_override ?? null,
+      reasoning_effort: task.reasoning_effort ?? null,
+    };
+    setOvBase(base);
+    setOvDraft(overrideDraftFromTask(base));
     setOvError(null);
     setOverrideOpen(true);
     void loadModelOptions();
@@ -307,7 +344,9 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
       setOvError('プロバイダーを指定するときはモデルも選んでください');
       return;
     }
-    const patch = overridePatch(task, ovDraft);
+    // Same base-at-open rule as the title/body editor: only fields the person
+    // changed are sent, so a realtime refresh cannot revert others' edits.
+    const patch = overridePatch(ovBase ?? task, ovDraft);
     if (!Object.keys(patch).length) { setOverrideOpen(false); return; }
     setOvBusy(true);
     setOvError(null);
@@ -454,6 +493,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
           <MetaRow label="親タスク" value={`${parentsCount} 件`} />
           <MetaRow label="子タスク" value={`${childrenCount} 件`} />
           <MetaRow label="コメント" value={`${commentCount} 件`} />
+          <MetaRow label="添付" value={`${detail?.attachments?.length ?? task.attachment_count ?? 0} 件`} />
         </Card>
 
         <View style={{ gap: 8, paddingHorizontal: 2 }}>
@@ -464,6 +504,42 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>説明はありません。</Text>
           )}
         </View>
+
+        <TaskLinks
+          task={task}
+          detail={detail!}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onOpenTask={openTask}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        <TaskChildResults childResults={detail?.child_results ?? []} workflow={workflow} />
+
+        <TaskComments
+          task={task}
+          comments={detail?.comments ?? []}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        <TaskAttachments
+          task={task}
+          attachments={detail?.attachments ?? []}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
 
         {canWrite ? (
           <View style={{ marginTop: 2, gap: 4 }}>
@@ -515,7 +591,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const modelChoices = filteredProviders.flatMap((p) => p.models.map((model) => ({ key: `${p.slug}:${model}`, label: model, model, provider: p.slug })));
   const extraModel = ovDraft.model && !modelChoices.some((m) => m.model === ovDraft.model) ? ovDraft.model : '';
   const ovInvalid = !!ovDraft.provider.trim() && !ovDraft.model.trim();
-  const ovChanged = !!task && Object.keys(overridePatch(task, ovDraft)).length > 0;
+  const ovCompare = ovBase ?? task;
+  const ovChanged = !!ovCompare && Object.keys(overridePatch(ovCompare, ovDraft)).length > 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -604,7 +681,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
                 onPress={() => setOvDraft((d) => ({ ...d, model: '', provider: '' }))} />
               {extraModel ? (
                 <OptionChip label={`${extraModel}（現在）`} on={ovDraft.model === extraModel}
-                  onPress={() => setOvDraft((d) => ({ ...d, model: extraModel, provider: (task?.provider_override ?? '').trim() }))} />
+                  onPress={() => setOvDraft((d) => ({ ...d, model: extraModel, provider: (ovCompare?.provider_override ?? '').trim() }))} />
               ) : null}
               {modelChoices.map((m) => (
                 <OptionChip key={m.key} label={m.label} on={ovDraft.model === m.model}

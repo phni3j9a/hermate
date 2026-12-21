@@ -5,13 +5,19 @@
 // Board switching never calls the server-wide `/boards/{slug}/switch`; every request
 // carries `?board=<slug>` (the selected board) instead.
 import type { HermesClient } from '../transport/client';
+import type { Download } from '../artifacts/download';
+import { safeName, saveOnly } from '../artifacts/refs';
 import { buildScheduleBlockReason } from './schedule';
+import { canCommentAndRequeue } from './workflow';
 import type {
-  KanbanAssignee, KanbanBoard, KanbanBoardsResponse, KanbanDeleted, KanbanDispatchResult,
-  KanbanModelProvider, KanbanOrchestration, KanbanProfile, KanbanProject, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+  KanbanAssignee, KanbanAttachment, KanbanAttachmentDeleteResult, KanbanAttachmentUploadResult,
+  KanbanAttachmentsResponse, KanbanBoard, KanbanBoardsResponse, KanbanCommentResult, KanbanDeleted,
+  KanbanDispatchResult, KanbanLinkDeleteResult, KanbanLinkResult, KanbanModelProvider, KanbanOrchestration,
+  KanbanProfile, KanbanProject, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
 } from './types';
 
-export type KanbanClient = Pick<HermesClient, 'getSnapshot' | 'requestJson'>;
+export type KanbanClient = Pick<HermesClient, 'getSnapshot' | 'requestJson'>
+  & Partial<Pick<HermesClient, 'requestHttp'>>;
 
 const KANBAN_BASE = '/api/plugins/kanban';
 
@@ -128,6 +134,57 @@ export class KanbanRequestError extends KanbanError {
   }
 }
 
+export type KanbanLinkErrorReason = 'self' | 'cycle' | 'missing-task' | 'child-running' | 'duplicate' | 'unknown';
+
+export interface KanbanLinkErrorCopy {
+  reason: KanbanLinkErrorReason;
+  message: string;
+}
+
+/** Map the server's link validation words (`kanban_db.link_tasks`) to a JA message + kind. */
+export function parseLinkErrorDetail(detail: string): KanbanLinkErrorCopy | null {
+  const raw = (detail ?? '').trim();
+  if (!raw) return null;
+  if (/^a task cannot depend on itself$/i.test(raw)) {
+    return { reason: 'self', message: 'タスク自身を親または子には設定できません' };
+  }
+  if (/would create a cycle/i.test(raw)) {
+    return { reason: 'cycle', message: '依存関係が循環するためリンクできません' };
+  }
+  const missing = /^unknown task\(s\):\s*([\s\S]+)$/i.exec(raw);
+  if (missing) {
+    return { reason: 'missing-task', message: `指定したタスクが見つかりません（${missing[1].trim()}）` };
+  }
+  if (/child is already running/i.test(raw)) {
+    return { reason: 'child-running', message: '実行中のタスクには依存関係を追加できません' };
+  }
+  if (/already linked|already exists|duplicate link/i.test(raw)) {
+    return { reason: 'duplicate', message: 'すでに同じ依存関係が設定されています' };
+  }
+  return null;
+}
+
+/** 400/409 dependency-edge refusal with a parsed reason and a ready-to-show JA message. */
+export class KanbanLinkError extends KanbanError {
+  readonly reason: KanbanLinkErrorReason;
+
+  constructor(message: string, reason: KanbanLinkErrorReason, status = 400, detail?: string) {
+    super(message, 'request', status, detail);
+    this.name = 'KanbanLinkError';
+    this.reason = reason;
+  }
+}
+
+function toLinkError(e: unknown): KanbanError {
+  const wrapped = e instanceof KanbanError ? e : toKanbanError(e);
+  if (wrapped instanceof KanbanLinkError) return wrapped;
+  if (wrapped.status === 400 || wrapped.status === 409) {
+    const parsed = parseLinkErrorDetail(wrapped.detail ?? '');
+    if (parsed) return new KanbanLinkError(parsed.message, parsed.reason, wrapped.status, wrapped.detail ?? wrapped.message);
+  }
+  return wrapped;
+}
+
 const isNoHttpSession = (e: unknown) =>
   (e as { message?: string } | null)?.message === 'No HTTP session'
   || (e as { message?: string } | null)?.message === 'Needs an HTTP session';
@@ -179,6 +236,33 @@ export interface CreateTaskBody {
   provider_override?: string;
   reasoning_effort?: string;
   project_id?: string;
+}
+
+export interface CommentBody {
+  body: string;
+  author?: string;
+}
+
+/** POST /tasks/{id}/comments body; blank comments are refused before hitting the server. */
+export function buildCommentBody(body: string, author?: string): CommentBody {
+  const text = (body ?? '').trim();
+  if (!text) throw new KanbanRequestError('コメントを入力してください', 400, 'body is required');
+  const out: CommentBody = { body: text };
+  const name = trimmed(author);
+  if (name) out.author = name;
+  return out;
+}
+
+export interface LinkBody {
+  parent_id: string;
+  child_id: string;
+}
+
+export function buildLinkBody(parentId: string, childId: string): LinkBody {
+  const parent = (parentId ?? '').trim();
+  const child = (childId ?? '').trim();
+  if (!parent || !child) throw new KanbanRequestError('親タスクと子タスクを指定してください');
+  return { parent_id: parent, child_id: child };
 }
 
 export interface UpdateTaskBody {
@@ -373,6 +457,257 @@ export function buildStatusPatch(status: string, opts: StatusPatchOptions = {}):
   return { status };
 }
 
+// ---------------------------------------------------------------- attachments
+
+/** Server cap (`KANBAN_ATTACHMENT_MAX_BYTES` in `kanban_db.py`): 25 MB. */
+export const KANBAN_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+export const KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE =
+  `添付ファイルが大きすぎます（${KANBAN_ATTACHMENT_MAX_BYTES / (1024 * 1024)} MB まで）`;
+
+export type KanbanAttachmentBytesInput = ArrayBuffer | ArrayBufferView | Uint8Array;
+export type KanbanAttachmentBytes = KanbanAttachmentBytesInput
+  | (() => KanbanAttachmentBytesInput | Promise<KanbanAttachmentBytesInput>);
+
+export interface KanbanAttachmentUpload {
+  filename: string;
+  contentType?: string;
+  /** Raw bytes, or a lazy reader such as `() => new File(uri).bytes()`. */
+  bytes: KanbanAttachmentBytes;
+  /** Loopback attribution only; a verified login overrides it server-side. */
+  uploadedBy?: string;
+}
+
+/** Minimal attachment descriptor needed by `fetchKanbanAttachment` (a full `KanbanAttachment` fits). */
+export interface KanbanAttachmentRef {
+  id: number;
+  filename: string;
+  content_type?: string | null;
+  size?: number;
+}
+
+async function resolveAttachmentBytes(input: KanbanAttachmentBytes): Promise<Uint8Array<ArrayBuffer>> {
+  const raw = typeof input === 'function' ? await input() : input;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw.slice(0));
+  if (ArrayBuffer.isView(raw)) {
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+    return copy;
+  }
+  throw new TypeError('attachment bytes must be binary data');
+}
+
+/** Browser-style multipart quoted-string escaping: keep UTF-8 raw, encode only delimiters. */
+function escapeMultipartFilename(name: string): string {
+  return name.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+}
+
+function multipartBoundary(): string {
+  const random = globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return `----HermateKanban${random.replace(/[^a-zA-Z0-9]/g, '')}`;
+}
+
+export interface KanbanMultipartFile {
+  body: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  boundary: string;
+}
+
+/**
+ * Serialize the `file` field (and optional `uploaded_by`) as a raw
+ * multipart/form-data body. Expo's FormData converter percent-encodes
+ * `filename`, and Starlette/python-multipart does not decode it, so device
+ * uploads would store `%E3%83%A1...` instead of the real UTF-8 name. Building
+ * the bytes like a browser keeps non-ASCII filenames intact.
+ */
+export function buildAttachmentMultipart(
+  filename: string,
+  contentType: string,
+  bytes: Uint8Array,
+  uploadedBy?: string,
+  boundary = multipartBoundary(),
+): KanbanMultipartFile {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const pushText = (value: string) => { chunks.push(encoder.encode(value)); };
+  const safeType = contentType.replace(/[\r\n]/g, '').trim() || 'application/octet-stream';
+  pushText(`--${boundary}\r\n`);
+  pushText(`Content-Disposition: form-data; name="file"; filename="${escapeMultipartFilename(filename)}"\r\n`);
+  pushText(`Content-Type: ${safeType}\r\n\r\n`);
+  chunks.push(bytes);
+  pushText('\r\n');
+  if (uploadedBy) {
+    pushText(`--${boundary}\r\n`);
+    pushText('Content-Disposition: form-data; name="uploaded_by"\r\n\r\n');
+    pushText(uploadedBy);
+    pushText('\r\n');
+  }
+  pushText(`--${boundary}--\r\n`);
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}`, boundary };
+}
+
+function toAttachmentWriteError(e: unknown): KanbanError {
+  const err = toKanbanError(e);
+  if (err instanceof KanbanRequestError) {
+    if (err.status === 413) return new KanbanRequestError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, 413, err.detail);
+    if (err.status === 400 && /invalid attachment filename/i.test(err.detail ?? '')) {
+      return new KanbanRequestError('添付ファイル名が不正です', 400, err.detail);
+    }
+  }
+  return err;
+}
+
+async function readBoundedBytes(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+  const tooLarge = () => new KanbanRequestError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, 413);
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > limit) throw tooLarge();
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > limit) throw tooLarge();
+    return bytes;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      size += value.byteLength;
+      if (size > limit) throw tooLarge();
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+/**
+ * Authenticated `GET /attachments/{id}` download into memory. The result has
+ * the same shape as `src/hermes/artifacts/download.ts`'s `Download`, so the UI
+ * can pass it to `cacheDownload` + `openExternal` / `saveLocal`
+ * (`src/features/artifacts/files.ts`).
+ */
+export async function fetchKanbanAttachment(
+  client: Pick<HermesClient, 'getSnapshot'> & Partial<Pick<HermesClient, 'requestHttp'>>,
+  board: string | null | undefined,
+  attachment: KanbanAttachmentRef,
+  opts: { signal?: AbortSignal } = {},
+): Promise<Download> {
+  if (client.getSnapshot().devAttach) throw new KanbanUnsupported('この接続ではファイルを取得できません');
+  const requestHttp = client.requestHttp;
+  if (typeof requestHttp !== 'function') throw new KanbanRequestError('この接続ではファイルを取得できません');
+  const path = boardPath(`${KANBAN_BASE}/attachments/${encodeURIComponent(String(attachment.id))}`, board);
+  let response: Response;
+  try {
+    response = await requestHttp.call(client, path, opts.signal ? { signal: opts.signal } : undefined);
+  } catch (e) {
+    const err = toKanbanError(e);
+    if (err instanceof KanbanRequestError && err.status === 404) {
+      throw new KanbanRequestError('添付ファイルが見つかりません', 404, err.detail);
+    }
+    throw err;
+  }
+  const bytes = await readBoundedBytes(response, KANBAN_ATTACHMENT_MAX_BYTES);
+  const name = safeName((attachment.filename ?? '').trim() || 'file');
+  const headerMime = (response.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase();
+  const declaredMime = (attachment.content_type ?? '').split(';', 1)[0]?.trim().toLowerCase();
+  const mime = headerMime || declaredMime || 'application/octet-stream';
+  return { bytes, name, mime, size: bytes.byteLength, saveOnly: saveOnly({ name, mime }) };
+}
+
+// ---------------------------------------------------------------- plugin socket ticket / events URL
+
+export const KANBAN_PLUGIN_ID = 'kanban';
+export const KANBAN_WS_PROTOCOL = 'hermes-plugin-v1';
+export const KANBAN_WS_TICKET_PREFIX = 'hermes-plugin-ticket.';
+export const KANBAN_EVENTS_PATH = '/api/plugins/kanban/events';
+/** Same-origin plugin ticket mint (`POST`, no profile = the connection's active profile). */
+export const KANBAN_SOCKET_TICKET_PATH = '/api/webapp/socket-ticket?socket=plugin&plugin=kanban';
+
+/** WebSocket URL for the board event stream: `ws(s)://<origin>/api/plugins/kanban/events?board=..&since=..`. */
+export function kanbanEventsUrl(origin: string, board?: string | null, since?: number | null): string {
+  const raw = (origin ?? '').trim().replace(/\/+$/, '');
+  if (!raw) throw new Error('origin is required');
+  const normalized = /^wss?:\/\//i.test(raw)
+    ? raw
+    : /^https?:\/\//i.test(raw) ? raw.replace(/^http/i, 'ws') : `wss://${raw}`;
+  const url = new URL(normalized);
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}${KANBAN_EVENTS_PATH}`;
+  url.hash = '';
+  const params = new URLSearchParams();
+  const slug = (board ?? '').trim();
+  if (slug) params.set('board', slug);
+  if (since !== undefined && since !== null && Number.isFinite(since)) {
+    params.set('since', String(Math.max(0, Math.trunc(since))));
+  }
+  url.search = params.toString();
+  return url.toString();
+}
+
+export function kanbanTicketProtocols(ticket: string): string[] {
+  const value = (ticket ?? '').trim();
+  if (!value) throw new Error('ticket is required');
+  return [KANBAN_WS_PROTOCOL, `${KANBAN_WS_TICKET_PREFIX}${value}`];
+}
+
+/** Ticket refusals that mean "this gateway cannot open plugin sockets" (stay on REST polling). */
+export function isKanbanTicketUnsupportedError(error: unknown): boolean {
+  if (error instanceof KanbanReadOnly || error instanceof KanbanUnsupported) return true;
+  const rec = (typeof error === 'object' && error ? error : {}) as { status?: unknown; message?: unknown };
+  if (rec.status === 400 || rec.status === 401 || rec.status === 403 || rec.status === 404 || rec.status === 405) return true;
+  const message = typeof rec.message === 'string' ? rec.message : String(error ?? '');
+  return /test authority required|no http session|needs an http session|デモモードでは利用できません|unsupported|not supported/i.test(message);
+}
+
+/**
+ * Mint a single-use plugin socket ticket through the normal authenticated HTTP
+ * path (`HermesClient.requestHttp`). Returns `null` when the gateway, the
+ * offline demo, or the TEST_PROFILE_ONLY write guard refuses the ticket — the
+ * events controller then falls back to REST polling without weakening the guard.
+ */
+export async function mintKanbanPluginTicket(
+  client: Pick<HermesClient, 'getSnapshot'> & Partial<Pick<HermesClient, 'requestHttp'>>,
+): Promise<string | null> {
+  const snap = client.getSnapshot();
+  if (snap.demo || snap.devAttach) return null;
+  const requestHttp = client.requestHttp;
+  if (typeof requestHttp !== 'function') return null;
+  let response: Response;
+  try {
+    response = await requestHttp.call(client, KANBAN_SOCKET_TICKET_PATH, { method: 'POST' });
+  } catch (e) {
+    if (isKanbanTicketUnsupportedError(e)) return null;
+    throw toKanbanError(e);
+  }
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object') return null;
+  const rec = payload as { ticket?: unknown; plugin?: unknown };
+  if (typeof rec.plugin === 'string' && rec.plugin !== KANBAN_PLUGIN_ID) return null;
+  const ticket = typeof rec.ticket === 'string' ? rec.ticket.trim() : '';
+  return ticket || null;
+}
+
 // ---------------------------------------------------------------- request plumbing
 
 interface RequestOptions {
@@ -463,6 +798,17 @@ export interface KanbanBoardOptions {
   tenant?: string;
 }
 
+export interface KanbanCommentRequeueResult {
+  /** The comment POST succeeded; a failed status move leaves it posted. */
+  commentPosted: true;
+  /** Task after the move to `ready` succeeded. */
+  task?: KanbanTask;
+  /** Status move error (e.g. 409 blockers); comment stays posted. */
+  error?: KanbanError;
+  /** Retry just the status move when `error` is set. */
+  retry?: () => Promise<KanbanTask>;
+}
+
 export interface KanbanApi {
   /** Currently selected board slug ('' = server's active board). */
   board(): string;
@@ -478,6 +824,25 @@ export interface KanbanApi {
   createTask(input: NewKanbanTaskInput): Promise<KanbanCreateResult>;
   patchTask(id: string, patch: KanbanTaskPatch): Promise<KanbanTask>;
   deleteTask(id: string): Promise<KanbanDeleted>;
+  /** Post a comment on a task; blank bodies are refused client-side. */
+  addComment(id: string, body: string, opts?: { author?: string }): Promise<KanbanCommentResult>;
+  /** Add a dependency edge `parent -> child`; nudges the dispatcher on success. */
+  addLink(parentId: string, childId: string): Promise<KanbanLinkResult>;
+  /** Remove a dependency edge; nudges the dispatcher on success. */
+  removeLink(parentId: string, childId: string): Promise<KanbanLinkDeleteResult>;
+  /** List a task's attachments (`GET /tasks/{id}/attachments`). */
+  fetchAttachments(taskId: string): Promise<KanbanAttachment[]>;
+  /** Multipart upload under the server's `file` field. */
+  uploadAttachment(taskId: string, upload: KanbanAttachmentUpload): Promise<KanbanAttachment>;
+  /** Authenticated download to bytes (pass to artifacts `cacheDownload` / view / save). */
+  downloadAttachment(attachment: KanbanAttachmentRef, opts?: { signal?: AbortSignal }): Promise<Download>;
+  deleteAttachment(attachmentId: number): Promise<KanbanAttachmentDeleteResult>;
+  /**
+   * Post a comment then move the task back to `ready` (PATCH + debounced
+   * dispatch). Pass `status` so non-requeueable states (notably `running`,
+   * which needs Phase 3 reclaim) are refused before posting.
+   */
+  commentAndRequeue(id: string, body: string, opts?: { status?: string | null }): Promise<KanbanCommentRequeueResult>;
   dispatch(options?: { dryRun?: boolean; max?: number }): Promise<KanbanDispatchResult>;
   /** Flush any pending debounced dispatch immediately (unmount / client swap). */
   dispose(): void;
@@ -514,15 +879,53 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
     pending.set(board, handle);
   };
 
-  const patchTask = async (id: string, patch: KanbanTaskPatch): Promise<KanbanTask> => {
-    const board = boardOf();
-    const body = buildPatchBody(patch);
+  const patchOnBoard = async (board: string, id: string, body: UpdateTaskBody): Promise<KanbanTask> => {
     const res = await request<{ task: KanbanTask | null }>(
       client, board, `/tasks/${encodeURIComponent(id)}`, jsonInit('PATCH', body),
     );
     if (!res || !res.task) throw new KanbanRequestError('task not found', 404, 'task not found');
     nudge(board);
     return res.task;
+  };
+
+  const patchTask = async (id: string, patch: KanbanTaskPatch): Promise<KanbanTask> => {
+    const board = boardOf();
+    return patchOnBoard(board, id, buildPatchBody(patch));
+  };
+
+  const addComment = async (id: string, body: string, opts: { author?: string } = {}): Promise<KanbanCommentResult> => {
+    const board = boardOf();
+    const payload = buildCommentBody(body, opts.author);
+    return request<KanbanCommentResult>(
+      client, board, `/tasks/${encodeURIComponent(id)}/comments`, jsonInit('POST', payload),
+    );
+  };
+
+  const addLink = async (parentId: string, childId: string): Promise<KanbanLinkResult> => {
+    const board = boardOf();
+    const body = buildLinkBody(parentId, childId);
+    try {
+      const res = await request<KanbanLinkResult>(client, board, '/links', jsonInit('POST', body));
+      nudge(board);
+      return { ok: true, gated: res?.gated === true };
+    } catch (e) {
+      throw toLinkError(e);
+    }
+  };
+
+  const removeLink = async (parentId: string, childId: string): Promise<KanbanLinkDeleteResult> => {
+    const board = boardOf();
+    const body = buildLinkBody(parentId, childId);
+    let res: KanbanLinkDeleteResult;
+    try {
+      res = await request<KanbanLinkDeleteResult>(client, board, '/links', { method: 'DELETE' }, {
+        query: { parent_id: body.parent_id, child_id: body.child_id },
+      });
+    } catch (e) {
+      throw toLinkError(e);
+    }
+    nudge(board);
+    return { ok: res?.ok === true };
   };
 
   return {
@@ -558,6 +961,87 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
     fetchTask: (id: string) =>
       request<KanbanTaskDetail>(client, boardOf(), `/tasks/${encodeURIComponent(id)}`),
     patchTask,
+    addComment,
+    addLink,
+    removeLink,
+    fetchAttachments: async (taskId: string) => {
+      const res = await request<KanbanAttachmentsResponse>(
+        client, boardOf(), `/tasks/${encodeURIComponent(taskId)}/attachments`,
+      );
+      return emptyList<KanbanAttachment>(res?.attachments);
+    },
+    uploadAttachment: async (taskId: string, upload: KanbanAttachmentUpload) => {
+      const board = boardOf();
+      const filename = (upload?.filename ?? '').trim();
+      if (!filename) throw new KanbanRequestError('添付ファイル名がありません', 400);
+      const contentType = trimmed(upload.contentType) ?? 'application/octet-stream';
+      const bytes = await resolveAttachmentBytes(upload.bytes);
+      if (bytes.byteLength > KANBAN_ATTACHMENT_MAX_BYTES) {
+        throw new KanbanRequestError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, 413);
+      }
+      const uploadedBy = trimmed(upload.uploadedBy);
+      const multipart = buildAttachmentMultipart(filename, contentType, bytes, uploadedBy);
+      let res: KanbanAttachmentUploadResult;
+      try {
+        res = await request<KanbanAttachmentUploadResult>(
+          client, board, `/tasks/${encodeURIComponent(taskId)}/attachments`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': multipart.contentType },
+            body: multipart.body,
+          },
+        );
+      } catch (e) {
+        throw toAttachmentWriteError(e);
+      }
+      if (!res || !res.attachment) throw new KanbanRequestError('添付ファイルを登録できませんでした');
+      return res.attachment;
+    },
+    downloadAttachment: async (attachment, opts = {}) => {
+      const board = boardOf();
+      return fetchKanbanAttachment(client, board, attachment, opts);
+    },
+    deleteAttachment: async (attachmentId: number) => {
+      if (!Number.isFinite(attachmentId)) throw new KanbanRequestError('添付ファイル ID が不正です');
+      const board = boardOf();
+      return request<KanbanAttachmentDeleteResult>(
+        client, board, `/attachments/${encodeURIComponent(String(Math.trunc(attachmentId)))}`, { method: 'DELETE' },
+      );
+    },
+    commentAndRequeue: async (id, body, opts = {}) => {
+      const board = boardOf();
+      const status = opts.status;
+      if (status !== undefined && status !== null && !canCommentAndRequeue(status)) {
+        throw new KanbanRequestError(
+          status.trim() === 'running'
+            ? '実行中のタスクは再キューできません（ワーカーの再実行は未対応です）'
+            : 'この状態のタスクは再キューできません',
+          400,
+        );
+      }
+      const payload = buildCommentBody(body);
+      await request<KanbanCommentResult>(
+        client, board, `/tasks/${encodeURIComponent(id)}/comments`, jsonInit('POST', payload),
+      );
+      const result: KanbanCommentRequeueResult = { commentPosted: true };
+      const moveBody = buildStatusPatch('ready');
+      try {
+        result.task = await patchOnBoard(board, id, moveBody);
+      } catch (e) {
+        result.error = toKanbanError(e);
+        // Re-read the server status first: PATCHing `ready` over a task a worker
+        // claimed meanwhile would stop that live run.
+        result.retry = async () => {
+          const latest = await request<KanbanTaskDetail>(client, board, `/tasks/${encodeURIComponent(id)}`);
+          const now = latest?.task?.status;
+          if (typeof now !== 'string' || !canCommentAndRequeue(now)) {
+            throw new KanbanRequestError('タスクの状態が変わったため再キューを中止しました', 409);
+          }
+          return patchOnBoard(board, id, moveBody);
+        };
+      }
+      return result;
+    },
     createTask: async (input) => {
       const board = boardOf();
       const desiredStage = input.stage !== undefined ? input.stage : input.triage === true ? 'triage' : undefined;

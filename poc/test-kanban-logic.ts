@@ -2,9 +2,13 @@
 // POST/PATCH body builders, and per-connection/profile/board scoping; no React Native.
 import assert from 'node:assert/strict';
 import {
-  allowedTargets, canMove, DEFAULT_WORKFLOW, fallbackWorkflow, isStage, normalizeWorkflow, STAGE_COPY,
-  stageHelp, stageIcon, stageLabel,
+  allowedTargets, canCommentAndRequeue, canMove, DEFAULT_WORKFLOW, fallbackWorkflow, isStage, normalizeWorkflow,
+  STAGE_COPY, stageHelp, stageIcon, stageLabel,
 } from '../src/hermes/kanban/workflow';
+import {
+  filterLinkCandidates, formatAttachmentSize, linkAncestors, linkDescendants, matchesTaskQuery,
+} from '../src/features/kanban/kanban-logic';
+import type { KanbanTask } from '../src/hermes/kanban/types';
 import {
   buildScheduleBlockReason, formatLocalIso, parseScheduledMarker, parseUntilIso, scheduledUntilFromReason,
 } from '../src/hermes/kanban/schedule';
@@ -380,6 +384,100 @@ assert.deepEqual(buildReasoningPatch(' none '), { reasoning_effort: 'none' });
   assert.equal(await loadKanbanBoard(storage, snap, 'default'), 'default');
   map.set(kanbanFiltersStorageKey(snap, 'default', 'library'), 'garbage');
   assert.deepEqual(await loadKanbanFilters(storage, snap, 'default', 'library'), { assignee: '', tenant: '', includeArchived: false });
+}
+
+
+// ---------------------------------------------------------------- comment & requeue predicate
+
+{
+  for (const status of ['blocked', 'review', 'scheduled', 'todo', 'triage', 'done', 'archived']) {
+    assert.equal(canCommentAndRequeue(status), true, status);
+  }
+  for (const status of ['running', 'ready', 'unknown', '', null, undefined]) {
+    assert.equal(canCommentAndRequeue(status), false, String(status));
+  }
+  const custom = normalizeWorkflow({
+    columns: [{ key: 'ready', label: 'R', drag_target: true }, { key: 'blocked', label: 'B', drag_target: true }],
+    manual: { blocked: ['ready'] },
+  });
+  assert.equal(canCommentAndRequeue('blocked', custom), true);
+  assert.equal(canCommentAndRequeue('ready', custom), false);
+}
+
+// ---------------------------------------------------------------- link candidates + attachment size
+
+{
+  const tasks = [
+    { id: 't_a', title: 'A', body: 'alpha', status: 'ready' },
+    { id: 't_b', title: 'B', body: 'beta', status: 'todo' },
+    { id: 't_c', title: 'C', body: 'gamma', status: 'ready' },
+    { id: 't_d', title: 'D', body: 'delta', status: 'running' },
+    { id: 't_e', title: 'E', body: 'archive', status: 'archived' },
+    { id: 't_f', title: 'F', body: 'alpha two', status: 'blocked' },
+  ] as KanbanTask[];
+  // Graph: A -> B, B -> C, A -> D. So A's descendants are B, C, D; C's ancestors are B, A.
+  const edges = [
+    { parent: 't_a', child: 't_b' },
+    { parent: 't_b', child: 't_c' },
+    { parent: 't_a', child: 't_d' },
+  ];
+  assert.deepEqual([...linkDescendants(edges, 't_a')].sort(), ['t_b', 't_c', 't_d']);
+  assert.deepEqual([...linkAncestors(edges, 't_c')].sort(), ['t_a', 't_b']);
+  assert.deepEqual([...linkDescendants(edges, 't_f')], []);
+  assert.deepEqual([...linkAncestors(edges, 't_a')], []);
+
+  // Picking a parent for C: exclude self, existing parent B, and descendants of C (none);
+  // A is an ancestor and allowed, running D allowed, archived E hidden.
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_c', direction: 'parent', edges, selfStatus: 'ready' }).map((t) => t.id),
+    ['t_a', 't_d', 't_f'],
+  );
+  // Existing direct parent is excluded even without edges; existingIds works without edges.
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_c', direction: 'parent', existingIds: ['t_b'] }).map((t) => t.id),
+    ['t_a', 't_d', 't_f'],
+  );
+  // Picking a child for A: exclude self, existing children B and D; C is already a grandchild
+  // and a direct A -> C edge does not cycle, F allowed, archived E hidden.
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_a', direction: 'child', edges, selfStatus: 'ready' }).map((t) => t.id),
+    ['t_c', 't_f'],
+  );
+  // Child candidates never include a running task.
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_f', direction: 'child', edges }).map((t) => t.id),
+    ['t_a', 't_b', 't_c'],
+  );
+  // A running task cannot gain a parent (server refuses linking to a running child).
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_d', direction: 'parent', edges, selfStatus: 'running' }),
+    [],
+  );
+  // Search is title/body/id and combines with exclusions; includeArchived shows archived cards.
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_c', direction: 'parent', edges, query: 'ALPHA' }).map((t) => t.id),
+    ['t_a', 't_f'],
+  );
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_c', direction: 'parent', edges, query: 'archive', includeArchived: true })
+      .map((t) => t.id),
+    ['t_e'],
+  );
+  assert.deepEqual(
+    filterLinkCandidates(tasks, { selfId: 't_c', direction: 'parent', edges, query: 't_f' }).map((t) => t.id),
+    ['t_f'],
+  );
+  assert.deepEqual(filterLinkCandidates(tasks, { selfId: '', direction: 'parent' }), []);
+  assert.equal(matchesTaskQuery(tasks[0]!, 'alpha'), true);
+
+  assert.equal(formatAttachmentSize(null), '');
+  assert.equal(formatAttachmentSize(-1), '');
+  assert.equal(formatAttachmentSize(0), '0 B');
+  assert.equal(formatAttachmentSize(512), '512 B');
+  assert.equal(formatAttachmentSize(1536), '2 KB');
+  assert.equal(formatAttachmentSize(25 * 1024 * 1024), '25 MB');
+  assert.equal(formatAttachmentSize(1.25 * 1024 * 1024), '1.3 MB');
+  assert.equal(formatAttachmentSize(12 * 1024 * 1024), '12 MB');
 }
 
 console.log('kanban logic: workflow, schedule, patch/post builders, conflicts and scoping OK');

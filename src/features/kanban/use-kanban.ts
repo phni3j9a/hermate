@@ -21,6 +21,7 @@ import type {
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
 import { describeKanbanFailure } from './kanban-logic';
+import { useKanbanSync } from './use-kanban-sync';
 
 export type KanbanLoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
 
@@ -138,21 +139,22 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
 
   const readOnly = guardReadOnly || !kanbanWritable(snap);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isCurrent?: () => boolean) => {
     if (!connected) return;
     const n = ++seq.current;
     const owner = currentAccount();
     const snapshot = snapRef.current;
+    const valid = () => n === seq.current && owner === currentAccount() && (!isCurrent || isCurrent());
     try {
       let stored = boardRef.current || explicitBoard;
       if (!preparedRef.current) {
         const fromStore = await loadKanbanBoard(AsyncStorage, snapshot, scopeProfile).catch(() => '');
-        if (n !== seq.current || owner !== currentAccount()) return;
+        if (!valid()) return;
         stored = explicitBoard || fromStore || '';
         preparedRef.current = true;
       }
       const boardsRes = await api.fetchBoards();
-      if (n !== seq.current || owner !== currentAccount()) return;
+      if (!valid()) return;
       const list = Array.isArray(boardsRes.boards) ? boardsRes.boards : [];
       const has = (slug: string) => !!slug && list.some((b) => b.slug === slug);
       let chosen = boardRef.current;
@@ -178,7 +180,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       let nextFilters = filtersRef.current;
       if (needFiltersRef.current || boardChanged) {
         const loaded = await loadKanbanFilters(AsyncStorage, snapshot, scopeProfile, chosen).catch(() => emptyKanbanFilters());
-        if (n !== seq.current || owner !== currentAccount()) return;
+        if (!valid()) return;
         const presetKey = `${scopeKey}|${chosen}|${presetAssignee}`;
         if (presetAssignee && appliedPresetRef.current !== presetKey) {
           appliedPresetRef.current = presetKey;
@@ -202,7 +204,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
         api.fetchProfiles(),
         api.fetchOrchestration(),
       ]);
-      if (n !== seq.current || owner !== currentAccount()) return;
+      if (!valid()) return;
       if (boardRes.status === 'rejected') throw boardRes.reason;
       boardLoadedRef.current = true;
       setBoardData(boardRes.value);
@@ -213,7 +215,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       setError(null);
       setState('ready');
     } catch (e) {
-      if (n !== seq.current || owner !== currentAccount()) return;
+      if (!valid()) return;
       const err = toKanbanError(e);
       setError(err);
       if (err.kind === 'read-only') setGuardReadOnly(true);
@@ -225,8 +227,20 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   }, [api, connected, explicitBoard, presetAssignee, scopeKey, scopeProfile]);
 
   useFocusEffect(useCallback(() => {
-    if (connected) void load();
+    // The live-sync controller owns focus-return refreshes once a board is
+    // selected; this initial load only discovers/selects the board on mount.
+    if (connected && !boardRef.current) void load();
   }, [connected, load]));
+
+  // One live-sync controller for the board surface; only the focused Kanban
+  // screen is active (the task detail owns its own controller while pushed).
+  useKanbanSync({
+    api,
+    board: boardSlug,
+    profile: scopeProfile,
+    enabled: connected && !!boardSlug,
+    onChange: (isCurrent) => load(isCurrent),
+  });
 
   const reload = useCallback(async () => { await load(); }, [load]);
   const refresh = useCallback(async () => {
