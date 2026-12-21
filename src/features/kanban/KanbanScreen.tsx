@@ -1,0 +1,549 @@
+// The Kanban board: header with board switcher / filter / menu, local search,
+// removable active-filter chips, stage pills with counts, peek-paging columns
+// (each column has a stage header + `+` and a vertical card list) and the
+// bottom-right `+` FAB. Cards open the task screen; long-press (or the card's
+// menu) opens the stage move sheet. Reads are always allowed; writes hide when
+// the connection is read-only (test guard).
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FlatList, RefreshControl, ScrollView, Text, View, useWindowDimensions,
+  type NativeScrollEvent, type NativeSyntheticEvent,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  AppIcon, Card, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, PrimaryButton,
+  ScreenHeader, Spinner, Tap, hapticSelection, useDockPad, useHeaderPad,
+} from '../../components';
+import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
+import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
+import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
+import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { Notice, SearchField } from '../connectors/parts';
+import { FilterSheet } from './FilterSheet';
+import { NewTaskSheet } from './NewTaskSheet';
+import { StageMoveSheet } from './StageMoveSheet';
+import {
+  KANBAN_COLUMN_GAP, KANBAN_SIDE_PAD, UNASSIGNED_FILTER, columnIndexAtOffset, columnOffsetFor,
+  columnWidthFor, conflictText, defaultCreateStage, filterKanbanTasks, formatScheduleShort, hasActiveFilters,
+  isValidCreateStage, pillScrollX, shortTaskId, stageMovePatch, taskBlockedReason, taskScheduledUntilMs,
+} from './kanban-logic';
+import { KanbanLoading, PersonLabel, useAgentName } from './parts';
+import { useKanban } from './use-kanban';
+
+type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'KanbanTab'> | HubStackScreenProps<'HubKanban'>;
+type Box = { x: number; y: number; width: number; height: number };
+
+export function KanbanScreen({ navigation, route }: Props) {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const top = useHeaderPad(62);
+  const dockPad = useDockPad('dockt');
+  const { width, height } = useWindowDimensions();
+  const nameOf = useAgentName();
+  const pushed = route.name === 'Kanban';
+  const inHub = route.name === 'HubKanban';
+  const params = pushed ? (route as RootScreenProps<'Kanban'>['route']).params : undefined;
+  const kanban = useKanban({ profile: params?.profile, assignee: params?.assignee });
+  const {
+    boards, boardSlug, boardMeta, workflow, board, assignees, profiles, filters, state, error,
+    refreshing, readOnly, connected, conflict, notice, modelOptions, modelOptionsLoading, modelOptionsError,
+  } = kanban;
+  const canWrite = !readOnly;
+
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newStage, setNewStage] = useState('triage');
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveTask, setMoveTask] = useState<KanbanTask | null>(null);
+  const [boardMenu, setBoardMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
+  const [menu, setMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
+  const boardRef = useRef<React.ComponentRef<typeof View>>(null);
+  const menuRef = useRef<React.ComponentRef<typeof View>>(null);
+  const columnsRef = useRef<React.ComponentRef<typeof FlatList<string>>>(null);
+  const programmaticRef = useRef(false);
+  const pillScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const pillLayouts = useRef(new Map<string, { x: number; width: number }>()).current;
+  const pillViewport = useRef(0);
+  const [listHeight, setListHeight] = useState(0);
+
+  // Effective board slug changed (switch or vanished-board fallback): close
+  // sheets and reset search / column paging so nothing stale is acted on.
+  const slugRef = useRef(boardSlug);
+  useEffect(() => {
+    if (slugRef.current === boardSlug) return;
+    slugRef.current = boardSlug;
+    setQuery('');
+    setActiveIndex(0);
+    setNewOpen(false);
+    setMoveOpen(false);
+    setMoveTask(null);
+    setFilterOpen(false);
+    setBoardMenu((m) => ({ ...m, open: false }));
+    setMenu((m) => ({ ...m, open: false }));
+    programmaticRef.current = false;
+    columnsRef.current?.scrollToOffset({ offset: 0, animated: false });
+    pillScrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+  }, [boardSlug]);
+
+  const allTasks = useMemo(() => board?.columns.flatMap((c) => c.tasks) ?? [], [board]);
+  const columnKeys = useMemo(() => {
+    const keys = workflow.columns.map((c) => c.key);
+    if (filters.includeArchived) {
+      const archived = workflow.archived || 'archived';
+      if (!keys.includes(archived)) keys.push(archived);
+    }
+    return keys;
+  }, [workflow, filters.includeArchived]);
+  const visibleTasks = useMemo(
+    () => filterKanbanTasks(allTasks, { query, assignee: filters.assignee, tenant: filters.tenant, includeArchived: filters.includeArchived }),
+    [allTasks, query, filters.assignee, filters.tenant, filters.includeArchived],
+  );
+  const tasksByStage = useMemo(() => {
+    const map = new Map<string, KanbanTask[]>();
+    for (const key of columnKeys) map.set(key, []);
+    for (const task of visibleTasks) map.get(task.status)?.push(task);
+    return map;
+  }, [visibleTasks, columnKeys]);
+  const colWidth = columnWidthFor(width);
+  const activeKey = columnKeys[Math.min(activeIndex, Math.max(0, columnKeys.length - 1))] ?? '';
+
+  // Keep the active stage pill scrolled into view when the column changes (swipe or tap).
+  useEffect(() => {
+    const layout = pillLayouts.get(activeKey);
+    if (!layout || pillViewport.current <= 0) return;
+    pillScrollRef.current?.scrollTo({ x: pillScrollX(layout.x, layout.width, pillViewport.current), animated: true });
+  }, [activeKey, pillLayouts]);
+
+  useEffect(() => {
+    if (columnKeys.length && activeIndex >= columnKeys.length) setActiveIndex(columnKeys.length - 1);
+  }, [columnKeys.length, activeIndex]);
+
+  const goToColumn = useCallback((index: number) => {
+    if (index < 0 || index >= columnKeys.length) return;
+    programmaticRef.current = true;
+    setActiveIndex(index);
+    columnsRef.current?.scrollToOffset({ offset: columnOffsetFor(index, colWidth), animated: true });
+  }, [columnKeys.length, colWidth]);
+
+  const onColumnsScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (programmaticRef.current) return;
+    const index = columnIndexAtOffset(e.nativeEvent.contentOffset.x, colWidth, columnKeys.length);
+    if (index !== activeIndex) setActiveIndex(index);
+  };
+  const onColumnsSettled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    programmaticRef.current = false;
+    const index = columnIndexAtOffset(e.nativeEvent.contentOffset.x, colWidth, columnKeys.length);
+    setActiveIndex(index);
+  };
+
+  const openNew = (stage?: string) => {
+    setNewStage(stage ?? defaultCreateStage(workflow, columnKeys[activeIndex] ?? ''));
+    setNewOpen(true);
+  };
+  const openMove = (task: KanbanTask) => {
+    setMoveTask(task);
+    setMoveOpen(true);
+  };
+  const moveCurrent = moveTask ? allTasks.find((t) => t.id === moveTask.id) ?? moveTask : null;
+
+  const activeFilters = hasActiveFilters(filters);
+  const chips: { key: string; label: string; remove: () => void }[] = [];
+  if (filters.assignee) {
+    chips.push({
+      key: 'assignee',
+      label: filters.assignee === UNASSIGNED_FILTER ? '担当: 未割当' : `担当: ${nameOf(filters.assignee)}`,
+      remove: () => kanban.setFilters({ assignee: '' }),
+    });
+  }
+  if (filters.tenant) chips.push({ key: 'tenant', label: `テナント: ${filters.tenant}`, remove: () => kanban.setFilters({ tenant: '' }) });
+  if (filters.includeArchived) chips.push({ key: 'archived', label: 'アーカイブを含む', remove: () => kanban.setFilters({ includeArchived: false }) });
+
+  const inTabBar = !pushed;
+  const fabBottom = inTabBar ? dockPad + 8 : insets.bottom + 16;
+  const columnBottom = fabBottom + 56 + 20;
+  const filteredEmpty = allTasks.length === 0 && (hasActiveFilters(filters) || query.trim().length > 0);
+  const emptyHint = query.trim() || filters.assignee || filters.tenant ? '一致するタスクはありません' : 'カードはありません';
+  const boardName = boardMeta?.name || boardSlug || 'Kanban';
+  const fallbackHeight = Math.max(240, height - top - 200);
+  const colHeight = listHeight > 0 ? listHeight : fallbackHeight;
+
+  const closeBoardMenu = () => setBoardMenu((m) => ({ ...m, open: false }));
+  const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
+
+  const openBoardMenu = () => boardRef.current?.measureInWindow((x, y, w, h) => setBoardMenu({ open: true, anchor: { x, y, width: w, height: h } }));
+  const openMenu = () => menuRef.current?.measureInWindow((x, y, w, h) => setMenu({ open: true, anchor: { x, y, width: w, height: h } }));
+
+  const leftButton = inHub
+    ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+    : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : null;
+
+  const openTask = (task: KanbanTask) => {
+    const rootNav = navigation as RootScreenProps<'Kanban'>['navigation'];
+    rootNav.navigate('KanbanTask', {
+      taskId: task.id,
+      ...(boardSlug ? { board: boardSlug } : {}),
+      ...(params?.profile ? { profile: params.profile } : {}),
+      ...(params?.assignee ? { assignee: params.assignee } : {}),
+    });
+  };
+
+  const handleMove = async (task: KanbanTask, move: Parameters<typeof stageMovePatch>[0]) => {
+    await kanban.patchTask(task.id, stageMovePatch(move));
+  };
+
+  let body: React.ReactNode;
+  if (!board) {
+    if (!connected && state === 'loading') {
+      body = (
+        <EmptyState icon="cloud-off" title="サーバーにつながっていません" body="つながると、ボードを表示します。" style={{ paddingHorizontal: 24, paddingBottom: 40 }} />
+      );
+    } else if (state === 'unsupported') {
+      const message = error?.message ?? 'このサーバーは Kanban に対応していません';
+      const noSession = message.includes('この接続');
+      body = (
+        <EmptyState icon="cloud-off" title={message}
+          body={noSession ? 'HTTP セッションのある接続で Kanban を利用できます。' : 'サーバーで Kanban プラグインが有効になっている必要があります。'}
+          style={{ paddingHorizontal: 24, paddingBottom: 40 }} />
+      );
+    } else if (state === 'auth') {
+      body = (
+        <EmptyState icon="circle-alert" title="サインインが必要です" body={error?.message} style={{ paddingHorizontal: 24, paddingBottom: 40 }}>
+          <PrimaryButton label="再読み込み" icon="refresh-cw" onPress={() => void kanban.reload()} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+        </EmptyState>
+      );
+    } else if (state === 'error') {
+      body = (
+        <EmptyState icon="circle-alert" title="ボードを読み込めませんでした" body={error?.message} style={{ paddingHorizontal: 24, paddingBottom: 40 }}>
+          <PrimaryButton label="もう一度試す" icon="refresh-cw" onPress={() => void kanban.reload()} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+        </EmptyState>
+      );
+    } else {
+      body = <KanbanLoading />;
+    }
+  } else {
+    body = (
+      <>
+        <View style={{ paddingTop: top, paddingHorizontal: 16, gap: 8 }}>
+          <SearchField value={query} onChangeText={setQuery} placeholder="カードを検索" />
+          {chips.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
+              {chips.map((chip) => (
+                <Tap key={chip.key} accessibilityLabel={`${chip.label}のフィルタを解除`} onPress={chip.remove}
+                  style={{ height: 44, justifyContent: 'center' }}>
+                  <View style={{ height: 32, paddingLeft: 12, paddingRight: 8, borderRadius: 16, backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Text numberOfLines={1} style={{ fontSize: 12.5, ...fontStyle('500'), lineHeight: 18, color: theme.fg }}>{chip.label}</Text>
+                    <AppIcon name="x" size={13} strokeWidth={2.4} color={theme.fg2} />
+                  </View>
+                </Tap>
+              ))}
+            </ScrollView>
+          ) : null}
+          {conflict ? <Notice tone="error" text={conflictText(conflict.conflict, workflow)} action="閉じる" onAction={kanban.clearConflict} /> : null}
+          {error && state === 'ready' ? <Notice tone="error" text={error.message || 'ボードを再読み込みできませんでした'} action="再試行" onAction={() => void kanban.reload()} /> : null}
+          {notice ? <Notice tone="info" text={notice} action="閉じる" onAction={kanban.clearNotice} /> : null}
+          {readOnly && connected ? <Notice tone="info" text="テストモード中は Kanban を変更できません。閲覧のみできます。" /> : null}
+        </View>
+
+        <View style={{ paddingTop: 6, paddingBottom: 4 }}>
+          <ScrollView ref={pillScrollRef} horizontal showsHorizontalScrollIndicator={false}
+            accessibilityRole="tablist" accessibilityLabel="ステージ"
+            onLayout={(e) => {
+              pillViewport.current = e.nativeEvent.layout.width;
+              const layout = pillLayouts.get(activeKey);
+              if (layout) pillScrollRef.current?.scrollTo({ x: pillScrollX(layout.x, layout.width, pillViewport.current), animated: false });
+            }}
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
+            {columnKeys.map((key, index) => {
+              const on = index === Math.min(activeIndex, columnKeys.length - 1);
+              const count = tasksByStage.get(key)?.length ?? 0;
+              return (
+                <Tap key={key} accessibilityRole="tab" accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${stageLabel(key, workflow)}、${count} 件`}
+                  onPress={() => goToColumn(index)}
+                  onLayout={(e) => pillLayouts.set(key, { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width })}
+                  style={{ height: 44, justifyContent: 'center' }}>
+                  <View style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: on ? theme.inv : theme.surface, flexDirection: 'row', alignItems: 'center', gap: 5, boxShadow: on ? undefined : theme.elevSoft }}>
+                    <Text style={{ fontSize: 12, lineHeight: 18, color: on ? theme.invfg2 : theme.fg2 }}>{stageIcon(key, workflow)}</Text>
+                    <Text numberOfLines={1} style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 18, color: on ? theme.invfg : theme.fg }}>{stageLabel(key, workflow)}</Text>
+                    <Text style={{ ...TABULAR_NUMS, ...fontStyle('500'), fontSize: 12, lineHeight: 18, color: on ? theme.invfg2 : theme.fg2 }}>{count}</Text>
+                  </View>
+                </Tap>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {allTasks.length === 0 && !filteredEmpty ? (
+          <EmptyState icon="clipboard-list" title="このボードにタスクはありません"
+            body={canWrite ? '右下の + から新しいタスクを作成できます。' : undefined}
+            style={{ paddingHorizontal: 24, paddingBottom: 40, paddingTop: 20 }}>
+            {canWrite ? <PrimaryButton label="新しいタスク" icon="plus" onPress={() => openNew()} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} /> : null}
+          </EmptyState>
+        ) : (
+          <FlatList
+            ref={columnsRef}
+            data={columnKeys}
+            keyExtractor={(key) => key}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={colWidth + KANBAN_COLUMN_GAP}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            disableIntervalMomentum
+            contentContainerStyle={{ paddingHorizontal: KANBAN_SIDE_PAD, gap: KANBAN_COLUMN_GAP }}
+            onScroll={onColumnsScroll}
+            scrollEventThrottle={32}
+            onScrollBeginDrag={() => { programmaticRef.current = false; }}
+            onMomentumScrollEnd={onColumnsSettled}
+            onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+            style={{ flex: 1 }}
+            initialNumToRender={2}
+            windowSize={3}
+            renderItem={({ item: key }) => {
+              const tasks = tasksByStage.get(key) ?? [];
+              return (
+                <View style={{ width: colWidth, height: colHeight }}>
+                  <View style={{ paddingHorizontal: 4, paddingTop: 2, paddingBottom: 6, gap: 2 }}>
+                    <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ width: 18, textAlign: 'center', fontSize: 15, lineHeight: 20, color: theme.fg2 }}>{stageIcon(key, workflow)}</Text>
+                      <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{stageLabel(key, workflow)}</Text>
+                      <Text style={{ ...TABULAR_NUMS, ...fontStyle('500'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{tasks.length}</Text>
+                      <View style={{ flex: 1 }} />
+                      {canWrite && isValidCreateStage(workflow, key) ? (
+                        <Tap accessibilityLabel={`${stageLabel(key, workflow)}に新しいタスク`} onPress={() => openNew(key)}
+                          style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+                          <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: theme.surface, boxShadow: theme.elevSoft, alignItems: 'center', justifyContent: 'center' }}>
+                            <AppIcon name="plus" size={16} strokeWidth={2.3} color={theme.fg} />
+                          </View>
+                        </Tap>
+                      ) : null}
+                    </View>
+                    {stageHelp(key) ? (
+                      <Text numberOfLines={2} style={{ paddingRight: 4, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{stageHelp(key)}</Text>
+                    ) : null}
+                  </View>
+                  <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled style={{ flex: 1 }}
+                    contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: columnBottom, gap: 10 }}
+                    refreshControl={
+                      <RefreshControl refreshing={refreshing} onRefresh={() => void kanban.refresh()} progressViewOffset={top}
+                        colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
+                    }>
+                    {tasks.length ? tasks.map((task) => (
+                      <TaskCard key={task.id} task={task} workflow={workflow} canWrite={canWrite}
+                        onOpen={() => openTask(task)} onMenu={() => openMove(task)} />
+                    )) : (
+                      <Text style={{ paddingTop: 8, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{emptyHint}</Text>
+                    )}
+                  </ScrollView>
+                </View>
+              );
+            }}
+          />
+        )}
+
+        {canWrite ? (
+          <Tap accessibilityLabel="新しいタスク" onPress={() => openNew()}
+            style={{
+              position: 'absolute', right: insets.right + 16, bottom: fabBottom, width: 56, height: 56, borderRadius: 28,
+              backgroundColor: theme.inv, boxShadow: theme.elev2, alignItems: 'center', justifyContent: 'center',
+            }}>
+            <AppIcon name="plus" size={26} strokeWidth={2.4} color={theme.invfg} />
+          </Tap>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ flex: 1 }}>{body}</View>
+
+      <ScreenHeader
+        left={<View style={{ width: 96, alignItems: 'flex-start' }}>{leftButton}</View>}
+        center={
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <View ref={boardRef} collapsable={false}>
+              <Tap accessibilityLabel={`ボード: ${boardName}、タップで切り替え`} accessibilityState={{ expanded: boardMenu.open }}
+                onPress={openBoardMenu}
+                style={{ height: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 220 }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>{boardName}</Text>
+                <AppIcon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
+              </Tap>
+            </View>
+          </View>
+        }
+        right={
+          <View style={{ width: 96, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+            <View>
+              <HeaderCircleButton icon="list-filter" label={activeFilters ? 'フィルタ、適用中' : 'フィルタ'}
+                accessibilityState={{ expanded: filterOpen }} onPress={() => setFilterOpen(true)} />
+              {activeFilters ? (
+                <View pointerEvents="none" style={{ position: 'absolute', top: 5, right: 5, width: 10, height: 10, borderRadius: 5, backgroundColor: theme.blue, boxShadow: `0 0 0 2px ${theme.surface}` }} />
+              ) : null}
+            </View>
+            <View ref={menuRef} collapsable={false}>
+              <HeaderCircleButton icon="ellipsis" label="メニュー" accessibilityState={{ expanded: menu.open }} onPress={openMenu} />
+            </View>
+          </View>
+        }
+      />
+
+      <FloatingPopover visible={boardMenu.open} onClose={closeBoardMenu} anchor={boardMenu.anchor} align="center" width={260} accessibilityLabel="ボードを切り替え">
+        <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ padding: 6 }}>
+          {boards.map((b) => {
+            const on = b.slug === boardSlug;
+            const count = typeof b.total === 'number' ? b.total
+              : Object.entries(b.counts ?? {}).filter(([key]) => key !== 'archived').reduce((sum, [, n]) => sum + n, 0);
+            return (
+              <PressableRow key={b.slug} haptic="selection" accessibilityRole="radio" accessibilityState={{ checked: on }}
+                accessibilityLabel={`${b.name}、${count} 件${on ? '、表示中' : ''}`}
+                onPress={() => { closeBoardMenu(); if (!on) kanban.setBoard(b.slug); }}
+                style={{ minHeight: 48, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle(on ? '600' : '500'), lineHeight: 22, color: theme.fg }}>{b.name}</Text>
+                  {b.description ? <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{b.description}</Text> : null}
+                </View>
+                <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{count} 件</Text>
+                {on ? <AppIcon name="check" size={17} strokeWidth={2.4} color={theme.fg} /> : null}
+              </PressableRow>
+            );
+          })}
+        </ScrollView>
+      </FloatingPopover>
+
+      <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={248} accessibilityLabel="メニュー">
+        <View style={{ padding: 6 }}>
+          <MenuRow icon="refresh-cw" label="再読み込み" onPress={() => { closeMenu(); void kanban.reload(); }} />
+          <MenuRow icon="archive" label={filters.includeArchived ? 'アーカイブを隠す' : 'アーカイブを表示'}
+            onPress={() => { closeMenu(); kanban.setFilters({ includeArchived: !filters.includeArchived }); }} />
+        </View>
+      </FloatingPopover>
+
+      <FilterSheet visible={filterOpen} onClose={() => setFilterOpen(false)} filters={filters}
+        assignees={assignees} profiles={profiles} tenants={board?.tenants ?? []}
+        onChange={kanban.setFilters} onClear={kanban.clearFilters} />
+
+      <NewTaskSheet visible={newOpen} onClose={() => setNewOpen(false)} initialStage={newStage}
+        workflow={workflow} boardMeta={boardMeta} boardTasks={allTasks} profiles={profiles} assignees={assignees}
+        orchestration={kanban.orchestration}
+        modelOptions={modelOptions} modelOptionsLoading={modelOptionsLoading} modelOptionsError={modelOptionsError}
+        onLoadModelOptions={() => { void kanban.loadModelOptions(); }}
+        onCreate={kanban.createTask} onRetry={kanban.retryCreate} />
+
+      <StageMoveSheet visible={moveOpen} task={moveCurrent} workflow={workflow}
+        onClose={() => setMoveOpen(false)} onMove={handleMove} />
+    </View>
+  );
+}
+
+function MenuRow({ icon, label, onPress }: { icon: React.ComponentProps<typeof AppIcon>['name']; label: string; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <PressableRow onPress={onPress} accessibilityLabel={label}
+      style={{ minHeight: 48, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <AppIcon name={icon} size={20} color={theme.fg2} />
+      <Text style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{label}</Text>
+    </PressableRow>
+  );
+}
+
+function TaskCard({ task, workflow, canWrite, onOpen, onMenu }: {
+  task: KanbanTask; workflow: KanbanWorkflow; canWrite: boolean; onOpen: () => void; onMenu: () => void;
+}) {
+  const { theme } = useTheme();
+  const nameOf = useAgentName();
+  const body = (task.body ?? '').trim();
+  const blockedReason = task.status === 'blocked' ? taskBlockedReason(task) : null;
+  const scheduled = task.status === 'scheduled' ? taskScheduledUntilMs(task) : null;
+  const comments = task.comment_count ?? 0;
+  const attachments = task.attachment_count ?? 0;
+  const links = task.link_counts ? task.link_counts.parents + task.link_counts.children : 0;
+  const counts: { key: string; icon: React.ComponentProps<typeof AppIcon>['name']; value: number; label: string }[] = [];
+  if (comments > 0) counts.push({ key: 'comments', icon: 'message-circle', value: comments, label: `コメント ${comments}` });
+  if (attachments > 0) counts.push({ key: 'attachments', icon: 'paperclip', value: attachments, label: `添付 ${attachments}` });
+  if (links > 0) counts.push({ key: 'links', icon: 'link', value: links, label: `依存 ${links}` });
+
+  let accent: React.ReactNode = null;
+  if (task.status === 'running') {
+    accent = (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        <Spinner size={12} />
+        <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.blue }}>実行中</Text>
+      </View>
+    );
+  } else if (task.status === 'blocked') {
+    accent = (
+      <View style={{ gap: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <AppIcon name="circle-alert" size={13} strokeWidth={2.2} color={theme.red} />
+          <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.red }}>ブロック中</Text>
+        </View>
+        {blockedReason ? <Text numberOfLines={1} style={{ fontSize: 12, ...fontStyle('400'), lineHeight: 17, color: theme.fg2 }}>{blockedReason}</Text> : null}
+      </View>
+    );
+  } else if (task.status === 'review') {
+    accent = (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <AppIcon name="eye" size={13} strokeWidth={2.1} color={theme.magenta} />
+        <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.magenta }}>レビュー待ち</Text>
+      </View>
+    );
+  } else if (task.status === 'scheduled') {
+    accent = (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <AppIcon name="clock" size={13} strokeWidth={2.1} color={theme.fg2} />
+        <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+          {scheduled !== null ? `予定 ${formatScheduleShort(scheduled)}` : '予定'}
+        </Text>
+      </View>
+    );
+  }
+
+  const label = [
+    task.title, stageLabel(task.status, workflow),
+    task.assignee ? `担当 ${nameOf(task.assignee)}` : '未割当',
+    task.priority !== 0 ? `優先度 ${task.priority}` : '',
+  ].filter(Boolean).join('、');
+
+  return (
+    <Card>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+        <Tap accessibilityLabel={label} accessibilityHint={canWrite ? '長押しで移動先を選べます' : undefined}
+          onPress={onOpen} onLongPress={canWrite ? () => { hapticSelection(); onMenu(); } : undefined} delayLongPress={350}
+          style={{ flex: 1, padding: 12, paddingRight: 2, gap: 7 }}>
+          <Text numberOfLines={2} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 21, color: theme.fg }}>{task.title}</Text>
+          {body ? <Text numberOfLines={2} style={{ fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>{body}</Text> : null}
+          {accent}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+            {task.assignee ? <PersonLabel name={task.assignee} size={18} style={{ flexShrink: 1, maxWidth: '100%' }} /> : (
+              <Text style={{ fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>未割当</Text>
+            )}
+            <View style={{ flex: 1, minWidth: 4 }} />
+            {task.priority !== 0 ? (
+              <View style={{ height: 22, paddingHorizontal: 7, borderRadius: 11, backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                {task.priority > 0 ? <AppIcon name="arrow-up" size={12} strokeWidth={2.4} color={theme.warnfg} /> : null}
+                <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 12, lineHeight: 16, color: theme.warnfg }}>{task.priority}</Text>
+              </View>
+            ) : null}
+            {counts.map((c) => (
+              <View key={c.key} accessible accessibilityLabel={c.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                <AppIcon name={c.icon} size={13} strokeWidth={2} color={theme.fg2} />
+                <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>{c.value}</Text>
+              </View>
+            ))}
+            <Text style={{ ...fontStyle('400', true), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>{shortTaskId(task.id)}</Text>
+          </View>
+        </Tap>
+        {canWrite ? (
+          <Tap accessibilityLabel={`${task.title}のメニュー`} onPress={() => { hapticSelection(); onMenu(); }}
+            style={{ width: 44, height: 44, marginTop: 0, marginRight: -4, alignItems: 'center', justifyContent: 'center' }}>
+            <AppIcon name="ellipsis" size={18} strokeWidth={2.2} color={theme.fg2} />
+          </Tap>
+        ) : null}
+      </View>
+    </Card>
+  );
+}

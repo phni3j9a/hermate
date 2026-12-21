@@ -16,6 +16,7 @@ export type HubStackParamList = {
   HubHome: undefined;
   HubAgents: NavigatorScreenParams<BotsStackParamList> | undefined;
   HubConnectors: undefined;
+  HubKanban: undefined;
   HubRateLimits: undefined;
   HubSettings: undefined;
 };
@@ -23,6 +24,7 @@ export type HubStackParamList = {
 export type MainTabParamList = {
   Agents: NavigatorScreenParams<BotsStackParamList> | undefined;
   Connectors: undefined;
+  KanbanTab: undefined;
   RateLimitsTab: undefined;
   SettingsTab: undefined;
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
@@ -61,6 +63,10 @@ export type RootStackParamList = {
   RoutineNew: { profile?: string; jobId?: string } | undefined;
   RoutineRuns: { jobId: string; profile?: string };
   Inbox: { profile?: string; open?: InboxOpen } | undefined;
+  // Kanban (Phase 1). Kanban without params lists every board; a profile/assignee
+  // opens the board filtered to that Agent (`assignee` wins over `profile`).
+  Kanban: { profile?: string; assignee?: string } | undefined;
+  KanbanTask: { taskId: string; board?: string; profile?: string; assignee?: string };
   // Settings
   Settings: undefined;
   Server: undefined;

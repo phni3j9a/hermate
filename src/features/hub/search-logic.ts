@@ -54,6 +54,7 @@ const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
   ['ApiKeys', 'API キー', 'key-round', 'APIキー api keys apikey 環境変数 env', 'connectors'],
   ['Inbox', '受信トレイ', 'mail', 'inbox 通知', 'agents'],
   ['Routines', 'ルーティン', 'calendar', 'routines 定期実行', 'agents'],
+  ['kanban', 'Kanban', 'clipboard-list', 'kanban カンバン タスク ボード board task'],
   ['Vault', '保管庫', 'lock', 'vault パスワード ログイン passwords', 'connectors'],
   ['Managers', '外部パスワード管理', 'lock', 'password managers', 'connectors'],
   ['Providers', 'AI プロバイダー', 'plug', 'AIプロバイダー AI providers'],

@@ -37,9 +37,13 @@ assert.equal(local.status, 'results');
 assert.equal(local.warning, offline.warning);
 assert.deepEqual(local.sections.map(s => s.title), ['機能と設定']);
 assert.equal(searchSections('all', 'xyz', { ...disconnected, agents: { data: [], loading: true } }).status, 'loading');
-for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['Agents', 'agents'], ['ボット', 'agents']]) {
+for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['Agents', 'agents'], ['ボット', 'agents'], ['Kanban', 'kanban'], ['カンバン', 'kanban'], ['タスク', 'kanban']]) {
   assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target), `${q} -> ${target}`);
 }
+const kanbanShortcut = searchSections('all', 'Kanban', disconnected).sections.at(-1)?.data.find(r => r.target === 'kanban');
+assert.deepEqual(kanbanShortcut, { key: 'shortcut:kanban', target: 'kanban', title: 'Kanban', icon: 'clipboard-list' });
+assert.equal(searchSections('connectors', 'Kanban', results).sections.some(s => s.data.some(r => r.target === 'kanban')), false);
+assert.equal(searchSections('agents', 'Kanban', results).sections.some(s => s.data.some(r => r.target === 'kanban')), false);
 assert.deepEqual(snippetParts('...a\n>>>答え<<<...', '別'), [
   { text: '…a ', hit: false }, { text: '答え', hit: true }, { text: '…', hit: false },
 ]);

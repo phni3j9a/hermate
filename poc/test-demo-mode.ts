@@ -17,6 +17,7 @@ import { normalizeRuns } from '../src/hermes/routines/routine-format';
 import { listVault, vaultSources } from '../src/hermes/vault/vault-api';
 import { loadProviders } from '../src/hermes/vault/providers-api';
 import { displayStatus, screenMode } from '../src/hermes/computer/display-api';
+import { createKanbanApi } from '../src/hermes/kanban/kanban-api';
 
 const calls: string[] = [];
 const forbidden = (what: string): never => { calls.push(what); throw Error(what); };
@@ -109,6 +110,12 @@ await assert.rejects(client.requestHttp('/api/env', { method: 'PUT' }), /デモ�
 
 const profiles = (await client.refreshProfiles()).map(p => p.name);
 assert.deepEqual(profiles, ['default', 'research-bot', 'daily-helper']);
+const kanban = createKanbanApi(client, { board: 'default', timer: { set: () => 1, clear: () => {} } });
+assert.equal((await kanban.fetchBoards()).boards.length, 2);
+const demoBoard = await kanban.fetchBoard();
+assert.equal(demoBoard.columns.length, 8);
+assert(demoBoard.columns.every((col) => col.tasks.length >= 1));
+kanban.dispose();
 const rows = (await chat.listSessions(client)).rows;
 assert(rows.length >= 3);
 const [card] = await fetchApprovals(client, profiles);

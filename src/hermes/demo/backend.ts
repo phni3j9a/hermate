@@ -1,6 +1,7 @@
 // One disposable gateway per visit. No native modules, storage or transport fallback.
 import type { GatewayEvent } from '../vendor/json-rpc-gateway';
 import type { CanonicalSnapshot } from '../vendor/gateway-contract.generated';
+import { DemoKanban } from './kanban';
 import {
   bots, conversation, fixtures, inboxFixtures, jobFixtures, memoryFixtures, model, now, provider, runtime,
   souls as soulFixtures, type Conversation, type DemoLearningSkillFixture,
@@ -269,6 +270,7 @@ export class DemoBackend {
   private soulDocs = new Map<string, string>(Object.entries(soulFixtures));
   private memoryState = new Map<string, DemoMemoryState>();
   private disabledSkills = new Map<string, Set<string>>();
+  private readonly kanban = new DemoKanban({ profiles: () => this.profiles });
   dispatch: (event: GatewayEvent) => void = () => {};
 
   constructor() {
@@ -894,6 +896,7 @@ export class DemoBackend {
     const [route, query] = path.split('?'), params = new URLSearchParams(query);
     const profile = params.get('profile') ?? 'default';
     const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
+    if (route.startsWith('/api/plugins/kanban/')) return this.kanban.http(route, method, params, init);
     if (method === 'PUT' && route === '/api/config') {
       const body = init?.body ? JSON.parse(String(init.body)) as {
         config?: { agent?: { reasoning_effort?: unknown }; approvals?: { mode?: unknown } };

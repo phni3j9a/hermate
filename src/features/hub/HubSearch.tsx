@@ -97,6 +97,8 @@ function ResultList(props: ListProps & { connectors: Results }) {
       switch (target) {
         case 'agents': case 'connectors': case 'rateLimits': case 'settings':
           return navigation.navigate('Main', featureLink(pinnedTabs, target));
+        case 'kanban':
+          return navigation.navigate('Kanban');
         default: return navigation.navigate(target);
       }
     }
