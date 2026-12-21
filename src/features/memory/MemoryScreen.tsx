@@ -13,8 +13,10 @@ import {
   deleteLearningNode, formatMemoryDeleteError, loadMemoryGraph, MemoryDeleteError, memoryDeleteKind,
 } from '../../hermes/bots/memory-api';
 import { useHermesClient } from '../../hermes/client-context';
+import { UnsafeProfileTargetError } from '../../hermes/transport/profile-guard';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { verifyMemorySkill } from '../bots/skills-logic';
 import { StarMap, type StarMapNodeTarget } from './starmap/StarMap';
 import { PAGE_PADDING } from './starmap/constants';
 import { phoneMapHeight } from './starmap/geometry';
@@ -28,7 +30,7 @@ import {
 
 type ScreenState =
   | { kind: 'loading' }
-  | { kind: 'failed' }
+  | { kind: 'failed'; message?: string }
   | { kind: 'unsupported' }
   | { kind: 'ready'; graph: MemoryGraph; limits: MemoryLimits };
 
@@ -102,6 +104,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const retryRef = useRef(false);
   const refreshingRef = useRef(false);
   const busyRef = useRef(false);
+  const focusedRef = useRef(false);
+  const verifySeqRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
   const staleRef = useRef(false);
@@ -136,23 +140,27 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       setState({ kind: 'ready', graph: res.graph, limits: res.limits });
       setStaleAfterChange(false);
       return true;
-    }, () => {
+    }, (e) => {
       if (mode === 'retry') retryRef.current = false;
       if (!alive.current || seq !== seqRef.current) return false;
       refreshingRef.current = false;
+      const failed = { kind: 'failed' as const, ...(e instanceof UnsafeProfileTargetError ? { message: e.message } : {}) };
       if (mode === 'after-change') {
         setStaleAfterChange(true);
-        setState((prev) => (prev.kind === 'ready' ? prev : { kind: 'failed' }));
+        setState((prev) => (prev.kind === 'ready' ? prev : failed));
         return false;
       }
-      setState((prev) => (mode === 'refresh' && prev.kind === 'ready' ? prev : { kind: 'failed' }));
+      setState((prev) => (mode === 'refresh' && prev.kind === 'ready' ? prev : failed));
       return false;
     });
   }, [client, profile]);
 
   useFocusEffect(useCallback(() => {
+    focusedRef.current = true;
     void load(stateRef.current.kind === 'ready' ? 'refresh' : 'initial');
     return () => {
+      focusedRef.current = false;
+      verifySeqRef.current++;
       seqRef.current++;
       refreshingRef.current = false;
       setMenuTarget(null);
@@ -207,10 +215,19 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     navigation.navigate('MemoryEntry', { profile, id: nodeId, source: parsed?.source ?? 'memory' });
   }, [entries, navigation, openEntry, profile]);
 
-  const openSkill = useCallback((name: string) => {
+  const openSkill = useCallback(async (name: string) => {
+    if (refreshingRef.current || staleRef.current) return;
+    const request = ++verifySeqRef.current;
+    setActionError(null);
+    const check = await verifyMemorySkill(client, profile, name);
+    if (!alive.current || !focusedRef.current || request !== verifySeqRef.current) return;
+    if (!check.ok) {
+      setActionError(check.message);
+      return;
+    }
     if (refreshingRef.current || staleRef.current) return;
     navigation.navigate('BotSkill', { profile, name });
-  }, [navigation, profile]);
+  }, [client, navigation, profile]);
 
   const handleImport = useCallback((next: StarmapGraph) => {
     setImported(next);
@@ -244,6 +261,15 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     setConfirmAction(null);
     setActionError(null);
     try {
+      if (kind === 'archive') {
+        const request = ++verifySeqRef.current;
+        const check = await verifyMemorySkill(client, profile, target.id);
+        if (!alive.current || !focusedRef.current || request !== verifySeqRef.current) return;
+        if (!check.ok) {
+          setActionError(check.message);
+          return;
+        }
+      }
       await deleteLearningNode(client, profile, target.id);
       if (!alive.current) return;
       setSelectedId(null);
@@ -253,10 +279,12 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       if (!alive.current) return;
       const deleteKind = memoryDeleteKind(target.id);
       const raw = e instanceof Error ? e.message : String(e);
-      const message = e instanceof MemoryDeleteError
+      const message = e instanceof UnsafeProfileTargetError
         ? e.message
-        : formatMemoryDeleteError(raw, deleteKind)
-          || (deleteKind === 'skill' ? 'スキルをアーカイブできませんでした。' : 'メモリーを削除できませんでした。');
+        : e instanceof MemoryDeleteError
+          ? e.message
+          : formatMemoryDeleteError(raw, deleteKind)
+            || (deleteKind === 'skill' ? 'スキルをアーカイブできませんでした。' : 'メモリーを削除できませんでした。');
       setActionError(message);
     } finally {
       busyRef.current = false;
@@ -322,7 +350,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
           <EmptyState
             icon={unsupported ? 'info' : 'circle-alert'}
             title={unsupported ? 'Gateway が未対応です' : '読み込めませんでした'}
-            body={unsupported ? 'Gateway を更新してから\nもう一度お試しください。' : '接続を確認して、\nもう一度お試しください。'}
+            body={unsupported ? 'Gateway を更新してから\nもう一度お試しください。'
+              : state.kind === 'failed' && state.message ? state.message : '接続を確認して、\nもう一度お試しください。'}
             style={EMPTY_STATE}
           >
             <PrimaryButton label="再試行" icon="refresh-cw" onPress={() => void load('retry')} style={PRIMARY_ACTION} />
@@ -339,6 +368,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     body = (
       <ScrollView
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{
           ...statusPadding,
@@ -408,10 +438,11 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                   selectedId={selectedId}
                   imported={imported !== null}
                   overlayInset={overlayInset}
-                  onSelect={(id) => { if (!staleRef.current) setSelectedId(id); }}
+                  onSelect={(id) => { if (!staleRef.current) { verifySeqRef.current++; setSelectedId(id); } }}
                   onOpenMemory={openMemoryNode}
                   onLongPressNode={(node) => {
                     if (imported || staleRef.current || busyRef.current) return;
+                    verifySeqRef.current++; // a new action drops a pending skill check
                     setSelectedId(node.id);
                     setMenuTarget(node);
                     setActionError(null);
@@ -451,7 +482,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                           icon="book-open"
                           disabled={busy}
                           accessibilityLabel={`${selectedNode.label} の SKILL.md を開く`}
-                          onPress={() => openSkill(selectedNode.id)}
+                          onPress={() => { void openSkill(selectedNode.id); }}
                           style={{ paddingRight: 2 }}
                         />
                       )}
@@ -506,7 +537,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                 const target = menuTarget;
                 setMenuTarget(null);
                 if (target.kind === 'memory') openMemoryNode(target.id);
-                else openSkill(target.id);
+                else void openSkill(target.id);
               }}
               style={{ minHeight: 56, paddingHorizontal: 18, flexDirection: 'row', gap: 12, alignItems: 'center' }}
             >

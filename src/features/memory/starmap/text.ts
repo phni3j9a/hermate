@@ -43,7 +43,7 @@ export function metaBadges(n: StarmapNode): string[] {
   const out: string[] = [formatDate(n.timestamp)]
 
   if (n.kind === 'memory') {
-    out.push(n.memorySource === 'profile' ? 'プロフィールメモリ' : 'メモリ')
+    out.push(n.memorySource === 'profile' ? 'プロフィールメモリー' : 'メモリー')
   } else {
     out.push(n.category)
 

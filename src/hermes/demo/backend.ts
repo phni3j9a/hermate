@@ -724,6 +724,30 @@ export class DemoBackend {
     return state;
   }
 
+  private findDemoSkill(state: DemoMemoryState, name: string) {
+    const relative = (skill: DemoLearningSkillFixture) => (skill.category ? `${skill.category}/${skill.name}` : skill.name);
+    return state.skills.find((entry) => relative(entry) === name)
+      ?? state.skills.find((entry) => entry.name === name);
+  }
+
+  /** `GET /api/skills?profile=`: declared name when unique, relative path for a same-named duplicate. */
+  private skillCatalog(profile: string) {
+    const state = this.learningState(profile);
+    const counts = new Map<string, number>();
+    for (const skill of state.skills) counts.set(skill.name, (counts.get(skill.name) ?? 0) + 1);
+    const disabled = this.disabledSkills.get(profile);
+    return state.skills.map((skill) => {
+      const duplicate = (counts.get(skill.name) ?? 0) > 1;
+      const name = duplicate && skill.category ? `${skill.category}/${skill.name}` : skill.name;
+      const description = /^description:\s*(.*)$/m.exec(skill.content)?.[1]?.trim() ?? '';
+      return {
+        name, description, category: skill.category,
+        enabled: !disabled?.has(skill.name) && !disabled?.has(name),
+        provenance: 'agent', locked: false,
+      };
+    });
+  }
+
   private learningGraphPayload(state: DemoMemoryState) {
     const cards = demoLearningCards(state);
     const skillEdges = buildSkillEdges(state.skills);
@@ -911,6 +935,10 @@ export class DemoBackend {
       return json({ ok: true });
     }
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
+    if (route === '/api/skills') {
+      if (method !== 'GET') throw Object.assign(Error('HTTP 405'), { status: 405 });
+      return json(this.skillCatalog(profile));
+    }
     if (route === '/api/skills/content') {
       if (method === 'PUT') {
         let body: unknown;
@@ -922,7 +950,7 @@ export class DemoBackend {
         const targetProfile = bodyProfile ?? profile;
         if (name === null || content === null) throw skillFailure(400, 'name and content must be strings.');
         const state = this.memoryState.get(targetProfile);
-        const skill = state?.skills.find((entry) => entry.name === name);
+        const skill = state ? this.findDemoSkill(state, name) : undefined;
         if (!skill) throw skillFailure(404, `Skill '${name}' not found in active profile '${targetProfile}'.`);
         const error = demoSkillError(content, skill.content);
         if (error) throw skillFailure(400, error);
@@ -933,7 +961,8 @@ export class DemoBackend {
       if (method === 'GET') {
         const name = params.get('name');
         if (!name) throw skillFailure(400, 'name query parameter is required.');
-        const skill = this.memoryState.get(profile)?.skills.find((entry) => entry.name === name);
+        const state = this.memoryState.get(profile);
+        const skill = state ? this.findDemoSkill(state, name) : undefined;
         if (!skill) throw skillFailure(404, `Skill '${name}' not found.`);
         return json({ name, content: skill.content, path: `demo/profiles/${profile}/skills/${name}/SKILL.md` });
       }

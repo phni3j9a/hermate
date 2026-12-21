@@ -13,6 +13,7 @@
 // bare 404 (`Not Found` / no detail) is treated as "route missing"; detailed 404s propagate as
 // ordinary failures. This keeps unknown profiles and vanished nodes distinct from an old Gateway.
 import { DocumentSaveError, type DocumentLoadResult, type DocumentValue } from '../../features/documents/document-logic';
+import { UnsafeProfileTargetError } from '../transport/profile-guard';
 import {
   DEFAULT_MEMORY_LIMITS, MEMORY_BODY_PREVIEW_LIMIT, MEMORY_DELIMITER_LINE_ERROR_TEXT,
   MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryLimitMessage, formatNumberJa,
@@ -381,6 +382,7 @@ export async function deleteLearningNode(
     return { ok: true, kind, message: nonEmptyText(raw.message) };
   } catch (e) {
     if (e instanceof MemoryDeleteError) throw e;
+    if (e instanceof UnsafeProfileTargetError) throw new MemoryDeleteError(e.message);
     if (e instanceof MemoryUnavailable) {
       throw new MemoryDeleteError(kind === 'skill'
         ? 'この Gateway はスキルのアーカイブに対応していません。Gateway を更新してからもう一度お試しください。'
@@ -446,6 +448,7 @@ export async function loadMemoryDocument(client: MemoryClient, profile: string, 
     return { exists: true, text: node.content };
   } catch (e) {
     if (e instanceof MemoryUnavailable) return { unsupported: true };
+    if (e instanceof UnsafeProfileTargetError) return { error: e.message };
     throw e;
   }
 }
@@ -537,6 +540,7 @@ export async function saveMemoryDocument(
     if (e instanceof MemoryUnavailable) {
       throw new DocumentSaveError('この Gateway はメモリーの保存に対応していません。Gateway を更新してからもう一度お試しください。');
     }
+    if (e instanceof UnsafeProfileTargetError) throw new DocumentSaveError(e.message);
     const detail = detailOf(e);
     if (detail) {
       const parsedSource = parseMemoryNodeId(id)?.source ?? (isMemorySource(options.source) ? options.source : null);

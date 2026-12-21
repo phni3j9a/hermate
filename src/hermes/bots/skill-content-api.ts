@@ -3,6 +3,7 @@
 // reads/writes the raw file (YAML frontmatter + Markdown) verbatim; this module only maps old gateways, missing
 // HTTP sessions and the server's validation details into the answers the shared document screen understands.
 import { DocumentSaveError, type DocumentLoadResult, type DocumentValue } from '../../features/documents/document-logic';
+import { UnsafeProfileTargetError } from '../transport/profile-guard';
 
 export type SkillDocument = { content: string };
 
@@ -15,6 +16,32 @@ export type SkillClient = {
 };
 
 const SKILL_CONTENT_PATH = '/api/skills/content';
+const SKILLS_PATH = '/api/skills';
+
+/** Shown when two directories share a name and `/api/skills` cannot tell them apart. */
+export const SKILL_DUPLICATE_UNIDENTIFIED_TEXT =
+  '同名のスキルを区別できないため開けません。Gateway を更新するか、スキルを整理してから一覧を開き直してください。';
+/** Shown when GET /api/skills/content resolved to a different directory than the one chosen. */
+export const SKILL_PATH_MISMATCH_TEXT =
+  '選択したスキルとは別の SKILL.md が返されたため開けません。一覧を更新してからもう一度お試しください。';
+/** Shown when a save is attempted without a verified target (e.g. after a path mismatch). */
+export const SKILL_UNVERIFIED_SAVE_TEXT =
+  '選択したスキルを確認できないため保存できません。一覧から開き直してください。';
+
+export class SkillTargetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SkillTargetError';
+  }
+}
+
+/** One row of `GET /api/skills?profile=` (tools/skills_tool.py find_all_skills + web_routers/skills.py). */
+export type SkillCatalogEntry = {
+  /** The resolver's load name: declared name when unique, or the relative path for a same-tier duplicate. */
+  name: string;
+  description: string;
+  category: string | null;
+};
 
 export function skillReadPath(name: string, profile: string): string {
   return `${SKILL_CONTENT_PATH}?name=${encodeURIComponent(name)}&profile=${encodeURIComponent(profile)}`;
@@ -23,6 +50,58 @@ export function skillReadPath(name: string, profile: string): string {
 /** PUT names the target profile in `?profile=` only; the body is exactly `{name, content}` (isTestHttpWrite). */
 export function skillWritePath(profile: string): string {
   return `${SKILL_CONTENT_PATH}?profile=${encodeURIComponent(profile)}`;
+}
+
+/** `GET /api/skills?profile=`: every loadable visible skill, including disabled ones (config UI). */
+export function skillsListPath(profile: string): string {
+  return `${SKILLS_PATH}?profile=${encodeURIComponent(profile)}`;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** Fetch the catalog used only to disambiguate duplicate directory names in `profiles.describe`. */
+export async function fetchSkillCatalog(client: SkillClient, profile: string): Promise<SkillCatalogEntry[]> {
+  const raw = await call<unknown>(client, skillsListPath(profile));
+  if (!Array.isArray(raw)) throw Error('Invalid skills response');
+  return raw.map((entry) => {
+    if (!isRecord(entry) || typeof entry.name !== 'string' || !entry.name.trim()) {
+      throw Error('Invalid skills response');
+    }
+    const category = typeof entry.category === 'string' && entry.category.trim() ? entry.category.trim() : null;
+    return {
+      name: entry.name,
+      description: typeof entry.description === 'string' ? entry.description : '',
+      category,
+    };
+  });
+}
+
+/** True when a resolved `path` from `/api/skills/content` names `<skills root>/<relativePath>/SKILL.md`.
+ *  The client does not know the absolute root: the segment before `relativePath` must be `skills`; named
+ *  profiles (`get_profile_dir` → `<default home>/profiles/<id>`) also must anchor `profiles/<profile>/skills`.
+ *  shortcut: under the default profile a category literally named `skills` (e.g. `<root>/skills/skills/x`)
+ *  can present the same trailing `skills/<relativePath>/SKILL.md`; the absolute root would be needed to reject it. */
+export function skillPathMatches(resolvedPath: unknown, relativePath: string, profile: string): boolean {
+  if (typeof resolvedPath !== 'string' || !resolvedPath.trim() || typeof relativePath !== 'string' || !relativePath.trim()) return false;
+  if (typeof profile !== 'string') return false;
+  if (/^[\\/]/.test(relativePath) || /^[A-Za-z]:/.test(relativePath)) return false;
+  const expected = relativePath.split(/[\\/]+/);
+  if (!expected.length || expected.some((part) => !part || part === '.' || part === '..')) return false;
+  const actual = resolvedPath.split(/[\\/]+/).filter(Boolean);
+  if (actual.length < 2 || actual.at(-1) !== 'SKILL.md') return false;
+  const canon = profile.trim().toLowerCase();
+  if (!canon) return false;
+  let layout: string[];
+  if (canon === 'default') {
+    layout = ['skills', ...expected];
+  } else {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(canon)) return false;
+    layout = ['profiles', canon, 'skills', ...expected];
+  }
+  const suffix = [...layout, 'SKILL.md'];
+  if (actual.length < suffix.length) return false;
+  return actual.slice(-suffix.length).every((part, index) => part === suffix[index]);
 }
 
 type ErrorInfo = { status?: number; detail?: string; message?: string };
@@ -57,11 +136,21 @@ async function call<T>(client: SkillClient, path: string, init?: RequestInit): P
   }
 }
 
-export async function fetchSkill(client: SkillClient, profile: string, name: string): Promise<SkillDocument> {
+export type SkillReadOptions = {
+  /** Relative directory path chosen from the duplicate catalog; GET's resolved `path` must name it. */
+  expectedPath?: string;
+};
+
+export async function fetchSkill(
+  client: SkillClient, profile: string, name: string, options: SkillReadOptions = {},
+): Promise<SkillDocument> {
   const raw = await call<unknown>(client, skillReadPath(name, profile));
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid SKILL.md response');
   const { content } = raw as { content?: unknown };
   if (typeof content !== 'string') throw Error('Invalid SKILL.md response');
+  if (options.expectedPath !== undefined && !skillPathMatches((raw as { path?: unknown }).path, options.expectedPath, profile)) {
+    throw new SkillTargetError(SKILL_PATH_MISMATCH_TEXT);
+  }
   return { content };
 }
 
@@ -106,13 +195,16 @@ export function formatSkillSaveError(detail: string): string {
   return summary ? `${summary}\n${raw}` : `保存できませんでした。\n${raw}`;
 }
 
-/** The document screen's load contract: an unsupported gateway is a value, every other failure rejects. */
-export async function loadSkillDocument(client: SkillClient, profile: string, name: string): Promise<DocumentLoadResult> {
+/** The document screen's load contract: unsupported and user-facing target errors are values, other failures reject. */
+export async function loadSkillDocument(
+  client: SkillClient, profile: string, name: string, options: SkillReadOptions = {},
+): Promise<DocumentLoadResult> {
   try {
-    const doc = await fetchSkill(client, profile, name);
+    const doc = await fetchSkill(client, profile, name, options);
     return { exists: true, text: doc.content };
   } catch (e) {
     if (e instanceof SkillUnavailable) return { unsupported: true };
+    if (e instanceof SkillTargetError || e instanceof UnsafeProfileTargetError) return { error: e.message };
     throw e;
   }
 }
@@ -126,6 +218,7 @@ export async function saveSkillDocument(client: SkillClient, profile: string, na
     if (e instanceof SkillUnavailable) {
       throw new DocumentSaveError('この Gateway は SKILL.md の保存に対応していません。Gateway を更新してからもう一度お試しください。');
     }
+    if (e instanceof UnsafeProfileTargetError) throw new DocumentSaveError(e.message);
     const detail = detailOf(e);
     const message = detail ? formatSkillSaveError(detail) : '';
     if (message) throw new DocumentSaveError(message);

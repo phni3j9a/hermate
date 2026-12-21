@@ -22,7 +22,7 @@ const TOOL_NAMES: Record<string, string> = {
   skills_list: 'スキルを確認',
   skill_view: 'スキルを確認',
   skill_manage: 'スキルを更新',
-  memory: 'メモリを更新',
+  memory: 'メモリーを更新',
   todo: 'ToDo を更新',
   clarify: '質問',
   delegate_task: 'タスクを依頼',
