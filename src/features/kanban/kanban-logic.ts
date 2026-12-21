@@ -2,11 +2,14 @@
 // peek-paging column math, schedule presets/parsing, create-stage selection,
 // priority steps, idempotency keys and Japanese error/conflict copy.
 import {
-  KanbanConflict, KanbanLinkError, type KanbanConflictDetail, type KanbanTaskPatch, type NewKanbanTaskInput,
+  KanbanConflict, KanbanError, KanbanLinkError, type KanbanConflictDetail, type KanbanTaskPatch,
+  type NewKanbanTaskInput,
 } from '../../hermes/kanban/kanban-api';
 import { scheduledUntilFromReason } from '../../hermes/kanban/schedule';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
-import type { KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
+import type {
+  KanbanComment, KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+} from '../../hermes/kanban/types';
 import { RUNNING, stageLabel } from '../../hermes/kanban/workflow';
 
 export { canCommentAndRequeue } from '../../hermes/kanban/workflow';
@@ -407,6 +410,198 @@ export function formatAttachmentSize(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   const mb = bytes / (1024 * 1024);
   return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+// ---------------------------------------------------------------- Phase 2: sync, comments, links, attachments
+
+/** Whether a Kanban surface should hold its live sync subscription (focused, foreground, connected). */
+export function kanbanSyncActive(
+  focused: boolean,
+  appState: string | null | undefined,
+  enabled = true,
+): boolean {
+  return !!focused && !!enabled && appState === 'active';
+}
+
+/** Comments oldest → newest (created_at, then id); never mutates the input. */
+export function sortKanbanComments(comments: readonly KanbanComment[] | null | undefined): KanbanComment[] {
+  return [...(comments ?? [])].sort((a, b) => {
+    const at = Number.isFinite(a.created_at) ? a.created_at : 0;
+    const bt = Number.isFinite(b.created_at) ? b.created_at : 0;
+    return at - bt || (a.id ?? 0) - (b.id ?? 0);
+  });
+}
+
+export interface KanbanLinkedTaskRow {
+  id: string;
+  title: string;
+  status: string;
+}
+
+export interface KanbanLinkSections {
+  parents: KanbanLinkedTaskRow[];
+  children: KanbanLinkedTaskRow[];
+}
+
+/**
+ * Parent/child rows for the task detail: `GET /tasks/:id` lists ids in `links`,
+ * titles/statuses in `link_tasks`, and children also in `child_results` (used as
+ * a fallback when `link_tasks` is absent). Missing metadata keeps the id so the
+ * row can still open the task.
+ */
+export function kanbanLinkSections(
+  detail: Pick<KanbanTaskDetail, 'links' | 'link_tasks' | 'child_results'> | null | undefined,
+): KanbanLinkSections {
+  const meta = new Map<string, Pick<KanbanLinkedTaskRow, 'title' | 'status'>>();
+  for (const row of detail?.link_tasks ?? []) {
+    if (row?.id) meta.set(row.id, { title: row.title ?? '', status: row.status ?? '' });
+  }
+  for (const row of detail?.child_results ?? []) {
+    if (row?.id && !meta.has(row.id)) meta.set(row.id, { title: row.title ?? '', status: row.status ?? '' });
+  }
+  const pick = (ids: readonly string[] | null | undefined): KanbanLinkedTaskRow[] => {
+    const seen = new Set<string>();
+    const out: KanbanLinkedTaskRow[] = [];
+    for (const raw of ids ?? []) {
+      const id = (raw ?? '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const found = meta.get(id);
+      out.push({ id, title: found?.title ?? '', status: found?.status ?? '' });
+    }
+    return out;
+  };
+  return { parents: pick(detail?.links?.parents), children: pick(detail?.links?.children) };
+}
+
+/** Dependency edges from fetched task details (`GET /tasks/:id`), for the link picker's cycle exclusion. */
+export function linkEdgesFromDetails(
+  details: readonly Pick<KanbanTaskDetail, 'task' | 'links'>[] | null | undefined,
+): KanbanTaskLinkEdge[] {
+  const seen = new Set<string>();
+  const out: KanbanTaskLinkEdge[] = [];
+  const add = (parent: string, child: string) => {
+    if (!parent || !child || parent === child) return;
+    const key = `${parent}\u0000${child}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ parent, child });
+  };
+  for (const detail of details ?? []) {
+    const id = (detail?.task?.id ?? '').trim();
+    if (!id) continue;
+    for (const parent of detail?.links?.parents ?? []) add((parent ?? '').trim(), id);
+    for (const child of detail?.links?.children ?? []) add(id, (child ?? '').trim());
+  }
+  return out;
+}
+
+/** Whether a child result text is long enough to collapse (chars or lines). */
+export function isLongKanbanText(text: string | null | undefined, maxChars = 280, maxLines = 6): boolean {
+  const value = (text ?? '').trim();
+  if (!value) return false;
+  if (value.length > maxChars) return true;
+  return value.split('\n').length > maxLines;
+}
+
+export type KanbanAttachmentPreviewKind = 'image' | 'text' | 'download';
+
+const PREVIEW_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/bmp']);
+const PREVIEW_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
+const PREVIEW_TEXT_MIMES = new Set([
+  'application/json', 'application/xml', 'application/yaml', 'application/x-yaml', 'application/javascript',
+  'application/x-javascript', 'application/typescript', 'application/x-sh', 'application/x-patch',
+  'application/x-diff', 'application/sql',
+]);
+const PREVIEW_TEXT_EXTS = new Set([
+  'md', 'markdown', 'txt', 'log', 'csv', 'tsv', 'json', 'yaml', 'yml', 'xml', 'html', 'htm', 'css',
+  'js', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'sh', 'zsh', 'bash',
+  'patch', 'diff', 'ini', 'toml', 'cfg', 'conf', 'sql',
+]);
+
+const attachmentExt = (filename: string | null | undefined) => {
+  const name = (filename ?? '').trim().toLowerCase();
+  const dot = name.lastIndexOf('.');
+  return dot >= 0 ? name.slice(dot + 1) : '';
+};
+
+/** How to view an attachment: in-app image preview, in-app text sheet, or download/save only. */
+export function attachmentPreviewKind(
+  filename: string | null | undefined,
+  contentType?: string | null,
+): KanbanAttachmentPreviewKind {
+  const mime = (contentType ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  const ext = attachmentExt(filename);
+  if (PREVIEW_IMAGE_MIMES.has(mime)) return 'image';
+  if (mime.startsWith('text/') || PREVIEW_TEXT_MIMES.has(mime)) return 'text';
+  const generic = !mime || mime === 'application/octet-stream' || mime === 'binary/octet-stream';
+  if (generic) {
+    if (PREVIEW_IMAGE_EXTS.has(ext)) return 'image';
+    if (PREVIEW_TEXT_EXTS.has(ext)) return 'text';
+  }
+  return 'download';
+}
+
+/** Base64 encode bytes (for in-app image data URIs). */
+export function bytesToBase64(bytes: Uint8Array | ArrayBuffer): string {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = '';
+  const CHUNK = 0x2000;
+  for (let i = 0; i < view.length; i += CHUNK) {
+    binary += String.fromCharCode(...view.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/** `data:` URI for an in-app image preview. */
+export function attachmentDataUri(bytes: Uint8Array | ArrayBuffer, mime?: string | null): string {
+  const type = (mime ?? '').split(';', 1)[0]?.trim().toLowerCase() || 'application/octet-stream';
+  return `data:${type};base64,${bytesToBase64(bytes)}`;
+}
+
+/** UTF-8 decode of downloaded text bytes for the text viewer. */
+export function decodeKanbanText(bytes: Uint8Array | ArrayBuffer): string {
+  return new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+}
+
+/** Clip a text preview to a safe length; `truncated` tells the UI to show a note. */
+export function clipKanbanTextPreview(text: string, maxChars = 200_000): { text: string; truncated: boolean } {
+  const limit = Number.isFinite(maxChars) && maxChars >= 0 ? Math.trunc(maxChars) : 200_000;
+  if (text.length <= limit) return { text, truncated: false };
+  return { text: text.slice(0, limit), truncated: true };
+}
+
+const JA_TEXT = /[\u3000-\u30ff\u3400-\u9fff]/;
+
+const errorMessageOf = (error: unknown): string => {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  return '';
+};
+
+/**
+ * Japanese copy for attachment upload / preview / save / open failures. Demo
+ * mode and missing viewers get a friendly sentence instead of the raw exception.
+ */
+export function describeAttachmentFailure(error: unknown, action: 'upload' | 'open' | 'save'): string {
+  const raw = errorMessageOf(error).trim();
+  if (/デモモードでは利用できません/.test(raw)) {
+    return 'デモモードではファイルを保存したり、他のアプリで開いたりできません。';
+  }
+  if (/^No viewer$/i.test(raw)) return '開けるアプリがありません。「保存」をお試しください';
+  if (error instanceof KanbanError) {
+    if (error.kind === 'request') {
+      if (JA_TEXT.test(raw)) return raw;
+    } else {
+      return describeKanbanFailure(error);
+    }
+  }
+  if (raw && JA_TEXT.test(raw)) return raw;
+  if (action === 'upload') return 'アップロードできませんでした。接続を確かめてください';
+  if (action === 'save') return 'ファイルを保存できませんでした';
+  return 'ファイルを開けませんでした。「保存」をお試しください';
 }
 
 // ---------------------------------------------------------------- detail screen helpers

@@ -37,6 +37,11 @@ import {
 } from './kanban-logic';
 import { BriefField, ChoiceRow, KanbanLoading, OptionChip, PriorityStepper, SectionTitle, StageChip, useAgentName } from './parts';
 import { StageMoveSheet } from './StageMoveSheet';
+import { TaskAttachments } from './TaskAttachments';
+import { TaskChildResults } from './TaskChildResults';
+import { TaskComments } from './TaskComments';
+import { TaskLinks } from './TaskLinks';
+import { useKanbanSync } from './use-kanban-sync';
 
 type LoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
 
@@ -95,9 +100,10 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const readOnly = guardReadOnly || !kanbanWritable(snap);
   const task = detail?.task ?? null;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isCurrent?: () => boolean) => {
     if (!connected) return;
     const n = ++seq.current;
+    const valid = () => n === seq.current && (!isCurrent || isCurrent());
     try {
       const [detailRes, workflowRes, profilesRes, assigneesRes] = await Promise.allSettled([
         api.fetchTask(taskId),
@@ -105,7 +111,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         api.fetchProfiles(),
         api.fetchAssignees(),
       ]);
-      if (n !== seq.current) return;
+      if (!valid()) return;
       if (detailRes.status === 'rejected') throw detailRes.reason;
       detailRef.current = detailRes.value;
       setDetail(detailRes.value);
@@ -115,7 +121,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
       setError(null);
       setState('ready');
     } catch (e) {
-      if (n !== seq.current) return;
+      if (!valid()) return;
       const err = toKanbanError(e);
       setError(err);
       if (err.kind === 'read-only') setGuardReadOnly(true);
@@ -162,6 +168,16 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     if (connected) void load();
   }, [connected, load]));
 
+  // One controller for the open task detail; while this screen is focused the
+  // board underneath is blurred and holds no active socket/polling loop.
+  useKanbanSync({
+    api,
+    board: board ?? '',
+    profile: route.params.profile,
+    enabled: connected,
+    onChange: (isCurrent) => load(isCurrent),
+  });
+
   const handleWriteError = useCallback((e: unknown) => {
     const err = toKanbanError(e);
     if (err.kind === 'read-only') setGuardReadOnly(true);
@@ -171,6 +187,17 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     }
     return err;
   }, [load]);
+
+  const refreshDetail = useCallback(async () => { await load(); }, [load]);
+  const openTask = useCallback((id: string) => {
+    const params = route.params;
+    navigation.push('KanbanTask', {
+      taskId: id,
+      ...(params.board ? { board: params.board } : {}),
+      ...(params.profile ? { profile: params.profile } : {}),
+      ...(params.assignee ? { assignee: params.assignee } : {}),
+    });
+  }, [navigation, route.params]);
 
   const applyPatch = useCallback(async (patch: KanbanTaskPatch) => {
     try {
@@ -454,6 +481,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
           <MetaRow label="親タスク" value={`${parentsCount} 件`} />
           <MetaRow label="子タスク" value={`${childrenCount} 件`} />
           <MetaRow label="コメント" value={`${commentCount} 件`} />
+          <MetaRow label="添付" value={`${detail?.attachments?.length ?? task.attachment_count ?? 0} 件`} />
         </Card>
 
         <View style={{ gap: 8, paddingHorizontal: 2 }}>
@@ -464,6 +492,42 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>説明はありません。</Text>
           )}
         </View>
+
+        <TaskLinks
+          task={task}
+          detail={detail!}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onOpenTask={openTask}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        <TaskChildResults childResults={detail?.child_results ?? []} workflow={workflow} />
+
+        <TaskComments
+          task={task}
+          comments={detail?.comments ?? []}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        <TaskAttachments
+          task={task}
+          attachments={detail?.attachments ?? []}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
 
         {canWrite ? (
           <View style={{ marginTop: 2, gap: 4 }}>

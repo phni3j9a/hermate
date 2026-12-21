@@ -2,13 +2,15 @@
 // schedule presets/parsing, create-stage selection, error/conflict copy and small helpers.
 import assert from 'node:assert/strict';
 import {
-  REASONING_EFFORT_OPTIONS, assigneeMatches, autoAssigneeName, columnIndexAtOffset, columnOffsetFor,
-  columnWidthFor, conflictText, createIdempotencyKey, createPayloadSignature, createStages, defaultAssigneeName,
-  defaultCreateStage, describeKanbanFailure, filterKanbanTasks, formatDateTimeInput, formatScheduleShort, formatTaskTime,
-  hasActiveFilters, isValidCreateStage, matchesTaskQuery, openTaskCount, overrideDraftFromTask, overridePatch,
-  parseDateTimeInput, pillScrollX, reasoningEffortLabel, retryIdempotencyKey, schedulePresets, shortTaskId,
-  stageMovePatch, stepPriority, taskBlockedReason, taskScheduledUntilMs, titleBodyPatch, UNASSIGNED_FILTER,
-  validateDateTimeInput,
+  REASONING_EFFORT_OPTIONS, assigneeMatches, attachmentDataUri, attachmentPreviewKind, autoAssigneeName,
+  bytesToBase64, clipKanbanTextPreview, columnIndexAtOffset, columnOffsetFor, columnWidthFor, conflictText,
+  createIdempotencyKey, createPayloadSignature, createStages, decodeKanbanText, defaultAssigneeName,
+  defaultCreateStage, describeAttachmentFailure, describeKanbanFailure, filterKanbanTasks, filterLinkCandidates,
+  formatDateTimeInput, formatScheduleShort, formatTaskTime, hasActiveFilters, isLongKanbanText,
+  isValidCreateStage, kanbanLinkSections, kanbanSyncActive, linkEdgesFromDetails, matchesTaskQuery, openTaskCount,
+  overrideDraftFromTask, overridePatch, parseDateTimeInput, pillScrollX, reasoningEffortLabel, retryIdempotencyKey,
+  schedulePresets, shortTaskId, sortKanbanComments, stageMovePatch, stepPriority, taskBlockedReason,
+  taskScheduledUntilMs, titleBodyPatch, UNASSIGNED_FILTER, validateDateTimeInput,
 } from '../src/features/kanban/kanban-logic';
 import {
   KanbanConflict, KanbanLinkError, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, buildPatchBody,
@@ -303,4 +305,152 @@ assert.equal(describeKanbanFailure(new KanbanLinkError('依存関係が循環す
 assert.equal(describeKanbanFailure(new Error('network down'), DEFAULT_WORKFLOW), 'network down');
 assert.equal(describeKanbanFailure(null, DEFAULT_WORKFLOW), '操作できませんでした。');
 
-console.log('kanban ui logic: search/filter, paging, schedule presets, create stages, conflict copy OK');
+// ---------------------------------------------------------------- Phase 2: sync, comments, links, attachments
+
+assert.equal(kanbanSyncActive(true, 'active'), true);
+assert.equal(kanbanSyncActive(false, 'active'), false);
+assert.equal(kanbanSyncActive(true, 'background'), false);
+assert.equal(kanbanSyncActive(true, 'inactive'), false);
+assert.equal(kanbanSyncActive(true, 'active', false), false);
+assert.equal(kanbanSyncActive(true, null), false);
+assert.equal(kanbanSyncActive(true, undefined), false);
+
+{
+  const rows = [
+    { id: 3, task_id: 't', author: 'B', body: '三', created_at: 200 },
+    { id: 1, task_id: 't', author: 'A', body: '一', created_at: 100 },
+    { id: 2, task_id: 't', author: 'A', body: '二', created_at: 200 },
+    { id: 4, task_id: 't', author: 'C', body: '四', created_at: NaN },
+  ];
+  assert.deepEqual(sortKanbanComments(rows).map((c) => c.id), [4, 1, 2, 3], 'oldest first, ties by id, bad time last');
+  assert.deepEqual(rows.map((c) => c.id), [3, 1, 2, 4], 'input array is not mutated');
+  assert.deepEqual(sortKanbanComments(null), []);
+  assert.deepEqual(sortKanbanComments(undefined), []);
+}
+
+{
+  const detail = {
+    links: { parents: ['t_p1', 't_p2', 't_p1', 't_missing'], children: ['t_c1', 't_c2'] },
+    link_tasks: [
+      { id: 't_p1', title: '親1', status: 'ready' },
+      { id: 't_p2', title: '', status: 'done' },
+      { id: 't_c1', title: '子1', status: 'todo' },
+    ],
+    child_results: [
+      { id: 't_c1', title: '子1（結果の題名）', status: 'done', latest_summary: null, result: null },
+      { id: 't_c2', title: '子2', status: 'running', latest_summary: null, result: null },
+    ],
+  };
+  assert.deepEqual(kanbanLinkSections(detail as never), {
+    parents: [
+      { id: 't_p1', title: '親1', status: 'ready' },
+      { id: 't_p2', title: '', status: 'done' },
+      { id: 't_missing', title: '', status: '' },
+    ],
+    children: [
+      { id: 't_c1', title: '子1', status: 'todo' },
+      { id: 't_c2', title: '子2', status: 'running' },
+    ],
+  });
+  assert.deepEqual(kanbanLinkSections(null), { parents: [], children: [] });
+  assert.deepEqual(kanbanLinkSections({ links: { parents: [], children: [] } } as never), { parents: [], children: [] });
+}
+
+{
+  const edges = linkEdgesFromDetails([
+    { task: { id: 't_a' }, links: { parents: ['t_z'], children: ['t_b', 't_c'] } },
+    { task: { id: 't_b' }, links: { parents: ['t_a'], children: ['t_d'] } },
+    { task: { id: 't_a' }, links: { parents: ['t_z'], children: ['t_b'] } },
+    { task: { id: '' }, links: { parents: ['t_x'], children: [] } },
+    { task: { id: 't_self' }, links: { parents: ['t_self'], children: [] } },
+  ] as never);
+  assert.deepEqual(edges, [
+    { parent: 't_z', child: 't_a' },
+    { parent: 't_a', child: 't_b' },
+    { parent: 't_a', child: 't_c' },
+    { parent: 't_b', child: 't_d' },
+  ]);
+  assert.deepEqual(linkEdgesFromDetails(null), []);
+
+  const graph = linkEdgesFromDetails([
+    { task: { id: 't_self' }, links: { parents: ['t_parent'], children: ['t_child'] } },
+    { task: { id: 't_child' }, links: { parents: ['t_self'], children: ['t_grand'] } },
+  ] as never);
+  const tasks = ['t_self', 't_parent', 't_child', 't_grand', 't_other'].map((id) => task({ id, title: id }));
+  assert.deepEqual(
+    filterLinkCandidates(tasks, {
+      selfId: 't_self', direction: 'parent', edges: graph, existingIds: ['t_parent'], selfStatus: 'ready',
+    }).map((t) => t.id),
+    ['t_other'],
+  );
+  // A grandchild may become a direct child (no cycle); the grandparent is an ancestor and
+  // therefore allowed as a parent too, while a cycle-forming choice is hidden on each side.
+  assert.deepEqual(
+    filterLinkCandidates(tasks, {
+      selfId: 't_self', direction: 'child', edges: graph, existingIds: ['t_child'], selfStatus: 'ready',
+    }).map((t) => t.id),
+    ['t_grand', 't_other'],
+  );
+  assert.deepEqual(
+    filterLinkCandidates(tasks, {
+      selfId: 't_child', direction: 'parent', edges: graph, existingIds: ['t_self'], selfStatus: 'ready',
+    }).map((t) => t.id),
+    ['t_parent', 't_other'],
+  );
+}
+
+assert.equal(isLongKanbanText(''), false);
+assert.equal(isLongKanbanText(null), false);
+assert.equal(isLongKanbanText('短い'), false);
+assert.equal(isLongKanbanText('a'.repeat(280)), false);
+assert.equal(isLongKanbanText('a'.repeat(281)), true);
+assert.equal(isLongKanbanText('1\n2\n3\n4\n5\n6'), false);
+assert.equal(isLongKanbanText('1\n2\n3\n4\n5\n6\n7'), true);
+
+assert.equal(attachmentPreviewKind('photo.png', 'image/png'), 'image');
+assert.equal(attachmentPreviewKind('photo.jpg', 'image/jpeg; charset=binary'), 'image');
+assert.equal(attachmentPreviewKind('photo.png', null), 'image');
+assert.equal(attachmentPreviewKind('photo.png', 'application/octet-stream'), 'image');
+assert.equal(attachmentPreviewKind('scan.heic', 'image/heic'), 'download');
+assert.equal(attachmentPreviewKind('vector.svg', 'image/svg+xml'), 'download');
+assert.equal(attachmentPreviewKind('icon.svg', null), 'download');
+assert.equal(attachmentPreviewKind('notes.md', 'text/markdown'), 'text');
+assert.equal(attachmentPreviewKind('notes.md', 'application/octet-stream'), 'text');
+assert.equal(attachmentPreviewKind('notes.md', null), 'text');
+assert.equal(attachmentPreviewKind('README', 'text/plain'), 'text');
+assert.equal(attachmentPreviewKind('data.json', 'application/json'), 'text');
+assert.equal(attachmentPreviewKind('table.csv', ''), 'text');
+assert.equal(attachmentPreviewKind('report.pdf', 'application/pdf'), 'download');
+assert.equal(attachmentPreviewKind('archive.zip', 'application/zip'), 'download');
+assert.equal(attachmentPreviewKind('noext', ''), 'download');
+
+assert.equal(bytesToBase64(new Uint8Array([])), '');
+assert.equal(bytesToBase64(new TextEncoder().encode('hello')), 'aGVsbG8=');
+assert.equal(attachmentDataUri(new TextEncoder().encode('hi'), 'text/plain'), 'data:text/plain;base64,aGk=');
+assert.equal(attachmentDataUri(new Uint8Array([1, 2]), 'IMAGE/PNG; charset=x'), 'data:image/png;base64,AQI=');
+assert.equal(attachmentDataUri(new Uint8Array([1]), null), 'data:application/octet-stream;base64,AQ==');
+{
+  const big = new Uint8Array(9000);
+  for (let i = 0; i < big.length; i++) big[i] = i % 251;
+  const decoded = new Uint8Array(Buffer.from(bytesToBase64(big), 'base64'));
+  assert.deepEqual(decoded, big, 'base64 handles more than one encoder chunk');
+  assert.equal(decodeKanbanText(new TextEncoder().encode('日本語テキスト')), '日本語テキスト');
+}
+assert.deepEqual(clipKanbanTextPreview('hello', 10), { text: 'hello', truncated: false });
+assert.deepEqual(clipKanbanTextPreview('0123456789', 4), { text: '0123', truncated: true });
+assert.deepEqual(clipKanbanTextPreview('abc', 0), { text: '', truncated: true });
+
+assert.equal(describeAttachmentFailure(new Error('デモモードでは利用できません'), 'save'),
+  'デモモードではファイルを保存したり、他のアプリで開いたりできません。');
+assert.equal(describeAttachmentFailure(new Error('No viewer'), 'open'), '開けるアプリがありません。「保存」をお試しください');
+assert.equal(describeAttachmentFailure(new KanbanRequestError('添付ファイルが大きすぎます（25 MB まで）', 413), 'upload'),
+  '添付ファイルが大きすぎます（25 MB まで）');
+assert.equal(describeAttachmentFailure(new KanbanRequestError('Network request failed', 500), 'upload'),
+  'アップロードできませんでした。接続を確かめてください');
+assert.equal(describeAttachmentFailure(new KanbanRequestError('Network request failed', 500), 'save'),
+  'ファイルを保存できませんでした');
+assert.equal(describeAttachmentFailure(new KanbanReadOnly(), 'upload'), 'テストモード中は Kanban を変更できません');
+assert.equal(describeAttachmentFailure(new Error('写真を使う許可がありません'), 'upload'), '写真を使う許可がありません');
+assert.equal(describeAttachmentFailure('boom', 'open'), 'ファイルを開けませんでした。「保存」をお試しください');
+
+console.log('kanban ui logic: search/filter, paging, schedule presets, create stages, conflict copy, phase 2 helpers OK');

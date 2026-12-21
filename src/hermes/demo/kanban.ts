@@ -96,11 +96,36 @@ interface DemoUpload {
   uploadedBy: string | null;
 }
 
-/** Read the multipart `file` part from either Expo's `{name,type,bytes}` or a standard Blob/File. */
+/**
+ * Read the multipart `file` part from either Expo's `{name,type,bytes}` or a
+ * standard Blob/File. React Native's FormData has no `get()` (only `_parts` /
+ * `getParts()`), and in demo mode the request never reaches the native
+ * serializer, so read that shape directly too.
+ */
 async function readMultipartUpload(body: unknown): Promise<DemoUpload | null> {
   if (!body || typeof body !== 'object') return null;
-  if (typeof FormData === 'undefined' || !(body instanceof FormData)) return null;
-  const file = body.get('file');
+  const form = body as {
+    get?: (key: string) => unknown;
+    _parts?: unknown[];
+    getParts?: () => Array<{ fieldName?: string; string?: string; name?: string; type?: string; bytes?: unknown; arrayBuffer?: unknown }>;
+  };
+  let file: unknown = null;
+  let uploadedRaw: unknown = null;
+  if (typeof form.get === 'function') {
+    file = form.get('file');
+    uploadedRaw = form.get('uploaded_by');
+  } else if (Array.isArray(form._parts)) {
+    for (const entry of form._parts) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      if (entry[0] === 'file' && file == null) file = entry[1];
+      else if (entry[0] === 'uploaded_by' && uploadedRaw == null) uploadedRaw = entry[1];
+    }
+  } else if (typeof form.getParts === 'function') {
+    for (const part of form.getParts()) {
+      if (part.fieldName === 'file' && file == null) file = part;
+      else if (part.fieldName === 'uploaded_by' && uploadedRaw == null) uploadedRaw = part.string;
+    }
+  }
   if (file == null || typeof file === 'string') return null;
   const rec = file as { name?: unknown; type?: unknown; bytes?: unknown; arrayBuffer?: unknown };
   const filename = typeof rec.name === 'string' ? rec.name : '';
@@ -110,7 +135,6 @@ async function readMultipartUpload(body: unknown): Promise<DemoUpload | null> {
   else if (typeof rec.arrayBuffer === 'function') rawBytes = await (rec.arrayBuffer as () => Promise<ArrayBuffer>)();
   const bytes = toBytes(rawBytes);
   if (!bytes) return null;
-  const uploadedRaw = body.get('uploaded_by');
   const uploadedBy = typeof uploadedRaw === 'string' && uploadedRaw.trim() ? uploadedRaw.trim() : null;
   return { filename, contentType, bytes, uploadedBy };
 }

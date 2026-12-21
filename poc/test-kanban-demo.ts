@@ -834,6 +834,21 @@ function manualTimer() {
     method: 'POST', body: new FormData(),
   })), (e: unknown) => (e as { status?: number; detail?: string }).status === 400
     && (e as { detail?: string }).detail === 'file is required');
+  // React Native's FormData exposes `_parts`/`getParts()` but no `get()`; the demo runs before the
+  // native fetch serializer, so uploads from the device demo use that shape.
+  {
+    const rnBytes = new TextEncoder().encode('rn upload');
+    const rnForm = {
+      _parts: [['file', { name: 'rn-upload.txt', type: 'text/plain', bytes: async () => rnBytes }]],
+      getParts: () => [],
+    } as unknown as FormData;
+    const res = await raw('/api/plugins/kanban/tasks/t_c3d4e5f6/attachments?board=default', { method: 'POST', body: rnForm });
+    const payload = await res.json() as { attachment: { id: number; filename: string; content_type: string | null; size: number } };
+    assert.equal(payload.attachment.filename, 'rn-upload.txt');
+    assert.equal(payload.attachment.size, rnBytes.byteLength);
+    const downloaded = await raw(`/api/plugins/kanban/attachments/${payload.attachment.id}?board=default`);
+    assert.equal(await downloaded.text(), 'rn upload');
+  }
   // Unsafe attachment id segment is a 404 in the demo router.
   assert.throws(() => raw('/api/plugins/kanban/attachments/not-a-number?board=default'), (e: unknown) =>
     (e as { status?: number }).status === 404);
