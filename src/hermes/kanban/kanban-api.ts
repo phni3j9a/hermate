@@ -11,12 +11,14 @@ import { buildScheduleBlockReason } from './schedule';
 import { canCommentAndRequeue } from './workflow';
 import type {
   KanbanActiveWorkersResult, KanbanAssignee, KanbanAttachment, KanbanAttachmentDeleteResult,
-  KanbanAttachmentUploadResult, KanbanAttachmentsResponse, KanbanBoard, KanbanBoardsResponse,
-  KanbanCommentResult, KanbanDecomposeResult, KanbanDeleted, KanbanDiagnosticsResult,
-  KanbanDispatchResult, KanbanLinkDeleteResult, KanbanLinkResult, KanbanModelProvider, KanbanOrchestration,
-  KanbanProfile, KanbanProject, KanbanReassignResult, KanbanReclaimResult, KanbanRun, KanbanRunInspect,
-  KanbanRunTerminateResult, KanbanSpecifyResult, KanbanTask, KanbanTaskDetail, KanbanTaskEstimate,
-  KanbanWorkerLog, KanbanWorkflow,
+  KanbanAttachmentUploadResult, KanbanAttachmentsResponse, KanbanBoard, KanbanBoardCreateResult,
+  KanbanBoardDeleteResult, KanbanBoardMeta, KanbanBoardStats, KanbanBoardsResponse, KanbanBulkFailure,
+  KanbanBulkItem, KanbanBulkResult, KanbanCommentResult, KanbanConfig, KanbanDecomposeResult, KanbanDeleted,
+  KanbanDiagnosticsResult, KanbanDispatchResult, KanbanHomeChannel, KanbanHomeChannelsResponse,
+  KanbanHomeSubscribeResult, KanbanLinkDeleteResult, KanbanLinkResult, KanbanModelProvider, KanbanOrchestration,
+  KanbanProfile, KanbanProfileDescribeResult, KanbanProfileDescriptionResult, KanbanProject,
+  KanbanReassignResult, KanbanReclaimResult, KanbanRun, KanbanRunInspect, KanbanRunTerminateResult,
+  KanbanSpecifyResult, KanbanTask, KanbanTaskDetail, KanbanTaskEstimate, KanbanWorkerLog, KanbanWorkflow,
 } from './types';
 
 export type KanbanClient = Pick<HermesClient, 'getSnapshot' | 'requestJson'>
@@ -475,6 +477,324 @@ export function buildStatusPatch(status: string, opts: StatusPatchOptions = {}):
   return { status };
 }
 
+// ---------------------------------------------------------------- Phase 4 bodies
+
+export interface CreateBoardBody {
+  slug: string;
+  name?: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  default_workdir?: string;
+  project_id?: string;
+  project_profile?: string;
+}
+
+/** Input for board creation (camelCase; maps to `CreateBoardBody`). */
+export interface NewKanbanBoardInput {
+  /** Lowercased/trimmed client-side; server normalization is 1-64 [a-z0-9-_], leading alnum. */
+  slug: string;
+  name?: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  /** Absolute directory on the server (omit for none). */
+  defaultWorkdir?: string;
+  /** Hermes project id or slug; a linked project's primary repo becomes the workdir. */
+  projectId?: string;
+  /** Agent whose projects.db holds `projectId` (omit for the requesting agent's store). */
+  projectProfile?: string;
+}
+
+/** PATCH /boards/{slug} body (`RenameBoardBody`). `''` clears/restores defaults. */
+export interface UpdateBoardBody {
+  name?: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  default_workdir?: string;
+  project_id?: string;
+  project_profile?: string;
+}
+
+/** CamelCase board edit; `undefined` leaves a field unchanged, `''`/null clears where supported. */
+export interface KanbanBoardPatch {
+  /** `''` resets to the server's default display name. */
+  name?: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  /** `''` or `null` clears; otherwise an absolute directory on the server. */
+  defaultWorkdir?: string | null;
+  /** Project id or slug; `''` or `null` clears the project scope. */
+  projectId?: string | null;
+  /** Owning agent for `projectId`; omit for the requesting agent's store. */
+  projectProfile?: string | null;
+}
+
+/** POST /tasks/bulk body (all fields `BulkTaskBody` accepts; ids required). */
+export interface BulkTaskBody {
+  ids: string[];
+  status?: string;
+  /** `''` unassigns (same as omitted only when key is present; null = unchanged server-side). */
+  assignee?: string;
+  priority?: number;
+  archive?: boolean;
+  result?: string;
+  summary?: string;
+  metadata?: Record<string, unknown>;
+  reclaim_first?: boolean;
+  model_override?: string;
+  provider_override?: string;
+  clear_model_override?: boolean;
+  reasoning_effort?: string;
+  clear_reasoning_effort?: boolean;
+}
+
+/** CamelCase bulk patch; maps to `BulkTaskBody`. `null` clears overrides/assignee like `patchTask`. */
+export interface KanbanBulkTaskPatch {
+  status?: string;
+  /** `null` or `''` unassigns (sent as `assignee: ''`). */
+  assignee?: string | null;
+  priority?: number;
+  archive?: boolean;
+  result?: string;
+  summary?: string;
+  metadata?: Record<string, unknown>;
+  /** Release running claims before reassigning (Desktop defaults false for bulk). */
+  reclaimFirst?: boolean;
+  modelOverride?: string | null;
+  providerOverride?: string | null;
+  clearModelOverride?: boolean;
+  reasoningEffort?: string | null;
+  clearReasoningEffort?: boolean;
+}
+
+/** PUT /orchestration partial patch; omitted = unchanged, `''` clears a profile override. */
+export interface KanbanOrchestrationPatch {
+  orchestrator_profile?: string;
+  default_assignee?: string;
+  auto_decompose?: boolean;
+  auto_promote_children?: boolean;
+}
+
+export interface OrchestrationSettingsBody {
+  orchestrator_profile?: string;
+  default_assignee?: string;
+  auto_decompose?: boolean;
+  auto_promote_children?: boolean;
+}
+
+export interface ProfileDescriptionBody {
+  description: string;
+}
+
+export interface DescribeAutoBody {
+  overwrite: boolean;
+}
+
+const BOARD_SLUG_RE = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
+const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
+
+function normalizeBoardSlug(raw: string): string {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (!value) {
+    throw new KanbanRequestError('ボードの slug を入力してください', 400, 'board slug is required');
+  }
+  if (!BOARD_SLUG_RE.test(value)) {
+    throw new KanbanRequestError(
+      'ボード slug は半角英小文字・数字・ハイフン・アンダースコアで 1〜64 文字にしてください（先頭は英数字）',
+      400,
+      `invalid board slug '${raw}': must be 1-64 chars, lowercase alphanumerics / hyphens / underscores, not starting with '-' or '_'`,
+    );
+  }
+  return value;
+}
+
+function normalizeProfileTarget(raw: string): string {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (!value) throw new KanbanRequestError('Agent 名を指定してください', 400, 'profile name cannot be empty');
+  // Server `get_profile_dir` rejects non-ids, but the PATCH handler wraps that as a 500;
+  // refuse before any request (also keeps `..` out of the request path).
+  if (!PROFILE_NAME_RE.test(value)) {
+    throw new KanbanRequestError('Agent 名の形式が不正です', 400, 'invalid profile name');
+  }
+  return value;
+}
+
+function checkedWorkdir(raw: string): string {
+  const value = raw.trim();
+  if (value && !value.startsWith('/') && !value.startsWith('~')) {
+    // Server `_validate_workdir`: Path(raw).expanduser().is_absolute().
+    throw new KanbanRequestError('作業ディレクトリは絶対パスで指定してください', 400, 'Project directory must be an absolute path.');
+  }
+  return value;
+}
+
+/** `POST /boards` body builder. */
+export function buildCreateBoardBody(input: NewKanbanBoardInput): CreateBoardBody {
+  const slug = normalizeBoardSlug(input?.slug ?? '');
+  const body: CreateBoardBody = { slug };
+  const name = trimmed(input.name);
+  if (name) body.name = name;
+  const description = input.description === undefined ? undefined : input.description.trim();
+  if (description) body.description = description;
+  const icon = input.icon === undefined ? undefined : input.icon.trim();
+  if (icon) body.icon = icon;
+  const color = input.color === undefined ? undefined : input.color.trim();
+  if (color) body.color = color;
+  const workdir = input.defaultWorkdir === undefined ? undefined : checkedWorkdir(input.defaultWorkdir);
+  if (workdir) body.default_workdir = workdir;
+  const projectId = trimmed(input.projectId);
+  if (projectId) {
+    body.project_id = projectId;
+    const profile = trimmed(input.projectProfile);
+    if (profile) body.project_profile = profile;
+  }
+  return body;
+}
+
+/** `PATCH /boards/{slug}` body builder. */
+export function buildUpdateBoardBody(patch: KanbanBoardPatch): UpdateBoardBody {
+  const body: UpdateBoardBody = {};
+  if (patch.name !== undefined && patch.name !== null) body.name = patch.name.trim();
+  if (patch.description !== undefined && patch.description !== null) body.description = patch.description.trim();
+  if (patch.icon !== undefined && patch.icon !== null) body.icon = patch.icon.trim();
+  if (patch.color !== undefined && patch.color !== null) body.color = patch.color.trim();
+  if (patch.defaultWorkdir !== undefined) {
+    body.default_workdir = patch.defaultWorkdir === null ? '' : checkedWorkdir(patch.defaultWorkdir);
+  }
+  if (patch.projectId !== undefined) {
+    const projectId = patch.projectId === null ? '' : patch.projectId.trim();
+    body.project_id = projectId;
+    if (projectId) {
+      const profile = trimmed(patch.projectProfile ?? undefined);
+      if (profile) body.project_profile = profile;
+    }
+  }
+  return body;
+}
+
+/** `POST /tasks/bulk` body builder; blank ids are dropped and duplicates removed. */
+export function buildBulkTaskBody(ids: string[], patch: KanbanBulkTaskPatch = {}): BulkTaskBody {
+  const cleanIds = [...new Set((ids ?? []).map((id) => String(id ?? '').trim()).filter(Boolean))];
+  if (!cleanIds.length) {
+    throw new KanbanRequestError('一括操作の対象タスクを選択してください', 400, 'ids is required');
+  }
+  const body: BulkTaskBody = { ids: cleanIds };
+  if (patch.status !== undefined) body.status = patch.status;
+  if (patch.assignee !== undefined) {
+    body.assignee = patch.assignee === null ? '' : patch.assignee.trim();
+  }
+  if (patch.priority !== undefined) body.priority = Math.trunc(patch.priority);
+  if (patch.archive !== undefined) body.archive = patch.archive === true;
+  if (patch.result !== undefined) body.result = patch.result;
+  if (patch.summary !== undefined) body.summary = patch.summary;
+  if (patch.metadata !== undefined) body.metadata = patch.metadata;
+  if (patch.reclaimFirst !== undefined) body.reclaim_first = patch.reclaimFirst === true;
+
+  const modelRaw = patch.modelOverride;
+  const model = modelRaw === undefined || modelRaw === null ? undefined : modelRaw.trim();
+  const providerRaw = patch.providerOverride;
+  const provider = providerRaw === undefined || providerRaw === null ? undefined : providerRaw.trim();
+  const clearModel = patch.clearModelOverride === true || modelRaw === null || model === '';
+  if (clearModel) {
+    if (provider) throw new Error('provider_override requires a model_override');
+    if (patch.clearModelOverride === true || modelRaw !== undefined) body.clear_model_override = true;
+  } else if (model) {
+    body.model_override = model;
+    if (provider) body.provider_override = provider;
+  } else if (provider) {
+    throw new Error('provider_override requires a model_override');
+  }
+
+  const effortRaw = patch.reasoningEffort;
+  const effort = effortRaw === undefined || effortRaw === null ? undefined : effortRaw.trim();
+  if (patch.clearReasoningEffort === true || effortRaw === null || effort === '') {
+    body.clear_reasoning_effort = true;
+  } else if (effort !== undefined) {
+    body.reasoning_effort = effort;
+  }
+  return body;
+}
+
+/** `PUT /orchestration` body builder; undefined fields omitted, `''` clears a profile override. */
+export function buildOrchestrationBody(patch: KanbanOrchestrationPatch): OrchestrationSettingsBody {
+  const body: OrchestrationSettingsBody = {};
+  if (patch.orchestrator_profile !== undefined) body.orchestrator_profile = patch.orchestrator_profile.trim();
+  if (patch.default_assignee !== undefined) body.default_assignee = patch.default_assignee.trim();
+  if (patch.auto_decompose !== undefined) body.auto_decompose = patch.auto_decompose === true;
+  if (patch.auto_promote_children !== undefined) body.auto_promote_children = patch.auto_promote_children === true;
+  return body;
+}
+
+/** `PATCH /profiles/{name}` body builder. */
+export function buildProfileDescriptionBody(description: string): ProfileDescriptionBody {
+  return { description: (description ?? '').trim() };
+}
+
+/** `POST /profiles/{name}/describe-auto` body builder (Desktop sends overwrite true). */
+export function buildDescribeAutoBody(options: { overwrite?: boolean } = {}): DescribeAutoBody {
+  return { overwrite: options.overwrite !== false };
+}
+
+const stripPyQuotes = (value: string): string => {
+  const s = value.trim();
+  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+    return unescapePy(s.slice(1, -1));
+  }
+  return s;
+};
+
+function rewriteRequestError(e: unknown, rewrite: (err: KanbanRequestError) => string | null): KanbanError {
+  const err = toKanbanError(e);
+  if (err instanceof KanbanRequestError) {
+    const message = rewrite(err);
+    if (message) return new KanbanRequestError(message, err.status, err.detail);
+  }
+  return err;
+}
+
+function boardErrorMessage(err: KanbanRequestError): string | null {
+  const detail = (err.detail ?? '').trim();
+  if (detail === "the 'default' board cannot be removed") return 'default ボードは削除・アーカイブできません';
+  if (detail === 'board slug is required') return 'ボードの slug を入力してください';
+  if (detail.startsWith('invalid board slug ')) {
+    return 'ボード slug は半角英小文字・数字・ハイフン・アンダースコアで 1〜64 文字にしてください（先頭は英数字）';
+  }
+  if (/^board .+ does not exist$/.test(detail)) return 'ボードが見つかりません';
+  if (/^board .+ is archived$/.test(detail)) return 'アーカイブ済みのボードは操作できません';
+  if (/^project .+ does not exist$/.test(detail)) return '指定したプロジェクトが見つかりません';
+  if (detail === 'Project directory must be an absolute path.') {
+    return '作業ディレクトリは絶対パスで指定してください';
+  }
+  if (detail === 'Project directory must be an existing directory.') {
+    return '作業ディレクトリがサーバー上に存在しません';
+  }
+  return null;
+}
+
+function profileErrorMessage(err: KanbanRequestError): string | null {
+  const detail = (err.detail ?? '').trim();
+  const missing = /^profile (.+?) (?:does not exist|not found)$/.exec(detail);
+  if (missing) return `Agent が見つかりません（${stripPyQuotes(missing[1] ?? '')}）`;
+  return null;
+}
+
+function homeChannelErrorMessage(err: KanbanRequestError): string | null {
+  const detail = (err.detail ?? '').trim();
+  const missing = /^No home channel configured for platform (.+?)\./.exec(detail);
+  if (missing) return `通知先のホームチャネルが設定されていません（${stripPyQuotes(missing[1] ?? '')}）`;
+  const task = /^task (\S+) not found$/.exec(detail);
+  if (task) return `タスクが見つかりません（${task[1]}）`;
+  return null;
+}
+
+function bulkErrorMessage(err: KanbanRequestError): string | null {
+  if ((err.detail ?? '').trim() === 'ids is required') return '一括操作の対象タスクを選択してください';
+  return null;
+}
+
 // ---------------------------------------------------------------- attachments
 
 /** Server cap (`KANBAN_ATTACHMENT_MAX_BYTES` in `kanban_db.py`): 25 MB. */
@@ -766,16 +1086,18 @@ async function request<T>(
 }
 
 /**
- * Auxiliary-model endpoints (specify / decompose / estimate) legitimately hold
- * the HTTP response far longer than the transport's 10 s default. Hermes
- * server-side model timeouts are 120 s (specify), 180 s (decompose) and 60 s
- * (estimate); a caller-provided `signal` replaces `withTimeout`'s default, so
- * each call gets its own AbortController deadline a little above the server's.
+ * Auxiliary-model endpoints (specify / decompose / estimate / describe-auto)
+ * legitimately hold the HTTP response far longer than the transport's 10 s
+ * default. Hermes server-side model timeouts are 120 s (specify), 180 s
+ * (decompose), 60 s (estimate) and 60 s (profile describe-auto); a caller-
+ * provided `signal` replaces `withTimeout`'s default, so each call gets its
+ * own AbortController deadline a little above the server's.
  */
 export const KANBAN_AUX_TIMEOUT_GRACE_MS = 15_000;
 export const KANBAN_SPECIFY_TIMEOUT_MS = 120_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
 export const KANBAN_DECOMPOSE_TIMEOUT_MS = 180_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
 export const KANBAN_ESTIMATE_TIMEOUT_MS = 60_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+export const KANBAN_DESCRIBE_AUTO_TIMEOUT_MS = 60_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
 
 async function requestWithDeadline<T>(
   client: KanbanClient,
@@ -826,10 +1148,11 @@ export const KANBAN_DISPATCH_DELAY_MS = 400;
  * Endpoints whose successful response schedules the same 400 ms debounced
  * `POST /dispatch` nudge as Desktop's `nudged(...)` writes. The client methods
  * (`terminateRun`, `reclaimTask`, `reassignTask`, `specifyTask`,
- * `decomposeTask`) already fire it after a successful state change; the UI
+ * `decomposeTask`, `bulkTasks`) already fire it after a successful state
+ * change; `bulkTasks` nudges only when at least one id succeeded. The UI
  * only needs to refetch task/board state. `specifyTask`/`decomposeTask` never
- * nudge when the server answers `{ok: false}`. Estimates and all reads never
- * nudge.
+ * nudge when the server answers `{ok: false}`. Estimates, reads and board /
+ * orchestration / profile writes never nudge.
  */
 export const KANBAN_DISPATCH_NUDGED_ENDPOINTS = [
   'POST /runs/{id}/terminate',
@@ -837,6 +1160,7 @@ export const KANBAN_DISPATCH_NUDGED_ENDPOINTS = [
   'POST /tasks/{id}/reassign',
   'POST /tasks/{id}/specify',
   'POST /tasks/{id}/decompose',
+  'POST /tasks/bulk',
 ] as const;
 
 export type KanbanDispatchNudgedEndpoint = (typeof KANBAN_DISPATCH_NUDGED_ENDPOINTS)[number];
@@ -900,7 +1224,8 @@ export interface KanbanCommentRequeueResult {
 export interface KanbanApi {
   /** Currently selected board slug ('' = server's active board). */
   board(): string;
-  fetchBoards(): Promise<KanbanBoardsResponse>;
+  /** `GET /boards` — metadata list + active slug; `includeArchived` maps `?include_archived=true`. */
+  fetchBoards(options?: { includeArchived?: boolean }): Promise<KanbanBoardsResponse>;
   fetchBoard(options?: KanbanBoardOptions): Promise<KanbanBoard>;
   fetchWorkflow(): Promise<KanbanWorkflow>;
   fetchAssignees(): Promise<KanbanAssignee[]>;
@@ -962,6 +1287,40 @@ export interface KanbanApi {
   estimateNewTask(title: string, body?: string): Promise<KanbanTaskEstimate>;
   /** Flush any pending debounced dispatch immediately (unmount / client swap). */
   dispose(): void;
+
+  // ---- Phase 4: board CRUD, bulk, config, home subscription, stats, orchestration/description
+
+  /** `POST /boards` (no `?board=` query) — create/update board metadata; returns annotated board + current. */
+  createBoard(input: NewKanbanBoardInput): Promise<KanbanBoardCreateResult>;
+  /** `PATCH /boards/{slug}` (no `?board=`) — edit metadata, default workdir, project link; returns annotated board. */
+  updateBoard(slug: string, patch: KanbanBoardPatch): Promise<KanbanBoardMeta>;
+  /**
+   * `DELETE /boards/{slug}` (no `?board=`): archives by default (recoverable tombstone),
+   * hard-deletes the board directory with `{ hardDelete: true }` (`?delete=true`).
+   * Refuses `default` client-side; archived boards are excluded from `GET /boards`.
+   */
+  deleteBoard(slug: string, options?: { hardDelete?: boolean }): Promise<KanbanBoardDeleteResult>;
+  /** `POST /tasks/bulk?board=<slug>` — per-id results + structured ok/failed summary; nudges when any id ok. */
+  bulkTasks(ids: string[], patch?: KanbanBulkTaskPatch): Promise<KanbanBulkResult>;
+  /** `GET /config` (no board query) — dashboard preferences (`default_tenant`, lanes, markdown...). */
+  fetchConfig(): Promise<KanbanConfig>;
+  /** `GET /home-channels` — configured platforms; pass `taskId` to read per-task `subscribed` state. */
+  fetchHomeChannels(options?: { taskId?: string }): Promise<KanbanHomeChannel[]>;
+  /** `POST /tasks/{id}/home-subscribe/{platform}?board=` — subscribe a task to a platform home channel. */
+  subscribeHomeChannel(taskId: string, platform: string): Promise<KanbanHomeSubscribeResult>;
+  /** `DELETE /tasks/{id}/home-subscribe/{platform}?board=` — idempotently remove that subscription. */
+  unsubscribeHomeChannel(taskId: string, platform: string): Promise<KanbanHomeSubscribeResult>;
+  /** `GET /stats?board=` — per-status / per-assignee counts and oldest-ready age. */
+  fetchStats(): Promise<KanbanBoardStats>;
+  /** `PUT /orchestration` (partial, no board query) — empty profile string clears; returns resolved state. */
+  saveOrchestration(patch: KanbanOrchestrationPatch): Promise<KanbanOrchestration>;
+  /** `PATCH /profiles/{name}` — set (empty clears) a profile's Kanban description; marks `description_auto: false`. */
+  updateProfileDescription(profile: string, description: string): Promise<KanbanProfileDescriptionResult>;
+  /**
+   * `POST /profiles/{name}/describe-auto` — auxiliary-model description (explicit action only,
+   * own 75 s deadline). Defaults `overwrite: true` like Desktop; non-OK is a 200 `{ok:false}`.
+   */
+  describeProfileAuto(profile: string, options?: { overwrite?: boolean }): Promise<KanbanProfileDescribeResult>;
 }
 
 const emptyList = <T>(raw: unknown): T[] => (Array.isArray(raw) ? raw as T[] : []);
@@ -1061,8 +1420,11 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
 
   return {
     board: boardOf,
-    fetchBoards: () => request<KanbanBoardsResponse>(
-      client, boardOf(), '/boards', undefined, { unsupportedOn404: true },
+    fetchBoards: (opts = {}) => request<KanbanBoardsResponse>(
+      client, boardOf(), '/boards', undefined, {
+        query: opts.includeArchived ? { include_archived: 'true' } : undefined,
+        unsupportedOn404: true,
+      },
     ),
     fetchBoard: async (opts = {}) => {
       const query: Record<string, string | undefined> = {};
@@ -1321,6 +1683,144 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
         client, undefined, '/estimate', jsonInit('POST', payload),
         KANBAN_ESTIMATE_TIMEOUT_MS, '見積もり',
       );
+    },
+    createBoard: async (input) => {
+      const body = buildCreateBoardBody(input);
+      try {
+        const res = await request<KanbanBoardCreateResult>(client, undefined, '/boards', jsonInit('POST', body));
+        if (!res || !res.board) throw new KanbanRequestError('ボードを作成できませんでした');
+        return res;
+      } catch (e) {
+        throw rewriteRequestError(e, boardErrorMessage);
+      }
+    },
+    updateBoard: async (slug, patch) => {
+      const normalized = normalizeBoardSlug(slug);
+      const body = buildUpdateBoardBody(patch);
+      try {
+        const res = await request<{ board?: KanbanBoardMeta | null }>(
+          client, undefined, `/boards/${encodeURIComponent(normalized)}`, jsonInit('PATCH', body),
+        );
+        if (!res || !res.board) throw new KanbanRequestError('ボードを更新できませんでした');
+        return res.board;
+      } catch (e) {
+        throw rewriteRequestError(e, boardErrorMessage);
+      }
+    },
+    deleteBoard: async (slug, opts = {}) => {
+      const normalized = normalizeBoardSlug(slug);
+      if (normalized === 'default') {
+        throw new KanbanRequestError(
+          'default ボードは削除・アーカイブできません', 400, "the 'default' board cannot be removed",
+        );
+      }
+      const query = opts.hardDelete === true ? { delete: 'true' } : undefined;
+      try {
+        return await request<KanbanBoardDeleteResult>(
+          client, undefined, `/boards/${encodeURIComponent(normalized)}`, { method: 'DELETE' }, { query },
+        );
+      } catch (e) {
+        throw rewriteRequestError(e, boardErrorMessage);
+      }
+    },
+    bulkTasks: async (ids, patch = {}) => {
+      const board = boardOf();
+      const body = buildBulkTaskBody(ids, patch);
+      let res: { results?: unknown } | null | undefined;
+      try {
+        res = await request<{ results?: unknown }>(client, board, '/tasks/bulk', jsonInit('POST', body));
+      } catch (e) {
+        throw rewriteRequestError(e, bulkErrorMessage);
+      }
+      const results: KanbanBulkItem[] = [];
+      const okIds: string[] = [];
+      const failed: KanbanBulkFailure[] = [];
+      const rawResults = Array.isArray(res?.results) ? res.results : [];
+      for (const raw of rawResults) {
+        if (!raw || typeof raw !== 'object') continue;
+        const entry = raw as { id?: unknown; ok?: unknown; error?: unknown };
+        const id = typeof entry.id === 'string' ? entry.id : '';
+        const ok = entry.ok === true;
+        const error = typeof entry.error === 'string' && entry.error ? entry.error : undefined;
+        const item: KanbanBulkItem = { id, ok };
+        if (error !== undefined) item.error = error;
+        results.push(item);
+        if (ok) okIds.push(id);
+        else failed.push({ id, reason: error ?? '操作に失敗しました' });
+      }
+      if (okIds.length > 0) nudge(board);
+      return { results, okIds, failed, okCount: okIds.length, failedCount: failed.length };
+    },
+    fetchConfig: () => request<KanbanConfig>(client, undefined, '/config'),
+    fetchHomeChannels: async (opts = {}) => {
+      const taskId = trimmed(opts.taskId);
+      const res = await request<KanbanHomeChannelsResponse>(
+        client, taskId ? boardOf() : undefined, '/home-channels', undefined,
+        { query: taskId ? { task_id: taskId } : undefined },
+      );
+      return emptyList<KanbanHomeChannel>(res?.home_channels);
+    },
+    subscribeHomeChannel: async (taskId, platform) => {
+      const id = trimmed(taskId);
+      const target = trimmed(platform);
+      if (!id) throw new KanbanRequestError('タスク ID を指定してください', 400, 'task_id is required');
+      if (!target) throw new KanbanRequestError('通知先プラットフォームを指定してください', 400, 'platform is required');
+      try {
+        return await request<KanbanHomeSubscribeResult>(
+          client, boardOf(),
+          `/tasks/${encodeURIComponent(id)}/home-subscribe/${encodeURIComponent(target)}`,
+          { method: 'POST' },
+        );
+      } catch (e) {
+        throw rewriteRequestError(e, homeChannelErrorMessage);
+      }
+    },
+    unsubscribeHomeChannel: async (taskId, platform) => {
+      const id = trimmed(taskId);
+      const target = trimmed(platform);
+      if (!id) throw new KanbanRequestError('タスク ID を指定してください', 400, 'task_id is required');
+      if (!target) throw new KanbanRequestError('通知先プラットフォームを指定してください', 400, 'platform is required');
+      try {
+        return await request<KanbanHomeSubscribeResult>(
+          client, boardOf(),
+          `/tasks/${encodeURIComponent(id)}/home-subscribe/${encodeURIComponent(target)}`,
+          { method: 'DELETE' },
+        );
+      } catch (e) {
+        throw rewriteRequestError(e, homeChannelErrorMessage);
+      }
+    },
+    fetchStats: () => request<KanbanBoardStats>(client, boardOf(), '/stats'),
+    saveOrchestration: async (patch) => {
+      const body = buildOrchestrationBody(patch);
+      try {
+        return await request<KanbanOrchestration>(client, undefined, '/orchestration', jsonInit('PUT', body));
+      } catch (e) {
+        throw rewriteRequestError(e, profileErrorMessage);
+      }
+    },
+    updateProfileDescription: async (profile, description) => {
+      const name = normalizeProfileTarget(profile);
+      try {
+        return await request<KanbanProfileDescriptionResult>(
+          client, undefined, `/profiles/${encodeURIComponent(name)}`,
+          jsonInit('PATCH', buildProfileDescriptionBody(description)),
+        );
+      } catch (e) {
+        throw rewriteRequestError(e, profileErrorMessage);
+      }
+    },
+    describeProfileAuto: async (profile, opts = {}) => {
+      const name = normalizeProfileTarget(profile);
+      try {
+        return await requestWithDeadline<KanbanProfileDescribeResult>(
+          client, undefined, `/profiles/${encodeURIComponent(name)}/describe-auto`,
+          jsonInit('POST', buildDescribeAutoBody(opts)),
+          KANBAN_DESCRIBE_AUTO_TIMEOUT_MS, 'Agent 説明の自動生成',
+        );
+      } catch (e) {
+        throw rewriteRequestError(e, profileErrorMessage);
+      }
     },
     dispose: () => {
       if (disposed) return;

@@ -5,11 +5,13 @@
 import { buildScheduleBlockReason, parseScheduledMarker } from '../kanban/schedule';
 import type {
   KanbanActiveWorker, KanbanActiveWorkersResult, KanbanAssignee, KanbanAttachment, KanbanBoard,
-  KanbanBoardMeta, KanbanBoardsResponse, KanbanChildResult, KanbanComment, KanbanDecomposeResult,
-  KanbanDiagnostic, KanbanDiagnosticsResult, KanbanEvent, KanbanLinkTask, KanbanModelProvider,
-  KanbanOrchestration, KanbanProfile, KanbanProject, KanbanReassignResult, KanbanReclaimResult,
-  KanbanRun, KanbanRunInspect, KanbanRunTerminateResult, KanbanSpecifyResult, KanbanTask,
-  KanbanTaskDetail, KanbanTaskDiagnostics, KanbanTaskEstimate, KanbanWorkerLog, KanbanWorkflow,
+  KanbanBoardCreateResult, KanbanBoardDeleteResult, KanbanBoardMeta, KanbanBoardStats, KanbanBoardsResponse,
+  KanbanChildResult, KanbanComment, KanbanConfig, KanbanDecomposeResult, KanbanDiagnostic,
+  KanbanDiagnosticsResult, KanbanEvent, KanbanHomeChannel, KanbanHomeChannelInfo, KanbanHomeChannelsResponse,
+  KanbanHomeSubscribeResult, KanbanLinkTask, KanbanModelProvider, KanbanOrchestration, KanbanProfile,
+  KanbanProfileDescribeResult, KanbanProfileDescriptionResult, KanbanProject, KanbanReassignResult,
+  KanbanReclaimResult, KanbanRun, KanbanRunInspect, KanbanRunTerminateResult, KanbanSpecifyResult,
+  KanbanTask, KanbanTaskDetail, KanbanTaskDiagnostics, KanbanTaskEstimate, KanbanWorkerLog, KanbanWorkflow,
 } from '../kanban/types';
 import { DEFAULT_WORKFLOW, fallbackWorkflow } from '../kanban/workflow';
 import { bots, now } from './data';
@@ -56,6 +58,8 @@ interface BoardState {
   runs: KanbanRun[];
   /** Worker stdout/stderr log per task id (absent = log file never created). */
   logs: Map<string, string>;
+  /** Home-channel notification subscriptions: `${taskId}\0${platform}`. */
+  notifySubs: Set<string>;
   nextComment: number;
   nextEvent: number;
   nextAttachment: number;
@@ -252,6 +256,7 @@ interface ProfileRow {
   model: string;
   provider: string;
   description: string;
+  description_auto: boolean;
   skill_count: number;
 }
 
@@ -261,6 +266,19 @@ const DEMO_PROJECTS = [
   { id: 'demo-observatory', slug: 'observatory', name: '月面観測所', primary_path: '/demo/projects/observatory',
     icon: '🔭', color: '#a78bfa', profile: 'research-bot' },
 ];
+
+/** Configured gateway home channels (sorted by platform like `_configured_home_channels`). */
+const DEMO_HOME_CHANNELS: KanbanHomeChannelInfo[] = [
+  { platform: 'discord', chat_id: 'demo-discord-2002', thread_id: 'demo-thread-42', name: '図書館スタッフ' },
+  { platform: 'telegram', chat_id: 'demo-telegram-1001', thread_id: '', name: '月面基地チャット' },
+];
+
+const DEMO_CONFIG: KanbanConfig = {
+  default_tenant: '',
+  lane_by_profile: true,
+  include_archived_by_default: false,
+  render_markdown: true,
+};
 
 const DEMO_MODEL_PROVIDERS: KanbanModelProvider[] = [
   { slug: 'moon-demo', label: '月面デモ', models: ['Luna Mini', 'Luna Plus'] },
@@ -286,6 +304,14 @@ const severityAtOrAbove = (severity: string, threshold: string): boolean => {
   return have >= 0 && need >= 0 && have >= need;
 };
 const pyRepr = (value: string) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+const errorDetail = (e: unknown): string | null => {
+  if (e && typeof e === 'object' && 'detail' in e) {
+    const detail = (e as { detail?: unknown }).detail;
+    if (typeof detail === 'string' && detail) return detail;
+  }
+  if (e instanceof Error && e.message) return e.message;
+  return null;
+};
 const firstLine = (value: string | null | undefined, max = 400) => {
   if (!value) return null;
   const line = value.trim().split(/\r?\n/, 1)[0] ?? '';
@@ -356,13 +382,17 @@ function makeTask(p: Partial<KanbanTask> & { id: string; title: string; status: 
 function blankBoard(meta: BoardMetaCore): BoardState {
   return {
     meta, tasks: new Map(), comments: [], events: [], attachments: [], attachmentFiles: new Map(), links: [], runs: [],
-    logs: new Map(), nextComment: 1, nextEvent: 1, nextAttachment: 1, nextRun: 1, nextTask: 0x10000000,
+    logs: new Map(), notifySubs: new Set(), nextComment: 1, nextEvent: 1, nextAttachment: 1, nextRun: 1, nextTask: 0x10000000,
   };
 }
 
 export class DemoKanban {
   private readonly boards = new Map<string, BoardState>();
   private readonly profileSource: () => DemoKanbanProfile[];
+  private readonly profileOverrides = new Map<string, { description: string; descriptionAuto: boolean }>();
+  private readonly orchestration = {
+    orchestrator_profile: '', default_assignee: '', auto_decompose: true, auto_promote_children: true,
+  };
 
   constructor(options: DemoKanbanOptions = {}) {
     this.profileSource = options.profiles ?? (() => bots.map(([name, , description]) => ({
@@ -381,8 +411,28 @@ export class DemoKanban {
     });
     try {
       if (path === '/boards') {
+        if (method === 'GET') return json(this.listBoards(parseBool(params.get('include_archived'))));
+        if (method === 'POST') return json(this.createBoardApi(this.parseBody(init)));
+        throw httpError(405, 'Method Not Allowed');
+      }
+      const boardSlugRoute = /^\/boards\/([^/]+)$/.exec(path);
+      if (boardSlugRoute) {
+        const slug = this.decodeSegment(boardSlugRoute[1]);
+        if (method === 'PATCH') return json(this.updateBoardApi(slug, this.parseBody(init)));
+        if (method === 'DELETE') return json(this.deleteBoardApi(slug, parseBool(params.get('delete'))));
+        throw httpError(405, 'Method Not Allowed');
+      }
+      if (path === '/config') {
         if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
-        return json(this.listBoards());
+        return json(DEMO_CONFIG);
+      }
+      if (path === '/home-channels') {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        return json(this.listHomeChannels(params));
+      }
+      if (path === '/stats') {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        return json(this.boardStats(this.resolveBoard(params.get('board'))));
       }
       if (path === '/board') {
         if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
@@ -404,16 +454,27 @@ export class DemoKanban {
         if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
         return json({ profiles: this.profileRows().map((p) => ({
           name: p.name, is_default: p.is_default, model: p.model, provider: p.provider,
-          description: p.description, description_auto: false, skill_count: p.skill_count,
+          description: p.description, description_auto: p.description_auto, skill_count: p.skill_count,
         } satisfies KanbanProfile)) });
+      }
+      const describeAutoRoute = /^\/profiles\/([^/]+)\/describe-auto$/.exec(path);
+      if (describeAutoRoute) {
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        return json(this.describeProfileAutoApi(this.decodeSegment(describeAutoRoute[1]), this.parseBody(init)));
+      }
+      const profileRoute = /^\/profiles\/([^/]+)$/.exec(path);
+      if (profileRoute) {
+        if (method !== 'PATCH') throw httpError(405, 'Method Not Allowed');
+        return json(this.updateProfileDescriptionApi(this.decodeSegment(profileRoute[1]), this.parseBody(init)));
       }
       if (path === '/model-options') {
         if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
         return json({ providers: DEMO_MODEL_PROVIDERS });
       }
       if (path === '/orchestration') {
-        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
-        return json(this.getOrchestration());
+        if (method === 'GET') return json(this.getOrchestration());
+        if (method === 'PUT') return json(this.putOrchestration(this.parseBody(init)));
+        throw httpError(405, 'Method Not Allowed');
       }
       if (path === '/dispatch') {
         if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
@@ -452,6 +513,18 @@ export class DemoKanban {
       if (path === '/tasks') {
         if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
         return json(this.createTask(this.resolveBoard(params.get('board')), this.parseBody(init)));
+      }
+      if (path === '/tasks/bulk') {
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        return json(this.bulkTasksApi(this.resolveBoard(params.get('board')), this.parseBody(init)));
+      }
+      const homeSubRoute = /^\/tasks\/([^/]+)\/home-subscribe\/([^/]+)$/.exec(path);
+      if (homeSubRoute) {
+        const taskId = this.decodeSegment(homeSubRoute[1]);
+        const platform = this.decodeSegment(homeSubRoute[2]);
+        if (method === 'POST') return json(this.subscribeHomeApi(params, taskId, platform));
+        if (method === 'DELETE') return json(this.unsubscribeHomeApi(params, taskId, platform));
+        throw httpError(405, 'Method Not Allowed');
       }
       if (path === '/links') {
         const board = this.resolveBoard(params.get('board'));
@@ -560,29 +633,111 @@ export class DemoKanban {
   private getOrchestration(): KanbanOrchestration {
     const rows = this.profileRows();
     const active = rows.find((p) => p.is_default)?.name || rows[0]?.name || 'default';
+    const resolve = (value: string) => {
+      const trimmed = value.trim();
+      if (!trimmed) return active;
+      const match = rows.find((p) => p.name.toLowerCase() === trimmed.toLowerCase());
+      return match ? trimmed : active;
+    };
     return {
-      orchestrator_profile: '',
-      default_assignee: '',
-      auto_decompose: true,
-      auto_promote_children: true,
-      resolved_orchestrator_profile: active,
-      resolved_default_assignee: active,
+      orchestrator_profile: this.orchestration.orchestrator_profile,
+      default_assignee: this.orchestration.default_assignee,
+      auto_decompose: this.orchestration.auto_decompose,
+      auto_promote_children: this.orchestration.auto_promote_children,
+      resolved_orchestrator_profile: resolve(this.orchestration.orchestrator_profile),
+      resolved_default_assignee: resolve(this.orchestration.default_assignee),
       active_profile: active,
     };
   }
 
-  private profileRows(): ProfileRow[] {
-    return this.profileSource().map((p) => ({
-      name: p.name,
-      is_default: p.is_default === true || p.name === 'default',
-      model: p.model ?? 'Luna Mini',
-      provider: p.provider ?? 'moon-demo',
-      description: p.description ?? '',
-      skill_count: p.skill_count ?? 1,
-    }));
+  private putOrchestration(input: Record<string, unknown>): KanbanOrchestration {
+    const assignProfile = (key: 'orchestrator_profile' | 'default_assignee') => {
+      const raw = input[key];
+      if (raw === undefined || raw === null) return;
+      if (typeof raw !== 'string') throw httpError(422, `${key} must be a string`);
+      const value = raw.trim();
+      if (value && !this.profileRows().some((p) => p.name.toLowerCase() === value.toLowerCase())) {
+        throw httpError(400, `profile ${pyRepr(value)} does not exist`);
+      }
+      this.orchestration[key] = value;
+    };
+    assignProfile('orchestrator_profile');
+    assignProfile('default_assignee');
+    for (const key of ['auto_decompose', 'auto_promote_children'] as const) {
+      const raw = input[key];
+      if (raw === undefined || raw === null) continue;
+      if (typeof raw !== 'boolean') throw httpError(422, `${key} must be a boolean`);
+      this.orchestration[key] = raw;
+    }
+    return this.getOrchestration();
   }
 
-  // ---------------------------------------------------------------- board resolution / metadata
+  private profileRows(): ProfileRow[] {
+    return this.profileSource().map((p) => {
+      const key = p.name.trim().toLowerCase();
+      const override = this.profileOverrides.get(key);
+      return {
+        name: p.name,
+        is_default: p.is_default === true || key === 'default',
+        model: p.model ?? 'Luna Mini',
+        provider: p.provider ?? 'moon-demo',
+        description: override ? override.description : (p.description ?? ''),
+        description_auto: override ? override.descriptionAuto : false,
+        skill_count: p.skill_count ?? 1,
+      };
+    });
+  }
+
+  private updateProfileDescriptionApi(rawName: string, input: Record<string, unknown>): KanbanProfileDescriptionResult {
+    const rawDescription = input.description;
+    if (rawDescription !== undefined && rawDescription !== null && typeof rawDescription !== 'string') {
+      throw httpError(400, 'description must be a string');
+    }
+    const canon = (rawName ?? '').trim().toLowerCase();
+    if (!canon) throw httpError(400, 'profile name cannot be empty');
+    if (!this.profileRows().some((p) => p.name.toLowerCase() === canon)) {
+      throw httpError(404, `profile ${pyRepr(rawName)} not found`);
+    }
+    const text = (typeof rawDescription === 'string' ? rawDescription : '').trim();
+    this.profileOverrides.set(canon, { description: text, descriptionAuto: false });
+    return { ok: true, profile: canon, description: text };
+  }
+
+  private autoDescriptionFor(row: ProfileRow): string {
+    const known: Record<string, string> = {
+      default: '月面図書館の運営と読み聞かせ会の進行を担当し、日々の案内や記録づくりをまとめます。',
+      'research-bot': '星図と観測記録を整理し、調査・分析と確認作業を担当します。',
+      'daily-helper': 'おたよりやリマインダーなど、毎日の連絡と段取りを担当します。',
+    };
+    const key = row.name.trim().toLowerCase();
+    if (known[key]) return known[key]!;
+    const skills = row.skill_count > 0 ? `（スキル ${row.skill_count} 件）` : '';
+    return `${row.name} の得意分野をまとめ、タスクの振り分けに使える説明です${skills}。`;
+  }
+
+  private describeProfileAutoApi(rawName: string, input: Record<string, unknown>): KanbanProfileDescribeResult {
+    const rawOverwrite = input.overwrite;
+    if (rawOverwrite !== undefined && rawOverwrite !== null && typeof rawOverwrite !== 'boolean') {
+      throw httpError(400, 'overwrite must be a boolean');
+    }
+    const overwrite = rawOverwrite === true;
+    const canon = (rawName ?? '').trim().toLowerCase();
+    if (!canon) return { ok: false, profile: canon, reason: 'profile not found', description: null };
+    const row = this.profileRows().find((p) => p.name.toLowerCase() === canon);
+    if (!row) return { ok: false, profile: canon, reason: 'profile not found', description: null };
+    if (row.description.trim() && !row.description_auto && !overwrite) {
+      return {
+        ok: false, profile: canon,
+        reason: 'profile already has a user-authored description (use --overwrite to replace)',
+        description: null,
+      };
+    }
+    const description = this.autoDescriptionFor(row);
+    this.profileOverrides.set(canon, { description, descriptionAuto: true });
+    return { ok: true, profile: canon, reason: 'described', description };
+  }
+
+  // ---------------------------------------------------------------- board resolution / metadata / CRUD
 
   private resolveBoard(raw: string | null | undefined): BoardState {
     if (raw === null || raw === undefined || raw === '') return this.boards.get('default')!;
@@ -597,29 +752,327 @@ export class DemoKanban {
     return board;
   }
 
+  private defaultBoardDisplayName(slug: string): string {
+    return slug.replace(/_/g, '-').split('-').filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ') || slug;
+  }
+
+  /** `create_board` / `remove_board` `_require_slug`: empty → 400, invalid → 400. */
+  private normalizeBoardSlug(raw: unknown): string {
+    const rawStr = typeof raw === 'string' ? raw : '';
+    const value = rawStr.trim().toLowerCase();
+    if (!value) throw httpError(400, 'board slug is required');
+    if (!BOARD_SLUG_RE.test(value)) {
+      throw httpError(400, `invalid board slug ${pyRepr(rawStr)}: must be 1-64 chars, lowercase alphanumerics / hyphens / underscores, not starting with '-' or '_'`);
+    }
+    return value;
+  }
+
+  /** `_existing_board_slug` (PATCH): invalid → 400, missing → 404; archived tombstones still exist. */
+  private existingBoardSlug(raw: string): string {
+    const rawStr = raw ?? '';
+    const value = rawStr.trim().toLowerCase();
+    if (!value) throw httpError(404, `board ${pyRepr(rawStr)} does not exist`);
+    if (!BOARD_SLUG_RE.test(value)) {
+      throw httpError(400, `invalid board slug ${pyRepr(rawStr)}: must be 1-64 chars, lowercase alphanumerics / hyphens / underscores, not starting with '-' or '_'`);
+    }
+    if (!this.boards.has(value)) throw httpError(404, `board ${pyRepr(rawStr)} does not exist`);
+    return value;
+  }
+
+  private requireAbsoluteWorkdir(raw: string): string {
+    const value = raw.trim();
+    if (!value) throw httpError(400, 'Project directory must be an absolute path.');
+    if (!value.startsWith('/') && !value.startsWith('~')) {
+      throw httpError(400, 'Project directory must be an absolute path.');
+    }
+    return value;
+  }
+
+  private resolveDemoProject(ref: string, owner?: string | null): { id: string; name: string; primary_path: string | null; owner: string | null } {
+    const value = ref.trim();
+    const ownerKey = owner && owner.trim() ? owner.trim().toLowerCase() : null;
+    const matches = DEMO_PROJECTS.filter((p) => p.id === value || p.slug === value);
+    const project = ownerKey
+      ? matches.find((p) => p.profile.trim().toLowerCase() === ownerKey)
+      : matches[0];
+    if (!project) throw httpError(400, `project ${pyRepr(value)} does not exist`);
+    return { id: project.id, name: project.name, primary_path: project.primary_path || null, owner: ownerKey };
+  }
+
+  private projectForBoard(meta: BoardMetaCore): { name: string | null; ownerMissing: boolean } {
+    if (!meta.project_id) return { name: null, ownerMissing: false };
+    const project = DEMO_PROJECTS.find((p) => p.id === meta.project_id || p.slug === meta.project_id);
+    if (!project) return { name: null, ownerMissing: true };
+    const owner = meta.project_profile?.trim();
+    if (owner && owner.toLowerCase() !== project.profile.trim().toLowerCase()) {
+      return { name: null, ownerMissing: true };
+    }
+    return { name: project.name, ownerMissing: false };
+  }
+
+  private annotateBoardMeta(meta: BoardMetaCore): KanbanBoardMeta {
+    const project = this.projectForBoard(meta);
+    return {
+      ...meta,
+      db_path: `demo/kanban/${meta.slug}/kanban.db`,
+      default_workspace_kind: meta.default_workdir ? 'dir' : 'scratch',
+      project_name: project.name,
+      project_owner_missing: project.ownerMissing,
+    };
+  }
+
   private boardCounts(board: BoardState): Record<string, number> {
     const counts: Record<string, number> = {};
     for (const task of board.tasks.values()) counts[task.status] = (counts[task.status] ?? 0) + 1;
     return counts;
   }
 
-  private listBoards(): KanbanBoardsResponse {
+  private listBoards(includeArchived = false): KanbanBoardsResponse {
     const current = 'default';
-    const boards: KanbanBoardMeta[] = [...this.boards.values()].map((board) => {
-      const counts = this.boardCounts(board);
-      const total = Object.entries(counts).reduce((sum, [status, n]) => sum + (status === 'archived' ? 0 : n), 0);
-      return {
-        ...board.meta,
-        db_path: `demo/kanban/${board.meta.slug}/kanban.db`,
-        is_current: board.meta.slug === current,
-        counts,
-        total,
-        default_workspace_kind: board.meta.default_workdir ? 'dir' : 'scratch',
-        project_name: null,
-        project_owner_missing: false,
-      };
+    const ordered = [...this.boards.values()].sort((a, b) => {
+      if (a.meta.slug === 'default') return -1;
+      if (b.meta.slug === 'default') return 1;
+      return a.meta.slug.toLowerCase() < b.meta.slug.toLowerCase() ? -1 : 1;
     });
+    const boards: KanbanBoardMeta[] = ordered
+      .filter((board) => includeArchived || !board.meta.archived)
+      .map((board) => {
+        const counts = this.boardCounts(board);
+        const total = Object.entries(counts).reduce((sum, [status, n]) => sum + (status === 'archived' ? 0 : n), 0);
+        return {
+          ...this.annotateBoardMeta(board.meta),
+          is_current: board.meta.slug === current,
+          counts,
+          total,
+        };
+      });
     return { boards, current };
+  }
+
+  private createBoardApi(input: Record<string, unknown>): KanbanBoardCreateResult {
+    if (typeof input.slug !== 'string') throw httpError(422, 'slug is required');
+    const slug = this.normalizeBoardSlug(input.slug);
+    const optionalString = (key: string): string | null | undefined => {
+      const raw = input[key];
+      if (raw === undefined) return undefined;
+      if (raw === null) return null;
+      if (typeof raw !== 'string') throw httpError(400, `${key} must be a string`);
+      return raw;
+    };
+    const nameRaw = optionalString('name');
+    const descriptionRaw = optionalString('description');
+    const iconRaw = optionalString('icon');
+    const colorRaw = optionalString('color');
+    const workdirRaw = optionalString('default_workdir');
+    const projectRefRaw = optionalString('project_id');
+    const projectProfileRaw = optionalString('project_profile');
+
+    let workdirUpdate: string | undefined;
+    if (workdirRaw) workdirUpdate = this.requireAbsoluteWorkdir(workdirRaw);
+    let projectIdUpdate: string | undefined;
+    let projectProfileUpdate: string | null | undefined;
+    if (projectRefRaw && projectRefRaw.trim()) {
+      const owner = projectProfileRaw && projectProfileRaw.trim() ? projectProfileRaw.trim() : null;
+      const resolved = this.resolveDemoProject(projectRefRaw, owner);
+      projectIdUpdate = resolved.id;
+      projectProfileUpdate = resolved.owner;
+      if (resolved.primary_path && !workdirUpdate) workdirUpdate = resolved.primary_path;
+    }
+
+    const existing = this.boards.get(slug);
+    if (existing && existing.meta.archived) {
+      const meta: BoardMetaCore = { ...existing.meta, archived: false };
+      if (nameRaw !== undefined && nameRaw !== null) meta.name = nameRaw.trim() || this.defaultBoardDisplayName(slug);
+      if (descriptionRaw !== undefined && descriptionRaw !== null) meta.description = descriptionRaw;
+      if (iconRaw !== undefined && iconRaw !== null) meta.icon = iconRaw;
+      if (colorRaw !== undefined && colorRaw !== null) meta.color = colorRaw;
+      if (workdirUpdate !== undefined) meta.default_workdir = workdirUpdate;
+      if (projectIdUpdate !== undefined) {
+        meta.project_id = projectIdUpdate;
+        meta.project_profile = projectProfileUpdate ?? null;
+      }
+      this.boards.set(slug, blankBoard(meta));
+      return { board: this.annotateBoardMeta(meta), current: 'default' };
+    }
+
+    let meta: BoardMetaCore;
+    if (existing) {
+      meta = existing.meta;
+      if (nameRaw !== undefined && nameRaw !== null) meta.name = nameRaw.trim() || this.defaultBoardDisplayName(slug);
+      if (descriptionRaw !== undefined && descriptionRaw !== null) meta.description = descriptionRaw;
+      if (iconRaw !== undefined && iconRaw !== null) meta.icon = iconRaw;
+      if (colorRaw !== undefined && colorRaw !== null) meta.color = colorRaw;
+      if (workdirUpdate !== undefined) meta.default_workdir = workdirUpdate;
+      if (projectIdUpdate !== undefined) {
+        meta.project_id = projectIdUpdate;
+        meta.project_profile = projectProfileUpdate ?? null;
+      }
+    } else {
+      meta = {
+        slug, name: this.defaultBoardDisplayName(slug), description: '', icon: '', color: '',
+        default_workdir: null, project_id: null, project_profile: null, archived: false, created_at: nowSec(),
+      };
+      if (nameRaw !== undefined && nameRaw !== null) meta.name = nameRaw.trim() || this.defaultBoardDisplayName(slug);
+      if (descriptionRaw !== undefined && descriptionRaw !== null) meta.description = descriptionRaw;
+      if (iconRaw !== undefined && iconRaw !== null) meta.icon = iconRaw;
+      if (colorRaw !== undefined && colorRaw !== null) meta.color = colorRaw;
+      if (workdirUpdate !== undefined) meta.default_workdir = workdirUpdate;
+      if (projectIdUpdate !== undefined) {
+        meta.project_id = projectIdUpdate;
+        meta.project_profile = projectProfileUpdate ?? null;
+      }
+      this.boards.set(slug, blankBoard(meta));
+    }
+    return { board: this.annotateBoardMeta(meta), current: 'default' };
+  }
+
+  private updateBoardApi(rawSlug: string, input: Record<string, unknown>): { board: KanbanBoardMeta } {
+    const slug = this.existingBoardSlug(rawSlug);
+    const meta = this.boards.get(slug)!.meta;
+    const optionalString = (key: string): string | null | undefined => {
+      const raw = input[key];
+      if (raw === undefined) return undefined;
+      if (raw === null) return null;
+      if (typeof raw !== 'string') throw httpError(400, `${key} must be a string`);
+      return raw;
+    };
+    const nameRaw = optionalString('name');
+    const descriptionRaw = optionalString('description');
+    const iconRaw = optionalString('icon');
+    const colorRaw = optionalString('color');
+    const workdirRaw = optionalString('default_workdir');
+    const projectRefRaw = optionalString('project_id');
+    const projectProfileRaw = optionalString('project_profile');
+
+    let workdirUpdate: string | undefined;
+    if (workdirRaw !== undefined && workdirRaw !== null) {
+      const raw = workdirRaw.trim();
+      workdirUpdate = raw ? this.requireAbsoluteWorkdir(raw) : '';
+    }
+    let projectIdUpdate: string | undefined;
+    let projectProfileUpdate: string | null | undefined;
+    if (projectRefRaw !== undefined && projectRefRaw !== null) {
+      const ref = projectRefRaw.trim();
+      if (!ref) {
+        projectIdUpdate = '';
+        projectProfileUpdate = null;
+      } else {
+        const owner = projectProfileRaw && projectProfileRaw.trim() ? projectProfileRaw.trim() : null;
+        const resolved = this.resolveDemoProject(ref, owner);
+        projectIdUpdate = resolved.id;
+        projectProfileUpdate = resolved.owner;
+        if (resolved.primary_path && workdirUpdate === undefined) workdirUpdate = resolved.primary_path;
+      }
+    }
+
+    if (nameRaw !== undefined && nameRaw !== null) meta.name = nameRaw.trim() || this.defaultBoardDisplayName(slug);
+    if (descriptionRaw !== undefined && descriptionRaw !== null) meta.description = descriptionRaw;
+    if (iconRaw !== undefined && iconRaw !== null) meta.icon = iconRaw;
+    if (colorRaw !== undefined && colorRaw !== null) meta.color = colorRaw;
+    if (workdirUpdate !== undefined) meta.default_workdir = workdirUpdate || null;
+    if (projectIdUpdate !== undefined) {
+      if (!projectIdUpdate) {
+        meta.project_id = null;
+        meta.project_profile = null;
+      } else {
+        meta.project_id = projectIdUpdate;
+        meta.project_profile = projectProfileUpdate ?? null;
+      }
+    }
+    return { board: this.annotateBoardMeta(meta) };
+  }
+
+  private deleteBoardApi(rawSlug: string, hardDelete: boolean): KanbanBoardDeleteResult {
+    const slug = this.normalizeBoardSlug(rawSlug);
+    if (slug === 'default') throw httpError(400, "the 'default' board cannot be removed");
+    const board = this.boards.get(slug);
+    if (!board) throw httpError(400, `board ${pyRepr(slug)} does not exist`);
+    if (hardDelete) {
+      this.boards.delete(slug);
+      return { result: { slug, action: 'deleted', new_path: '' }, current: 'default' };
+    }
+    const prior = board.meta;
+    const ts = nowSec();
+    const archivedMeta: BoardMetaCore = {
+      slug, name: prior.name, description: prior.description, icon: prior.icon, color: prior.color,
+      default_workdir: prior.default_workdir, project_id: prior.project_id, project_profile: prior.project_profile,
+      archived: true, created_at: ts,
+    };
+    this.boards.set(slug, blankBoard(archivedMeta));
+    return {
+      result: { slug, action: 'archived', new_path: `/demo/kanban/boards/_archived/${slug}-${ts}` },
+      current: 'default',
+    };
+  }
+
+  // ---------------------------------------------------------------- config / home channels / stats
+
+  private listHomeChannels(params: URLSearchParams): KanbanHomeChannelsResponse {
+    const taskIdRaw = params.get('task_id');
+    const taskId = taskIdRaw !== null && taskIdRaw.trim() ? taskIdRaw.trim() : null;
+    const subscribed = new Set<string>();
+    if (taskId) {
+      const board = this.resolveBoard(params.get('board'));
+      for (const key of board.notifySubs) {
+        const separator = key.indexOf('\0');
+        if (separator < 0) continue;
+        if (key.slice(0, separator) === taskId) subscribed.add(key.slice(separator + 1));
+      }
+    }
+    return {
+      home_channels: DEMO_HOME_CHANNELS.map((home) => ({
+        ...home, subscribed: subscribed.has(home.platform),
+      } satisfies KanbanHomeChannel)),
+    };
+  }
+
+  private requireHomeChannel(platform: string): KanbanHomeChannelInfo {
+    const home = DEMO_HOME_CHANNELS.find((h) => h.platform === platform);
+    if (!home) {
+      throw httpError(404, `No home channel configured for platform ${pyRepr(platform)}. `
+        + `Set one from the messenger via /sethome, or configure gateway.platforms.${platform}.home_channel in config.yaml.`);
+    }
+    return home;
+  }
+
+  private subscribeHomeApi(params: URLSearchParams, taskId: string, platform: string): KanbanHomeSubscribeResult {
+    const home = this.requireHomeChannel(platform);
+    const board = this.resolveBoard(params.get('board'));
+    if (!board.tasks.has(taskId)) throw httpError(404, `task ${taskId} not found`);
+    board.notifySubs.add(`${taskId}\0${platform}`);
+    return { ok: true, task_id: taskId, home_channel: { ...home } };
+  }
+
+  private unsubscribeHomeApi(params: URLSearchParams, taskId: string, platform: string): KanbanHomeSubscribeResult {
+    const home = this.requireHomeChannel(platform);
+    const board = this.resolveBoard(params.get('board'));
+    board.notifySubs.delete(`${taskId}\0${platform}`);
+    return { ok: true, task_id: taskId, home_channel: { ...home } };
+  }
+
+  private boardStats(board: BoardState): KanbanBoardStats {
+    const by_status: Record<string, number> = {};
+    const by_assignee: Record<string, Record<string, number>> = {};
+    let oldestReadyAt: number | null = null;
+    for (const task of board.tasks.values()) {
+      if (task.status === 'archived') continue;
+      by_status[task.status] = (by_status[task.status] ?? 0) + 1;
+      if (task.assignee !== null && task.assignee !== undefined) {
+        const row = by_assignee[task.assignee] ??= {};
+        row[task.status] = (row[task.status] ?? 0) + 1;
+      }
+      if (task.status === 'ready' && task.created_at != null) {
+        if (oldestReadyAt === null || task.created_at < oldestReadyAt) oldestReadyAt = task.created_at;
+      }
+    }
+    const at = nowSec();
+    return {
+      by_status,
+      by_assignee,
+      oldest_ready_age_seconds: oldestReadyAt === null ? null : at - oldestReadyAt,
+      now: at,
+    };
   }
 
   private listProjects(allAgents: boolean): { projects: KanbanProject[] } {
@@ -1268,6 +1721,161 @@ export class DemoKanban {
   private activeProfileName(): string {
     const rows = this.profileRows();
     return rows.find((row) => row.is_default)?.name ?? rows[0]?.name ?? 'default';
+  }
+
+  // ---------------------------------------------------------------- bulk operations (POST /tasks/bulk)
+
+  private archiveForBulk(board: BoardState, task: KanbanTask): boolean {
+    if (task.status === 'archived' || !DEFAULT_WORKFLOW.columns.some((c) => c.key === task.status)) return false;
+    const runId = this.endRun(board, task, 'reclaimed', 'reclaimed', 'task archived with run still active');
+    task.status = 'archived';
+    task.claim_lock = null;
+    task.claim_expires = null;
+    task.worker_pid = null;
+    this.appendEvent(board, task.id, 'archived', null, runId);
+    this.recomputeReady(board);
+    return true;
+  }
+
+  /** Bulk status applies the server's per-verb effects, returning the per-id error text (null = ok). */
+  private bulkApplyStatus(board: BoardState, task: KanbanTask, body: Record<string, unknown>, target: string): string | null {
+    if (target === 'running') return RUNNING_DIRECT_MSG;
+    if (!DEFAULT_WORKFLOW.columns.some((c) => c.key === target)) return `unknown status ${pyRepr(target)}`;
+    const blockers = this.openParents(board, task.id);
+    if ((target === 'ready' || target === 'done' || target === 'review') && blockers.length) {
+      if (target === 'ready') return "transition to 'ready' refused";
+      return this.unsatisfiedParentMessage(task.id, target, blockers);
+    }
+    try {
+      this.applyStatus(board, task, body, target);
+      return null;
+    } catch (e) {
+      const detail = errorDetail(e);
+      if (!detail) return `transition to ${pyRepr(target)} refused`;
+      if (/^status transition to .* not valid from current state$/.test(detail)) {
+        return `transition to ${pyRepr(target)} refused`;
+      }
+      return detail;
+    }
+  }
+
+  // Reproducible seeded partial failures:
+  // - `t_f6a7b8c9` (running, claimed) refuses bulk assignee unless reclaim_first=true;
+  // - `t_b2c3d4e5` (todo child of review `t_c3d4e5f6`) refuses bulk status ready;
+  // - `t_d0e1f2a3` (archived) refuses model/reasoning overrides (priority still applies).
+  private bulkTasksApi(board: BoardState, input: Record<string, unknown>): { results: Array<{ id: string; ok: boolean; error?: string }> } {
+    if (!Array.isArray(input.ids) || input.ids.some((id) => typeof id !== 'string')) {
+      throw httpError(422, 'ids must be a list of strings');
+    }
+    const ids = (input.ids as string[]).filter((id) => !!id);
+    if (!ids.length) throw httpError(400, 'ids is required');
+
+    const optionalBool = (key: string, fallback: boolean): boolean => {
+      const raw = input[key];
+      if (raw === undefined || raw === null) return fallback;
+      if (typeof raw !== 'boolean') throw httpError(422, `${key} must be a boolean`);
+      return raw;
+    };
+    const optionalString = (key: string): string | null => {
+      const raw = input[key];
+      if (raw === undefined || raw === null) return null;
+      if (typeof raw !== 'string') throw httpError(422, `${key} must be a string`);
+      return raw;
+    };
+    if (input.priority !== undefined && input.priority !== null
+      && (typeof input.priority !== 'number' || !Number.isFinite(input.priority))) {
+      throw httpError(422, 'priority must be an integer');
+    }
+    const priority = typeof input.priority === 'number' ? Math.trunc(input.priority) : null;
+    if (input.metadata !== undefined && input.metadata !== null
+      && (typeof input.metadata !== 'object' || Array.isArray(input.metadata))) {
+      throw httpError(422, 'metadata must be a dict');
+    }
+    const metadata = input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+      ? input.metadata as Record<string, unknown> : null;
+
+    const status = optionalString('status');
+    const assigneeRaw = optionalString('assignee');
+    const resultText = optionalString('result');
+    const summaryText = optionalString('summary');
+    const archive = optionalBool('archive', false);
+    const reclaimFirst = optionalBool('reclaim_first', false);
+    const clearModel = optionalBool('clear_model_override', false);
+    const modelRaw = optionalString('model_override');
+    const providerRaw = optionalString('provider_override');
+    const clearReasoning = optionalBool('clear_reasoning_effort', false);
+    const reasoningRaw = optionalString('reasoning_effort');
+
+    const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+    for (const id of ids) {
+      const entry: { id: string; ok: boolean; error?: string } = { id, ok: true };
+      const fail = (message: string) => { entry.ok = false; entry.error = message; };
+      const task = board.tasks.get(id);
+      if (!task) {
+        fail('not found');
+        results.push(entry);
+        continue;
+      }
+      if (archive) {
+        if (!this.archiveForBulk(board, task)) fail('archive refused');
+      }
+      if (status !== null && !archive) {
+        const statusBody: Record<string, unknown> = {
+          ...(resultText !== null ? { result: resultText } : {}),
+          ...(summaryText !== null ? { summary: summaryText } : {}),
+          ...(metadata !== null ? { metadata } : {}),
+          ...(assigneeRaw !== null ? { assignee: assigneeRaw } : {}),
+        };
+        const message = this.bulkApplyStatus(board, task, statusBody, status);
+        if (message) fail(message);
+      }
+      if (assigneeRaw !== null) {
+        const target = assigneeRaw.trim() ? canonicalAssignee(assigneeRaw) : null;
+        if (reclaimFirst) this.reclaimOnBoard(board, task.id, 'reassign');
+        try {
+          this.assignTask(board, task, target);
+        } catch (e) {
+          fail(errorDetail(e) ?? 'assign refused');
+        }
+      }
+      if (priority !== null) {
+        task.priority = priority;
+        this.appendEvent(board, task.id, 'reprioritized', { priority: task.priority });
+      }
+      if (clearModel || modelRaw !== null) {
+        if (task.status === 'archived') {
+          fail(`cannot set model override on archived task ${task.id}`);
+        } else {
+          try {
+            const newModel = clearModel ? null : trimOrNull(modelRaw);
+            const provider = trimOrNull(providerRaw);
+            if (provider && !newModel) throw httpError(400, 'provider_override requires a model_override');
+            task.model_override = newModel;
+            task.provider_override = newModel ? provider : null;
+            this.appendEvent(board, task.id, 'model_override_set', {
+              model: task.model_override, provider: task.provider_override,
+            });
+          } catch (e) {
+            fail(errorDetail(e) ?? 'model override refused');
+          }
+        }
+      }
+      if (clearReasoning || reasoningRaw !== null) {
+        if (task.status === 'archived') {
+          fail(`cannot set reasoning effort on archived task ${task.id}`);
+        } else {
+          try {
+            const effort = clearReasoning ? null : normalizeReasoning(reasoningRaw);
+            task.reasoning_effort = effort;
+            this.appendEvent(board, task.id, 'reasoning_effort_set', { reasoning_effort: task.reasoning_effort });
+          } catch (e) {
+            fail(errorDetail(e) ?? 'reasoning override refused');
+          }
+        }
+      }
+      results.push(entry);
+    }
+    return { results };
   }
 
   // ---------------------------------------------------------------- comments / links / attachments API
@@ -1922,6 +2530,9 @@ export class DemoKanban {
     board.runs = board.runs.filter((r) => r.task_id !== taskId);
     board.links = board.links.filter((l) => l.parent !== taskId && l.child !== taskId);
     board.logs.delete(taskId);
+    for (const key of [...board.notifySubs]) {
+      if (key.startsWith(`${taskId}\0`)) board.notifySubs.delete(key);
+    }
     this.recomputeReady(board);
   }
 
@@ -1936,7 +2547,7 @@ export class DemoKanban {
     });
     const libraryBoard = blankBoard({
       slug: 'library', name: '月面図書館', description: '蔵書点検や夜の読み聞かせ会の準備',
-      icon: '📚', color: '#fbbf24', default_workdir: null, project_id: null,
+      icon: '📚', color: '#fbbf24', default_workdir: '/demo/projects/library', project_id: 'demo-library',
       project_profile: null, archived: false, created_at: at - 20 * 86400,
     });
     this.boards.set('default', defaultBoard);
@@ -2181,5 +2792,8 @@ export class DemoKanban {
     this.appendEvent(libraryBoard, lScheduled, 'linked', { parent: lBlocked, child: lScheduled });
     this.setLink(libraryBoard, lDone, lReady);
     this.appendEvent(libraryBoard, lReady, 'linked', { parent: lDone, child: lReady });
+
+    // One seeded home-channel subscription so the detail toggle starts with an ON row.
+    defaultBoard.notifySubs.add(`${runningId}\0telegram`);
   }
 }

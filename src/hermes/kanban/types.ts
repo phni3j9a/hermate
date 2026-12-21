@@ -304,26 +304,128 @@ export interface KanbanBoard {
 export interface KanbanBoardMeta {
   slug: string;
   name: string;
+  /** Empty string clears; `name: ''` resets to the server's default display name. */
   description?: string | null;
   icon?: string | null;
   color?: string | null;
+  /** Absolute project directory new tasks inherit (null = none). */
   default_workdir?: string | null;
+  /** Recommended workspace kind derived from `default_workdir` (read-only). */
+  default_workspace_kind?: string;
+  /** First-class project id/slug target (stored resolved id) + owning agent store. */
   project_id?: string | null;
   project_profile?: string | null;
+  project_name?: string | null;
+  /** Recorded project owner no longer has the project. */
+  project_owner_missing?: boolean;
   created_at?: number | null;
+  /** Archived tombstones still have board.json; board-scoped requests 404 as archived. */
   archived?: boolean;
   db_path?: string;
   is_current?: boolean;
+  /** `{status: count}` including archived; `total` excludes archived. */
   counts?: Record<string, number>;
   total?: number;
-  default_workspace_kind?: string;
-  project_name?: string | null;
-  project_owner_missing?: boolean;
 }
 
 export interface KanbanBoardsResponse {
   boards: KanbanBoardMeta[];
   current: string;
+}
+
+/** `POST /boards` answer — the annotated board plus the server's current slug. */
+export interface KanbanBoardCreateResult {
+  board: KanbanBoardMeta;
+  current: string;
+}
+
+/** `DELETE /boards/{slug}` inner `result` (`kanban_db.remove_board`). */
+export interface KanbanBoardDeleteInfo {
+  slug: string;
+  action: 'archived' | 'deleted' | string;
+  new_path: string;
+}
+
+export interface KanbanBoardDeleteResult {
+  result: KanbanBoardDeleteInfo;
+  current: string;
+}
+
+/** One per-id outcome in `POST /tasks/bulk` (`results`). */
+export interface KanbanBulkItem {
+  id: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface KanbanBulkFailure {
+  id: string;
+  reason: string;
+}
+
+/** Structured summary of `POST /tasks/bulk` per-id results. */
+export interface KanbanBulkResult {
+  /** Raw per-id entries in request order. */
+  results: KanbanBulkItem[];
+  okIds: string[];
+  failed: KanbanBulkFailure[];
+  okCount: number;
+  failedCount: number;
+}
+
+/** `GET /config` (`dashboard.kanban` preferences). */
+export interface KanbanConfig {
+  default_tenant: string;
+  lane_by_profile: boolean;
+  include_archived_by_default: boolean;
+  render_markdown: boolean;
+}
+
+/** One configured gateway home channel (`GET /home-channels` entry without `subscribed`). */
+export interface KanbanHomeChannelInfo {
+  platform: string;
+  chat_id: string;
+  thread_id: string;
+  name: string;
+}
+
+export interface KanbanHomeChannel extends KanbanHomeChannelInfo {
+  /** True only when fetched with `task_id` and that task is subscribed to this home. */
+  subscribed: boolean;
+}
+
+export interface KanbanHomeChannelsResponse {
+  home_channels: KanbanHomeChannel[];
+}
+
+/** `POST|DELETE /tasks/{id}/home-subscribe/{platform}`. */
+export interface KanbanHomeSubscribeResult {
+  ok: true;
+  task_id: string;
+  home_channel: KanbanHomeChannelInfo;
+}
+
+/** `GET /stats` (`kanban_db.board_stats`). Archived tasks are excluded from counts. */
+export interface KanbanBoardStats {
+  by_status: Record<string, number>;
+  by_assignee: Record<string, Record<string, number>>;
+  oldest_ready_age_seconds: number | null;
+  now: number;
+}
+
+/** `PATCH /profiles/{name}` — description saved with `description_auto: false`. */
+export interface KanbanProfileDescriptionResult {
+  ok: true;
+  profile: string;
+  description: string;
+}
+
+/** `POST /profiles/{name}/describe-auto` — non-OK is a 200 `{ok:false, reason}`. */
+export interface KanbanProfileDescribeResult {
+  ok: boolean;
+  profile: string;
+  reason: string;
+  description: string | null;
 }
 
 /** `GET /workflow` (`kanban_workflow.Workflow.to_dict`). */
@@ -371,15 +473,16 @@ export interface KanbanProject {
   profile?: string;
 }
 
-/** `GET /orchestration` — read-only dispatcher knobs plus the resolved values. */
+/** `GET /orchestration` — dispatcher knobs plus resolved values. */
 export interface KanbanOrchestration {
+  /** Explicit config value; empty = unset (resolves to active profile). */
   orchestrator_profile: string;
   default_assignee: string;
   auto_decompose: boolean;
-  auto_promote_children?: boolean;
+  auto_promote_children: boolean;
   resolved_orchestrator_profile: string;
   resolved_default_assignee: string;
-  active_profile?: string;
+  active_profile: string;
 }
 
 /** `GET /model-options` provider row. */

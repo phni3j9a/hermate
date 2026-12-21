@@ -86,6 +86,7 @@ assert.deepEqual([...KANBAN_DISPATCH_NUDGED_ENDPOINTS], [
   'POST /tasks/{id}/reassign',
   'POST /tasks/{id}/specify',
   'POST /tasks/{id}/decompose',
+  'POST /tasks/bulk',
 ]);
 
 // ---------------------------------------------------------------- reads: paths, queries, board
