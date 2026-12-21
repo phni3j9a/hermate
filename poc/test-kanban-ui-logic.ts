@@ -11,7 +11,7 @@ import {
   validateDateTimeInput,
 } from '../src/features/kanban/kanban-logic';
 import {
-  KanbanConflict, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, buildPatchBody,
+  KanbanConflict, KanbanLinkError, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, buildPatchBody,
 } from '../src/hermes/kanban/kanban-api';
 import { buildScheduleBlockReason } from '../src/hermes/kanban/schedule';
 import { DEFAULT_WORKFLOW, fallbackWorkflow, normalizeWorkflow } from '../src/hermes/kanban/workflow';
@@ -298,6 +298,8 @@ assert.equal(describeKanbanFailure(new KanbanRequestError('completion blocked: t
 assert.equal(describeKanbanFailure(new KanbanReadOnly(), DEFAULT_WORKFLOW), 'テストモード中は Kanban を変更できません');
 assert.equal(describeKanbanFailure(new KanbanUnsupported('このサーバーは Kanban に対応していません'), DEFAULT_WORKFLOW), 'このサーバーは Kanban に対応していません');
 assert.equal(describeKanbanFailure(new KanbanRequestError('boom', 500), DEFAULT_WORKFLOW), '操作できませんでした: boom');
+assert.equal(describeKanbanFailure(new KanbanLinkError('依存関係が循環するためリンクできません', 'cycle'), DEFAULT_WORKFLOW),
+  '依存関係が循環するためリンクできません');
 assert.equal(describeKanbanFailure(new Error('network down'), DEFAULT_WORKFLOW), 'network down');
 assert.equal(describeKanbanFailure(null, DEFAULT_WORKFLOW), '操作できませんでした。');
 

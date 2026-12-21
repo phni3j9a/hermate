@@ -2,9 +2,12 @@
 // bodies, error kinds, 409 blocker parsing, debounced dispatch and create + follow-up recovery.
 import assert from 'node:assert/strict';
 import {
-  createKanbanApi, KanbanAuthError, KanbanConflict, KanbanReadOnly, KanbanRequestError,
-  KanbanUnsupported, parseConflictDetail, toKanbanError, type KanbanClient, type KanbanTimer,
+  buildCommentBody, buildLinkBody, createKanbanApi, fetchKanbanAttachment, kanbanEventsUrl,
+  kanbanTicketProtocols, KanbanAuthError, KanbanConflict, KanbanLinkError, KanbanReadOnly,
+  KanbanRequestError, KanbanUnsupported, mintKanbanPluginTicket, parseConflictDetail,
+  parseLinkErrorDetail, toKanbanError, type KanbanClient, type KanbanTimer,
 } from '../src/hermes/kanban/kanban-api';
+import { canCommentAndRequeue } from '../src/hermes/kanban/workflow';
 import { buildScheduleBlockReason, parseScheduledMarker } from '../src/hermes/kanban/schedule';
 import type { KanbanTask } from '../src/hermes/kanban/types';
 
@@ -14,10 +17,17 @@ const httpError = (status: number, detail?: string, message = `Gateway HTTP ${st
 type Call = { method: string; path: string; body: unknown; init?: RequestInit };
 type Answer = unknown | ((path: string, init?: RequestInit) => unknown);
 
-function fake(answers: Record<string, Answer> = {}, opts: { devAttach?: boolean; noHttp?: boolean } = {}) {
+function fake(
+  answers: Record<string, Answer> = {},
+  opts: {
+    devAttach?: boolean; noHttp?: boolean; demo?: boolean;
+    requestHttp?: (path: string, init?: RequestInit) => Response | Promise<Response>;
+  } = {},
+) {
   const calls: Call[] = [];
+  const httpCalls: { path: string; init?: RequestInit }[] = [];
   const client = {
-    getSnapshot: () => ({ devAttach: !!opts.devAttach, demo: false, writable: true }),
+    getSnapshot: () => ({ devAttach: !!opts.devAttach, demo: !!opts.demo, writable: true }),
     requestJson: async (path: string, init?: RequestInit) => {
       const method = (init?.method ?? 'GET').toUpperCase();
       let body: unknown;
@@ -31,8 +41,14 @@ function fake(answers: Record<string, Answer> = {}, opts: { devAttach?: boolean;
       const answer = answers[key];
       return typeof answer === 'function' ? (answer as (p: string, i?: RequestInit) => unknown)(path, init) : answer;
     },
+    requestHttp: async (path: string, init?: RequestInit) => {
+      httpCalls.push({ path, init });
+      if (opts.noHttp) throw Error('No HTTP session');
+      if (!opts.requestHttp) throw httpError(404, 'Not Found');
+      return opts.requestHttp(path, init);
+    },
   } as unknown as KanbanClient;
-  return { client, calls };
+  return { client, calls, httpCalls };
 }
 
 function manualTimer() {
@@ -494,6 +510,389 @@ const BASE = '/api/plugins/kanban';
   assert.equal(result.task.status, 'done');
   assert.deepEqual(f.calls[1]?.body, { status: 'done', result: '配信しました' });
   api.dispose();
+}
+
+
+// ---------------------------------------------------------------- comments
+
+{
+  const f = fake({
+    [`POST ${BASE}/tasks/t%2F1%20a/comments?board=library`]: { ok: true },
+  });
+  const api = createKanbanApi(f.client, { board: 'library' });
+  assert.deepEqual(await api.addComment('t/1 a', '  確認お願いします\n2行目  '), { ok: true });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0]?.method, 'POST');
+  assert.equal(f.calls[0]?.path, `${BASE}/tasks/t%2F1%20a/comments?board=library`);
+  assert.deepEqual(f.calls[0]?.body, { body: '確認お願いします\n2行目' });
+  assert.equal(new Headers(f.calls[0]?.init?.headers).get('content-type'), 'application/json');
+  // Optional author is sent only when provided.
+  await api.addComment('t/1 a', 'メモ', { author: ' ルナ ' });
+  assert.deepEqual(f.calls[1]?.body, { body: 'メモ', author: 'ルナ' });
+  assert.deepEqual(buildCommentBody('  x  '), { body: 'x' });
+  // Blank comment never hits the server.
+  await assert.rejects(api.addComment('t/1 a', '   '), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 400 && /コメントを入力してください/.test(e.message));
+  assert.equal(f.calls.length, 2);
+  api.dispose();
+}
+
+// ---------------------------------------------------------------- links
+
+{
+  const timer = manualTimer();
+  const f = fake({
+    [`POST ${BASE}/links?board=library`]: { ok: true, gated: true },
+    [`DELETE ${BASE}/links?parent_id=p+1&child_id=c+2&board=library`]: { ok: true },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [] },
+  });
+  const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
+  const added = await api.addLink(' p 1 ', ' c 2 ');
+  assert.deepEqual(added, { ok: true, gated: true });
+  assert.equal(f.calls[0]?.method, 'POST');
+  assert.equal(f.calls[0]?.path, `${BASE}/links?board=library`);
+  assert.deepEqual(f.calls[0]?.body, { parent_id: 'p 1', child_id: 'c 2' });
+  assert.equal(timer.pending.size, 1);
+  assert.equal([...timer.pending.values()][0]?.ms, 400);
+  const removed = await api.removeLink('p 1', 'c 2');
+  assert.deepEqual(removed, { ok: true });
+  assert.equal(f.calls[1]?.method, 'DELETE');
+  assert.equal(f.calls[1]?.path, `${BASE}/links?parent_id=p+1&child_id=c+2&board=library`);
+  assert.equal(f.calls[1]?.init?.body, undefined);
+  assert.equal(timer.pending.size, 1, 'remove coalesces into the same 400ms nudge');
+  assert(timer.run());
+  await Bun.sleep(0);
+  assert.equal(f.calls.at(-1)?.method, 'POST');
+  assert.equal(f.calls.at(-1)?.path, `${BASE}/dispatch?board=library`);
+  assert(timer.run() === false);
+  api.dispose();
+
+  // gated false and removed false pass through.
+  const f2 = fake({
+    [`POST ${BASE}/links?board=library`]: { ok: true, gated: false },
+    [`DELETE ${BASE}/links?parent_id=p&child_id=c&board=library`]: { ok: false },
+  });
+  const api2 = createKanbanApi(f2.client, { board: 'library', timer: timer.timer });
+  assert.deepEqual(await api2.addLink('p', 'c'), { ok: true, gated: false });
+  assert.deepEqual(await api2.removeLink('p', 'c'), { ok: false });
+  assert.equal(timer.pending.size, 1);
+  api2.dispose();
+}
+
+{
+  // Server link validation 400s map to KanbanLinkError with JA copy and parsed kind.
+  const cases: [number, string, string][] = [
+    [400, 'a task cannot depend on itself', 'self'],
+    [400, 'linking p -> c would create a cycle', 'cycle'],
+    [400, 'unknown task(s): t_x, t_y', 'missing-task'],
+    [400, 'cannot link p -> c: child is already running', 'child-running'],
+    [400, 'already linked', 'duplicate'],
+    [409, 'linking p -> c would create a cycle', 'cycle'],
+  ];
+  for (const [status, detail, reason] of cases) {
+    const f = fake({ [`POST ${BASE}/links?board=library`]: () => { throw httpError(status, detail); } });
+    const api = createKanbanApi(f.client, { board: 'library', timer: manualTimer().timer });
+    await assert.rejects(api.addLink('p', 'c'), (e: unknown) => {
+      assert(e instanceof KanbanLinkError, `${detail}: ${String(e)}`);
+      assert.equal(e.reason, reason);
+      assert.equal(e.status, status);
+      assert.equal(e.detail, detail);
+      assert.match(e.message, /[\u3040-\u30ff]/);
+      return true;
+    });
+    api.dispose();
+  }
+  // Unknown 400 stays a normal request error with server words; 409 non-link detail stays a conflict.
+  const f = fake({
+    [`POST ${BASE}/links?board=library`]: () => { throw httpError(400, 'board is locked'); },
+  });
+  const api = createKanbanApi(f.client, { board: 'library', timer: manualTimer().timer });
+  await assert.rejects(api.addLink('p', 'c'), (e: unknown) =>
+    e instanceof KanbanRequestError && !(e instanceof KanbanLinkError) && e.status === 400 && e.detail === 'board is locked');
+  api.dispose();
+  assert.equal(parseLinkErrorDetail('a task cannot depend on itself')?.reason, 'self');
+  assert.equal(parseLinkErrorDetail('nothing to see'), null);
+  assert.throws(() => buildLinkBody(' ', 'c'), /親タスクと子タスク/);
+  // Empty ids never hit the server.
+  const noCalls = fake({});
+  const emptyApi = createKanbanApi(noCalls.client, { board: 'library' });
+  await assert.rejects(emptyApi.addLink('', 'c'), /親タスクと子タスク/);
+  assert.equal(noCalls.calls.length, 0);
+  emptyApi.dispose();
+}
+
+// ---------------------------------------------------------------- attachments
+
+{
+  const att = {
+    id: 7, task_id: 't1', filename: 'メモ.txt', content_type: 'text/plain', size: 6,
+    uploaded_by: 'demo', stored_path: '/srv/attachments/t1/メモ.txt', created_at: 1,
+  };
+  let uploadedForm: FormData | null = null;
+  const f = fake({
+    [`GET ${BASE}/tasks/t1/attachments?board=library`]: { attachments: [att] },
+    [`POST ${BASE}/tasks/t1/attachments?board=library`]: (_path: string, init?: RequestInit) => {
+      uploadedForm = init?.body as FormData;
+      return { attachment: att };
+    },
+    [`DELETE ${BASE}/attachments/7?board=library`]: { ok: true, id: 7 },
+  });
+  const api = createKanbanApi(f.client, { board: 'library' });
+  assert.deepEqual(await api.fetchAttachments('t1'), [att]);
+  assert.equal(f.calls[0]?.method, 'GET');
+  assert.equal(f.calls[0]?.path, `${BASE}/tasks/t1/attachments?board=library`);
+
+  const uploaded = await api.uploadAttachment('t1', {
+    filename: 'メモ.txt', contentType: 'text/plain',
+    bytes: async () => new TextEncoder().encode('こんにちは'),
+    uploadedBy: ' ルナ ',
+  });
+  assert.deepEqual(uploaded, att);
+  assert.equal(f.calls[1]?.method, 'POST');
+  assert.equal(f.calls[1]?.path, `${BASE}/tasks/t1/attachments?board=library`);
+  assert.equal(new Headers(f.calls[1]?.init?.headers).get('content-type'), null, 'FormData sets its own boundary');
+  assert(uploadedForm instanceof FormData);
+  const part = uploadedForm!.get('file') as File;
+  assert(part instanceof Blob);
+  assert.equal(part.name, 'メモ.txt');
+  assert.match(part.type, /^text\/plain/);
+  assert.equal(await part.text(), 'こんにちは');
+  assert.equal(uploadedForm!.get('uploaded_by'), 'ルナ');
+
+  // Plain Uint8Array + default content type, no uploaded_by field.
+  uploadedForm = null;
+  await api.uploadAttachment('t1', { filename: 'raw.bin', bytes: new Uint8Array([1, 2, 3]) });
+  const rawPart = uploadedForm!.get('file') as File;
+  assert.equal(rawPart.type, 'application/octet-stream');
+  assert.deepEqual(await rawPart.bytes(), new Uint8Array([1, 2, 3]));
+  assert.equal(uploadedForm!.get('uploaded_by'), null);
+
+  assert.deepEqual(await api.deleteAttachment(7), { ok: true, id: 7 });
+  const del = f.calls.at(-1)!;
+  assert.equal(del.method, 'DELETE');
+  assert.equal(del.path, `${BASE}/attachments/7?board=library`);
+  assert.equal(del.init?.body, undefined);
+
+  // Empty filename refuses before network.
+  await assert.rejects(api.uploadAttachment('t1', { filename: '   ', bytes: new Uint8Array() }), /添付ファイル名/);
+  api.dispose();
+}
+
+{
+  // Upload 413 / invalid filename map to JA messages; missing task keeps 404 details.
+  const f = fake({
+    [`POST ${BASE}/tasks/t1/attachments?board=library`]: () => { throw httpError(413, 'attachment exceeds 25 MB limit'); },
+  });
+  const api = createKanbanApi(f.client, { board: 'library' });
+  await assert.rejects(api.uploadAttachment('t1', { filename: 'big.bin', bytes: new Uint8Array(4) }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 413 && /大きすぎます/.test(e.message));
+  api.dispose();
+
+  const bad = fake({
+    [`POST ${BASE}/tasks/t1/attachments?board=library`]: () => { throw httpError(400, 'invalid attachment filename'); },
+  });
+  const badApi = createKanbanApi(bad.client, { board: 'library' });
+  await assert.rejects(badApi.uploadAttachment('t1', { filename: '...', bytes: new Uint8Array() }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 400 && /添付ファイル名が不正/.test(e.message));
+  badApi.dispose();
+
+  const missing = fake({
+    [`GET ${BASE}/tasks/missing/attachments?board=library`]: () => { throw httpError(404, 'task missing not found'); },
+  });
+  const missingApi = createKanbanApi(missing.client, { board: 'library' });
+  await assert.rejects(missingApi.fetchAttachments('missing'), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 404 && e.detail === 'task missing not found');
+  missingApi.dispose();
+}
+
+{
+  // Download returns the artifacts Download shape via authenticated requestHttp; 404/oversize map cleanly.
+  const bytes = new TextEncoder().encode('# メモ\n本文');
+  let seen: { path: string; init?: RequestInit } | null = null;
+  const f = fake({}, {
+    requestHttp: async (path, init) => {
+      seen = { path, init };
+      return new Response(bytes, { status: 200, headers: { 'Content-Type': 'text/markdown; charset=utf-8' } });
+    },
+  });
+  const api = createKanbanApi(f.client, { board: 'library' });
+  const data = await api.downloadAttachment({ id: 12, filename: '../メモ.md', content_type: null });
+  assert.equal(seen!.path, `${BASE}/attachments/12?board=library`);
+  assert.equal(seen!.init?.method, undefined);
+  assert.equal(data.name, 'メモ.md');
+  assert.equal(data.mime, 'text/markdown');
+  assert.equal(data.size, bytes.byteLength);
+  assert.deepEqual(data.bytes, bytes);
+  assert.equal(data.saveOnly, false);
+  assert.equal(f.calls.length, 0, 'download never goes through requestJson');
+  api.dispose();
+
+  const signal = new AbortController().signal;
+  let downloadInit: RequestInit | undefined;
+  const f2 = fake({}, {
+    requestHttp: async (path, init) => {
+      downloadInit = init;
+      return new Response('abc', { headers: { 'Content-Type': 'application/vnd.android.package-archive' } });
+    },
+  });
+  const fallback = await fetchKanbanAttachment(f2.client, 'library', { id: 3, filename: 'app.apk' }, { signal });
+  assert.equal(downloadInit?.signal, signal);
+  assert.equal(fallback.saveOnly, true);
+
+  const missing = fake({}, {
+    requestHttp: async () => { throw httpError(404, 'attachment not found'); },
+  });
+  await assert.rejects(fetchKanbanAttachment(missing.client, 'library', { id: 9, filename: 'x.txt' }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 404 && /添付ファイルが見つかりません/.test(e.message));
+
+  const huge = fake({}, {
+    requestHttp: async () => new Response('x', { headers: { 'Content-Length': String(25 * 1024 * 1024 + 1) } }),
+  });
+  await assert.rejects(fetchKanbanAttachment(huge.client, 'library', { id: 9, filename: 'x.bin' }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 413 && /大きすぎます/.test(e.message));
+
+  const dev = fake({}, { devAttach: true });
+  await assert.rejects(fetchKanbanAttachment(dev.client, 'library', { id: 1, filename: 'x' }), (e: unknown) =>
+    e instanceof KanbanUnsupported && /ファイルを取得できません/.test(e.message));
+  assert.equal(dev.httpCalls.length, 0);
+}
+
+// ---------------------------------------------------------------- comment & requeue
+
+{
+  const timer = manualTimer();
+  const taskReady = task({ id: 't_req', status: 'ready' });
+  const f = fake({
+    [`POST ${BASE}/tasks/t_req/comments?board=library`]: { ok: true },
+    [`PATCH ${BASE}/tasks/t_req?board=library`]: { task: taskReady },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [] },
+  });
+  const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
+  const result = await api.commentAndRequeue('t_req', ' もう一度お願いします ', { status: 'blocked' });
+  assert.equal(result.commentPosted, true);
+  assert.equal(result.task?.status, 'ready');
+  assert.equal(result.error, undefined);
+  assert.equal(result.retry, undefined);
+  assert.deepEqual(f.calls[0]?.body, { body: 'もう一度お願いします' });
+  assert.deepEqual(f.calls[1]?.body, { status: 'ready' });
+  assert.equal(timer.pending.size, 1, 'successful move nudges the dispatcher');
+  assert(timer.run());
+  await Bun.sleep(0);
+  assert.equal(f.calls.at(-1)?.path, `${BASE}/dispatch?board=library`);
+  api.dispose();
+
+  // running / ready / unknown states are refused before any request.
+  const noCalls = fake({});
+  const guardApi = createKanbanApi(noCalls.client, { board: 'library', timer: timer.timer });
+  for (const status of ['running', 'ready', 'nope']) {
+    await assert.rejects(guardApi.commentAndRequeue('t_req', 'x', { status }), (e: unknown) =>
+      e instanceof KanbanRequestError && e.status === 400 && /再キューできません/.test(e.message));
+  }
+  assert.equal(noCalls.calls.length, 0);
+  assert.equal(canCommentAndRequeue('running'), false);
+  assert.equal(canCommentAndRequeue('blocked'), true);
+  assert.equal(canCommentAndRequeue('review'), true);
+  guardApi.dispose();
+}
+
+{
+  // PATCH conflict leaves the comment posted; retry only PATCHes and nudges on success.
+  const timer = manualTimer();
+  let attempts = 0;
+  const f = fake({
+    [`POST ${BASE}/tasks/t_req/comments?board=library`]: { ok: true },
+    [`PATCH ${BASE}/tasks/t_req?board=library`]: () => {
+      attempts++;
+      if (attempts === 1) throw httpError(409, "Cannot move to 'ready': blocked by parent(s) not done — '親' (t_p1, status=todo)");
+      return { task: task({ id: 't_req', status: 'ready' }) };
+    },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [] },
+  });
+  const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
+  const result = await api.commentAndRequeue('t_req', '再実行メモ', { status: 'review' });
+  assert.equal(result.commentPosted, true);
+  assert.equal(result.task, undefined);
+  assert(result.error instanceof KanbanConflict);
+  assert.deepEqual((result.error as KanbanConflict).blockers, [{ title: '親', id: 't_p1', status: 'todo' }]);
+  assert.equal(timer.pending.size, 0, 'failed move does not nudge');
+  assert(result.retry);
+  const moved = await result.retry!();
+  assert.equal(moved.status, 'ready');
+  assert.equal(attempts, 2);
+  assert.equal(f.calls.filter((c) => c.method === 'POST' && c.path.includes('/comments')).length, 1);
+  assert.equal(timer.pending.size, 1);
+  api.dispose();
+
+  // Comment failure rejects and never PATCHes.
+  const commentFail = fake({
+    [`POST ${BASE}/tasks/t_req/comments?board=library`]: () => { throw httpError(400, 'body is required'); },
+  });
+  const failApi = createKanbanApi(commentFail.client, { board: 'library', timer: timer.timer });
+  await assert.rejects(failApi.commentAndRequeue('t_req', 'x', { status: 'blocked' }), (e: unknown) =>
+    e instanceof KanbanRequestError && e.status === 400);
+  assert.equal(commentFail.calls.filter((c) => c.method === 'PATCH').length, 0);
+  failApi.dispose();
+}
+
+// ---------------------------------------------------------------- plugin socket ticket / URL helpers
+
+{
+  assert.equal(kanbanEventsUrl('https://gw.example', 'library', 42),
+    'wss://gw.example/api/plugins/kanban/events?board=library&since=42');
+  assert.equal(kanbanEventsUrl('http://127.0.0.1:9000/', 'default', 0),
+    'ws://127.0.0.1:9000/api/plugins/kanban/events?board=default&since=0');
+  assert.equal(kanbanEventsUrl('wss://gw.example/base', '', undefined),
+    'wss://gw.example/base/api/plugins/kanban/events');
+  assert.equal(kanbanEventsUrl('https://gw.example', 'library', null),
+    'wss://gw.example/api/plugins/kanban/events?board=library');
+  assert.equal(kanbanEventsUrl('https://gw.example', '', -5),
+    'wss://gw.example/api/plugins/kanban/events?since=0');
+  assert.deepEqual(kanbanTicketProtocols('tok-1'), ['hermes-plugin-v1', 'hermes-plugin-ticket.tok-1']);
+  assert.throws(() => kanbanTicketProtocols(' '), /ticket is required/);
+}
+
+{
+  let calls = 0;
+  const f = fake({}, {
+    requestHttp: async (path, init) => {
+      calls++;
+      assert.equal(path, '/api/webapp/socket-ticket?socket=plugin&plugin=kanban');
+      assert.equal((init?.method ?? '').toUpperCase(), 'POST');
+      return Response.json({ ticket: 'tok-9', plugin: 'kanban', ttl_seconds: 30 });
+    },
+  });
+  assert.equal(await mintKanbanPluginTicket(f.client), 'tok-9');
+  assert.equal(calls, 1);
+  assert.equal(f.calls.length, 0, 'ticket mint uses requestHttp, not requestJson');
+
+  // Demo / dev-attach never call the server.
+  const demo = fake({}, { demo: true });
+  assert.equal(await mintKanbanPluginTicket(demo.client), null);
+  assert.equal(demo.httpCalls.length, 0);
+  const dev = fake({}, { devAttach: true });
+  assert.equal(await mintKanbanPluginTicket(dev.client), null);
+  assert.equal(dev.httpCalls.length, 0);
+
+  // Ticket-unsupported answers (400/401/403/404/405 + guard refusal) => null (polling fallback).
+  for (const err of [
+    httpError(400, 'Invalid plugin id'), httpError(401), httpError(403), httpError(404), httpError(405),
+    Error('Test authority required'), Error('No HTTP session'), Error('デモモードでは利用できません'),
+  ]) {
+    const fallback = fake({}, { requestHttp: async () => { throw err; } });
+    assert.equal(await mintKanbanPluginTicket(fallback.client), null, String(err));
+  }
+  // Network / 500 errors propagate as typed request errors (controller retries/backoffs).
+  const down = fake({}, { requestHttp: async () => { throw Error('Network request failed'); } });
+  await assert.rejects(mintKanbanPluginTicket(down.client), (e: unknown) => e instanceof KanbanRequestError);
+  const boom = fake({}, { requestHttp: async () => { throw httpError(500, 'boom'); } });
+  await assert.rejects(mintKanbanPluginTicket(boom.client), (e: unknown) => e instanceof KanbanRequestError && e.status === 500);
+  // Invalid / missing / wrong-plugin payloads => null.
+  for (const payload of [{}, { ticket: '' }, { ticket: 'x', plugin: 'other' }]) {
+    const weird = fake({}, { requestHttp: async () => Response.json(payload) });
+    assert.equal(await mintKanbanPluginTicket(weird.client), null, JSON.stringify(payload));
+  }
+  const badJson = fake({}, { requestHttp: async () => new Response('not json') });
+  assert.equal(await mintKanbanPluginTicket(badJson.client), null);
 }
 
 // Standalone parser sanity (also exercised in test-kanban-logic).

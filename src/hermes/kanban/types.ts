@@ -275,6 +275,44 @@ export interface KanbanDeleted {
   task_id: string;
 }
 
+/** `POST /tasks/{id}/comments` answer. */
+export interface KanbanCommentResult {
+  ok: true;
+}
+
+/** `POST /links` answer: `gated` is true when the new parent demoted a ready child to todo. */
+export interface KanbanLinkResult {
+  ok: true;
+  gated: boolean;
+}
+
+/** `DELETE /links` answer: `ok` is false when the edge did not exist. */
+export interface KanbanLinkDeleteResult {
+  ok: boolean;
+}
+
+/** `GET /tasks/{id}/attachments`. */
+export interface KanbanAttachmentsResponse {
+  attachments: KanbanAttachment[];
+}
+
+/** `POST /tasks/{id}/attachments`. */
+export interface KanbanAttachmentUploadResult {
+  attachment: KanbanAttachment | null;
+}
+
+/** `DELETE /attachments/{id}`. */
+export interface KanbanAttachmentDeleteResult {
+  ok: true;
+  id: number;
+}
+
+/** One `/events` WebSocket frame: newly appended task events and the new cursor. */
+export interface KanbanEventsFrame {
+  events: KanbanEvent[];
+  cursor: number;
+}
+
 export interface KanbanDispatchResult {
   spawned?: unknown[];
   reclaimed?: number;

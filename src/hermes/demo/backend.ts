@@ -891,7 +891,7 @@ export class DemoBackend {
     return this.jobRecord(job);
   }
 
-  http(path: string, init?: RequestInit): Response {
+  http(path: string, init?: RequestInit): Response | Promise<Response> {
     const method = (init?.method ?? 'GET').toUpperCase();
     const [route, query] = path.split('?'), params = new URLSearchParams(query);
     const profile = params.get('profile') ?? 'default';

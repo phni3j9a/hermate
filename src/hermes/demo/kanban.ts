@@ -14,6 +14,8 @@ import { bots, now } from './data';
 const PREFIX = '/api/plugins/kanban';
 const RUNNING_DIRECT_MSG = "Cannot set status to 'running' directly; use the dispatcher/claim path";
 const WORKSPACE_KINDS = ['scratch', 'worktree', 'dir'] as const;
+const KANBAN_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+const DEFAULT_ATTACHMENT_AUTHOR = 'demo';
 const REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const;
 const BOARD_SLUG_RE = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
 
@@ -44,6 +46,7 @@ interface BoardState {
   comments: KanbanComment[];
   events: KanbanEvent[];
   attachments: KanbanAttachment[];
+  attachmentFiles: Map<number, Uint8Array<ArrayBuffer>>;
   links: LinkEdge[];
   runs: KanbanRun[];
   nextComment: number;
@@ -51,6 +54,65 @@ interface BoardState {
   nextAttachment: number;
   nextRun: number;
   nextTask: number;
+}
+
+function toBytes(value: unknown): Uint8Array<ArrayBuffer> | null {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+  if (ArrayBuffer.isView(value)) {
+    const copy = new Uint8Array(value.byteLength);
+    copy.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return copy;
+  }
+  return null;
+}
+
+/** `kanban_db._safe_attachment_name`: strip directories/control chars/leading dots; empty refuses. */
+function safeAttachmentName(raw: string): string | null {
+  let name = (raw ?? '').replace(/\\/g, '/').split('/').pop()?.trim() ?? '';
+  name = [...name].filter((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f);
+  }).join('').trim().replace(/^\.+/, '').trim();
+  if (!name) return null;
+  return name.slice(0, 200);
+}
+
+/** `kanban_db._collision_free_path`: `foo.pdf` → `foo (1).pdf`, … within the same task. */
+function collisionFreeName(board: BoardState, taskId: string, safeName: string): string {
+  const existing = new Set(board.attachments.filter((a) => a.task_id === taskId).map((a) => a.filename));
+  if (!existing.has(safeName)) return safeName;
+  const dot = safeName.indexOf('.');
+  const stem = dot >= 0 ? safeName.slice(0, dot) : safeName;
+  const ext = dot >= 0 ? safeName.slice(dot) : '';
+  let n = 1;
+  while (existing.has(`${stem} (${n})${ext}`)) n++;
+  return `${stem} (${n})${ext}`;
+}
+
+interface DemoUpload {
+  filename: string;
+  contentType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+  uploadedBy: string | null;
+}
+
+/** Read the multipart `file` part from either Expo's `{name,type,bytes}` or a standard Blob/File. */
+async function readMultipartUpload(body: unknown): Promise<DemoUpload | null> {
+  if (!body || typeof body !== 'object') return null;
+  if (typeof FormData === 'undefined' || !(body instanceof FormData)) return null;
+  const file = body.get('file');
+  if (file == null || typeof file === 'string') return null;
+  const rec = file as { name?: unknown; type?: unknown; bytes?: unknown; arrayBuffer?: unknown };
+  const filename = typeof rec.name === 'string' ? rec.name : '';
+  const contentType = typeof rec.type === 'string' && rec.type ? rec.type : 'application/octet-stream';
+  let rawBytes: unknown = null;
+  if (typeof rec.bytes === 'function') rawBytes = await (rec.bytes as () => Promise<unknown>)();
+  else if (typeof rec.arrayBuffer === 'function') rawBytes = await (rec.arrayBuffer as () => Promise<ArrayBuffer>)();
+  const bytes = toBytes(rawBytes);
+  if (!bytes) return null;
+  const uploadedRaw = body.get('uploaded_by');
+  const uploadedBy = typeof uploadedRaw === 'string' && uploadedRaw.trim() ? uploadedRaw.trim() : null;
+  return { filename, contentType, bytes, uploadedBy };
 }
 
 export interface DemoKanbanProfile {
@@ -163,7 +225,7 @@ function makeTask(p: Partial<KanbanTask> & { id: string; title: string; status: 
 
 function blankBoard(meta: BoardMetaCore): BoardState {
   return {
-    meta, tasks: new Map(), comments: [], events: [], attachments: [], links: [], runs: [],
+    meta, tasks: new Map(), comments: [], events: [], attachments: [], attachmentFiles: new Map(), links: [], runs: [],
     nextComment: 1, nextEvent: 1, nextAttachment: 1, nextRun: 1, nextTask: 0x10000000,
   };
 }
@@ -181,7 +243,7 @@ export class DemoKanban {
 
   // ---------------------------------------------------------------- HTTP entry
 
-  http(route: string, method: string, params: URLSearchParams, init?: RequestInit): Response {
+  http(route: string, method: string, params: URLSearchParams, init?: RequestInit): Response | Promise<Response> {
     if (!route.startsWith(PREFIX)) throw httpError(404, 'Not Found');
     const path = route.slice(PREFIX.length);
     const json = (value: unknown) => new Response(JSON.stringify(value), {
@@ -231,6 +293,44 @@ export class DemoKanban {
       if (path === '/tasks') {
         if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
         return json(this.createTask(this.resolveBoard(params.get('board')), this.parseBody(init)));
+      }
+      if (path === '/links') {
+        const board = this.resolveBoard(params.get('board'));
+        if (method === 'POST') {
+          const body = this.parseBody(init);
+          return json(this.addLinkApi(board, body.parent_id, body.child_id));
+        }
+        if (method === 'DELETE') {
+          const parentId = params.get('parent_id');
+          const childId = params.get('child_id');
+          if (!parentId || !childId) throw httpError(400, 'parent_id and child_id are required');
+          return json(this.removeLinkApi(board, parentId, childId));
+        }
+        throw httpError(405, 'Method Not Allowed');
+      }
+      const attachmentRoute = /^\/attachments\/([^/]+)$/.exec(path);
+      if (attachmentRoute) {
+        const board = this.resolveBoard(params.get('board'));
+        const attachmentId = Number(this.decodeSegment(attachmentRoute[1]));
+        if (!Number.isInteger(attachmentId) || attachmentId <= 0) throw httpError(404, 'attachment not found');
+        if (method === 'GET') return this.downloadAttachment(board, attachmentId);
+        if (method === 'DELETE') return json(this.deleteAttachmentApi(board, attachmentId));
+        throw httpError(405, 'Method Not Allowed');
+      }
+      const taskAttachmentRoute = /^\/tasks\/([^/]+)\/attachments$/.exec(path);
+      if (taskAttachmentRoute) {
+        const board = this.resolveBoard(params.get('board'));
+        const taskId = this.decodeSegment(taskAttachmentRoute[1]);
+        if (method === 'GET') return json(this.listAttachments(board, taskId));
+        if (method === 'POST') return this.uploadAttachmentAsync(board, taskId, init);
+        throw httpError(405, 'Method Not Allowed');
+      }
+      const taskCommentRoute = /^\/tasks\/([^/]+)\/comments$/.exec(path);
+      if (taskCommentRoute) {
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        const board = this.resolveBoard(params.get('board'));
+        const taskId = this.decodeSegment(taskCommentRoute[1]);
+        return json(this.addCommentApi(board, taskId, this.parseBody(init)));
       }
       const taskRoute = /^\/tasks\/([^/]+)$/.exec(path);
       if (taskRoute) {
@@ -502,6 +602,129 @@ export class DemoKanban {
     };
   }
 
+  // ---------------------------------------------------------------- comments / links / attachments API
+
+  private addCommentApi(board: BoardState, taskId: string, input: Record<string, unknown>): { ok: true } {
+    const rawBody = typeof input.body === 'string' ? input.body : '';
+    // Mirror the endpoint: blank-body 400 happens before the task lookup.
+    if (!rawBody.trim()) throw httpError(400, 'body is required');
+    if (!board.tasks.has(taskId)) throw httpError(404, `task ${taskId} not found`);
+    const author = typeof input.author === 'string' && input.author.trim()
+      ? input.author.trim() : DEFAULT_ATTACHMENT_AUTHOR;
+    this.addComment(board, taskId, author, rawBody.trim());
+    this.appendEvent(board, taskId, 'commented', { author, len: rawBody.length });
+    return { ok: true };
+  }
+
+  private linkWouldCycle(board: BoardState, parentId: string, childId: string): boolean {
+    const seen = new Set<string>();
+    const stack = [childId];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (node === parentId) return true;
+      if (seen.has(node)) continue;
+      seen.add(node);
+      for (const edge of board.links) if (edge.parent === node) stack.push(edge.child);
+    }
+    return false;
+  }
+
+  private addLinkApi(board: BoardState, parentRaw: unknown, childRaw: unknown): { ok: true; gated: boolean } {
+    if (typeof parentRaw !== 'string' || typeof childRaw !== 'string') {
+      throw httpError(400, 'parent_id and child_id are required');
+    }
+    const parentId = parentRaw.trim();
+    const childId = childRaw.trim();
+    if (!parentId || !childId) throw httpError(400, 'parent_id and child_id are required');
+    if (parentId === childId) throw httpError(400, 'a task cannot depend on itself');
+    const missing = [parentId, childId].filter((id, index, list) => !board.tasks.has(id) && list.indexOf(id) === index);
+    if (missing.length) throw httpError(400, `unknown task(s): ${missing.join(', ')}`);
+    const child = board.tasks.get(childId)!;
+    if (child.status === 'running') {
+      throw httpError(400, `cannot link ${parentId} -> ${childId}: child is already running`);
+    }
+    if (this.linkWouldCycle(board, parentId, childId)) {
+      throw httpError(400, `linking ${parentId} -> ${childId} would create a cycle`);
+    }
+    if (!board.links.some((edge) => edge.parent === parentId && edge.child === childId)) {
+      board.links.push({ parent: parentId, child: childId });
+    }
+    const parent = board.tasks.get(parentId)!;
+    let gated = false;
+    if (parent.status !== 'done' && parent.status !== 'archived' && child.status === 'ready') {
+      child.status = 'todo';
+      gated = true;
+      this.appendEvent(board, childId, 'dependency_wait', {
+        reason: 'parent_not_done', demoted: true, parent: parentId,
+      });
+    }
+    this.appendEvent(board, childId, 'linked', { parent: parentId, child: childId });
+    return { ok: true, gated };
+  }
+
+  private removeLinkApi(board: BoardState, parentId: string, childId: string): { ok: boolean } {
+    const index = board.links.findIndex((edge) => edge.parent === parentId && edge.child === childId);
+    if (index < 0) return { ok: false };
+    board.links.splice(index, 1);
+    this.appendEvent(board, childId, 'unlinked', { parent: parentId, child: childId });
+    this.recomputeReady(board);
+    return { ok: true };
+  }
+
+  private listAttachments(board: BoardState, taskId: string): { attachments: KanbanAttachment[] } {
+    if (!board.tasks.has(taskId)) throw httpError(404, `task ${taskId} not found`);
+    return {
+      attachments: board.attachments.filter((a) => a.task_id === taskId)
+        .sort((a, b) => a.created_at - b.created_at || a.id - b.id),
+    };
+  }
+
+  private async uploadAttachmentAsync(board: BoardState, taskId: string, init?: RequestInit): Promise<Response> {
+    if (!board.tasks.has(taskId)) throw httpError(404, `task ${taskId} not found`);
+    const upload = await readMultipartUpload(init?.body);
+    if (!upload) throw httpError(400, 'file is required');
+    const safeName = safeAttachmentName(upload.filename);
+    if (!safeName) throw httpError(400, 'invalid attachment filename');
+    if (upload.bytes.byteLength > KANBAN_ATTACHMENT_MAX_BYTES) {
+      throw httpError(413, `attachment exceeds ${KANBAN_ATTACHMENT_MAX_BYTES / (1024 * 1024)} MB limit`);
+    }
+    const filename = collisionFreeName(board, taskId, safeName);
+    const uploadedBy = upload.uploadedBy ?? DEFAULT_ATTACHMENT_AUTHOR;
+    const attachment = this.storeAttachment(board, taskId, filename, upload.contentType, upload.bytes, uploadedBy);
+    this.appendEvent(board, taskId, 'attached', {
+      filename, size: upload.bytes.byteLength, by: uploadedBy,
+    });
+    return new Response(JSON.stringify({ attachment }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  private downloadAttachment(board: BoardState, attachmentId: number): Response {
+    const attachment = board.attachments.find((a) => a.id === attachmentId);
+    if (!attachment) throw httpError(404, 'attachment not found');
+    const bytes = board.attachmentFiles.get(attachmentId);
+    if (!bytes) throw httpError(404, 'attachment file missing on disk');
+    const asciiName = /^[\x20-\x7e]+$/.test(attachment.filename) && !/["\\]/.test(attachment.filename)
+      ? attachment.filename : 'attachment';
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': attachment.content_type || 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`,
+        'Content-Length': String(bytes.byteLength),
+      },
+    });
+  }
+
+  private deleteAttachmentApi(board: BoardState, attachmentId: number): { ok: true; id: number } {
+    const index = board.attachments.findIndex((a) => a.id === attachmentId);
+    if (index < 0) throw httpError(404, 'attachment not found');
+    const [attachment] = board.attachments.splice(index, 1);
+    board.attachmentFiles.delete(attachmentId);
+    this.appendEvent(board, attachment!.task_id, 'attachment_removed', { filename: attachment!.filename });
+    return { ok: true, id: attachmentId };
+  }
+
   // ---------------------------------------------------------------- small event/run helpers
 
   private appendEvent(board: BoardState, taskId: string, kind: string, payload: Record<string, unknown> | null, runId: number | null = null): KanbanEvent {
@@ -518,13 +741,20 @@ export class DemoKanban {
     return comment;
   }
 
-  private addAttachment(board: BoardState, taskId: string, filename: string, contentType: string, size: number, uploadedBy: string, createdAt = nowSec()): KanbanAttachment {
+  private storeAttachment(board: BoardState, taskId: string, filename: string, contentType: string, bytes: Uint8Array<ArrayBuffer>, uploadedBy: string, createdAt = nowSec()): KanbanAttachment {
+    const id = board.nextAttachment++;
     const attachment: KanbanAttachment = {
-      id: board.nextAttachment++, task_id: taskId, filename, content_type: contentType, size,
+      id, task_id: taskId, filename, content_type: contentType, size: bytes.byteLength,
       uploaded_by: uploadedBy, stored_path: `/demo/attachments/${taskId}/${filename}`, created_at: createdAt,
     };
     board.attachments.push(attachment);
+    board.attachmentFiles.set(id, bytes);
     return attachment;
+  }
+
+  private addAttachment(board: BoardState, taskId: string, filename: string, contentType: string, content: string, uploadedBy: string, createdAt = nowSec()): KanbanAttachment {
+    const bytes = new TextEncoder().encode(content);
+    return this.storeAttachment(board, taskId, filename, contentType, new Uint8Array(bytes), uploadedBy, createdAt);
   }
 
   private addRun(board: BoardState, taskId: string, p: Partial<KanbanRun> = {}): KanbanRun {
@@ -1017,6 +1247,9 @@ export class DemoKanban {
     board.tasks.delete(taskId);
     board.comments = board.comments.filter((c) => c.task_id !== taskId);
     board.events = board.events.filter((e) => e.task_id !== taskId);
+    for (const attachment of board.attachments) {
+      if (attachment.task_id === taskId) board.attachmentFiles.delete(attachment.id);
+    }
     board.attachments = board.attachments.filter((a) => a.task_id !== taskId);
     board.runs = board.runs.filter((r) => r.task_id !== taskId);
     board.links = board.links.filter((l) => l.parent !== taskId && l.child !== taskId);
@@ -1066,7 +1299,10 @@ export class DemoKanban {
       summary: '観測記録をまとめました。最終確認をお願いします。',
     }).id);
     this.addComment(defaultBoard, reviewId, 'リサーチ係', '尾の長さは三日月の幅まで、という表現でまとめました。数値に単位も付けています。', at - 4200);
-    this.addAttachment(defaultBoard, reviewId, '観測記録.md', 'text/markdown', 1250, 'リサーチ係', at - 4300);
+    this.addAttachment(defaultBoard, reviewId, '観測記録.md', 'text/markdown', [
+      '# ほうき星の観測記録', '', '- 観測日: 先週土曜 22:15', '- 機材: 月面望遠鏡 20cm',
+      '- 尾の長さ: 三日月の幅まで', '- 明るさ: 4.2 等', '', '推測と観測を分けてまとめました。',
+    ].join('\n'), 'リサーチ係', at - 4300);
 
     const todoId = 't_b2c3d4e5';
     defaultBoard.tasks.set(todoId, makeTask({
@@ -1093,6 +1329,9 @@ export class DemoKanban {
     this.appendEvent(defaultBoard, scheduledId, 'scheduled', {
       reason: scheduledReason, scheduled_until: Math.floor(scheduledDeadline.getTime() / 1000),
     });
+    this.addAttachment(defaultBoard, scheduledId, '点検チェックリスト.txt', 'text/plain', [
+      '月面車の定期点検チェックリスト', '- 冷却水の量', '- タイヤの空気圧', '- バッテリー残量', '',
+    ].join('\n'), 'おたより係', at - 2000);
 
     const readyId = 't_e5f6a7b8';
     defaultBoard.tasks.set(readyId, makeTask({
@@ -1103,7 +1342,10 @@ export class DemoKanban {
     this.appendEvent(defaultBoard, readyId, 'created', { assignee: 'daily-helper', status: 'ready', parents: [], tenant: '図書館', workspace_kind: 'scratch' });
     this.addComment(defaultBoard, readyId, 'おたより係', '見出しは「今週の図書館」でどうでしょう？', at - 1800);
     this.addComment(defaultBoard, readyId, 'ルナ', '特別開館の日は太字にしておくと分かりやすいです。', at - 900);
-    this.addAttachment(defaultBoard, readyId, '開館予定メモ.md', 'text/markdown', 384, 'おたより係', at - 1700);
+    this.addAttachment(defaultBoard, readyId, '開館予定メモ.md', 'text/markdown', [
+      '# 来週の開館予定', '', '- 月曜: 通常開館', '- 木曜: 特別開館（19:00 まで）',
+      '- 金曜: 夜の読み聞かせ会', '', '見出しは「今週の図書館」でまとめます。',
+    ].join('\n'), 'おたより係', at - 1700);
 
     const runningId = 't_f6a7b8c9';
     defaultBoard.tasks.set(runningId, makeTask({
@@ -1122,6 +1364,7 @@ export class DemoKanban {
     defaultBoard.tasks.get(runningId)!.current_run_id = runningRun.id;
     this.appendEvent(defaultBoard, runningId, 'created', { assignee: 'research-bot', status: 'ready', parents: [], tenant: '観測所', workspace_kind: 'dir', workspace_path: '/demo/worktrees/t_f6a7b8c9' });
     this.appendEvent(defaultBoard, runningId, 'claimed', { profile: 'research-bot', source_status: 'ready' }, runningRun.id);
+    this.addComment(defaultBoard, runningId, 'リサーチ係', '冷却温度は -18℃ で安定しています。星像のチェックを続けます。', at - 120);
 
     const blockedId = 't_a7b8c9d0';
     const blockedReason = '月面ホールの貸出時間を確認してください（22時まで利用可か、当日の当番は誰か）';
@@ -1158,7 +1401,12 @@ export class DemoKanban {
     }, doneRun.id);
     this.addComment(defaultBoard, doneId, 'おたより係', '朝のたよりに配信しました。', at - 86600);
     this.addComment(defaultBoard, doneId, 'ルナ', '読みやすくまとまっています。', at - 86000);
-    this.addAttachment(defaultBoard, doneId, '基地だより第12号.md', 'text/markdown', 860, 'おたより係', at - 86450);
+    this.addAttachment(defaultBoard, doneId, '基地だより第12号.md', 'text/markdown', [
+      '# 朝の基地だより 第12号', '', '- 午前: 月面車の点検', '- 午後: 星見会の準備',
+      '- 昼食: 星のかたちのパンと月面スープ', '', '配信済み。',
+    ].join('\n'), 'おたより係', at - 86450);
+    this.setLink(defaultBoard, doneId, readyId);
+    this.appendEvent(defaultBoard, readyId, 'linked', { parent: doneId, child: readyId });
 
     const archivedId = 't_d0e1f2a3';
     defaultBoard.tasks.set(archivedId, makeTask({
@@ -1181,6 +1429,9 @@ export class DemoKanban {
     }));
     this.appendEvent(libraryBoard, lReady, 'created', { assignee: 'default', status: 'ready', parents: [], tenant: '図書館', workspace_kind: 'scratch' });
     this.addComment(libraryBoard, lReady, 'ルナ', '案内板の文字は大きめにして、やわらかい色にします。', at - 3000);
+    this.addAttachment(libraryBoard, lReady, 'おすすめ三冊.txt', 'text/plain', [
+      '今月のおすすめ', '1. 星の絵本', '2. 月の石のランタン', '3. ほうき星のたび', '',
+    ].join('\n'), 'ルナ', at - 3200);
 
     const lBlocked = 't_2b3c4d5e';
     const lReason = '申込フォームの定員欄が 10 名のままになっているので、12 名に直せるか確認してください。';
@@ -1226,5 +1477,10 @@ export class DemoKanban {
     });
     this.appendEvent(libraryBoard, lDone, 'completed', { result_len: '全 420 冊の棚卸しが完了しました。'.length, summary: '全 420 冊の棚卸しが完了しました。' }, lDoneRun.id);
     this.addComment(libraryBoard, lDone, 'ルナ', 'おつかれさまでした。書架の場所も見直しました。', at - 172000);
+    this.addAttachment(libraryBoard, lDone, '棚卸し結果.csv', 'text/csv', '書架,冊数\n絵本,120\n星図,80\n読み物,220\n', 'ルナ', at - 172500);
+    this.setLink(libraryBoard, lBlocked, lScheduled);
+    this.appendEvent(libraryBoard, lScheduled, 'linked', { parent: lBlocked, child: lScheduled });
+    this.setLink(libraryBoard, lDone, lReady);
+    this.appendEvent(libraryBoard, lReady, 'linked', { parent: lDone, child: lReady });
   }
 }

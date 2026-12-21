@@ -2,12 +2,14 @@
 // peek-paging column math, schedule presets/parsing, create-stage selection,
 // priority steps, idempotency keys and Japanese error/conflict copy.
 import {
-  KanbanConflict, type KanbanConflictDetail, type KanbanTaskPatch, type NewKanbanTaskInput,
+  KanbanConflict, KanbanLinkError, type KanbanConflictDetail, type KanbanTaskPatch, type NewKanbanTaskInput,
 } from '../../hermes/kanban/kanban-api';
 import { scheduledUntilFromReason } from '../../hermes/kanban/schedule';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
 import type { KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { RUNNING, stageLabel } from '../../hermes/kanban/workflow';
+
+export { canCommentAndRequeue } from '../../hermes/kanban/workflow';
 
 /** Filter value for cards with no assignee (`KanbanFilters.assignee`). */
 export const UNASSIGNED_FILTER = '__unassigned__';
@@ -309,6 +311,104 @@ export function stageMovePatch(move: KanbanStageMove): KanbanTaskPatch {
   return patch;
 }
 
+// ---------------------------------------------------------------- links & attachments
+
+/** One parent → child dependency edge (board-wide, used for cycle-safe link picking). */
+export interface KanbanTaskLinkEdge {
+  parent: string;
+  child: string;
+}
+
+/** Transitive children of `taskId` from `edges`. */
+export function linkDescendants(edges: readonly KanbanTaskLinkEdge[], taskId: string): Set<string> {
+  const out = new Set<string>();
+  const stack = [taskId];
+  while (stack.length) {
+    const node = stack.pop()!;
+    for (const edge of edges ?? []) {
+      if (edge.parent !== node || out.has(edge.child)) continue;
+      out.add(edge.child);
+      stack.push(edge.child);
+    }
+  }
+  return out;
+}
+
+/** Transitive parents of `taskId` from `edges`. */
+export function linkAncestors(edges: readonly KanbanTaskLinkEdge[], taskId: string): Set<string> {
+  const out = new Set<string>();
+  const stack = [taskId];
+  while (stack.length) {
+    const node = stack.pop()!;
+    for (const edge of edges ?? []) {
+      if (edge.child !== node || out.has(edge.parent)) continue;
+      out.add(edge.parent);
+      stack.push(edge.parent);
+    }
+  }
+  return out;
+}
+
+export interface KanbanLinkCandidateOptions {
+  /** The open task's id (never offered as its own parent/child). */
+  selfId: string;
+  /** `parent`: candidate would become a parent of self; `child`: candidate would become a child of self. */
+  direction: 'parent' | 'child';
+  /** Board dependency edges; enables cycle (ancestor/descendant) and direct-link exclusion. */
+  edges?: readonly KanbanTaskLinkEdge[];
+  /** Direct links on the chosen side when `edges` is unavailable. */
+  existingIds?: readonly string[];
+  /** The open task's status: a running child cannot gain a parent (`link_tasks` refuses). */
+  selfStatus?: string | null;
+  /** Search over title/body/id. */
+  query?: string;
+  /** Include archived cards (default false). */
+  includeArchived?: boolean;
+}
+
+/**
+ * Link picker candidates for the task detail sheet: excludes self, direct links
+ * on the chosen side, cycle-creating relatives (descendants when picking a
+ * parent, ancestors when picking a child), running child candidates, archived
+ * cards, and applies the local search query. Final authority stays the server.
+ */
+export function filterLinkCandidates(
+  tasks: readonly KanbanTask[],
+  options: KanbanLinkCandidateOptions,
+): KanbanTask[] {
+  const selfId = (options.selfId ?? '').trim();
+  if (!selfId) return [];
+  if (options.direction === 'parent' && options.selfStatus === RUNNING) return [];
+  const forbidden = new Set<string>([selfId, ...(options.existingIds ?? [])]);
+  const edges = options.edges ?? [];
+  if (edges.length) {
+    for (const edge of edges) {
+      if (options.direction === 'parent' && edge.child === selfId) forbidden.add(edge.parent);
+      if (options.direction === 'child' && edge.parent === selfId) forbidden.add(edge.child);
+    }
+    const related = options.direction === 'parent'
+      ? linkDescendants(edges, selfId)
+      : linkAncestors(edges, selfId);
+    for (const id of related) forbidden.add(id);
+  }
+  const query = (options.query ?? '').trim();
+  return tasks.filter((task) => {
+    if (!task || !task.id || forbidden.has(task.id)) return false;
+    if (!options.includeArchived && task.status === 'archived') return false;
+    if (options.direction === 'child' && task.status === RUNNING) return false;
+    return !query || matchesTaskQuery(task, query);
+  });
+}
+
+/** Attachment size label: `0 B`, `512 B`, `12 KB`, `1.2 MB`. */
+export function formatAttachmentSize(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
 // ---------------------------------------------------------------- detail screen helpers
 
 /** Reasoning-effort choices (the task detail sheet and New Task Advanced share these). */
@@ -463,6 +563,7 @@ type ErrorLike = {
 export function describeKanbanFailure(error: unknown, workflow?: KanbanWorkflow): string {
   if (!error) return '操作できませんでした。';
   if (error instanceof KanbanConflict) return conflictText(error.conflict, workflow);
+  if (error instanceof KanbanLinkError) return error.message;
   const rec = (typeof error === 'object' && error ? error : {}) as ErrorLike;
   const kind = typeof rec.kind === 'string' ? rec.kind : '';
   const message = typeof rec.message === 'string' ? rec.message.trim() : '';
