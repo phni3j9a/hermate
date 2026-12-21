@@ -11,12 +11,14 @@ import {
 } from '../src/hermes/kanban/kanban-api';
 import { conflictText } from '../src/features/kanban/kanban-logic';
 import {
-  KANBAN_HEARTBEAT_STALE_SECONDS, activeWorkersSummary, assigneeProfileNames, describeKanbanEvent,
-  diagnosticActionLabel, diagnosticTone, dispatchResultMessage, estimateComplexityLabel, estimateFailureMessage,
-  findActiveWorker, formatEstimateSummary, formatRelativeTime, formatRunDuration, groupDiagnosticsByTask,
-  heartbeatInfo, inspectReasonText, latestRunningRun, runDurationSeconds, runIsActive, runIsFailed, runStatusLabel,
-  sortKanbanEvents, sortKanbanRuns, taskExecutionActions,
+  KANBAN_HEARTBEAT_STALE_SECONDS, activeWorkersSummary, assigneeProfileNames, decomposeSuccessMessage,
+  describeKanbanEvent, diagnosticActionLabel, diagnosticTone, dispatchResultMessage, estimateComplexityLabel,
+  estimateFailureMessage, findActiveWorker, formatEstimateSummary, formatRelativeTime, formatRunDuration,
+  formatRunMetadata, groupDiagnosticsByTask, heartbeatInfo, inspectReasonText, latestRunningRun, mergeRunSnapshot,
+  runDurationSeconds, runIsActive, runIsFailed, runStatusLabel, runningRunById, sortKanbanEvents, sortKanbanRuns,
+  taskExecutionActions,
 } from '../src/features/kanban/kanban-phase3-logic';
+import { createActiveWorkersPoll, KANBAN_ACTIVE_WORKERS_POLL_MS } from '../src/features/kanban/active-workers-poll';
 import { createWorkerLogPoll } from '../src/features/kanban/worker-log-poll';
 import type {
   KanbanActiveWorker, KanbanDiagnostic, KanbanEvent, KanbanRun, KanbanWorkerLog,
@@ -98,6 +100,8 @@ const diagnostic = (severity: string, last_seen_at: number, title = 'diag'): Kan
     ['luna', 'research-bot', 'daily-helper'],
   );
   assert.deepEqual(assigneeProfileNames(null, null), []);
+  assert.equal(decomposeSuccessMessage({ fanout: false, child_ids: [] }), '分解は不要と判断され、タスクを仕様化しました');
+  assert.equal(decomposeSuccessMessage({ fanout: true, child_ids: ['a', 'b'] }), 'タスクを 2 件の子タスクに分解しました');
 }
 
 // ---------------------------------------------------------------- runs sorting / duration / labels
@@ -140,6 +144,33 @@ const diagnostic = (severity: string, last_seen_at: number, title = 'diag'): Kan
   assert.match(inspectReasonText('process not found'), /プロセス/);
   assert.match(inspectReasonText('psutil not available'), /psutil/);
   assert.equal(inspectReasonText('custom reason'), 'custom reason');
+
+  // Pinned terminate target and inspect-sheet merge with the latest runs prop.
+  assert.equal(runningRunById(runs, 2)?.id, 2);
+  assert.equal(runningRunById(runs, 1), null, 'ended run is not a valid terminate target');
+  assert.equal(runningRunById(runs, 99), null);
+  assert.equal(runningRunById(runs, null), null);
+  assert.equal(mergeRunSnapshot(null, null), null);
+  assert.equal(mergeRunSnapshot(runs[0], null)?.id, 1);
+  assert.equal(mergeRunSnapshot(null, runs[1])?.id, 2);
+  const endedUpdate = run({ id: 2, status: 'failed', outcome: 'crashed', started_at: 200, ended_at: 260 });
+  const mergedEnded = mergeRunSnapshot(runs[1], endedUpdate);
+  assert.equal(mergedEnded?.ended_at, 260);
+  assert.equal(runIsActive(mergedEnded!), false);
+  const endedFetched = run({ id: 2, status: 'done', outcome: 'completed', started_at: 200, ended_at: 270 });
+  const mergedStaleProp = mergeRunSnapshot(endedFetched, runs[1]);
+  assert.equal(mergedStaleProp?.ended_at, 270, 'an ended fetched row still beats a stale active prop row');
+  assert.equal(runIsActive(mergedStaleProp!), false);
+
+  assert.equal(formatRunMetadata(null), '');
+  assert.equal(formatRunMetadata({}), '');
+  assert.equal(formatRunMetadata({ step: 'plan', attempt: 2, flag: true, empty: null }),
+    'step=plan · attempt=2 · flag=true · empty=null');
+  assert.equal(formatRunMetadata({ note: 'a\nb   c' }), 'note=a b c');
+  const longValue = formatRunMetadata({ note: 'x'.repeat(60) }, { maxValueLength: 10 });
+  assert.ok(longValue.startsWith('note=') && longValue.endsWith('…'));
+  assert.equal(longValue.length, 15);
+  assert.ok(formatRunMetadata({ a: '1', b: '2', c: '3' }, { maxLength: 12 }).endsWith('…'));
 }
 
 // ---------------------------------------------------------------- event feed descriptions
@@ -466,6 +497,88 @@ function pollHarness() {
   await flush();
   assert.deepEqual(h.logs, []);
   assert.deepEqual(h.timer.msList(), []);
+}
+
+// ---------------------------------------------------------------- active workers poll controller
+
+{
+  assert.equal(KANBAN_ACTIVE_WORKERS_POLL_MS, 30_000);
+  const timer = fakeTimer();
+  const requests: Deferred<KanbanActiveWorker[]>[] = [];
+  const updates: string[][] = [];
+  let errors = 0;
+  const poll = createActiveWorkersPoll({
+    fetchWorkers: () => {
+      const req = deferred<KanbanActiveWorker[]>();
+      requests.push(req);
+      return req.promise;
+    },
+    onWorkers: (workers) => updates.push(workers.map((w) => w.task_id)),
+    onError: () => { errors++; },
+    timer: timer.timer,
+  });
+
+  // The initial board/task load already fetched workers; polling arms the 30 s timer.
+  poll.setActive(true);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(timer.msList(), [KANBAN_ACTIVE_WORKERS_POLL_MS]);
+  assert.equal(timer.runMs(KANBAN_ACTIVE_WORKERS_POLL_MS), true);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(timer.msList(), [], 'no next timer while the request is in flight');
+  requests[0]!.resolve([worker({ task_id: 't_a' })]);
+  await flush();
+  assert.deepEqual(updates, [['t_a']]);
+  assert.deepEqual(timer.msList(), [KANBAN_ACTIVE_WORKERS_POLL_MS]);
+
+  // Stop (blur / background): clears the timer and discards in-flight responses.
+  assert.equal(timer.runMs(KANBAN_ACTIVE_WORKERS_POLL_MS), true);
+  assert.equal(requests.length, 2);
+  poll.setActive(false);
+  assert.deepEqual(timer.msList(), []);
+  requests[1]!.resolve([worker({ task_id: 't_stale' })]);
+  await flush();
+  assert.deepEqual(updates, [['t_a']], 'response after stop is discarded');
+
+  // Resume while another request is in flight: old response discarded, no overlap.
+  poll.setActive(true);
+  assert.equal(requests.length, 2, 'resume schedules the next interval instead of double-fetching');
+  assert.deepEqual(timer.msList(), [KANBAN_ACTIVE_WORKERS_POLL_MS]);
+  assert.equal(timer.runMs(KANBAN_ACTIVE_WORKERS_POLL_MS), true);
+  assert.equal(requests.length, 3);
+  poll.setActive(false);
+  poll.setActive(true);
+  assert.equal(requests.length, 3, 'does not overlap the stale in-flight request');
+  requests[2]!.resolve([worker({ task_id: 't_old' })]);
+  await flush();
+  assert.deepEqual(updates, [['t_a']], 'pre-blur response is discarded');
+  assert.equal(requests.length, 4, 'a fresh request starts once the stale one settles');
+  requests[3]!.resolve([worker({ task_id: 't_new' })]);
+  await flush();
+  assert.deepEqual(updates, [['t_a'], ['t_new']]);
+  assert.deepEqual(timer.msList(), [KANBAN_ACTIVE_WORKERS_POLL_MS]);
+
+  // Invalidate (a full reload applied fresher workers): discard in-flight, keep cadence.
+  assert.equal(timer.runMs(KANBAN_ACTIVE_WORKERS_POLL_MS), true);
+  assert.equal(requests.length, 5);
+  poll.invalidate();
+  requests[4]!.resolve([worker({ task_id: 't_stale2' })]);
+  await flush();
+  assert.deepEqual(updates, [['t_a'], ['t_new']], 'invalidated response is discarded');
+  assert.deepEqual(timer.msList(), [KANBAN_ACTIVE_WORKERS_POLL_MS], 'cadence continues after the stale response settles');
+
+  // Errors keep polling; dispose drops any late response and clears timers.
+  assert.equal(timer.runMs(KANBAN_ACTIVE_WORKERS_POLL_MS), true);
+  requests[5]!.reject(new Error('boom'));
+  await flush();
+  assert.equal(errors, 1);
+  assert.deepEqual(timer.msList(), [KANBAN_ACTIVE_WORKERS_POLL_MS]);
+  assert.equal(timer.runMs(KANBAN_ACTIVE_WORKERS_POLL_MS), true);
+  assert.equal(requests.length, 7);
+  poll.dispose();
+  requests[6]!.resolve([worker({ task_id: 't_late' })]);
+  await flush();
+  assert.deepEqual(updates, [['t_a'], ['t_new']]);
+  assert.deepEqual(timer.msList(), []);
 }
 
 console.log('Kanban Phase 3 UI logic: OK');

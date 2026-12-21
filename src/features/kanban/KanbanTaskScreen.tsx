@@ -41,12 +41,14 @@ import { TaskActivity } from './TaskActivity';
 import { TaskAttachments } from './TaskAttachments';
 import { TaskChildResults } from './TaskChildResults';
 import { TaskComments } from './TaskComments';
+import { TaskDiagnostics } from './TaskDiagnostics';
 import { TaskEstimate } from './TaskEstimate';
 import { TaskExecutionControls } from './TaskExecutionControls';
 import { TaskLinks } from './TaskLinks';
 import { TaskLiveWorkerCard } from './TaskLiveWorker';
 import { TaskRuns } from './TaskRuns';
 import { TaskWorkerLog } from './TaskWorkerLog';
+import { useActiveWorkersPoll } from './use-active-workers-poll';
 import { useKanbanSync } from './use-kanban-sync';
 
 type LoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
@@ -109,6 +111,18 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const readOnly = guardReadOnly || !kanbanWritable(snap);
   const task = detail?.task ?? null;
 
+  // Refresh /workers/active every ~30 s while the task is running so heartbeat
+  // freshness stays current (WS sync ignores heartbeat frames).
+  const fetchWorkers = useCallback(
+    () => api.fetchActiveWorkers().then((res) => (Array.isArray(res?.workers) ? res.workers : [])),
+    [api],
+  );
+  const { invalidate: invalidateWorkersPoll } = useActiveWorkersPoll({
+    fetchWorkers,
+    enabled: connected && task?.status === 'running',
+    onWorkers: setActiveWorkers,
+  });
+
   const load = useCallback(async (isCurrent?: () => boolean) => {
     if (!connected) return;
     const n = ++seq.current;
@@ -130,6 +144,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
       setAssignees(assigneesRes.status === 'fulfilled' ? assigneesRes.value : []);
       setActiveWorkers(workersRes.status === 'fulfilled' && Array.isArray(workersRes.value?.workers)
         ? workersRes.value.workers : []);
+      invalidateWorkersPoll();
       setError(null);
       setState('ready');
     } catch (e) {
@@ -151,7 +166,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         else setState('error');
       }
     }
-  }, [api, connected, taskId]);
+  }, [api, connected, taskId, invalidateWorkersPoll]);
 
   useEffect(() => {
     seq.current++;
@@ -177,7 +192,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     modelOptionsRef.current = null;
     setModelOptions(null);
     setModelOptionsError(null);
-  }, [taskId, board]);
+    invalidateWorkersPoll();
+  }, [taskId, board, invalidateWorkersPoll]);
 
   // One controller for the open task detail; while this screen is focused the
   // board underneath is blurred and holds no active socket/polling loop.
@@ -468,6 +484,18 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
           </Card>
         ) : null}
 
+        <TaskDiagnostics
+          task={task}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          profiles={profiles}
+          assignees={assignees}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
         {task.status === 'running' ? <TaskLiveWorkerCard worker={activeWorker} /> : null}
 
         <Card>
@@ -524,7 +552,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
           onToast={toast.show}
         />
 
-        <TaskEstimate taskId={task.id} readOnly={readOnly} api={api} />
+        <TaskEstimate taskId={task.id} title={task.title} body={task.body} readOnly={readOnly} api={api} />
 
         <View style={{ gap: 8, paddingHorizontal: 2 }}>
           <SectionTitle style={{ paddingHorizontal: 2 }}>説明</SectionTitle>

@@ -223,6 +223,13 @@ const isConflict = (reason: string, detail: RegExp) => (e: unknown) => {
   assert.equal(readyRow.diagnostics[0]?.data.assignee, 'daily-helper');
   assert.ok(readyRow.diagnostics[0]?.actions.some((a) => a.kind === 'reassign'));
 
+  // GET /tasks/{id} carries the same task-level diagnostics as the board sheet.
+  const triageTask = await api.fetchTask('t_a1b2c3d4');
+  assert.equal(triageTask.task.diagnostics?.[0]?.kind, 'unassigned');
+  const blockedTask = await api.fetchTask('t_a7b8c9d0');
+  assert.deepEqual(blockedTask.task.diagnostics?.map((d) => d.kind), ['repeated_failures', 'blocked']);
+  assert.equal((await api.fetchTask('t_b8c9d0e1')).task.diagnostics, undefined, 'no diagnostics when healthy');
+
   // Severity filter mirrors severity_at_or_above (unknown => empty).
   const errors = await api.fetchDiagnostics({ severity: 'error' });
   assert.equal(errors.count, 2);

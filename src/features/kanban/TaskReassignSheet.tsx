@@ -113,7 +113,7 @@ export function TaskReassignSheet({
             <SectionTitle>担当プロファイル</SectionTitle>
             <View accessibilityRole="radiogroup" accessibilityLabel="再割当先の担当"
               style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-              <ChoiceRow title="未割当" subtitle="担当を外して保留にします（Ready では実行されません）"
+              <ChoiceRow title="未割当" subtitle="担当を外します（既定の担当が設定されている場合は自動で割り当てられることがあります）"
                 selected={selected === ''}
                 leading={(
                   <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>

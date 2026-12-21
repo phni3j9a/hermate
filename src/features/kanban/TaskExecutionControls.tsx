@@ -15,7 +15,8 @@ import { fontStyle, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
 import { describeKanbanFailure } from './kanban-logic';
 import {
-  latestRunningRun, taskExecutionActions, type KanbanExecutionAction,
+  decomposeSuccessMessage, latestRunningRun, runningRunById, taskExecutionActions,
+  type KanbanExecutionAction,
 } from './kanban-phase3-logic';
 import { SectionTitle, useAgentName } from './parts';
 import { TaskReassignSheet } from './TaskReassignSheet';
@@ -49,15 +50,28 @@ export function TaskExecutionControls({
   const { theme } = useTheme();
   const nameOf = useAgentName();
   const actions = readOnly ? [] : taskExecutionActions(task, runs);
-  const runningRun = latestRunningRun(runs);
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
+  const [terminateRunId, setTerminateRunId] = useState<number | null>(null);
   const [busyAction, setBusyAction] = useState<KanbanExecutionAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reassignOpen, setReassignOpen] = useState(false);
   const busyRef = useRef(false);
 
+  // A pinned terminate target that ended (or was replaced) while the confirm was
+  // open cancels the dialog rather than falling through to a newer run. Declared
+  // before the task reset so switching tasks never leaves a stale error behind.
+  useEffect(() => {
+    if (confirm !== 'terminate' || terminateRunId == null) return;
+    if (runningRunById(runs, terminateRunId)) return;
+    const endedId = terminateRunId;
+    setConfirm(null);
+    setTerminateRunId(null);
+    setError(`実行 #${endedId} はすでに終了しています。最新の状態を読み込み直してください。`);
+  }, [confirm, terminateRunId, runs]);
+
   useEffect(() => {
     setConfirm(null);
+    setTerminateRunId(null);
     setBusyAction(null);
     setError(null);
     setReassignOpen(false);
@@ -67,13 +81,16 @@ export function TaskExecutionControls({
   useEffect(() => {
     if (readOnly) {
       setConfirm(null);
+      setTerminateRunId(null);
       setReassignOpen(false);
     }
   }, [readOnly]);
 
   const execute = async (action: ConfirmAction) => {
     if (readOnly || busyRef.current) return;
+    const pinnedRunId = terminateRunId;
     setConfirm(null);
+    setTerminateRunId(null);
     busyRef.current = true;
     setBusyAction(action);
     setError(null);
@@ -89,8 +106,7 @@ export function TaskExecutionControls({
       } else if (action === 'decompose') {
         const result = await api.decomposeTask(task.id);
         if (result.ok) {
-          const count = result.child_ids?.length ?? 0;
-          onToast(`タスクを ${count} 件の子タスクに分解しました`);
+          onToast(decomposeSuccessMessage(result));
           await onChanged();
         } else {
           setError(`タスク分解できませんでした: ${result.reason || '理由が返されませんでした'}`);
@@ -100,12 +116,11 @@ export function TaskExecutionControls({
         onToast('実行権を回収しました');
         await onChanged();
       } else {
-        const run = latestRunningRun(runs);
-        if (!run) {
-          setError('実行中のランが見つかりませんでした。再読み込みしてください。');
+        if (pinnedRunId == null || !runningRunById(runs, pinnedRunId)) {
+          setError('対象の実行はすでに終了しています。最新の状態を読み込み直してください。');
           return;
         }
-        await api.terminateRun(run.id);
+        await api.terminateRun(pinnedRunId);
         onToast('実行を停止しました');
         await onChanged();
       }
@@ -123,7 +138,7 @@ export function TaskExecutionControls({
   const confirmCopy = confirm === 'terminate'
     ? {
       title: '実行を停止しますか？',
-      body: `実行中のラン${runningRun ? ` #${runningRun.id}` : ''}を停止し、タスクをキューに戻します。`,
+      body: `実行中のラン${terminateRunId != null ? ` #${terminateRunId}` : ''}を停止し、タスクをキューに戻します。`,
       confirmLabel: '停止する',
       confirmIcon: 'square' as IconName,
     }
@@ -170,7 +185,17 @@ export function TaskExecutionControls({
                     if (action === 'reassign') {
                       setError(null);
                       setReassignOpen(true);
+                    } else if (action === 'terminate') {
+                      const run = latestRunningRun(runs);
+                      if (!run) {
+                        setError('実行中のランが見つかりませんでした。再読み込みしてください。');
+                        return;
+                      }
+                      setError(null);
+                      setTerminateRunId(run.id);
+                      setConfirm('terminate');
                     } else {
+                      setError(null);
                       setConfirm(action);
                     }
                   }}

@@ -17,25 +17,31 @@ import { SectionTitle } from './parts';
 
 export interface TaskEstimateProps {
   taskId: string;
+  /** Editing the title/body invalidates the shown result and discards in-flight responses. */
+  title: string;
+  body?: string | null;
   readOnly: boolean;
   api: KanbanApi;
 }
 
-export function TaskEstimate({ taskId, readOnly, api }: TaskEstimateProps) {
+export function TaskEstimate({ taskId, title, body, readOnly, api }: TaskEstimateProps) {
   const { theme } = useTheme();
+  const bodyKey = body ?? '';
   const [estimate, setEstimate] = useState<KanbanTaskEstimate | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seqRef = useRef(0);
   const busyRef = useRef(false);
 
+  // Same rule as NewTaskSheet: any title/body change (including a live sync
+  // refresh) invalidates the shown result and in-flight estimate.
   useEffect(() => {
     seqRef.current++;
     busyRef.current = false;
     setEstimate(null);
     setBusy(false);
     setError(null);
-  }, [taskId]);
+  }, [taskId, title, bodyKey]);
 
   const run = async () => {
     if (readOnly || busyRef.current) return;

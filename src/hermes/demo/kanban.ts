@@ -776,8 +776,11 @@ export class DemoKanban {
       if (stateType === 'outcome') return run.outcome === stateName;
       return true;
     }).sort((a, b) => a.started_at - b.started_at || a.id - b.id);
+    const view = this.taskView(board, task, false);
+    const diagnostics = this.diagnosticsForTask(board, task, nowSec());
+    if (diagnostics.length) view.diagnostics = diagnostics;
     return {
-      task: this.taskView(board, task, false),
+      task: view,
       comments: board.comments.filter((c) => c.task_id === taskId).sort((a, b) => a.id - b.id),
       events: board.events.filter((e) => e.task_id === taskId).sort((a, b) => a.id - b.id),
       attachments: board.attachments.filter((a) => a.task_id === taskId).sort((a, b) => a.id - b.id),

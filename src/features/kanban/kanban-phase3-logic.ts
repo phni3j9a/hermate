@@ -2,8 +2,9 @@
 // run ordering/duration/labels, event-feed prose, heartbeat freshness, active
 // worker summary, diagnostics grouping, estimate formatting and dispatch copy.
 import type {
-  KanbanActiveWorker, KanbanAssignee, KanbanDiagnostic, KanbanDiagnosticAction, KanbanDispatchResult,
-  KanbanEvent, KanbanProfile, KanbanRun, KanbanTask, KanbanTaskDiagnostics, KanbanTaskEstimate,
+  KanbanActiveWorker, KanbanAssignee, KanbanDecomposeResult, KanbanDiagnostic, KanbanDiagnosticAction,
+  KanbanDispatchResult, KanbanEvent, KanbanProfile, KanbanRun, KanbanTask, KanbanTaskDiagnostics,
+  KanbanTaskEstimate,
 } from '../../hermes/kanban/types';
 import { stageLabel } from '../../hermes/kanban/workflow';
 import { formatTaskTime } from './kanban-logic';
@@ -26,6 +27,44 @@ export function runIsActive(run: Pick<KanbanRun, 'ended_at'> | null | undefined)
 /** Newest still-open run, if any (drives the task detail's 実行停止 target). */
 export function latestRunningRun(runs: readonly KanbanRun[] | null | undefined): KanbanRun | null {
   return sortKanbanRuns(runs).find((run) => runIsActive(run)) ?? null;
+}
+
+/**
+ * The still-active run with this exact id, or null when it is missing, already
+ * ended, or was replaced. Terminate confirmations pin this id so a confirm can
+ * never target a different (newer) run.
+ */
+export function runningRunById(
+  runs: readonly KanbanRun[] | null | undefined,
+  runId: number | null | undefined,
+): KanbanRun | null {
+  if (typeof runId !== 'number' || !Number.isFinite(runId)) return null;
+  const run = (runs ?? []).find((row) => row?.id === runId) ?? null;
+  return run && runIsActive(run) ? run : null;
+}
+
+/**
+ * Latest `runs` prop row wins over a previously fetched run snapshot (live
+ * sync). An ended row always beats a still-open one, so a stale prop can never
+ * hide that the run already ended.
+ */
+export function mergeRunSnapshot(
+  detail: KanbanRun | null | undefined,
+  latest: KanbanRun | null | undefined,
+): KanbanRun | null {
+  if (!detail && !latest) return null;
+  if (!detail) return latest ?? null;
+  if (!latest) return detail;
+  if (runIsActive(detail) && !runIsActive(latest)) return { ...detail, ...latest };
+  if (!runIsActive(detail) && runIsActive(latest)) return { ...latest, ...detail };
+  return { ...detail, ...latest };
+}
+
+/** Toast for a successful `POST /tasks/{id}/decompose` (fanout=false = specified as one task). */
+export function decomposeSuccessMessage(result: Pick<KanbanDecomposeResult, 'fanout' | 'child_ids'>): string {
+  if (!result.fanout) return '分解は不要と判断され、タスクを仕様化しました';
+  const count = Array.isArray(result.child_ids) ? result.child_ids.length : 0;
+  return `タスクを ${count} 件の子タスクに分解しました`;
 }
 
 /**
@@ -127,6 +166,32 @@ const FAILED_RUN_OUTCOMES = new Set(['crashed', 'failed', 'timed_out', 'gave_up'
 /** Mirrors Desktop `drawer.tsx`: crashed / failed / timed_out / gave_up are destructive. */
 export function runIsFailed(run: Pick<KanbanRun, 'status' | 'outcome'>): boolean {
   return FAILED_RUN_OUTCOMES.has(runStatusKey(run));
+}
+
+/** Compact, truncated `key=value` summary of a run's `metadata`; '' when empty. */
+export function formatRunMetadata(
+  metadata: Record<string, unknown> | null | undefined,
+  opts: { maxLength?: number; maxValueLength?: number } = {},
+): string {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return '';
+  const maxLength = opts.maxLength ?? 160;
+  const maxValueLength = opts.maxValueLength ?? 48;
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value === undefined) continue;
+    let text: string;
+    if (typeof value === 'string') text = value;
+    else if (value === null || typeof value === 'number' || typeof value === 'boolean') text = String(value);
+    else {
+      try { text = JSON.stringify(value) ?? String(value); } catch { text = String(value); }
+    }
+    const compact = text.replace(/\s+/g, ' ').trim();
+    const clipped = compact.length > maxValueLength ? `${compact.slice(0, maxValueLength - 1)}…` : compact;
+    parts.push(`${key}=${clipped}`);
+  }
+  if (!parts.length) return '';
+  const joined = parts.join(' · ');
+  return joined.length > maxLength ? `${joined.slice(0, maxLength - 1)}…` : joined;
 }
 
 /** Japanese copy for `GET /runs/{id}/inspect` `alive: false` reason strings. */

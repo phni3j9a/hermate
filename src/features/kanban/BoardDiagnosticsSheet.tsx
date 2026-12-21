@@ -5,23 +5,18 @@
 // sheet first so modals never stack); unblock/comment open the task detail and
 // cli_hint shows the command hint (tap to copy). Write actions are hidden while
 // read-only; reads stay available.
-import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BottomSheet, EmptyState, PillButton, PressableRow, PrimaryButton, SecondaryButton, Tap, type IconName,
+  AppIcon, BottomSheet, EmptyState, PressableRow, PrimaryButton, SecondaryButton,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
-import type {
-  KanbanDiagnostic, KanbanDiagnosticAction, KanbanTaskDiagnostics, KanbanWorkflow,
-} from '../../hermes/kanban/types';
+import type { KanbanTaskDiagnostics, KanbanWorkflow } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
 import { describeKanbanFailure } from './kanban-logic';
-import {
-  diagnosticActionLabel, diagnosticTone, formatRelativeTime, groupDiagnosticsByTask,
-  type KanbanDiagnosticGroup,
-} from './kanban-phase3-logic';
+import { groupDiagnosticsByTask, type KanbanDiagnosticGroup } from './kanban-phase3-logic';
+import { DiagnosticList } from './DiagnosticList';
 import { KanbanLoading, PersonLabel, StageChip } from './parts';
 import type { KanbanTaskReassignTarget } from './TaskReassignSheet';
 
@@ -36,14 +31,6 @@ export interface BoardDiagnosticsSheetProps {
   onToast: (message: string) => void;
   /** Refresh the board / active workers after a recovery action. */
   onChanged: () => Promise<void> | void;
-}
-
-function actionIcon(action: KanbanDiagnosticAction): IconName {
-  if (action.kind === 'reclaim') return 'refresh-cw';
-  if (action.kind === 'reassign') return 'user-round';
-  if (action.kind === 'comment') return 'message-circle';
-  if (action.kind === 'unblock') return 'circle-check';
-  return 'chevron-right';
 }
 
 export function BoardDiagnosticsSheet({
@@ -80,7 +67,8 @@ export function BoardDiagnosticsSheet({
     const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
-    setActionError(null);
+    // Keep actionError across reloads so a failed reclaim stays visible after
+    // the refetch; it clears on a new action or when the sheet closes/reopens.
     setReclaimAsk(null);
     setRows([]);
     void (async () => {
@@ -96,17 +84,6 @@ export function BoardDiagnosticsSheet({
       }
     })();
   }, [visible, api, reloadTick]);
-
-  const copyHint = async (action: KanbanDiagnosticAction) => {
-    const raw = action.payload?.command;
-    const command = typeof raw === 'string' && raw.trim() ? raw.trim() : action.label;
-    try {
-      await Clipboard.setStringAsync(command);
-      onToast('コマンドをコピーしました');
-    } catch {
-      onToast('コピーできませんでした');
-    }
-  };
 
   const confirmReclaim = async () => {
     const group = reclaimAsk;
@@ -132,84 +109,6 @@ export function BoardDiagnosticsSheet({
   };
 
   const scrollMax = Math.max(160, Math.min(height * 0.55, height - 320));
-
-  const renderAction = (group: KanbanTaskDiagnostics, action: KanbanDiagnosticAction, index: number) => {
-    const key = `${action.kind}-${action.label}-${index}`;
-    if (action.kind === 'reclaim') {
-      if (readOnly) return null;
-      return (
-        <PillButton key={key} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
-          disabled={reclaimBusy} onPress={() => { setActionError(null); setReclaimAsk(group); }} />
-      );
-    }
-    if (action.kind === 'reassign') {
-      if (readOnly) return null;
-      return (
-        <PillButton key={key} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
-          onPress={() => onRequestReassign({
-            id: group.task_id,
-            title: group.task_title,
-            assignee: group.task_assignee,
-            status: group.task_status,
-          })} />
-      );
-    }
-    // unblock / comment / unknown recovery actions: open the task detail to act there.
-    return (
-      <PillButton key={key} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
-        onPress={() => onOpenTask(group.task_id)} />
-    );
-  };
-
-  const renderDiagnostic = (group: KanbanTaskDiagnostics, diag: KanbanDiagnostic, diagIndex: number) => {
-    const tone = diagnosticTone(diag.severity);
-    const danger = tone === 'danger';
-    const warn = tone === 'warning';
-    const bg = danger ? theme.red_t : warn ? theme.warnbg : theme.fill2;
-    const fg = warn ? theme.warnfg : theme.fg;
-    const accent = danger ? theme.red : warn ? theme.warnfg : theme.fg2;
-    const icon: IconName = danger ? 'circle-alert' : warn ? 'triangle-alert' : 'info';
-    const actions = diag.actions ?? [];
-    const buttonActions = actions.filter((action) => action.kind !== 'cli_hint');
-    const hintActions = actions.filter((action) => action.kind === 'cli_hint');
-    const lastSeen = formatRelativeTime(diag.last_seen_at);
-    return (
-      <View key={`${diag.kind}-${diag.run_id ?? 'task'}-${diag.last_seen_at}-${diagIndex}`}
-        style={{ borderRadius: 16, backgroundColor: bg, padding: 12, gap: 6 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-          <View style={{ height: 20, justifyContent: 'center' }}>
-            <AppIcon name={icon} size={16} strokeWidth={2.2} color={accent} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text selectable style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: fg }}>
-              {`${diag.title}${diag.count > 1 ? ` ×${diag.count}` : ''}`}
-            </Text>
-            {lastSeen ? (
-              <Text style={{ ...fontStyle('400'), fontSize: 11.5, lineHeight: 17, color: fg, opacity: 0.8 }}>{lastSeen}</Text>
-            ) : null}
-          </View>
-        </View>
-        <Text selectable style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: fg }}>{diag.detail}</Text>
-        {buttonActions.length ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 2, marginTop: 2 }}>
-            {buttonActions.map((action, index) => renderAction(group, action, index))}
-          </View>
-        ) : null}
-        {hintActions.map((action, index) => (
-          <Tap key={`${action.kind}-${action.label}-${index}`} accessibilityLabel={`${action.label} をコピー`}
-            onPress={() => void copyHint(action)}
-            style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, minHeight: 36, paddingVertical: 4 }}>
-            <View style={{ height: 20, justifyContent: 'center' }}>
-              <AppIcon name="copy" size={14} strokeWidth={2} color={fg} />
-            </View>
-            <Text selectable style={{ flex: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: fg }}>
-              {action.label}
-            </Text>
-          </Tap>
-        ))}
-      </View>
-    );
-  };
 
   return (
     <BottomSheet visible={visible} onClose={onClose} title="ボード診断">
@@ -261,7 +160,21 @@ export function BoardDiagnosticsSheet({
                   </View>
                   <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
                 </PressableRow>
-                {group.diagnostics.map((diag, diagIndex) => renderDiagnostic(group, diag, diagIndex))}
+                <DiagnosticList
+                  diagnostics={group.diagnostics}
+                  readOnly={readOnly}
+                  busy={reclaimBusy}
+                  onActionStart={() => setActionError(null)}
+                  onReclaim={() => setReclaimAsk(group)}
+                  onReassign={() => onRequestReassign({
+                    id: group.task_id,
+                    title: group.task_title,
+                    assignee: group.task_assignee,
+                    status: group.task_status,
+                  })}
+                  onOpenTask={() => onOpenTask(group.task_id)}
+                  onToast={onToast}
+                />
               </View>
             ))
           )}

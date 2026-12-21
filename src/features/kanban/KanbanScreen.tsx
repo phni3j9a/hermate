@@ -55,6 +55,10 @@ export function KanbanScreen({ navigation, route }: Props) {
     refreshing, readOnly, connected, conflict, notice, modelOptions, modelOptionsLoading, modelOptionsError,
   } = kanban;
   const canWrite = !readOnly;
+  // Manual dispatch / diagnostics need the resolved board slug so the request
+  // carries the intended `?board=` query instead of falling back to the server's
+  // active board before the selection is known.
+  const boardReady = !!board && !!boardSlug.trim() && state === 'ready';
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -203,6 +207,11 @@ export function KanbanScreen({ navigation, route }: Props) {
 
   const runDispatch = async () => {
     if (!canWrite || dispatchingRef.current) return;
+    const slug = boardSlug.trim();
+    if (!boardReady || !slug || kanban.api.board().trim() !== slug) {
+      toast.show('ボードの読み込みが完了してから実行してください');
+      return;
+    }
     dispatchingRef.current = true;
     try {
       const result = await kanban.api.dispatch();
@@ -459,10 +468,12 @@ export function KanbanScreen({ navigation, route }: Props) {
       <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={248} accessibilityLabel="メニュー">
         <View style={{ padding: 6 }}>
           <MenuRow icon="refresh-cw" label="再読み込み" onPress={() => { closeMenu(); void kanban.reload(); }} />
-          {canWrite ? (
+          {canWrite && boardReady ? (
             <MenuRow icon="zap" label="ディスパッチを実行" onPress={() => { closeMenu(); void runDispatch(); }} />
           ) : null}
-          <MenuRow icon="shield-check" label="ボード診断" onPress={() => { closeMenu(); setDiagnosticsOpen(true); }} />
+          {boardReady ? (
+            <MenuRow icon="shield-check" label="ボード診断" onPress={() => { closeMenu(); setDiagnosticsOpen(true); }} />
+          ) : null}
           <MenuRow icon="archive" label={filters.includeArchived ? 'アーカイブを隠す' : 'アーカイブを表示'}
             onPress={() => { closeMenu(); kanban.setFilters({ includeArchived: !filters.includeArchived }); }} />
         </View>

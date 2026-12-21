@@ -3,8 +3,9 @@
 // worker log tail, estimates, dispatch nudges, read-only guard and error mapping.
 import assert from 'node:assert/strict';
 import {
-  createKanbanApi, KANBAN_DISPATCH_DELAY_MS, KANBAN_DISPATCH_NUDGED_ENDPOINTS,
-  KANBAN_LOG_POLL_IDLE_MS, KANBAN_LOG_POLL_RUNNING_MS, KANBAN_LOG_TAIL_BYTES,
+  createKanbanApi, KANBAN_AUX_TIMEOUT_GRACE_MS, KANBAN_DECOMPOSE_TIMEOUT_MS, KANBAN_DISPATCH_DELAY_MS,
+  KANBAN_DISPATCH_NUDGED_ENDPOINTS, KANBAN_ESTIMATE_TIMEOUT_MS, KANBAN_LOG_POLL_IDLE_MS,
+  KANBAN_LOG_POLL_RUNNING_MS, KANBAN_LOG_TAIL_BYTES, KANBAN_SPECIFY_TIMEOUT_MS,
   KanbanAuthError, KanbanConflict, KanbanReadOnly, KanbanRequestError, KanbanUnsupported,
   parseConflictDetail, toKanbanError, type KanbanClient, type KanbanTimer,
 } from '../src/hermes/kanban/kanban-api';
@@ -443,6 +444,62 @@ assert.deepEqual([...KANBAN_DISPATCH_NUDGED_ENDPOINTS], [
   assert.deepEqual(f.calls[4]?.body, { title: '見出しだけ' });
   await api.estimateNewTask('   ');
   assert.deepEqual(f.calls[5]?.body, { title: '' });
+  api.dispose();
+}
+
+// ---------------------------------------------------------------- aux-model deadlines (long server waits)
+
+{
+  // Hermes server-side model timeouts: specify 120 s, decompose 180 s, estimate 60 s.
+  // Client deadlines sit a little above them and replace the 10 s default fetch timeout.
+  assert.equal(KANBAN_AUX_TIMEOUT_GRACE_MS, 15_000);
+  assert.equal(KANBAN_SPECIFY_TIMEOUT_MS, 135_000);
+  assert.equal(KANBAN_DECOMPOSE_TIMEOUT_MS, 195_000);
+  assert.equal(KANBAN_ESTIMATE_TIMEOUT_MS, 75_000);
+  assert.ok(KANBAN_SPECIFY_TIMEOUT_MS > 120_000);
+  assert.ok(KANBAN_DECOMPOSE_TIMEOUT_MS > 180_000);
+  assert.ok(KANBAN_ESTIMATE_TIMEOUT_MS > 60_000);
+
+  const timer = manualTimer();
+  const f = fake({
+    [`POST ${BASE}/tasks/t_1/specify?board=library`]: { ok: true, task_id: 't_1', reason: 'specified', new_title: null },
+    [`POST ${BASE}/tasks/t_1/decompose?board=library`]: {
+      ok: true, task_id: 't_1', reason: 'decomposed into 1 children', fanout: true, child_ids: ['t_c'], new_title: null,
+    },
+    [`POST ${BASE}/tasks/t_1/estimate?board=library`]: { ok: true, est_tokens: 1000, complexity: 'S' },
+    [`POST ${BASE}/estimate`]: { ok: true, est_tokens: 1000, complexity: 'S' },
+    [`GET ${BASE}/workers/active?board=library`]: { workers: [], count: 0, checked_at: 1 },
+    [`POST ${BASE}/tasks/t_1/reclaim?board=library`]: { ok: true, task_id: 't_1' },
+    [`POST ${BASE}/tasks/t_1/reassign?board=library`]: { ok: true, task_id: 't_1', assignee: 'luna' },
+    [`POST ${BASE}/runs/7/terminate?board=library`]: { ok: true, run_id: 7, task_id: 't_1' },
+    [`POST ${BASE}/dispatch?board=library`]: { spawned: [], reclaimed: 0, promoted: 0 },
+  });
+  const api = createKanbanApi(f.client, { board: 'library', timer: timer.timer });
+  await api.specifyTask('t_1');
+  await api.decomposeTask('t_1');
+  await api.estimateTask('t_1');
+  await api.estimateNewTask('見出し', '本文');
+  await api.fetchActiveWorkers();
+  await api.reclaimTask('t_1');
+  await api.reassignTask('t_1', 'luna');
+  await api.terminateRun(7);
+
+  const auxCalls = f.calls.slice(0, 4);
+  assert.deepEqual(auxCalls.map((c) => c.path), [
+    `${BASE}/tasks/t_1/specify?board=library`,
+    `${BASE}/tasks/t_1/decompose?board=library`,
+    `${BASE}/tasks/t_1/estimate?board=library`,
+    `${BASE}/estimate`,
+  ]);
+  for (const call of auxCalls) {
+    assert.ok(call.init?.signal instanceof AbortSignal, `${call.path} passes its own AbortSignal`);
+    assert.equal(call.init?.signal?.aborted, false);
+  }
+  assert.notEqual(auxCalls[0]?.init?.signal, auxCalls[1]?.init?.signal, 'each aux call owns its controller');
+  for (const call of f.calls.slice(4, 8)) {
+    assert.equal(call.init?.signal, undefined, `${call.path} keeps the transport's default deadline`);
+  }
+  assert.equal(timer.pending.size, 1, 'only the dispatch debounce timer is pending; aux timers cleared');
   api.dispose();
 }
 

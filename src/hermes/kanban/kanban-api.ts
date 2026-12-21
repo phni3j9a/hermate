@@ -765,6 +765,49 @@ async function request<T>(
   }
 }
 
+/**
+ * Auxiliary-model endpoints (specify / decompose / estimate) legitimately hold
+ * the HTTP response far longer than the transport's 10 s default. Hermes
+ * server-side model timeouts are 120 s (specify), 180 s (decompose) and 60 s
+ * (estimate); a caller-provided `signal` replaces `withTimeout`'s default, so
+ * each call gets its own AbortController deadline a little above the server's.
+ */
+export const KANBAN_AUX_TIMEOUT_GRACE_MS = 15_000;
+export const KANBAN_SPECIFY_TIMEOUT_MS = 120_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+export const KANBAN_DECOMPOSE_TIMEOUT_MS = 180_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+export const KANBAN_ESTIMATE_TIMEOUT_MS = 60_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+
+async function requestWithDeadline<T>(
+  client: KanbanClient,
+  board: string | null | undefined,
+  path: string,
+  init: RequestInit,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const timeoutError = () => new KanbanRequestError(
+    `補助モデルの応答がタイムアウトしました（${label}）。しばらく待ってから再試行してください`,
+    undefined,
+    'timeout',
+  );
+  try {
+    const result = await request<T>(client, board, path, { ...init, signal: controller.signal });
+    if (timedOut) throw timeoutError();
+    return result;
+  } catch (e) {
+    if (timedOut) throw timeoutError();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------- dispatch debounce
 
 export interface KanbanTimer {
@@ -1223,9 +1266,10 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
     },
     specifyTask: async (id: string, opts: { author?: string } = {}) => {
       const board = boardOf();
-      const res = await request<KanbanSpecifyResult>(
+      const res = await requestWithDeadline<KanbanSpecifyResult>(
         client, board, `/tasks/${encodeURIComponent(id)}/specify`,
         jsonInit('POST', authorBody(opts.author)),
+        KANBAN_SPECIFY_TIMEOUT_MS, '仕様化',
       );
       if (res?.ok === true) nudge(board);
       return res;
@@ -1246,9 +1290,10 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
     },
     decomposeTask: async (id: string, opts: { author?: string } = {}) => {
       const board = boardOf();
-      const res = await request<KanbanDecomposeResult>(
+      const res = await requestWithDeadline<KanbanDecomposeResult>(
         client, board, `/tasks/${encodeURIComponent(id)}/decompose`,
         jsonInit('POST', authorBody(opts.author)),
+        KANBAN_DECOMPOSE_TIMEOUT_MS, 'タスク分解',
       );
       if (res?.ok === true) nudge(board);
       return res;
@@ -1260,15 +1305,19 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       });
     },
     estimateTask: async (id: string) =>
-      request<KanbanTaskEstimate>(
+      requestWithDeadline<KanbanTaskEstimate>(
         client, boardOf(), `/tasks/${encodeURIComponent(id)}/estimate`, jsonInit('POST', {}),
+        KANBAN_ESTIMATE_TIMEOUT_MS, '見積もり',
       ),
     estimateNewTask: async (title: string, body?: string) => {
       const payload: { title: string; body?: string } = { title: (title ?? '').trim() };
       const text = trimmed(body);
       if (text !== undefined) payload.body = text;
       // The server handler takes no `board` query param (Desktop omits it too).
-      return request<KanbanTaskEstimate>(client, undefined, '/estimate', jsonInit('POST', payload));
+      return requestWithDeadline<KanbanTaskEstimate>(
+        client, undefined, '/estimate', jsonInit('POST', payload),
+        KANBAN_ESTIMATE_TIMEOUT_MS, '見積もり',
+      );
     },
     dispose: () => {
       if (disposed) return;

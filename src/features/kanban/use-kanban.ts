@@ -21,6 +21,7 @@ import type {
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
 import { describeKanbanFailure } from './kanban-logic';
+import { useActiveWorkersPoll } from './use-active-workers-poll';
 import { useKanbanSync } from './use-kanban-sync';
 
 export type KanbanLoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
@@ -119,6 +120,18 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   const [modelOptions, setModelOptions] = useState<KanbanModelProvider[] | null>(null);
   const [modelOptionsLoading, setModelOptionsLoading] = useState(false);
   const [modelOptionsError, setModelOptionsError] = useState<string | null>(null);
+
+  // Heartbeat freshness for the board's 「稼働中 N」 chip: refresh only
+  // /workers/active every ~30 s while the board is visible and foregrounded.
+  const fetchWorkers = useCallback(
+    () => api.fetchActiveWorkers().then((res) => (Array.isArray(res?.workers) ? res.workers : [])),
+    [api],
+  );
+  const { invalidate: invalidateWorkersPoll } = useActiveWorkersPoll({
+    fetchWorkers,
+    enabled: connected && !!board && !!boardSlug && state === 'ready',
+    onWorkers: setActiveWorkers,
+  });
   filtersRef.current = filters;
 
   if (shownScope !== scopeKey) {
@@ -215,6 +228,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       setBoardData(boardRes.value);
       setActiveWorkers(workersRes.status === 'fulfilled' && Array.isArray(workersRes.value?.workers)
         ? workersRes.value.workers : []);
+      invalidateWorkersPoll();
       setWorkflow(workflowRes.status === 'fulfilled' ? normalizeWorkflow(workflowRes.value) : DEFAULT_WORKFLOW);
       setAssignees(assigneesRes.status === 'fulfilled' ? assigneesRes.value : []);
       setProfiles(profilesRes.status === 'fulfilled' ? profilesRes.value : []);
@@ -231,7 +245,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       else if (err.kind === 'auth') setState('auth');
       else setState('error');
     }
-  }, [api, connected, explicitBoard, presetAssignee, scopeKey, scopeProfile]);
+  }, [api, connected, explicitBoard, presetAssignee, scopeKey, scopeProfile, invalidateWorkersPoll]);
 
   useFocusEffect(useCallback(() => {
     // The live-sync controller owns focus-return refreshes once a board is

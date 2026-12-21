@@ -17,7 +17,8 @@ import {
   describeKanbanFailure, formatAttachmentSize, formatTaskTime, isLongKanbanText,
 } from './kanban-logic';
 import {
-  formatRunDuration, inspectReasonText, runIsActive, runIsFailed, runStatusLabel, sortKanbanRuns,
+  formatRunDuration, formatRunMetadata, heartbeatInfo, inspectReasonText, mergeRunSnapshot, runIsActive,
+  runIsFailed, runStatusLabel, runningRunById, sortKanbanRuns,
 } from './kanban-phase3-logic';
 import { KanbanLoading, PersonLabel, SectionTitle } from './parts';
 
@@ -49,12 +50,23 @@ export function TaskRuns({
   const [sheetLoading, setSheetLoading] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
-  const [terminateAsk, setTerminateAsk] = useState<KanbanRun | null>(null);
+  const [terminateAskId, setTerminateAskId] = useState<number | null>(null);
   const seqRef = useRef(0);
   const terminateBusyRef = useRef(false);
+  const inspectEndedRef = useRef<number | null>(null);
+
+  // The parent updates `runs` via live sync: the latest prop row overrides the
+  // opened snapshot so an ended run never keeps showing a stale "実行中".
+  const selectedRow = useMemo(
+    () => (inspectRunId == null ? null : runs.find((run) => run.id === inspectRunId) ?? null),
+    [runs, inspectRunId],
+  );
+  const shownRun = useMemo(() => mergeRunSnapshot(runDetail, selectedRow), [runDetail, selectedRow]);
+  const selectedEnded = selectedRow != null && !runIsActive(selectedRow);
 
   const closeInspect = () => {
     seqRef.current++;
+    inspectEndedRef.current = null;
     setInspectRunId(null);
     setRunDetail(null);
     setInspect(null);
@@ -63,8 +75,20 @@ export function TaskRuns({
     setInspectError(null);
   };
 
+  // Cancel a pending terminate confirmation once its pinned run is no longer
+  // running (ended or replaced), never falling through to a different run.
+  // Declared before the task reset so switching tasks clears any stale notice.
+  useEffect(() => {
+    if (terminateAskId == null) return;
+    if (runningRunById(runs, terminateAskId)) return;
+    const endedId = terminateAskId;
+    setTerminateAskId(null);
+    setError(`実行 #${endedId} はすでに終了しています。最新の状態を読み込み直してください。`);
+  }, [runs, terminateAskId]);
+
   useEffect(() => {
     seqRef.current++;
+    inspectEndedRef.current = null;
     terminateBusyRef.current = false;
     setExpanded({});
     setError(null);
@@ -74,12 +98,31 @@ export function TaskRuns({
     setSheetLoading(false);
     setSheetError(null);
     setInspectError(null);
-    setTerminateAsk(null);
+    setTerminateAskId(null);
   }, [task.id]);
 
   useEffect(() => {
-    if (readOnly) setTerminateAsk(null);
+    if (readOnly) setTerminateAskId(null);
   }, [readOnly]);
+
+  // If the inspected run ends while its sheet is open, refresh the inspect
+  // payload once so live psutil stats are replaced by the ended reason.
+  useEffect(() => {
+    if (inspectRunId == null || !selectedEnded || !inspect || inspect.alive !== true) return;
+    if (inspectEndedRef.current === inspectRunId) return;
+    inspectEndedRef.current = inspectRunId;
+    const seq = seqRef.current;
+    void (async () => {
+      try {
+        const next = await api.inspectRun(inspectRunId);
+        if (seq !== seqRef.current) return;
+        setInspect(next);
+      } catch (e) {
+        if (seq !== seqRef.current) return;
+        setInspectError(describeKanbanFailure(e, workflow));
+      }
+    })();
+  }, [api, inspect, inspectRunId, selectedEnded, workflow]);
 
   const openInspect = (run: KanbanRun) => {
     const seq = ++seqRef.current;
@@ -101,20 +144,25 @@ export function TaskRuns({
   };
 
   const requestTerminate = () => {
-    if (readOnly || !runDetail || !runIsActive(runDetail)) return;
-    const target = runDetail;
+    if (readOnly || !shownRun) return;
+    const latestActive = runningRunById(runs, shownRun.id);
+    if (!latestActive) return;
     closeInspect();
-    setTerminateAsk(target);
+    setTerminateAskId(latestActive.id);
   };
 
   const confirmTerminate = async () => {
-    const target = terminateAsk;
-    if (!target || readOnly || terminateBusyRef.current) return;
-    setTerminateAsk(null);
+    const targetId = terminateAskId;
+    if (targetId == null || readOnly || terminateBusyRef.current) return;
+    setTerminateAskId(null);
+    if (!runningRunById(runs, targetId)) {
+      setError(`実行 #${targetId} はすでに終了しています。最新の状態を読み込み直してください。`);
+      return;
+    }
     terminateBusyRef.current = true;
     setError(null);
     try {
-      await api.terminateRun(target.id);
+      await api.terminateRun(targetId);
       onToast('実行を停止しました');
       await onChanged();
     } catch (e) {
@@ -125,8 +173,15 @@ export function TaskRuns({
     }
   };
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const canStop = !readOnly && !!runDetail && runIsActive(runDetail);
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const canStop = !readOnly && !!shownRun && !!runningRunById(runs, shownRun.id);
+  const shownActive = !!shownRun && runIsActive(shownRun);
+  const heartbeat = heartbeatInfo(shownRun?.last_heartbeat_at, nowMs);
+  const metadataText = formatRunMetadata(shownRun?.metadata);
+  const outcomeText = shownRun?.outcome
+    ? `${runStatusLabel({ status: shownRun.outcome, outcome: shownRun.outcome })}（${shownRun.outcome}）`
+    : '';
   const sheetScrollMax = Math.max(180, Math.min(height * 0.62, height - 250));
   const inspectMemory = inspect
     ? [
@@ -226,38 +281,50 @@ export function TaskRuns({
       <BottomSheet
         visible={inspectRunId !== null}
         onClose={closeInspect}
-        title={runDetail ? `実行 #${runDetail.id}` : '実行'}>
+        title={shownRun ? `実行 #${shownRun.id}` : '実行'}>
         <ScrollView style={{ maxHeight: sheetScrollMax }} showsVerticalScrollIndicator={false}
           contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}>
           {sheetError ? <Notice tone="error" text={sheetError} action="閉じる" onAction={() => setSheetError(null)} /> : null}
-          {runDetail ? (
+          {shownRun ? (
             <>
               <Card>
-                <MetaRow first label="状態" value={runStatusLabel(runDetail)} />
+                <MetaRow first label="状態" value={runStatusLabel(shownRun)} />
+                {outcomeText ? <MetaRow label="結果" value={outcomeText} /> : null}
                 <MetaRow label="プロファイル">
-                  <PersonLabel name={runDetail.profile} unassigned="プロファイル不明" size={20}
+                  <PersonLabel name={shownRun.profile} unassigned="プロファイル不明" size={20}
                     textStyle={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }} />
                 </MetaRow>
-                <MetaRow label="開始" value={formatTaskTime(runDetail.started_at) || '不明'} />
-                <MetaRow label="終了" value={runDetail.ended_at != null ? (formatTaskTime(runDetail.ended_at) || '不明') : '実行中'} />
+                <MetaRow label="開始" value={formatTaskTime(shownRun.started_at) || '不明'} />
+                <MetaRow label="終了" value={shownRun.ended_at != null ? (formatTaskTime(shownRun.ended_at) || '不明') : '実行中'} />
                 <MetaRow label="所要時間"
-                  value={formatRunDuration(runDetail.started_at, runDetail.ended_at ?? nowSec) || '—'} />
-                {runDetail.worker_pid != null ? (
-                  <MetaRow label="ワーカー PID" value={String(runDetail.worker_pid)} />
+                  value={formatRunDuration(shownRun.started_at, shownRun.ended_at ?? nowSec) || '—'} />
+                {shownRun.worker_pid != null ? (
+                  <MetaRow label="ワーカー PID" value={String(shownRun.worker_pid)} />
                 ) : null}
+                {shownRun.step_key ? (
+                  <MetaRow label="ステップ" value={shownRun.step_key} mono />
+                ) : null}
+                {shownRun.last_heartbeat_at != null ? (
+                  <MetaRow label="Heartbeat">
+                    <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: shownActive && heartbeat.stale ? theme.red : theme.fg }}>
+                      {heartbeat.label}
+                    </Text>
+                  </MetaRow>
+                ) : null}
+                {metadataText ? <MetaRow label="メタデータ" value={metadataText} mono /> : null}
               </Card>
 
-              {runDetail.error ? (
+              {shownRun.error ? (
                 <View style={{ gap: 6 }}>
                   <SectionTitle style={{ paddingHorizontal: 2 }}>エラー</SectionTitle>
-                  <Notice tone="error" text={runDetail.error} />
+                  <Notice tone="error" text={shownRun.error} />
                 </View>
               ) : null}
-              {runDetail.summary && runDetail.summary !== runDetail.error ? (
+              {shownRun.summary && shownRun.summary !== shownRun.error ? (
                 <View style={{ gap: 6 }}>
                   <SectionTitle style={{ paddingHorizontal: 2 }}>サマリー</SectionTitle>
                   <Text selectable style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg }}>
-                    {runDetail.summary}
+                    {shownRun.summary}
                   </Text>
                 </View>
               ) : null}
@@ -302,12 +369,12 @@ export function TaskRuns({
       </BottomSheet>
 
       <ConfirmDialog
-        visible={!!terminateAsk && !readOnly}
+        visible={terminateAskId != null && !readOnly}
         title="実行を停止しますか？"
-        body={terminateAsk ? `実行 #${terminateAsk.id} のワーカーを停止し、タスクをキューに戻します。` : ''}
+        body={terminateAskId != null ? `実行 #${terminateAskId} のワーカーを停止し、タスクをキューに戻します。` : ''}
         confirmLabel="停止する"
         confirmIcon="square"
-        onCancel={() => { if (!terminateBusyRef.current) setTerminateAsk(null); }}
+        onCancel={() => { if (!terminateBusyRef.current) setTerminateAskId(null); }}
         onConfirm={() => void confirmTerminate()}
       />
     </View>
