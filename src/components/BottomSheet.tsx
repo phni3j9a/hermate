@@ -60,23 +60,7 @@ export function BottomSheet({ visible, onClose, title, avoidKeyboard, children }
   const bottom = useSafeAreaInsets().bottom;
   const screen = useWindowDimensions().height;
   const keyboard = useKeyboardHeight();
-  // Keep the sheet lifted briefly after the keyboard hides: the first tap on a
-  // button while typing can blur the input (hiding the keyboard) before the
-  // press release arrives — moving the sheet under the finger would cancel it.
-  const [keyboardLift, setKeyboardLift] = useState(0);
-  useEffect(() => {
-    if (!avoidKeyboard || !visible) {
-      setKeyboardLift(0);
-      return;
-    }
-    if (keyboard > 0) {
-      setKeyboardLift(keyboard);
-      return;
-    }
-    const timer = setTimeout(() => setKeyboardLift(0), 300);
-    return () => clearTimeout(timer);
-  }, [avoidKeyboard, keyboard, visible]);
-  const lift = avoidKeyboard ? keyboardLift : 0;
+  const lift = avoidKeyboard ? keyboard : 0;
   const [mounted, setMounted] = useState(visible);
   // ty: how far the sheet sits below its resting place (starts off screen until its height is known); h: its height
   const ty = useSharedValue(screen);

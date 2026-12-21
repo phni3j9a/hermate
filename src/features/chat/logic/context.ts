@@ -151,7 +151,7 @@ const LABELS: Record<string, string> = {
   skills: 'スキル',
   mcp: 'MCP',
   subagent_definitions: 'サブエージェント',
-  memory: 'メモリ',
+  memory: 'メモリー',
   conversation: '会話',
 };
 

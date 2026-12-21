@@ -19,7 +19,10 @@ import { darken, luminance, mixRgb } from './color'
 import {
   LIT_BAND_ALPHA, NODE_SHAPE, ORB_DARKEN, RING_INNER, RING_PARAMS, TILT, WHITE, WHITEISH_SHEEN,
 } from './constants'
-import { clamp, fitScale, nodeRadius, recencyInk, shapePoints } from './geometry'
+import {
+  clamp, clampTooltipPosition, fitScale, nodeRadius, recencyInk, RING_LABEL_BOX, scrambleGeometry, shapePoints,
+  tooltipTitleMaxWidth, TOOLTIP_MARGIN_Y,
+} from './geometry'
 import { rectsOverlap } from './interaction'
 import { drawText, ensureScrambleTypeface, getScrambleFont, measureText, renderableChars, scrambleTypefaceEpoch } from './skia-text'
 import { countLabel, ellipsize, metaBadges, nodeFooter, wrapText } from './text'
@@ -451,7 +454,10 @@ export function drawScene(scene: Scene): DrawResult {
 
     resetPaint()
     paint.setColor(skColor(bg, labelAlpha))
-    canvas.drawRect(Skia.XYWHRect(sx - boxW / 2, sy - 6, boxW, 13), paint)
+    canvas.drawRect(
+      Skia.XYWHRect(sx - boxW / 2, sy - RING_LABEL_BOX.above, boxW, RING_LABEL_BOX.above + RING_LABEL_BOX.below),
+      paint
+    )
     drawText(canvas, rg.label, sx, sy + 3, {
       size: 10,
       color: skColor(base, (isThis ? 1 : 0.2) * labelAlpha),
@@ -568,20 +574,32 @@ export function drawScene(scene: Scene): DrawResult {
     const useW = use ? measureText(use, { size: 9, mono: true }) : 0
     const metaW = rowW + (use ? ITEM_GAP + useW : 0)
 
-    const measureTitle = (text: string) => measureText(text, { size: 11, weight: '600' })
-    const maxTitleW = Math.min(380, w - 16) - PADX * 2
-    const titleLines = wrapText(measureTitle, titleText, maxTitleW)
-    const titleW = Math.max(0, ...titleLines.map((l) => measureTitle(l)))
-    const titleBgW = titleW + PADX * 2
-    const titleBgH = titleLines.length * LINE_H + PADY * 2
-
     const footerText = nodeFooter(tip)
     const footerW = footerText ? measureText(footerText, { size: 9 }) : 0
 
+    const measureTitle = (text: string) => measureText(text, { size: 11, weight: '600' })
+    const maxTitleW = tooltipTitleMaxWidth(w, PADX)
+    let titleLines = wrapText(measureTitle, titleText, maxTitleW)
+    // Cap the box to the canvas height (minus margins): an extreme title wraps
+    // no further than fits and gets an ellipsis on its last line.
+    const titleSpaceH = h - TOOLTIP_MARGIN_Y * 2 - BADGE_H - ROW_GAP - PADY * 2 - (footerText ? ROW_GAP + FOOTER_H : 0)
+    const maxLines = Math.max(1, Math.floor(titleSpaceH / LINE_H))
+    if (titleLines.length > maxLines) {
+      const last = titleLines[maxLines - 1] ?? ''
+      titleLines = [
+        ...titleLines.slice(0, maxLines - 1),
+        ellipsize(measureTitle, `${last}…`, maxTitleW),
+      ]
+    }
+    const titleW = Math.min(maxTitleW, Math.max(0, ...titleLines.map((l) => measureTitle(l))))
+    const titleBgW = titleW + PADX * 2
+    const titleBgH = titleLines.length * LINE_H + PADY * 2
+
     const totalW = Math.max(metaW, footerW, titleBgW)
     const totalH = BADGE_H + ROW_GAP + titleBgH + (footerText ? ROW_GAP + FOOTER_H : 0)
-    const bx = clamp(projX(tip.x) - totalW / 2, 4, Math.max(4, w - totalW - 4))
-    const by = clamp(projY(tip.y) - (nodeRadius(tip) * nodeK + 8) - totalH, 4, Math.max(4, h - totalH - 4))
+    const { x: bx, y: by } = clampTooltipPosition(
+      projX(tip.x), projY(tip.y) - (nodeRadius(tip) * nodeK + 8), totalW, totalH, w, h
+    )
     tipRect = { h: totalH, w: totalW, x: bx, y: by }
 
     const badgeMidY = by + BADGE_H / 2
@@ -694,17 +712,6 @@ export function drawScene(scene: Scene): DrawResult {
   return { animating, nodeHits, ringLabelRects }
 }
 
-// Glyph cells from the core's center to its rim — the target density. In the mid
-// range the field is this many cells across (constant "amount of text"), and the
-// glyph size tracks the camera.
-const SCRAMBLE_RADIUS = 6
-
-// Glyph size (px) is clamped to this band: the font grows with the camera but
-// never balloons on a big/zoomed-in core — past the ceiling the core fills with
-// MORE, smaller glyphs instead of fewer huge ones — and stays legible when tiny.
-const SCRAMBLE_CELL_MIN = 5
-const SCRAMBLE_CELL_MAX = 13
-
 const scrambleCharCache = new Map<string, string[]>()
 
 // The empty-core scramble: a tilted, Matrix-style decoding-glyph field laid on
@@ -731,9 +738,9 @@ export function drawScramble({
 
   const coreX = projX(0)
   const coreY = projY(0)
-  // Scale with the world (like the rings), but ~1.25× bigger than the bare inner
-  // shell so the core reads prominently at the rested fit.
-  const coreRx = (rings[0]?.r ?? RING_INNER) * vp.k * 1.25
+  // Scale with the world (like the rings), capped so the field + its wash stay
+  // clear of the innermost date label on every viewport (see scrambleGeometry).
+  const { cell, rx: coreRx, washR } = scrambleGeometry(rings, vp)
 
   if (coreRx <= 0) {
     return
@@ -744,7 +751,6 @@ export function drawScramble({
 
   // Backdrop wash: a background-colour radial dimming the core ellipse, so on a
   // busy map the nodes/links crowding through the centre recede behind the orb.
-  const washR = coreRx * 1.15
   canvas.save()
   canvas.translate(coreX, coreY)
   canvas.scale(1, TILT)
@@ -758,10 +764,9 @@ export function drawScramble({
   canvas.drawCircle(0, 0, washR, paint)
   canvas.restore()
 
-  // Target ~SCRAMBLE_RADIUS cells to the rim (camera-scaled glyphs), but clamp the
-  // glyph SIZE so a big/zoomed-in core scales the font DOWN — packing in more,
-  // smaller glyphs rather than a few giant ones — and stays legible when tiny.
-  const cell = clamp(coreRx / SCRAMBLE_RADIUS, SCRAMBLE_CELL_MIN, SCRAMBLE_CELL_MAX)
+  // Target ~SCRAMBLE.radius cells to the rim (camera-scaled glyphs), but clamp
+  // the glyph SIZE so a big/zoomed-in core scales the font DOWN — packing in
+  // more, smaller glyphs rather than a few giant ones — and stays legible.
   const coreRy = coreRx * TILT
   const half = Math.max(3, Math.round(coreRx / cell))
   const now = timeMs

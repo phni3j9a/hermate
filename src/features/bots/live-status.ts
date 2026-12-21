@@ -103,7 +103,7 @@ export function toolStatusText(name: string, args?: unknown, labels?: Loose['lab
     case 'memory': {
       const ops = Array.isArray(a.operations) ? a.operations : [a];
       return ops.some((op) => ['add', 'update', 'patch', 'replace', 'remove', 'delete'].includes(op?.action))
-        ? 'メモリを更新しています。' : 'メモリを確認しています。';
+        ? 'メモリーを更新しています。' : 'メモリーを確認しています。';
     }
     case 'todo': case 'todo_list': return Array.isArray(a.todos) || !['', 'read', 'get', 'list'].includes(action)
       ? '作業計画を更新しています。' : '作業計画を確認しています。';

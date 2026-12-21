@@ -19,8 +19,9 @@ import {
   MODE_DEFAULTS, RING_INNER, RING_OUTER, TILT, ZOOM_MAX, ZOOM_MIN,
 } from '../src/features/memory/starmap/constants';
 import {
-  PHONE_FIT, clamp, distToSegmentSq, fitPhoneViewport, fitScale, fitViewport, hash, nodeRadius,
-  phoneMapHeight, radiusForRecency, recencyInk, shapePoints, zoomAt,
+  PHONE_FIT, RING_LABEL_BOX, SCRAMBLE, TOOLTIP_MARGIN_X, clamp, clampTooltipPosition, distToSegmentSq,
+  fitPhoneViewport, fitScale, fitViewport, hash, nodeRadius, phoneMapHeight, radiusForRecency, recencyInk,
+  scrambleGeometry, shapePoints, tooltipTitleMaxWidth, zoomAt,
 } from '../src/features/memory/starmap/geometry';
 import { buildAdjacency, memoryCardsById, toStarmapGraph } from '../src/features/memory/starmap/graph';
 import {
@@ -284,6 +285,68 @@ assert.equal(recencyInk(9), recencyInk(1));
   assert.equal(phoneMapHeight(0), 0);
 }
 
+// ---------------------------------------------------------------- scramble vs ring date label / tooltip placement
+{
+  // The centre scramble field (glyphs + wash) never overlaps the innermost
+  // ring date label at phone/tablet fits, any zoom, or during playback.
+  const ring0r = radiusForRecency(recForRatio(0));
+  const rings = Array.from({ length: 5 }, (_, i) => ({
+    label: `2026年${i + 9}月1日`,
+    r: ring0r + i * ((RING_OUTER - ring0r) / 4),
+    ratio: recForRatio(i / 4),
+  }));
+  const viewports = [
+    ...[320, 360, 412, 640].map((w) => fitPhoneViewport(w, phoneMapHeight(w), rings.at(-1)!.r)),
+    { k: ZOOM_MIN, x: 180, y: 200 },
+    { k: 1.68, x: 180, y: 200 }, // playback camera zoomed into the core on a phone
+    { k: ZOOM_MAX, x: 180, y: 200 },
+  ];
+  for (const vp of viewports) {
+    const g = scrambleGeometry(rings, vp);
+    const labelClear = ring0r * vp.k * TILT - RING_LABEL_BOX.below - SCRAMBLE.labelGap;
+    assert(g.rx <= ring0r * vp.k * SCRAMBLE.defaultScale + 1e-9, `never grows past the default at k=${vp.k}`);
+    assert(g.washR * TILT <= labelClear + 1e-9, `wash clears label at k=${vp.k}: ${g.washR} > ${labelClear}`);
+    assert(g.rx * TILT + SCRAMBLE.glyphOverhang * g.cell <= labelClear + 1e-9, `glyphs clear label at k=${vp.k}`);
+    assert(g.cell >= SCRAMBLE.cellMin && g.cell <= SCRAMBLE.cellMax);
+  }
+  // Without date labels the original 1.25× ring-0 look is unchanged.
+  const plain = scrambleGeometry(rings.map((r) => ({ ...r, label: null })), { k: 0.5, x: 180, y: 200 });
+  assert(Math.abs(plain.rx - ring0r * 0.5 * SCRAMBLE.defaultScale) < 1e-9);
+  assert(Math.abs(plain.washR - plain.rx * SCRAMBLE.washScale) < 1e-9);
+  // On a phone fit the field is capped inside ring 0 so the label clears.
+  const phoneVp = fitPhoneViewport(360, phoneMapHeight(360), RING_OUTER);
+  assert(scrambleGeometry(rings, phoneVp).rx < ring0r * phoneVp.k);
+  // Degenerate viewport: no negative/NaN radii.
+  assert.equal(scrambleGeometry([], { k: 0, x: 0, y: 0 }).rx, 0);
+}
+{
+  // Tooltip: a clear side gutter on every phone/tablet width and wrapped long
+  // Japanese titles stay inside the box/screen.
+  const padX = 6;
+  const width = (text: string): number => {
+    let w = 0;
+    for (const ch of text) w += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 11 : 6.5;
+    return w;
+  };
+  for (const w of [320, 360, 412, 640]) {
+    const maxTitleW = tooltipTitleMaxWidth(w, padX);
+    assert(maxTitleW > 0);
+    assert(maxTitleW + padX * 2 <= w - TOOLTIP_MARGIN_X * 2 + 1e-9);
+    const longTitle = '月面図書館の開館時間と星空ピクニックの持ち物、読み聞かせ会の案内をまとめたとても長いメモリーの見出し';
+    const lines = wrapText(width, longTitle, maxTitleW);
+    assert(lines.length >= 2);
+    assert(lines.every((line) => width(line) <= maxTitleW));
+    const boxW = maxTitleW + padX * 2;
+    const boxH = 14 + 3 + lines.length * 16 + 8;
+    for (const anchorX of [0, w / 2, w]) {
+      const pos = clampTooltipPosition(anchorX, 60, boxW, boxH, w, 500);
+      assert(pos.x >= TOOLTIP_MARGIN_X - 1e-9, `left gutter at w=${w}`);
+      assert(pos.x + boxW <= w - TOOLTIP_MARGIN_X + 1e-9, `right gutter at w=${w}`);
+    }
+  }
+  assert.equal(tooltipTitleMaxWidth(1200, padX), 380 - padX * 2);
+}
+
 // ---------------------------------------------------------------- palette (pure hermate theme tokens)
 assert.deepEqual(resolveRgb('#FAFAFA'), { r: 250, g: 250, b: 250 });
 assert.deepEqual(resolveRgb('#fff'), { r: 255, g: 255, b: 255 });
@@ -346,10 +409,10 @@ assert.equal(formatDate(Number.NaN), '不明');
 {
   const ts = Math.floor(new Date(2026, 5, 5, 12).getTime() / 1000);
   assert.deepEqual(metaBadges(node({ id: 'm', kind: 'memory', memorySource: 'profile', timestamp: ts })), [
-    '2026年6月5日', 'プロフィールメモリ',
+    '2026年6月5日', 'プロフィールメモリー',
   ]);
   assert.deepEqual(metaBadges(node({ id: 'm', kind: 'memory', memorySource: 'memory', timestamp: ts })), [
-    '2026年6月5日', 'メモリ',
+    '2026年6月5日', 'メモリー',
   ]);
   assert.deepEqual(metaBadges(node({
     id: 's', category: 'devops', createdBy: 'agent', pinned: true, timestamp: ts, useCount: 7,

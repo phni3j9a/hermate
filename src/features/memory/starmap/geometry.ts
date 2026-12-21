@@ -137,6 +137,110 @@ export const PHONE_FIT = {
 // ~85-92% of a phone width even after playback's 0.35-band reveal padding.
 export const PHONE_MAP_EXTRA_HEIGHT = 102
 
+// Ring date labels (render.ts): a 10 px label centred on the top of its ring,
+// backed by a 13 px-tall box at sy-6..sy+7 (hit area extends a bit further).
+export const RING_LABEL_BOX = { above: 6, below: 7 } as const
+
+// Empty-core scramble field (render.ts): default radius is 1.25× ring 0, drawn
+// as a glyph grid (cell size follows the radius, clamped) over a radial wash of
+// 1.15× the radius. Glyphs overhang the ellipse by ~0.6 cell vertically.
+export const SCRAMBLE = {
+  cellMax: 13,
+  cellMin: 5,
+  defaultScale: 1.25,
+  glyphOverhang: 0.6,
+  labelGap: 2,
+  radius: 6,
+  washScale: 1.15,
+} as const
+
+export interface ScrambleGeometry {
+  /** Glyph cell size in screen px. */
+  cell: number
+  /** Horizontal radius of the glyph field in screen px (before TILT). */
+  rx: number
+  /** Radius of the backdrop wash (same space as rx). */
+  washR: number
+}
+
+// Screen-space geometry of the centre scramble, bounded so neither its glyphs
+// nor its backdrop wash touch the innermost ring date label. Labels are drawn
+// centred on the map's vertical axis at the top of their ring: the innermost
+// labelled ring's label box sits at screen y = centreY - ringScreenR + 7.
+// Ring 0 never grows (ringSeen(0) is always true), and every outer ring starts
+// at least at ring 0's radius, so keeping the field's vertical extent above the
+// ring-0 label box clears every date label at every reveal/playback/zoom.
+// The default 1.25× ring-0 radius is kept when there is no label (undated map);
+// with a label the field shrinks just enough to leave the label's gutter.
+export function scrambleGeometry(rings: readonly Ring[], vp: Viewport): ScrambleGeometry {
+  const ring0 = (rings[0]?.r ?? RING_INNER) * vp.k
+  const defaultRx = ring0 * SCRAMBLE.defaultScale
+
+  if (defaultRx <= 0) {
+    return { cell: SCRAMBLE.cellMin, rx: 0, washR: 0 }
+  }
+
+  if (!rings.some((rg) => rg.label)) {
+    const rx = defaultRx
+
+    return {
+      cell: clamp(rx / SCRAMBLE.radius, SCRAMBLE.cellMin, SCRAMBLE.cellMax),
+      rx,
+      washR: rx * SCRAMBLE.washScale,
+    }
+  }
+
+  // Vertical distance from the map centre to the bottom of the ring-0 label
+  // box, minus a small gap. Both the wash ellipse and the glyph overhang must
+  // stay above it (TILT=1, kept general for the projected disk plane).
+  const clear = ring0 * TILT - RING_LABEL_BOX.below - SCRAMBLE.labelGap
+  let rx = defaultRx
+  let cell: number = SCRAMBLE.cellMin
+
+  // Fixed point: the cap depends on the glyph cell size, which depends on rx.
+  for (let i = 0; i < 4; i += 1) {
+    cell = clamp(rx / SCRAMBLE.radius, SCRAMBLE.cellMin, SCRAMBLE.cellMax)
+    const byWash = clear / (TILT * SCRAMBLE.washScale)
+    const byGlyphs = (clear - SCRAMBLE.glyphOverhang * cell) / TILT
+    rx = Math.min(defaultRx, byWash, byGlyphs)
+  }
+
+  rx = Math.max(0, rx)
+
+  return {
+    cell: clamp(rx / SCRAMBLE.radius, SCRAMBLE.cellMin, SCRAMBLE.cellMax),
+    rx,
+    washR: rx * SCRAMBLE.washScale,
+  }
+}
+
+// Focus tooltip: keep a clear gutter from both canvas edges so the inverted
+// title box never looks glued to the screen edge, and wrap long Japanese
+// titles inside the remaining width.
+export const TOOLTIP_MARGIN_X = 16
+export const TOOLTIP_MARGIN_Y = 8
+
+export function tooltipTitleMaxWidth(w: number, padX: number, maxW = 380): number {
+  return Math.max(1, Math.min(maxW, w - TOOLTIP_MARGIN_X * 2) - padX * 2)
+}
+
+export function clampTooltipPosition(
+  anchorX: number,
+  anchorY: number,
+  totalW: number,
+  totalH: number,
+  w: number,
+  h: number
+): { x: number; y: number } {
+  const maxX = Math.max(TOOLTIP_MARGIN_X, w - totalW - TOOLTIP_MARGIN_X)
+  const maxY = Math.max(TOOLTIP_MARGIN_Y, h - totalH - TOOLTIP_MARGIN_Y)
+
+  return {
+    x: clamp(anchorX - totalW / 2, TOOLTIP_MARGIN_X, maxX),
+    y: clamp(anchorY - totalH, TOOLTIP_MARGIN_Y, maxY),
+  }
+}
+
 export function phoneMapHeight(w: number): number {
   return w > 0 ? Math.round(w + PHONE_MAP_EXTRA_HEIGHT) : 0
 }

@@ -24,7 +24,7 @@ export type DocumentScreenProps = {
   renderEditFooter?: (draft: string) => React.ReactNode;
 };
 
-type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean } | { kind: 'ready' };
+type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean; message?: string } | { kind: 'ready' };
 
 const EMPTY_STATE = { flex: 0, paddingHorizontal: 32 } as const;
 const PRIMARY_ACTION = { marginTop: 16, paddingLeft: 22, paddingRight: 28, height: 'auto', minHeight: 52, paddingVertical: 10 } as const;
@@ -126,6 +126,10 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         loadingRef.current = false;
         if ('unsupported' in res) {
           setLoadState({ kind: 'failed', unsupported: true });
+          return;
+        }
+        if ('error' in res) {
+          setLoadState({ kind: 'failed', unsupported: false, message: res.error });
           return;
         }
         setSaved(res);
@@ -327,7 +331,8 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
           <EmptyState
             icon={loadState.unsupported ? 'info' : 'circle-alert'}
             title={loadState.unsupported ? 'Gateway が未対応です' : '読み込めませんでした'}
-            body={loadState.unsupported ? 'Gateway を更新してから\nもう一度お試しください。' : '接続を確認して、\nもう一度お試しください。'}
+            body={loadState.unsupported ? 'Gateway を更新してから\nもう一度お試しください。'
+              : loadState.message ?? '接続を確認して、\nもう一度お試しください。'}
             style={EMPTY_STATE}>
             <PrimaryButton label="再試行" icon="refresh-cw" onPress={runLoad} style={PRIMARY_ACTION} />
           </EmptyState>

@@ -79,10 +79,10 @@ for (const name of ['process', 'process_manage']) {
   check(name, { action: 'log' }, '実行ログを確認しています。');
   check(name, { action: 'kill' }, 'プロセスを管理しています。');
 }
-for (const action of ['read', 'search']) check('memory', { action }, 'メモリを確認しています。');
+for (const action of ['read', 'search']) check('memory', { action }, 'メモリーを確認しています。');
 for (const action of ['add', 'update', 'patch', 'replace', 'remove', 'delete']) {
-  check('memory', { action }, 'メモリを更新しています。');
-  check('memory', { operations: [{ action: 'search' }, { action, content: 'sk-secret' }] }, 'メモリを更新しています。');
+  check('memory', { action }, 'メモリーを更新しています。');
+  check('memory', { operations: [{ action: 'search' }, { action, content: 'sk-secret' }] }, 'メモリーを更新しています。');
 }
 for (const name of ['todo', 'todo_list']) {
   check(name, {}, '作業計画を確認しています。');

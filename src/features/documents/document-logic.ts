@@ -1,6 +1,6 @@
 // Pure decisions for the shared document screen (no React Native imports so bun can test them).
 export type DocumentValue = { exists: boolean; text: string };
-export type DocumentLoadResult = DocumentValue | { unsupported: true };
+export type DocumentLoadResult = DocumentValue | { unsupported: true } | { error: string };
 
 /** A document with no saved body (or only whitespace) shows the empty state. */
 export function isDocumentEmpty(doc: Pick<DocumentValue, 'exists' | 'text'>): boolean {
