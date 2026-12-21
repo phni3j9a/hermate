@@ -158,7 +158,7 @@ export function TaskExecutionControls({
         }
         : {
           title: '仕様化しますか？',
-          body: '補助モデルを呼び出して説明を仕様に整え、トリアージから Todo へ進めます。タイトルと説明が書き換わります。',
+          body: '補助モデルを呼び出して説明を仕様に整え、トリアージから進めます（未完了の親タスクがなければ Ready まで自動で進みます）。タイトルと説明が書き換わります。',
           confirmLabel: '仕様化する',
           confirmIcon: 'sparkles' as IconName,
         };

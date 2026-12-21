@@ -76,6 +76,15 @@ export function KanbanScreen({ navigation, route }: Props) {
   const menuRef = useRef<React.ComponentRef<typeof View>>(null);
   const columnsRef = useRef<React.ComponentRef<typeof FlatList<string>>>(null);
   const programmaticRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearProgrammatic = useCallback(() => {
+    programmaticRef.current = false;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearProgrammatic, [clearProgrammatic]);
   const pillScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const pillLayouts = useRef(new Map<string, { x: number; width: number }>()).current;
   const pillViewport = useRef(0);
@@ -97,7 +106,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     setReassignTarget(null);
     setBoardMenu((m) => ({ ...m, open: false }));
     setMenu((m) => ({ ...m, open: false }));
-    programmaticRef.current = false;
+    clearProgrammatic();
     columnsRef.current?.scrollToOffset({ offset: 0, animated: false });
     pillScrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
   }, [boardSlug]);
@@ -137,7 +146,12 @@ export function KanbanScreen({ navigation, route }: Props) {
 
   const goToColumn = useCallback((index: number) => {
     if (index < 0 || index >= columnKeys.length) return;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
     programmaticRef.current = true;
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticRef.current = false;
+      programmaticTimerRef.current = null;
+    }, 600);
     setActiveIndex(index);
     columnsRef.current?.scrollToOffset({ offset: columnOffsetFor(index, colWidth), animated: true });
   }, [columnKeys.length, colWidth]);
@@ -148,7 +162,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     if (index !== activeIndex) setActiveIndex(index);
   };
   const onColumnsSettled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    programmaticRef.current = false;
+    clearProgrammatic();
     const index = columnIndexAtOffset(e.nativeEvent.contentOffset.x, colWidth, columnKeys.length);
     setActiveIndex(index);
   };
@@ -347,12 +361,18 @@ export function KanbanScreen({ navigation, route }: Props) {
             contentContainerStyle={{ paddingHorizontal: KANBAN_SIDE_PAD, gap: KANBAN_COLUMN_GAP }}
             onScroll={onColumnsScroll}
             scrollEventThrottle={32}
-            onScrollBeginDrag={() => { programmaticRef.current = false; }}
+            onScrollBeginDrag={clearProgrammatic}
             onMomentumScrollEnd={onColumnsSettled}
             onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
             style={{ flex: 1 }}
-            initialNumToRender={2}
-            windowSize={3}
+            getItemLayout={(_, index) => ({
+              length: colWidth + KANBAN_COLUMN_GAP,
+              offset: columnOffsetFor(index, colWidth),
+              index,
+            })}
+            initialNumToRender={Math.max(columnKeys.length, 9)}
+            maxToRenderPerBatch={Math.max(columnKeys.length, 9)}
+            windowSize={11}
             renderItem={({ item: key }) => {
               const tasks = tasksByStage.get(key) ?? [];
               return (
