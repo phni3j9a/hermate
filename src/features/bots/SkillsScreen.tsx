@@ -15,13 +15,14 @@ import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { CardRow, QuietAction } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
+import { loadSkillRows } from './skills-logic';
 import { useToast } from './Toast';
 import { useBot } from './use-bot';
 
 const TABS = [{ value: 'skills', label: 'スキル' }, { value: 'tools', label: 'ツール' }, { value: 'mcp', label: 'MCP' }] as const;
 type Tab = (typeof TABS)[number]['value'];
 const HINT: Record<Tab, string> = { skills: 'スキルを絞り込み', tools: 'ツールを絞り込み', mcp: 'サーバーを絞り込み' };
-interface Item { name: string; label: string; note?: string; on: boolean }
+interface Item { name: string; label: string; note?: string; on: boolean; openName?: string; expectedPath?: string; blocked?: string }
 type Lists = Record<Tab, Item[]>;
 
 function listsOf(res: ProfilesDescribeResult): Lists {
@@ -60,7 +61,10 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const reading = useRef(false); // a refocus read is on its way: a flip now would write a list without what was just added
 
   const load = useCallback(async (active: () => boolean = () => true, tools?: Item[]) => {
-    const next = listsOf(await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile }));
+    const described = await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile });
+    if (!active()) return;
+    const next = listsOf(described);
+    next.skills = await loadSkillRows(client, profile, described.skills ?? []);
     if (!active()) return;
     if (tools && confirmed.current && latest.current) {
       confirmed.current = { ...confirmed.current, tools: next.tools };
@@ -157,8 +161,14 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
                   <React.Fragment key={i.name}>
                     {n ? <Separator /> : null}
                     <CardRow strong label={i.label} note={i.note}
-                      onPress={tab === 'skills' ? () => navigation.navigate('BotSkill', { profile, name: i.name }) : undefined}
-                      accessibilityLabel={tab === 'skills' ? `${i.label} の SKILL.md` : undefined}
+                      onPress={tab === 'skills' ? () => {
+                        if (i.blocked) navigation.navigate('BotSkill', { profile, name: i.name, error: i.blocked });
+                        else navigation.navigate('BotSkill', {
+                          profile, name: i.openName ?? i.name,
+                          ...(i.expectedPath ? { expectedPath: i.expectedPath } : {}),
+                        });
+                      } : undefined}
+                      accessibilityLabel={tab === 'skills' ? `${i.label}${i.note ? `、${i.note}` : ''} の SKILL.md` : undefined}
                       hint={tab === 'skills' ? 'SKILL.md を開いて閲覧・編集します' : undefined}
                       toggle={{ value: i.on, onChange: (on) => flip(tab, i.name, on) }} />
                   </React.Fragment>

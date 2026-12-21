@@ -12,6 +12,8 @@ export type { StoredAuth } from '../../storage/auth-record';
 import { authorize, nativeTokens, type NativeAuthPlatform } from './native-auth';
 import { type Bearer, GatewaySession, loginSession, validateGatewayOrigin, type SocketTicket } from './session';
 import { GatewayEventHub, JsonRpcGatewayClient } from '../vendor/json-rpc-gateway';
+import { unsafeProfileAlias, UnsafeProfileTargetError } from './profile-guard';
+export { UnsafeProfileTargetError } from './profile-guard';
 
 /**
  * Test-profile safety guard — the single switch. Set to false to unlock production profiles (`default` and all Bots).
@@ -674,6 +676,10 @@ export class HermesClient {
     return this.probeServer(this.snap.origin);
   }
   async requestHttp(path: string, init?: RequestInit): Promise<Response> {
+    // Hermes' `_is_current_profile` reads `?profile=current` (or a body `profile`) as the serving profile.
+    // Refuse it before demo / test guards / session use so no transport (including demo) can send it.
+    const unsafe = unsafeProfileAlias(path, init);
+    if (unsafe !== null) throw new UnsafeProfileTargetError(unsafe);
     if (this.demo) return this.demo.backend.http(path, init);
     const session = this.session;
     if (!session) throw Error('No HTTP session');

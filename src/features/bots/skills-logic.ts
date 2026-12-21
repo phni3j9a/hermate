@@ -1,0 +1,118 @@
+// Duplicate-aware skill list mapping: `profiles.describe` returns only directory names, so two skills in different
+// categories look identical. Only when a name repeats, read `GET /api/skills?profile=` (whose rows use the resolver's
+// load name: relative path for same-tier duplicates) to tell them apart. No duplicates means no extra request.
+import {
+  fetchSkillCatalog, SKILL_DUPLICATE_UNIDENTIFIED_TEXT, SKILL_UNVERIFIED_SAVE_TEXT,
+  type SkillCatalogEntry, type SkillClient,
+} from '../../hermes/bots/skill-content-api';
+import { UnsafeProfileTargetError } from '../../hermes/transport/profile-guard';
+
+export type SkillDescribeRow = { name: string; enabled?: boolean };
+
+export type SkillRowItem = {
+  /** The directory name: the gateway's names-based switch key. */
+  name: string;
+  label: string;
+  note?: string;
+  on: boolean;
+  /** Identifier sent to /api/skills/content (relative path for a disambiguated duplicate). */
+  openName: string;
+  /** Relative path GET's resolved `path` must match (duplicates only). */
+  expectedPath?: string;
+  /** Japanese error shown instead of loading when this duplicate cannot be identified. */
+  blocked?: string;
+};
+
+export const SKILL_DUPLICATE_NOTE = '同名のスキルを区別できません';
+export const SKILL_TARGET_AMBIGUOUS_TEXT =
+  '同名のスキルがあるため、このスキルを特定できません。スキル一覧から操作してください。';
+export const SKILL_TARGET_UNAVAILABLE_TEXT =
+  'この Gateway ではスキルを特定できないため操作できません。Gateway を更新してからもう一度お試しください。';
+
+const dirNameOf = (name: string) => name.split('/').pop() ?? name;
+const byName = (a: SkillCatalogEntry, b: SkillCatalogEntry) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const duplicateNote = (entry: SkillCatalogEntry, dirName: string) =>
+  (entry.name === dirName ? entry.category ?? 'カテゴリなし' : entry.name);
+
+/** Pure mapping: `catalog === null` leaves non-duplicates untouched and blocks every duplicate group. */
+export function mapSkillRows(rows: readonly SkillDescribeRow[], catalog: readonly SkillCatalogEntry[] | null): SkillRowItem[] {
+  const groups = new Map<string, number[]>();
+  rows.forEach((row, index) => {
+    const list = groups.get(row.name);
+    if (list) list.push(index);
+    else groups.set(row.name, [index]);
+  });
+  const out: Array<SkillRowItem | undefined> = new Array(rows.length);
+  for (const [dirName, indices] of groups) {
+    if (indices.length === 1) {
+      const row = rows[indices[0]];
+      out[indices[0]] = { name: dirName, label: dirName, on: row.enabled !== false, openName: dirName };
+      continue;
+    }
+    const candidates = catalog?.filter((entry) => dirNameOf(entry.name) === dirName) ?? null;
+    const uniqueNames = candidates ? new Set(candidates.map((entry) => entry.name)).size === candidates.length : false;
+    const resolved = !!candidates && candidates.length === indices.length && uniqueNames
+      ? [...candidates].sort(byName)
+      : null;
+    indices.forEach((rowIndex, position) => {
+      const row = rows[rowIndex];
+      if (resolved) {
+        const entry = resolved[position];
+        out[rowIndex] = {
+          name: dirName, label: dirName, note: duplicateNote(entry, dirName), on: row.enabled !== false,
+          openName: entry.name, expectedPath: entry.name,
+        };
+      } else {
+        out[rowIndex] = {
+          name: dirName, label: dirName, note: SKILL_DUPLICATE_NOTE, on: row.enabled !== false,
+          openName: dirName, blocked: SKILL_DUPLICATE_UNIDENTIFIED_TEXT,
+        };
+      }
+    });
+  }
+  return out as SkillRowItem[];
+}
+
+/** Load list rows, fetching `/api/skills` only when at least one directory name repeats. */
+export async function loadSkillRows(
+  client: SkillClient, profile: string, rows: readonly SkillDescribeRow[],
+): Promise<SkillRowItem[]> {
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+  if (![...counts.values()].some((count) => count > 1)) return mapSkillRows(rows, null);
+  let catalog: SkillCatalogEntry[] | null = null;
+  try {
+    catalog = await fetchSkillCatalog(client, profile);
+  } catch {
+    catalog = null;
+  }
+  return mapSkillRows(rows, catalog);
+}
+
+/** Why a save must be refused for this screen: a blocked choice, or a duplicate never verified by GET's path. */
+export function skillSaveRefusal(input: {
+  blocked?: string; expectedPath?: string; verified: boolean;
+}): string | null {
+  if (input.blocked) return input.blocked;
+  if (input.expectedPath && !input.verified) return SKILL_UNVERIFIED_SAVE_TEXT;
+  return null;
+}
+
+/** Memory star map actions: the graph names a skill by its declared name only, so require exactly one catalog row
+ *  with that load name; refuse when the name is ambiguous or the catalog cannot be read. */
+export async function verifyMemorySkill(
+  client: SkillClient, profile: string, name: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  let catalog: SkillCatalogEntry[];
+  try {
+    catalog = await fetchSkillCatalog(client, profile);
+  } catch (e) {
+    return {
+      ok: false,
+      message: e instanceof UnsafeProfileTargetError ? e.message : SKILL_TARGET_UNAVAILABLE_TEXT,
+    };
+  }
+  return catalog.filter((entry) => entry.name === name).length === 1
+    ? { ok: true }
+    : { ok: false, message: SKILL_TARGET_AMBIGUOUS_TEXT };
+}
