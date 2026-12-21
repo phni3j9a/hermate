@@ -82,8 +82,26 @@ export interface KanbanDiagnostic {
   detail: string;
   actions: KanbanDiagnosticAction[];
   count: number;
+  first_seen_at?: number;
   last_seen_at: number;
+  /** Run the signal belongs to when run-scoped; null/absent = task-wide. */
+  run_id?: number | null;
   data: Record<string, unknown>;
+}
+
+/** `GET /diagnostics` — one task row with its active diagnostics. */
+export interface KanbanTaskDiagnostics {
+  task_id: string;
+  task_title: string | null;
+  task_status: string | null;
+  task_assignee: string | null;
+  diagnostics: KanbanDiagnostic[];
+}
+
+export interface KanbanDiagnosticsResult {
+  diagnostics: KanbanTaskDiagnostics[];
+  /** Total diagnostics across every task row. */
+  count: number;
 }
 
 export interface KanbanWarningSummary {
@@ -110,6 +128,107 @@ export interface KanbanRun {
   summary: string | null;
   metadata: Record<string, unknown> | null;
   error: string | null;
+}
+
+/** `GET /workers/active` — running card joined with its open run row. */
+export interface KanbanActiveWorker {
+  run_id: number;
+  task_id: string;
+  task_title: string;
+  task_status: string;
+  task_assignee: string | null;
+  profile: string | null;
+  worker_pid: number | null;
+  started_at: number;
+  claim_lock: string | null;
+  claim_expires: number | null;
+  last_heartbeat_at: number | null;
+  max_runtime_seconds: number | null;
+}
+
+export interface KanbanActiveWorkersResult {
+  workers: KanbanActiveWorker[];
+  count: number;
+  checked_at: number;
+}
+
+/**
+ * `GET /runs/{id}/inspect` — live psutil stats for the run's worker.
+ * `alive: false` answers `{run_id, alive, reason}` (+ `pid` when psutil is
+ * unavailable); access-denied is `{run_id, alive: true, pid, error}`.
+ */
+export interface KanbanRunInspect {
+  run_id: number;
+  alive: boolean;
+  pid?: number | null;
+  reason?: string;
+  error?: string;
+  cpu_percent?: number | null;
+  memory_rss_bytes?: number | null;
+  memory_vms_bytes?: number | null;
+  num_threads?: number | null;
+  num_fds?: number | null;
+  status?: string | null;
+  create_time?: number | null;
+  cmdline?: string[] | null;
+}
+
+/** `POST /runs/{id}/terminate` — reclaims the run's task and closes the run. */
+export interface KanbanRunTerminateResult {
+  ok: true;
+  run_id: number;
+  task_id: string;
+}
+
+/** `POST /tasks/{id}/reclaim`. */
+export interface KanbanReclaimResult {
+  ok: true;
+  task_id: string;
+}
+
+/** `POST /tasks/{id}/reassign`. */
+export interface KanbanReassignResult {
+  ok: true;
+  task_id: string;
+  assignee: string | null;
+}
+
+/** `POST /tasks/{id}/specify` — non-OK is a 200 with the inline reason. */
+export interface KanbanSpecifyResult {
+  ok: boolean;
+  task_id: string;
+  reason: string;
+  new_title: string | null;
+}
+
+/** `POST /tasks/{id}/decompose` — non-OK is a 200 with the inline reason. */
+export interface KanbanDecomposeResult {
+  ok: boolean;
+  task_id: string;
+  reason: string;
+  fanout: boolean;
+  child_ids: string[];
+  new_title: string | null;
+}
+
+/** `POST /estimate` and `POST /tasks/{id}/estimate` — rough auxiliary-model estimate (never dollars). */
+export interface KanbanTaskEstimate {
+  ok: boolean;
+  reason?: string | null;
+  est_tokens?: number;
+  complexity?: 'S' | 'M' | 'L' | null;
+  rationale?: string | null;
+  model?: string | null;
+}
+
+/** `GET /tasks/{id}/log` — worker stdout/stderr tail (missing file => exists false). */
+export interface KanbanWorkerLog {
+  task_id: string;
+  path: string;
+  exists: boolean;
+  size_bytes: number;
+  content: string;
+  truncated: boolean;
 }
 
 export interface KanbanComment {

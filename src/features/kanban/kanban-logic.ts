@@ -769,6 +769,14 @@ export function conflictText(conflict: KanbanConflictDetail, workflow?: KanbanWo
     case 'reassign-running':
       head = '実行中のタスクの担当は変更できません。';
       break;
+    case 'reclaim-refused':
+      head = /^cannot terminate run /.test(conflict.raw ?? '')
+        ? '実行を停止できませんでした。タスクはすでに実行中ではありません。'
+        : '実行権を回収できませんでした。タスクはすでに実行中ではありません。';
+      break;
+    case 'run-ended':
+      head = 'この実行はすでに終了しています。';
+      break;
     default:
       head = conflict.raw ? `操作できませんでした。${conflict.raw}` : '操作できませんでした。';
   }

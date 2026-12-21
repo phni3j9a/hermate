@@ -4,9 +4,12 @@
 // runs unchanged against the offline demo (no network, resets with each DemoBackend).
 import { buildScheduleBlockReason, parseScheduledMarker } from '../kanban/schedule';
 import type {
-  KanbanAssignee, KanbanAttachment, KanbanBoard, KanbanBoardMeta, KanbanBoardsResponse,
-  KanbanChildResult, KanbanComment, KanbanEvent, KanbanLinkTask, KanbanModelProvider, KanbanOrchestration,
-  KanbanProfile, KanbanProject, KanbanRun, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+  KanbanActiveWorker, KanbanActiveWorkersResult, KanbanAssignee, KanbanAttachment, KanbanBoard,
+  KanbanBoardMeta, KanbanBoardsResponse, KanbanChildResult, KanbanComment, KanbanDecomposeResult,
+  KanbanDiagnostic, KanbanDiagnosticsResult, KanbanEvent, KanbanLinkTask, KanbanModelProvider,
+  KanbanOrchestration, KanbanProfile, KanbanProject, KanbanReassignResult, KanbanReclaimResult,
+  KanbanRun, KanbanRunInspect, KanbanRunTerminateResult, KanbanSpecifyResult, KanbanTask,
+  KanbanTaskDetail, KanbanTaskDiagnostics, KanbanTaskEstimate, KanbanWorkerLog, KanbanWorkflow,
 } from '../kanban/types';
 import { DEFAULT_WORKFLOW, fallbackWorkflow } from '../kanban/workflow';
 import { bots, now } from './data';
@@ -18,6 +21,8 @@ const KANBAN_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 const DEFAULT_ATTACHMENT_AUTHOR = 'demo';
 const REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const;
 const BOARD_SLUG_RE = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
+const SEVERITY_ORDER = ['warning', 'error', 'critical'] as const;
+const FAILURE_OUTCOMES = new Set(['spawn_failed', 'timed_out', 'crashed']);
 
 const httpError = (status: number, detail: string) =>
   Object.assign(Error(`HTTP ${status}`), { status, detail });
@@ -49,6 +54,8 @@ interface BoardState {
   attachmentFiles: Map<number, Uint8Array<ArrayBuffer>>;
   links: LinkEdge[];
   runs: KanbanRun[];
+  /** Worker stdout/stderr log per task id (absent = log file never created). */
+  logs: Map<string, string>;
   nextComment: number;
   nextEvent: number;
   nextAttachment: number;
@@ -265,6 +272,19 @@ const nowSec = () => now();
 const trimOrNull = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
 const substantive = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+const optionalBodyString = (body: Record<string, unknown>, key: string): string | null => {
+  const raw = body[key];
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string') throw httpError(400, `${key} must be a string`);
+  return raw;
+};
+const severityRank = (severity: string): number =>
+  SEVERITY_ORDER.indexOf(severity as (typeof SEVERITY_ORDER)[number]);
+const severityAtOrAbove = (severity: string, threshold: string): boolean => {
+  const have = severityRank(severity);
+  const need = severityRank(threshold);
+  return have >= 0 && need >= 0 && have >= need;
+};
 const pyRepr = (value: string) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const firstLine = (value: string | null | undefined, max = 400) => {
   if (!value) return null;
@@ -336,7 +356,7 @@ function makeTask(p: Partial<KanbanTask> & { id: string; title: string; status: 
 function blankBoard(meta: BoardMetaCore): BoardState {
   return {
     meta, tasks: new Map(), comments: [], events: [], attachments: [], attachmentFiles: new Map(), links: [], runs: [],
-    nextComment: 1, nextEvent: 1, nextAttachment: 1, nextRun: 1, nextTask: 0x10000000,
+    logs: new Map(), nextComment: 1, nextEvent: 1, nextAttachment: 1, nextRun: 1, nextTask: 0x10000000,
   };
 }
 
@@ -400,6 +420,35 @@ export class DemoKanban {
         this.resolveBoard(params.get('board'));
         return json({ spawned: [], reclaimed: 0, promoted: 0 });
       }
+      if (path === '/diagnostics') {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        return json(this.listDiagnostics(this.resolveBoard(params.get('board')), params.get('severity')));
+      }
+      if (path === '/workers/active') {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        return json(this.listActiveWorkers(this.resolveBoard(params.get('board'))));
+      }
+      if (path === '/estimate') {
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        return json(this.estimateFromText(this.parseBody(init)));
+      }
+      const runActionRoute = /^\/runs\/([^/]+)\/(inspect|terminate)$/.exec(path);
+      if (runActionRoute) {
+        const board = this.resolveBoard(params.get('board'));
+        const runId = this.parseRunId(runActionRoute[1]);
+        if (runActionRoute[2] === 'inspect') {
+          if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+          return json(this.inspectRun(board, runId));
+        }
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        return json(this.terminateRunApi(board, runId, this.parseBody(init)));
+      }
+      const runRoute = /^\/runs\/([^/]+)$/.exec(path);
+      if (runRoute) {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        const board = this.resolveBoard(params.get('board'));
+        return json({ run: this.requireRun(board, this.parseRunId(runRoute[1])) });
+      }
       if (path === '/tasks') {
         if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
         return json(this.createTask(this.resolveBoard(params.get('board')), this.parseBody(init)));
@@ -441,6 +490,33 @@ export class DemoKanban {
         const board = this.resolveBoard(params.get('board'));
         const taskId = this.decodeSegment(taskCommentRoute[1]);
         return json(this.addCommentApi(board, taskId, this.parseBody(init)));
+      }
+      const taskLogRoute = /^\/tasks\/([^/]+)\/log$/.exec(path);
+      if (taskLogRoute) {
+        if (method !== 'GET') throw httpError(405, 'Method Not Allowed');
+        const board = this.resolveBoard(params.get('board'));
+        return json(this.getTaskLog(board, this.decodeSegment(taskLogRoute[1]), params));
+      }
+      const taskEstimateRoute = /^\/tasks\/([^/]+)\/estimate$/.exec(path);
+      if (taskEstimateRoute) {
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        const board = this.resolveBoard(params.get('board'));
+        const taskId = this.decodeSegment(taskEstimateRoute[1]);
+        const task = board.tasks.get(taskId);
+        if (!task) throw httpError(404, `task ${taskId} not found`);
+        return json(this.estimateTaskRecord(task));
+      }
+      const taskActionRoute = /^\/tasks\/([^/]+)\/(reclaim|specify|reassign|decompose)$/.exec(path);
+      if (taskActionRoute) {
+        if (method !== 'POST') throw httpError(405, 'Method Not Allowed');
+        const board = this.resolveBoard(params.get('board'));
+        const taskId = this.decodeSegment(taskActionRoute[1]);
+        const body = this.parseBody(init);
+        const action = taskActionRoute[2];
+        if (action === 'reclaim') return json(this.reclaimTaskApi(board, taskId, body));
+        if (action === 'specify') return json(this.specifyTaskApi(board, taskId, body));
+        if (action === 'reassign') return json(this.reassignTaskApi(board, taskId, body));
+        return json(this.decomposeTaskApi(board, taskId, body));
       }
       const taskRoute = /^\/tasks\/([^/]+)$/.exec(path);
       if (taskRoute) {
@@ -700,8 +776,11 @@ export class DemoKanban {
       if (stateType === 'outcome') return run.outcome === stateName;
       return true;
     }).sort((a, b) => a.started_at - b.started_at || a.id - b.id);
+    const view = this.taskView(board, task, false);
+    const diagnostics = this.diagnosticsForTask(board, task, nowSec());
+    if (diagnostics.length) view.diagnostics = diagnostics;
     return {
-      task: this.taskView(board, task, false),
+      task: view,
       comments: board.comments.filter((c) => c.task_id === taskId).sort((a, b) => a.id - b.id),
       events: board.events.filter((e) => e.task_id === taskId).sort((a, b) => a.id - b.id),
       attachments: board.attachments.filter((a) => a.task_id === taskId).sort((a, b) => a.id - b.id),
@@ -710,6 +789,485 @@ export class DemoKanban {
       child_results: childResults,
       runs,
     };
+  }
+
+  // ---------------------------------------------------------------- Phase 3: diagnostics / workers / runs / logs / actions / estimate
+
+  private parseRunId(raw: string): number {
+    const value = this.decodeSegment(raw);
+    if (!/^-?\d+$/.test(value)) throw httpError(422, 'run_id must be an integer');
+    return Number(value);
+  }
+
+  private requireRun(board: BoardState, runId: number): KanbanRun {
+    const run = board.runs.find((row) => row.id === runId);
+    if (!run) throw httpError(404, `run ${runId} not found`);
+    return run;
+  }
+
+  private listActiveWorkers(board: BoardState): KanbanActiveWorkersResult {
+    const rows = board.runs
+      .filter((run) => run.ended_at === null && run.worker_pid !== null)
+      .map((run) => ({ run, task: board.tasks.get(run.task_id) }))
+      .filter((entry): entry is { run: KanbanRun; task: KanbanTask } => !!entry.task && entry.task.status === 'running')
+      .sort((a, b) => a.run.started_at - b.run.started_at || a.run.id - b.run.id);
+    const workers: KanbanActiveWorker[] = rows.map(({ run, task }) => ({
+      run_id: run.id, task_id: run.task_id, task_title: task.title, task_status: task.status,
+      task_assignee: task.assignee, profile: run.profile, worker_pid: run.worker_pid,
+      started_at: run.started_at, claim_lock: run.claim_lock, claim_expires: run.claim_expires,
+      last_heartbeat_at: run.last_heartbeat_at, max_runtime_seconds: run.max_runtime_seconds,
+    }));
+    return { workers, count: workers.length, checked_at: nowSec() };
+  }
+
+  private inspectRun(board: BoardState, runId: number): KanbanRunInspect {
+    const run = this.requireRun(board, runId);
+    if (run.ended_at !== null) return { run_id: runId, alive: false, reason: 'run already ended' };
+    if (run.worker_pid === null) return { run_id: runId, alive: false, reason: 'no worker_pid recorded' };
+    const pid = run.worker_pid;
+    return {
+      run_id: runId, alive: true, pid,
+      cpu_percent: 12.5,
+      memory_rss_bytes: 188_743_680,
+      memory_vms_bytes: 524_288_000,
+      num_threads: 6,
+      num_fds: 19,
+      status: 'sleeping',
+      create_time: run.started_at,
+      cmdline: ['hermes', 'kanban', 'worker', '--task', run.task_id, '--profile', run.profile ?? 'default'],
+    };
+  }
+
+  private getTaskLog(board: BoardState, taskId: string, params: URLSearchParams): KanbanWorkerLog {
+    if (!board.tasks.has(taskId)) throw httpError(404, `task ${taskId} not found`);
+    const rawTail = params.get('tail');
+    let tail: number | null = null;
+    if (rawTail !== null) {
+      if (!/^\d+$/.test(rawTail)) throw httpError(422, 'tail must be an integer');
+      tail = Number(rawTail);
+      if (tail < 1 || tail > 2_000_000) throw httpError(422, 'tail must be between 1 and 2000000');
+    }
+    const path = `/demo/kanban/${board.meta.slug}/logs/${taskId}.log`;
+    const text = board.logs.get(taskId);
+    if (text === undefined) {
+      return { task_id: taskId, path, exists: false, size_bytes: 0, content: '', truncated: false };
+    }
+    const bytes = new TextEncoder().encode(text);
+    const size = bytes.byteLength;
+    let content = text;
+    if (tail !== null && size > tail) {
+      const window = new TextDecoder().decode(bytes.slice(size - tail));
+      const newline = window.indexOf('\n');
+      content = newline >= 0 ? window.slice(newline + 1) : window;
+    }
+    return {
+      task_id: taskId, path, exists: true, size_bytes: size, content,
+      truncated: tail !== null && size > tail,
+    };
+  }
+
+  private diagnosticsForTask(board: BoardState, task: KanbanTask, at: number): KanbanDiagnostic[] {
+    const out: KanbanDiagnostic[] = [];
+
+    if (task.status === 'triage' && !task.assignee) {
+      const ts = task.created_at ?? at;
+      out.push({
+        kind: 'unassigned', severity: 'warning',
+        title: '担当者が未割り当てのトリアージタスクです',
+        detail: 'トリアージのまま担当プロファイルが決まっていません。担当を割り当てるか、仕様化・タスク分解で先へ進めてください。',
+        actions: [
+          { kind: 'reassign', label: '担当を割り当てる', payload: { current_assignee: null }, suggested: true },
+          {
+            kind: 'cli_hint', label: `CLI で割り当て: hermes kanban reassign ${task.id} <profile>`,
+            payload: { command: `hermes kanban reassign ${task.id} <profile>` },
+          },
+        ],
+        count: 1, first_seen_at: ts, last_seen_at: ts, run_id: null,
+        data: { status: 'triage', assignee: null },
+      });
+    }
+
+    if (task.status === 'blocked') {
+      const blockedEvent = [...board.events].reverse()
+        .find((event) => event.task_id === task.id && event.kind === 'blocked');
+      const reason = typeof blockedEvent?.payload?.reason === 'string' ? blockedEvent.payload.reason : null;
+      const ts = blockedEvent?.created_at ?? task.created_at ?? at;
+      out.push({
+        kind: 'blocked', severity: 'warning',
+        title: task.block_kind === 'needs_input' ? '入力待ちでブロックされています' : 'ブロックされています',
+        detail: reason ? `ブロック理由: ${reason}` : 'ブロック中のタスクです。理由を確認して対応してください。',
+        actions: [
+          { kind: 'comment', label: 'コメントで回答する', payload: {}, suggested: true },
+          { kind: 'unblock', label: 'ブロックを解除する', payload: {} },
+        ],
+        count: 1, first_seen_at: ts, last_seen_at: ts, run_id: null,
+        data: {
+          block_kind: task.block_kind ?? null, block_recurrences: task.block_recurrences ?? 0, reason,
+        },
+      });
+    }
+
+    const failures = task.consecutive_failures ?? 0;
+    if (task.status !== 'done' && task.status !== 'archived' && task.status !== 'running' && failures >= 2) {
+      const failedRun = [...board.runs].reverse()
+        .find((run) => run.task_id === task.id && FAILURE_OUTCOMES.has(run.outcome ?? ''));
+      const lastError = task.last_failure_error ?? failedRun?.error ?? null;
+      const outcome = failedRun?.outcome ?? null;
+      const ts = failedRun?.ended_at ?? failedRun?.started_at ?? task.created_at ?? at;
+      out.push({
+        kind: 'repeated_failures', severity: failures >= 4 ? 'critical' : 'error',
+        title: `エージェントが ${failures} 回連続で失敗しました`,
+        detail: lastError
+          ? `このタスクは ${failures} 回連続で失敗しています。直近のエラー: ${lastError}`
+          : `このタスクは ${failures} 回連続で失敗しています。ログを確認してください。`,
+        actions: [
+          {
+            kind: 'cli_hint', label: `ログ確認: hermes kanban log ${task.id}`,
+            payload: { command: `hermes kanban log ${task.id}` }, suggested: true,
+          },
+          { kind: 'reassign', label: '別のプロファイルに再割当', payload: { reclaim_first: false } },
+        ],
+        count: failures, first_seen_at: ts, last_seen_at: ts, run_id: failedRun?.id ?? null,
+        data: {
+          consecutive_failures: failures, most_recent_outcome: outcome, last_error: lastError,
+          failure_threshold: 2, failure_limit: 2,
+        },
+      });
+    }
+
+    if (task.status === 'ready' && task.assignee && !task.claim_lock) {
+      const resetEvent = [...board.events].reverse().find((event) => event.task_id === task.id
+        && ['created', 'promoted', 'reclaimed', 'unblocked'].includes(event.kind));
+      const since = resetEvent && resetEvent.kind !== 'created'
+        ? resetEvent.created_at
+        : task.created_at ?? resetEvent?.created_at ?? at;
+      const ageSeconds = Math.max(0, at - since);
+      const threshold = 30 * 60;
+      if (ageSeconds >= threshold) {
+        const ageLabel = ageSeconds >= 3600 ? `${(ageSeconds / 3600).toFixed(1)}h` : `${Math.floor(ageSeconds / 60)}m`;
+        const severity = ageSeconds >= threshold * 6 ? 'critical' : ageSeconds >= threshold * 2 ? 'error' : 'warning';
+        out.push({
+          kind: 'stranded_in_ready', severity,
+          title: `ready のまま ${ageLabel} ワーカーがありません`,
+          detail: `このタスクは ${ageLabel} 前から ready ですが、まだ誰も処理を開始していません。担当プロファイルが正しいか、ワーカーが動いているか確認してください。`,
+          actions: [
+            {
+              kind: 'reassign', label: '別のワーカーに再割当',
+              payload: { current_assignee: task.assignee }, suggested: true,
+            },
+            {
+              kind: 'cli_hint', label: 'ディスパッチャを確認: hermes kanban diagnostics',
+              payload: { command: 'hermes kanban diagnostics' },
+            },
+          ],
+          count: 1, first_seen_at: since, last_seen_at: since, run_id: null,
+          data: {
+            ready_since: since, age_seconds: Math.trunc(ageSeconds),
+            assignee: task.assignee, threshold_seconds: threshold,
+          },
+        });
+      }
+    }
+
+    if (task.status === 'running' && task.claim_expires != null) {
+      const expiredSeconds = at - task.claim_expires;
+      const grace = 60 * 60;
+      const heartbeatStale = task.last_heartbeat_at == null || at - task.last_heartbeat_at > grace;
+      if (expiredSeconds >= grace && heartbeatStale) {
+        const ageLabel = expiredSeconds >= 3600
+          ? `${(expiredSeconds / 3600).toFixed(1)}h` : `${Math.trunc(expiredSeconds / 60)}m`;
+        const severity = expiredSeconds >= grace * 6 ? 'critical' : expiredSeconds >= grace * 2 ? 'error' : 'warning';
+        const pids = task.worker_pid ? [task.worker_pid] : [];
+        out.push({
+          kind: 'stale_running', severity,
+          title: `実行中のままクレーム期限切れから ${ageLabel} 経過し、生存ワーカーがいません`,
+          detail: `クレームの有効期限が ${ageLabel} 前に切れ、心拍も届いていません。ログを確認してから実行を回収してください。`,
+          actions: [
+            { kind: 'reclaim', label: '実行権を回収する', payload: {}, suggested: true },
+            {
+              kind: 'cli_hint', label: `CLI で回収: hermes kanban reclaim ${task.id}`,
+              payload: { command: `hermes kanban reclaim ${task.id}` },
+            },
+          ],
+          count: 1, first_seen_at: task.claim_expires, last_seen_at: task.claim_expires, run_id: task.current_run_id ?? null,
+          data: {
+            claim_expires: task.claim_expires, expired_seconds: Math.trunc(expiredSeconds),
+            recorded_pids: pids, last_heartbeat_at: task.last_heartbeat_at, grace_seconds: grace,
+          },
+        });
+      }
+    }
+
+    out.sort((a, b) => severityRank(b.severity) - severityRank(a.severity) || b.last_seen_at - a.last_seen_at);
+    return out;
+  }
+
+  private listDiagnostics(board: BoardState, severity: string | null): KanbanDiagnosticsResult {
+    const at = nowSec();
+    const rows: KanbanTaskDiagnostics[] = [];
+    for (const task of board.tasks.values()) {
+      if (task.status === 'archived') continue;
+      let diags = this.diagnosticsForTask(board, task, at);
+      if (!diags.length) continue;
+      if (severity) diags = diags.filter((diag) => severityAtOrAbove(diag.severity, severity));
+      if (!diags.length) continue;
+      rows.push({
+        task_id: task.id, task_title: task.title, task_status: task.status,
+        task_assignee: task.assignee, diagnostics: diags,
+      });
+    }
+    rows.sort((a, b) => {
+      const sa = severityRank(a.diagnostics[0]?.severity ?? '');
+      const sb = severityRank(b.diagnostics[0]?.severity ?? '');
+      if (sa !== sb) return sb - sa;
+      return (b.diagnostics[0]?.last_seen_at ?? 0) - (a.diagnostics[0]?.last_seen_at ?? 0);
+    });
+    return { diagnostics: rows, count: rows.reduce((sum, row) => sum + row.diagnostics.length, 0) };
+  }
+
+  private buildEstimate(title: string, body: string | null): KanbanTaskEstimate {
+    if (!title.trim()) return { ok: false, reason: 'a title is required to estimate' };
+    const text = `${title.trim()}\n${(body ?? '').trim()}`;
+    const lines = text.split(/\r?\n/).filter((line) => line.trim()).length;
+    let complexity: 'S' | 'M' | 'L';
+    let est_tokens: number;
+    let rationale: string;
+    if (text.length <= 120 && lines <= 3) {
+      complexity = 'S';
+      est_tokens = 6000;
+      rationale = '短い単発の作業なので小規模と見積もりました。';
+    } else if (text.length <= 600 && lines <= 12) {
+      complexity = 'M';
+      est_tokens = 28000;
+      rationale = '複数ファイルの確認と編集が必要な中規模の作業です。';
+    } else {
+      complexity = 'L';
+      est_tokens = 84000;
+      rationale = '広い範囲の調査と複数の手順が必要な大規模な作業です。';
+    }
+    return { ok: true, est_tokens, complexity, rationale, model: 'demo-estimator' };
+  }
+
+  private estimateFromText(input: Record<string, unknown>): KanbanTaskEstimate {
+    const rawTitle = input.title;
+    if (rawTitle !== undefined && rawTitle !== null && typeof rawTitle !== 'string') {
+      throw httpError(400, 'title must be a string');
+    }
+    const rawBody = input.body;
+    if (rawBody !== undefined && rawBody !== null && typeof rawBody !== 'string') {
+      throw httpError(400, 'body must be a string');
+    }
+    return this.buildEstimate(typeof rawTitle === 'string' ? rawTitle : '', typeof rawBody === 'string' ? rawBody : null);
+  }
+
+  private estimateTaskRecord(task: KanbanTask): KanbanTaskEstimate {
+    return this.buildEstimate(task.title, task.body);
+  }
+
+  private retryStatusForRun(board: BoardState, task: KanbanTask): string {
+    const runId = task.current_run_id;
+    if (runId == null) return 'ready';
+    const claimed = [...board.events].reverse()
+      .find((event) => event.task_id === task.id && event.kind === 'claimed' && event.run_id === runId);
+    return claimed?.payload?.source_status === 'review' ? 'review' : 'ready';
+  }
+
+  private reclaimOnBoard(board: BoardState, taskId: string, reason: string | null): { ok: boolean } {
+    const task = board.tasks.get(taskId);
+    if (!task) return { ok: false };
+    if (task.status !== 'running' && task.claim_lock === null) return { ok: false };
+    if (!['running', 'ready', 'blocked'].includes(task.status)) return { ok: false };
+    const prevLock = task.claim_lock;
+    const retryStatus = this.retryStatusForRun(board, task);
+    const eventRunId = task.current_run_id ?? null;
+    const active = eventRunId != null
+      ? board.runs.find((run) => run.id === eventRunId && run.task_id === taskId && run.ended_at === null)
+      : undefined;
+    const pid = task.worker_pid ?? null;
+    const hostLocal = pid !== null && !!prevLock;
+    const termination = {
+      prev_pid: pid, host_local: hostLocal, termination_attempted: hostLocal, terminated: hostLocal, sigkill: false,
+    };
+    task.status = retryStatus;
+    task.claim_lock = null;
+    task.claim_expires = null;
+    task.worker_pid = null;
+    task.current_run_id = null;
+    task.consecutive_failures = 0;
+    task.last_failure_error = null;
+    if (active) {
+      active.ended_at = nowSec();
+      active.status = 'reclaimed';
+      active.outcome = 'reclaimed';
+      active.summary = null;
+      active.error = reason ? `manual_reclaim: ${reason}` : `manual_reclaim lock=${prevLock ?? 'None'}`;
+      active.metadata = termination;
+      active.claim_expires = null;
+    }
+    this.appendEvent(board, taskId, 'reclaimed', {
+      manual: true, reason, prev_lock: prevLock, retry_status: retryStatus, ...termination,
+    }, eventRunId);
+    return { ok: true };
+  }
+
+  private reclaimTaskApi(board: BoardState, taskId: string, body: Record<string, unknown>): KanbanReclaimResult {
+    const reason = optionalBodyString(body, 'reason');
+    if (!this.reclaimOnBoard(board, taskId, reason).ok) {
+      throw httpError(409, `cannot reclaim ${taskId}: not in a claimable state (not running, or unknown id)`);
+    }
+    return { ok: true, task_id: taskId };
+  }
+
+  private terminateRunApi(board: BoardState, runId: number, body: Record<string, unknown>): KanbanRunTerminateResult {
+    const run = this.requireRun(board, runId);
+    if (run.ended_at !== null) throw httpError(409, `run ${runId} already ended`);
+    const reason = optionalBodyString(body, 'reason');
+    if (!this.reclaimOnBoard(board, run.task_id, reason).ok) {
+      throw httpError(409, `cannot terminate run ${runId}: task ${run.task_id} is no longer in a reclaimable state`);
+    }
+    return { ok: true, run_id: runId, task_id: run.task_id };
+  }
+
+  private specificationFor(task: KanbanTask): { title: string; body: string } {
+    const title = task.title.trim();
+    const existing = (task.body ?? '').trim();
+    return {
+      title,
+      body: [
+        '## 目的',
+        `${title} を実現する。`,
+        '',
+        '## 背景・詳細',
+        existing || '（元のメモなし）',
+        '',
+        '## 完了条件',
+        '- 内容を確認し、関係者に共有する',
+      ].join('\n'),
+    };
+  }
+
+  private specifyTaskApi(board: BoardState, taskId: string, body: Record<string, unknown>): KanbanSpecifyResult {
+    const author = optionalBodyString(body, 'author')?.trim() || DEFAULT_ATTACHMENT_AUTHOR;
+    const task = board.tasks.get(taskId);
+    if (!task) return { ok: false, task_id: taskId, reason: 'unknown task id', new_title: null };
+    if (task.status !== 'triage') {
+      return {
+        ok: false, task_id: taskId, reason: `task is not in triage (status=${pyRepr(task.status)})`, new_title: null,
+      };
+    }
+    const spec = this.specificationFor(task);
+    const changed: string[] = [];
+    if (spec.title !== task.title) {
+      task.title = spec.title;
+      changed.push('title');
+    }
+    if (spec.body !== (task.body ?? '')) {
+      task.body = spec.body;
+      changed.push('body');
+    }
+    task.status = 'todo';
+    if (changed.length) {
+      this.addComment(board, taskId, author, `Specified — updated ${changed.join(', ')} and promoted to todo.`);
+    }
+    this.appendEvent(board, taskId, 'specified', changed.length ? { changed_fields: changed } : null);
+    this.recomputeReady(board);
+    return { ok: true, task_id: taskId, reason: 'specified', new_title: spec.title };
+  }
+
+  private reassignTaskApi(board: BoardState, taskId: string, body: Record<string, unknown>): KanbanReassignResult {
+    const profileRaw = optionalBodyString(body, 'profile');
+    const reclaimFirst = body.reclaim_first === true;
+    const reason = optionalBodyString(body, 'reason');
+    if (reclaimFirst) this.reclaimOnBoard(board, taskId, reason || 'reassign');
+    const task = board.tasks.get(taskId);
+    if (!task || (task.status === 'running' && task.claim_lock !== null)) {
+      throw httpError(409, `cannot reassign ${taskId}: unknown id, or still running (pass reclaim_first=true to release the claim first)`);
+    }
+    const target = profileRaw ? canonicalAssignee(profileRaw) : null;
+    const from = task.assignee;
+    if (from !== target) {
+      task.assignee = target;
+      task.consecutive_failures = 0;
+      task.last_failure_error = null;
+    } else {
+      task.assignee = target;
+    }
+    this.appendEvent(board, task.id, 'assigned', { assignee: target, from });
+    return { ok: true, task_id: taskId, assignee: profileRaw || null };
+  }
+
+  private decomposeTaskApi(board: BoardState, taskId: string, body: Record<string, unknown>): KanbanDecomposeResult {
+    const author = optionalBodyString(body, 'author')?.trim() || DEFAULT_ATTACHMENT_AUTHOR;
+    const task = board.tasks.get(taskId);
+    if (!task) return { ok: false, task_id: taskId, reason: 'unknown task id', fanout: false, child_ids: [], new_title: null };
+    if (task.status !== 'triage') {
+      return {
+        ok: false, task_id: taskId, reason: `task is not in triage (status=${pyRepr(task.status)})`,
+        fanout: false, child_ids: [], new_title: null,
+      };
+    }
+    if (board.events.some((event) => event.task_id === taskId && event.kind === 'decomposed')) {
+      return {
+        ok: false, task_id: taskId, reason: 'task already decomposed or moved out of triage',
+        fanout: false, child_ids: [], new_title: null,
+      };
+    }
+    const rootTitle = task.title.trim();
+    const specs: Array<{ title: string; body: string; parents: number[] }> = [
+      { title: `${rootTitle} — 下調べ`, body: `${rootTitle}に必要な情報を集め、方針をメモにまとめる。`, parents: [] },
+      { title: `${rootTitle} — 作業`, body: `下調べのメモをもとに、${rootTitle}を進める。`, parents: [0] },
+      { title: `${rootTitle} — 確認`, body: `作業の結果を確認し、抜けや誤りがないか見直す。`, parents: [1] },
+    ];
+    const assignee = task.assignee ?? this.activeProfileName();
+    const rootKind = task.workspace_kind || 'scratch';
+    const at = nowSec();
+    const childIds: string[] = [];
+    for (const spec of specs) {
+      const id = this.allocateTaskId(board);
+      const childKind = rootKind;
+      const childPath = childKind === 'worktree' ? null : task.workspace_path ?? null;
+      board.tasks.set(id, makeTask({
+        id, title: spec.title, body: spec.body, assignee, status: 'todo', priority: 0,
+        tenant: task.tenant, created_by: author, created_at: at,
+        workspace_kind: childKind, workspace_path: childPath,
+      }));
+      childIds.push(id);
+      this.appendEvent(board, id, 'created', { by: author, from_decompose_of: taskId });
+    }
+    specs.forEach((spec, idx) => {
+      for (const pIdx of spec.parents) {
+        const parentId = childIds[pIdx];
+        const childId = childIds[idx];
+        if (!parentId || !childId || parentId === childId) continue;
+        if (!board.links.some((edge) => edge.parent === parentId && edge.child === childId)) {
+          board.links.push({ parent: parentId, child: childId });
+        }
+        this.appendEvent(board, childId, 'linked', { parent: parentId, child: childId });
+      }
+    });
+    for (const childId of childIds) {
+      if (!board.links.some((edge) => edge.parent === childId && edge.child === taskId)) {
+        board.links.push({ parent: childId, child: taskId });
+      }
+    }
+    task.status = 'todo';
+    task.assignee = assignee;
+    this.addComment(board, taskId, author, `Decomposed into ${childIds.join(', ')}. Root will wake when all children complete.`, at);
+    this.appendEvent(board, taskId, 'decomposed', { child_ids: childIds, root_assignee: assignee });
+    this.recomputeReady(board);
+    return {
+      ok: true, task_id: taskId, reason: `decomposed into ${childIds.length} children`,
+      fanout: true, child_ids: childIds, new_title: null,
+    };
+  }
+
+  private allocateTaskId(board: BoardState): string {
+    return `t_${(++board.nextTask).toString(16).padStart(8, '0')}`;
+  }
+
+  private activeProfileName(): string {
+    const rows = this.profileRows();
+    return rows.find((row) => row.is_default)?.name ?? rows[0]?.name ?? 'default';
   }
 
   // ---------------------------------------------------------------- comments / links / attachments API
@@ -1032,7 +1590,7 @@ export class DemoKanban {
     else status = 'ready';
 
     const tenant = tenantInput ?? parentTasks.find((p) => p.tenant)?.tenant ?? null;
-    const taskId = `t_${(++board.nextTask).toString(16).padStart(8, '0')}`;
+    const taskId = this.allocateTaskId(board);
     const task = makeTask({
       id: taskId, title, body: typeof input.body === 'string' ? input.body : null,
       assignee, status, priority, tenant, created_by: 'demo', created_at: nowAt,
@@ -1363,6 +1921,7 @@ export class DemoKanban {
     board.attachments = board.attachments.filter((a) => a.task_id !== taskId);
     board.runs = board.runs.filter((r) => r.task_id !== taskId);
     board.links = board.links.filter((l) => l.parent !== taskId && l.child !== taskId);
+    board.logs.delete(taskId);
     this.recomputeReady(board);
   }
 
@@ -1475,16 +2034,34 @@ export class DemoKanban {
     this.appendEvent(defaultBoard, runningId, 'created', { assignee: 'research-bot', status: 'ready', parents: [], tenant: '観測所', workspace_kind: 'dir', workspace_path: '/demo/worktrees/t_f6a7b8c9' });
     this.appendEvent(defaultBoard, runningId, 'claimed', { profile: 'research-bot', source_status: 'ready' }, runningRun.id);
     this.addComment(defaultBoard, runningId, 'リサーチ係', '冷却温度は -18℃ で安定しています。星像のチェックを続けます。', at - 120);
+    defaultBoard.logs.set(runningId, [
+      `[${new Date((at - 600) * 1000).toISOString().slice(11, 19)}] worker claimed ${runningId} (profile=research-bot)`,
+      `[${new Date((at - 598) * 1000).toISOString().slice(11, 19)}] workspace /demo/worktrees/t_f6a7b8c9 ready`,
+      `[${new Date((at - 590) * 1000).toISOString().slice(11, 19)}] 冷却温度を確認: -18℃（安定）`,
+      `[${new Date((at - 586) * 1000).toISOString().slice(11, 19)}] 外気温: -34℃`,
+      `[${new Date((at - 580) * 1000).toISOString().slice(11, 19)}] 星像チェックを開始: 月面望遠鏡 20cm`,
+      `[${new Date((at - 560) * 1000).toISOString().slice(11, 19)}] 星像のゆがみ: 0.4 秒角`,
+      `[${new Date((at - 540) * 1000).toISOString().slice(11, 19)}] 観測メモを更新中…`,
+    ].join('\n') + '\n');
 
     const blockedId = 't_a7b8c9d0';
     const blockedReason = '月面ホールの貸出時間を確認してください（22時まで利用可か、当日の当番は誰か）';
+    const blockedError = 'worker exited with code 137 (SIGKILL): memory limit reached while rendering the star chart';
     defaultBoard.tasks.set(blockedId, makeTask({
       id: blockedId, title: '星見会の会場予約', status: 'blocked',
       body: '星見会を開くための月面ホールの予約を確認する。\n\n- 21:30 から片付けができるか\n- 人数分の椅子と星図を用意できるか',
       assignee: 'default', priority: 3, tenant: '基地', created_by: 'ルナ',
-      created_at: at - 14400, block_kind: 'needs_input', block_recurrences: 1,
+      created_at: at - 14400, started_at: at - 7200, block_kind: 'needs_input', block_recurrences: 1,
+      consecutive_failures: 2, last_failure_error: blockedError,
     }));
     this.appendEvent(defaultBoard, blockedId, 'created', { assignee: 'default', status: 'ready', parents: [], tenant: '基地', workspace_kind: 'scratch' });
+    const failedRun = this.addRun(defaultBoard, blockedId, {
+      profile: 'default', status: 'failed', outcome: 'crashed', started_at: at - 7200, ended_at: at - 6900,
+      error: blockedError, metadata: { failures: 2, retry_status: 'ready' },
+    });
+    this.appendEvent(defaultBoard, blockedId, 'crashed', {
+      error: blockedError, failures: 2, retry_status: 'ready',
+    }, failedRun.id);
     const blockedRun = this.addRun(defaultBoard, blockedId, {
       profile: 'default', status: 'done', outcome: 'blocked', started_at: at - 6000, ended_at: at - 5700, summary: blockedReason,
     });
@@ -1492,6 +2069,12 @@ export class DemoKanban {
       reason: blockedReason, kind: 'needs_input', recurrences: 1, source_status: 'ready',
     }, blockedRun.id);
     this.addComment(defaultBoard, blockedId, 'ルナ', '月面ホールの担当者に、22時までの利用で大丈夫か確認しています。', at - 5400);
+    defaultBoard.logs.set(blockedId, [
+      `[${new Date((at - 7200) * 1000).toISOString().slice(11, 19)}] worker claimed ${blockedId} (profile=default)`,
+      `[${new Date((at - 7198) * 1000).toISOString().slice(11, 19)}] 星見会の会場予約を確認中`,
+      `[${new Date((at - 7180) * 1000).toISOString().slice(11, 19)}] 月面ホールの予約システムに接続しました`,
+      `[${new Date((at - 7160) * 1000).toISOString().slice(11, 19)}] ERROR: ${blockedError}`,
+    ].join('\n') + '\n');
 
     const doneId = 't_b8c9d0e1';
     defaultBoard.tasks.set(doneId, makeTask({
@@ -1509,6 +2092,12 @@ export class DemoKanban {
     this.appendEvent(defaultBoard, doneId, 'completed', {
       result_len: '第12号を基地のチャットと朝のたよりに配信しました。'.length, summary: '第12号を基地のチャットと朝のたよりに配信しました。',
     }, doneRun.id);
+    defaultBoard.logs.set(doneId, [
+      `[${new Date((at - 89500) * 1000).toISOString().slice(11, 19)}] worker claimed ${doneId} (profile=daily-helper)`,
+      `[${new Date((at - 89480) * 1000).toISOString().slice(11, 19)}] 第12号の下書きを読み込みました`,
+      `[${new Date((at - 89440) * 1000).toISOString().slice(11, 19)}] 朝の基地だよりを配信しました`,
+      `[${new Date((at - 89400) * 1000).toISOString().slice(11, 19)}] completed: 第12号を基地のチャットと朝のたよりに配信しました。`,
+    ].join('\n') + '\n');
     this.addComment(defaultBoard, doneId, 'おたより係', '朝のたよりに配信しました。', at - 86600);
     this.addComment(defaultBoard, doneId, 'ルナ', '読みやすくまとまっています。', at - 86000);
     this.addAttachment(defaultBoard, doneId, '基地だより第12号.md', 'text/markdown', [

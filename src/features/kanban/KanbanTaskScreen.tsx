@@ -18,7 +18,7 @@ import {
 } from '../../hermes/kanban/kanban-api';
 import { kanbanWritable } from '../../hermes/kanban/scope';
 import type {
-  KanbanAssignee, KanbanModelProvider, KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+  KanbanActiveWorker, KanbanAssignee, KanbanModelProvider, KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { DEFAULT_WORKFLOW, allowedTargets, canMove, normalizeWorkflow, stageLabel } from '../../hermes/kanban/workflow';
 import type { RootScreenProps } from '../../navigation/types';
@@ -36,10 +36,19 @@ import {
 } from './kanban-logic';
 import { BriefField, ChoiceRow, KanbanLoading, OptionChip, PriorityStepper, SectionTitle, StageChip, useAgentName } from './parts';
 import { StageMoveSheet } from './StageMoveSheet';
+import { findActiveWorker } from './kanban-phase3-logic';
+import { TaskActivity } from './TaskActivity';
 import { TaskAttachments } from './TaskAttachments';
 import { TaskChildResults } from './TaskChildResults';
 import { TaskComments } from './TaskComments';
+import { TaskDiagnostics } from './TaskDiagnostics';
+import { TaskEstimate } from './TaskEstimate';
+import { TaskExecutionControls } from './TaskExecutionControls';
 import { TaskLinks } from './TaskLinks';
+import { TaskLiveWorkerCard } from './TaskLiveWorker';
+import { TaskRuns } from './TaskRuns';
+import { TaskWorkerLog } from './TaskWorkerLog';
+import { useActiveWorkersPoll } from './use-active-workers-poll';
 import { useKanbanSync } from './use-kanban-sync';
 
 type LoadKind = 'loading' | 'ready' | 'unsupported' | 'auth' | 'error';
@@ -63,6 +72,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const [workflow, setWorkflow] = useState<KanbanWorkflow>(DEFAULT_WORKFLOW);
   const [profiles, setProfiles] = useState<KanbanProfile[]>([]);
   const [assignees, setAssignees] = useState<KanbanAssignee[]>([]);
+  const [activeWorkers, setActiveWorkers] = useState<KanbanActiveWorker[]>([]);
   const [state, setState] = useState<LoadKind>('loading');
   const [error, setError] = useState<KanbanError | null>(null);
   const [conflict, setConflict] = useState<KanbanConflict | null>(null);
@@ -101,16 +111,29 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const readOnly = guardReadOnly || !kanbanWritable(snap);
   const task = detail?.task ?? null;
 
+  // Refresh /workers/active every ~30 s while the task is running so heartbeat
+  // freshness stays current (WS sync ignores heartbeat frames).
+  const fetchWorkers = useCallback(
+    () => api.fetchActiveWorkers().then((res) => (Array.isArray(res?.workers) ? res.workers : [])),
+    [api],
+  );
+  const { invalidate: invalidateWorkersPoll } = useActiveWorkersPoll({
+    fetchWorkers,
+    enabled: connected && task?.status === 'running',
+    onWorkers: setActiveWorkers,
+  });
+
   const load = useCallback(async (isCurrent?: () => boolean) => {
     if (!connected) return;
     const n = ++seq.current;
     const valid = () => n === seq.current && (!isCurrent || isCurrent());
     try {
-      const [detailRes, workflowRes, profilesRes, assigneesRes] = await Promise.allSettled([
+      const [detailRes, workflowRes, profilesRes, assigneesRes, workersRes] = await Promise.allSettled([
         api.fetchTask(taskId),
         api.fetchWorkflow(),
         api.fetchProfiles(),
         api.fetchAssignees(),
+        api.fetchActiveWorkers(),
       ]);
       if (!valid()) return;
       if (detailRes.status === 'rejected') throw detailRes.reason;
@@ -119,6 +142,9 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
       setWorkflow(workflowRes.status === 'fulfilled' ? normalizeWorkflow(workflowRes.value) : DEFAULT_WORKFLOW);
       setProfiles(profilesRes.status === 'fulfilled' ? profilesRes.value : []);
       setAssignees(assigneesRes.status === 'fulfilled' ? assigneesRes.value : []);
+      setActiveWorkers(workersRes.status === 'fulfilled' && Array.isArray(workersRes.value?.workers)
+        ? workersRes.value.workers : []);
+      invalidateWorkersPoll();
       setError(null);
       setState('ready');
     } catch (e) {
@@ -140,7 +166,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         else setState('error');
       }
     }
-  }, [api, connected, taskId]);
+  }, [api, connected, taskId, invalidateWorkersPoll]);
 
   useEffect(() => {
     seq.current++;
@@ -151,6 +177,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     setWorkflow(DEFAULT_WORKFLOW);
     setProfiles([]);
     setAssignees([]);
+    setActiveWorkers([]);
     setConflict(null);
     setGuardReadOnly(false);
     setActionError(null);
@@ -165,7 +192,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     modelOptionsRef.current = null;
     setModelOptions(null);
     setModelOptionsError(null);
-  }, [taskId, board]);
+    invalidateWorkersPoll();
+  }, [taskId, board, invalidateWorkersPoll]);
 
   // One controller for the open task detail; while this screen is focused the
   // board underneath is blurred and holds no active socket/polling loop.
@@ -417,6 +445,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     const childrenCount = detail?.links?.children?.length ?? task.link_counts?.children ?? 0;
     const commentCount = detail?.comments?.length ?? task.comment_count ?? 0;
     const stages = stageLabel(task.status, workflow);
+    const activeWorker = task.status === 'running' ? findActiveWorker(activeWorkers, task.id) : null;
 
     body = (
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
@@ -454,6 +483,20 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             </View>
           </Card>
         ) : null}
+
+        <TaskDiagnostics
+          task={task}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          profiles={profiles}
+          assignees={assignees}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        {task.status === 'running' ? <TaskLiveWorkerCard worker={activeWorker} /> : null}
 
         <Card>
           <CardRow icon="arrow-left-right" label={canChangeStatus ? 'ステータスを変更' : 'ステータス'} value={stages}
@@ -496,6 +539,21 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
           <MetaRow label="添付" value={`${detail?.attachments?.length ?? task.attachment_count ?? 0} 件`} />
         </Card>
 
+        <TaskExecutionControls
+          task={task}
+          runs={detail?.runs ?? []}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          profiles={profiles}
+          assignees={assignees}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        <TaskEstimate taskId={task.id} title={task.title} body={task.body} readOnly={readOnly} api={api} />
+
         <View style={{ gap: 8, paddingHorizontal: 2 }}>
           <SectionTitle style={{ paddingHorizontal: 2 }}>説明</SectionTitle>
           {text ? (
@@ -504,6 +562,28 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>説明はありません。</Text>
           )}
         </View>
+
+        <TaskRuns
+          task={task}
+          runs={detail?.runs ?? []}
+          workflow={workflow}
+          readOnly={readOnly}
+          api={api}
+          onChanged={refreshDetail}
+          onWriteError={handleWriteError}
+          onToast={toast.show}
+        />
+
+        <TaskActivity taskId={task.id} events={detail?.events ?? []} />
+
+        <TaskWorkerLog
+          taskId={task.id}
+          taskStatus={task.status}
+          api={api}
+          workflow={workflow}
+          connected={connected}
+          onToast={toast.show}
+        />
 
         <TaskLinks
           task={task}

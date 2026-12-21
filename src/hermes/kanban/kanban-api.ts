@@ -10,10 +10,13 @@ import { safeName, saveOnly } from '../artifacts/refs';
 import { buildScheduleBlockReason } from './schedule';
 import { canCommentAndRequeue } from './workflow';
 import type {
-  KanbanAssignee, KanbanAttachment, KanbanAttachmentDeleteResult, KanbanAttachmentUploadResult,
-  KanbanAttachmentsResponse, KanbanBoard, KanbanBoardsResponse, KanbanCommentResult, KanbanDeleted,
+  KanbanActiveWorkersResult, KanbanAssignee, KanbanAttachment, KanbanAttachmentDeleteResult,
+  KanbanAttachmentUploadResult, KanbanAttachmentsResponse, KanbanBoard, KanbanBoardsResponse,
+  KanbanCommentResult, KanbanDecomposeResult, KanbanDeleted, KanbanDiagnosticsResult,
   KanbanDispatchResult, KanbanLinkDeleteResult, KanbanLinkResult, KanbanModelProvider, KanbanOrchestration,
-  KanbanProfile, KanbanProject, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
+  KanbanProfile, KanbanProject, KanbanReassignResult, KanbanReclaimResult, KanbanRun, KanbanRunInspect,
+  KanbanRunTerminateResult, KanbanSpecifyResult, KanbanTask, KanbanTaskDetail, KanbanTaskEstimate,
+  KanbanWorkerLog, KanbanWorkflow,
 } from './types';
 
 export type KanbanClient = Pick<HermesClient, 'getSnapshot' | 'requestJson'>
@@ -60,7 +63,9 @@ export class KanbanAuthError extends KanbanError {
   }
 }
 
-export type KanbanConflictReason = 'parents' | 'unsatisfied-parents' | 'transition' | 'reassign-running' | 'unknown';
+export type KanbanConflictReason =
+  | 'parents' | 'unsatisfied-parents' | 'transition' | 'reassign-running'
+  | 'reclaim-refused' | 'run-ended' | 'unknown';
 
 export interface KanbanConflictBlocker {
   id: string;
@@ -83,7 +88,11 @@ const unescapePy = (value: string) => value.replace(/\\(.)/g, '$1');
  * - `Cannot move to 'ready': blocked by parent(s) not done — 'Title' (id, status=todo), …`
  * - `cannot move <id> to 'done': unsatisfied parent dependencies: id (status), …; complete the parents first (done or archived)`
  * - `status transition to 'x' not valid from current state`
- * - `cannot reassign <id>: currently running (claimed). …`
+ * - `cannot reassign <id>: currently running (claimed). …` (PATCH assignee)
+ * - `cannot reassign <id>: unknown id, or still running (pass reclaim_first=true to release the claim first)`
+ * - `cannot reclaim <id>: not in a claimable state (not running, or unknown id)`
+ * - `run <id> already ended`
+ * - `cannot terminate run <id>: task <task_id> is no longer in a reclaimable state`
  */
 export function parseConflictDetail(detail: string): KanbanConflictDetail {
   const raw = detail ?? '';
@@ -109,7 +118,16 @@ export function parseConflictDetail(detail: string): KanbanConflictDetail {
   }
   const transition = /^status transition to '([^']+)' not valid from current state$/.exec(raw);
   if (transition) return { raw, reason: 'transition', target: transition[1], blockers: [] };
-  if (/^cannot reassign .*currently running/.test(raw)) return { raw, reason: 'reassign-running', blockers: [] };
+  if (/^cannot reassign .*(?:currently running|still running)/.test(raw)) {
+    return { raw, reason: 'reassign-running', blockers: [] };
+  }
+  if (/^cannot reclaim .*: not in a claimable state \(not running, or unknown id\)$/.test(raw)) {
+    return { raw, reason: 'reclaim-refused', blockers: [] };
+  }
+  if (/^run \d+ already ended$/.test(raw)) return { raw, reason: 'run-ended', blockers: [] };
+  if (/^cannot terminate run \d+: task .+ is no longer in a reclaimable state$/.test(raw)) {
+    return { raw, reason: 'reclaim-refused', blockers: [] };
+  }
   return { raw, reason: 'unknown', blockers: [] };
 }
 
@@ -747,6 +765,49 @@ async function request<T>(
   }
 }
 
+/**
+ * Auxiliary-model endpoints (specify / decompose / estimate) legitimately hold
+ * the HTTP response far longer than the transport's 10 s default. Hermes
+ * server-side model timeouts are 120 s (specify), 180 s (decompose) and 60 s
+ * (estimate); a caller-provided `signal` replaces `withTimeout`'s default, so
+ * each call gets its own AbortController deadline a little above the server's.
+ */
+export const KANBAN_AUX_TIMEOUT_GRACE_MS = 15_000;
+export const KANBAN_SPECIFY_TIMEOUT_MS = 120_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+export const KANBAN_DECOMPOSE_TIMEOUT_MS = 180_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+export const KANBAN_ESTIMATE_TIMEOUT_MS = 60_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
+
+async function requestWithDeadline<T>(
+  client: KanbanClient,
+  board: string | null | undefined,
+  path: string,
+  init: RequestInit,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const timeoutError = () => new KanbanRequestError(
+    `補助モデルの応答がタイムアウトしました（${label}）。しばらく待ってから再試行してください`,
+    undefined,
+    'timeout',
+  );
+  try {
+    const result = await request<T>(client, board, path, { ...init, signal: controller.signal });
+    if (timedOut) throw timeoutError();
+    return result;
+  } catch (e) {
+    if (timedOut) throw timeoutError();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------- dispatch debounce
 
 export interface KanbanTimer {
@@ -760,6 +821,33 @@ const defaultTimer: KanbanTimer = {
 };
 
 export const KANBAN_DISPATCH_DELAY_MS = 400;
+
+/**
+ * Endpoints whose successful response schedules the same 400 ms debounced
+ * `POST /dispatch` nudge as Desktop's `nudged(...)` writes. The client methods
+ * (`terminateRun`, `reclaimTask`, `reassignTask`, `specifyTask`,
+ * `decomposeTask`) already fire it after a successful state change; the UI
+ * only needs to refetch task/board state. `specifyTask`/`decomposeTask` never
+ * nudge when the server answers `{ok: false}`. Estimates and all reads never
+ * nudge.
+ */
+export const KANBAN_DISPATCH_NUDGED_ENDPOINTS = [
+  'POST /runs/{id}/terminate',
+  'POST /tasks/{id}/reclaim',
+  'POST /tasks/{id}/reassign',
+  'POST /tasks/{id}/specify',
+  'POST /tasks/{id}/decompose',
+] as const;
+
+export type KanbanDispatchNudgedEndpoint = (typeof KANBAN_DISPATCH_NUDGED_ENDPOINTS)[number];
+
+/** Desktop drawer fetches `GET /tasks/{id}/log?tail=16384` (last 16 KiB). */
+export const KANBAN_LOG_TAIL_BYTES = 16 * 1024;
+/** Server `tail` query limit (`plugin_api.get_task_log`: ge=1, le=2_000_000). */
+export const KANBAN_LOG_TAIL_MAX_BYTES = 2_000_000;
+/** Desktop polls the worker log every 3 s while the task is running, else every 15 s. */
+export const KANBAN_LOG_POLL_RUNNING_MS = 3_000;
+export const KANBAN_LOG_POLL_IDLE_MS = 15_000;
 
 /** Direct `POST /dispatch` nudge (honours `?dry_run=` / `?max=` like the endpoint). */
 export function dispatchKanban(
@@ -844,11 +932,54 @@ export interface KanbanApi {
    */
   commentAndRequeue(id: string, body: string, opts?: { status?: string | null }): Promise<KanbanCommentRequeueResult>;
   dispatch(options?: { dryRun?: boolean; max?: number }): Promise<KanbanDispatchResult>;
+  /** `GET /diagnostics` — active distress signals grouped per task (optional `severity` filter). */
+  fetchDiagnostics(options?: { severity?: string }): Promise<KanbanDiagnosticsResult>;
+  /** `GET /workers/active` — running cards with a recorded worker and their heartbeat. */
+  fetchActiveWorkers(): Promise<KanbanActiveWorkersResult>;
+  /** `GET /runs/{id}` — one attempt row (`{run}` envelope unwrapped, 404 -> request error). */
+  fetchRun(runId: number): Promise<KanbanRun>;
+  /** `GET /runs/{id}/inspect` — live psutil stats or `{alive: false, reason}`. */
+  inspectRun(runId: number): Promise<KanbanRunInspect>;
+  /** `POST /runs/{id}/terminate` — reclaims the run's task; nudges dispatcher on success. */
+  terminateRun(runId: number, options?: { reason?: string }): Promise<KanbanRunTerminateResult>;
+  /** `POST /tasks/{id}/reclaim` — release a claim now; nudges dispatcher on success. */
+  reclaimTask(id: string, options?: { reason?: string }): Promise<KanbanReclaimResult>;
+  /** `POST /tasks/{id}/specify` — auxiliary LLM; non-OK is 200 `{ok:false}`; nudges only when ok. */
+  specifyTask(id: string, options?: { author?: string }): Promise<KanbanSpecifyResult>;
+  /**
+   * `POST /tasks/{id}/reassign`. Defaults to `reclaim_first: true` like
+   * Desktop's `reassignTask` (click-to-reassign also releases a running worker);
+   * pass `{ reclaimFirst: false }` for the server's raw default. Nudges on success.
+   */
+  reassignTask(id: string, profile: string | null | undefined, options?: { reclaimFirst?: boolean; reason?: string }): Promise<KanbanReassignResult>;
+  /** `POST /tasks/{id}/decompose` — auxiliary LLM fan-out; nudges only when ok. */
+  decomposeTask(id: string, options?: { author?: string }): Promise<KanbanDecomposeResult>;
+  /** `GET /tasks/{id}/log` — worker stdout/stderr tail (defaults to Desktop's 16 KiB `tail`). */
+  fetchTaskLog(id: string, options?: { tail?: number }): Promise<KanbanWorkerLog>;
+  /** `POST /tasks/{id}/estimate` — auxiliary-model estimate for an existing task (explicit action only). */
+  estimateTask(id: string): Promise<KanbanTaskEstimate>;
+  /** `POST /estimate` — pre-creation estimate from title/body (no board query; explicit action only). */
+  estimateNewTask(title: string, body?: string): Promise<KanbanTaskEstimate>;
   /** Flush any pending debounced dispatch immediately (unmount / client swap). */
   dispose(): void;
 }
 
 const emptyList = <T>(raw: unknown): T[] => (Array.isArray(raw) ? raw as T[] : []);
+
+function runPathId(runId: number): string {
+  if (!Number.isFinite(runId)) throw new KanbanRequestError('実行 ID が不正です');
+  return encodeURIComponent(String(Math.trunc(runId)));
+}
+
+const reasonBody = (reason: string | undefined): { reason?: string } => {
+  const value = trimmed(reason);
+  return value ? { reason: value } : {};
+};
+
+const authorBody = (author: string | undefined): { author?: string } => {
+  const value = trimmed(author);
+  return value ? { author: value } : {};
+};
 
 export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions = {}): KanbanApi {
   const timer = options.timer ?? defaultTimer;
@@ -1101,6 +1232,96 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       return res;
     },
     dispatch: (opts = {}) => dispatchKanban(client, boardOf(), opts),
+    fetchDiagnostics: async (opts = {}) => {
+      const query: Record<string, string | undefined> = {};
+      const severity = trimmed(opts.severity);
+      if (severity) query.severity = severity;
+      return request<KanbanDiagnosticsResult>(client, boardOf(), '/diagnostics', undefined, { query });
+    },
+    fetchActiveWorkers: () => request<KanbanActiveWorkersResult>(client, boardOf(), '/workers/active'),
+    fetchRun: async (runId: number) => {
+      const res = await request<{ run?: KanbanRun | null }>(client, boardOf(), `/runs/${runPathId(runId)}`);
+      if (!res || !res.run) throw new KanbanRequestError('実行が見つかりません', 404);
+      return res.run;
+    },
+    inspectRun: async (runId: number) =>
+      request<KanbanRunInspect>(client, boardOf(), `/runs/${runPathId(runId)}/inspect`),
+    terminateRun: async (runId: number, opts: { reason?: string } = {}) => {
+      const board = boardOf();
+      const res = await request<KanbanRunTerminateResult>(
+        client, board, `/runs/${runPathId(runId)}/terminate`,
+        jsonInit('POST', reasonBody(opts.reason)),
+      );
+      nudge(board);
+      return res;
+    },
+    reclaimTask: async (id: string, opts: { reason?: string } = {}) => {
+      const board = boardOf();
+      const res = await request<KanbanReclaimResult>(
+        client, board, `/tasks/${encodeURIComponent(id)}/reclaim`,
+        jsonInit('POST', reasonBody(opts.reason)),
+      );
+      nudge(board);
+      return res;
+    },
+    specifyTask: async (id: string, opts: { author?: string } = {}) => {
+      const board = boardOf();
+      const res = await requestWithDeadline<KanbanSpecifyResult>(
+        client, board, `/tasks/${encodeURIComponent(id)}/specify`,
+        jsonInit('POST', authorBody(opts.author)),
+        KANBAN_SPECIFY_TIMEOUT_MS, '仕様化',
+      );
+      if (res?.ok === true) nudge(board);
+      return res;
+    },
+    reassignTask: async (id: string, profile: string | null | undefined, opts: { reclaimFirst?: boolean; reason?: string } = {}) => {
+      const board = boardOf();
+      const body: Record<string, unknown> = {
+        reclaim_first: opts.reclaimFirst !== false,
+      };
+      const nextProfile = typeof profile === 'string' ? profile.trim() : '';
+      // Omit `profile` when unassigning: Hermes treats omitted/None as unassign, while the transport's
+      // `unsafeProfileAlias` guard refuses an explicit empty `profile` field in JSON bodies.
+      if (nextProfile) body.profile = nextProfile;
+      const reason = trimmed(opts.reason);
+      if (reason) body.reason = reason;
+      const res = await request<KanbanReassignResult>(
+        client, board, `/tasks/${encodeURIComponent(id)}/reassign`, jsonInit('POST', body),
+      );
+      nudge(board);
+      return res;
+    },
+    decomposeTask: async (id: string, opts: { author?: string } = {}) => {
+      const board = boardOf();
+      const res = await requestWithDeadline<KanbanDecomposeResult>(
+        client, board, `/tasks/${encodeURIComponent(id)}/decompose`,
+        jsonInit('POST', authorBody(opts.author)),
+        KANBAN_DECOMPOSE_TIMEOUT_MS, 'タスク分解',
+      );
+      if (res?.ok === true) nudge(board);
+      return res;
+    },
+    fetchTaskLog: async (id: string, opts: { tail?: number } = {}) => {
+      const tail = opts.tail === undefined ? KANBAN_LOG_TAIL_BYTES : Math.trunc(opts.tail);
+      return request<KanbanWorkerLog>(client, boardOf(), `/tasks/${encodeURIComponent(id)}/log`, undefined, {
+        query: { tail: String(tail) },
+      });
+    },
+    estimateTask: async (id: string) =>
+      requestWithDeadline<KanbanTaskEstimate>(
+        client, boardOf(), `/tasks/${encodeURIComponent(id)}/estimate`, jsonInit('POST', {}),
+        KANBAN_ESTIMATE_TIMEOUT_MS, '見積もり',
+      ),
+    estimateNewTask: async (title: string, body?: string) => {
+      const payload: { title: string; body?: string } = { title: (title ?? '').trim() };
+      const text = trimmed(body);
+      if (text !== undefined) payload.body = text;
+      // The server handler takes no `board` query param (Desktop omits it too).
+      return requestWithDeadline<KanbanTaskEstimate>(
+        client, undefined, '/estimate', jsonInit('POST', payload),
+        KANBAN_ESTIMATE_TIMEOUT_MS, '見積もり',
+      );
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;

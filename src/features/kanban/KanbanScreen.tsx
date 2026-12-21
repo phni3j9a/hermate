@@ -20,15 +20,19 @@ import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Notice, SearchField } from '../connectors/parts';
+import { useToast } from '../bots/Toast';
+import { BoardDiagnosticsSheet } from './BoardDiagnosticsSheet';
 import { FilterSheet } from './FilterSheet';
 import { NewTaskSheet } from './NewTaskSheet';
 import { StageMoveSheet } from './StageMoveSheet';
 import {
   KANBAN_COLUMN_GAP, KANBAN_SIDE_PAD, UNASSIGNED_FILTER, columnIndexAtOffset, columnOffsetFor,
-  columnWidthFor, conflictText, defaultCreateStage, filterKanbanTasks, formatScheduleShort, hasActiveFilters,
-  isValidCreateStage, pillScrollX, shortTaskId, stageMovePatch, taskBlockedReason, taskScheduledUntilMs,
+  columnWidthFor, conflictText, defaultCreateStage, describeKanbanFailure, filterKanbanTasks, formatScheduleShort,
+  hasActiveFilters, isValidCreateStage, pillScrollX, shortTaskId, stageMovePatch, taskBlockedReason, taskScheduledUntilMs,
 } from './kanban-logic';
+import { activeWorkersSummary, dispatchResultMessage } from './kanban-phase3-logic';
 import { KanbanLoading, PersonLabel, useAgentName } from './parts';
+import { TaskReassignSheet, type KanbanTaskReassignTarget } from './TaskReassignSheet';
 import { useKanban } from './use-kanban';
 
 type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'KanbanTab'> | HubStackScreenProps<'HubKanban'>;
@@ -41,15 +45,20 @@ export function KanbanScreen({ navigation, route }: Props) {
   const dockPad = useDockPad('dockt');
   const { width, height } = useWindowDimensions();
   const nameOf = useAgentName();
+  const toast = useToast();
   const pushed = route.name === 'Kanban';
   const inHub = route.name === 'HubKanban';
   const params = pushed ? (route as RootScreenProps<'Kanban'>['route']).params : undefined;
   const kanban = useKanban({ profile: params?.profile, assignee: params?.assignee });
   const {
-    boards, boardSlug, boardMeta, workflow, board, assignees, profiles, filters, state, error,
+    boards, boardSlug, boardMeta, workflow, board, activeWorkers, assignees, profiles, filters, state, error,
     refreshing, readOnly, connected, conflict, notice, modelOptions, modelOptionsLoading, modelOptionsError,
   } = kanban;
   const canWrite = !readOnly;
+  // Manual dispatch / diagnostics need the resolved board slug so the request
+  // carries the intended `?board=` query instead of falling back to the server's
+  // active board before the selection is known.
+  const boardReady = !!board && !!boardSlug.trim() && state === 'ready';
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -58,12 +67,24 @@ export function KanbanScreen({ navigation, route }: Props) {
   const [newStage, setNewStage] = useState('triage');
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTask, setMoveTask] = useState<KanbanTask | null>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [reassignTarget, setReassignTarget] = useState<KanbanTaskReassignTarget | null>(null);
+  const dispatchingRef = useRef(false);
   const [boardMenu, setBoardMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
   const [menu, setMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
   const boardRef = useRef<React.ComponentRef<typeof View>>(null);
   const menuRef = useRef<React.ComponentRef<typeof View>>(null);
   const columnsRef = useRef<React.ComponentRef<typeof FlatList<string>>>(null);
   const programmaticRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearProgrammatic = useCallback(() => {
+    programmaticRef.current = false;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearProgrammatic, [clearProgrammatic]);
   const pillScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const pillLayouts = useRef(new Map<string, { x: number; width: number }>()).current;
   const pillViewport = useRef(0);
@@ -81,9 +102,11 @@ export function KanbanScreen({ navigation, route }: Props) {
     setMoveOpen(false);
     setMoveTask(null);
     setFilterOpen(false);
+    setDiagnosticsOpen(false);
+    setReassignTarget(null);
     setBoardMenu((m) => ({ ...m, open: false }));
     setMenu((m) => ({ ...m, open: false }));
-    programmaticRef.current = false;
+    clearProgrammatic();
     columnsRef.current?.scrollToOffset({ offset: 0, animated: false });
     pillScrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
   }, [boardSlug]);
@@ -123,7 +146,12 @@ export function KanbanScreen({ navigation, route }: Props) {
 
   const goToColumn = useCallback((index: number) => {
     if (index < 0 || index >= columnKeys.length) return;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
     programmaticRef.current = true;
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticRef.current = false;
+      programmaticTimerRef.current = null;
+    }, 600);
     setActiveIndex(index);
     columnsRef.current?.scrollToOffset({ offset: columnOffsetFor(index, colWidth), animated: true });
   }, [columnKeys.length, colWidth]);
@@ -134,7 +162,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     if (index !== activeIndex) setActiveIndex(index);
   };
   const onColumnsSettled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    programmaticRef.current = false;
+    clearProgrammatic();
     const index = columnIndexAtOffset(e.nativeEvent.contentOffset.x, colWidth, columnKeys.length);
     setActiveIndex(index);
   };
@@ -180,14 +208,34 @@ export function KanbanScreen({ navigation, route }: Props) {
     ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
     : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : null;
 
-  const openTask = (task: KanbanTask) => {
+  const openTaskById = (taskId: string) => {
     const rootNav = navigation as RootScreenProps<'Kanban'>['navigation'];
     rootNav.navigate('KanbanTask', {
-      taskId: task.id,
+      taskId,
       ...(boardSlug ? { board: boardSlug } : {}),
       ...(params?.profile ? { profile: params.profile } : {}),
       ...(params?.assignee ? { assignee: params.assignee } : {}),
     });
+  };
+  const openTask = (task: KanbanTask) => openTaskById(task.id);
+
+  const runDispatch = async () => {
+    if (!canWrite || dispatchingRef.current) return;
+    const slug = boardSlug.trim();
+    if (!boardReady || !slug || kanban.api.board().trim() !== slug) {
+      toast.show('ボードの読み込みが完了してから実行してください');
+      return;
+    }
+    dispatchingRef.current = true;
+    try {
+      const result = await kanban.api.dispatch();
+      toast.show(dispatchResultMessage(result));
+      await kanban.reload();
+    } catch (e) {
+      toast.show(describeKanbanFailure(e, workflow));
+    } finally {
+      dispatchingRef.current = false;
+    }
   };
 
   const handleMove = async (task: KanbanTask, move: Parameters<typeof stageMovePatch>[0]) => {
@@ -224,10 +272,27 @@ export function KanbanScreen({ navigation, route }: Props) {
       body = <KanbanLoading />;
     }
   } else {
+    const workersSummary = activeWorkersSummary(activeWorkers);
     body = (
       <>
         <View style={{ paddingTop: top, paddingHorizontal: 16, gap: 8 }}>
           <SearchField value={query} onChangeText={setQuery} placeholder="カードを検索" />
+          {activeWorkers.length > 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 2 }}>
+              <View accessible
+                accessibilityLabel={workersSummary.staleCount > 0
+                  ? `${workersSummary.label}。心拍が遅れているワーカーがいます`
+                  : `${workersSummary.label}件のワーカーが稼働中`}
+                style={{ height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: 16, backgroundColor: workersSummary.staleCount > 0 ? theme.warnbg : theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {workersSummary.staleCount > 0
+                  ? <AppIcon name="triangle-alert" size={14} strokeWidth={2.2} color={theme.warnfg} />
+                  : <Spinner size={12} />}
+                <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 12.5, lineHeight: 18, color: workersSummary.staleCount > 0 ? theme.warnfg : theme.fg }}>
+                  {workersSummary.label}
+                </Text>
+              </View>
+            </View>
+          ) : null}
           {chips.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
               {chips.map((chip) => (
@@ -296,12 +361,18 @@ export function KanbanScreen({ navigation, route }: Props) {
             contentContainerStyle={{ paddingHorizontal: KANBAN_SIDE_PAD, gap: KANBAN_COLUMN_GAP }}
             onScroll={onColumnsScroll}
             scrollEventThrottle={32}
-            onScrollBeginDrag={() => { programmaticRef.current = false; }}
+            onScrollBeginDrag={clearProgrammatic}
             onMomentumScrollEnd={onColumnsSettled}
             onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
             style={{ flex: 1 }}
-            initialNumToRender={2}
-            windowSize={3}
+            getItemLayout={(_, index) => ({
+              length: colWidth + KANBAN_COLUMN_GAP,
+              offset: columnOffsetFor(index, colWidth),
+              index,
+            })}
+            initialNumToRender={Math.max(columnKeys.length, 9)}
+            maxToRenderPerBatch={Math.max(columnKeys.length, 9)}
+            windowSize={11}
             renderItem={({ item: key }) => {
               const tasks = tasksByStage.get(key) ?? [];
               return (
@@ -417,6 +488,12 @@ export function KanbanScreen({ navigation, route }: Props) {
       <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={248} accessibilityLabel="メニュー">
         <View style={{ padding: 6 }}>
           <MenuRow icon="refresh-cw" label="再読み込み" onPress={() => { closeMenu(); void kanban.reload(); }} />
+          {canWrite && boardReady ? (
+            <MenuRow icon="zap" label="ディスパッチを実行" onPress={() => { closeMenu(); void runDispatch(); }} />
+          ) : null}
+          {boardReady ? (
+            <MenuRow icon="shield-check" label="ボード診断" onPress={() => { closeMenu(); setDiagnosticsOpen(true); }} />
+          ) : null}
           <MenuRow icon="archive" label={filters.includeArchived ? 'アーカイブを隠す' : 'アーカイブを表示'}
             onPress={() => { closeMenu(); kanban.setFilters({ includeArchived: !filters.includeArchived }); }} />
         </View>
@@ -431,10 +508,39 @@ export function KanbanScreen({ navigation, route }: Props) {
         orchestration={kanban.orchestration}
         modelOptions={modelOptions} modelOptionsLoading={modelOptionsLoading} modelOptionsError={modelOptionsError}
         onLoadModelOptions={() => { void kanban.loadModelOptions(); }}
-        onCreate={kanban.createTask} onRetry={kanban.retryCreate} />
+        onCreate={kanban.createTask} onRetry={kanban.retryCreate}
+        readOnly={readOnly}
+        onEstimate={(title, body) => kanban.api.estimateNewTask(title, body)} />
 
       <StageMoveSheet visible={moveOpen} task={moveCurrent} workflow={workflow}
         onClose={() => setMoveOpen(false)} onMove={handleMove} />
+
+      <BoardDiagnosticsSheet
+        visible={diagnosticsOpen}
+        api={kanban.api}
+        workflow={workflow}
+        readOnly={readOnly}
+        onClose={() => setDiagnosticsOpen(false)}
+        onOpenTask={(taskId) => { setDiagnosticsOpen(false); openTaskById(taskId); }}
+        onRequestReassign={(target) => { setDiagnosticsOpen(false); setReassignTarget(target); }}
+        onToast={toast.show}
+        onChanged={() => kanban.reload()} />
+
+      <TaskReassignSheet
+        visible={!!reassignTarget}
+        target={reassignTarget}
+        profiles={profiles}
+        assignees={assignees}
+        readOnly={readOnly}
+        api={kanban.api}
+        workflow={workflow}
+        onClose={() => setReassignTarget(null)}
+        onDone={async (result) => {
+          toast.show(result.assignee ? `「${nameOf(result.assignee)}」に再割当しました` : '担当を外して再割当しました');
+          await kanban.reload();
+        }} />
+
+      {toast.node}
     </View>
   );
 }
