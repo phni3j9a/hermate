@@ -438,10 +438,11 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                   selectedId={selectedId}
                   imported={imported !== null}
                   overlayInset={overlayInset}
-                  onSelect={(id) => { if (!staleRef.current) setSelectedId(id); }}
+                  onSelect={(id) => { if (!staleRef.current) { verifySeqRef.current++; setSelectedId(id); } }}
                   onOpenMemory={openMemoryNode}
                   onLongPressNode={(node) => {
                     if (imported || staleRef.current || busyRef.current) return;
+                    verifySeqRef.current++; // a new action drops a pending skill check
                     setSelectedId(node.id);
                     setMenuTarget(node);
                     setActionError(null);
