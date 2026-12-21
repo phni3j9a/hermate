@@ -153,7 +153,7 @@ assert.deepEqual(b.categories.map((c) => [c.id, c.label, c.tokens, c.percent]), 
   ['system_prompt', 'システムプロンプト', 4000, 2],
   ['tool_definitions', 'ツール定義', 12_000, 6],
   ['conversation', '会話', 20_000, 10],
-  ['memory', 'メモリ', 0, 0],
+  ['memory', 'メモリー', 0, 0],
   ['custom_thing', 'Custom', 1000, 0.5],
 ]);
 assert.deepEqual([b.scale, b.estimatedTotal, b.files, b.cacheUntil], [200_000, 37_000, { count: 2, loaded: 1, tokens: 100 }, 1_700_000_000]);

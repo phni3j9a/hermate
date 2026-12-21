@@ -7,8 +7,8 @@
 // to load someone else's map read-only, with the same validation and errors
 // (Japanese, from ShareCodeError). The "back to my map" action lives in the
 // imported banner above the map on mobile.
-import React, { useRef, useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import { Platform, Text, TextInput, View } from 'react-native'
 
 import { AppIcon, BottomSheet, CopyButton, FieldNote, Tap } from '../../../components'
 import { fontStyle, useTheme } from '../../../theme'
@@ -26,12 +26,54 @@ export function ShareControls({ shareCode, onImport }: ShareControlsProps) {
   const [value, setValue] = useState('')
   const [error, setError] = useState<null | string>(null)
   const loadFired = useRef(false)
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const startPendingRef = useRef(false)
+
+  // Android's multiline input ends up with the caret at the end of its value
+  // when the text state is applied, so the sheet opens showing the tail of the
+  // code. Move the caret (and scroll position) to the start once the text is
+  // laid out, without focusing; don't pin `selection` so later typing and
+  // pasting keep their own caret.
+  const placeAtStart = () => {
+    if (!startPendingRef.current || Platform.OS !== 'android') return
+    inputRef.current?.setSelection(0, 0)
+  }
+
+  useEffect(() => {
+    if (!open || Platform.OS !== 'android') return
+    startPendingRef.current = true
+    let cancelled = false
+    let frame = 0
+    const timers: ReturnType<typeof setTimeout>[] = []
+    const poll = (attempt: number) => {
+      frame = requestAnimationFrame(() => {
+        if (cancelled) return
+        if (!inputRef.current) {
+          if (attempt < 10) poll(attempt + 1)
+          return
+        }
+        placeAtStart()
+      })
+    }
+    poll(0)
+    for (const ms of [80, 200, 400]) {
+      timers.push(setTimeout(() => { if (!cancelled) placeAtStart() }, ms))
+    }
+    timers.push(setTimeout(() => { if (!cancelled) startPendingRef.current = false }, 500))
+    return () => {
+      cancelled = true
+      startPendingRef.current = false
+      cancelAnimationFrame(frame)
+      timers.forEach(clearTimeout)
+    }
+  }, [open])
 
   const own = (shareCode ?? '').trim()
   const code = value.trim()
   const canLoad = code !== '' && code !== own
 
   const openSheet = () => {
+    startPendingRef.current = Platform.OS === 'android'
     setValue(shareCode ?? '')
     setError(null)
     setOpen(true)
@@ -82,9 +124,14 @@ export function ShareControls({ shareCode, onImport }: ShareControlsProps) {
             {'このマップのコードをコピーして共有できます。貼り付けたコードのマップは読み取り専用で表示します。\nコードにはスキル名、メモリーの先頭行（最大64文字）、カテゴリ、使用回数、相対的な時期、リンクが含まれます。メモリーや SKILL.md の残りの本文は含まれません。'}
           </Text>
           <TextInput
+            ref={inputRef}
             multiline
             value={value}
+            onLayout={placeAtStart}
+            onContentSizeChange={placeAtStart}
+            onFocus={() => { startPendingRef.current = false }}
             onChangeText={(next) => {
+              startPendingRef.current = false
               setValue(next)
               setError(null)
             }}
