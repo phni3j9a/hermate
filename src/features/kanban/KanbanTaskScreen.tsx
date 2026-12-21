@@ -46,6 +46,7 @@ import { TaskEstimate } from './TaskEstimate';
 import { TaskExecutionControls } from './TaskExecutionControls';
 import { TaskLinks } from './TaskLinks';
 import { TaskLiveWorkerCard } from './TaskLiveWorker';
+import { TaskNotifications } from './TaskNotifications';
 import { TaskRuns } from './TaskRuns';
 import { TaskWorkerLog } from './TaskWorkerLog';
 import { useActiveWorkersPoll } from './use-active-workers-poll';
@@ -553,6 +554,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         />
 
         <TaskEstimate taskId={task.id} title={task.title} body={task.body} readOnly={readOnly} api={api} />
+
+        <TaskNotifications taskId={task.id} api={api} readOnly={readOnly} onToast={toast.show} />
 
         <View style={{ gap: 8, paddingHorizontal: 2 }}>
           <SectionTitle style={{ paddingHorizontal: 2 }}>説明</SectionTitle>

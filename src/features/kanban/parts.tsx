@@ -120,15 +120,15 @@ export function StageChip({ stage, workflow }: { stage: string; workflow?: Kanba
 }
 
 /** Multiline description input matching a sheet's flat fields (fill2, radius 16). */
-export function BriefField({ value, onChangeText, label = '説明（任意）', placeholder, minHeight = 84, accessibilityLabel }: {
-  value: string; onChangeText: (v: string) => void; label?: string; placeholder?: string; minHeight?: number; accessibilityLabel?: string;
+export function BriefField({ value, onChangeText, label = '説明（任意）', placeholder, minHeight = 84, accessibilityLabel, editable = true }: {
+  value: string; onChangeText: (v: string) => void; label?: string; placeholder?: string; minHeight?: number; accessibilityLabel?: string; editable?: boolean;
 }) {
   const { theme } = useTheme();
   return (
     <View style={{ gap: 6 }}>
       <Text style={{ paddingHorizontal: 4, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
-      <View style={{ minHeight, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16, backgroundColor: theme.fill2 }}>
-        <TextInput multiline value={value} onChangeText={onChangeText} accessibilityLabel={accessibilityLabel ?? label}
+      <View style={{ minHeight, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16, backgroundColor: theme.fill2, opacity: editable ? 1 : 0.6 }}>
+        <TextInput multiline value={value} onChangeText={onChangeText} editable={editable} accessibilityLabel={accessibilityLabel ?? label}
           placeholder={placeholder} placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
           style={{ minHeight: minHeight - 20, maxHeight: 200, padding: 0, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg, textAlignVertical: 'top' }} />
       </View>

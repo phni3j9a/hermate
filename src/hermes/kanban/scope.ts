@@ -1,7 +1,8 @@
 // Per-connection / account / target profile / board scoping for Kanban state
-// (query caches, selected board, filters) and tiny AsyncStorage-shaped helpers
-// for the persisted board + filter selection. Pure TS: the caller hands in
-// AsyncStorage, so bun tests use a Map and no React Native module is imported.
+// (query caches, selected board, filters, pinned boards + order) and tiny
+// AsyncStorage-shaped helpers for the persisted board + filter selection. Pure
+// TS: the caller hands in AsyncStorage, so bun tests use a Map and no React
+// Native module is imported.
 import { TEST_PROFILE_ONLY, type HermesSnapshot } from '../transport/client';
 import { scopeOf, scopedKey } from '../../storage/account-scope';
 
@@ -44,6 +45,7 @@ export function kanbanWritable(s: Pick<HermesSnapshot, 'devAttach' | 'demo' | 'w
 
 export const KANBAN_BOARD_KEY = 'hermate.kanban.board.v1';
 export const KANBAN_FILTERS_KEY = 'hermate.kanban.filters.v1';
+export const KANBAN_BOARD_PREFS_KEY = 'hermate.kanban.board-prefs.v1';
 
 export interface KanbanFilters {
   /** '' = all assignees. */
@@ -55,6 +57,48 @@ export interface KanbanFilters {
 
 export const emptyKanbanFilters = (): KanbanFilters => ({ assignee: '', tenant: '', includeArchived: false });
 
+/**
+ * Locally persisted board layout for a connection/account + target profile:
+ * pinned slugs in display order and the display order for the remaining boards.
+ * Slugs that no longer exist are tolerated (kept hidden until the board returns).
+ */
+export interface KanbanBoardPrefs {
+  pinned: string[];
+  order: string[];
+}
+
+export const emptyKanbanBoardPrefs = (): KanbanBoardPrefs => ({ pinned: [], order: [] });
+
+const cleanSlugList = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const slug = item.trim();
+    if (slug && !out.includes(slug)) out.push(slug);
+  }
+  return out;
+};
+
+export function normalizeKanbanBoardPrefs(prefs?: Partial<KanbanBoardPrefs> | null): KanbanBoardPrefs {
+  return { pinned: cleanSlugList(prefs?.pinned), order: cleanSlugList(prefs?.order) };
+}
+
+export function parseKanbanBoardPrefs(raw: string | null | undefined): KanbanBoardPrefs {
+  if (!raw) return emptyKanbanBoardPrefs();
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return emptyKanbanBoardPrefs();
+    const rec = value as Record<string, unknown>;
+    return normalizeKanbanBoardPrefs({ pinned: cleanSlugList(rec.pinned), order: cleanSlugList(rec.order) });
+  } catch {
+    return emptyKanbanBoardPrefs();
+  }
+}
+
+export const serializeKanbanBoardPrefs = (prefs?: Partial<KanbanBoardPrefs> | null) =>
+  JSON.stringify(normalizeKanbanBoardPrefs(prefs));
+
 /** Storage key for the selected board slug (connection + target profile). */
 export const kanbanBoardStorageKey = (s: KanbanScopeSnapshot, profile?: string | null) =>
   scopedKey(KANBAN_BOARD_KEY, kanbanScopeKey(s, profile));
@@ -62,6 +106,10 @@ export const kanbanBoardStorageKey = (s: KanbanScopeSnapshot, profile?: string |
 /** Storage key for board filters (connection + target profile + board slug). */
 export const kanbanFiltersStorageKey = (s: KanbanScopeSnapshot, profile?: string | null, boardSlug?: string | null) =>
   scopedKey(KANBAN_FILTERS_KEY, kanbanScopeKey(s, profile, boardSlug));
+
+/** Storage key for pinned slugs + board display order (connection + target profile). */
+export const kanbanBoardPrefsStorageKey = (s: KanbanScopeSnapshot, profile?: string | null) =>
+  scopedKey(KANBAN_BOARD_PREFS_KEY, kanbanScopeKey(s, profile));
 
 export function parseSelectedBoard(raw: string | null | undefined): string {
   return typeof raw === 'string' ? raw.trim() : '';
@@ -114,4 +162,16 @@ export async function saveKanbanFilters(
   filters: KanbanFilters,
 ): Promise<void> {
   await storage.setItem(kanbanFiltersStorageKey(s, profile, boardSlug), serializeKanbanFilters(filters));
+}
+
+export async function loadKanbanBoardPrefs(
+  storage: KanbanKeyValueStorage, s: KanbanScopeSnapshot, profile?: string | null,
+): Promise<KanbanBoardPrefs> {
+  return parseKanbanBoardPrefs(await storage.getItem(kanbanBoardPrefsStorageKey(s, profile)));
+}
+
+export async function saveKanbanBoardPrefs(
+  storage: KanbanKeyValueStorage, s: KanbanScopeSnapshot, profile: string | null | undefined, prefs: KanbanBoardPrefs,
+): Promise<void> {
+  await storage.setItem(kanbanBoardPrefsStorageKey(s, profile), serializeKanbanBoardPrefs(prefs));
 }
