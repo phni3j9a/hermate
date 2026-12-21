@@ -1,26 +1,33 @@
 // Board data for the Kanban screens: boards / workflow / board / assignees / profiles
 // through `createKanbanApi`, selected board + filters persisted per connection, target
-// profile and board slug (scope.ts), load on focus and after writes, typed error states,
-// 409 conflict capture + refetch, read-only guard and the lazily loaded model options.
+// profile and board slug (scope.ts), local pinned slugs + display order, board CRUD /
+// bulk actions, load on focus and after writes, vanished-board fallback, typed error
+// states, 409 conflict capture + refetch, read-only guard and lazily loaded model options.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import {
-  createKanbanApi, toKanbanError, type KanbanApi, type KanbanConflict, type KanbanCreateResult,
-  type KanbanError, type KanbanTaskPatch, type NewKanbanTaskInput,
+  createKanbanApi, toKanbanError, type KanbanApi, type KanbanBoardPatch, type KanbanBulkTaskPatch,
+  type KanbanConflict, type KanbanCreateResult, type KanbanError, type KanbanTaskPatch,
+  type NewKanbanBoardInput, type NewKanbanTaskInput,
 } from '../../hermes/kanban/kanban-api';
 import {
-  emptyKanbanFilters, kanbanConnectionKey, kanbanWritable, loadKanbanBoard, loadKanbanFilters,
-  saveKanbanBoard, saveKanbanFilters, type KanbanFilters,
+  emptyKanbanBoardPrefs, emptyKanbanFilters, kanbanConnectionKey, kanbanWritable, loadKanbanBoard,
+  loadKanbanBoardPrefs, loadKanbanFilters, normalizeKanbanBoardPrefs, saveKanbanBoard, saveKanbanBoardPrefs,
+  saveKanbanFilters, type KanbanBoardPrefs, type KanbanFilters,
 } from '../../hermes/kanban/scope';
 import type {
-  KanbanActiveWorker, KanbanAssignee, KanbanBoard, KanbanBoardMeta, KanbanDeleted, KanbanModelProvider,
-  KanbanOrchestration, KanbanProfile, KanbanTask, KanbanWorkflow,
+  KanbanActiveWorker, KanbanAssignee, KanbanBoard, KanbanBoardCreateResult, KanbanBoardDeleteResult,
+  KanbanBoardMeta, KanbanBulkResult, KanbanDeleted, KanbanModelProvider, KanbanOrchestration, KanbanProfile,
+  KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import { currentAccount } from '../../storage/account-data';
 import { describeKanbanFailure } from './kanban-logic';
+import {
+  fallbackBoardSlug, foldBulkDeleteSettled, isBoardGoneError, normalizeSelectedIds,
+} from './kanban-phase4-logic';
 import { useActiveWorkersPoll } from './use-active-workers-poll';
 import { useKanbanSync } from './use-kanban-sync';
 
@@ -48,6 +55,9 @@ export interface KanbanController {
   /** GET /orchestration (read-only); null when unavailable (fallback to `/profiles`). */
   orchestration: KanbanOrchestration | null;
   filters: KanbanFilters;
+  /** Local pinned slugs + board display order (per connection/account + target profile). */
+  boardPrefs: KanbanBoardPrefs;
+  setBoardPrefs: (prefs: KanbanBoardPrefs) => void;
   state: KanbanLoadKind;
   error: KanbanError | null;
   refreshing: boolean;
@@ -69,6 +79,12 @@ export interface KanbanController {
   createTask: (input: NewKanbanTaskInput) => Promise<KanbanCreateResult>;
   retryCreate: (result: KanbanCreateResult) => Promise<KanbanTask>;
   deleteTask: (id: string) => Promise<KanbanDeleted>;
+  createBoard: (input: NewKanbanBoardInput) => Promise<KanbanBoardCreateResult>;
+  updateBoard: (slug: string, patch: KanbanBoardPatch) => Promise<KanbanBoardMeta>;
+  deleteBoard: (slug: string, options?: { hardDelete?: boolean }) => Promise<KanbanBoardDeleteResult>;
+  bulkTasks: (ids: string[], patch?: KanbanBulkTaskPatch) => Promise<KanbanBulkResult>;
+  /** Per-id `deleteTask` fan-out folded into the same per-id result shape as `bulkTasks`. */
+  bulkDeleteTasks: (ids: string[]) => Promise<KanbanBulkResult>;
   loadModelOptions: () => Promise<KanbanModelProvider[] | null>;
   api: KanbanApi;
 }
@@ -90,6 +106,8 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   const preparedRef = useRef(false);
   const needFiltersRef = useRef(true);
   const boardLoadedRef = useRef(false);
+  const recoveringRef = useRef(false);
+  const loadRef = useRef<((isCurrent?: () => boolean) => Promise<void>) | null>(null);
   const appliedPresetRef = useRef('');
   const modelOptionsRef = useRef<KanbanModelProvider[] | null>(null);
   const modelOptionsLoadingRef = useRef(false);
@@ -104,6 +122,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   const [shownScope, setShownScope] = useState(scopeKey);
   const [boards, setBoards] = useState<KanbanBoardMeta[]>([]);
   const [boardSlug, setBoardSlug] = useState('');
+  const [boardPrefs, setBoardPrefsState] = useState<KanbanBoardPrefs>(emptyKanbanBoardPrefs);
   const [board, setBoardData] = useState<KanbanBoard | null>(null);
   const [activeWorkers, setActiveWorkers] = useState<KanbanActiveWorker[]>([]);
   const [workflow, setWorkflow] = useState<KanbanWorkflow>(DEFAULT_WORKFLOW);
@@ -142,8 +161,10 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     needFiltersRef.current = true;
     boardLoadedRef.current = false;
     appliedPresetRef.current = '';
+    recoveringRef.current = false;
     modelOptionsRef.current = null;
     modelOptionsLoadingRef.current = false;
+    setBoardPrefsState(emptyKanbanBoardPrefs());
     const nextFilters = initialFilters();
     filtersRef.current = nextFilters;
     setFiltersState(nextFilters);
@@ -164,21 +185,33 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     try {
       let stored = boardRef.current || explicitBoard;
       if (!preparedRef.current) {
-        const fromStore = await loadKanbanBoard(AsyncStorage, snapshot, scopeProfile).catch(() => '');
+        const [fromStore, savedPrefs] = await Promise.all([
+          loadKanbanBoard(AsyncStorage, snapshot, scopeProfile).catch(() => ''),
+          loadKanbanBoardPrefs(AsyncStorage, snapshot, scopeProfile).catch(() => emptyKanbanBoardPrefs()),
+        ]);
         if (!valid()) return;
         stored = explicitBoard || fromStore || '';
+        setBoardPrefsState(savedPrefs);
         preparedRef.current = true;
       }
       const boardsRes = await api.fetchBoards();
       if (!valid()) return;
       const list = Array.isArray(boardsRes.boards) ? boardsRes.boards : [];
-      const has = (slug: string) => !!slug && list.some((b) => b.slug === slug);
+      const has = (slug: string) => !!slug && list.some((b) => b.slug === slug && b.archived !== true);
       let chosen = boardRef.current;
+      let fallbackPersist = false;
       if (!chosen) {
-        chosen = has(explicitBoard) ? explicitBoard : has(stored) ? stored
-          : has(boardsRes.current) ? boardsRes.current : list[0]?.slug ?? boardsRes.current ?? '';
+        if (has(explicitBoard)) chosen = explicitBoard;
+        else if (has(stored)) chosen = stored;
+        else {
+          chosen = fallbackBoardSlug(list, boardsRes.current);
+          fallbackPersist = !!chosen && !!stored;
+        }
       } else if (list.length && !has(chosen)) {
-        chosen = has(boardsRes.current) ? boardsRes.current : list[0]?.slug ?? '';
+        // The selected board was archived/deleted (here or elsewhere): fall back
+        // to `default` (or the first remaining board) and persist that choice.
+        chosen = fallbackBoardSlug(list, boardsRes.current);
+        fallbackPersist = !!chosen;
       }
       const boardChanged = chosen !== boardRef.current;
       if (boardChanged) {
@@ -193,6 +226,9 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
         setError(null);
         setNotice(null);
         setState('loading');
+        if (fallbackPersist && chosen) {
+          void saveKanbanBoard(AsyncStorage, snapshot, scopeProfile, chosen).catch(() => {});
+        }
       }
       let nextFilters = filtersRef.current;
       if (needFiltersRef.current || boardChanged) {
@@ -238,6 +274,23 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     } catch (e) {
       if (!valid()) return;
       const err = toKanbanError(e);
+      // A board-scoped request can hit 404 when the board was archived/deleted
+      // between `GET /boards` and the board fetch: reload once to choose the
+      // live fallback (the retry loads `/boards` and persists the fallback).
+      if (isBoardGoneError(err) && !recoveringRef.current) {
+        recoveringRef.current = true;
+        boardLoadedRef.current = false;
+        setBoardData(null);
+        setError(null);
+        setState('loading');
+        await Promise.resolve();
+        try {
+          await loadRef.current?.();
+        } finally {
+          recoveringRef.current = false;
+        }
+        return;
+      }
       setError(err);
       if (err.kind === 'read-only') setGuardReadOnly(true);
       if (boardLoadedRef.current) setState('ready');
@@ -246,6 +299,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       else setState('error');
     }
   }, [api, connected, explicitBoard, presetAssignee, scopeKey, scopeProfile, invalidateWorkersPoll]);
+  loadRef.current = load;
 
   useFocusEffect(useCallback(() => {
     // The live-sync controller owns focus-return refreshes once a board is
@@ -284,8 +338,14 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     setNotice(null);
     setState('loading');
     void saveKanbanBoard(AsyncStorage, snapRef.current, scopeProfile, next).catch(() => {});
-    void load();
+    return load();
   }, [load, scopeProfile]);
+
+  const setBoardPrefs = useCallback((next: KanbanBoardPrefs) => {
+    const normalized = normalizeKanbanBoardPrefs(next);
+    setBoardPrefsState(normalized);
+    void saveKanbanBoardPrefs(AsyncStorage, snapRef.current, scopeProfile, normalized).catch(() => {});
+  }, [scopeProfile]);
 
   const setFilters = useCallback((patch: Partial<KanbanFilters>) => {
     const next = { ...filtersRef.current, ...patch };
@@ -368,6 +428,70 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     }
   }, [api, load, recordFailure]);
 
+  const createBoard = useCallback(async (input: NewKanbanBoardInput) => {
+    try {
+      const result = await api.createBoard(input);
+      setConflict(null);
+      if (result.board.slug === boardRef.current) await load();
+      else await setBoard(result.board.slug);
+      return result;
+    } catch (e) {
+      recordFailure(e, false);
+      throw e;
+    }
+  }, [api, load, recordFailure, setBoard]);
+
+  const updateBoard = useCallback(async (slug: string, patch: KanbanBoardPatch) => {
+    try {
+      const updated = await api.updateBoard(slug, patch);
+      setConflict(null);
+      await load();
+      return updated;
+    } catch (e) {
+      recordFailure(e, false);
+      throw e;
+    }
+  }, [api, load, recordFailure]);
+
+  const deleteBoard = useCallback(async (slug: string, options?: { hardDelete?: boolean }) => {
+    try {
+      const result = await api.deleteBoard(slug, options);
+      setConflict(null);
+      await load();
+      return result;
+    } catch (e) {
+      recordFailure(e, false);
+      throw e;
+    }
+  }, [api, load, recordFailure]);
+
+  const bulkTasks = useCallback(async (ids: string[], patch?: KanbanBulkTaskPatch) => {
+    try {
+      const result = await api.bulkTasks(ids, patch ?? {});
+      setConflict(null);
+      await load();
+      return result;
+    } catch (e) {
+      recordFailure(e, false);
+      throw e;
+    }
+  }, [api, load, recordFailure]);
+
+  const bulkDeleteTasks = useCallback(async (ids: string[]) => {
+    const clean = normalizeSelectedIds(ids);
+    if (!clean.length) throw new Error('一括操作の対象タスクを選択してください');
+    // No server bulk delete: fan out per id and fold the outcomes into the same
+    // per-id result shape as `POST /tasks/bulk`.
+    const settled = await Promise.allSettled(clean.map((id) => api.deleteTask(id)));
+    for (const outcome of settled) {
+      if (outcome.status === 'rejected' && toKanbanError(outcome.reason).kind === 'read-only') setGuardReadOnly(true);
+    }
+    const result = foldBulkDeleteSettled(clean, settled, (reason) => describeKanbanFailure(reason));
+    if (result.okCount > 0) setConflict(null);
+    await load();
+    return result;
+  }, [api, load]);
+
   const loadModelOptions = useCallback(async () => {
     if (modelOptionsRef.current) return modelOptionsRef.current;
     if (modelOptionsLoadingRef.current) return null;
@@ -399,6 +523,8 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     profiles,
     orchestration,
     filters,
+    boardPrefs,
+    setBoardPrefs,
     state,
     error,
     refreshing,
@@ -420,6 +546,11 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     createTask,
     retryCreate,
     deleteTask,
+    createBoard,
+    updateBoard,
+    deleteBoard,
+    bulkTasks,
+    bulkDeleteTasks,
     loadModelOptions,
     api,
   };
