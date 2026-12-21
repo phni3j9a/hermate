@@ -6,6 +6,11 @@ import {
   type SkillCatalogEntry, type SkillClient,
 } from '../../hermes/bots/skill-content-api';
 import { UnsafeProfileTargetError } from '../../hermes/transport/profile-guard';
+import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
+
+export type SkillMemoryClient = SkillClient & {
+  readRpc<T>(method: string, params?: Record<string, unknown>): Promise<T>;
+};
 
 export type SkillDescribeRow = { name: string; enabled?: boolean };
 
@@ -28,6 +33,8 @@ export const SKILL_TARGET_AMBIGUOUS_TEXT =
   '同名のスキルがあるため、このスキルを特定できません。スキル一覧から操作してください。';
 export const SKILL_TARGET_UNAVAILABLE_TEXT =
   'この Gateway ではスキルを特定できないため操作できません。Gateway を更新してからもう一度お試しください。';
+export const SKILL_TARGET_UNIDENTIFIED_TEXT =
+  'このスキルを一意に特定できないため操作できません。スキル一覧から操作してください。';
 
 const dirNameOf = (name: string) => name.split('/').pop() ?? name;
 const byName = (a: SkillCatalogEntry, b: SkillCatalogEntry) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -35,7 +42,10 @@ const duplicateNote = (entry: SkillCatalogEntry, dirName: string) =>
   (entry.name === dirName ? entry.category ?? 'カテゴリなし' : entry.name);
 
 /** Pure mapping: `catalog === null` leaves non-duplicates untouched and blocks every duplicate group. */
-export function mapSkillRows(rows: readonly SkillDescribeRow[], catalog: readonly SkillCatalogEntry[] | null): SkillRowItem[] {
+export function mapSkillRows(
+  rows: readonly SkillDescribeRow[], catalog: readonly SkillCatalogEntry[] | null,
+  unresolved = SKILL_DUPLICATE_UNIDENTIFIED_TEXT,
+): SkillRowItem[] {
   const groups = new Map<string, number[]>();
   rows.forEach((row, index) => {
     const list = groups.get(row.name);
@@ -65,7 +75,7 @@ export function mapSkillRows(rows: readonly SkillDescribeRow[], catalog: readonl
       } else {
         out[rowIndex] = {
           name: dirName, label: dirName, note: SKILL_DUPLICATE_NOTE, on: row.enabled !== false,
-          openName: dirName, blocked: SKILL_DUPLICATE_UNIDENTIFIED_TEXT,
+          openName: dirName, blocked: unresolved,
         };
       }
     });
@@ -81,12 +91,14 @@ export async function loadSkillRows(
   for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
   if (![...counts.values()].some((count) => count > 1)) return mapSkillRows(rows, null);
   let catalog: SkillCatalogEntry[] | null = null;
+  let unresolved = SKILL_DUPLICATE_UNIDENTIFIED_TEXT;
   try {
     catalog = await fetchSkillCatalog(client, profile);
-  } catch {
+  } catch (e) {
+    if (e instanceof UnsafeProfileTargetError) unresolved = e.message;
     catalog = null;
   }
-  return mapSkillRows(rows, catalog);
+  return mapSkillRows(rows, catalog, unresolved);
 }
 
 /** Why a save must be refused for this screen: a blocked choice, or a duplicate never verified by GET's path. */
@@ -98,10 +110,12 @@ export function skillSaveRefusal(input: {
   return null;
 }
 
-/** Memory star map actions: the graph names a skill by its declared name only, so require exactly one catalog row
- *  with that load name; refuse when the name is ambiguous or the catalog cannot be read. */
+/** Memory star map actions: the graph names a skill by its declared name only, so require one catalog row
+ *  with that load name AND one directory with that name in `profiles.describe` (which lists hidden copies
+ *  the catalog omits). A declared name that differs from its directory (no matching dir row) cannot be
+ *  linked to the graph node, so it is refused rather than guessed. */
 export async function verifyMemorySkill(
-  client: SkillClient, profile: string, name: string,
+  client: SkillMemoryClient, profile: string, name: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   let catalog: SkillCatalogEntry[];
   try {
@@ -112,7 +126,24 @@ export async function verifyMemorySkill(
       message: e instanceof UnsafeProfileTargetError ? e.message : SKILL_TARGET_UNAVAILABLE_TEXT,
     };
   }
-  return catalog.filter((entry) => entry.name === name).length === 1
-    ? { ok: true }
-    : { ok: false, message: SKILL_TARGET_AMBIGUOUS_TEXT };
+  if (catalog.filter((entry) => entry.name === name).length !== 1) {
+    return { ok: false, message: SKILL_TARGET_AMBIGUOUS_TEXT };
+  }
+  let described: ProfilesDescribeResult;
+  try {
+    described = await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: profile });
+  } catch (e) {
+    return {
+      ok: false,
+      message: e instanceof UnsafeProfileTargetError ? e.message : SKILL_TARGET_UNAVAILABLE_TEXT,
+    };
+  }
+  const skills = Array.isArray(described?.skills) ? described.skills : null;
+  if (!skills || skills.some((row) => !row || typeof row.name !== 'string')) {
+    return { ok: false, message: SKILL_TARGET_UNAVAILABLE_TEXT };
+  }
+  const dirs = skills.filter((row) => row.name === name).length;
+  if (dirs > 1) return { ok: false, message: SKILL_TARGET_AMBIGUOUS_TEXT };
+  if (dirs !== 1) return { ok: false, message: SKILL_TARGET_UNIDENTIFIED_TEXT };
+  return { ok: true };
 }

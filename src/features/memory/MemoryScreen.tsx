@@ -104,6 +104,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const retryRef = useRef(false);
   const refreshingRef = useRef(false);
   const busyRef = useRef(false);
+  const focusedRef = useRef(false);
+  const verifySeqRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
   const staleRef = useRef(false);
@@ -154,8 +156,11 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, [client, profile]);
 
   useFocusEffect(useCallback(() => {
+    focusedRef.current = true;
     void load(stateRef.current.kind === 'ready' ? 'refresh' : 'initial');
     return () => {
+      focusedRef.current = false;
+      verifySeqRef.current++;
       seqRef.current++;
       refreshingRef.current = false;
       setMenuTarget(null);
@@ -212,9 +217,10 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
   const openSkill = useCallback(async (name: string) => {
     if (refreshingRef.current || staleRef.current) return;
+    const request = ++verifySeqRef.current;
     setActionError(null);
     const check = await verifyMemorySkill(client, profile, name);
-    if (!alive.current) return;
+    if (!alive.current || !focusedRef.current || request !== verifySeqRef.current) return;
     if (!check.ok) {
       setActionError(check.message);
       return;
@@ -256,8 +262,9 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     setActionError(null);
     try {
       if (kind === 'archive') {
+        const request = ++verifySeqRef.current;
         const check = await verifyMemorySkill(client, profile, target.id);
-        if (!alive.current) return;
+        if (!alive.current || !focusedRef.current || request !== verifySeqRef.current) return;
         if (!check.ok) {
           setActionError(check.message);
           return;

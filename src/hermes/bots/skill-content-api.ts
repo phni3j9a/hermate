@@ -77,18 +77,31 @@ export async function fetchSkillCatalog(client: SkillClient, profile: string): P
   });
 }
 
-/** True when a resolved `path` from `/api/skills/content` names `relativePath/SKILL.md`. */
-export function skillPathMatches(resolvedPath: unknown, relativePath: string): boolean {
-  if (typeof resolvedPath !== 'string' || !resolvedPath.trim() || !relativePath.trim()) return false;
+/** True when a resolved `path` from `/api/skills/content` names `<skills root>/<relativePath>/SKILL.md`.
+ *  The client does not know the absolute root: the segment before `relativePath` must be `skills`; named
+ *  profiles (`get_profile_dir` → `<default home>/profiles/<id>`) also must anchor `profiles/<profile>/skills`.
+ *  shortcut: under the default profile a category literally named `skills` (e.g. `<root>/skills/skills/x`)
+ *  can present the same trailing `skills/<relativePath>/SKILL.md`; the absolute root would be needed to reject it. */
+export function skillPathMatches(resolvedPath: unknown, relativePath: string, profile: string): boolean {
+  if (typeof resolvedPath !== 'string' || !resolvedPath.trim() || typeof relativePath !== 'string' || !relativePath.trim()) return false;
+  if (typeof profile !== 'string') return false;
   if (/^[\\/]/.test(relativePath) || /^[A-Za-z]:/.test(relativePath)) return false;
-  const actual = resolvedPath.split(/[\\/]+/).filter(Boolean);
   const expected = relativePath.split(/[\\/]+/);
   if (!expected.length || expected.some((part) => !part || part === '.' || part === '..')) return false;
-  if (actual.at(-1) !== 'SKILL.md') return false;
-  const dir = actual.slice(0, -1);
-  if (dir.length < expected.length) return false;
-  const tail = dir.slice(-expected.length);
-  return tail.every((part, index) => part === expected[index]);
+  const actual = resolvedPath.split(/[\\/]+/).filter(Boolean);
+  if (actual.length < 2 || actual.at(-1) !== 'SKILL.md') return false;
+  const canon = profile.trim().toLowerCase();
+  if (!canon) return false;
+  let layout: string[];
+  if (canon === 'default') {
+    layout = ['skills', ...expected];
+  } else {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(canon)) return false;
+    layout = ['profiles', canon, 'skills', ...expected];
+  }
+  const suffix = [...layout, 'SKILL.md'];
+  if (actual.length < suffix.length) return false;
+  return actual.slice(-suffix.length).every((part, index) => part === suffix[index]);
 }
 
 type ErrorInfo = { status?: number; detail?: string; message?: string };
@@ -135,7 +148,7 @@ export async function fetchSkill(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid SKILL.md response');
   const { content } = raw as { content?: unknown };
   if (typeof content !== 'string') throw Error('Invalid SKILL.md response');
-  if (options.expectedPath !== undefined && !skillPathMatches((raw as { path?: unknown }).path, options.expectedPath)) {
+  if (options.expectedPath !== undefined && !skillPathMatches((raw as { path?: unknown }).path, options.expectedPath, profile)) {
     throw new SkillTargetError(SKILL_PATH_MISMATCH_TEXT);
   }
   return { content };

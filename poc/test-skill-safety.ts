@@ -7,12 +7,12 @@ import {
 import {
   fetchSkill, fetchSkillCatalog, loadSkillDocument, saveSkillDocument, SkillTargetError, SkillUnavailable,
   SKILL_DUPLICATE_UNIDENTIFIED_TEXT, SKILL_PATH_MISMATCH_TEXT, SKILL_UNVERIFIED_SAVE_TEXT, skillPathMatches,
-  skillsListPath, type SkillClient,
+  skillsListPath,
 } from '../src/hermes/bots/skill-content-api';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import {
   loadSkillRows, mapSkillRows, SKILL_DUPLICATE_NOTE, SKILL_TARGET_AMBIGUOUS_TEXT, SKILL_TARGET_UNAVAILABLE_TEXT,
-  skillSaveRefusal, verifyMemorySkill,
+  SKILL_TARGET_UNIDENTIFIED_TEXT, skillSaveRefusal, verifyMemorySkill, type SkillMemoryClient,
 } from '../src/features/bots/skills-logic';
 import { DocumentSaveError } from '../src/features/documents/document-logic';
 import { HermesClient, UnsafeProfileTargetError } from '../src/hermes/transport/client';
@@ -115,19 +115,30 @@ const sample = '---\nname: axolotl\ndescription: テスト用。\n---\n\n# 手�
 
 // ---------------------------------------------------------------- Task 8: duplicate skill rows
 type CatalogFake = {
-  client: SkillClient;
+  client: SkillMemoryClient;
   calls: { path: string; init?: RequestInit }[];
+  rpcCalls: { method: string; params?: Record<string, unknown> }[];
 };
-function fakeSkillClient(handler: (path: string, init?: RequestInit) => unknown, devAttach = false): CatalogFake {
+function fakeSkillClient(
+  handler: (path: string, init?: RequestInit) => unknown,
+  devAttach = false,
+  describe: (params?: Record<string, unknown>) => unknown = () => { throw Error('unexpected profiles.describe'); },
+): CatalogFake {
   const calls: { path: string; init?: RequestInit }[] = [];
-  const client: SkillClient = {
+  const rpcCalls: { method: string; params?: Record<string, unknown> }[] = [];
+  const client: SkillMemoryClient = {
     getSnapshot: () => ({ devAttach }),
     requestJson: async <T>(path: string, init?: RequestInit): Promise<T> => {
       calls.push({ path, init });
       return await handler(path, init) as T;
     },
+    readRpc: async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
+      rpcCalls.push({ method, params });
+      if (method !== 'profiles.describe') throw Error(`unexpected RPC ${method}`);
+      return await describe(params) as T;
+    },
   };
-  return { client, calls };
+  return { client, calls, rpcCalls };
 }
 const catalogRow = (name: string, category: string | null = null) => ({ name, description: `${name} desc`, category });
 const describeRow = (name: string, enabled = true) => ({ name, enabled });
@@ -228,6 +239,20 @@ for (const [label, handler, opts] of catalogFailures) {
   assert.deepEqual(rows[1], { name: 'demo-notes', label: 'demo-notes', on: true, openName: 'demo-notes' }, label);
   if (label === 'devAttach') assert.equal(fake.calls.length, 0);
 }
+// For an Agent named `current`, /api/skills is refused before reaching the gateway: carry its message to
+// duplicate rows instead of the misleading "Gateway を更新…" text; non-duplicates keep working.
+{
+  const unsafe = new UnsafeProfileTargetError('current');
+  const { client } = fakeSkillClient(() => { throw unsafe; });
+  const rows = await loadSkillRows(client, 'current', [
+    describeRow('axolotl'), describeRow('demo-notes'), describeRow('axolotl'),
+  ]);
+  assert.equal(rows[0].blocked, unsafe.message);
+  assert.equal(rows[2].blocked, unsafe.message);
+  assert.match(rows[0].blocked ?? '', /current/);
+  assert.match(rows[0].blocked ?? '', /Agent/);
+  assert.deepEqual(rows[1], { name: 'demo-notes', label: 'demo-notes', on: true, openName: 'demo-notes' });
+}
 // Pure mapping with null catalog leaves non-duplicates unchanged; mapSkillRows keeps row enable flags.
 {
   const mapped = mapSkillRows([describeRow('x', false), describeRow('y')], null);
@@ -235,25 +260,45 @@ for (const [label, handler, opts] of catalogFailures) {
     { name: 'x', label: 'x', on: false, openName: 'x' },
     { name: 'y', label: 'y', on: true, openName: 'y' },
   ]);
+  const carried = mapSkillRows([describeRow('x'), describeRow('x'), describeRow('y')], null, '対象を特定できません');
+  assert.deepEqual(carried.map((row) => row.blocked), ['対象を特定できません', '対象を特定できません', undefined]);
 }
 
 // ---------------------------------------------------------------- path verification + save refusal
-for (const [path, expected, want] of [
-  ['/home/u/.hermes/profiles/p/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', true],
-  ['C:\\Users\\u\\.hermes\\skills\\mlops\\axolotl\\SKILL.md', 'mlops/axolotl', true],
-  ['/x/skills/axolotl/SKILL.md', 'axolotl', true],
-  ['demo/profiles/p/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', true],
-  ['/x/skills/research/axolotl/SKILL.md', 'mlops/axolotl', false],
-  ['/x/skills/mlops/evil/axolotl/SKILL.md', 'mlops/axolotl', false],
-  ['/x/skills/mlops/axolotl/other.md', 'mlops/axolotl', false],
-  ['/x/skills/mlops/axolotl/SKILL.md', 'axolotl', true], // suffix match: root prefix is unknown to the client
-  ['/x/skills/mlops/axolotl/SKILL.md', '', false],
-  [undefined, 'mlops/axolotl', false],
-  [42, 'mlops/axolotl', false],
-  ['/x/skills/axolotl/SKILL.md', '../axolotl', false],
-  ['/x/skills/axolotl/SKILL.md', '/axolotl', false],
+for (const [path, expected, profile, want] of [
+  // default profile: the segment immediately before relativePath must be `skills` (<root>/skills/<rel>/SKILL.md)
+  ['/home/u/.hermes/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'default', true],
+  ['C:\\Users\\u\\.hermes\\skills\\mlops\\axolotl\\SKILL.md', 'mlops/axolotl', 'default', true],
+  ['/x/skills/axolotl/SKILL.md', 'axolotl', 'default', true],
+  ['demo/profiles/default/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'default', true],
+  ['/x/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'Default', true],
+  // choosing the top-level axolotl row must reject a nested copy `_find_skill` resolved instead, and vice versa
+  ['/home/u/.hermes/skills/mlops/axolotl/SKILL.md', 'axolotl', 'default', false],
+  ['/home/u/.hermes/skills/axolotl/SKILL.md', 'mlops/axolotl', 'default', false],
+  ['/x/skills/research/axolotl/SKILL.md', 'mlops/axolotl', 'default', false],
+  ['/x/skills/mlops/evil/axolotl/SKILL.md', 'mlops/axolotl', 'default', false],
+  ['/x/skills/mlops/axolotl/other.md', 'mlops/axolotl', 'default', false],
+  // named profile: additionally anchored under `<default home>/profiles/<profile>/skills/`
+  ['/home/u/.hermes/profiles/p/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'p', true],
+  ['C:\\Users\\u\\.hermes\\profiles\\p\\skills\\mlops\\axolotl\\SKILL.md', 'mlops/axolotl', 'p', true],
+  ['demo/profiles/p/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'p', true],
+  ['/home/u/.hermes/profiles/p/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', ' P ', true],
+  ['/home/u/.hermes/profiles/p/skills/mlops/axolotl/SKILL.md', 'axolotl', 'p', false],
+  ['/home/u/.hermes/profiles/p/skills/axolotl/SKILL.md', 'mlops/axolotl', 'p', false],
+  ['/home/u/.hermes/profiles/p/skills/research/axolotl/SKILL.md', 'mlops/axolotl', 'p', false],
+  ['/home/u/.hermes/profiles/p/skills/skills/axolotl/SKILL.md', 'axolotl', 'p', false],
+  ['/home/u/.hermes/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'p', false],
+  ['/home/u/.hermes/profiles/other/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'p', false],
+  // invalid input
+  ['/x/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', '', false],
+  ['/x/skills/mlops/axolotl/SKILL.md', 'mlops/axolotl', 'p/q', false],
+  ['/x/skills/mlops/axolotl/SKILL.md', '', 'default', false],
+  [undefined, 'mlops/axolotl', 'default', false],
+  [42, 'mlops/axolotl', 'default', false],
+  ['/x/skills/axolotl/SKILL.md', '../axolotl', 'default', false],
+  ['/x/skills/axolotl/SKILL.md', '/axolotl', 'default', false],
 ] as const) {
-  assert.equal(skillPathMatches(path, expected), want, `${String(path)} vs ${expected}`);
+  assert.equal(skillPathMatches(path, expected, profile), want, `${String(path)} vs ${expected} (${profile})`);
 }
 {
   const mismatch = fakeSkillClient(() => ({
@@ -264,6 +309,17 @@ for (const [path, expected, want] of [
   assert.equal(mismatch.calls[0].path, `/api/skills/content?name=${encodeURIComponent('mlops/axolotl')}&profile=p`);
   await assert.rejects(fetchSkill(mismatch.client, 'p', 'mlops/axolotl', { expectedPath: 'mlops/axolotl' }),
     (e: unknown) => e instanceof SkillTargetError && e.message === SKILL_PATH_MISMATCH_TEXT);
+  // Choosing a top-level row while GET resolved a nested copy (and the reverse) is refused before save.
+  const nestedResolved = fakeSkillClient(() => ({
+    name: 'axolotl', content: sample, path: '/home/u/.hermes/skills/mlops/axolotl/SKILL.md',
+  }));
+  assert.deepEqual(await loadSkillDocument(nestedResolved.client, 'default', 'axolotl', { expectedPath: 'axolotl' }),
+    { error: SKILL_PATH_MISMATCH_TEXT });
+  const topResolved = fakeSkillClient(() => ({
+    name: 'mlops/axolotl', content: sample, path: '/home/u/.hermes/skills/axolotl/SKILL.md',
+  }));
+  assert.deepEqual(await loadSkillDocument(topResolved.client, 'default', 'mlops/axolotl', { expectedPath: 'mlops/axolotl' }),
+    { error: SKILL_PATH_MISMATCH_TEXT });
   // No path at all on a duplicate choice is also unverifiable.
   const missingPath = fakeSkillClient(() => ({ name: 'mlops/axolotl', content: sample }));
   assert.deepEqual(await loadSkillDocument(missingPath.client, 'p', 'mlops/axolotl', { expectedPath: 'mlops/axolotl' }),
@@ -285,8 +341,42 @@ assert.match(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: false }
 
 // ---------------------------------------------------------------- star map skill identity + demo /api/skills
 {
-  const unique = fakeSkillClient(() => [catalogRow('demo-notes', 'library')]);
+  const unique = fakeSkillClient(
+    () => [catalogRow('demo-notes', 'library')], false,
+    (params) => {
+      assert.deepEqual(params, { name: 'p' });
+      return { skills: [describeRow('demo-notes'), describeRow('library-guide')] };
+    },
+  );
   assert.deepEqual(await verifyMemorySkill(unique.client, 'p', 'demo-notes'), { ok: true });
+  assert.equal(unique.rpcCalls.length, 1);
+  // Duplicate directory names hidden from /api/skills (e.g. skills/x + skills/a/x, one shadowed): refuse.
+  const dupDirs = fakeSkillClient(
+    () => [catalogRow('axolotl', 'mlops')], false,
+    () => ({ skills: [describeRow('axolotl'), describeRow('demo-notes'), describeRow('axolotl')] }),
+  );
+  const refusedDirs = await verifyMemorySkill(dupDirs.client, 'p', 'axolotl');
+  assert.equal(refusedDirs.ok, false);
+  assert.equal(refusedDirs.ok ? '' : refusedDirs.message, SKILL_TARGET_AMBIGUOUS_TEXT);
+  // A graph declared name that is not the directory name cannot be tied to one directory: refuse.
+  const renamed = fakeSkillClient(
+    () => [catalogRow('axolotl', 'mlops')], false,
+    () => ({ skills: [describeRow('other-dir')] }),
+  );
+  const unidentified = await verifyMemorySkill(renamed.client, 'p', 'axolotl');
+  assert.equal(unidentified.ok, false);
+  assert.equal(unidentified.ok ? '' : unidentified.message, SKILL_TARGET_UNIDENTIFIED_TEXT);
+  // profiles.describe unavailable/invalid also refuses (never archive without proof).
+  const describeDown = fakeSkillClient(
+    () => [catalogRow('axolotl', 'mlops')], false,
+    () => { throw Error('Method not found'); },
+  );
+  const noDescribe = await verifyMemorySkill(describeDown.client, 'p', 'axolotl');
+  assert.equal(noDescribe.ok, false);
+  assert.equal(noDescribe.ok ? '' : noDescribe.message, SKILL_TARGET_UNAVAILABLE_TEXT);
+  const malformed = fakeSkillClient(() => [catalogRow('axolotl', 'mlops')], false, () => ({}));
+  assert.equal((await verifyMemorySkill(malformed.client, 'p', 'axolotl')).ok, false);
+  // Duplicate declared names (relative-path load names in the catalog) are refused before describe.
   const dup = fakeSkillClient(() => [catalogRow('mlops/axolotl', 'mlops'), catalogRow('research/axolotl', 'research')]);
   const refused = await verifyMemorySkill(dup.client, 'p', 'axolotl');
   assert.equal(refused.ok, false);
@@ -318,7 +408,10 @@ assert.match(skillSaveRefusal({ expectedPath: 'mlops/axolotl', verified: false }
   assert(catalog.some((row) => row.name === 'library-guide' && row.category === 'library'));
   // Demo GET/PUT by relative path works like Hermes' `_find_skill` for a mapped duplicate.
   const raw = await (await backend.http('/api/skills/content?name=library-guide&profile=default')).json() as { path: string };
-  assert.equal(skillPathMatches(raw.path, 'library-guide'), true);
+  assert.equal(skillPathMatches(raw.path, 'library-guide', 'default'), true);
+  const named = await (await backend.http('/api/skills/content?name=observation-log&profile=research-bot')).json() as { path: string };
+  assert.equal(skillPathMatches(named.path, 'observation-log', 'research-bot'), true);
+  assert.equal(skillPathMatches(raw.path, 'library-guide', 'research-bot'), false);
 }
 
 console.log('skill safety: current-profile HTTP guard, duplicate mapping, path verification and save refusal OK');
