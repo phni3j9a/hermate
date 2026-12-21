@@ -26,7 +26,8 @@ import { DEFAULT_WORKFLOW, normalizeWorkflow } from '../../hermes/kanban/workflo
 import { currentAccount } from '../../storage/account-data';
 import { describeKanbanFailure } from './kanban-logic';
 import {
-  fallbackBoardSlug, foldBulkDeleteSettled, isBoardGoneError, normalizeSelectedIds,
+  fallbackBoardSlug, foldBulkDeleteSettled, initialBoardSlug, isBoardGoneError, isUncertainBulkFailure,
+  normalizeSelectedIds,
 } from './kanban-phase4-logic';
 import { useActiveWorkersPoll } from './use-active-workers-poll';
 import { useKanbanSync } from './use-kanban-sync';
@@ -204,7 +205,7 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
         if (has(explicitBoard)) chosen = explicitBoard;
         else if (has(stored)) chosen = stored;
         else {
-          chosen = fallbackBoardSlug(list, boardsRes.current);
+          chosen = initialBoardSlug(list, boardsRes.current);
           fallbackPersist = !!chosen && !!stored;
         }
       } else if (list.length && !has(chosen)) {
@@ -473,6 +474,9 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
       return result;
     } catch (e) {
       recordFailure(e, false);
+      // A timeout / network / 5xx bulk failure may still have applied some ids
+      // server-side: refresh the board so the user sees the actual outcome.
+      if (isUncertainBulkFailure(e)) await load();
       throw e;
     }
   }, [api, load, recordFailure]);

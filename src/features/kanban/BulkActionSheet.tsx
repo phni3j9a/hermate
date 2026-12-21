@@ -6,17 +6,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BotFace, BottomSheet, PressableRow, PrimaryButton, SecondaryButton, Spinner,
+  AppIcon, BotFace, PressableRow, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
 } from '../../components';
 import type {
   KanbanAssignee, KanbanProfile, KanbanWorkflow,
 } from '../../hermes/kanban/types';
 import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
+import { KeyboardSheet } from '../vault/parts';
 import { Note, Notice } from '../connectors/parts';
 import { assigneeProfileNames } from './kanban-phase3-logic';
 import { bulkStatusTargets } from './kanban-phase4-logic';
-import { PriorityStepper, useAgentName } from './parts';
+import { BriefField, PriorityStepper, useAgentName } from './parts';
 
 export type KanbanBulkSheetMode = 'status' | 'assignee' | 'priority';
 
@@ -28,31 +29,40 @@ export interface BulkActionSheetProps {
   profiles: KanbanProfile[];
   assignees: KanbanAssignee[];
   initialPriority: number;
+  /** `done` requires a common completion note unless every task is coming from review. */
+  requireCompletionNote?: boolean;
   busy: boolean;
   error: string | null;
   onClose: () => void;
-  onPickStatus: (status: string) => void;
+  onPickStatus: (status: string, options?: { completionNote?: string }) => void;
   onPickAssignee: (assignee: string) => void;
   onPickPriority: (priority: number) => void;
   onClearError: () => void;
 }
 
 export function BulkActionSheet({
-  visible, mode, count, workflow, profiles, assignees, initialPriority, busy, error,
+  visible, mode, count, workflow, profiles, assignees, initialPriority, requireCompletionNote = true, busy, error,
   onClose, onPickStatus, onPickAssignee, onPickPriority, onClearError,
 }: BulkActionSheetProps) {
   const { theme } = useTheme();
   const height = useWindowDimensions().height;
+  const keyboard = useKeyboardHeight();
   const nameOf = useAgentName();
   // Keep the last content while the sheet slides out after `mode` clears.
   const [shownMode, setShownMode] = useState<KanbanBulkSheetMode>('status');
   const [priority, setPriority] = useState(initialPriority);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
   useEffect(() => {
     if (visible && mode) {
       setShownMode(mode);
       if (mode === 'priority') setPriority(initialPriority);
+      setDoneOpen(false);
+      setNote('');
+      setNoteError(null);
     }
-    // Only a fresh open / mode change resets the stepper.
+    // Only a fresh open / mode change resets the stepper and done-note step.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, mode]);
 
@@ -61,7 +71,7 @@ export function BulkActionSheet({
   const agentNames = useMemo(() => assigneeProfileNames(profiles, assignees), [profiles, assignees]);
   const title = activeMode === 'status' ? 'ステータスを移動' : activeMode === 'assignee' ? '担当を変更' : '優先度を変更';
   const sub = { ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 } as const;
-  const scrollMax = Math.max(170, Math.min(height * 0.56, height - 260));
+  const scrollMax = Math.max(150, Math.min(height * 0.56, height - keyboard - 240));
 
   const close = () => {
     if (busy) return;
@@ -78,7 +88,7 @@ export function BulkActionSheet({
   };
 
   return (
-    <BottomSheet visible={visible && !!mode} onClose={close} title={title}>
+    <KeyboardSheet visible={visible && !!mode} onClose={close} title={title}>
       <View style={{ gap: 10, paddingTop: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
           <Text style={sub}>{`${count} 件を選択中`}</Text>
@@ -96,14 +106,63 @@ export function BulkActionSheet({
         <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false}
           contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
           {activeMode === 'status' ? (
-            statuses.length ? (
+            doneOpen ? (
+              <View style={{ gap: 8, paddingHorizontal: 2, paddingBottom: 4 }}>
+                <BriefField
+                  label={requireCompletionNote ? '完了メモ' : '完了メモ（任意）'}
+                  value={note}
+                  onChangeText={(value) => { setNote(value); if (noteError) setNoteError(null); }}
+                  placeholder="何をしたか・結果"
+                  minHeight={76}
+                  editable={!busy}
+                  accessibilityLabel="一括で完了にするタスクの完了メモ"
+                />
+                <Note icon="info">
+                  {requireCompletionNote
+                    ? '完了には結果または完了メモが必要です。選択したすべてのタスクに同じ完了メモを記録します。'
+                    : 'レビューからの完了は、メモが空でも完了できます。'}
+                </Note>
+                {noteError ? (
+                  <Text accessibilityRole="alert" style={{ paddingHorizontal: 4, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.red }}>
+                    {noteError}
+                  </Text>
+                ) : null}
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
+                  <SecondaryButton label="戻る" disabled={busy}
+                    onPress={() => { if (!busy) { setDoneOpen(false); setNoteError(null); } }} />
+                  <PrimaryButton
+                    label={busy ? '移動中…' : '完了にする'}
+                    busy={busy}
+                    disabled={busy}
+                    onPress={() => {
+                      if (busy) return;
+                      const text = note.trim();
+                      if (requireCompletionNote && !text) {
+                        setNoteError('完了メモを入力してください');
+                        return;
+                      }
+                      onPickStatus('done', { completionNote: text });
+                    }}
+                    style={{ flex: 1, height: 48 }}
+                  />
+                </View>
+              </View>
+            ) : statuses.length ? (
               <View accessibilityRole="menu" accessibilityLabel="一括移動先のステータス">
                 {statuses.map((status) => {
                   const help = stageHelp(status);
                   return (
                     <PressableRow key={status} disabled={busy}
                       accessibilityLabel={help ? `${stageLabel(status, workflow)}、${help}` : stageLabel(status, workflow)}
-                      onPress={() => { if (!busy) onPickStatus(status); }}
+                      onPress={() => {
+                        if (busy) return;
+                        if (status === 'done') {
+                          setDoneOpen(true);
+                          setNoteError(null);
+                          return;
+                        }
+                        onPickStatus(status);
+                      }}
                       style={{ ...rowStyle, opacity: busy ? 0.5 : 1 }}>
                       <View style={iconCircle}>
                         <Text style={{ fontSize: 15, lineHeight: 20, color: theme.fg2 }}>{stageIcon(status, workflow)}</Text>
@@ -172,6 +231,6 @@ export function BulkActionSheet({
           ) : null}
         </ScrollView>
       </View>
-    </BottomSheet>
+    </KeyboardSheet>
   );
 }

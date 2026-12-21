@@ -1671,7 +1671,21 @@ export class DemoKanban {
       { title: `${rootTitle} — 作業`, body: `下調べのメモをもとに、${rootTitle}を進める。`, parents: [0] },
       { title: `${rootTitle} — 確認`, body: `作業の結果を確認し、抜けや誤りがないか見直す。`, parents: [1] },
     ];
-    const assignee = task.assignee ?? this.activeProfileName();
+    // Mirror `kanban_decompose._load_routing`: explicit config if it names an
+    // existing profile, else the root's assignee, else the active profile.
+    const rows = this.profileRows();
+    const active = rows.find((row) => row.is_default)?.name ?? rows[0]?.name ?? 'default';
+    const profileNames = rows.map((row) => row.name);
+    const matchProfile = (raw: string | null | undefined): string | null => {
+      const value = (raw ?? '').trim();
+      if (!value) return null;
+      return profileNames.find((name) => name.toLowerCase() === value.toLowerCase()) ?? null;
+    };
+    const rootAssignee = matchProfile(task.assignee);
+    const resolveRoute = (raw: string): string => matchProfile(raw) ?? rootAssignee ?? active;
+    const orchestrator = resolveRoute(this.orchestration.orchestrator_profile);
+    const defaultAssignee = resolveRoute(this.orchestration.default_assignee);
+    const autoPromote = this.orchestration.auto_promote_children !== false;
     const rootKind = task.workspace_kind || 'scratch';
     const at = nowSec();
     const childIds: string[] = [];
@@ -1680,7 +1694,7 @@ export class DemoKanban {
       const childKind = rootKind;
       const childPath = childKind === 'worktree' ? null : task.workspace_path ?? null;
       board.tasks.set(id, makeTask({
-        id, title: spec.title, body: spec.body, assignee, status: 'todo', priority: 0,
+        id, title: spec.title, body: spec.body, assignee: defaultAssignee, status: 'todo', priority: 0,
         tenant: task.tenant, created_by: author, created_at: at,
         workspace_kind: childKind, workspace_path: childPath,
       }));
@@ -1704,10 +1718,10 @@ export class DemoKanban {
       }
     }
     task.status = 'todo';
-    task.assignee = assignee;
+    task.assignee = orchestrator;
     this.addComment(board, taskId, author, `Decomposed into ${childIds.join(', ')}. Root will wake when all children complete.`, at);
-    this.appendEvent(board, taskId, 'decomposed', { child_ids: childIds, root_assignee: assignee });
-    this.recomputeReady(board);
+    this.appendEvent(board, taskId, 'decomposed', { child_ids: childIds, root_assignee: orchestrator });
+    if (autoPromote) this.recomputeReady(board);
     return {
       ok: true, task_id: taskId, reason: `decomposed into ${childIds.length} children`,
       fanout: true, child_ids: childIds, new_title: null,
@@ -2141,11 +2155,27 @@ export class DemoKanban {
     if (workspaceKindRaw !== undefined && workspaceKindRaw !== null && typeof workspaceKindRaw !== 'string') {
       throw httpError(400, 'workspace_kind must be a string');
     }
-    const workspaceKind = typeof workspaceKindRaw === 'string' && workspaceKindRaw.trim() ? workspaceKindRaw.trim() : 'scratch';
-    if (!(WORKSPACE_KINDS as readonly string[]).includes(workspaceKind)) {
-      throw httpError(400, `workspace_kind must be one of ${JSON.stringify([...WORKSPACE_KINDS].sort())}, got ${pyRepr(workspaceKind)}`);
+    const explicitWorkspaceKind = typeof workspaceKindRaw === 'string' && workspaceKindRaw.trim() ? workspaceKindRaw.trim() : null;
+    if (explicitWorkspaceKind !== null && !(WORKSPACE_KINDS as readonly string[]).includes(explicitWorkspaceKind)) {
+      throw httpError(400, `workspace_kind must be one of ${JSON.stringify([...WORKSPACE_KINDS].sort())}, got ${pyRepr(explicitWorkspaceKind)}`);
     }
-    const workspacePath = typeof input.workspace_path === 'string' && input.workspace_path.trim() ? input.workspace_path.trim() : null;
+    let workspaceKind = explicitWorkspaceKind ?? 'scratch';
+    let workspacePath = typeof input.workspace_path === 'string' && input.workspace_path.trim() ? input.workspace_path.trim() : null;
+
+    // Mirror `create_task`: an omitted `project_id` inherits the board's scoped
+    // project unless `workspace_kind` was explicitly `scratch`; resolving a
+    // project for a scratch task upgrades it to a worktree in the project repo.
+    const projectProvided = input.project_id !== undefined && input.project_id !== null;
+    let projectId = trimOrNull(input.project_id);
+    if (!projectProvided && workspaceKindRaw !== 'scratch') {
+      projectId = trimOrNull(board.meta.project_id);
+    }
+    let resolvedProject: (typeof DEMO_PROJECTS)[number] | null = null;
+    if (projectId) {
+      resolvedProject = DEMO_PROJECTS.find((project) => project.id === projectId || project.slug === projectId) ?? null;
+      projectId = resolvedProject?.id ?? null;
+      if (resolvedProject?.primary_path && workspaceKind === 'scratch') workspaceKind = 'worktree';
+    }
 
     if (input.skills !== undefined && input.skills !== null && !Array.isArray(input.skills)) {
       throw httpError(400, 'skills must be a list');
@@ -2199,6 +2229,13 @@ export class DemoKanban {
 
     const tenant = tenantInput ?? parentTasks.find((p) => p.tenant)?.tenant ?? null;
     const taskId = this.allocateTaskId(board);
+    if (workspacePath === null) {
+      if (resolvedProject?.primary_path && workspaceKind === 'worktree') {
+        workspacePath = `${resolvedProject.primary_path.replace(/\/+$/, '')}/.worktrees/${taskId}`;
+      } else if (workspaceKind === 'dir' || workspaceKind === 'worktree') {
+        workspacePath = trimOrNull(board.meta.default_workdir);
+      }
+    }
     const task = makeTask({
       id: taskId, title, body: typeof input.body === 'string' ? input.body : null,
       assignee, status, priority, tenant, created_by: 'demo', created_at: nowAt,
@@ -2213,7 +2250,7 @@ export class DemoKanban {
       model_override: modelRaw,
       provider_override: modelRaw ? providerRaw : null,
       reasoning_effort: reasoning,
-      project_id: trimOrNull(input.project_id),
+      project_id: projectId,
       scheduled_until: null,
     });
     board.tasks.set(taskId, task);

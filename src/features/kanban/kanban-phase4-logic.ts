@@ -5,7 +5,9 @@
 // state, home-channel subscription toggles/rollback, board stats aggregation +
 // Japanese age formatting, and read-only gating. The React Native sheets/screens
 // only render these decisions; bun tests drive this module directly.
-import type { KanbanBoardPatch, KanbanOrchestrationPatch, NewKanbanBoardInput } from '../../hermes/kanban/kanban-api';
+import type {
+  KanbanBoardPatch, KanbanBulkTaskPatch, KanbanOrchestrationPatch, NewKanbanBoardInput,
+} from '../../hermes/kanban/kanban-api';
 import {
   normalizeKanbanBoardPrefs, type KanbanBoardPrefs,
 } from '../../hermes/kanban/scope';
@@ -180,6 +182,23 @@ export function fallbackBoardSlug(
   }
   if (!live.length) return '';
   if (live.includes('default')) return 'default';
+  const current = (serverCurrent ?? '').trim();
+  if (current && live.includes(current)) return current;
+  return live[0]!;
+}
+
+/** `fallbackBoardSlug` for a fresh connection with no stored selection: prefer the server's
+ * `current` board (pre-Phase-4 behaviour), else the first live board. */
+export function initialBoardSlug(
+  boards: readonly Pick<KanbanBoardMeta, 'slug' | 'archived'>[], serverCurrent?: string | null,
+): string {
+  const live: string[] = [];
+  for (const board of boards ?? []) {
+    const slug = typeof board?.slug === 'string' ? board.slug.trim() : '';
+    if (!slug || board.archived === true || live.includes(slug)) continue;
+    live.push(slug);
+  }
+  if (!live.length) return '';
   const current = (serverCurrent ?? '').trim();
   if (current && live.includes(current)) return current;
   return live[0]!;
@@ -398,6 +417,75 @@ export function selectionAfterBulk(
   return next;
 }
 
+/** Context captured when a bulk operation starts; results are dropped if stale. */
+export interface KanbanBulkOpContext {
+  boardSlug: string;
+  generation: number;
+}
+
+export function bulkOpIsCurrent(
+  op: KanbanBulkOpContext, boardSlug: string, generation: number,
+): boolean {
+  return op.boardSlug === boardSlug && op.generation === generation;
+}
+
+/**
+ * Re-check a bulk delete confirmation against the current selection + visible
+ * tasks (same board): confirm when unchanged, update the dialog when targets
+ * changed, cancel when the board changed or nothing is selected anymore.
+ */
+export type BulkDeleteRecheck =
+  | { action: 'cancel'; ids: string[] }
+  | { action: 'update'; ids: string[] }
+  | { action: 'confirm'; ids: string[] };
+
+export function recheckBulkDeleteTargets(
+  shownIds: readonly string[] | null | undefined,
+  currentIds: readonly string[] | null | undefined,
+  sameBoard: boolean,
+): BulkDeleteRecheck {
+  if (!sameBoard) return { action: 'cancel', ids: [] };
+  const current = normalizeSelectedIds(currentIds);
+  if (!current.length) return { action: 'cancel', ids: [] };
+  const shown = normalizeSelectedIds(shownIds);
+  const same = shown.length === current.length && shown.every((id) => current.includes(id));
+  return { action: same ? 'confirm' : 'update', ids: current };
+}
+
+/** True for a non-per-id bulk failure where partial changes may have applied (timeout / network / 5xx). */
+export function isUncertainBulkFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const rec = error as { kind?: unknown; status?: unknown };
+  if (rec.kind === 'read-only' || rec.kind === 'auth' || rec.kind === 'unsupported' || rec.kind === 'conflict') {
+    return false;
+  }
+  const status = typeof rec.status === 'number' ? rec.status : undefined;
+  if (status !== undefined) return status >= 500;
+  return true;
+}
+
+/** User-facing copy for an uncertain bulk failure (board is reloaded by the caller). */
+export function bulkUncertainFailureText(described: string): string {
+  const detail = (described ?? '').trim();
+  const lead = '一括操作の結果を確認できませんでした。一部のタスクにだけ反映された可能性があります。ボードを再読み込みしました。';
+  return detail ? `${lead}\n${detail}` : lead;
+}
+
+/** Bulk status patch mirroring the single-task move: `done` sends a common note as `result`. */
+export function bulkStatusPatch(status: string, completionNote?: string | null): KanbanBulkTaskPatch {
+  const patch: KanbanBulkTaskPatch = { status };
+  if (status === 'done') {
+    const note = (completionNote ?? '').trim();
+    if (note) patch.result = note;
+  }
+  return patch;
+}
+
+/** `done` needs a completion note unless every selected task is coming from review. */
+export function bulkNeedsCompletionNote(tasks: readonly Pick<KanbanTask, 'status'>[] | null | undefined): boolean {
+  return (tasks ?? []).some((task) => !!task && task.status !== 'review');
+}
+
 // ---------------------------------------------------------------- board form
 
 export const BOARD_SLUG_PATTERN = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
@@ -406,6 +494,7 @@ export const BOARD_SLUG_MESSAGE =
 export const BOARD_SLUG_REQUIRED_MESSAGE = 'ボードの slug を入力してください';
 export const BOARD_NAME_REQUIRED_MESSAGE = 'ボード名を入力してください';
 export const BOARD_WORKDIR_ABSOLUTE_MESSAGE = '作業ディレクトリは絶対パスで指定してください';
+export const BOARD_SLUG_EXISTS_MESSAGE = '同じ slug のボードが既にあります。別の slug を指定してください';
 
 /** Desktop's name → slug derivation: lowercase, non-alphanumerics collapse to `-`. */
 export function boardSlugFromName(name: string): string {
@@ -456,12 +545,19 @@ export function boardFormFromMeta(meta: KanbanBoardMeta | null | undefined): Kan
 const isAbsoluteWorkdir = (value: string): boolean => value.startsWith('/') || value.startsWith('~');
 
 /** Validate + map the create board form onto `POST /boards` input. */
-export function buildBoardCreateInput(form: KanbanBoardFormState): BoardFormBuildResult<NewKanbanBoardInput> {
+export function buildBoardCreateInput(
+  form: KanbanBoardFormState,
+  existingBoards?: readonly Pick<KanbanBoardMeta, 'slug' | 'archived'>[] | null,
+): BoardFormBuildResult<NewKanbanBoardInput> {
   const name = (form.name ?? '').trim();
   if (!name) return { ok: false, field: 'name', message: BOARD_NAME_REQUIRED_MESSAGE };
   const slug = (form.slug ?? '').trim().toLowerCase();
   if (!slug) return { ok: false, field: 'slug', message: BOARD_SLUG_REQUIRED_MESSAGE };
   if (!BOARD_SLUG_PATTERN.test(slug)) return { ok: false, field: 'slug', message: BOARD_SLUG_MESSAGE };
+  const collides = (existingBoards ?? []).some((board) => (
+    !!board && board.archived !== true && (board.slug ?? '').trim().toLowerCase() === slug
+  ));
+  if (collides) return { ok: false, field: 'slug', message: BOARD_SLUG_EXISTS_MESSAGE };
   const defaultWorkdir = (form.defaultWorkdir ?? '').trim();
   if (defaultWorkdir && !isAbsoluteWorkdir(defaultWorkdir)) {
     return { ok: false, field: 'defaultWorkdir', message: BOARD_WORKDIR_ABSOLUTE_MESSAGE };
@@ -646,6 +742,23 @@ export function canSaveOrchestration(
   return Object.keys(buildOrchestrationPatch(base, draft)).length > 0;
 }
 
+/** Effective profile preview after saving from the draft: an installed pick wins;
+ * an unset value (or unknown name) falls back to the current active profile, then
+ * the server's last resolved value. */
+export function effectiveOrchestrationProfile(
+  explicit: string | null | undefined,
+  serverResolved: string | null | undefined,
+  active: string | null | undefined,
+  installedNames: readonly string[] = [],
+): string {
+  const chosen = (explicit ?? '').trim();
+  if (chosen && installedNames.some((name) => sameProfileName(name, chosen))) return chosen;
+  const activeName = (active ?? '').trim();
+  const resolvedName = (serverResolved ?? '').trim();
+  if (!chosen) return activeName || resolvedName;
+  return activeName || resolvedName || chosen;
+}
+
 /**
  * Effective-value line under a profile picker. Uses the server's `resolved_*`
  * for the fallback when unset and flags an explicit value the server had to
@@ -681,22 +794,40 @@ export interface ProfileDescriptionState {
   needsOverwriteConfirm: boolean;
 }
 
+/** The server's `default` profile has no directory of its own: writes to
+ * `/profiles/default` land in `get_hermes_home()` (the active profile). When the
+ * gateway's active profile is known and isn't `default`, editing `default`'s
+ * description would misdirect the write, so the UI disables save/auto for it. */
+export function profileDescriptionBlockedByActiveProfile(
+  profileName: string,
+  activeProfile: string | null | undefined,
+): boolean {
+  if ((profileName ?? '').trim().toLowerCase() !== 'default') return false;
+  const active = (activeProfile ?? '').trim().toLowerCase();
+  return !!active && active !== 'default';
+}
+
 export function profileDescriptionState(
   profile: Pick<KanbanProfile, 'description' | 'description_auto'>,
   draft: string,
-  flags: { readOnly?: boolean; saving?: boolean; describing?: boolean } = {},
+  flags: {
+    readOnly?: boolean; saving?: boolean; describing?: boolean; blockedWriteTarget?: boolean;
+  } = {},
 ): ProfileDescriptionState {
   const saved = (profile.description ?? '').trim();
   const trimmedDraft = (draft ?? '').trim();
   const dirty = trimmedDraft !== saved;
   const busy = flags.saving === true || flags.describing === true;
   const writable = flags.readOnly !== true;
+  const blocked = flags.blockedWriteTarget === true;
+  const hasManualSaved = saved !== '' && profile.description_auto !== true;
+  const hasUnsavedDraft = dirty && trimmedDraft !== '';
   return {
     trimmedDraft,
     dirty,
-    canSave: writable && !busy && dirty,
-    canAuto: writable && !busy,
-    needsOverwriteConfirm: writable && saved !== '' && profile.description_auto !== true,
+    canSave: writable && !busy && !blocked && dirty,
+    canAuto: writable && !busy && !blocked,
+    needsOverwriteConfirm: writable && !blocked && (hasManualSaved || hasUnsavedDraft),
   };
 }
 

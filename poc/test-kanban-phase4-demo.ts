@@ -541,4 +541,89 @@ const isRawHttpError = (status: number, detail?: RegExp) => (e: unknown) => {
   client.stopDemo();
 }
 
+// ---------------------------------------------------------------- decompose routing honours saved orchestration
+
+{
+  const { api, client } = await fresh('default');
+  await api.saveOrchestration({
+    orchestrator_profile: 'research-bot', default_assignee: 'daily-helper', auto_promote_children: false,
+  });
+  const root = await api.createTask({ title: '分解テスト', stage: 'triage', assignee: 'default' });
+  const res = await api.decomposeTask(root.task.id);
+  assert.equal(res.ok, true);
+  assert.equal(res.child_ids.length, 3);
+  const rootAfter = await api.fetchTask(root.task.id);
+  assert.equal(rootAfter.task.status, 'todo');
+  assert.equal(rootAfter.task.assignee, 'research-bot', 'root is assigned to orchestrator_profile');
+  assert.deepEqual(rootAfter.events.at(-1)?.payload, {
+    child_ids: res.child_ids, root_assignee: 'research-bot',
+  });
+  for (const id of res.child_ids) {
+    const child = await api.fetchTask(id);
+    assert.equal(child.task.assignee, 'daily-helper', 'children honour default_assignee');
+    assert.equal(child.task.status, 'todo', 'auto_promote_children=false leaves children in todo');
+  }
+
+  // Unset profiles fall back to the root assignee before the active profile;
+  // auto_promote_children=true promotes the first child to ready.
+  await api.saveOrchestration({
+    orchestrator_profile: '', default_assignee: '', auto_promote_children: true,
+  });
+  const root2 = await api.createTask({ title: '分解テスト2', stage: 'triage', assignee: 'research-bot' });
+  const res2 = await api.decomposeTask(root2.task.id);
+  assert.equal(res2.ok, true);
+  const root2After = await api.fetchTask(root2.task.id);
+  assert.equal(root2After.task.assignee, 'research-bot');
+  const child0 = await api.fetchTask(res2.child_ids[0]!);
+  const child1 = await api.fetchTask(res2.child_ids[1]!);
+  assert.equal(child0.task.assignee, 'research-bot');
+  assert.equal(child0.task.status, 'ready', 'auto_promote_children=true promotes a parentless child');
+  assert.equal(child1.task.status, 'todo');
+  client.stopDemo();
+}
+
+// ---------------------------------------------------------------- project-linked board task workspaces
+
+{
+  const { client, api } = await fresh('default');
+  const libraryApi = createKanbanApi(client, { board: 'library' });
+
+  const dirTask = await libraryApi.createTask({ title: '図書館の dir 作業', stage: 'todo', workspaceKind: 'dir' });
+  assert.equal(dirTask.task.workspace_kind, 'dir');
+  assert.equal(dirTask.task.project_id, 'demo-library', 'inherits the board project when workspace_path is omitted');
+  assert.equal(dirTask.task.workspace_path, '/demo/projects/library', 'inherits the board default_workdir');
+  const dirDetail = await libraryApi.fetchTask(dirTask.task.id);
+  const dirCreated = dirDetail.events.find((e) => e.kind === 'created');
+  assert.equal(dirCreated?.payload?.project_id, 'demo-library');
+  assert.equal(dirCreated?.payload?.workspace_kind, 'dir');
+  assert.equal(dirCreated?.payload?.workspace_path, '/demo/projects/library');
+
+  const worktreeTask = await libraryApi.createTask({ title: '図書館の worktree 作業', stage: 'todo', workspaceKind: 'worktree' });
+  assert.equal(worktreeTask.task.workspace_kind, 'worktree');
+  assert.equal(worktreeTask.task.project_id, 'demo-library');
+  assert.equal(worktreeTask.task.workspace_path, `/demo/projects/library/.worktrees/${worktreeTask.task.id}`);
+
+  const omittedKind = await libraryApi.createTask({ title: '図書館の既定作業', stage: 'todo' });
+  assert.equal(omittedKind.task.workspace_kind, 'worktree', 'omitted kind inherits project and becomes a worktree');
+  assert.equal(omittedKind.task.project_id, 'demo-library');
+  assert.equal(omittedKind.task.workspace_path, `/demo/projects/library/.worktrees/${omittedKind.task.id}`);
+
+  const explicitPath = await libraryApi.createTask({
+    title: '明示パス', stage: 'todo', workspaceKind: 'dir', workspacePath: '/demo/custom/path',
+  });
+  assert.equal(explicitPath.task.workspace_path, '/demo/custom/path');
+  assert.equal(explicitPath.task.project_id, 'demo-library');
+
+  const scratch = await libraryApi.createTask({ title: '明示スクラッチ', stage: 'todo', workspaceKind: 'scratch' });
+  assert.equal(scratch.task.workspace_kind, 'scratch');
+  assert.equal(scratch.task.project_id, null);
+  assert.equal(scratch.task.workspace_path, null);
+
+  const defaultDir = await api.createTask({ title: '既定ボードの dir', stage: 'todo', workspaceKind: 'dir' });
+  assert.equal(defaultDir.task.workspace_kind, 'dir');
+  assert.equal(defaultDir.task.project_id, null);
+  assert.equal(defaultDir.task.workspace_path, null);
+  client.stopDemo();
+}
+
 console.log('kanban phase4 demo: board CRUD, bulk partial failures, orchestration/profiles, config/home/stats OK');

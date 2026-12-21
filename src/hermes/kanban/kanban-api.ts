@@ -1099,6 +1099,19 @@ export const KANBAN_DECOMPOSE_TIMEOUT_MS = 180_000 + KANBAN_AUX_TIMEOUT_GRACE_MS
 export const KANBAN_ESTIMATE_TIMEOUT_MS = 60_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
 export const KANBAN_DESCRIBE_AUTO_TIMEOUT_MS = 60_000 + KANBAN_AUX_TIMEOUT_GRACE_MS;
 
+/**
+ * Bulk ops run per id server-side and may wait ~5 s per running task
+ * (reclaim/archive), so the deadline scales with the number of unique ids.
+ */
+export const KANBAN_BULK_BASE_TIMEOUT_MS = 10_000;
+export const KANBAN_BULK_PER_ID_TIMEOUT_MS = 6_000;
+export const KANBAN_BULK_MAX_TIMEOUT_MS = 120_000;
+
+export function kanbanBulkTimeoutMs(idCount: number): number {
+  const count = typeof idCount === 'number' && Number.isFinite(idCount) ? Math.max(0, Math.trunc(idCount)) : 0;
+  return Math.min(KANBAN_BULK_MAX_TIMEOUT_MS, KANBAN_BULK_BASE_TIMEOUT_MS + count * KANBAN_BULK_PER_ID_TIMEOUT_MS);
+}
+
 async function requestWithDeadline<T>(
   client: KanbanClient,
   board: string | null | undefined,
@@ -1106,6 +1119,7 @@ async function requestWithDeadline<T>(
   init: RequestInit,
   timeoutMs: number,
   label: string,
+  timeoutMessage?: string,
 ): Promise<T> {
   const controller = new AbortController();
   let timedOut = false;
@@ -1114,7 +1128,7 @@ async function requestWithDeadline<T>(
     controller.abort();
   }, timeoutMs);
   const timeoutError = () => new KanbanRequestError(
-    `補助モデルの応答がタイムアウトしました（${label}）。しばらく待ってから再試行してください`,
+    timeoutMessage ?? `補助モデルの応答がタイムアウトしました（${label}）。しばらく待ってから再試行してください`,
     undefined,
     'timeout',
   );
@@ -1300,7 +1314,8 @@ export interface KanbanApi {
    * Refuses `default` client-side; archived boards are excluded from `GET /boards`.
    */
   deleteBoard(slug: string, options?: { hardDelete?: boolean }): Promise<KanbanBoardDeleteResult>;
-  /** `POST /tasks/bulk?board=<slug>` — per-id results + structured ok/failed summary; nudges when any id ok. */
+  /** `POST /tasks/bulk?board=<slug>` — per-id results + structured ok/failed summary; nudges when any id ok.
+   * Own deadline scaled by id count (server may wait ~5 s per running task). */
   bulkTasks(ids: string[], patch?: KanbanBulkTaskPatch): Promise<KanbanBulkResult>;
   /** `GET /config` (no board query) — dashboard preferences (`default_tenant`, lanes, markdown...). */
   fetchConfig(): Promise<KanbanConfig>;
@@ -1728,7 +1743,11 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       const body = buildBulkTaskBody(ids, patch);
       let res: { results?: unknown } | null | undefined;
       try {
-        res = await request<{ results?: unknown }>(client, board, '/tasks/bulk', jsonInit('POST', body));
+        res = await requestWithDeadline<{ results?: unknown }>(
+          client, board, '/tasks/bulk', jsonInit('POST', body),
+          kanbanBulkTimeoutMs(body.ids.length), '一括操作',
+          '一括操作の応答がタイムアウトしました。一部のタスクにだけ反映された可能性があるため、ボードを再読み込みして結果を確認してください',
+        );
       } catch (e) {
         throw rewriteRequestError(e, bulkErrorMessage);
       }

@@ -42,9 +42,11 @@ import {
 } from './kanban-logic';
 import { activeWorkersSummary, dispatchResultMessage } from './kanban-phase3-logic';
 import {
-  boardColor, boardTaskCount, bulkSuccessMessage, columnSelection, commonPriority, isBoardPinned,
-  moveBoardOrder, orderKanbanBoards, pruneSelection, sameSelection, selectionAfterBulk, setColumnSelection,
-  summarizeBulkResult, toggleBoardPin, toggleSelectedId, type KanbanBulkAction, type KanbanBulkSummary,
+  boardColor, boardTaskCount, bulkNeedsCompletionNote, bulkOpIsCurrent, bulkStatusPatch, bulkSuccessMessage,
+  bulkUncertainFailureText, columnSelection, commonPriority, isBoardPinned, isUncertainBulkFailure,
+  moveBoardOrder, orderKanbanBoards, pruneSelection, recheckBulkDeleteTargets, sameSelection, selectionAfterBulk,
+  setColumnSelection, summarizeBulkResult, toggleBoardPin, toggleSelectedId,
+  type KanbanBulkAction, type KanbanBulkSummary,
 } from './kanban-phase4-logic';
 import { KanbanLoading, PersonLabel, useAgentName } from './parts';
 import { TaskReassignSheet, type KanbanTaskReassignTarget } from './TaskReassignSheet';
@@ -97,8 +99,11 @@ export function KanbanScreen({ navigation, route }: Props) {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<KanbanBulkSummary | null>(null);
-  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
+  const [bulkDelete, setBulkDelete] = useState<{ boardSlug: string; ids: string[] } | null>(null);
   const bulkBusyRef = useRef(false);
+  const bulkGenRef = useRef(0);
+  const bulkBoardRef = useRef(boardSlug);
+  bulkBoardRef.current = boardSlug;
   const dispatchingRef = useRef(false);
   const [boardMenu, setBoardMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
   const [menu, setMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
@@ -143,10 +148,10 @@ export function KanbanScreen({ navigation, route }: Props) {
     setArchiveTarget(null);
     setHardDeleteTarget(null);
     setBulkSheet(null);
-    setBulkBusy(false);
     setBulkError(null);
     setBulkResult(null);
-    setBulkDeleteIds(null);
+    setBulkDelete(null);
+    bulkGenRef.current += 1;
     setBoardMenu((m) => ({ ...m, open: false }));
     setMenu((m) => ({ ...m, open: false }));
     clearProgrammatic();
@@ -197,16 +202,18 @@ export function KanbanScreen({ navigation, route }: Props) {
     setSelectedIds(new Set());
     setBulkSheet(null);
     setBulkError(null);
-    setBulkDeleteIds(null);
+    setBulkDelete(null);
+    bulkGenRef.current += 1;
   }, [canWrite, selectMode]);
 
   // Leaving the screen clears the transient selection mode + board dialogs.
   useFocusEffect(useCallback(() => () => {
+    bulkGenRef.current += 1;
     setSelectMode(false);
     setSelectedIds(new Set());
     setBulkSheet(null);
     setBulkError(null);
-    setBulkDeleteIds(null);
+    setBulkDelete(null);
     setBulkResult(null);
     setBoardManageOpen(false);
     setBoardFormTarget(null);
@@ -366,12 +373,13 @@ export function KanbanScreen({ navigation, route }: Props) {
 
   const exitSelectMode = () => {
     if (bulkBusyRef.current) return;
+    bulkGenRef.current += 1;
     setSelectMode(false);
     setSelectedIds(new Set());
     setBulkSheet(null);
     setBulkError(null);
     setBulkResult(null);
-    setBulkDeleteIds(null);
+    setBulkDelete(null);
   };
   const toggleSelectMode = () => {
     closeMenu();
@@ -380,9 +388,11 @@ export function KanbanScreen({ navigation, route }: Props) {
       exitSelectMode();
       return;
     }
+    bulkGenRef.current += 1;
     setSelectedIds(new Set());
     setBulkError(null);
     setBulkResult(null);
+    setBulkDelete(null);
     setSelectMode(true);
   };
   const toggleTaskSelected = (id: string) => {
@@ -409,7 +419,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     setSelectMode(false);
     setBulkSheet(null);
     setBulkError(null);
-    setBulkDeleteIds(null);
+    setBulkDelete(null);
   };
   const runBulk = async (action: KanbanBulkAction, patch: KanbanBulkTaskPatch, fromSheet = false) => {
     if (!canWrite || bulkBusyRef.current) return;
@@ -419,12 +429,16 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBulkBusy(true);
     setBulkError(null);
     setBulkResult(null);
+    const op = { boardSlug, generation: bulkGenRef.current };
     try {
       const result = await kanban.bulkTasks(ids, patch);
+      if (!bulkOpIsCurrent(op, bulkBoardRef.current, bulkGenRef.current)) return;
       if (fromSheet) setBulkSheet(null);
       finishBulk(action, ids, result);
     } catch (e) {
-      const message = describeKanbanFailure(e, workflow);
+      if (!bulkOpIsCurrent(op, bulkBoardRef.current, bulkGenRef.current)) return;
+      const described = describeKanbanFailure(e, workflow);
+      const message = isUncertainBulkFailure(e) ? bulkUncertainFailureText(described) : described;
       if (fromSheet) setBulkError(message);
       else toast.show(message);
     } finally {
@@ -433,18 +447,38 @@ export function KanbanScreen({ navigation, route }: Props) {
     }
   };
   const confirmBulkDelete = async () => {
-    const ids = bulkDeleteIds;
-    setBulkDeleteIds(null);
-    if (!ids?.length || bulkBusyRef.current || !canWrite) return;
+    const pending = bulkDelete;
+    if (!pending || bulkBusyRef.current || !canWrite) return;
+    const sameBoard = pending.boardSlug === boardSlug;
+    const currentIds = sameBoard
+      ? visibleTasks.filter((task) => selectedIds.has(task.id)).map((task) => task.id)
+      : [];
+    const recheck = recheckBulkDeleteTargets(pending.ids, currentIds, sameBoard);
+    if (recheck.action === 'cancel') {
+      setBulkDelete(null);
+      toast.show('対象のタスクがなくなったため削除を中止しました');
+      return;
+    }
+    if (recheck.action === 'update') {
+      setBulkDelete({ boardSlug: pending.boardSlug, ids: recheck.ids });
+      toast.show('選択したタスクが変わったため確認内容を更新しました');
+      return;
+    }
+    setBulkDelete(null);
+    const ids = recheck.ids;
     bulkBusyRef.current = true;
     setBulkBusy(true);
     setBulkError(null);
     setBulkResult(null);
+    const op = { boardSlug: pending.boardSlug, generation: bulkGenRef.current };
     try {
       const result = await kanban.bulkDeleteTasks(ids);
+      if (!bulkOpIsCurrent(op, bulkBoardRef.current, bulkGenRef.current)) return;
       finishBulk('delete', ids, result);
     } catch (e) {
-      toast.show(describeKanbanFailure(e, workflow));
+      if (!bulkOpIsCurrent(op, bulkBoardRef.current, bulkGenRef.current)) return;
+      const described = describeKanbanFailure(e, workflow);
+      toast.show(isUncertainBulkFailure(e) ? bulkUncertainFailureText(described) : described);
     } finally {
       bulkBusyRef.current = false;
       setBulkBusy(false);
@@ -675,7 +709,7 @@ export function KanbanScreen({ navigation, route }: Props) {
               <BulkBarAction icon="archive" label="アーカイブ" disabled={!selectedVisibleIds.length || bulkBusy}
                 onPress={() => void runBulk('archive', { archive: true })} />
               <BulkBarAction icon="trash-2" label="削除" danger disabled={!selectedVisibleIds.length || bulkBusy}
-                onPress={() => { if (selectedVisibleIds.length) setBulkDeleteIds([...selectedVisibleIds]); }} />
+                onPress={() => { if (selectedVisibleIds.length) setBulkDelete({ boardSlug, ids: [...selectedVisibleIds] }); }} />
             </ScrollView>
           </View>
         ) : null}
@@ -865,6 +899,7 @@ export function KanbanScreen({ navigation, route }: Props) {
         board={boardFormTarget?.board ?? null}
         api={kanban.api}
         readOnly={readOnly}
+        existingBoards={boards}
         onClose={() => setBoardFormTarget(null)}
         onCreate={async (input) => {
           const result = await kanban.createBoard(input);
@@ -883,11 +918,12 @@ export function KanbanScreen({ navigation, route }: Props) {
         profiles={profiles}
         assignees={assignees}
         initialPriority={bulkPriority}
+        requireCompletionNote={bulkNeedsCompletionNote(selectedVisibleTasks)}
         busy={bulkBusy}
         error={bulkError}
         onClearError={() => setBulkError(null)}
         onClose={() => { if (!bulkBusyRef.current) { setBulkSheet(null); setBulkError(null); } }}
-        onPickStatus={(status) => void runBulk('status', { status }, true)}
+        onPickStatus={(status, options) => void runBulk('status', bulkStatusPatch(status, options?.completionNote), true)}
         onPickAssignee={(assignee) => void runBulk('assignee', { assignee, reclaimFirst: true }, true)}
         onPickPriority={(priority) => void runBulk('priority', { priority }, true)} />
 
@@ -923,12 +959,12 @@ export function KanbanScreen({ navigation, route }: Props) {
         }} />
 
       <ConfirmDialog
-        visible={!!bulkDeleteIds}
-        title={bulkDeleteIds ? `選択した ${bulkDeleteIds.length} 件のタスクを削除しますか？` : '選択したタスクを削除'}
-        body="この操作は取り消せません。選択したタスクと添付ファイルはサーバーから完全に削除されます。"
+        visible={!!bulkDelete}
+        title={bulkDelete ? `選択した ${bulkDelete.ids.length} 件のタスクを削除しますか？` : '選択したタスクを削除'}
+        body="この操作は取り消せません。選択したタスクとコメント・履歴はサーバーから削除されます。添付ファイルは削除されず、サーバー上に残ります。"
         confirmLabel="削除"
         confirmIcon="trash-2"
-        onCancel={() => setBulkDeleteIds(null)}
+        onCancel={() => setBulkDelete(null)}
         onConfirm={() => void confirmBulkDelete()} />
 
       {toast.node}

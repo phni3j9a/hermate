@@ -17,8 +17,9 @@ import { Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import { describeKanbanFailure } from './kanban-logic';
 import {
-  buildOrchestrationPatch, canSaveOrchestration, kanbanPhase4Capabilities, orchestrationDraftFrom,
-  orchestrationProfileSummary, profileDescriptionState, sameProfileName, type KanbanOrchestrationDraft,
+  buildOrchestrationPatch, canSaveOrchestration, effectiveOrchestrationProfile, kanbanPhase4Capabilities,
+  orchestrationDraftFrom, orchestrationProfileSummary, profileDescriptionBlockedByActiveProfile,
+  profileDescriptionState, sameProfileName, type KanbanOrchestrationDraft,
 } from './kanban-phase4-logic';
 import { BriefField, KanbanLoading, OptionChip, SectionTitle, useAgentName } from './parts';
 
@@ -147,6 +148,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
       readOnly,
       saving: descBusy[profile.name] === 'save',
       describing: descBusy[profile.name] === 'auto',
+      blockedWriteTarget: profileDescriptionBlockedByActiveProfile(profile.name, settings?.active_profile),
     },
   );
 
@@ -155,6 +157,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
   };
 
   const updateDescDraft = (name: string, value: string) => {
+    if (descBusyRef.current[name]) return;
     setDescDrafts((prev) => ({ ...prev, [name]: value }));
     if (descStatus[name]) clearDescStatus(name);
   };
@@ -193,6 +196,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
 
   const runAutoDescription = async (profile: KanbanProfile) => {
     if (!caps.describeProfilesAuto || descBusyRef.current[profile.name]) return;
+    if (profileDescriptionBlockedByActiveProfile(profile.name, settings?.active_profile)) return;
     descBusyRef.current[profile.name] = 'auto';
     setDescBusy((prev) => ({ ...prev, [profile.name]: 'auto' }));
     clearDescStatus(profile.name);
@@ -241,11 +245,8 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
   // Preview the effective profile after saving from the draft: an installed
   // pick is used as-is, an unset/unknown one falls back to the server's active
   // / resolved fallback.
-  const effectiveResolved = (draftValue: string, serverResolved: string | undefined, active: string | undefined) => {
-    const chosen = draftValue.trim();
-    if (chosen && roster.some((p) => sameProfileName(p.name, chosen))) return chosen;
-    return (serverResolved ?? '').trim() || (active ?? '').trim();
-  };
+  const effectiveResolved = (draftValue: string, serverResolved: string | undefined, active: string | undefined) =>
+    effectiveOrchestrationProfile(draftValue, serverResolved, active, roster.map((p) => p.name));
 
   const renderProfilePicker = (
     label: string,
@@ -366,6 +367,9 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                   const status = descStatus[profile.name];
                   const savedDescription = (profile.description ?? '').trim();
                   const draftValue = descDrafts[profile.name] ?? profile.description ?? '';
+                  const blockedDefault = profileDescriptionBlockedByActiveProfile(profile.name, settings?.active_profile);
+                  const activeName = (settings?.active_profile ?? '').trim();
+                  const savedManual = savedDescription !== '' && profile.description_auto !== true;
                   return (
                     <View key={profile.name} style={{ borderRadius: 18, backgroundColor: theme.fill2, padding: 10, gap: 8 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 }}>
@@ -397,6 +401,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                         <>
                           <BriefField label="Kanban の説明" value={draftValue}
                             onChangeText={(value) => updateDescDraft(profile.name, value)}
+                            editable={!busy && overwriteAsk !== profile.name && !blockedDefault}
                             placeholder="この Agent の得意分野や任せたい仕事" minHeight={76}
                             accessibilityLabel={`${display} の Kanban の説明`} />
                           <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 4 }}>
@@ -417,14 +422,23 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                               onPress={() => requestAutoDescription(profile)}
                             />
                           </View>
+                          {blockedDefault ? (
+                            <Note icon="info">
+                              {`現在のアクティブなプロファイルは「${nameOf(activeName)}」です。default の説明の保存・自動生成は、サーバー側の書き込み先がアクティブなプロファイルになるためここからは実行できません。`}
+                            </Note>
+                          ) : null}
                           {busy === 'auto' ? (
                             <Text style={sub}>補助モデルで説明を生成しています。完了まで最大 1 分ほどかかることがあります。</Text>
                           ) : null}
                           {overwriteAsk === profile.name ? (
                             <View style={{ borderRadius: 16, backgroundColor: theme.warnbg, padding: 12, gap: 8 }}>
-                              <Text style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.warnfg }}>手書きの説明を上書きしますか？</Text>
+                              <Text style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.warnfg }}>
+                                {savedManual ? '手書きの説明を上書きしますか？' : '未保存の説明を上書きしますか？'}
+                              </Text>
                               <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.warnfg }}>
-                                {`「${display}」には手書きの説明があります。自動生成すると今の説明は置き換わります。`}
+                                {savedManual
+                                  ? `「${display}」には手書きの説明があります。自動生成すると今の説明は置き換わります。${state.dirty ? '入力中の未保存の変更も失われます。' : ''}`
+                                  : `「${display}」には未保存の説明が入力されています。自動生成すると入力中の説明は置き換わります。`}
                               </Text>
                               <View style={{ flexDirection: 'row', gap: 8 }}>
                                 <SecondaryButton label="キャンセル" disabled={busy === 'auto'}

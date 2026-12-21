@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import {
   buildBulkTaskBody, buildCreateBoardBody, buildOrchestrationBody, buildUpdateBoardBody,
-  createKanbanApi, KANBAN_AUX_TIMEOUT_GRACE_MS, KANBAN_DESCRIBE_AUTO_TIMEOUT_MS,
+  createKanbanApi, kanbanBulkTimeoutMs, KANBAN_AUX_TIMEOUT_GRACE_MS, KANBAN_BULK_BASE_TIMEOUT_MS,
+  KANBAN_BULK_MAX_TIMEOUT_MS, KANBAN_BULK_PER_ID_TIMEOUT_MS, KANBAN_DESCRIBE_AUTO_TIMEOUT_MS,
   KANBAN_DISPATCH_DELAY_MS, KANBAN_DISPATCH_NUDGED_ENDPOINTS,
   KanbanAuthError, KanbanConflict, KanbanReadOnly, KanbanRequestError, KanbanUnsupported,
   toKanbanError, type KanbanClient, type KanbanTimer,
@@ -93,6 +94,17 @@ assert.equal(KANBAN_DESCRIBE_AUTO_TIMEOUT_MS, 75_000);
 assert.equal(KANBAN_DISPATCH_DELAY_MS, 400);
 assert.ok(KANBAN_DISPATCH_NUDGED_ENDPOINTS.includes('POST /tasks/bulk'));
 assert.ok(KANBAN_DISPATCH_NUDGED_ENDPOINTS.includes('POST /tasks/{id}/reclaim'));
+assert.equal(KANBAN_BULK_BASE_TIMEOUT_MS, 10_000);
+assert.equal(KANBAN_BULK_PER_ID_TIMEOUT_MS, 6_000);
+assert.equal(KANBAN_BULK_MAX_TIMEOUT_MS, 120_000);
+assert.equal(kanbanBulkTimeoutMs(0), 10_000);
+assert.equal(kanbanBulkTimeoutMs(1), 16_000);
+assert.equal(kanbanBulkTimeoutMs(5), 40_000);
+assert.equal(kanbanBulkTimeoutMs(18), 118_000);
+assert.equal(kanbanBulkTimeoutMs(19), 120_000, 'caps at the max deadline');
+assert.equal(kanbanBulkTimeoutMs(1000), 120_000);
+assert.equal(kanbanBulkTimeoutMs(-5), 10_000);
+assert.equal(kanbanBulkTimeoutMs(Number.NaN), 10_000);
 
 // ---------------------------------------------------------------- board builders / validation
 
@@ -306,6 +318,8 @@ assert.ok(KANBAN_DISPATCH_NUDGED_ENDPOINTS.includes('POST /tasks/{id}/reclaim'))
   assert.deepEqual(calls[0]?.body, {
     ids: ['t_ok', 't_bad', 't_gone'], status: 'ready', assignee: 'default', reclaim_first: true,
   });
+  assert.ok(calls[0]?.init?.signal instanceof AbortSignal, 'bulk owns an AbortSignal deadline');
+  assert.equal(calls[0]?.init?.signal?.aborted, false);
   assert.deepEqual(res, {
     results: partial.results,
     okIds: ['t_ok'],

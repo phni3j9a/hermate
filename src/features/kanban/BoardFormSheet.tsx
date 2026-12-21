@@ -29,6 +29,8 @@ export interface BoardFormSheetProps {
   board: KanbanBoardMeta | null;
   api: KanbanApi;
   readOnly: boolean;
+  /** Existing boards (live ones are used to refuse create-slug collisions client-side). */
+  existingBoards?: readonly Pick<KanbanBoardMeta, 'slug' | 'archived'>[];
   onClose: () => void;
   onCreate: (input: NewKanbanBoardInput) => Promise<void> | void;
   onUpdate: (slug: string, patch: KanbanBoardPatch) => Promise<void> | void;
@@ -45,7 +47,7 @@ const swatchCheckColor = (value: string): string => {
 };
 
 export function BoardFormSheet({
-  visible, mode, board, api, readOnly, onClose, onCreate, onUpdate,
+  visible, mode, board, api, readOnly, existingBoards, onClose, onCreate, onUpdate,
 }: BoardFormSheetProps) {
   const { theme } = useTheme();
   const height = useWindowDimensions().height;
@@ -169,7 +171,7 @@ export function BoardFormSheet({
     if (busyRef.current || readOnly) return;
     setServerError(null);
     if (activeMode === 'create') {
-      const built = buildBoardCreateInput(form);
+      const built = buildBoardCreateInput(form, existingBoards);
       if (!built.ok) {
         setErrors({ [built.field]: built.message });
         return;

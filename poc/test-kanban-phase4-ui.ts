@@ -11,17 +11,20 @@ import {
 import type { KanbanBoardMeta, KanbanBoardStats, KanbanHomeChannel, KanbanOrchestration, KanbanProject } from '../src/hermes/kanban/types';
 import { DEFAULT_WORKFLOW } from '../src/hermes/kanban/workflow';
 import {
-  BOARD_COLOR_PRESETS, BOARD_NAME_REQUIRED_MESSAGE, BOARD_SLUG_MESSAGE, BOARD_SLUG_REQUIRED_MESSAGE,
-  BOARD_WORKDIR_ABSOLUTE_MESSAGE, boardColor, boardFormFromMeta, boardSlugFromName, boardTaskCount,
-  buildBoardCreateInput, buildBoardUpdatePatch, buildKanbanBulkResult, bulkStatusTargets, bulkSuccessMessage,
-  canMoveBoard, columnSelection, commonPriority, emptyKanbanBoardForm, fallbackBoardSlug, findBoardProject,
-  foldBulkDeleteSettled, groupProjectsByAgent, isBoardGoneError, isBoardPinned, moveBoardOrder, normalizeSelectedIds,
-  orderBoardSlugs, orderKanbanBoards, pruneSelection, sameSelection, selectionAfterBulk, setColumnSelection,
-  summarizeBulkResult, toggleBoardPin, toggleSelectedId, workspaceKindLabel, type KanbanBoardFormState,
-  UNASSIGNED_STATS_LABEL, buildOrchestrationPatch, canSaveOrchestration, canToggleSubscription,
-  formatKanbanAge, homeChannelTarget, kanbanPhase4Capabilities, oldestReadyAgeText, orchestrationDraftFrom,
-  orchestrationProfileSummary, planSubscriptionToggle, platformLabel, profileDescriptionState, sameProfileName,
-  statsAssigneeRows, statsStageRows, statsTotal, withChannelSubscription,
+  BOARD_COLOR_PRESETS, BOARD_NAME_REQUIRED_MESSAGE, BOARD_SLUG_EXISTS_MESSAGE, BOARD_SLUG_MESSAGE,
+  BOARD_SLUG_REQUIRED_MESSAGE, BOARD_WORKDIR_ABSOLUTE_MESSAGE, boardColor, boardFormFromMeta, boardSlugFromName,
+  boardTaskCount, buildBoardCreateInput, buildBoardUpdatePatch, buildKanbanBulkResult, bulkNeedsCompletionNote,
+  bulkOpIsCurrent, bulkStatusPatch, bulkStatusTargets, bulkSuccessMessage, bulkUncertainFailureText,
+  canMoveBoard, columnSelection, commonPriority, effectiveOrchestrationProfile, emptyKanbanBoardForm,
+  fallbackBoardSlug, findBoardProject, foldBulkDeleteSettled, groupProjectsByAgent, initialBoardSlug,
+  isBoardGoneError, isBoardPinned, isUncertainBulkFailure, moveBoardOrder, normalizeSelectedIds,
+  orderBoardSlugs, orderKanbanBoards, pruneSelection, recheckBulkDeleteTargets, sameSelection, selectionAfterBulk,
+  setColumnSelection, summarizeBulkResult, toggleBoardPin, toggleSelectedId, workspaceKindLabel,
+  type KanbanBoardFormState, UNASSIGNED_STATS_LABEL, buildOrchestrationPatch, canSaveOrchestration,
+  canToggleSubscription, formatKanbanAge, homeChannelTarget, kanbanPhase4Capabilities, oldestReadyAgeText,
+  orchestrationDraftFrom, orchestrationProfileSummary, planSubscriptionToggle, platformLabel,
+  profileDescriptionBlockedByActiveProfile, profileDescriptionState, sameProfileName, statsAssigneeRows,
+  statsStageRows, statsTotal, withChannelSubscription,
 } from '../src/features/kanban/kanban-phase4-logic';
 
 const snap: KanbanScopeSnapshot = {
@@ -156,6 +159,16 @@ const snap: KanbanScopeSnapshot = {
   assert.equal(fallbackBoardSlug([], 'default'), '');
   assert.equal(fallbackBoardSlug(null, 'default'), '');
 
+  // Fresh selection (no stored board): prefer the server's current board.
+  assert.equal(initialBoardSlug([{ slug: 'default' }, { slug: 'library' }], 'library'), 'library');
+  assert.equal(initialBoardSlug([{ slug: 'library' }, { slug: 'default' }], 'library'), 'library');
+  assert.equal(initialBoardSlug([{ slug: 'default' }, { slug: 'library' }], 'gone'), 'default');
+  assert.equal(initialBoardSlug([{ slug: 'library' }, { slug: 'moon' }], ''), 'library');
+  assert.equal(initialBoardSlug([{ slug: 'default', archived: true }, { slug: 'moon' }], 'default'), 'moon');
+  assert.equal(initialBoardSlug([{ slug: ' ' }, { slug: 'moon' }], ''), 'moon');
+  assert.equal(initialBoardSlug([], 'default'), '');
+  assert.equal(initialBoardSlug(null, 'default'), '');
+
   assert.equal(isBoardGoneError(new KanbanRequestError(
     "board 'moon-lab' is archived", 404, "board 'moon-lab' is archived")), true);
   assert.equal(isBoardGoneError(new KanbanRequestError(
@@ -281,6 +294,48 @@ const snap: KanbanScopeSnapshot = {
   assert.deepEqual(Array.from(remaining).sort(), ['b', 'c']);
   assert.deepEqual(Array.from(selectionAfterBulk(new Set(['a', 'b']), { okIds: [] })).sort(), ['a', 'b']);
   assert.equal(selectionAfterBulk(new Set(), { okIds: ['a'] }).size, 0);
+
+  // Bulk delete confirmation is re-checked against the current selection + visible tasks.
+  assert.deepEqual(recheckBulkDeleteTargets(['a', 'b'], ['b', 'a'], true), { action: 'confirm', ids: ['b', 'a'] });
+  assert.deepEqual(recheckBulkDeleteTargets([' a ', 'a'], ['a'], true), { action: 'confirm', ids: ['a'] });
+  assert.deepEqual(recheckBulkDeleteTargets(['a', 'b'], ['a'], true), { action: 'update', ids: ['a'] });
+  assert.deepEqual(recheckBulkDeleteTargets(null, ['a'], true), { action: 'update', ids: ['a'] });
+  assert.deepEqual(recheckBulkDeleteTargets(['a'], ['a'], false), { action: 'cancel', ids: [] });
+  assert.deepEqual(recheckBulkDeleteTargets(['a'], [], true), { action: 'cancel', ids: [] });
+  assert.deepEqual(recheckBulkDeleteTargets(['a'], null, true), { action: 'cancel', ids: [] });
+
+  // Bulk generation/board context discards stale results.
+  const op = { boardSlug: 'library', generation: 2 };
+  assert.equal(bulkOpIsCurrent(op, 'library', 2), true);
+  assert.equal(bulkOpIsCurrent(op, 'default', 2), false, 'board changed');
+  assert.equal(bulkOpIsCurrent(op, 'library', 3), false, 'generation reset / left screen');
+
+  // Non-per-id uncertainty detection + copy.
+  assert.equal(isUncertainBulkFailure({ kind: 'request', status: 500 }), true);
+  assert.equal(isUncertainBulkFailure({ kind: 'request', status: 503 }), true);
+  assert.equal(isUncertainBulkFailure({ kind: 'request', status: 400 }), false);
+  assert.equal(isUncertainBulkFailure({ kind: 'request', message: '一括操作の応答がタイムアウトしました' }), true);
+  assert.equal(isUncertainBulkFailure({ kind: 'request', message: 'Network request failed' }), true);
+  assert.equal(isUncertainBulkFailure({ kind: 'read-only' }), false);
+  assert.equal(isUncertainBulkFailure({ kind: 'auth', status: 401 }), false);
+  assert.equal(isUncertainBulkFailure({ kind: 'conflict', status: 409 }), false);
+  assert.equal(isUncertainBulkFailure({ kind: 'unsupported' }), false);
+  assert.equal(isUncertainBulkFailure(null), false);
+  assert.equal(isUncertainBulkFailure('timeout'), false);
+  assert.match(bulkUncertainFailureText('操作できませんでした: timeout'), /反映された可能性/);
+  assert.match(bulkUncertainFailureText('操作できませんでした: timeout'), /timeout/);
+  assert.doesNotMatch(bulkUncertainFailureText('  '), /\n/);
+
+  // Bulk status patch mirrors the single-task done note -> result mapping.
+  assert.deepEqual(bulkStatusPatch('done', ' 配信しました '), { status: 'done', result: '配信しました' });
+  assert.deepEqual(bulkStatusPatch('done', '   '), { status: 'done' });
+  assert.deepEqual(bulkStatusPatch('done'), { status: 'done' });
+  assert.deepEqual(bulkStatusPatch('ready', 'ignored'), { status: 'ready' });
+  assert.equal(bulkNeedsCompletionNote([{ status: 'review' }, { status: 'review' }]), false);
+  assert.equal(bulkNeedsCompletionNote([{ status: 'review' }, { status: 'ready' }]), true);
+  assert.equal(bulkNeedsCompletionNote([{ status: 'done' }]), true);
+  assert.equal(bulkNeedsCompletionNote([]), false);
+  assert.equal(bulkNeedsCompletionNote(null), false);
 }
 
 // ---------------------------------------------------------------- board form
@@ -338,6 +393,19 @@ const snap: KanbanScopeSnapshot = {
   assert.deepEqual(buildBoardCreateInput({
     ...emptyKanbanBoardForm(), name: 'X', slug: 'ok', defaultWorkdir: 'relative/path',
   }), { ok: false, field: 'defaultWorkdir', message: BOARD_WORKDIR_ABSOLUTE_MESSAGE });
+  const liveBoards = [{ slug: 'library', archived: false }, { slug: 'archived-one', archived: true }];
+  assert.deepEqual(buildBoardCreateInput({
+    ...emptyKanbanBoardForm(), name: 'Library', slug: ' Library ',
+  }, liveBoards), { ok: false, field: 'slug', message: BOARD_SLUG_EXISTS_MESSAGE });
+  assert.equal(buildBoardCreateInput({
+    ...emptyKanbanBoardForm(), name: 'New', slug: 'new-board',
+  }, liveBoards).ok, true);
+  assert.equal(buildBoardCreateInput({
+    ...emptyKanbanBoardForm(), name: 'Archived', slug: 'archived-one',
+  }, liveBoards).ok, true, 'reviving an archived slug is allowed');
+  assert.equal(buildBoardCreateInput({
+    ...emptyKanbanBoardForm(), name: 'Library', slug: 'library',
+  }, [{ slug: 'library', archived: true }]).ok, true, 'archived tombstones do not collide');
 
   // Editing unchanged metadata only sends the fields the form owns; workdir and
   // project stay omitted so the server keeps its mirroring behaviour.
@@ -469,6 +537,16 @@ const snap: KanbanScopeSnapshot = {
   assert.equal(orchestrationProfileSummary('', '', '', () => ''), '未設定');
   assert.equal(orchestrationProfileSummary('', 'default', 'default', (name) => (name === 'default' ? 'ルナ' : name)),
     '未設定（有効: ルナ）');
+
+  // Preview after unsetting uses the active profile, not the stale resolved value.
+  const installed = ['research-bot', 'daily-helper'];
+  assert.equal(effectiveOrchestrationProfile('', 'research-bot', 'default', installed), 'default');
+  assert.equal(effectiveOrchestrationProfile('', 'research-bot', '', installed), 'research-bot');
+  assert.equal(effectiveOrchestrationProfile('research-bot', 'default', 'default', installed), 'research-bot');
+  assert.equal(effectiveOrchestrationProfile(' Research-Bot ', 'default', 'default', installed), 'Research-Bot');
+  assert.equal(effectiveOrchestrationProfile('unknown', 'research-bot', 'default', installed), 'default');
+  assert.equal(effectiveOrchestrationProfile('unknown', 'research-bot', '', installed), 'research-bot');
+  assert.equal(effectiveOrchestrationProfile('', '', '', installed), '');
 }
 
 // ---------------------------------------------------------------- profile descriptions
@@ -505,12 +583,32 @@ const snap: KanbanScopeSnapshot = {
   const auto = { description: '自動の説明', description_auto: true };
   state = profileDescriptionState(auto, '自動の説明');
   assert.equal(state.needsOverwriteConfirm, false, 'auto descriptions can be regenerated without confirm');
-  assert.equal(profileDescriptionState(auto, '書き換え').canSave, true);
+  state = profileDescriptionState(auto, '書き換え');
+  assert.equal(state.canSave, true);
+  assert.equal(state.needsOverwriteConfirm, true, 'an unsaved manual draft also needs overwrite confirm');
+  state = profileDescriptionState(auto, '');
+  assert.equal(state.needsOverwriteConfirm, false, 'cleared auto text has no draft to protect');
   const empty = { description: '  ', description_auto: false };
   state = profileDescriptionState(empty, '');
   assert.equal(state.dirty, false);
   assert.equal(state.needsOverwriteConfirm, false);
   assert.equal(state.canAuto, true);
+  state = profileDescriptionState(empty, '下書き');
+  assert.equal(state.needsOverwriteConfirm, true, 'draft over an empty description is confirmed');
+  state = profileDescriptionState(empty, '  ');
+  assert.equal(state.needsOverwriteConfirm, false);
+
+  // The server's `default` profile write target is the active profile's home.
+  assert.equal(profileDescriptionBlockedByActiveProfile('default', 'research-bot'), true);
+  assert.equal(profileDescriptionBlockedByActiveProfile(' Default ', 'research-bot'), true);
+  assert.equal(profileDescriptionBlockedByActiveProfile('default', 'default'), false);
+  assert.equal(profileDescriptionBlockedByActiveProfile('default', ''), false);
+  assert.equal(profileDescriptionBlockedByActiveProfile('default', null), false);
+  assert.equal(profileDescriptionBlockedByActiveProfile('research-bot', 'default'), false);
+  state = profileDescriptionState(manual, '新しい説明', { blockedWriteTarget: true });
+  assert.equal(state.canSave, false);
+  assert.equal(state.canAuto, false);
+  assert.equal(state.needsOverwriteConfirm, false);
 }
 
 // ---------------------------------------------------------------- home-channel subscriptions
