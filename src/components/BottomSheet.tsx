@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { useLockCovered } from '../features/lock/lock-store';
 import { fontStyle, useTheme } from '../theme';
+import { useKeyboardHeight } from './useKeyboardHeight';
 import { AppIcon, type IconName } from './AppIcon';
 import { DangerButton, SecondaryButton } from './Buttons';
 import { SPRING_POPOVER, SPRING_SHEET, hapticWarning, useSpringPresence } from './motion';
@@ -43,6 +44,8 @@ export interface BottomSheetProps {
   visible: boolean;
   onClose: () => void;
   title: string;
+  /** Ride above the keyboard (sheets with a text field, e.g. share/import). */
+  avoidKeyboard?: boolean;
   children: React.ReactNode;
 }
 
@@ -52,10 +55,28 @@ function rubber(d: number, limit = 48): number {
   return limit * (1 - 1 / ((d * 0.55) / limit + 1));
 }
 
-export function BottomSheet({ visible, onClose, title, children }: BottomSheetProps) {
+export function BottomSheet({ visible, onClose, title, avoidKeyboard, children }: BottomSheetProps) {
   const { theme } = useTheme();
   const bottom = useSafeAreaInsets().bottom;
   const screen = useWindowDimensions().height;
+  const keyboard = useKeyboardHeight();
+  // Keep the sheet lifted briefly after the keyboard hides: the first tap on a
+  // button while typing can blur the input (hiding the keyboard) before the
+  // press release arrives — moving the sheet under the finger would cancel it.
+  const [keyboardLift, setKeyboardLift] = useState(0);
+  useEffect(() => {
+    if (!avoidKeyboard || !visible) {
+      setKeyboardLift(0);
+      return;
+    }
+    if (keyboard > 0) {
+      setKeyboardLift(keyboard);
+      return;
+    }
+    const timer = setTimeout(() => setKeyboardLift(0), 300);
+    return () => clearTimeout(timer);
+  }, [avoidKeyboard, keyboard, visible]);
+  const lift = avoidKeyboard ? keyboardLift : 0;
   const [mounted, setMounted] = useState(visible);
   // ty: how far the sheet sits below its resting place (starts off screen until its height is known); h: its height
   const ty = useSharedValue(screen);
@@ -164,11 +185,11 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
             position: 'absolute',
             left: 0,
             right: 0,
-            bottom: 0,
-            maxHeight: '88%',
+            bottom: lift,
+            maxHeight: lift > 0 ? Math.max(220, screen - lift - 24) : '88%',
             paddingTop: 10,
             paddingHorizontal: 16,
-            paddingBottom: 20 + bottom,
+            paddingBottom: 20 + (lift > 0 ? 0 : bottom),
             borderTopLeftRadius: 28,
             borderTopRightRadius: 28,
             backgroundColor: theme.surface,

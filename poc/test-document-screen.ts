@@ -1,5 +1,6 @@
 // bun poc/test-document-screen.ts — pure decisions of the shared document screen and SOUL.md load/save mapping.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText } from '../src/features/documents/document-logic';
 import { DocumentSaveError, MAX_SAVE_FAILURE_CHARS, SAVE_FAILED_TEXT, splitFrontmatter } from '../src/features/documents/document-logic';
 import { loadSoulDocument, saveSoulDocument, SoulUnavailable, type SoulClient } from '../src/hermes/bots/soul-api';
@@ -233,4 +234,15 @@ for (const text of ['# No frontmatter\n', 'intro\n---\nname: a\n---\n', '---\nna
   assert.equal(splitFrontmatter(text), null, text);
 }
 
-console.log('document screen: empty, dirty, back outcomes and SOUL.md load/save mapping OK');
+// ---------------------------------------------------------------- generic edit footer hook in the shared screen
+{
+  const screen = readFileSync(new URL('../src/features/documents/DocumentScreen.tsx', import.meta.url), 'utf8');
+  assert.match(screen, /renderEditFooter\?: \(draft: string\) => React\.ReactNode/);
+  const input = screen.indexOf('ref={inputRef}');
+  const footer = screen.indexOf('renderEditFooter ? renderEditFooter(draft) : null', input);
+  const failure = screen.indexOf('saveFailure ? (', input);
+  assert(input >= 0 && footer > input, 'edit footer sits directly under the TextInput');
+  assert(failure > footer, 'edit footer is above the existing save error');
+}
+
+console.log('document screen: empty, dirty, back outcomes, footer hook and SOUL.md load/save mapping OK');

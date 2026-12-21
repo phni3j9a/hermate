@@ -151,6 +151,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <EffortRow model={model} allowed={allowed} value={effort} onChange={pickEffort} />
           <Separator left={48} />
           <CardRow icon="book-open" label="SOUL.md" onPress={() => navigation.navigate('BotSoul', { profile })} />
+          <Separator left={48} />
+          <CardRow icon="clipboard-list" label="メモリー" onPress={() => navigation.navigate('Memory', { profile })} />
         </Card>
 
         <Card style={{ marginTop: 16 }}>
