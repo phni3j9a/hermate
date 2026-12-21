@@ -494,6 +494,9 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
       openedAt = now();
       clearConnectTimer();
       setStatus('live');
+      // Without a cursor the server starts at its current tail, so anything that
+      // changed between the displayed fetch and this open would never arrive.
+      if (sessionKey && !cursors.has(sessionKey)) scheduleRefresh('activate', [], true);
     };
     sock.onmessage = (event) => {
       if (closed || token !== socketSeq || gen !== generation) return;

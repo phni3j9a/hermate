@@ -1029,7 +1029,16 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
         result.task = await patchOnBoard(board, id, moveBody);
       } catch (e) {
         result.error = toKanbanError(e);
-        result.retry = () => patchOnBoard(board, id, moveBody);
+        // Re-read the server status first: PATCHing `ready` over a task a worker
+        // claimed meanwhile would stop that live run.
+        result.retry = async () => {
+          const latest = await request<KanbanTaskDetail>(client, board, `/tasks/${encodeURIComponent(id)}`);
+          const now = latest?.task?.status;
+          if (typeof now !== 'string' || !canCommentAndRequeue(now)) {
+            throw new KanbanRequestError('タスクの状態が変わったため再キューを中止しました', 409);
+          }
+          return patchOnBoard(board, id, moveBody);
+        };
       }
       return result;
     },

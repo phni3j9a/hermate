@@ -217,7 +217,7 @@ function deferred() {
 
 {
   // A failed GET /board still opens the stream without `since` (Desktop parity).
-  const { controller, sockets } = harness({
+  const { controller, sockets, calls } = harness({
     fetchLatestEventId: async () => { throw Error('offline'); },
     extra: { connectTimeoutMs: 0 },
   });
@@ -225,6 +225,10 @@ function deferred() {
   await settle();
   assert.equal(sockets.length, 1);
   assert.equal(sockets[0]!.url, 'wss://gw.example/api/plugins/kanban/events?board=library');
+  const beforeOpen = calls.length;
+  sockets[0]!.open();
+  await settle();
+  assert.equal(calls.length, beforeOpen + 1, 'cursor-less open refreshes to cover the gap before the tail');
   sockets[0]!.frame({ events: [evt(1, 'heartbeat')], cursor: 1 });
   assert.equal(controller.cursor(), 1);
   controller.dispose();

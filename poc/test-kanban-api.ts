@@ -846,11 +846,13 @@ const BASE = '/api/plugins/kanban';
 }
 
 {
-  // PATCH conflict leaves the comment posted; retry only PATCHes and nudges on success.
+  // PATCH conflict leaves the comment posted; retry re-reads the status, only PATCHes and nudges on success.
   const timer = manualTimer();
   let attempts = 0;
+  let serverStatus = 'review';
   const f = fake({
     [`POST ${BASE}/tasks/t_req/comments?board=library`]: { ok: true },
+    [`GET ${BASE}/tasks/t_req?board=library`]: () => ({ task: task({ id: 't_req', status: serverStatus }) }),
     [`PATCH ${BASE}/tasks/t_req?board=library`]: () => {
       attempts++;
       if (attempts === 1) throw httpError(409, "Cannot move to 'ready': blocked by parent(s) not done — '親' (t_p1, status=todo)");
@@ -871,6 +873,11 @@ const BASE = '/api/plugins/kanban';
   assert.equal(attempts, 2);
   assert.equal(f.calls.filter((c) => c.method === 'POST' && c.path.includes('/comments')).length, 1);
   assert.equal(timer.pending.size, 1);
+
+  // A worker claimed the task since the failed move: retry refuses instead of PATCHing over the run.
+  serverStatus = 'running';
+  await assert.rejects(result.retry!(), (e: unknown) => e instanceof KanbanRequestError && e.status === 409);
+  assert.equal(attempts, 2, 'no PATCH over a running task');
   api.dispose();
 
   // Comment failure rejects and never PATCHes.
