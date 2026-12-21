@@ -10,9 +10,9 @@ import type { KanbanFilters } from '../../hermes/kanban/scope';
 import type {
   KanbanComment, KanbanEvent, KanbanOrchestration, KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
 } from '../../hermes/kanban/types';
-import { RUNNING, stageLabel } from '../../hermes/kanban/workflow';
+import { DEFAULT_WORKFLOW, RUNNING, canCommentAndRequeue, stageLabel } from '../../hermes/kanban/workflow';
 
-export { canCommentAndRequeue } from '../../hermes/kanban/workflow';
+export { canCommentAndRequeue };
 
 /** Filter value for cards with no assignee (`KanbanFilters.assignee`). */
 export const UNASSIGNED_FILTER = '__unassigned__';
@@ -430,6 +430,40 @@ export function sortKanbanComments(comments: readonly KanbanComment[] | null | u
     const bt = Number.isFinite(b.created_at) ? b.created_at : 0;
     return at - bt || (a.id ?? 0) - (b.id ?? 0);
   });
+}
+
+/**
+ * Why a failed "comment & requeue" retry can no longer run against the latest
+ * task status (null while `canCommentAndRequeue` still allows it). Keeps a
+ * retry from PATCHing `ready` once a worker has claimed the task (`running`).
+ */
+export function requeueRetryBlockedReason(
+  status: string | null | undefined,
+  workflow: KanbanWorkflow = DEFAULT_WORKFLOW,
+): string | null {
+  if (canCommentAndRequeue(status, workflow)) return null;
+  const from = (status ?? '').trim();
+  if (from === RUNNING) {
+    return 'タスクが実行中になったため再キューできません（ワーカーの再実行は未対応です）。コメントは投稿済みです。';
+  }
+  const label = from ? stageLabel(from, workflow) : '現在の状態';
+  return `タスクが${label}になったため再キューできません。コメントは投稿済みです。`;
+}
+
+/**
+ * Toast after a requeue PATCH succeeded: the server may settle on `todo`
+ * (unsatisfied parents), `review`, etc. instead of `ready`.
+ */
+export function requeueOutcomeMessage(
+  status: string | null | undefined,
+  workflow: KanbanWorkflow = DEFAULT_WORKFLOW,
+  opts: { commented?: boolean } = {},
+): string {
+  const to = (status ?? '').trim();
+  if (to === 'todo') return '依存待ちのため todo に戻しました';
+  if (!to || to === 'ready') return opts.commented ? 'コメントを投稿して再キューしました' : '再キューしました';
+  const label = stageLabel(to, workflow);
+  return opts.commented ? `コメントを投稿して${label}に戻しました` : `${label}に戻しました`;
 }
 
 export interface KanbanLinkedTaskRow {

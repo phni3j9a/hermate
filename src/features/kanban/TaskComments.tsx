@@ -11,7 +11,8 @@ import { fontStyle, useTheme } from '../../theme';
 import { Markdown } from '../chat/thread/Markdown';
 import { Notice } from '../connectors/parts';
 import {
-  canCommentAndRequeue, describeKanbanFailure, formatTaskTime, sortKanbanComments,
+  canCommentAndRequeue, describeKanbanFailure, formatTaskTime, requeueOutcomeMessage,
+  requeueRetryBlockedReason, sortKanbanComments,
 } from './kanban-logic';
 import { PersonLabel, SectionTitle } from './parts';
 
@@ -54,6 +55,15 @@ export function TaskComments({
   const canWrite = !readOnly;
   const showRequeue = canWrite && canCommentAndRequeue(task.status, workflow);
   const busy = sending !== null || retrying;
+  const retryBlocked = requeueFailure?.retry ? requeueRetryBlockedReason(task.status, workflow) : null;
+  const retryAllowed = !!requeueFailure?.retry && retryBlocked === null;
+  const requeueMessage = retryBlocked ?? requeueFailure?.message ?? null;
+  useEffect(() => {
+    if (!requeueFailure?.retry || !retryBlocked) return;
+    // The task status moved past requeueability: drop the stored retry for good
+    // and explain why the already-posted comment could not be requeued.
+    setRequeueFailure({ message: retryBlocked });
+  }, [requeueFailure, retryBlocked]);
 
   const submitComment = async () => {
     if (!trimmed || busyRef.current || !canWrite) return;
@@ -91,7 +101,7 @@ export function TaskComments({
         });
         await onChanged();
       } else {
-        onToast('コメントを投稿して再キューしました');
+        onToast(requeueOutcomeMessage(result.task?.status, workflow, { commented: true }));
         await onChanged();
       }
     } catch (e) {
@@ -106,19 +116,27 @@ export function TaskComments({
 
   const retryRequeue = async () => {
     if (!requeueFailure?.retry || busyRef.current) return;
+    const blocked = requeueRetryBlockedReason(task.status, workflow);
+    if (blocked) {
+      // The task moved on (e.g. claimed by a worker) since the failed move:
+      // drop the retry instead of PATCHing `ready` over a live run.
+      setRequeueFailure({ message: blocked });
+      return;
+    }
+    const retry = requeueFailure.retry;
     busyRef.current = true;
     setRetrying(true);
     setError(null);
     try {
-      await requeueFailure.retry();
+      const moved = await retry();
       setRequeueFailure(null);
-      onToast('再キューしました');
+      onToast(requeueOutcomeMessage(moved?.status, workflow));
       await onChanged();
     } catch (e) {
       onWriteError(e);
       setRequeueFailure({
         message: `再キューできませんでした。${describeKanbanFailure(e, workflow)}`,
-        retry: requeueFailure.retry,
+        retry,
       });
       await onChanged();
     } finally {
@@ -166,9 +184,9 @@ export function TaskComments({
       {canWrite ? (
         <Card>
           <View style={{ padding: 12, gap: 10 }}>
-            {requeueFailure ? (
-              <Notice tone="error" text={requeueFailure.message}
-                action={requeueFailure.retry && !retrying ? '再試行' : undefined}
+            {requeueMessage ? (
+              <Notice tone="error" text={requeueMessage}
+                action={retryAllowed && !retrying ? '再試行' : undefined}
                 onAction={() => void retryRequeue()} />
             ) : null}
             {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}

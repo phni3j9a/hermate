@@ -461,6 +461,8 @@ export function buildStatusPatch(status: string, opts: StatusPatchOptions = {}):
 
 /** Server cap (`KANBAN_ATTACHMENT_MAX_BYTES` in `kanban_db.py`): 25 MB. */
 export const KANBAN_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+export const KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE =
+  `添付ファイルが大きすぎます（${KANBAN_ATTACHMENT_MAX_BYTES / (1024 * 1024)} MB まで）`;
 
 export type KanbanAttachmentBytesInput = ArrayBuffer | ArrayBufferView | Uint8Array;
 export type KanbanAttachmentBytes = KanbanAttachmentBytesInput
@@ -494,27 +496,67 @@ async function resolveAttachmentBytes(input: KanbanAttachmentBytes): Promise<Uin
   throw new TypeError('attachment bytes must be binary data');
 }
 
+/** Browser-style multipart quoted-string escaping: keep UTF-8 raw, encode only delimiters. */
+function escapeMultipartFilename(name: string): string {
+  return name.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+}
+
+function multipartBoundary(): string {
+  const random = globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return `----HermateKanban${random.replace(/[^a-zA-Z0-9]/g, '')}`;
+}
+
+export interface KanbanMultipartFile {
+  body: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  boundary: string;
+}
+
 /**
- * Attach the file part under the server's exact field name `file`. Expo's
- * fetch reads a `{ name, type, bytes() }` part (see chat attachments.ts);
- * standard FormData (Bun tests, web) needs a Blob instead because it would
- * otherwise stringify the custom part.
+ * Serialize the `file` field (and optional `uploaded_by`) as a raw
+ * multipart/form-data body. Expo's FormData converter percent-encodes
+ * `filename`, and Starlette/python-multipart does not decode it, so device
+ * uploads would store `%E3%83%A1...` instead of the real UTF-8 name. Building
+ * the bytes like a browser keeps non-ASCII filenames intact.
  */
-function appendAttachmentFile(form: FormData, filename: string, contentType: string, bytes: Uint8Array<ArrayBuffer>) {
-  const probe = form as unknown as { getParts?: unknown; _parts?: unknown };
-  const standard = typeof probe.getParts !== 'function' && !Array.isArray(probe._parts);
-  if (standard && typeof Blob === 'function') {
-    form.append('file', new Blob([bytes], { type: contentType }), filename);
-    return;
+export function buildAttachmentMultipart(
+  filename: string,
+  contentType: string,
+  bytes: Uint8Array,
+  uploadedBy?: string,
+  boundary = multipartBoundary(),
+): KanbanMultipartFile {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const pushText = (value: string) => { chunks.push(encoder.encode(value)); };
+  const safeType = contentType.replace(/[\r\n]/g, '').trim() || 'application/octet-stream';
+  pushText(`--${boundary}\r\n`);
+  pushText(`Content-Disposition: form-data; name="file"; filename="${escapeMultipartFilename(filename)}"\r\n`);
+  pushText(`Content-Type: ${safeType}\r\n\r\n`);
+  chunks.push(bytes);
+  pushText('\r\n');
+  if (uploadedBy) {
+    pushText(`--${boundary}\r\n`);
+    pushText('Content-Disposition: form-data; name="uploaded_by"\r\n\r\n');
+    pushText(uploadedBy);
+    pushText('\r\n');
   }
-  const part = { name: filename, type: contentType, bytes: () => Promise.resolve(bytes) };
-  form.append('file', part as unknown as Blob);
+  pushText(`--${boundary}--\r\n`);
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}`, boundary };
 }
 
 function toAttachmentWriteError(e: unknown): KanbanError {
   const err = toKanbanError(e);
   if (err instanceof KanbanRequestError) {
-    if (err.status === 413) return new KanbanRequestError('添付ファイルが大きすぎます（25 MB まで）', 413, err.detail);
+    if (err.status === 413) return new KanbanRequestError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, 413, err.detail);
     if (err.status === 400 && /invalid attachment filename/i.test(err.detail ?? '')) {
       return new KanbanRequestError('添付ファイル名が不正です', 400, err.detail);
     }
@@ -523,7 +565,7 @@ function toAttachmentWriteError(e: unknown): KanbanError {
 }
 
 async function readBoundedBytes(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer>> {
-  const tooLarge = () => new KanbanRequestError('添付ファイルが大きすぎます（25 MB まで）', 413);
+  const tooLarge = () => new KanbanRequestError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, 413);
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > limit) throw tooLarge();
   const reader = response.body?.getReader?.();
@@ -934,14 +976,20 @@ export function createKanbanApi(client: KanbanClient, options: KanbanApiOptions 
       if (!filename) throw new KanbanRequestError('添付ファイル名がありません', 400);
       const contentType = trimmed(upload.contentType) ?? 'application/octet-stream';
       const bytes = await resolveAttachmentBytes(upload.bytes);
-      const form = new FormData();
-      appendAttachmentFile(form, filename, contentType, bytes);
+      if (bytes.byteLength > KANBAN_ATTACHMENT_MAX_BYTES) {
+        throw new KanbanRequestError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, 413);
+      }
       const uploadedBy = trimmed(upload.uploadedBy);
-      if (uploadedBy) form.append('uploaded_by', uploadedBy);
+      const multipart = buildAttachmentMultipart(filename, contentType, bytes, uploadedBy);
       let res: KanbanAttachmentUploadResult;
       try {
         res = await request<KanbanAttachmentUploadResult>(
-          client, board, `/tasks/${encodeURIComponent(taskId)}/attachments`, { method: 'POST', body: form },
+          client, board, `/tasks/${encodeURIComponent(taskId)}/attachments`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': multipart.contentType },
+            body: multipart.body,
+          },
         );
       } catch (e) {
         throw toAttachmentWriteError(e);

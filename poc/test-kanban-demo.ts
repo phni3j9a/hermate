@@ -876,8 +876,8 @@ function manualTimer() {
     connectTimeoutMs: 0,
   });
   controller.setActive(true);
-  assert.deepEqual(calls, ['activate']);
   await Bun.sleep(0);
+  assert.deepEqual(calls, ['activate']);
   assert.equal(controller.status(), 'polling');
   assert.deepEqual([...clock.pending.values()].map((entry) => entry.ms), [30_000]);
   const before = (await api.fetchBoard()).latest_event_id;

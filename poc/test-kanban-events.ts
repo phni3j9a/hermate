@@ -57,14 +57,23 @@ class FakeSocket implements KanbanEventSocket {
   onerror: ((event?: unknown) => void) | null = null;
   onclose: ((event?: unknown) => void) | null = null;
   closed = false;
-  constructor(readonly url: string, readonly protocols: string[]) {}
-  open() { this.onopen?.({}); }
+  private isOpen = false;
+  constructor(
+    readonly url: string,
+    readonly protocols: string[],
+    /** Android: close() before onopen is a no-op. */
+    private closeBeforeOpenNoop = false,
+  ) {}
+  open() { this.isOpen = true; this.onopen?.({}); }
   frame(frame: unknown) {
     this.onmessage?.({ data: typeof frame === 'string' ? frame : JSON.stringify(frame) });
   }
   fail() { this.onerror?.({}); this.onclose?.({}); }
-  drop() { this.onclose?.({ code: 1006 }); }
-  close() { this.closed = true; }
+  drop(code = 1006) { this.onclose?.({ code }); }
+  close() {
+    if (!this.isOpen && this.closeBeforeOpenNoop) return;
+    this.closed = true;
+  }
 }
 
 const errorWith = (status: number, message = `Gateway HTTP ${status}`) =>
@@ -134,13 +143,12 @@ function deferred() {
     extra: { connectTimeoutMs: 15_000, refreshDebounceMs: 150 },
   });
   controller.setActive(true);
-  assert.equal(calls.length, 1, 'activation triggers an immediate refresh');
+  assert.equal(controller.status(), 'connecting');
+  await settle();
+  assert.equal(calls.length, 1, 'activation triggers an immediate refresh after the initial cursor');
   assert.equal(calls[0]!.reason, 'activate');
   assert.deepEqual(calls[0]!.events, []);
   assert.equal(calls[0]!.isCurrent(), true);
-  assert.equal(controller.status(), 'connecting');
-
-  await settle();
   assert.equal(state.fetchCalls, 1, 'first connect reads GET /board latest_event_id');
   assert.equal(state.mintCalls, 1);
   assert.equal(sockets.length, 1);
@@ -232,6 +240,32 @@ function deferred() {
   noBoard.controller.dispose();
 }
 
+// ---------------------------------------------------------------- initial cursor precedes the activation refresh
+
+{
+  const clock = manualClock();
+  const order: string[] = [];
+  let releaseCursor!: (value: number) => void;
+  const cursor = new Promise<number>((resolve) => { releaseCursor = resolve; });
+  const { controller, sockets } = harness({
+    clock,
+    fetchLatestEventId: () => { order.push('cursor'); return cursor; },
+    onChange: (ctx) => { order.push(`refresh:${ctx.reason}`); },
+    extra: { connectTimeoutMs: 0 },
+  });
+  controller.setActive(true);
+  await flush();
+  assert.deepEqual(order, ['cursor'], 'activate refresh waits for the initial cursor');
+  assert.equal(sockets.length, 0, 'socket dial waits for the initial cursor');
+  releaseCursor(10);
+  await settle();
+  assert.deepEqual(order, ['cursor', 'refresh:activate']);
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0]!.url, 'wss://gw.example/api/plugins/kanban/events?board=library&since=10');
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
+}
+
 // ---------------------------------------------------------------- coalesced refresh, no overlap
 
 {
@@ -312,10 +346,10 @@ function deferred() {
     connectTimeoutMs: 0,
   });
   controller.setActive(true);
+  await settle();
   assert.equal(gates.length, 1);
   assert.equal(gates[0]!.ctx.target.board, 'a');
   assert.equal(gates[0]!.ctx.isCurrent(), true);
-  await settle();
   assert.equal(sockets.length, 1);
   sockets[0]!.open();
 
@@ -323,11 +357,11 @@ function deferred() {
   target = defaultTarget({ board: 'b' });
   controller.syncTarget();
   assert.equal(sockets[0]!.closed, true, 'old socket closed on target switch');
-  assert.equal(gates.length, 2, 'new target refreshes immediately');
   assert.equal(gates[0]!.ctx.isCurrent(), false, 'old generation context is stale');
+  await settle();
+  assert.equal(gates.length, 2, 'new target refreshes immediately after its cursor');
   assert.equal(gates[1]!.ctx.isCurrent(), true);
   assert.equal(gates[1]!.ctx.target.board, 'b');
-  await settle();
   assert.equal(sockets.length, 2);
   sockets[1]!.open();
 
@@ -400,12 +434,14 @@ function deferred() {
   await settle();
   assert.equal(sockets.length, 5);
 
-  // A successful open resets both the backoff index and the failure counter.
+  // A stable connection (first frame received) resets both the backoff index
+  // and the failure counter.
   sockets[4]!.open();
   assert.equal(controller.status(), 'live');
   assert.equal(fetchCalls, 1, 'cursor fetch is only needed once');
+  sockets[4]!.frame({ events: [], cursor: 42 });
   sockets[4]!.drop();
-  assert.deepEqual(clock.msList(), [100], 'backoff resets after a successful open');
+  assert.deepEqual(clock.msList(), [100], 'backoff resets after a stable connection');
   clock.runMs(100);
   await settle();
   assert.equal(sockets.length, 6);
@@ -437,6 +473,130 @@ function deferred() {
   assert.deepEqual(clock.msList(), [30_000]);
   sockets[1]!.open();
   assert.equal(controller.status(), 'polling', 'late socket events after fallback are ignored');
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
+}
+
+// ---------------------------------------------------------------- discarded connecting sockets (Android late open)
+
+{
+  // Focus loss discards a still-connecting socket; Android ignores close() before
+  // onopen, so the late open must close it and frames from it must be ignored.
+  const clock = manualClock();
+  let sock: FakeSocket | null = null;
+  const { controller } = harness({
+    clock,
+    createSocket: (url, protocols) => { sock = new FakeSocket(url, protocols, true); return sock; },
+    extra: { connectTimeoutMs: 0 },
+  });
+  controller.setActive(true);
+  await settle();
+  assert(sock);
+  controller.setActive(false);
+  assert.equal(sock!.closed, false, 'Android close() before open is a no-op');
+  sock!.open();
+  assert.equal(sock!.closed, true, 'late open of a discarded socket closes immediately');
+  assert.equal(controller.status(), 'idle');
+  sock!.frame({ events: [evt(31, 'status')], cursor: 31 });
+  assert.equal(controller.cursor(), 10, 'frames from a discarded socket are ignored');
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
+}
+
+{
+  // Connect timeout discards the connecting socket the same way.
+  const clock = manualClock();
+  const socks: FakeSocket[] = [];
+  const { controller } = harness({
+    clock,
+    createSocket: (url, protocols) => { const s = new FakeSocket(url, protocols, true); socks.push(s); return s; },
+    extra: { connectTimeoutMs: 50, reconnectDelaysMs: [100], connectFailureThreshold: 5 },
+  });
+  controller.setActive(true);
+  await settle();
+  assert.equal(socks.length, 1);
+  clock.runMs(50);
+  assert.equal(socks[0]!.closed, false, 'Android close() before open is a no-op');
+  assert.deepEqual(clock.msList(), [100]);
+  socks[0]!.open();
+  assert.equal(socks[0]!.closed, true, 'late open after a connect timeout closes immediately');
+  assert.equal(controller.status(), 'connecting');
+  socks[0]!.frame({ events: [evt(32, 'status')], cursor: 32 });
+  assert.equal(controller.cursor(), 10, 'frames from a timed-out socket are ignored');
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
+}
+
+{
+  // Target switch also discards the old connecting socket and closes it on late open.
+  const clock = manualClock();
+  const socks: FakeSocket[] = [];
+  let target = defaultTarget({ board: 'a' });
+  const { controller } = harness({
+    clock,
+    target: () => target,
+    createSocket: (url, protocols) => { const s = new FakeSocket(url, protocols, true); socks.push(s); return s; },
+    extra: { connectTimeoutMs: 0 },
+  });
+  controller.setActive(true);
+  await settle();
+  assert.equal(socks.length, 1);
+  target = defaultTarget({ board: 'b' });
+  controller.syncTarget();
+  assert.equal(socks[0]!.closed, false, 'Android close() before open is a no-op');
+  socks[0]!.open();
+  assert.equal(socks[0]!.closed, true, 'late open of old target socket closes immediately');
+  await settle();
+  assert.equal(socks.length, 2, 'new target still dials');
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
+}
+
+// ---------------------------------------------------------------- policy close & unstable connections fall back
+
+{
+  // 1008 (deleted/archived board or refused upgrade) after open falls back to polling.
+  const clock = manualClock();
+  const { controller, sockets } = harness({
+    clock,
+    extra: { reconnectDelaysMs: [100], connectFailureThreshold: 3, connectTimeoutMs: 0 },
+  });
+  controller.setActive(true);
+  await settle();
+  assert.equal(sockets.length, 1);
+  sockets[0]!.open();
+  assert.equal(controller.status(), 'live');
+  sockets[0]!.drop(1008);
+  assert.equal(controller.status(), 'polling', 'close 1008 falls back to polling');
+  assert.deepEqual(clock.msList(), [30_000]);
+  await settle();
+  assert.equal(sockets.length, 1, '1008 does not start a reconnect loop');
+  controller.dispose();
+  assert.equal(clock.pending.size, 0);
+}
+
+{
+  // Immediate open→close without a frame must not reset backoff/failure count.
+  const clock = manualClock();
+  const { controller, sockets } = harness({
+    clock,
+    extra: { reconnectDelaysMs: [100, 200], connectFailureThreshold: 2, connectTimeoutMs: 0 },
+  });
+  controller.setActive(true);
+  await settle();
+  sockets[0]!.open();
+  sockets[0]!.drop();
+  assert.equal(controller.status(), 'connecting');
+  assert.deepEqual(clock.msList(), [100]);
+  clock.runMs(100);
+  await settle();
+  assert.equal(sockets.length, 2);
+  sockets[1]!.open();
+  sockets[1]!.drop();
+  assert.equal(controller.status(), 'polling', 'repeated unstable opens fall back to polling');
+  assert.deepEqual(clock.msList(), [30_000]);
+  await settle();
+  assert.equal(sockets.length, 2);
   controller.dispose();
   assert.equal(clock.pending.size, 0);
 }
@@ -477,10 +637,10 @@ function deferred() {
   target = defaultTarget({ board: 'other' });
   controller.syncTarget();
   assert.equal(sockets[0]!.closed, true);
-  assert.equal(calls.at(-1)!.reason, 'activate');
-  assert.equal(calls.at(-1)!.target.board, 'other');
   await settle();
   assert.equal(sockets.length, 2);
+  assert.equal(calls.at(-1)!.reason, 'activate');
+  assert.equal(calls.at(-1)!.target.board, 'other');
   assert.equal(sockets[1]!.url, 'wss://gw.example/api/plugins/kanban/events?board=other&since=5');
   assert.equal(controller.cursor(), 5);
   assert.equal(controller.cursor(libraryTarget), 21, 'old board cursor is preserved');
@@ -531,8 +691,8 @@ function deferred() {
     extra: { connectTimeoutMs: 0 },
   });
   controller.setActive(true);
-  assert.equal(calls.length, 1);
   await settle();
+  assert.equal(calls.length, 1);
   sockets[0]!.open();
   sockets[0]!.frame({ events: [evt(17, 'heartbeat')], cursor: 17 });
   assert.equal(controller.cursor(), 17);
@@ -665,8 +825,8 @@ function deferred() {
       mintTicket: mint,
     });
     controller.setActive(true);
-    assert.equal(calls.length, 1);
     await settle();
+    assert.equal(calls.length, 1);
     assert.equal(controller.status(), 'polling', label);
     assert.equal(sockets.length, 0, label);
     assert.deepEqual(clock.msList(), [30_000], label);

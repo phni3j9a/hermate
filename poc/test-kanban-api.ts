@@ -2,10 +2,10 @@
 // bodies, error kinds, 409 blocker parsing, debounced dispatch and create + follow-up recovery.
 import assert from 'node:assert/strict';
 import {
-  buildCommentBody, buildLinkBody, createKanbanApi, fetchKanbanAttachment, kanbanEventsUrl,
-  kanbanTicketProtocols, KanbanAuthError, KanbanConflict, KanbanLinkError, KanbanReadOnly,
-  KanbanRequestError, KanbanUnsupported, mintKanbanPluginTicket, parseConflictDetail,
-  parseLinkErrorDetail, toKanbanError, type KanbanClient, type KanbanTimer,
+  buildAttachmentMultipart, buildCommentBody, buildLinkBody, createKanbanApi, fetchKanbanAttachment,
+  KANBAN_ATTACHMENT_MAX_BYTES, kanbanEventsUrl, kanbanTicketProtocols, KanbanAuthError, KanbanConflict,
+  KanbanLinkError, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, mintKanbanPluginTicket,
+  parseConflictDetail, parseLinkErrorDetail, toKanbanError, type KanbanClient, type KanbanTimer,
 } from '../src/hermes/kanban/kanban-api';
 import { canCommentAndRequeue } from '../src/hermes/kanban/workflow';
 import { buildScheduleBlockReason, parseScheduledMarker } from '../src/hermes/kanban/schedule';
@@ -624,15 +624,50 @@ const BASE = '/api/plugins/kanban';
 // ---------------------------------------------------------------- attachments
 
 {
+  // Raw multipart serialization keeps the UTF-8 filename intact (Expo's FormData
+  // percent-encoded it and the server did not decode it) and escapes delimiters.
+  const serialized = buildAttachmentMultipart(
+    'メモ a.txt', 'text/plain', new TextEncoder().encode('こんにちは'), ' ルナ ', 'BOUNDARY123',
+  );
+  assert.equal(serialized.contentType, 'multipart/form-data; boundary=BOUNDARY123');
+  assert.equal(new TextDecoder().decode(serialized.body),
+    '--BOUNDARY123\r\n'
+    + 'Content-Disposition: form-data; name="file"; filename="メモ a.txt"\r\n'
+    + 'Content-Type: text/plain\r\n\r\n'
+    + 'こんにちは\r\n'
+    + '--BOUNDARY123\r\n'
+    + 'Content-Disposition: form-data; name="uploaded_by"\r\n\r\n'
+    + ' ルナ \r\n'
+    + '--BOUNDARY123--\r\n');
+  const escaped = buildAttachmentMultipart(
+    'a"b\r\nc.txt', 'text/plain\r\nX-Inject: 1', new Uint8Array([1]), undefined, 'B',
+  );
+  const escapedText = new TextDecoder().decode(escaped.body);
+  assert.match(escapedText, /filename="a%22b%0D%0Ac\.txt"/);
+  assert.match(escapedText, /Content-Type: text\/plainX-Inject: 1\r\n/);
+  assert(!escapedText.includes('uploaded_by'));
+  // A browser-like multipart parser reads the raw UTF-8 filename back unchanged.
+  const parsed = await new Request('https://example.invalid/upload', {
+    method: 'POST', headers: { 'Content-Type': serialized.contentType }, body: serialized.body,
+  }).formData();
+  const parsedFile = parsed.get('file') as File;
+  assert.equal(parsedFile.name, 'メモ a.txt');
+  assert.equal(await parsedFile.text(), 'こんにちは');
+  assert.equal(parsed.get('uploaded_by'), ' ルナ ');
+}
+
+{
   const att = {
     id: 7, task_id: 't1', filename: 'メモ.txt', content_type: 'text/plain', size: 6,
     uploaded_by: 'demo', stored_path: '/srv/attachments/t1/メモ.txt', created_at: 1,
   };
-  let uploadedForm: FormData | null = null;
+  let uploadedBody: Uint8Array | null = null;
+  let uploadedHeaders: HeadersInit | undefined;
   const f = fake({
     [`GET ${BASE}/tasks/t1/attachments?board=library`]: { attachments: [att] },
     [`POST ${BASE}/tasks/t1/attachments?board=library`]: (_path: string, init?: RequestInit) => {
-      uploadedForm = init?.body as FormData;
+      uploadedBody = init?.body as Uint8Array;
+      uploadedHeaders = init?.headers;
       return { attachment: att };
     },
     [`DELETE ${BASE}/attachments/7?board=library`]: { ok: true, id: 7 },
@@ -650,22 +685,23 @@ const BASE = '/api/plugins/kanban';
   assert.deepEqual(uploaded, att);
   assert.equal(f.calls[1]?.method, 'POST');
   assert.equal(f.calls[1]?.path, `${BASE}/tasks/t1/attachments?board=library`);
-  assert.equal(new Headers(f.calls[1]?.init?.headers).get('content-type'), null, 'FormData sets its own boundary');
-  assert(uploadedForm instanceof FormData);
-  const part = uploadedForm!.get('file') as File;
-  assert(part instanceof Blob);
-  assert.equal(part.name, 'メモ.txt');
-  assert.match(part.type, /^text\/plain/);
-  assert.equal(await part.text(), 'こんにちは');
-  assert.equal(uploadedForm!.get('uploaded_by'), 'ルナ');
+  const uploadType = new Headers(uploadedHeaders).get('content-type') ?? '';
+  assert.match(uploadType, /^multipart\/form-data; boundary=----HermateKanban/);
+  assert(uploadedBody instanceof Uint8Array, 'raw multipart bytes body');
+  const uploadText = new TextDecoder().decode(uploadedBody!);
+  assert(uploadText.includes('Content-Disposition: form-data; name="file"; filename="メモ.txt"\r\n'));
+  assert(uploadText.includes('Content-Type: text/plain\r\n\r\nこんにちは\r\n'));
+  assert(uploadText.includes('Content-Disposition: form-data; name="uploaded_by"\r\n\r\nルナ\r\n'));
 
   // Plain Uint8Array + default content type, no uploaded_by field.
-  uploadedForm = null;
+  uploadedBody = null;
+  uploadedHeaders = undefined;
   await api.uploadAttachment('t1', { filename: 'raw.bin', bytes: new Uint8Array([1, 2, 3]) });
-  const rawPart = uploadedForm!.get('file') as File;
-  assert.equal(rawPart.type, 'application/octet-stream');
-  assert.deepEqual(await rawPart.bytes(), new Uint8Array([1, 2, 3]));
-  assert.equal(uploadedForm!.get('uploaded_by'), null);
+  const rawType = new Headers(uploadedHeaders).get('content-type') ?? '';
+  assert.match(rawType, /^multipart\/form-data; boundary=----HermateKanban/);
+  const rawText = new TextDecoder().decode(uploadedBody!);
+  assert(rawText.includes('filename="raw.bin"\r\nContent-Type: application/octet-stream\r\n\r\n'));
+  assert(!rawText.includes('uploaded_by'));
 
   assert.deepEqual(await api.deleteAttachment(7), { ok: true, id: 7 });
   const del = f.calls.at(-1)!;
@@ -675,6 +711,20 @@ const BASE = '/api/plugins/kanban';
 
   // Empty filename refuses before network.
   await assert.rejects(api.uploadAttachment('t1', { filename: '   ', bytes: new Uint8Array() }), /添付ファイル名/);
+  api.dispose();
+}
+
+{
+  // Over-limit bytes are rejected in the API layer before building/sending the request.
+  const f = fake({
+    [`POST ${BASE}/tasks/t1/attachments?board=library`]: () => { throw Error('must not send'); },
+  });
+  const api = createKanbanApi(f.client, { board: 'library' });
+  await assert.rejects(
+    api.uploadAttachment('t1', { filename: 'big.bin', bytes: new Uint8Array(KANBAN_ATTACHMENT_MAX_BYTES + 1) }),
+    (e: unknown) => e instanceof KanbanRequestError && e.status === 413 && /大きすぎます/.test(e.message),
+  );
+  assert.equal(f.calls.length, 0, 'oversize upload is rejected before the request');
   api.dispose();
 }
 

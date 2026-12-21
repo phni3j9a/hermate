@@ -82,6 +82,8 @@ export interface KanbanEventsOptions {
   connectFailureThreshold?: number;
   /** Per-dial open timeout counted as a failed connect (default 15 s; 0 disables). */
   connectTimeoutMs?: number;
+  /** A connection must deliver a frame or stay open this long before it resets backoff/failures (default 5 s). */
+  stableConnectionMs?: number;
   heartbeatKind?: string;
   /** Optional status observer; `subscribe` also works. */
   onStatus?: (status: KanbanSyncStatus) => void;
@@ -128,6 +130,7 @@ export const KANBAN_REFRESH_DEBOUNCE_MS = 150;
 export const KANBAN_WS_BACKOFF_MS: readonly number[] = [1000, 2000, 4000, 8000, 16000, 30000];
 export const KANBAN_WS_FAILURE_THRESHOLD = 3;
 export const KANBAN_WS_CONNECT_TIMEOUT_MS = 15_000;
+export const KANBAN_WS_STABLE_MS = 5_000;
 
 const defaultTimer: KanbanTimer = {
   set: (fn, ms) => setTimeout(fn, ms),
@@ -204,6 +207,7 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     : [...KANBAN_WS_BACKOFF_MS];
   const failureThreshold = Math.max(1, Math.trunc(options.connectFailureThreshold ?? KANBAN_WS_FAILURE_THRESHOLD));
   const connectTimeoutMs = options.connectTimeoutMs ?? KANBAN_WS_CONNECT_TIMEOUT_MS;
+  const stableConnectionMs = options.stableConnectionMs ?? KANBAN_WS_STABLE_MS;
   const heartbeatKind = options.heartbeatKind ?? 'heartbeat';
 
   const cursors = new Map<string, number>();
@@ -256,19 +260,34 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     }
   }
 
-  function closeActiveSocket() {
-    if (!socket) return;
-    const sock = socket;
-    socket = null;
-    sock.onopen = null;
+  /**
+   * Close a socket. React Native's close() before `onopen` is a no-op, so keep
+   * an `onopen` guard that closes a socket that opens late and drop all other
+   * handlers so its frames/errors/close are ignored.
+   */
+  function discardSocket(sock: KanbanEventSocket) {
     sock.onmessage = null;
     sock.onerror = null;
     sock.onclose = null;
+    sock.onopen = () => {
+      try {
+        sock.close();
+      } catch {
+        /* already closed */
+      }
+    };
     try {
       sock.close();
     } catch {
       /* already closed */
     }
+  }
+
+  function closeActiveSocket() {
+    if (!socket) return;
+    const sock = socket;
+    socket = null;
+    discardSocket(sock);
   }
 
   function teardown() {
@@ -393,10 +412,11 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     scheduleReconnect(gen);
   }
 
-  function handleFrame(gen: number, data: unknown) {
+  function handleFrame(gen: number, data: unknown, onValidFrame?: () => void) {
     if (!isCurrentSession(gen) || !sessionKey) return;
     const frame = parseKanbanEventFrame(data);
     if (!frame) return;
+    onValidFrame?.();
     lastFrameAt = now();
     let nextCursor = frame.cursor;
     if (nextCursor === undefined) {
@@ -418,53 +438,69 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     const token = ++socketSeq;
     socket = sock;
     let opened = false;
+    let openedAt = 0;
+    let stable = false;
     let closed = false;
 
     const clearConnectTimer = () => {
       clearTimer(socketConnectTimer);
       socketConnectTimer = null;
     };
-    const down = () => {
+    const markStable = () => {
+      if (closed || stable) return;
+      stable = true;
+      reconnectAttempt = 0;
+      connectFailures = 0;
+    };
+    const down = (event?: unknown) => {
       if (closed || token !== socketSeq || gen !== generation) return;
+      const closeCode = typeof event === 'object' && event !== null
+        && typeof (event as { code?: unknown }).code === 'number'
+        ? (event as { code: number }).code
+        : undefined;
+      // A long-lived connection that simply never sent a frame still counts as
+      // stable once it outlives the stability window.
+      if (opened && !stable && stableConnectionMs > 0 && now() - openedAt >= stableConnectionMs) {
+        markStable();
+      }
       closed = true;
       clearConnectTimer();
       if (socket === sock) socket = null;
-      sock.onopen = null;
-      sock.onmessage = null;
-      sock.onerror = null;
-      sock.onclose = null;
-      try {
-        sock.close();
-      } catch {
-        /* already closed */
-      }
+      discardSocket(sock);
       if (!isCurrentSession(gen) || polling) return;
-      if (opened) {
-        scheduleReconnect(gen);
-      } else {
-        connectFailures++;
-        if (connectFailures >= failureThreshold) {
-          enterPolling(gen);
-          return;
-        }
-        scheduleReconnect(gen);
+      // Server policy refusal (deleted/archived board, rejected upgrade) will
+      // never succeed on redial: fall back to REST polling instead of looping.
+      if (closeCode === 1008) {
+        enterPolling(gen);
+        return;
       }
+      if (opened && stable) {
+        scheduleReconnect(gen);
+        return;
+      }
+      // Failed connect or an open that closed before becoming stable: count it
+      // toward the polling threshold and keep advancing the backoff.
+      connectFailures++;
+      if (connectFailures >= failureThreshold) {
+        enterPolling(gen);
+        return;
+      }
+      scheduleReconnect(gen);
     };
 
     sock.onopen = () => {
       if (closed || token !== socketSeq || gen !== generation) return;
       opened = true;
+      openedAt = now();
       clearConnectTimer();
-      reconnectAttempt = 0;
-      connectFailures = 0;
       setStatus('live');
     };
     sock.onmessage = (event) => {
       if (closed || token !== socketSeq || gen !== generation) return;
-      handleFrame(gen, event?.data);
+      handleFrame(gen, event?.data, markStable);
     };
     sock.onerror = () => down();
-    sock.onclose = () => down();
+    sock.onclose = (event) => down(event);
 
     if (connectTimeoutMs > 0) {
       socketConnectTimer = timer.set(() => {
@@ -474,7 +510,14 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     }
   }
 
-  async function dial(gen: number): Promise<void> {
+  function canOpenSocket(): boolean {
+    if (options.canUseSocket && !options.canUseSocket()) return false;
+    if (options.createSocket === null) return false;
+    if (options.createSocket === undefined && typeof WebSocket === 'undefined') return false;
+    return true;
+  }
+
+  async function dial(gen: number, skipCursorFetch = false): Promise<void> {
     if (!isCurrentSession(gen) || polling || !sessionTarget || !sessionKey) return;
     const target = sessionTarget;
     const key = sessionKey;
@@ -492,7 +535,7 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     }
     setStatus('connecting');
 
-    if (!cursors.has(key)) {
+    if (!cursors.has(key) && !skipCursorFetch) {
       try {
         const latest = await options.fetchLatestEventId(target);
         if (!isCurrentSession(gen)) return;
@@ -548,6 +591,30 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     attachSocket(gen, sock);
   }
 
+  async function primeCursorAndStart(
+    gen: number,
+    key: string,
+    target: Required<KanbanEventTarget>,
+  ): Promise<void> {
+    try {
+      const latest = await options.fetchLatestEventId(target);
+      if (!isCurrentSession(gen)) return;
+      if (typeof latest === 'number' && Number.isFinite(latest) && latest >= 0 && !cursors.has(key)) {
+        cursors.set(key, Math.trunc(latest));
+      }
+    } catch {
+      if (!isCurrentSession(gen)) return;
+      // Like Desktop: a failed snapshot still opens the stream without `since`
+      // (the server starts at the board's current tail).
+    }
+    if (!isCurrentSession(gen)) return;
+    // Establish the cursor BEFORE the activate refresh: a change between the
+    // displayed data fetch and the /board cursor fetch would otherwise be
+    // skipped by the live socket.
+    scheduleRefresh('activate', [], true);
+    void dial(gen, true);
+  }
+
   function beginSession() {
     teardown();
     sessionTarget = null;
@@ -567,8 +634,12 @@ export function createKanbanEvents(options: KanbanEventsOptions): KanbanEventsCo
     sessionKey = currentKey;
     const gen = generation;
     setStatus('connecting');
-    scheduleRefresh('activate', [], true);
-    void dial(gen);
+    if (!canOpenSocket() || cursors.has(sessionKey)) {
+      scheduleRefresh('activate', [], true);
+      void dial(gen);
+      return;
+    }
+    void primeCursorAndStart(gen, sessionKey, sessionTarget);
   }
 
   const controller: KanbanEventsController = {

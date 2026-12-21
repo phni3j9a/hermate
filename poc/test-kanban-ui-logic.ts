@@ -8,9 +8,10 @@ import {
   defaultCreateStage, describeAttachmentFailure, describeKanbanFailure, filterKanbanTasks, filterLinkCandidates,
   formatDateTimeInput, formatScheduleShort, formatTaskTime, hasActiveFilters, isLongKanbanText,
   isValidCreateStage, kanbanLinkSections, kanbanSyncActive, linkEdgesFromDetails, matchesTaskQuery, openTaskCount,
-  overrideDraftFromTask, overridePatch, parseDateTimeInput, pillScrollX, reasoningEffortLabel, retryIdempotencyKey,
-  schedulePresets, shortTaskId, sortKanbanComments, stageMovePatch, stepPriority, taskBlockedReason,
-  taskScheduledUntilMs, titleBodyPatch, UNASSIGNED_FILTER, validateDateTimeInput,
+  overrideDraftFromTask, overridePatch, parseDateTimeInput, pillScrollX, reasoningEffortLabel,
+  requeueOutcomeMessage, requeueRetryBlockedReason, retryIdempotencyKey, schedulePresets, shortTaskId,
+  sortKanbanComments, stageMovePatch, stepPriority, taskBlockedReason, taskScheduledUntilMs, titleBodyPatch,
+  UNASSIGNED_FILTER, validateDateTimeInput,
 } from '../src/features/kanban/kanban-logic';
 import {
   KanbanConflict, KanbanLinkError, KanbanReadOnly, KanbanRequestError, KanbanUnsupported, buildPatchBody,
@@ -238,6 +239,12 @@ assert.deepEqual(titleBodyPatch(editBase, { title: '朝の点検', body: '  ' })
 assert.deepEqual(titleBodyPatch(editBase, { title: '   ', body: '内容2' }), { body: '内容2' });
 assert.deepEqual(buildPatchBody(titleBodyPatch(editBase, { title: '新しい', body: '新しい説明' })), { title: '新しい', body: '新しい説明' });
 assert.deepEqual(buildPatchBody(titleBodyPatch(editBase, { title: '朝の点検', body: '' })), { body: '' });
+// Realtime refresh while editing: compare against the base captured at edit start,
+// so untouched fields (here title) are not sent back with stale values.
+const refreshedTask = { title: '他の人のタイトル', body: '他の人の説明' };
+assert.deepEqual(titleBodyPatch(editBase, { title: '朝の点検', body: '自分の説明' }), { body: '自分の説明' });
+assert.deepEqual(titleBodyPatch(editBase, { title: '自分のタイトル', body: '内容' }), { title: '自分のタイトル' });
+assert.notEqual(refreshedTask.body, editBase.body);
 
 const ovBase = { model_override: null, provider_override: null, reasoning_effort: null };
 assert.deepEqual(overrideDraftFromTask(ovBase), { model: '', provider: '', effort: '' });
@@ -260,6 +267,10 @@ assert.deepEqual(buildPatchBody(overridePatch(ovSet, { model: 'Sonnet', provider
   { model_override: 'Sonnet', provider_override: 'anthropic-demo', reasoning_effort: 'none' });
 assert.deepEqual(overridePatch({ model_override: null, provider_override: null, reasoning_effort: 'none' },
   { model: '', provider: '', effort: '' }), { clearReasoningEffort: true });
+// Base-at-open comparison: a refreshed task cannot drag untouched override fields
+// into the PATCH (here only the effort the person changed from the base is sent).
+assert.deepEqual(overridePatch(ovSet, { model: 'Luna Plus', provider: 'moon-demo', effort: 'low' }),
+  { reasoningEffort: 'low' });
 
 assert.equal(openTaskCount({ ready: 2, todo: 1, done: 3, archived: 1, triage: 1 }), 4);
 assert.equal(openTaskCount({ done: 2, archived: 3 }), 0);
@@ -306,6 +317,19 @@ assert.equal(describeKanbanFailure(new Error('network down'), DEFAULT_WORKFLOW),
 assert.equal(describeKanbanFailure(null, DEFAULT_WORKFLOW), '操作できませんでした。');
 
 // ---------------------------------------------------------------- Phase 2: sync, comments, links, attachments
+
+// Requeue retry safety: running/ready/nope are blocked with JA reasons; requeue
+// outcome toast follows the status the server actually returned.
+assert.equal(requeueRetryBlockedReason('blocked', DEFAULT_WORKFLOW), null);
+assert.equal(requeueRetryBlockedReason('review', DEFAULT_WORKFLOW), null);
+assert.match(requeueRetryBlockedReason('running', DEFAULT_WORKFLOW) ?? '', /実行中.*再キューできません/);
+assert.match(requeueRetryBlockedReason('ready', DEFAULT_WORKFLOW) ?? '', /Ready.*再キューできません/);
+assert.equal(requeueOutcomeMessage('ready', DEFAULT_WORKFLOW, { commented: true }), 'コメントを投稿して再キューしました');
+assert.equal(requeueOutcomeMessage('todo', DEFAULT_WORKFLOW, { commented: true }), '依存待ちのため todo に戻しました');
+assert.equal(requeueOutcomeMessage('ready', DEFAULT_WORKFLOW), '再キューしました');
+assert.equal(requeueOutcomeMessage('todo', DEFAULT_WORKFLOW), '依存待ちのため todo に戻しました');
+assert.equal(requeueOutcomeMessage('review', DEFAULT_WORKFLOW), 'レビューに戻しました');
+
 
 assert.equal(kanbanSyncActive(true, 'active'), true);
 assert.equal(kanbanSyncActive(false, 'active'), false);

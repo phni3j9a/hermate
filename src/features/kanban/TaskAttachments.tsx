@@ -12,7 +12,7 @@ import {
   Separator, Spinner, Tap,
 } from '../../components';
 import type { Download } from '../../hermes/artifacts/download';
-import type { KanbanApi } from '../../hermes/kanban/kanban-api';
+import { KANBAN_ATTACHMENT_MAX_BYTES, KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, type KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanAttachment, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
 import {
@@ -135,6 +135,11 @@ export function TaskAttachments({
     }
     const item = picked[0];
     if (!item) return;
+    if (item.size != null && item.size > KANBAN_ATTACHMENT_MAX_BYTES) {
+      discard(item.uri);
+      setError(KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE);
+      return;
+    }
     setUploading(item.name);
     try {
       const bytes = await deviceIO.bytes(item.uri);

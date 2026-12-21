@@ -96,14 +96,100 @@ interface DemoUpload {
   uploadedBy: string | null;
 }
 
+const CRLF_BYTES = new Uint8Array([13, 10]);
+const HEADER_END_BYTES = new Uint8Array([13, 10, 13, 10]);
+
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array, from = 0): number {
+  if (!needle.length || haystack.length < needle.length) return -1;
+  outer: for (let i = Math.max(0, from); i <= haystack.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+function headerValue(headers: RequestInit['headers'], name: string): string | null {
+  if (!headers) return null;
+  const lower = name.toLowerCase();
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.get(lower);
+  if (Array.isArray(headers)) {
+    for (const [key, value] of headers) if (String(key).toLowerCase() === lower) return String(value);
+    return null;
+  }
+  if (typeof headers === 'object') {
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (key.toLowerCase() === lower && value != null) return String(value);
+    }
+  }
+  return null;
+}
+
+/** Parse a raw multipart/form-data byte body (the app's browser-like upload path). */
+function readRawMultipartUpload(bytes: Uint8Array, init?: RequestInit): DemoUpload | null {
+  if (!bytes.byteLength) return null;
+  const decoder = new TextDecoder();
+  const contentTypeHeader = headerValue(init?.headers, 'content-type') ?? '';
+  const headerBoundary = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentTypeHeader);
+  let boundary = (headerBoundary?.[1] ?? headerBoundary?.[2] ?? '').trim();
+  if (!boundary) {
+    const lineEnd = indexOfBytes(bytes, CRLF_BYTES, 0);
+    if (lineEnd < 2 || bytes[0] !== 0x2d || bytes[1] !== 0x2d) return null;
+    boundary = decoder.decode(bytes.subarray(2, lineEnd)).trim();
+  }
+  if (!boundary) return null;
+  const encoder = new TextEncoder();
+  const delimiter = encoder.encode(`--${boundary}`);
+  const nextDelimiter = encoder.encode(`\r\n--${boundary}`);
+  let pos = indexOfBytes(bytes, delimiter, 0);
+  if (pos < 0) return null;
+  let file: { filename: string; contentType: string; bytes: Uint8Array<ArrayBuffer> } | null = null;
+  let uploadedBy: string | null = null;
+  while (pos >= 0) {
+    let start = pos + delimiter.length;
+    if (bytes[start] === 0x2d && bytes[start + 1] === 0x2d) break;
+    if (bytes[start] === 0x0d && bytes[start + 1] === 0x0a) start += 2;
+    else if (bytes[start] === 0x0a) start += 1;
+    const headerEnd = indexOfBytes(bytes, HEADER_END_BYTES, start);
+    if (headerEnd < 0) break;
+    const headerText = decoder.decode(bytes.subarray(start, headerEnd));
+    const contentStart = headerEnd + 4;
+    const contentEnd = indexOfBytes(bytes, nextDelimiter, contentStart);
+    if (contentEnd < 0) break;
+    const lines = headerText.split(/\r?\n/);
+    const disposition = lines.find((line) => /^content-disposition:/i.test(line)) ?? '';
+    const name = /(?:^|;)\s*name="([^"]*)"/i.exec(disposition)?.[1] ?? '';
+    const filename = /(?:^|;)\s*filename="([^"]*)"/i.exec(disposition)?.[1] ?? '';
+    const typeLine = lines.find((line) => /^content-type:/i.test(line));
+    const partType = typeLine ? typeLine.slice(typeLine.indexOf(':') + 1).trim() : 'application/octet-stream';
+    const content = bytes.subarray(contentStart, contentEnd);
+    if (name === 'file' && filename && file == null) {
+      const copy = new Uint8Array(content.byteLength);
+      copy.set(content);
+      file = { filename, contentType: partType || 'application/octet-stream', bytes: copy };
+    } else if (name === 'uploaded_by' && uploadedBy == null) {
+      const value = decoder.decode(content).trim();
+      uploadedBy = value || null;
+    }
+    pos = indexOfBytes(bytes, delimiter, contentEnd + 2);
+  }
+  if (!file) return null;
+  return { filename: file.filename, contentType: file.contentType, bytes: file.bytes, uploadedBy };
+}
+
 /**
- * Read the multipart `file` part from either Expo's `{name,type,bytes}` or a
- * standard Blob/File. React Native's FormData has no `get()` (only `_parts` /
- * `getParts()`), and in demo mode the request never reaches the native
- * serializer, so read that shape directly too.
+ * Read the multipart `file` part from a raw multipart body, Expo's
+ * `{name,type,bytes}` or a standard Blob/File. React Native's FormData has no
+ * `get()` (only `_parts` / `getParts()`), and in demo mode the request never
+ * reaches the native serializer, so read that shape directly too.
  */
-async function readMultipartUpload(body: unknown): Promise<DemoUpload | null> {
+async function readMultipartUpload(body: unknown, init?: RequestInit): Promise<DemoUpload | null> {
   if (!body || typeof body !== 'object') return null;
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    const raw = toBytes(body);
+    return raw ? readRawMultipartUpload(raw, init) : null;
+  }
   const form = body as {
     get?: (key: string) => unknown;
     _parts?: unknown[];
@@ -705,7 +791,7 @@ export class DemoKanban {
 
   private async uploadAttachmentAsync(board: BoardState, taskId: string, init?: RequestInit): Promise<Response> {
     if (!board.tasks.has(taskId)) throw httpError(404, `task ${taskId} not found`);
-    const upload = await readMultipartUpload(init?.body);
+    const upload = await readMultipartUpload(init?.body, init);
     if (!upload) throw httpError(400, 'file is required');
     const safeName = safeAttachmentName(upload.filename);
     if (!safeName) throw httpError(400, 'invalid attachment filename');

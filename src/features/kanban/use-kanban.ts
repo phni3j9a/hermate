@@ -227,7 +227,9 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   }, [api, connected, explicitBoard, presetAssignee, scopeKey, scopeProfile]);
 
   useFocusEffect(useCallback(() => {
-    if (connected) void load();
+    // The live-sync controller owns focus-return refreshes once a board is
+    // selected; this initial load only discovers/selects the board on mount.
+    if (connected && !boardRef.current) void load();
   }, [connected, load]));
 
   // One live-sync controller for the board surface; only the focused Kanban
