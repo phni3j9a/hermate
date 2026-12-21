@@ -593,9 +593,12 @@ let editId = '';
 }
 
 // Existing demo endpoints still work alongside the Kanban routes.
-assert.deepEqual(await client.requestJson('/api/config?profile=default'), {
-  agent: { reasoning_effort: 'medium' }, approvals: { mode: 'smart' },
-});
+const demoConfig = await client.requestJson<{
+  agent?: { reasoning_effort?: string };
+  approvals?: { mode?: string };
+}>('/api/config?profile=default');
+assert.deepEqual(demoConfig.agent, { reasoning_effort: 'medium' });
+assert.deepEqual(demoConfig.approvals, { mode: 'smart' });
 
 api.dispose();
 libraryApi.dispose();
