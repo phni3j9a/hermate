@@ -1,10 +1,12 @@
 // D-BotDetail: a Bot's face and name, what it can do (routines, skills, connectors, notifications) and where it sits
 // in the list (favourite, folder, hidden). The mock’s library remains out of scope.
 import React, { useCallback, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card, EmptyState, HeaderBack, ScreenHeader, Separator, Spinner, Tap, useHeaderPad } from '../../components';
+import {
+  Card, EmptyState, HeaderBack, PeekFace, PeekPage, ScreenHeader, Separator, Spinner, Tap, agentPalette, faceOf, useHeaderPad, usePeekSize,
+} from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { displayStatus } from '../../hermes/computer/display-api';
 import { listConnectors, listMcpServers } from '../../hermes/connectors/connectors-api';
@@ -15,7 +17,7 @@ import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api'
 import type { RootScreenProps } from '../../navigation/types';
 import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
-import { fontStyle, useTheme } from '../../theme';
+import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
@@ -23,17 +25,36 @@ import { modelEfforts } from '../chat/logic/effort';
 import { currentAccount } from '../../storage/account-data';
 import { pushEnabled } from '../../config/release';
 import { syncBotMutes } from '../notifications/use-push';
-import { BotAvatar } from './BotAvatar';
-import { BotIcon } from './bot-icons';
+import { BotIcon, type BotIconName } from './bot-icons';
 import { CardRow, EffortRow } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { openTaskCount } from '../kanban/kanban-logic';
 import { FolderSheet } from './BotMenuSheet';
 import { updateBotsLocal, useBotsLocal } from './bots-store';
 import { useToast } from './Toast';
-import { liveBotSession, useBot } from './use-bot';
+import { liveBotSession, useBot, useBotAvatar } from './use-bot';
 
 type Flag = 'pinned' | 'hidden';
+
+interface TileProps { icon: BotIconName; label: string; count?: number | null; unit?: string; busy?: string; onPress: () => void; width: number }
+
+/** A place this Agent has: its mark, how much is there, and its name. */
+function Tile({ icon, label, count, unit = '', busy, onPress, width }: TileProps) {
+  const { theme } = useTheme();
+  const known = typeof count === 'number';
+  return (
+    <Tap accessibilityLabel={[label, known ? `${count} ${unit}` : busy].filter(Boolean).join('、')} onPress={onPress}
+      style={{ width, minHeight: 88, paddingTop: 14, paddingBottom: 12, paddingHorizontal: 13, borderRadius: 22, backgroundColor: theme.surface,
+        boxShadow: theme.elev, justifyContent: 'space-between', gap: 10 }}>
+      <View style={{ minHeight: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <BotIcon name={icon} size={22} strokeWidth={2} color={theme.fg} />
+        {known ? <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 20, lineHeight: 26, color: count ? theme.fg : theme.fg2 }}>{count}</Text>
+          : busy ? <Spinner size={16} /> : null}
+      </View>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ ...fontStyle('500'), fontSize: 13, lineHeight: 20, color: theme.fg }}>{label}</Text>
+    </Tap>
+  );
+}
 
 export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetail'>) {
   const { profile } = route.params;
@@ -44,6 +65,10 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const showPush = pushEnabled && !currentAccount().demo;
   const rows = useProfiles();
   const bot = useBot(profile);
+  const uri = useBotAvatar(bot.row, bot.meta), face = faceOf(bot.face);
+  const focused = useIsFocused();
+  const { width, fontScale } = useWindowDimensions();
+  const size = usePeekSize(0.84), edge = Math.round(insets.top + 58 + size * 0.57);
   const local = useBotsLocal();
   const { saveMeta } = useBotActions();
   const toast = useToast();
@@ -131,43 +156,48 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     ? folderChoices(local, rows).find((f) => f.id === meta.sectionId)?.name ?? meta.sectionName ?? 'なし'
     : 'なし';
 
+  // three to a row, two where the words would not fit
+  const columns = width / fontScale >= 340 ? 3 : 2;
+  const tileWidth = Math.floor((width - 32 - 10 * (columns - 1)) / columns);
+  const tiles: Omit<TileProps, 'width'>[] = [
+    { icon: 'calendar-clock', label: 'ルーティン', count: routines, unit: '件', onPress: () => navigation.navigate('Routines', { profile }) },
+    { icon: 'clipboard-list', label: 'Kanban', count: kanbanCount, unit: '件', onPress: () => navigation.navigate('Kanban', { profile, assignee: profile }) },
+    { icon: 'puzzle', label: 'スキル', count: row.skill_count, unit: '個', onPress: () => navigation.navigate('Skills', { profile }) },
+    { icon: 'plug', label: 'Connectors', count: connectors, unit: '個', onPress: () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connectors')) },
+    { icon: 'notebook-text', label: 'メモリー', onPress: () => navigation.navigate('Memory', { profile }) },
+    { icon: 'monitor', label: 'コンピューター', busy: running ? '操作中' : undefined, onPress: () => navigation.navigate('Computer', { profile }) },
+  ];
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <View style={{ alignItems: 'center' }}>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <BotAvatar row={row} meta={meta} size={112} />
-          </View>
-          <Text accessibilityRole="header" style={{ marginTop: 2, fontSize: 24, ...fontStyle('700'), lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
-            {bot.name}
-          </Text>
-          {bot.tag ? <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2, textAlign: 'center' }}>{bot.tag}</Text> : null}
+      <PeekPage edge={edge} field={agentPalette(face, theme).field} style={{ paddingHorizontal: 16, paddingBottom: 28 + insets.bottom }}
+        stage={(scroll) => <PeekFace name={face} uri={uri} size={size} edge={edge} scroll={scroll} live={focused} mood={running ? 'thinking' : 'idle'} />}
+        header={(reveal) => (
+          <ScreenHeader reveal={reveal} title={bot.name} left={back} right={
+            <Tap accessibilityLabel="編集" onPress={() => navigation.navigate('BotEdit', { profile })}
+              style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
+                flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <BotIcon name="pencil" size={17} strokeWidth={2.2} />
+              <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>編集</Text>
+            </Tap>
+          } />
+        )}>
+        <View style={{ paddingTop: 20, paddingHorizontal: 8 }}>
+          <Text accessibilityRole="header" style={{ fontSize: 30, ...fontStyle('700'), lineHeight: 38, letterSpacing: -0.4, color: theme.fg }}>{bot.name}</Text>
+          {bot.tag ? <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{bot.tag}</Text> : null}
         </View>
 
-        <Card style={{ marginTop: 20 }}>
+        <View style={{ marginTop: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          {tiles.map((t) => <Tile key={t.label} {...t} width={tileWidth} />)}
+        </View>
+
+        <Card style={{ marginTop: 16 }}>
           <CardRow icon="cpu" label="モデル" value={botModelLabel(current)} note={current.choice?.provider}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
           <Separator left={48} />
           <EffortRow model={model} allowed={allowed} value={effort} onChange={pickEffort} />
           <Separator left={48} />
           <CardRow icon="book-open" label="SOUL.md" onPress={() => navigation.navigate('BotSoul', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="clipboard-list" label="メモリー" onPress={() => navigation.navigate('Memory', { profile })} />
-        </Card>
-
-        <Card style={{ marginTop: 16 }}>
-          <CardRow icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines} 件` : undefined}
-            onPress={() => navigation.navigate('Routines', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="clipboard-list" label="Kanban" value={kanbanCount != null ? `${kanbanCount} 件` : undefined}
-            onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} />
-          <Separator left={48} />
-          <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
-            onPress={() => navigation.navigate('Skills', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="plug" label="Connectors" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connectors'))} />
-          <Separator left={48} />
-          <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
           {showPush && <>
             <Separator left={48} />
             <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
@@ -186,19 +216,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <Separator left={48} />
           <CardRow icon="eye-off" label="一覧に表示しない" toggle={{ value: flag('hidden'), onChange: flip('hidden') }} />
         </Card>
-      </ScrollView>
-
-      <ScreenHeader
-        left={back}
-        right={
-          <Tap accessibilityLabel="編集" onPress={() => navigation.navigate('BotEdit', { profile })}
-            style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-              flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-            <BotIcon name="pencil" size={17} strokeWidth={2.2} />
-            <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>編集</Text>
-          </Tap>
-        }
-      />
+      </PeekPage>
       <FolderSheet profile={profile} visible={folderOpen} onClose={() => setFolderOpen(false)} />
       {toast.node}
     </View>

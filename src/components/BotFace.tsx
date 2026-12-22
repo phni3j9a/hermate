@@ -23,9 +23,11 @@ export interface BotFaceProps {
   /** The Bot's own picture (file URI or data URL); drawn round instead of a face. */
   uri?: string;
   motion?: Motion;
+  /** One layer alone, for a face whose eyes move over a still head (LivingFace). */
+  part?: 'head' | 'eyes';
 }
 
-export function BotFace({ name, size, uri, motion }: BotFaceProps) {
+export function BotFace({ name, size, uri, motion, part }: BotFaceProps) {
   const { theme } = useTheme();
   if (uri) {
     return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} accessibilityIgnoresInvertColors />;
@@ -37,8 +39,8 @@ export function BotFace({ name, size, uri, motion }: BotFaceProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 100 100" accessible={false}>
       <G transform={data.dy ? `translate(0 ${data.dy})` : undefined}>
-        {data.head.map((d) => <Path key={d} d={d} fill={head} />)}
-        {motion ? <MovingEyes {...motion} centerY={EYE_Y[face]}>{paths}</MovingEyes> : paths}
+        {part === 'eyes' ? null : data.head.map((d) => <Path key={d} d={d} fill={head} />)}
+        {part === 'head' ? null : motion ? <MovingEyes {...motion} centerY={EYE_Y[face]}>{paths}</MovingEyes> : paths}
       </G>
     </Svg>
   );

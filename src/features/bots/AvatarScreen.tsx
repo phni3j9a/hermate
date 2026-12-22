@@ -1,11 +1,10 @@
 // D-Avatar: choose the Bot's look — a face (fixed, or following the name), a generated picture, or a photo. The choice
 // stays on this screen until 完了, which hands it to BotEdit's draft (avatar-draft.ts); BotEdit saves it.
 import React, { useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView, Platform, Text, View, useWindowDimensions } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { BotFace, Card, HeaderBack, ScreenHeader, SegmentedControl, Separator, Spinner, Tap, faceOf, useHeaderPad } from '../../components';
+import { BotFace, Card, HeaderBack, ScreenHeader, SegmentedControl, Separator, Spinner, Tap, agentPalette, faceOf } from '../../components';
 import { DEMO_UNAVAILABLE } from '../../hermes/demo/backend';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ImageGenerateParams, ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
@@ -15,6 +14,7 @@ import { getAvatarDraft, setAvatarDraft, shownFace, type AvatarDraft } from './a
 import { BotIcon } from './bot-icons';
 import { AreaField, CardRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
 import { guardMessage } from './bot-actions';
+import { LookPage } from './LookPage';
 import { useToast } from './Toast';
 import { useBot, useBotAvatar } from './use-bot';
 
@@ -43,8 +43,6 @@ async function toPng(uri: string): Promise<string> {
 export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
   const { profile } = route.params;
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(58);
   const tile = (useWindowDimensions().width - 32 - 30) / 4;
   const client = useHermesClient();
   const bot = useBot(profile);
@@ -112,16 +110,14 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <View accessible accessibilityRole="image" accessibilityLabel={image ? '選んだ画像' : '選んだ顔'}
-          style={{ height: 136, alignItems: 'center', justifyContent: 'center' }}>
-          {image ? (
-            <Image source={{ uri: image }} accessibilityIgnoresInvertColors
-              style={{ width: 112, height: 112, borderRadius: 36, backgroundColor: theme.fill }} />
-          ) : <BotFace name={face} size={124} />}
-        </View>
-
-        <View style={{ marginTop: 4 }}>
+      <LookPage face={face} uri={image} label={image ? '選んだ画像' : '選んだ顔'} header={(reveal) => (
+        <ScreenHeader reveal={reveal}
+          title="アイコン"
+          left={<HeaderBack label="編集に戻る" onPress={() => navigation.goBack()} />}
+          right={<HeaderAction label="完了" onPress={() => { setAvatarDraft(profile, look); navigation.goBack(); }} />}
+        />
+      )}>
+        <View>
           <SegmentedControl label="アイコンの種類" options={TABS} value={tab} onChange={setTab} stretch />
         </View>
 
@@ -133,7 +129,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
                 return (
                   <Tap key={id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`顔 ${i + 1}`} onPress={() => pickFace(id)}
                     style={{ width: tile, height: 82, borderRadius: 22, backgroundColor: theme.surface,
-                      boxShadow: on ? `inset 0 0 0 2px ${theme.inv}` : theme.elev, alignItems: 'center', justifyContent: 'center' }}>
+                      boxShadow: on ? `inset 0 0 0 3px ${agentPalette(faceOf(id), theme).head}` : theme.elev, alignItems: 'center', justifyContent: 'center' }}>
                     <BotFace name={id} size={60} />
                     {on ? (
                       <View style={{ position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: theme.inv,
@@ -193,13 +189,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
             <QuietAction icon="trash-2" danger label="画像を削除して顔に戻す" onPress={() => update({ image: noPicture })} />
           </View>
         ) : null}
-      </ScrollView>
-
-      <ScreenHeader
-        title="アイコン"
-        left={<HeaderBack label="編集に戻る" onPress={() => navigation.goBack()} />}
-        right={<HeaderAction label="完了" onPress={() => { setAvatarDraft(profile, look); navigation.goBack(); }} />}
-      />
+      </LookPage>
       {toast.node}
     </KeyboardAvoidingView>
   );

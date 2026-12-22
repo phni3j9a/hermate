@@ -5,7 +5,7 @@ import React, { useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppSwitch, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PrimaryButton,
+  AppSwitch, BottomSheet, Card, ConfirmDialog, EmptyState, PeekSign, HeaderBack, HeaderCircleButton, PrimaryButton,
   ScreenHeader, Tap, useHeaderPad,
 } from '../../components';
 import {
@@ -84,10 +84,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
       <EmptyState
         style={empty}
         mark={
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-            style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="calendar-clock" size={30} strokeWidth={1.8} color={theme.fg2} />
-          </View>
+          <PeekSign name="haru"><Icon name="calendar-clock" size={26} strokeWidth={2} color={theme.fg2} /></PeekSign>
         }
         title="ルーティンはまだありません"
         body={`決まった時刻に、${bot}が自動で動きます。\n結果はチャットに届きます。`}

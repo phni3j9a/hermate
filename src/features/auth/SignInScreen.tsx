@@ -1,9 +1,12 @@
 // D-SignIn: discover the Gateway's interactive methods; deployment tokens are never advertised.
-import { usePreventRemove } from '@react-navigation/native';
+import { useIsFocused, usePreventRemove } from '@react-navigation/native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
+import { Linking, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, FieldNote, PrimaryButton, SegmentedControl, Spinner, Tap, TextButton, TextField, useKeyboardHeight } from '../../components';
+import {
+  AppIcon, FieldNote, PeekFace, PeekPage, PrimaryButton, SegmentedControl, Spinner, Tap, TextButton, TextField, agentPalette, useKeyboardHeight, usePeekSize,
+  type Mood,
+} from '../../components';
 import { PRIVACY_POLICY_URL } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { DemoBackend } from '../../hermes/demo/backend';
@@ -11,9 +14,9 @@ import { nativeAuth } from '../../hermes/native-auth-platform';
 import { normalizeOrigin, type LoginOptions } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
-import { AuthHeader } from './AuthHeader';
 import { classifyServerInput } from './onboarding';
 import { setSignInPending } from './sign-in-pending';
+import { StatusBacking } from './StatusBacking';
 
 type Probe = { kind: 'idle' } | { kind: 'checking' } | { kind: 'up'; options: LoginOptions } | { kind: 'down' } | { kind: 'invalid'; reason: 'http' | 'format' };
 type Method = 'password' | 'external' | 'token';
@@ -49,6 +52,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const [probe, setProbe] = useState<Probe>({ kind: 'idle' });
   const [failure, setFailure] = useState<string | null>(null);
   const [pending, setPending] = useState<Method | null>(null);
+  const [secret, setSecret] = useState(false); // the password has the cursor
   const busy = pending !== null;
   // Leaving mid-sign-in would let a fresh SignIn start a second attempt while this one still settles.
   usePreventRemove(busy, () => {});
@@ -98,6 +102,11 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const ready = !!user.trim() && !!password;
   const canOpen = !!options?.nativePkce && !!nativeAuth;
 
+  // It shuts its eyes while a password is typed out of sight, and sleeps while the server cannot be reached.
+  const mood: Mood = secret && !shown ? 'asleep' : busy || probe.kind === 'checking' ? 'thinking' : down ? 'asleep' : 'idle';
+  const focused = useIsFocused();
+  const size = usePeekSize(0.62), edge = Math.round(insets.top + 24 + size * 0.62);
+
   const submit = async (method: Method, name = '') => {
     if (!options || busy || options.origin !== originOf(server)) return;
     if (method === 'password' && (!ready || !selected)) return;
@@ -131,12 +140,10 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const alertIcon = <AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />;
   return (
     <View style={{ flex: 1, paddingBottom: Math.max(keyboard, insets.bottom), backgroundColor: theme.bg }}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top, paddingHorizontal: 24 }}
-      >
-        <AuthHeader />
+      <PeekPage edge={edge} field={agentPalette('tomo', theme).field} keyboardShouldPersistTaps="handled" style={{ paddingHorizontal: 24 }}
+        stage={(scroll) => <PeekFace name="tomo" size={size} edge={edge} scroll={scroll} live={focused} mood={mood} />}
+        header={(reveal) => <StatusBacking reveal={reveal} />}>
+        <Text accessibilityRole="header" style={{ marginTop: 22, ...fontStyle('700'), fontSize: 30, lineHeight: 38, letterSpacing: -0.6, color: theme.fg }}>Hermate</Text>
         <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>ユーザー名・パスワード・会話は接続先の Hermes Gateway に送信されます。信頼できる自分のサーバーにだけ接続してください。</Text>
 
         <View style={{ marginTop: 28 }}>
@@ -214,6 +221,8 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
             autoCorrect={false}
             autoComplete="current-password"
             returnKeyType="go"
+            onFocus={() => setSecret(true)}
+            onBlur={() => setSecret(false)}
             onSubmitEditing={() => void submit('password')}
             error={failure === authError.password}
             right={
@@ -269,9 +278,7 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
           style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginBottom: 12 }}>
           <Text style={{ ...fontStyle(), fontSize: 14, color: theme.blue }}>プライバシーポリシー</Text>
         </Tap>
-      </ScrollView>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 12,
-        backgroundImage: `linear-gradient(${theme.bg}, ${theme.bg0})` }} />
+      </PeekPage>
     </View>
   );
 }

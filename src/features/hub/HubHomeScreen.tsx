@@ -9,6 +9,7 @@ import { LayoutEdit } from '../../navigation/hub-mode';
 import type { HubStackScreenProps } from '../../navigation/types';
 import { resetNavLayout, usePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
+import { CARD_BODY, useHubFacts } from './HubCards';
 import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from './HubControls';
 import { HubSearch } from './HubSearch';
 import { CardPlaceholder, ReorderCell, useReorder } from './ReorderCell';
@@ -23,7 +24,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const { width, fontScale } = useWindowDimensions();
   const { mode, setMode } = useContext(LayoutEdit);
   const editing = mode === 'cards';
-  const top = useHeaderPad(editing ? undefined : 20), bottom = useDockPad(mode ? 'dockt' : 'dock');
+  const top = useHeaderPad(editing ? undefined : 16), bottom = useDockPad(mode ? 'dockt' : 'dock');
   const [reset, setReset] = useState(false);
   const { pinnedTabs, hubCardOrder } = usePrefs();
   const attention = hubAttention(pinnedTabs, useTabAttention());
@@ -33,7 +34,8 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   // Use the tallest measured label for every row; invalidate it when wrapping changes.
   const [measure, setMeasure] = useState({ width, fontScale, height: LABEL_HEIGHT });
   const labelHeight = measure.width === width && measure.fontScale === fontScale ? measure.height : LABEL_HEIGHT;
-  const cardWidth = (width - 32 - GAP) / 2, cardHeight = 86 + labelHeight;
+  const cardWidth = (width - 32 - GAP) / 2, cardHeight = 32 + 14 + labelHeight + Math.round(CARD_BODY * Math.max(1, fontScale));
+  const facts = useHubFacts(cardWidth);
   const [dragging, setDragging] = useState(false);
   const scroll = useNativeGesture();
   const drag = useReorder(editing, hubCardOrder, cardWidth + GAP, cardHeight + GAP, onMove, setDragging);
@@ -42,6 +44,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
       <HubSearch editing={!!mode}>
       <GestureDetector gesture={scroll}>
       <ScrollView scrollEnabled={!dragging} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: bottom }}>
+        {editing ? null : <Text accessibilityRole="header" style={{ marginBottom: 14, paddingHorizontal: 4, color: theme.fg, fontSize: 34, lineHeight: 42, letterSpacing: -0.6, ...fontStyle('700') }}>Hub</Text>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP,
           height: editing ? Math.ceil(hubCardOrder.length / 2) * (cardHeight + GAP) - GAP : undefined }}>
           {editing && <CardPlaceholder drag={drag} gap={GAP} />}
@@ -49,22 +52,22 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
             const feature = FEATURES[id];
             const pinned = pinnedTabs.includes(id);
             const waiting = id === 'agents' && attention;
-            const label = `${feature.label}${pinned ? '、ピン留め済み' : ''}${waiting ? '、要対応あり' : ''}`;
+            const label = `${feature.label}${facts[id].words ? `、${facts[id].words}` : ''}${pinned ? '、ピン留め済み' : ''}${waiting ? '、要対応あり' : ''}`;
             const card = (
               <Card style={{ boxShadow: editing ? undefined : theme.elevSoft }}>
-                <View style={{ padding: 16, minHeight: cardHeight, justifyContent: 'space-between' }}>
-                  <Text style={{ color: theme.fg, fontSize: 16, lineHeight: LABEL_HEIGHT, ...fontStyle('600') }}
-                    onLayout={({ nativeEvent: { layout: { height } } }) => setMeasure(prev => ({ width, fontScale,
-                      height: Math.max(height, prev.width === width && prev.fontScale === fontScale ? prev.height : LABEL_HEIGHT) }))}>
-                    {feature.label}
-                  </Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <View>
-                      <AppIcon name={feature.rest} size={24} strokeWidth={1.85} color={theme.fg2} />
-                      {waiting && <AttentionDot border={theme.surface} />}
+                <View style={{ padding: 16, height: cardHeight, justifyContent: 'space-between' }}>
+                  <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'space-between' }}>
+                    <Text style={{ flexShrink: 1, color: theme.fg, fontSize: 16, lineHeight: LABEL_HEIGHT, ...fontStyle('600') }}
+                      onLayout={({ nativeEvent: { layout: { height } } }) => setMeasure(prev => ({ width, fontScale,
+                        height: Math.max(height, prev.width === width && prev.fontScale === fontScale ? prev.height : LABEL_HEIGHT) }))}>
+                      {feature.label}
+                    </Text>
+                    <View style={{ alignSelf: 'flex-start' }}>
+                      <AppIcon name={editing ? 'grip-horizontal' : feature.rest} size={20} strokeWidth={1.9} color={theme.fg2} />
+                      {waiting && !editing && <AttentionDot border={theme.surface} />}
                     </View>
-                    {editing && <AppIcon name="grip-horizontal" size={18} color={theme.fg2} />}
                   </View>
+                  {facts[id].body}
                 </View>
               </Card>
             );

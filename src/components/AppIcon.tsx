@@ -67,6 +67,7 @@ import ShieldBan from 'lucide-react-native/icons/shield-ban';
 import ShieldCheck from 'lucide-react-native/icons/shield-check';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Square from 'lucide-react-native/icons/square';
+import SunMoon from 'lucide-react-native/icons/sun-moon';
 import SquarePen from 'lucide-react-native/icons/square-pen';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
@@ -145,6 +146,7 @@ const LUCIDE = {
   sparkles: Sparkles,
   square: Square,
   'square-pen': SquarePen,
+  'sun-moon': SunMoon,
   'trash-2': Trash2,
   'triangle-alert': TriangleAlert,
   unplug: Unplug,

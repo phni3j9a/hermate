@@ -74,13 +74,14 @@ mock.module('../src/features/lock/use-step-up', () => ({
 mock.module('react-native', () => ({
   View: noop, ScrollView: noop, Text: noop, FlatList: noop, KeyboardAvoidingView: noop, useWindowDimensions: () => ({ width: 390 }),
 }));
-mock.module('@react-navigation/native', () => ({ useFocusEffect: noop }));
-mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop }));
+mock.module('@react-navigation/native', () => ({ useFocusEffect: noop, useIsFocused: () => true }));
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
 mock.module('../src/components', () => ({
   Card: noop, ConfirmDialog: noop, HeaderBack: noop, PillButton: noop, PressableRow: noop, ScreenHeader: noop,
   Separator: noop, Spinner: noop, Tap: noop, useHeaderPad: noop, AppIcon: noop, AppSwitch: noop, FloatingPopover: noop, BotFace: noop, BottomSheet: noop,
   BrandMark: noop, hapticSelection: noop, FieldNote: noop, HeaderCircleButton: noop, TextField: noop, faceOf: noop, EmptyState: noop,
+  PeekFace: noop, PeekPage: noop, agentPalette: () => ({}), usePeekSize: () => 0,
 }));
 mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => ({ state: 'connected' }), useHermesClient: () => client, useProfiles: () => [row],
@@ -97,6 +98,7 @@ mock.module('../src/features/groups/group-parts', () => ({ SheetRow: noop }));
 mock.module('expo-constants', () => ({ default: { expoConfig: { extra: { pushEnabled: true } } } }));
 mock.module('../src/features/notifications/use-push', () => ({ syncBotMutes: noop }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
+mock.module('../src/features/bots/LookPage', () => ({ LookPage: noop }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/bot-parts', () => ({
   AreaField: noop, CardRow: noop, EffortRow: noop, HeaderAction: noop, QuietAction: noop, randomFace: noop,

@@ -37,15 +37,16 @@ export function DayMark({ label }: { label: string }) {
 }
 
 /** `problem`: S-6's unsent line under it (uncertain: retried as the same submission; failed: as a new one).
- *  `onLongPress`: opens the message actions sheet (edit-resend / branch / copy). */
-export const UserBubble = memo(function UserBubble({ text, attachments, highlighted, problem, canRetry, onRetry, onDelete, onLongPress }: {
-  text: string; highlighted?: boolean; attachments?: Attachment[];
+ *  `onLongPress`: opens the message actions sheet (edit-resend / branch / copy).
+ *  `color`: the bubble of the Agent it was said to (agent-palette.ts). */
+export const UserBubble = memo(function UserBubble({ text, attachments, highlighted, problem, canRetry, onRetry, onDelete, onLongPress, color }: {
+  text: string; color?: string; highlighted?: boolean; attachments?: Attachment[];
   problem?: 'uncertain' | 'failed'; canRetry?: boolean; onRetry?: () => void; onDelete?: () => void;
   onLongPress?: () => void;
 }) {
   const { theme } = useTheme();
   const bubble = text.trim() ? (
-    <View style={{ alignSelf: 'flex-end', maxWidth: 308, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.fill }}>
+    <View style={{ alignSelf: 'flex-end', maxWidth: 308, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 22, borderBottomRightRadius: 8, backgroundColor: color ?? theme.fill }}>
       {highlighted && <Fill radius={22} color={theme.blue_t} />}
       <Text selectable={!onLongPress} style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.fg }}>{text}</Text>
     </View>

@@ -1,7 +1,8 @@
 // Motion: UI-thread springs (Reanimated) and haptics for the shared controls, plus the older Animated enter / leave
 // helper that feature screens still use, both with the mock's prefers-reduced-motion rule.
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import {
   Easing as REasing, ReduceMotion, useSharedValue, withSpring, withTiming, type SharedValue, type WithSpringConfig,
@@ -19,6 +20,8 @@ export const SPRING_PILL: WithSpringConfig = { damping: 44, stiffness: 560, mass
 export const SPRING_SHEET: WithSpringConfig = { damping: 30, stiffness: 320, mass: 1, reduceMotion: ReduceMotion.System };
 /** Popovers and dialogs popping in (ζ ≈ .75). */
 export const SPRING_POPOVER: WithSpringConfig = { damping: 30, stiffness: 500, mass: 0.8, reduceMotion: ReduceMotion.System };
+/** A poked face: it wobbles before it settles (ζ ≈ .36). */
+export const SPRING_JELLY: WithSpringConfig = { damping: 9, stiffness: 260, mass: 0.6, reduceMotion: ReduceMotion.System };
 
 // ---- haptics: fire and forget, never throw (no vibrator, old Android, web) ----
 // On Android the view's own haptic constants (respect the system touch-feedback setting); a missing constant rejects
@@ -90,4 +93,18 @@ export function usePresence(visible: boolean, ms: number): { mounted: boolean; p
     return () => anim.stop();
   }, [visible, ms, reduced, progress]);
   return { mounted: visible || shown, progress };
+}
+
+/** The screen this is on is the one shown (true outside a navigator): useIsFocused for shared parts that may be used
+ * anywhere. What moves on its own stops with it. */
+export function useOnScreen(): boolean {
+  const navigation = useContext(NavigationContext);
+  const [on, setOn] = useState(() => navigation?.isFocused() ?? true);
+  useEffect(() => {
+    if (!navigation) return;
+    setOn(navigation.isFocused());
+    const off = [navigation.addListener('focus', () => setOn(true)), navigation.addListener('blur', () => setOn(false))];
+    return () => off.forEach((f) => f());
+  }, [navigation]);
+  return on;
 }

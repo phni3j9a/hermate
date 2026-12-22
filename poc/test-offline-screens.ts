@@ -14,7 +14,7 @@ function useState(initial: any) {
 }
 const react = await import('react');
 mock.module('@react-navigation/native', () => ({
-  useFocusEffect: (fn: typeof focus) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
+  useIsFocused: () => true, useFocusEffect: (fn: typeof focus) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
 }));
 const { InHub } = await import('../src/navigation/hub-mode');
 let inHub = false;
@@ -26,13 +26,15 @@ mock.module('react-native', () => ({
   useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: {}, AccessibilityInfo: {}, View: noop, ScrollView: noop, RefreshControl: noop,
   Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop,
 }));
-mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+mock.module('react-native-reanimated', () => ({ interpolateColor: noop, useAnimatedStyle: noop, useSharedValue: (value: unknown) => ({ value }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
 mock.module('../src/components', () => ({
   Card: noop, FieldNote: noop, SegmentedControl: noop, Separator: noop,
   EmptyState: noop, BotFace: noop, FloatingPopover: noop, HeaderCircleButton: noop, HeaderBack: noop, SectionLabel: noop,
   PillButton: noop, PrimaryButton: noop, PressableRow: noop, ScreenHeader: noop, Spinner: noop, Tap: noop,
   TAB_ROW: 0, setTabAttention: noop, useDockFoot: zero, useDockPad: zero, useHeaderPad: zero, useKeyboardHeight: zero, useReducedMotion: noop,
+  PeekFace: noop, PeekPage: noop, agentPalette: () => ({}), faceOf: noop, usePeekSize: zero,
 }));
 const snap = { state: 'offline', profiles: [] };
 let reconnects = 0, failProfiles = false, failGroups = true;
@@ -52,6 +54,7 @@ mock.module('../src/features/groups/group-parts', () => ({
   } }),
 }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
+mock.module('../src/features/bots/AgentStage', () => ({ AgentStage: noop, StageWords: noop }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/BotMenuSheet', () => ({ BotMenuSheet: noop }));
 mock.module('../src/features/bots/QuickSendDock', () => ({ QuickSendDock: noop }));
@@ -62,44 +65,50 @@ mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => 
 const { BotsScreen } = await import('../src/features/bots/BotsScreen');
 function bots() {
   cursor = 0;
-  const [scroll, header] = BotsScreen({} as any).props.children;
-  const state = scroll.props.children.props;
-  if (state.title !== 'Agent はまだありません') assert(!header, 'no create menu until both lists have loaded');
-  return state;
+  const [page, menu] = BotsScreen({} as any).props.children;
+  const { props } = page.props.children;
+  // the words under the stage (a title, a line and one action), or the spinner while loading
+  const [heading, , action] = Array.isArray(props.children) ? props.children : [];
+  const title = heading?.props.children;
+  if (title !== 'Agent はまだありません') {
+    assert(!menu && !page.props.header(), 'no create menu until both lists have loaded');
+  } else assert.equal(page.props.header().props.right.props.children.props.label, 'Agent またはグループを作成');
+  return { title, action: action?.props, loading: props.accessibilityLabel, mood: page.props.stage().props.mood };
 }
 // The same offline state in the Hub must still offer a way back, without the create menu.
 inHub = true;
 let backs = 0;
-const hubHeader = BotsScreen({ navigation: { dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } } } as any).props.children[1];
+const hubHeader = BotsScreen({ navigation: { dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } } } as any).props.children[0].props.header();
 assert.equal(hubHeader.props.left.props.label, 'Hub に戻る');
 assert.equal(hubHeader.props.right, undefined);
 hubHeader.props.left.props.onPress();
 assert.equal(backs, 1);
 inHub = false;
 let view = bots();
-assert.equal(view.icon, 'cloud-off');
-assert.equal(view.children.props.label, '再接続');
-view.children.props.onPress();
+assert.equal(view.title, 'Agent 一覧を表示できません');
+assert.equal(view.mood, 'asleep');
+assert.equal(view.action.label, '再接続');
+view.action.onPress();
 assert.equal(reconnects, 1);
 snap.state = 'connected';
-assert.equal(bots().accessibilityLabel, 'Agent 一覧を読み込んでいます');
+assert.equal(bots().loading, 'Agent 一覧を読み込んでいます');
 focus!();
 await Bun.sleep(0);
 view = bots();
-assert.equal(view.icon, 'circle-alert');
-assert.equal(view.children.props.label, '再読み込み');
+assert.equal(view.title, 'Agent 一覧を読み込めませんでした');
+assert.equal(view.action.label, '再読み込み');
 failGroups = false;
 failProfiles = true;
-view.children.props.onPress();
+view.action.onPress();
 await Bun.sleep(0);
 view = bots();
-assert.equal(view.icon, 'circle-alert');
+assert.equal(view.title, 'Agent 一覧を読み込めませんでした');
 failProfiles = false;
-view.children.props.onPress();
+view.action.onPress();
 await Bun.sleep(0);
 view = bots();
 assert.equal(view.title, 'Agent はまだありません');
-assert.equal(view.children.props.label, 'Agent を作成');
+assert.equal(view.action.label, 'Agent を作成');
 
 // MCP manual setup needs no initial read. A valid draft survives reconnect and requires step-up before writing.
 slots.length = 0;

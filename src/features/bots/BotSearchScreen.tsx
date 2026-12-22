@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Text, TextInput, View, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, PressableRow, Spinner, Tap, useHeaderPad } from '../../components';
+import { EmptyState, PeekSign, PressableRow, Spinner, Tap, useHeaderPad } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { pushRecent } from '../../hermes/bots/local-state';
 import { timeLabel } from '../../hermes/bots/roster';
@@ -159,10 +159,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
             ) : !hasResults && !msgs.length ? (
               <EmptyState style={{ paddingBottom: 120 }}
                 mark={
-                  <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                    style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                    <BotIcon name="search-x" size={30} strokeWidth={1.8} color={theme.fg2} />
-                  </View>
+                  <PeekSign name="sora"><BotIcon name="search-x" size={26} strokeWidth={2} color={theme.fg2} /></PeekSign>
                 }
                 title="見つかりませんでした"
                 body={`「${query}」に一致する Agent、グループ、\nメッセージはありません。`} />

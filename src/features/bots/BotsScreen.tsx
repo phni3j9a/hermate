@@ -1,14 +1,18 @@
-// D-Bots / D-BotsEmpty: the Bot roster in collapsible folders, with the running / needs-you pill (→ Inbox), the groups
-// (two-line rows with their newest message), the hidden Bots at the foot, the create popover on +, the long-press
-// menu (D-BotMenu, its Bot's row lit while it is open) and the quick-send dock over the tab bar while a Bot is shown.
-import { useFocusEffect } from '@react-navigation/native';
+// D-Bots / D-BotsEmpty: the Agents on a stage (AgentStage) over the sheet that lists them in collapsible folders, with the
+// running / needs-you pill (→ Inbox), the groups (two-line rows with their newest message), the hidden Bots at the foot,
+// the create popover on +, the long-press menu (D-BotMenu, its Bot's row lit while it is open) and the quick-send dock over
+// the tab bar while a Bot is shown.
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { GroupIcon, RoomRow, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { interpolateColor, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  SectionLabel, BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow, PrimaryButton, ScreenHeader, Spinner,
-  TAB_ROW, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight, useReducedMotion, type FloatingPopoverProps,
+  SectionLabel, FloatingPopover, HeaderBack, HeaderCircleButton, PeekFace, PeekPage, PressableRow, PrimaryButton, ScreenHeader, Spinner,
+  TAB_ROW, Tap, agentPalette, faceOf, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight, usePeekSize, useReducedMotion,
+  type FloatingPopoverProps,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
@@ -17,6 +21,7 @@ import { timeline } from '../../hermes/groups/group-format';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
+import { AgentStage, StageWords } from './AgentStage';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { BotMenuSheet } from './BotMenuSheet';
@@ -177,6 +182,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const { width, fontScale } = useWindowDimensions();
   const back = inHub ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
   const { theme } = useTheme();
+  const focused = useIsFocused();
+  const inset = useSafeAreaInsets().top;
   const client = useHermesClient();
   const { state, profiles: rows } = useAuthState();
   const local = useBotsLocal();
@@ -201,6 +208,23 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   // the quick-send recipients: every shown Bot in roster order (folded sections included)
   const shown = useMemo(() => roster.sections.flatMap((s) => s.bots), [roster]);
   const docked = shown.length > 0;
+  // Who stands in the middle, and gets what is typed: the one who waits for the person, else the first, until another is
+  // picked. Starting to type settles it, so a message never changes hands under the finger.
+  const [picked, setPicked] = useState('');
+  const [typing, setTyping] = useState(false);
+  const found = shown.findIndex((b) => b.row.name === picked);
+  const middle = found >= 0 ? found : Math.max(0, shown.findIndex((b) => b.attention));
+  const hero = shown[middle];
+  const pick = (i: number) => { if (shown[i]) setPicked(shown[i].row.name); };
+  const pos = useSharedValue(middle);
+  const size = usePeekSize(), edge = Math.round(inset + 58 + size * 0.57);
+  const asleep = state === 'offline' || state === 'auth_expired';
+  const fields = useMemo(() => shown.map((b) => agentPalette(faceOf(b.face), theme).field), [shown, theme]);
+  // always a colour: a style that stops naming one keeps the last it had
+  const plain = agentPalette(faceOf(hero?.face), theme).field;
+  const field = useAnimatedStyle(() => ({
+    backgroundColor: fields.length > 1 ? interpolateColor(pos.value, fields.map((_, i) => i), fields) : plain,
+  }), [fields, plain]);
   const keyboard = useKeyboardHeight(), foot = useDockFoot();
   // with the keyboard up the dock rides on it: the last rows stay reachable above it
   const bottom = useDockPad(docked ? 'dock' : 'dockt') + (docked ? Math.max(0, keyboard - TAB_ROW - foot) : 0);
@@ -283,55 +307,92 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         onPress={() => plusRef.current?.measureInWindow((x, y, width, height) => setCreate({ open: true, anchor: { x, y, width, height } }))} />
     </View>
   );
-  const open = (profile: string) => navigation.navigate('BotChat', { profile });
+  // the one talked to last stands in the middle on the way back
+  const open = (profile: string) => { setPicked(profile); navigation.navigate('BotChat', { profile }); };
+  const openMenu = (profile: string) => setMenu({ profile, open: true });
   const startNew = (profile: string) => navigation.navigate('BotChat', { profile, draftId: newDraftId() });
   const row = (bot: RosterBot) => (
-    <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })}
+    <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => openMenu(bot.row.name)}
       highlighted={menu.open && menu.profile === bot.row.name} />
   );
+
+  const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={refresh} progressViewOffset={top}
+    colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />;
 
   if (!rows.length && !rooms.length) {
     const connected = state === 'connected';
     const failed = failedProfiles === rows || roomStatus === 'error';
     const empty = connected && !failed && roomStatus === 'ready' && !refreshing;
+    const [title, body] = !connected ? ['Agent 一覧を表示できません', 'サーバーにつながると、ここに並びます。']
+      : failed ? ['Agent 一覧を読み込めませんでした', '接続を確認して、もう一度試してください。']
+      : empty ? ['Agent はまだありません', '名前と役割を決めるだけで作れます。\n記憶とスキルは Agent ごとに分かれます。'] : ['', ''];
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }} showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} progressViewOffset={top}
-            colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
-          {!connected || failed ? (
-            <EmptyState icon={connected ? 'circle-alert' : 'cloud-off'}
-              title={connected ? 'Agent 一覧を読み込めませんでした' : 'Agent 一覧を表示できません'}
-              body={connected ? '接続を確認して、もう一度試してください。' : 'サーバーにつながると、ここに並びます。'}>
-              <PillButton label={connected ? '再読み込み' : '再接続'} icon="refresh-cw" onPress={refresh}
-                disabled={refreshing || state === 'connecting'} style={{ marginTop: 8 }} />
-            </EmptyState>
-          ) : !empty ? (
-            <View accessible accessibilityLabel="Agent 一覧を読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <>
+        <PeekPage edge={edge} field={agentPalette('haru', theme).field} refreshControl={refreshControl} style={{ paddingBottom: bottom }}
+          stage={(scroll) => <PeekFace name="haru" size={size} edge={edge} scroll={scroll} live={focused}
+            mood={!connected ? 'asleep' : empty || failed ? 'idle' : 'thinking'} />}
+          header={(reveal) => empty || back ? <ScreenHeader reveal={reveal} left={back} right={empty ? plus : undefined} /> : null}>
+          {title ? (
+            <View style={{ paddingTop: 28, paddingHorizontal: 24, alignItems: 'flex-start' }}>
+              <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 24, lineHeight: 34, color: theme.fg }}>{title}</Text>
+              <Text style={{ marginTop: 8, ...fontStyle(), fontSize: 15, lineHeight: 25, color: theme.fg2 }}>{body}</Text>
+              {empty ? <PrimaryButton label="Agent を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 22, paddingLeft: 22, paddingRight: 28 }} />
+                : <PrimaryButton label={connected ? '再読み込み' : '再接続'} icon="refresh-cw" onPress={refresh}
+                    disabled={refreshing || state === 'connecting'} style={{ marginTop: 22, paddingLeft: 22, paddingRight: 28 }} />}
+            </View>
+          ) : (
+            <View accessible accessibilityLabel="Agent 一覧を読み込んでいます" style={{ paddingTop: 48, alignItems: 'center' }}>
               <Spinner size={20} />
             </View>
-          ) : <EmptyState
-            mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotFace name="haru" size={96} /></View>}
-            title="Agent はまだありません"
-            body={'名前と役割を決めるだけで作れます。\n記憶とスキルは Agent ごとに分かれます。'}>
-            <PrimaryButton label="Agent を作成" icon="plus" onPress={() => navigation.navigate('BotEdit')} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
-          </EmptyState>}
-        </ScrollView>
-        {empty ? <><ScreenHeader left={back} right={plus} />{createMenu}</> : back && <ScreenHeader left={back} />}
-      </View>
+          )}
+        </PeekPage>
+        {empty ? createMenu : null}
+      </>
     );
   }
 
   const search = <HeaderCircleButton icon="search" iconSize={21} label="Agent とメッセージを検索" onPress={() => navigation.navigate('BotSearch')} />;
   const inboxLabel = `実行中 ${running}、要対応 ${attention}。受信トレイを開く`;
   const compact = width < (inHub ? 234 : 184) + (6 + String(running).length + String(attention).length) * 13 * fontScale;
+  const header = (reveal: SharedValue<number>) => (
+    <ScreenHeader
+      reveal={reveal}
+      left={back ?? search}
+      center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={() => navigation.navigate('Inbox')} /> :
+        <Tap accessibilityLabel={inboxLabel} onPress={() => navigation.navigate('Inbox')}
+          style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
+            flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          {([['実行中', running, theme.blue], ['要対応', attention, theme.yellow]] as const).map(([label, n, color]) => (
+            <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Dot color={color} pulse={label === '実行中' && n > 0} />
+              <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
+              <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{n}</Text>
+            </View>
+          ))}
+        </Tap>
+      }
+      right={inHub ? <View style={{ flexDirection: 'row', gap: 6 }}>{search}{plus}</View> : plus}
+    />
+  );
   const lone = roster.sections.length === 1 && roster.sections[0].key === 'none';
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }} showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} progressViewOffset={top}
-          colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
-        {roster.sections.map((s) => {
+      <PeekPage edge={edge} field={plain} fieldStyle={field} refreshControl={refreshControl}
+        keyboardShouldPersistTaps="handled" style={{ paddingBottom: bottom }} header={header}
+        stage={(scroll) => hero ? (
+          <AgentStage bots={shown} index={middle} onIndex={pick} onOpen={open} onMenu={openMenu} pos={pos} scroll={scroll} edge={edge} size={size}
+            typing={typing} asleep={asleep} live={focused} />
+        ) : <PeekFace name="haru" size={size} edge={edge} scroll={scroll} live={focused} />}>
+        {hero ? (
+          <StageWords bot={hero} index={middle} pos={pos} asleep={asleep} onOpen={() => open(hero.row.name)} onMenu={() => openMenu(hero.row.name)}
+            onStep={{ next: middle < shown.length - 1 ? () => pick(middle + 1) : undefined, previous: middle > 0 ? () => pick(middle - 1) : undefined }} />
+        ) : (
+          <Text accessibilityRole="header" style={{ paddingTop: 24, paddingBottom: 8, paddingHorizontal: 24, ...fontStyle('700'), fontSize: 20, lineHeight: 30, color: theme.fg }}>
+            {roster.hidden.length ? 'Agent はすべて非表示です' : 'Agent はまだありません'}
+          </Text>
+        )}
+        {/* a single Agent is already on the stage */}
+        {lone && shown.length === 1 ? null : roster.sections.map((s) => {
           const open = lone || !local.collapsed[s.key];
           return (
             <React.Fragment key={s.key}>
@@ -358,10 +419,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             {showHidden ? roster.hidden.map(row) : null}
           </>
         ) : null}
-      </ScrollView>
+      </PeekPage>
 
-      {docked ? (
-        <QuickSendDock bots={shown} onSent={open} />
+      {hero ? (
+        <QuickSendDock bots={shown} bot={hero} onPick={setPicked} onSent={open}
+          onTyping={(on) => { setTyping(on); if (on) setPicked(hero.row.name); }} />
       ) : (
         <View
           pointerEvents="none"
@@ -375,24 +437,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           }}
         />
       )}
-
-      <ScreenHeader
-        left={back ?? search}
-        center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={() => navigation.navigate('Inbox')} /> :
-          <Tap accessibilityLabel={inboxLabel} onPress={() => navigation.navigate('Inbox')}
-            style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-              flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            {([['実行中', running, theme.blue], ['要対応', attention, theme.yellow]] as const).map(([label, n, color]) => (
-              <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Dot color={color} pulse={label === '実行中' && n > 0} />
-                <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
-                <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{n}</Text>
-              </View>
-            ))}
-          </Tap>
-        }
-        right={inHub ? <View style={{ flexDirection: 'row', gap: 6 }}>{search}{plus}</View> : plus}
-      />
 
       {createMenu}
       <BotMenuSheet profile={menu.profile} visible={menu.open} onClose={() => setMenu((m) => ({ ...m, open: false }))}

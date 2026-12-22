@@ -156,7 +156,7 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   }));
   return (
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-      accessibilityElementsHidden={hidden} style={[StyleSheet.absoluteFill, mode !== 'tabs' && { top: undefined, height: travel }, motion]}>
+      accessibilityElementsHidden={hidden} style={[mode === 'tabs' ? StyleSheet.absoluteFill : { position: 'absolute', left: 0, right: 0, bottom: 0, height: travel }, motion]}>
       {mode === 'tabs' && <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim, opacity: 0.5 }]} accessibilityRole="button"
         accessibilityLabel="並べ替えを終了" onPress={() => setMode(null)} />}
       <FloatingTabBar {...props} dockedRoutes={mode === 'cards' ? [] : DOCKED} />

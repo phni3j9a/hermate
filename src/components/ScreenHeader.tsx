@@ -1,7 +1,8 @@
 // The floating header (STYLES header / circle / htitle / hspace): 44 dp controls on a backing that fades out,
 // over the content that scrolls beneath it.
 import React from 'react';
-import { Text, View, type AccessibilityState } from 'react-native';
+import { StyleSheet, Text, View, type AccessibilityState } from 'react-native';
+import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontStyle, useTheme } from '../theme';
 import { AppIcon, type IconName } from './AppIcon';
@@ -66,11 +67,17 @@ export interface ScreenHeaderProps {
   right?: React.ReactNode;
   /** The fade's height at the bottom (dp); the rest stays solid bg. Default: the bottom 18% fades. */
   fade?: number;
+  /** An Agent's field in place of bg (agent-palette.ts), dissolving into the page. */
+  tint?: { field: string; field0: string };
+  /** Over a coloured stage (PeekPage): how much of the backing shows, 0 at the top of the page, 1 once content runs
+   * beneath the header. The title follows it. Without it the backing is always there. */
+  reveal?: SharedValue<number>;
 }
 
-export function ScreenHeader({ title, left, center, right, fade }: ScreenHeaderProps) {
+export function ScreenHeader({ title, left, center, right, fade, tint, reveal }: ScreenHeaderProps) {
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
+  const backing = useAnimatedStyle(() => ({ opacity: reveal ? reveal.value : 1 }));
   const solid = fade == null ? '82%' : `${Math.max(0, (1 - fade / (top + 64)) * 100).toFixed(1)}%`;
   const space = <View style={{ width: 44, height: 44 }} />;
   // the title comes first so a screen reader reads it before the controls (it sits between them, 68 dp in)
@@ -89,16 +96,17 @@ export function ScreenHeader({ title, left, center, right, fade }: ScreenHeaderP
         flexDirection: 'row',
         alignItems: 'flex-start',
         justifyContent: 'space-between',
-        backgroundImage: `linear-gradient(${theme.bg} ${solid}, ${theme.bg0})`,
       }}
     >
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: tint ? -28 : 0,
+        backgroundImage: tint ? `linear-gradient(${tint.field} 45%, ${tint.field0})` : `linear-gradient(${theme.bg} ${solid}, ${theme.bg0})` }, backing]} />
       {title ? (
-        <View pointerEvents="none" style={{ position: 'absolute', left: 68, right: 68, top: top + 6, height: 44, justifyContent: 'center' }}>
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 68, right: 68, top: top + 6, height: 44, justifyContent: 'center' }, backing]}>
           <Text accessibilityRole="header" numberOfLines={1}
             style={{ textAlign: 'center', ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>
             {title}
           </Text>
-        </View>
+        </Animated.View>
       ) : null}
       {left ?? space}
       {center}

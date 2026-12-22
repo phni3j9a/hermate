@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, Globe, Info, L
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BottomSheet, EmptyState, FloatingPopover, type FloatingPopoverProps, HEADER_GAP, HeaderCircleButton,
+import { AppIcon, BottomSheet, EmptyState, PeekSign, FloatingPopover, type FloatingPopoverProps, HEADER_GAP, HeaderCircleButton,
   PressableRow, PrimaryButton, StatusDot, TAB_ROW, Tap, useDockFoot, useReducedMotion } from '../../components';
 import { tabBarGeometry } from '../../navigation/hub-layout';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
@@ -201,9 +201,7 @@ export function PageError({ error, reload, openExternal }: { error: string; relo
   return <ScrollView style={[StyleSheet.absoluteFill, { backgroundColor: theme.bg }]}
     contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 24 }}>
     <EmptyState style={{ flex: 0, paddingHorizontal: 24 }} icon="circle-alert" title={title}
-      mark={download ? <View style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-        <Download size={32} strokeWidth={1.8} color={theme.fg2} />
-      </View> : undefined}
+      mark={download ? <PeekSign name="sora"><Download size={26} strokeWidth={2} color={theme.fg2} /></PeekSign> : undefined}
       body={download ? 'ファイルをダウンロードするには、\n外部ブラウザで開いてください。' : '再読み込みするか、外部ブラウザで開いてください。'}>
       <View style={{ marginTop: 16, width: '100%', maxWidth: 320, gap: 8 }}>
         <PrimaryButton {...(download ? external : retry)} style={{ paddingHorizontal: 16 }} />

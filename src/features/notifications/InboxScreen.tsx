@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BottomSheet, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, SecondaryButton,
+  BottomSheet, EmptyState, HeaderBack, PeekSign, PressableRow, PrimaryButton, ScreenHeader, SecondaryButton,
   SectionLabel, SegmentedControl, Spinner, Tap, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -26,6 +26,7 @@ import {
   approvalWhere, INBOX_FILTERS, inboxView, unreadCount, unreadText, type ApprovalCard, type InboxEntry, type InboxFilter,
 } from './inbox-model';
 import { heldByBotChat, useInbox } from './use-inbox';
+import { WaitingCard } from './WaitingCard';
 
 type Note = { text: string; ok: boolean };
 
@@ -195,10 +196,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
       <EmptyState
         style={{ paddingBottom: 60 }}
         mark={
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-            style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="inbox" size={32} strokeWidth={1.8} color={theme.fg2} />
-          </View>
+          <PeekSign name="ren"><Icon name="inbox" size={26} strokeWidth={2} color={theme.fg2} /></PeekSign>
         }
         title="まだ届いていません"
         body={'Agent からの質問や承認の依頼、\nルーティンの結果がここに届きます。'}
@@ -222,47 +220,21 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
         </View>
 
         {waitingCount ? <SectionLabel style={{ marginTop: 4 }}>対応待ち</SectionLabel> : null}
-        {visibleQuestions.map(p => {
+        {visibleQuestions.map((p, i) => {
           const label = `${p.display_name || p.name}からの質問`;
           const question = status[p.name].attentionText || 'チャットで質問を確認してください。';
           return (
-            <PressableRow key={p.name} accessibilityLabel={`${label}、${question}`}
-              onPress={() => { setRoster(p.name); setRosterSession(status[p.name]?.attentionSessionId); }}
-              style={{ minHeight: 68, paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <BotAvatar row={p} size={54} box={48} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <Icon name="message-circle-question" size={15} strokeWidth={2.2} color={theme.yellow} />
-                  <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{question}</Text>
-                </View>
-              </View>
-            </PressableRow>
+            <WaitingCard key={p.name} row={p} who={p.display_name || p.name} icon="message-circle-question" state="質問" what={question} action="答える"
+              seed={(i * 0.31) % 1} label={`${label}、${question}`}
+              onPress={() => { setRoster(p.name); setRosterSession(status[p.name]?.attentionSessionId); }} />
           );
         })}
-        {view.waiting.map((c) => {
+        {view.waiting.map((c, i) => {
           const bot = botOf(c);
           const what = c.description || c.command;
           return (
-            <PressableRow key={c.requestId} accessibilityLabel={`${bot}、承認待ち、${what}`}
-              onPress={() => showPrompt(c)}
-              style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <BotAvatar row={rowOf(c.bot ?? c.profile)} size={54} box={48} />
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: '70%', fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{bot}</Text>
-                  <Text numberOfLines={1} style={[{ flexShrink: 1 }, btag]}>{c.title}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <Icon name="shield-alert" size={15} strokeWidth={2.2} color={theme.yellow} />
-                  <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg }}>
-                    <Text style={fontStyle('600')}>承認待ち</Text>
-                    <Text style={fg2}>{` · ${what}`}</Text>
-                  </Text>
-                </View>
-              </View>
-              <Text style={[{ alignSelf: 'flex-start', paddingTop: 12 }, btime]}>{shortWhen(c.since)}</Text>
-            </PressableRow>
+            <WaitingCard key={c.requestId} row={rowOf(c.bot ?? c.profile)} who={bot} icon="shield-alert" state="承認待ち" what={what} where={c.title ?? undefined}
+              when={shortWhen(c.since)} action="確認する" seed={(0.5 + i * 0.31) % 1} label={`${bot}、承認待ち、${what}`} onPress={() => showPrompt(c)} />
           );
         })}
 

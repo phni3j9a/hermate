@@ -30,14 +30,14 @@ export function LockSettingsSection() {
     <>
       <SectionLabel inset={4} style={{ marginTop: 8 }}>プライバシー</SectionLabel>
       <Card>
-        <ListRow label="アプリロック" style={{ paddingRight: 12 }} accessory={
+        <ListRow icon="lock" label="アプリロック" style={{ paddingRight: 12 }} accessory={
           <AppSwitch label="アプリロック" value={settings.enabled} disabled={busy}
             onValueChange={enabled => void changeLock({ ...settings, enabled })} />
         } />
         {settings.enabled ? (
           <>
-            <Separator />
-            <ListRow label="ロックまで" minHeight={56} style={{ paddingRight: 10 }} accessory={
+            <Separator left={48} />
+            <ListRow icon="clock" label="ロックまで" minHeight={56} style={{ paddingRight: 10 }} accessory={
               <SegmentedControl label="ロックまで" options={GRACE} value={settings.grace} track="seg" minWidth={52}
                 onChange={grace => void changeLock({ ...settings, grace })} />
             } />
@@ -50,7 +50,7 @@ export function LockSettingsSection() {
         {Platform.OS === 'android' ? <FieldNote>オンの間は最近使ったアプリのプレビューを隠します。Android 12 以前ではスクリーンショットや画面録画も制限します。</FieldNote> : null}
       </View>
       <Card style={{ marginTop: 16 }}>
-        <ListRow label="重要操作の生体認証" style={{ paddingRight: 12 }} accessory={
+        <ListRow icon="shield-check" label="重要操作の生体認証" style={{ paddingRight: 12 }} accessory={
           <AppSwitch label="重要操作の生体認証" value={!!enabled} disabled={enabled === null || saving || busy}
             onValueChange={next => void toggle(next)} />
         } />

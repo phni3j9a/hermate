@@ -1,11 +1,11 @@
 // D-Bots quick send (dock 122-136, recipient popover 146-152): the floating input bar over the tab bar, riding on the
-// keyboard while typing. The face on its left picks the Bot it goes to (the visible Bots in roster order); sending
+// keyboard while typing. It goes to the Agent in the middle of Home's stage; the face on its left picks another; sending
 // leaves the words for that Bot's chat (quick-send.ts), which sends them once it has opened. The mock's attach and mic
 // buttons are not here.
 import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
-  AppIcon, FloatingPopover, PressableRow, TAB_ROW, Tap, hapticLight, hapticSelection, useDockFoot, useKeyboardHeight,
+  AppIcon, FloatingPopover, PressableRow, TAB_ROW, Tap, agentPalette, faceOf, hapticLight, hapticSelection, useDockFoot, useKeyboardHeight,
   type FloatingPopoverProps,
 } from '../../components';
 import type { RosterBot } from '../../hermes/bots/roster';
@@ -17,21 +17,30 @@ import { queueQuickSend } from './quick-send';
 
 type Box = NonNullable<FloatingPopoverProps['anchor']>;
 
-/** `bots`: the visible Bots in roster order (at least one); the first is the recipient until another is picked. */
-export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (profile: string) => void }) {
+export function QuickSendDock({ bots, bot, onPick, onTyping, onSent }: {
+  /** The visible Agents in roster order (at least one). */
+  bots: RosterBot[];
+  /** The one it goes to. */
+  bot: RosterBot;
+  onPick: (profile: string) => void;
+  /** The bar has the cursor, or words in it. */
+  onTyping: (typing: boolean) => void;
+  onSent: (profile: string) => void;
+}) {
   const { theme } = useTheme();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const maxList = Math.round(useWindowDimensions().height * 0.5);
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
-  const [to, setTo] = useState('');
   const [picker, setPicker] = useState<{ open: boolean; anchor?: Box }>({ open: false });
   const bar = useRef<React.ComponentRef<typeof View>>(null);
   const afterKeyboard = useRef(false);
-  const bot = bots.find((b) => b.row.name === to) ?? bots[0];
   const typed = text.trim() !== '';
-  const placeholder = `${bot?.name ?? ''}にメッセージ`;
+  const placeholder = `${bot.name}にメッセージ`;
+  const { head, eyes } = agentPalette(faceOf(bot.face), theme);
+  const typing = focused || typed;
+  useEffect(() => { onTyping(typing); }, [typing]);
 
   // The list hangs 6 dp over the bar's left end (mock: left 12, bottom 136); the anchor is narrowed to the face so
   // the panel pops from it.
@@ -52,7 +61,7 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
 
   const send = () => {
     const words = text.trim();
-    if (!words || !bot) return;
+    if (!words) return;
     queueQuickSend(bot.row.name, words);
     setText('');
     Keyboard.dismiss();
@@ -60,7 +69,6 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
     onSent(bot.row.name);
   };
 
-  if (!bot) return null;
   const showCenteredPlaceholder = !text && !focused;
   const dockBottom = keyboard || TAB_ROW + foot;
   return (
@@ -127,8 +135,8 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
             <Tap accessibilityLabel="送信" onPress={send}
               style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
               <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                <Fill radius={18} color={theme.inv} />
-                <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={theme.invfg} />
+                <Fill key={head} radius={18} color={head} />
+                <AppIcon name="arrow-up" size={20} strokeWidth={2.6} color={eyes} />
               </View>
             </Tap>
           </SpringAction>
@@ -148,7 +156,7 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
                 return (
                   <PressableRow key={b.row.name} accessibilityRole="radio" accessibilityState={{ checked: on }}
                     accessibilityLabel={[b.name, b.tag].filter(Boolean).join('、')}
-                    onPress={() => { hapticSelection(); setTo(b.row.name); closePicker(); }}
+                    onPress={() => { hapticSelection(); onPick(b.row.name); closePicker(); }}
                     style={{ height: 52, paddingLeft: 8, paddingRight: 10, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <BotAvatar row={b.row} meta={b.meta} size={46} box={36} />
                     <View style={{ flex: 1, minWidth: 0 }}>

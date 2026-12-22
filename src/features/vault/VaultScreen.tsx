@@ -6,7 +6,7 @@ import React, { useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, Tap,
+  BotFace, EmptyState, PeekSign, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, Tap,
   useHeaderPad, type FloatingPopoverProps,
 } from '../../components';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -169,10 +169,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
           <EmptyState title={`${scope.who}の${kind}はまだありません`}
             body={`保管庫は、Agent ごとに\n分かれています。\nここに入れたものだけを${scope.who}が使えます。`}
             mark={
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="vault" size={32} strokeWidth={1.8} color={theme.fg2} />
-              </View>
+              <PeekSign name="tsumugi"><Icon name="vault" size={26} strokeWidth={2} color={theme.fg2} /></PeekSign>
             }
             style={{ paddingBottom: 80 }}>
             {/* mock: a fill pill on the page (MainButton's secondary is fill2, a card colour) */}

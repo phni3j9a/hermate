@@ -2,9 +2,8 @@
 // and (edit) deleting it. The look is drafted in avatar-draft.ts so the Avatar screen can change it before saving.
 // While the face is not fixed it follows the name (faceOf(profile name), as the list draws it).
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
+import { FlatList, KeyboardAvoidingView, Text, View, useWindowDimensions } from 'react-native';
+import { AppIcon, BottomSheet, BrandMark, hapticSelection, Card, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
@@ -23,6 +22,7 @@ import { BotIcon, type BotIconName } from './bot-icons';
 import { AreaField, CardRow, EffortRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { DeleteBotDialog } from './BotMenuSheet';
+import { LookPage } from './LookPage';
 import { useToast } from './Toast';
 import { liveBotSession, useBot, useBotAvatar } from './use-bot';
 
@@ -68,8 +68,6 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const profile = route.params?.profile;
   const key = profile ?? '';
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(52);
   const client = useHermesClient();
   const profiles = useProfiles();
   const bot = useBot(key);
@@ -200,16 +198,17 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <View style={{ alignItems: 'center' }}>
-          <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Agent の画像' : 'Agent の顔'}
-            style={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}>
-            <BotFace name={face} size={104} uri={image} />
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <LookPill icon="dices" label="ランダム" onPress={reroll} />
-            <LookPill icon="image" label="アイコンを選ぶ" onPress={() => navigation.navigate('Avatar', { profile: key })} />
-          </View>
+      <LookPage face={face} uri={image} label={image ? 'Agent の画像' : 'Agent の顔'} header={(reveal) => (
+        <ScreenHeader reveal={reveal}
+          title={profile ? 'Agent を編集' : '新しい Agent'}
+          left={profile ? <HeaderBack label="詳細に戻る" onPress={() => navigation.goBack()} />
+            : <HeaderCircleButton icon="x" label="作成をやめる" onPress={() => navigation.goBack()} />}
+          right={<HeaderAction label={profile ? '保存' : '作成'} disabled={!n || badName} busy={busy === 'save'} onPress={() => void save()} />}
+        />
+      )}>
+        <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
+          <LookPill icon="dices" label="ランダム" onPress={reroll} />
+          <LookPill icon="image" label="アイコンを選ぶ" onPress={() => navigation.navigate('Avatar', { profile: key })} />
         </View>
 
         <View style={{ marginTop: 10 }}>
@@ -250,14 +249,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
             <QuietAction icon="trash-2" danger label="Agent を削除" busy={busy === 'delete'} disabled={!!busy} onPress={() => setAsking(true)} />
           </View>
         ) : null}
-      </ScrollView>
-
-      <ScreenHeader
-        title={profile ? 'Agent を編集' : '新しい Agent'}
-        left={profile ? <HeaderBack label="詳細に戻る" onPress={() => navigation.goBack()} />
-          : <HeaderCircleButton icon="x" label="作成をやめる" onPress={() => navigation.goBack()} />}
-        right={<HeaderAction label={profile ? '保存' : '作成'} disabled={!n || badName} busy={busy === 'save'} onPress={() => void save()} />}
-      />
+      </LookPage>
       <BottomSheet title="モデル" visible={modelOpen} onClose={() => setModelOpen(false)}>
         <DraftModelList choice={choice} pick={(c) => { hapticSelection(); setChoice(c); setModelOpen(false); }} />
       </BottomSheet>

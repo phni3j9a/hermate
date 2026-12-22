@@ -1,5 +1,5 @@
-// The bottom tab bar: pinned icons and the Hub laid directly on the bottom surface (no outer capsule),
-// with a single soft active pill gliding between tabs on the UI thread via Reanimated springs.
+// The bottom tab bar: pinned icons and the Hub, named, laid directly on the bottom surface (no outer capsule),
+// with a single soft active pill gliding between the icons on the UI thread via Reanimated springs.
 // Plus the attention flag of a tab and the room screens leave for the dock.
 import React, { useContext, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
@@ -63,7 +63,10 @@ export function useTabAttention(): Record<TabKey, boolean> {
 // --- the bar ---
 const HUB = { label: 'Hub', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
 const onMove = (from: number, to: number) => moveLayout('pinnedTabs', from, to);
-const PILL_H = 40;
+/** The active pill: behind the icon alone, or behind the icon and its grip while the tabs are reordered (ReorderCell). */
+const PILL = { top: 1, height: 30 }, EDIT_PILL = { top: 6, height: 40 };
+/** Below this a name would be cut: icons only. */
+const LABEL_MIN = 64;
 
 export interface FloatingTabBarProps extends BottomTabBarProps {
   /** Tabs whose screen draws its own dock backing above the tabs (an input bar): the bar drops its fade there. */
@@ -79,7 +82,9 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
   const editing = mode === 'tabs';
   const menu = useLayoutMenu('tabs');
   const visible = visibleTabRoutes(pinnedTabs).map(name => state.routes.find(route => route.name === name)!);
-  const { marginHorizontal, pillWidth, cellWidth } = tabBarGeometry(visible.length, useWindowDimensions().width);
+  const { width: screen, fontScale } = useWindowDimensions();
+  const { marginHorizontal, pillWidth, cellWidth } = tabBarGeometry(visible.length, screen);
+  const named = !editing && cellWidth / Math.min(fontScale, 1.2) >= LABEL_MIN;
   const drag = useReorder(editing, pinnedTabs, cellWidth, 0, onMove);
   const focused = state.routes[state.index];
   const docked = dockedRoutes.includes(focused.name === 'Hub' ? getFocusedRouteNameFromRoute(focused) ?? 'HubHome' : focused.name);
@@ -112,7 +117,8 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
     opacity: held.value ? 1 : 0,
     transform: [{ translateX: target.value * cellWidth + (cellWidth - pillWidth) / 2 }],
   }));
-  const pillShape = { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: pillWidth, height: PILL_H, borderRadius: PILL_H / 2 } as const;
+  const { top, height } = named ? PILL : EDIT_PILL;
+  const pillShape = { position: 'absolute', left: 0, top, width: pillWidth, height, borderRadius: height / 2 } as const;
   return (
     <View
       pointerEvents="box-none"
@@ -161,9 +167,9 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
           const waiting = !on && (id === 'agents' ? flags.agents : !id && hubAttention(pinnedTabs, flags));
           const label = waiting ? `${tab.label}、要対応あり` : tab.label;
           const icon = (
-            <View style={{ top: editing && id ? -6 : 0 }}>
+            <View style={named ? { height: PILL.height, justifyContent: 'center' } : { top: editing && id ? -6 : 0 }}>
               <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? tab.open === tab.rest ? 2.4 : 2 : 1.85} color={on ? theme.fg : theme.fg2} />
-              {waiting && <AttentionDot border={theme.bg} />}
+              {waiting && <View style={{ position: 'absolute', top: named ? 3 : 0, right: 0 }}><AttentionDot border={theme.bg} /></View>}
             </View>
           );
           if (editing && id) return (
@@ -198,9 +204,11 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
               {...(mode ? {} : id ? menu.actions(id, i >= visible.length / 2, longPress) : { onLongPress: longPress })}
               onPress={editing ? undefined : onPress}
               onLayout={onLayout}
-              style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+              style={{ flex: 1, alignItems: 'center', justifyContent: named ? 'flex-start' : 'center', paddingTop: named ? PILL.top : 0 }}
             >
               {icon}
+              {named ? <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ marginTop: 3, ...fontStyle(on ? '600' : '500'), fontSize: 11, lineHeight: 14,
+                color: on ? theme.fg : theme.fg2 }}>{tab.label}</Text> : null}
             </Tap>
           );
         })}

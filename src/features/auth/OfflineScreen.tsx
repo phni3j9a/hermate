@@ -1,16 +1,21 @@
 // D-Offline: the server cannot be reached (down → trying → back), or the sign-in has expired (auth).
-// trying / back follow the live connection state; auth comes from the route.
+// trying / back follow the live connection state; auth comes from the route. The first Agent sleeps through it, stirs
+// while the server is called, and is up again once it answers.
 import React from 'react';
 import { Text, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, Card, PrimaryButton, Spinner, TextButton, type IconName, type StatusTone } from '../../components';
+import {
+  AppIcon, Card, PeekFace, PeekPage, PrimaryButton, TextButton, agentPalette, faceOf, usePeekSize, type IconName, type Mood, type StatusTone,
+} from '../../components';
+import { faceKeyOf } from '../../hermes/bots/bot-meta';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { clock, dayDiff } from '../../hermes/routines/routine-format';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
-import { Fill } from '../chat/thread/Fill';
 import { hostOf, serverName } from '../connection';
 import { ServerRow } from '../settings/ServerRow';
+import { StatusBacking } from './StatusBacking';
 
 type Phase = 'down' | 'trying' | 'back' | 'auth';
 
@@ -50,7 +55,7 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
     trying: { title: '接続しています…', body: `${host || 'サーバー'} を呼び出しています。` },
     back: { title: '接続が戻りました', body: '会話と Agent の状態を読み込み直しました。' },
     auth: {
-      title: 'もう一度サインインしてください',
+      title: 'もう一度\nサインインしてください',
       body: 'サインインの有効期限が切れました。\n会話や Agent はサーバーに残っています。',
     },
   }[phase];
@@ -68,60 +73,39 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
     down: '「再接続」で、もう一度つなぎます。',
   }[phase];
 
-  const mark =
-    phase === 'trying' ? (
-      <Spinner size={30} />
-    ) : phase === 'back' ? (
-      <AppIcon name="check" size={32} strokeWidth={2.2} color={theme.green} />
-    ) : (
-      <AppIcon name={phase === 'auth' ? 'key-round' : 'cloud-off'} size={32} strokeWidth={1.8} color={theme.fg2} />
-    );
-
+  const face = faceOf(snap.profiles[0] ? faceKeyOf(snap.profiles[0]) : 'tomo');
+  const mood: Mood = ({ down: 'asleep', trying: 'thinking', back: 'attention', auth: 'idle' } as const)[phase];
+  const size = usePeekSize(), edge = Math.round(insets.top + 40 + size * 0.57);
+  const focused = useIsFocused();
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top, paddingBottom: insets.bottom + 28, paddingHorizontal: 24 }}>
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={{
-            width: 72,
-            height: 72,
-            marginBottom: 10,
-            borderRadius: 24,
-            backgroundColor: theme.fill,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {phase === 'back' && <Fill radius={24} color={theme.green_t} />}
-          {mark}
+    <PeekPage edge={edge} field={agentPalette(face, theme).field} style={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 28 }}
+      stage={(scroll) => <PeekFace name={face} size={size} edge={edge} scroll={scroll} live={focused} mood={mood} />}
+      header={(reveal) => <StatusBacking reveal={reveal} />}>
+      <Text
+        accessibilityRole="header"
+        accessibilityLiveRegion={phase === 'trying' || phase === 'back' ? 'polite' : 'none'}
+        style={{ marginTop: 24, fontSize: 25, ...fontStyle('700'), lineHeight: 35, letterSpacing: -0.3, color: theme.fg }}
+      >
+        {copy.title}
+      </Text>
+      <Text style={{ marginTop: 4, ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{copy.body}</Text>
+
+      <Card style={{ marginTop: 18 }}>
+        <ServerRow host={host || '—'} tone={status.tone} status={status.label} minHeight={64} iconSize={21} />
+      </Card>
+
+      {phase === 'down' ? (
+        <View accessibilityRole="list" accessibilityLabel="確認すること" style={{ marginTop: 18, gap: 10 }}>
+          {TIPS.map(([icon, text]) => (
+            <View key={icon} style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 4 }}>
+              <AppIcon name={icon} size={18} color={theme.fg2} />
+              <Text style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{text}</Text>
+            </View>
+          ))}
         </View>
-        <Text
-          accessibilityRole="header"
-          accessibilityLiveRegion={phase === 'trying' || phase === 'back' ? 'polite' : 'none'}
-          style={{ fontSize: 22, ...fontStyle('700'), lineHeight: 30, color: theme.fg, textAlign: 'center' }}
-        >
-          {copy.title}
-        </Text>
-        <Text style={{ maxWidth: 300, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{copy.body}</Text>
+      ) : null}
 
-        <Card style={{ marginTop: 14, alignSelf: 'stretch' }}>
-          <ServerRow host={host || '—'} tone={status.tone} status={status.label} minHeight={64} iconSize={21} />
-        </Card>
-
-        {phase === 'down' ? (
-          <View accessibilityRole="list" accessibilityLabel="確認すること" style={{ marginTop: 14, alignSelf: 'stretch', gap: 8 }}>
-            {TIPS.map(([icon, text]) => (
-              <View key={icon} style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 4 }}>
-                <AppIcon name={icon} size={18} color={theme.fg2} />
-                <Text style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{text}</Text>
-              </View>
-            ))}
-          </View>
-        ) : null}
-      </View>
-
-      <View style={{ gap: 4 }}>
+      <View style={{ marginTop: 'auto', paddingTop: 28, gap: 4 }}>
         {phase === 'down' ? (
           <PrimaryButton label="再接続" icon="refresh-cw" onPress={() => void client.reconnect().catch(() => {})} />
         ) : phase === 'trying' ? (
@@ -137,6 +121,6 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
         <TextButton label="接続先を確認" onPress={() => navigation.navigate('Server')} />
         <Text style={{ minHeight: 20, textAlign: 'center', ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{foot}</Text>
       </View>
-    </View>
+    </PeekPage>
   );
 }

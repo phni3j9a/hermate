@@ -162,11 +162,13 @@ export interface InputBarProps {
   busySend?: boolean;
   canStop?: boolean;
   onStop?: () => void;
+  /** The send disc in the Agent's own colours (agent-palette.ts); ink without it. */
+  accent?: { head: string; eyes: string };
   /** Reports TextInput focus changes (used to suppress overlapping live-panel docks only for composer typing). */
   onFocusChange?: (focused: boolean) => void;
 }
 
-export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, busySend, canStop, onStop, onFocusChange }: InputBarProps) {
+export function InputBar({ draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running, busySend, canStop, onStop, accent, onFocusChange }: InputBarProps) {
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
   const focusChange = useRef(onFocusChange);
@@ -248,8 +250,8 @@ export function InputBar({ draft, profile, value, onChangeText, placeholder, inp
                 <SpringAction>
                   <Tap accessibilityLabel="送信" accessibilityState={{ disabled: !canSend }} disabled={!canSend} onPress={onSend} style={HIT}>
                     <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                      {canSend ? <Fill radius={18} color={theme.inv} /> : null}
-                      <Icon name="arrow-up" size={20} strokeWidth={2.4} color={canSend ? theme.invfg : theme.fg2} />
+                      {canSend ? <Fill radius={18} color={accent?.head ?? theme.inv} /> : null}
+                      <Icon name="arrow-up" size={20} strokeWidth={2.4} color={canSend ? accent?.eyes ?? theme.invfg : theme.fg2} />
                     </View>
                   </Tap>
                 </SpringAction>

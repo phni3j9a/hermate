@@ -12,7 +12,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { agentPalette, AppIcon, BottomSheet, EmptyState, faceOf, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
@@ -54,6 +54,7 @@ import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/t
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend } from './quick-send';
+import { AgentWelcome } from './AgentWelcome';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
@@ -425,6 +426,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const online = auth.state === 'connected';
   const bot = useBot(profile);
   const who: Who = useMemo(() => ({ row: bot.row, meta: bot.meta, name: bot.name }), [bot.row, bot.name]); // meta derives from row
+  const palette = useMemo(() => agentPalette(faceOf(bot.face), theme), [bot.face, theme]);
   const { show: toast, node: toastNode } = useToast();
   // Under the test guard only the test Bot is opened for real; others are a read of their stored transcript.
   const canWrite = !TEST_PROFILE_ONLY || profile === TEST_PROFILE;
@@ -1378,11 +1380,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       case 'user': {
         const sub = item.sub, problem = item.problem;
         const longPress = () => openSelection(item);
-        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} onLongPress={longPress} />;
+        if (!sub || !problem) return <UserBubble color={palette.bubble} highlighted={item.key === highlight} text={item.text} attachments={item.attachments} onLongPress={longPress} />;
         // an uncertain one is replayed only into the session it went to; after a switch it can only be dismissed
         const here = ledger.current.has(sub) && !!sid.current && replayable(ledger.current, sub, sid.current);
         const canRetry = canResend && (problem === 'uncertain' ? here : resendable(item.attachments).length === (item.attachments?.length ?? 0));
-        return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
+        return <UserBubble color={palette.bubble} highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
           onLongPress={longPress}
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
@@ -1402,7 +1404,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           highlightQuery={item.key === highlight ? query : undefined} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, query, canResend, retryMine, dropMine, openSelection]);
+  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, query, canResend, retryMine, dropMine, openSelection, palette]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
@@ -1555,9 +1557,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
         />
       ) : phase === 'ready' ? (
-        <EmptyState
-          mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
-          title={emptyTitle} body={emptyBody} style={{ paddingTop: emptyTop, paddingBottom: room }} />
+        <AgentWelcome row={bot.row} meta={bot.meta} face={faceOf(bot.face)} title={emptyTitle} body={emptyBody} below={emptyTop - panelTop} room={room}
+          asleep={!online && !reconnecting} listening={composerFocused || typed} />
       ) : phase === 'error' ? (
         <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: emptyTop, paddingBottom: room }}>
           <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
@@ -1611,7 +1612,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
               else submit();
             }} canSend={canSend} busySend={!edit}
             running={running && !slashLine} canStop={stoppable} onStop={() => void stop()}
-            onFocusChange={setComposerFocused} />
+            accent={palette} onFocusChange={setComposerFocused} />
         ) : (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -1651,6 +1652,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       ) : null}
 
       <ScreenHeader
+        tint={palette}
         left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Agent の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
         center={
           // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
