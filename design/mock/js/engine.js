@@ -69,6 +69,7 @@ class Mate {
     this.ph = Math.random() * 9; this.nextBlink = 1 + Math.random() * 3; this.blink = 0; this.glance = { t: 0, x: 0, y: 0 };
     this.contacts = []; this.happyUntil = 0; this.z = 0; this.ox = this.oy = 0; this.vis = 10;
   }
+  setPic(src) { this.picSrc = src; this.pic = null; if (src) { const i = new Image(); i.onload = () => { if (this.picSrc === src) this.pic = i; }; i.src = src; } }
   setColor(hex) { this.color = hex; this.rgb = rgb(hex); }
   setShape(src) { this.src = src; this.goal = shapeOf(src); }
   /** 角度 a の方向を amp だけ押す（負で引く）。ぷるんと戻る。 */
@@ -132,14 +133,14 @@ class Mate {
     }
     // 表情
     const now = t, hap = now < this.happyUntil;
-    this.sleep.t = !hap && this.state === 'sleep' && !this.awake ? 1 : 0;
+    this.sleep.t = this.dozing && !hap || !hap && this.state === 'sleep' && !this.awake ? 1 : 0;
     this.happy.t = hap ? 1 : 0;
     this.worry.t = this.stuck && !hap ? 1 : 0;
     this.sleep.step(dt); this.happy.step(dt); this.worry.step(dt); this.wide.step(dt); this.mouth.step(dt); this.eyeUp.step(dt); this.eyeK.step(dt);
     if (now > this.nextBlink) { this.blink = now; this.nextBlink = now + (Math.random() < .18 ? .28 : 1.8 + Math.random() * 3.6); }
     // 視線
     let gx = 0, gy = 0; const [ex, ey] = this.eyeAt();
-    const target = this.look || (world.ptr.t > now - 1.4 && this.state !== 'sleep' ? world.ptr : null);
+    const target = this.dozing ? null : this.look || (world.ptr.t > now - 1.4 && this.state !== 'sleep' ? world.ptr : null);
     if (target) { const dx = target.x - ex, dy = target.y - ey, l = Math.hypot(dx, dy) || 1, q = l / (l + 90); gx = dx / l * q; gy = dy / l * q; }
     else if (this.state === 'work') { gx = Math.sin(t * 1.9 + this.ph) * .75; gy = .55 + .15 * Math.sin(t * 3.1); }
     else if (this.state !== 'sleep') {
@@ -166,8 +167,24 @@ class Mate {
     const shade = mix(body, [90, 40, 20], .13 * (1 - e));
     c.save(); this.path(c); c.fillStyle = css(shade); c.fill();
     if (e < .98) { c.clip(); const o = R * .085 * (1 - e); this.path(c, -o, -o * 1.25); c.fillStyle = css(body); c.fill(); }
+    if (this.pic && e < .98) { const q = this.vis * 1.18; c.save(); this.path(c); c.clip(); c.globalAlpha = 1 - e; c.drawImage(this.pic, this.x + this.ox - q, this.y + this.oy - q, q * 2, q * 2); c.restore(); }
     c.restore();
-    this.drawEyes(c, e, R);
+    if (this.members) this.drawCrew(c, e, R); else if (this.pic) this.drawPic(c, e); else this.drawEyes(c, e, R);
+  }
+  /** 写真や生成した絵を使うとき。会話では目の代わりに、まるく切り抜いて置く。 */
+  drawPic(c, e) {
+    if (e < .02) return; const q = 32 * e, { x, y } = world.face; c.save(); c.beginPath(); c.arc(x, y, q, 0, TAU); c.clip(); c.globalAlpha = e; c.drawImage(this.pic, x - q, y - q, q * 2, q * 2); c.restore();
+  }
+  /** グループは、メンバーの小さな体が中に入っている。会話では上に横ならびになる。 */
+  drawCrew(c, e, R) {
+    const L = this.members.map((id) => world.mates.find((m) => m.id === id)).filter(Boolean), n = L.length, V = this.vis, cx = this.x + this.ox, cy = this.y + this.oy - (this.crewUp ?? .16) * V;
+    L.forEach((m, i) => {
+      const a = i / n * TAU - Math.PI / 2 + Math.sin(world.t * .5 + this.ph) * .08, k = n < 3 ? .3 : .36, r0 = V * (n > 4 ? .21 : n > 3 ? .25 : .29), wob = calm.matches ? 0 : Math.sin(world.t * 1.6 + i * 2) * V * .012;
+      const r = lerp(r0, n > 4 ? 19 : 23, e), x = lerp(cx + Math.cos(a) * V * k, world.face.x + (i - (n - 1) / 2) * (n > 4 ? 38 : 50), e), y = lerp(cy + Math.sin(a) * V * k + wob, world.face.y, e);
+      c.beginPath(); for (let j = 0; j < 32; j++) { const q = j * 3, p = m.goal[q] * r; j ? c.lineTo(x + COS[q] * p, y + SIN[q] * p) : c.moveTo(x + COS[q] * p, y + SIN[q] * p); } c.closePath(); c.lineJoin = 'round'; c.lineWidth = r * .1; c.fillStyle = c.strokeStyle = css(m.rgb); c.fill(); c.stroke();
+      const shut = m.state === 'sleep' || this.dozing, bl = world.t - m.blink < .14 ? .2 : 1, gx = this.gx.x * r * .1, gy = this.gy.x * r * .08; c.strokeStyle = css(INK); c.lineCap = 'round'; c.lineWidth = r * (shut ? .12 : .2);
+      for (const s of [-1, 1]) { c.beginPath(); if (shut) { c.moveTo(x + s * r * .3 - r * .14, y); c.quadraticCurveTo(x + s * r * .3, y + r * .14, x + s * r * .3 + r * .14, y); } else { c.moveTo(x + s * r * .28 + gx, y - r * .15 * bl + gy); c.lineTo(x + s * r * .28 + gx, y + r * .15 * bl + gy); } c.stroke(); }
+    });
   }
   drawEyes(c, e, R) {
     const [cx, cy] = this.eyeAt(), k = this.eyeK.x;
@@ -220,7 +237,7 @@ const world = {
     for (const m of M) m.contacts.length = 0;
     const P = this.press.x; if (P < .02) return;
     for (let i = 0; i < M.length; i++) for (let j = i + 1; j < M.length; j++) {
-      const a = M[i], b = M[j]; if (a.e.x > .02 || b.e.x > .02) continue;
+      const a = M[i], b = M[j]; if (a.e.x > .02 || b.e.x > .02 || a.away || b.away) continue;
       const dx = b.x - a.x, dy = b.y - a.y, D = Math.hypot(dx, dy) || 1, ra = a.R.x, rb = b.R.x;
       if (D > (ra + rb) * 1.5) continue;
       const f = clamp((D * D + ra * ra - rb * rb) / (2 * D), D * .12, D * .88), g = 2.5;
@@ -250,11 +267,13 @@ const world = {
 
 /** リストの中などに置く、動かない小さな顔。輪郭と目の位置は本体と同じ。 */
 function faceSVG(m, size, mood = m.state) {
+  if (m.members) { const L = m.members.slice(0, 4), n = L.length, k = size / (n > 3 ? 2.3 : 2); return `<span class="cluster" style="width:${size}px;height:${size}px">${L.map((id, i) => { const a = i / n * TAU - Math.PI / 2, q = size * .25; return `<i style="left:${size / 2 + Math.cos(a) * q - k / 2}px;top:${size / 2 + Math.sin(a) * q - k / 2}px">${faceSVG(world.mates.find((x) => x.id === id), k, 'idle')}</i>`; }).join('')}</span>`; }
   const s = m.goal, n = 32, P = [];
   for (let i = 0; i < n; i++) { const a = i / n * TAU, r = 38 * s[Math.round(i / n * N) % N]; P.push([50 + Math.cos(a) * r, 50 + Math.sin(a) * r]); }
   const f = (v) => v.toFixed(1);
   let d = `M${f((P[n - 1][0] + P[0][0]) / 2)} ${f((P[n - 1][1] + P[0][1]) / 2)}`;
   P.forEach((p, i) => { const q = P[(i + 1) % n]; d += `Q${f(p[0])} ${f(p[1])} ${f((p[0] + q[0]) / 2)} ${f((p[1] + q[1]) / 2)}`; });
   const eye = (x) => mood === 'sleep' ? `M${x - 6} 50q6 6 12 0` : mood === 'happy' ? `M${x - 6} 53q6-11 12 0` : `M${x + .8} 44l-1.6 11`;
+  if (m.picSrc) { const id = `pc${faceSVG.n = (faceSVG.n || 0) + 1}`; return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><clipPath id="${id}"><path d="${d}Z"/></clipPath><image href="${m.picSrc}" x="4" y="4" width="92" height="92" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/></svg>`; }
   return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><path d="${d}Z" fill="${m.color}"/><path d="${eye(39)}${eye(61)}" fill="none" stroke="#17140f" stroke-width="${mood === 'sleep' || mood === 'happy' ? 5 : 9}" stroke-linecap="round"/></svg>`;
 }
