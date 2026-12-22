@@ -24,8 +24,10 @@ firebase-*.json
 *.pem
 *.key
 
-# Push リレーの登録情報と書き込み中の一時ファイル
-relay/state*.json
-relay/state*.json.*.tmp
-relay-state*.json
-relay-state*.json.*.tmp
+# Cloudflare Workers のローカル開発キャッシュと秘密情報
+.wrangler/
+.dev.vars*
+
+# 旧リレーのローカル状態ファイル（誤ってコミットしない）
+relay/state*.json*
+relay-state*.json*

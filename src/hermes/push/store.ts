@@ -1,6 +1,6 @@
 // Push credentials in the OS secure store (Android Keystore-backed expo-secure-store; never AsyncStorage), mirrored
 // into HermatePushNative: the Keystore-encrypted copy the killed-state HermateFirebaseMessagingService decrypts with
-// (plugins/withHermatePush.js). Non-secret push prefs (preview on/off, relay URL) live in prefs-store.
+// (plugins/withHermatePush.js). Non-secret push prefs (preview on/off) live in prefs-store.
 import { currentAccount } from '../../storage/account-data';
 import * as SecureStore from 'expo-secure-store';
 import { NativeModules } from 'react-native';

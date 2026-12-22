@@ -33,8 +33,6 @@ export interface Prefs {
   notifications: { reply: boolean; ask: boolean; routine: boolean };
   /** Push: decrypt and show the preview text (else a generic line). The keys themselves live in secure storage. */
   pushPreviewEnabled: boolean;
-  /** Push: the relay URL this device registers with; null = derived from the Gateway (push/api.ts defaultRelayUrl). */
-  pushRelayUrl: string | null;
   /** Open the chat's live panel automatically when the agent starts Computer Use or the built-in browser. */
   liveAutoOpen: boolean;
   /** ★ models, in the order the model popover shows them. */
@@ -56,7 +54,6 @@ export const DEFAULT_PREFS: Prefs = {
   defaultReasoningLevel: null,
   notifications: { reply: true, ask: true, routine: true },
   pushPreviewEnabled: true,
-  pushRelayUrl: null,
   liveAutoOpen: true,
   favoriteModels: [],
   hiddenModels: [],
@@ -88,7 +85,10 @@ export function loadPrefs(): Promise<Prefs> {
       let saved: Partial<Prefs> = {};
       try {
         const v = raw ? JSON.parse(raw) : null;
-        if (v && typeof v === 'object') saved = v;
+        if (v && typeof v === 'object') {
+          saved = { ...v };
+          delete (saved as { pushRelayUrl?: unknown }).pushRelayUrl; // old per-relay setting: the relay is fixed now
+        }
       } catch {} // a corrupt copy is replaced by the next update
       set({
         ...DEFAULT_PREFS,

@@ -4,8 +4,6 @@ set -eu -o pipefail
 # 複数台を接続している場合は ANDROID_SERIAL で対象を指定する。
 app=app.hermate
 adb reverse tcp:9120 tcp:9120 >/dev/null
-# The local push relay (relay/, http://127.0.0.1:9125). Best effort: dev-attach works without it.
-adb reverse tcp:9125 tcp:9125 >/dev/null || true
 # Android records VIEW URIs in system logs. Pass the secret via stdin to run-as (debug APK only).
 hermes -p hermate-test gateway attach --json | python3 -c '
 import json, sys

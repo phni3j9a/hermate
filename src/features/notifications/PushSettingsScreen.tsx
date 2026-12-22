@@ -1,16 +1,16 @@
-// D-Push: whether this device receives push notifications, how they look, a test send, the relay, and stopping.
-// `signin` covers dev-attach, which has no HTTP session for pairing.
+// D-Push: whether this device receives push notifications, how they look, a test send, server status, repair and
+// stopping. `signin` covers dev-attach, which has no HTTP session for pairing.
 import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, AppSwitch, BottomSheet, Card, ConfirmDialog, FieldNote, HeaderBack, KeyValue, ListRow,
-  ScreenHeader, SecondaryButton, SectionLabel, Spinner, StatusDot, Tap, TextButton, TextField, useHeaderPad,
-  useKeyboardHeight, type IconName,
+  AppIcon, AppSwitch, Card, ConfirmDialog, FieldNote, HeaderBack, KeyValue, ListRow,
+  ScreenHeader, SecondaryButton, SectionLabel, Spinner, StatusDot, Tap, TextButton, useHeaderPad,
+  type IconName,
 } from '../../components';
-import { LOCAL_RELAY_URL, RELAY_PORT, relayUrlProblem } from '../../hermes/push/api';
 import type { PushError, PushPhase } from '../../hermes/push/service';
+import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Fill } from '../chat/thread/Fill';
@@ -28,12 +28,13 @@ const PHASE: Record<PushPhase, { icon?: IconName; title: string; sub: string }> 
 };
 
 const ERROR_TEXT: Partial<Record<PushError, string>> = {
-  relay_unreachable: 'リレーにつながりません。\nリレー URL と接続を確かめてください。',
-  relay_rejected: 'リレーに断られました。',
-  relay_mismatch: 'サーバー側で別のリレーが設定されています。\nリレー URL をサーバーの設定に合わせてください。',
+  relay_unreachable: '通知サーバーにつながりません。\n時間をおいて、もう一度お試しください。',
+  relay_rejected: '通知サーバーに断られました。',
+  relay_mismatch: 'サーバーが別の通知サーバーに送っています。\nもう一度試しても直らないときは、\nサーバーの設定を確かめてください。',
   fcm_unavailable: 'この端末では通知を受け取れません\n（Firebase が未設定のビルド）。',
   auth: 'サインインし直してください。',
   test_mode: 'テストモード中は hermate-test 以外を登録できません。',
+  operator_config: 'サーバー側の設定で固定されているプロファイルは、解除できませんでした。',
 };
 // no_http_session is the `signin` card itself, not a failure to report
 const errorText = (e?: PushError) => (!e || e === 'no_http_session' ? null : ERROR_TEXT[e] ?? 'サーバーとの通信に失敗しました。');
@@ -67,13 +68,12 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const insets = useSafeAreaInsets();
   const top = useHeaderPad();
   const push = usePush();
-  const { phase, creds, error } = push.status;
+  const { phase, creds, error, server } = push.status;
   const ok = phase === 'ok';
   const [stopped, setStopped] = useState(false);
   const [askUnpair, setAskUnpair] = useState(false);
   const [test, setTest] = useState<Test>('idle');
   const [copied, setCopied] = useState(false);
-  const [sheet, setSheet] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -81,10 +81,12 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const text = PHASE[phase];
   const sub = ok
     ? `${push.deviceName}${registered ? ` · ${dayOf(registered)} に登録` : ''}`
-    : phase === 'off' && stopped && !error ? '登録を消しました' : text.sub;
+    : phase === 'off' && stopped && !error ? '登録を消しました'
+      : phase === 'off' && creds ? '「修復」で登録し直せます' : text.sub;
   const warn = phase === 'perm' || phase === 'plugin' || phase === 'signin';
   const failure = errorText(error);
   const preview = push.previewEnabled;
+  const incomplete = !!server && server.paired < server.total;
   const sample = preview
     ? { title: 'ツムギ · 承認待ち', body: '振込メモを送信してもよいですか？' }
     : { title: '新しい動きがあります', body: 'タップして確認' };
@@ -106,6 +108,17 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
     push.sendTest().then(() => setTest('sent'), () => setTest('failed'));
   };
   const testLabel = { idle: '', sending: '送っています', sent: '送りました', failed: '送れませんでした' }[test];
+  const repair = () => {
+    setStopped(false);
+    setTest('idle');
+    push.repair();
+  };
+  const switchNotice = (
+    <View style={{ paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
+      <View style={{ height: 20, justifyContent: 'center' }}><AppIcon name="info" size={15} strokeWidth={2} color={theme.fg2} /></View>
+      <Text style={[note, { flex: 1 }]}>{'このサーバーの通知を別のアプリで\n受け取っている場合は、\nHermate に切り替わります。'}</Text>
+    </View>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -129,6 +142,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
               <Text style={para}>{'Agent からの報告や、承認の依頼に\nすぐ気づけるように使います。\nあとから端末の設定でいつでも止められます。'}</Text>
               <PushAction label="通知を許可" onPress={() => void push.allow().catch(() => {})} />
+              {!creds ? switchNotice : null}
             </View>
           ) : null}
 
@@ -152,12 +166,12 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           ) : null}
 
           {phase === 'off' ? (
-            <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
-              <PushAction label="受け取りを始める"
-                onPress={() => {
-                  setStopped(false);
-                  push.start();
-                }} />
+            <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
+              <PushAction label={creds ? '修復' : '受け取りを始める'} onPress={creds ? repair : () => {
+                setStopped(false);
+                push.start();
+              }} />
+              {switchNotice}
             </View>
           ) : null}
 
@@ -236,18 +250,39 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           </>
         ) : null}
 
-        {phase !== 'busy' ? (
-          <Card style={{ marginTop: 16 }}>
-            {/* a capped accessory, not `value`: a long URL would squeeze the flex-basis-0 label to nothing */}
-            <ListRow label="リレー" accessibilityLabel={`リレー、${push.relayUrl}`} onPress={() => setSheet(true)}
-              accessory={
-                <Text numberOfLines={1} ellipsizeMode="middle" style={{ maxWidth: '60%', ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
-                  {push.relayUrl}
+        {server ? (
+          <>
+            <SectionLabel inset={4} style={{ marginTop: 8 }}>サーバー</SectionLabel>
+            <Card style={{ paddingHorizontal: 16, paddingVertical: 4 }}>
+              <KeyValue label="プラグイン" first>
+                <Text style={value}>{server.pluginVersion ? `v${server.pluginVersion}` : '導入済み'}</Text>
+              </KeyValue>
+              <KeyValue label="通知の送信">
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {incomplete ? <AppIcon name="triangle-alert" size={14} strokeWidth={2.2} color={theme.yellow} /> : null}
+                  <Text style={value}>{incomplete ? '一部のみ' : '準備できています'}</Text>
+                </View>
+              </KeyValue>
+              <KeyValue label="対象">
+                <Text style={[value, { flexShrink: 1 }]}>
+                  {incomplete ? `${server.paired} / ${server.total} プロファイル`
+                    : TEST_PROFILE_ONLY ? 'テスト用プロファイルのみ' : `すべてのプロファイル（${server.total}）`}
                 </Text>
-              } />
-          </Card>
+              </KeyValue>
+            </Card>
+            <Text style={[note, { marginTop: 8, paddingHorizontal: 4 }]}>
+              {incomplete ? '「修復」で残りのプロファイルも設定します。\nサーバー側で固定されている設定は変わりません。'
+                : TEST_PROFILE_ONLY ? 'テスト用プロファイルだけに適用されます。' : 'サーバーのすべてのプロファイルに\n適用されます。'}
+            </Text>
+          </>
         ) : null}
 
+        {ok ? (
+          <View style={{ marginTop: 16, gap: 8 }}>
+            <SecondaryButton label="修復" icon="refresh-cw" style={{ flex: 0 }} onPress={repair} />
+            {switchNotice}
+          </View>
+        ) : null}
         {creds && phase !== 'busy' ? (
           <SecondaryButton label="この端末への通知を止める" icon="bell-off" style={{ flex: 0, marginTop: 16 }}
             onPress={() => { setStopped(true); setTest('idle'); push.stop(); }} />
@@ -264,12 +299,10 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
       <ScreenHeader title="プッシュ通知" left={<HeaderBack onPress={() => navigation.goBack()} />} />
 
-      <RelaySheet visible={sheet} url={push.relayUrl} onClose={() => setSheet(false)} save={push.setRelayUrl} />
-
       <ConfirmDialog
         visible={askUnpair}
-        title="すべての端末で通知を止めますか？"
-        body="この Gateway のプロファイルとペアリングしたすべての端末に通知が届かなくなります。"
+        title="すべてのペアリングを解除しますか？"
+        body="このサーバーのすべてのプロファイルで通知のペアリングを解除します。このサーバーにつないでいるすべての端末に通知が届かなくなります。"
         confirmLabel="すべて解除"
         confirmIcon="bell-off"
         onCancel={() => setAskUnpair(false)}
@@ -281,44 +314,5 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
         }}
       />
     </View>
-  );
-}
-
-/** The relay URL: free entry checked with the pairing route's rules, or back to the derived default. */
-function RelaySheet({ visible, url, onClose, save }: {
-  visible: boolean; url: string; onClose: () => void; save: (url: string | null) => Promise<void>;
-}) {
-  const { theme } = useTheme();
-  const bottom = useSafeAreaInsets().bottom;
-  const keyboard = useKeyboardHeight();
-  const [draft, setDraft] = useState(url);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (visible) setDraft(url);
-  }, [visible, url]);
-  const problem = relayUrlProblem(draft);
-  const commit = (next: string | null) => {
-    if (busy || (next !== null && problem)) return;
-    setBusy(true);
-    save(next).then(onClose, () => {}).finally(() => setBusy(false));
-  };
-
-  return (
-    <BottomSheet visible={visible} onClose={onClose} title="リレー URL">
-      <View style={{ marginTop: 8, gap: 16 }}>
-        <TextField label="アドレス" value={draft} onChangeText={setDraft} error={!!problem}
-          keyboardType="url" autoCapitalize="none" autoCorrect={false} returnKeyType="done" onSubmitEditing={() => commit(draft)}
-          placeholder={LOCAL_RELAY_URL} fontSize={15}>
-          {problem ? <FieldNote alert icon={<AppIcon name="circle-alert" size={16} strokeWidth={2.2} color={theme.red} />}>{problem}</FieldNote> : null}
-          <FieldNote>{`USB 開発は ${LOCAL_RELAY_URL}、\nTailscale は https://<サーバー>:${RELAY_PORT}`}</FieldNote>
-        </TextField>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <SecondaryButton label="既定に戻す" disabled={busy} onPress={() => commit(null)} />
-          <PushAction label="保存" busy={busy} disabled={!!problem} onPress={() => commit(draft)} grow />
-        </View>
-      </View>
-      {/* the shared sheet sits at the screen's foot; this lifts its content over the keyboard */}
-      {keyboard ? <View style={{ height: keyboard - bottom }} /> : null}
-    </BottomSheet>
   );
 }

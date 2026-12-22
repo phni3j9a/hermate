@@ -118,6 +118,7 @@ assert(!disk.has(scopedKey(BOTS_KEY, a)));
 await change(a);
 
 const deps = { store: pushStore, native: pushNative, profile: creds.profile, fetchImpl: offline,
+  origin: () => alice.origin, username: () => alice.username,
   client: { async requestHttp(path: string, init: RequestInit) { requests.push(`${init.method} ${path}`); return Response.json({}); } },
 } as PushDeps;
 const unpairs = () => requests.filter(r => r.startsWith('DELETE ') && r.includes('/pair?')).length;

@@ -15,6 +15,8 @@ module.exports = function withHermatePush(config) {
     app.service.push({ $: { 'android:name': ours, 'android:exported': 'false' }, 'intent-filter': [{
       $: { 'android:priority': '100' }, action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }],
     }] }, { $: { 'android:name': expo, 'tools:node': 'remove' } });
+    // Push is opt-in: without this, Firebase contacts Google for a token at first launch. getToken() still works.
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(app, 'firebase_messaging_auto_init_enabled', 'false');
     return mod;
   });
   withAppBuildGradle(config, mod => {

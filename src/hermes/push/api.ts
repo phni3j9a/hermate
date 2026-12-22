@@ -1,5 +1,5 @@
-// HTTP for push: the Gateway's pairing route (hermes-mobile-app-connector dashboard/pair_api.py) and the
-// self-hosted relay's device API (relay/, Issue #17). Pure TS so bun tests run it against fake transports.
+// HTTP for push: the Gateway's pairing and setup routes (hermes-mobile-app-connector dashboard/) and the relay's
+// device API (relay/, Issue #17). Pure TS so bun tests run it against fake transports.
 // Never log or put in an error message: install_key, preview_key or the FCM token.
 import { currentAccount } from '../../storage/account-data';
 import { PUSH_PAIR_PATH, type HermesClient } from '../transport/client';
@@ -13,7 +13,8 @@ export type PushErrorCode =
   | 'gateway' // any other Gateway failure
   | 'relay_unreachable'
   | 'relay_rejected'
-  | 'invalid_response';
+  | 'invalid_response'
+  | 'operator_config';
 
 export class PushApiError extends Error {
   constructor(readonly code: PushErrorCode, readonly status?: number) {
@@ -116,52 +117,46 @@ export async function pairGateway(client: HttpClient, profile: string, relayUrl:
 
 /** `DELETE …/pair?profile=`: removes the plugin's stored pairing (the preview key is never rotated). */
 export async function unpairGateway(client: HttpClient, profile: string): Promise<void> {
+  let body: Record<string, unknown> | null = null;
   try {
-    await pairWrite(client, profile, { method: 'DELETE' });
+    const response = await pairWrite(client, profile, { method: 'DELETE' });
+    body = await response.json().catch(() => null);
   } catch (e) {
     throw gatewayError(e);
+  }
+  if (body?.paired === true) throw new PushApiError('operator_config');
+}
+
+// ---- setup ----
+
+const PUSH_SETUP_PATH = '/api/plugins/hermes-mobile-app-connector/setup';
+export interface PluginSetup {
+  pluginVersion: string | null;
+  profiles: string[] | null;
+}
+
+/** `GET …/setup`: the installed plugin's version and the profiles it serves; null when the route is absent or unreadable. */
+export async function getPluginSetup(client: HttpClient): Promise<PluginSetup | null> {
+  try {
+    const body = await (await client.requestHttp(PUSH_SETUP_PATH)).json();
+    if (!body || typeof body !== 'object') return null;
+    return {
+      pluginVersion: typeof body.plugin_version === 'string' && body.plugin_version ? body.plugin_version : null,
+      profiles: Array.isArray(body.profiles) ? body.profiles.filter((p: unknown): p is string => typeof p === 'string') : null,
+    };
+  } catch {
+    return null;
   }
 }
 
 // ---- relay ----
 
-export const LOCAL_RELAY_URL = 'http://127.0.0.1:9125';
-export const RELAY_PORT = 8445;
-
-/**
- * The relay URL to suggest for a Gateway origin: the USB relay (adb reverse) for a loopback / dev-attach Gateway,
- * else the same host on the relay's tailnet port (e.g. https://<host>:8444 → https://<host>:8445).
- */
-export function defaultRelayUrl(origin: string | null | undefined): string {
-  if (!origin) return LOCAL_RELAY_URL;
-  try {
-    const url = new URL(origin);
-    if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.protocol !== 'https:') return LOCAL_RELAY_URL;
-    return `https://${url.hostname}:${RELAY_PORT}`;
-  } catch {
-    return LOCAL_RELAY_URL;
-  }
-}
-
-/** The pairing route's rules (push/pairing.py relay_url_problem): https, or http on loopback; no user, query or fragment. */
-export function relayUrlProblem(input: string): string | null {
-  const value = input.trim().replace(/\/+$/, '');
-  if (!value) return 'URL を入力してください';
-  if (/[\s\u0000-\u001f\u007f-\uffff]/.test(value)) return '使えない文字が含まれています';
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return 'URL の形式が正しくありません';
-  }
-  if (url.username || url.password || value.includes('@')) return 'ユーザー名やパスワードは含められません';
-  if (url.search || url.hash || value.includes('?') || value.includes('#')) return '? や # は含められません';
-  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return 'https:// で始まる URL にしてください（http は 127.0.0.1 だけ）';
-  return null;
-}
-
 export const normalizeRelayUrl = (input: string) => input.trim().replace(/\/+$/, '');
+
+// Expo's Babel preset inlines a direct process.env.EXPO_PUBLIC_* reference at build time.
+export const RELAY_URL = normalizeRelayUrl(
+  process.env.EXPO_PUBLIC_HERMATE_RELAY_URL || 'https://hermate-push.quarterlambda.com',
+);
 
 /** What the relay filters on (Issue #17): reply / approval (any waiting kind) / routine (delivery). */
 export interface RelayPrefs { reply: boolean; approval: boolean; routine: boolean }
