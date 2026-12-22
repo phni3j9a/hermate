@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AppState, Linking } from 'react-native';
 import { pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { defaultRelayUrl, normalizeRelayUrl } from '../../hermes/push/api';
 import { inboxOpenOf, parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
 import type { Permission, PushDeps, PushStatus } from '../../hermes/push/service';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
@@ -122,11 +121,10 @@ export function usePush() {
   const snap = useAuthState();
   const prefs = usePrefs();
   const deps = useMemo(() => pushDeps(client), [client]);
-  const { checkPush, enablePush, stopPushDevice, unpairPushGateway, sendTestPush } = pushService();
+  const { checkPush, enablePush, stopPushDevice, unpairPushGateway, repairPush, sendTestPush } = pushService();
   const owner = currentAccount();
   const [status, setStatus] = useState<PushStatus>({ phase: 'busy', creds: null });
   const mounted = useRef(true);
-  const relayUrl = prefs.pushRelayUrl ?? defaultRelayUrl(snap.origin);
 
   const run = useCallback((task: () => Promise<PushStatus>) => {
     if (owner !== currentAccount()) return;
@@ -160,18 +158,18 @@ export function usePush() {
 
   return {
     status,
-    relayUrl,
     devAttach: snap.devAttach,
     previewEnabled: prefs.pushPreviewEnabled,
     deviceName: deviceLabel(),
     recheck,
-    start: () => run(() => enablePush(deps, relayUrl)),
+    start: () => run(() => enablePush(deps)),
     /** 通知を許可: ask again, or open the app's system settings once Android stops asking. */
     allow: async () => {
       const p = await notifications().requestPermissionsAsync();
-      if (p.granted) return run(() => (status.creds ? checkPush(deps) : enablePush(deps, relayUrl)));
+      if (p.granted) return run(() => (status.creds ? checkPush(deps) : enablePush(deps)));
       if (!p.canAskAgain) await Linking.openSettings().catch(() => {});
     },
+    repair: () => run(() => repairPush(deps)),
     stop: () => run(() => stopPushDevice(deps)),
     unpair: () => run(() => unpairPushGateway(deps)),
     /** Rejects on failure (the row shows it). */
@@ -183,12 +181,6 @@ export function usePush() {
       if (owner !== currentAccount()) return;
       await pushBridge().pushNative.setPreviewEnabled(on);
       if (!on) await updatePrefs({ pushPreviewEnabled: false });
-    },
-    /** null = back to the derived default. Re-pairs when already receiving so the Gateway and relay follow. */
-    setRelayUrl: async (url: string | null) => {
-      const next = url === null ? null : normalizeRelayUrl(url);
-      await updatePrefs({ pushRelayUrl: next });
-      if (status.creds && status.phase === 'ok') run(() => enablePush(deps, next ?? defaultRelayUrl(snap.origin)));
     },
   };
 }

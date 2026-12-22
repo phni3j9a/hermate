@@ -49,6 +49,7 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@happy-dom/global-registrator": "^21.0.4",
     "@types/d3-force": "3.0.10",
     "@types/react": "^19.2.0",

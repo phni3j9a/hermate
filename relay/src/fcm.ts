@@ -1,6 +1,5 @@
 // FCM HTTP v1 client: service-account RS256 JWT -> OAuth2 access token (cached) -> messages:send.
-import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+// Web Crypto only: runs in Workers and Durable Objects without Node compatibility.
 
 export interface ServiceAccount {
   project_id: string;
@@ -9,20 +8,25 @@ export interface ServiceAccount {
   token_uri?: string;
 }
 
-/** Reads and checks the service account JSON. Errors never include the file's content. */
-export function loadServiceAccount(path: string): ServiceAccount {
+/** Parses and checks the service account JSON. Errors never include its content. */
+export function parseServiceAccount(json: string): ServiceAccount {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    throw new Error(`Cannot read Firebase service account ${path}${code ? ` (${code})` : ' (invalid JSON)'}`);
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is not a JSON object');
   }
   const sa = parsed as Partial<ServiceAccount>;
   for (const field of ['project_id', 'client_email', 'private_key'] as const) {
     if (typeof sa?.[field] !== 'string' || !sa[field]) {
-      throw new Error(`Firebase service account ${path} is missing "${field}"`);
+      throw new Error(`FIREBASE_SERVICE_ACCOUNT_JSON is missing "${field}"`);
     }
+  }
+  if (sa.token_uri !== undefined && typeof sa.token_uri !== 'string') {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON has an invalid "token_uri"');
   }
   return sa as ServiceAccount;
 }
@@ -50,7 +54,28 @@ export const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url');
+const encoder = new TextEncoder();
+
+function b64url(input: string | Uint8Array): string {
+  const bytes = typeof input === 'string' ? encoder.encode(input) : input;
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** PKCS8 PEM -> DER bytes. Errors never include the key material. */
+function pemToPkcs8(pem: string): Uint8Array {
+  const match = /-----BEGIN PRIVATE KEY-----([\s\S]+?)-----END PRIVATE KEY-----/.exec(pem);
+  if (!match) throw new Error('Firebase service account private_key is not a PKCS8 PEM');
+  try {
+    const binary = atob(match[1].replace(/\s+/g, ''));
+    const der = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) der[i] = binary.charCodeAt(i);
+    return der;
+  } catch {
+    throw new Error('Firebase service account private_key is not a PKCS8 PEM');
+  }
+}
 
 interface FcmErrorBody {
   error?: {
@@ -78,33 +103,54 @@ export function isInvalidTokenError(body: FcmErrorBody | undefined): { invalid: 
 
 export class FcmClient implements FcmSender {
   private readonly sa: ServiceAccount;
-  private readonly key: KeyObject;
   private readonly fetchImpl: typeof fetch;
   private readonly tokenUrl: string;
   private readonly sendUrl: string;
   private readonly now: () => number;
+  private keyPromise: Promise<CryptoKey> | undefined;
   private cached: { token: string; expiresAt: number } | undefined;
   private inflight: Promise<string> | undefined;
 
   constructor(opts: FcmClientOptions) {
     this.sa = opts.serviceAccount;
-    this.key = createPrivateKey(this.sa.private_key);
-    this.fetchImpl = opts.fetch ?? fetch;
+    // Workers reject fetch called as a method of another object (Illegal invocation).
+    this.fetchImpl = opts.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
     this.tokenUrl = opts.tokenUrl ?? this.sa.token_uri ?? 'https://oauth2.googleapis.com/token';
     const base = (opts.fcmBaseUrl ?? 'https://fcm.googleapis.com').replace(/\/+$/, '');
     this.sendUrl = `${base}/v1/projects/${encodeURIComponent(this.sa.project_id)}/messages:send`;
     this.now = opts.now ?? Date.now;
   }
 
+  /** Imports the signing key; rejects when the private key is unusable. */
+  async ready(): Promise<void> {
+    await this.getKey();
+  }
+
+  private getKey(): Promise<CryptoKey> {
+    this.keyPromise ??= (async () => {
+      const der = pemToPkcs8(this.sa.private_key);
+      try {
+        return await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+      } catch {
+        throw new Error('Firebase service account private_key is not a valid PKCS8 key');
+      }
+    })();
+    return this.keyPromise;
+  }
+
   /** Signed JWT assertion for the OAuth2 jwt-bearer grant. */
-  createAssertion(): string {
+  async createAssertion(): Promise<string> {
     const iat = Math.floor(this.now() / 1000);
     const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
     const claims = b64url(
       JSON.stringify({ iss: this.sa.client_email, scope: FCM_SCOPE, aud: this.tokenUrl, iat, exp: iat + 3600 }),
     );
-    const signature = sign('sha256', Buffer.from(`${header}.${claims}`), this.key);
-    return `${header}.${claims}.${b64url(signature)}`;
+    const signature = await crypto.subtle.sign(
+      'RSASSA-PKCS1-v1_5',
+      await this.getKey(),
+      encoder.encode(`${header}.${claims}`),
+    );
+    return `${header}.${claims}.${b64url(new Uint8Array(signature))}`;
   }
 
   /** Cached access token, refreshed 5 minutes before expiry; concurrent callers share one fetch. */
@@ -117,12 +163,13 @@ export class FcmClient implements FcmSender {
   }
 
   private async fetchAccessToken(): Promise<string> {
+    const assertion = await this.createAssertion();
     const res = await this.fetchImpl(this.tokenUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: this.createAssertion(),
+        assertion,
       }).toString(),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

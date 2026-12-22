@@ -1,6 +1,6 @@
 // bun poc/test-push-client.ts — push (Phase 2A-2) without a device or network: preview crypto against a vector made by
 // Python `cryptography` exactly as hermes-mobile-app-connector push/privacy.py seals it, hermate://push-open links,
-// the TEST_PROFILE_ONLY HTTP write guard, and the Gateway /pair + relay device API and D-Push flows on fakes.
+// the TEST_PROFILE_ONLY HTTP write guard, and the Gateway /pair + /setup + relay device API and D-Push flows on fakes.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
@@ -11,11 +11,12 @@ import {
 } from '../src/hermes/push/crypto';
 import { buildPushOpenUrl, parsePushOpenUrl, resolvePushTarget } from '../src/hermes/push/deep-link';
 import {
-  defaultRelayUrl, getPairStatus, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf, relayUrlProblem,
+  getPairStatus, getPluginSetup, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf, RELAY_URL,
   sendRelayTestPush, unpairGateway, unregisterRelayDevice,
 } from '../src/hermes/push/api';
 import {
-  checkPush, stopPushDevice, unpairPushGateway, enablePush, sendTestPush, syncRelayDevice, type PushCredentials, type PushDeps,
+  checkPush, enablePush, repairPush, stopPushDevice, unpairPushGateway, sendTestPush, syncRelayDevice,
+  type PushCredentials, type PushDeps,
 } from '../src/hermes/push/service';
 import type { ProfileRow } from '../src/hermes/transport/client';
 
@@ -111,8 +112,12 @@ assert.deepEqual(resolvePushTarget({ kind: 'delivery' }), { screen: 'Inbox' });
 assert.deepEqual(resolvePushTarget({ kind: 'system' }), { screen: 'Inbox' });
 assert.deepEqual(resolvePushTarget(parsePushOpenUrl('hermate://push-open?profile=%2E%2E&session_id=..%2F..%2Fx')!), { screen: 'Inbox' });
 
+// Fixed relay default: override only at build time with EXPO_PUBLIC_HERMATE_RELAY_URL.
+assert.equal(RELAY_URL, 'https://hermate-push.quarterlambda.com');
+
 // ---- TEST_PROFILE_ONLY HTTP write guard ----
 const PAIR = '/api/plugins/hermes-mobile-app-connector/pair';
+const SETUP = '/api/plugins/hermes-mobile-app-connector/setup';
 assert(isTestHttpWrite(`${PAIR}?profile=${TEST_PROFILE}`, 'POST'));
 assert(isTestHttpWrite(`${PAIR}?profile=${TEST_PROFILE}`, 'delete'));
 for (const [path, method] of [
@@ -125,37 +130,111 @@ for (const [path, method] of [
   [`/api/profiles/default?profile=${TEST_PROFILE}`, 'DELETE'], [`/api/write?profile=${TEST_PROFILE}`, 'POST'],
 ] as const) assert(!isTestHttpWrite(path, method), `${method} ${path}`);
 
-// A client with an HTTP session on a fake gateway (the plugin's /pair routes plus anything else).
+// A client with an HTTP session on a fake gateway (the plugin's /pair and /setup routes plus anything else).
 const origin = 'https://gw.example.test:8444';
 const sent: string[] = [];
 let pluginInstalled = true;
-let gatewayKey: string | null = null;
-let pairStatus = 200;
-let operatorRelay: string | null = null; // a relay URL set in the Gateway's config.yaml / env wins over the app's
+let setupProfiles: string[] | null = ['default', 'tsumugi', 'hana', 'hermate-test'];
+let setupVersion = '2.0.4';
+let gatewayDown = false;
+let writeDelayMs = 0;
+let inFlightWrites = 0, maxInFlightWrites = 0;
+let onWrite: ((profile: string, method: string) => void) | null = null;
 let lastPairBody: Record<string, unknown> | null = null;
-let pairedRelay = 'http://127.0.0.1:9125';
+type FakeProfile = {
+  key: string | null;
+  relay: string | null;
+  operatorKey: string | null;
+  operatorRelay: string | null;
+  failGet?: number | 'down';
+  failDelete?: number;
+};
+const gateway = new Map<string, FakeProfile>();
+const profileOf = (name: string): FakeProfile => {
+  let p = gateway.get(name);
+  if (!p) { p = { key: null, relay: null, operatorKey: null, operatorRelay: null }; gateway.set(name, p); }
+  return p;
+};
+const resetGateway = () => {
+  gateway.clear();
+  pluginInstalled = true;
+  setupProfiles = ['default', 'tsumugi', 'hana', 'hermate-test'];
+  setupVersion = '2.0.4';
+  gatewayDown = false;
+  writeDelayMs = 0;
+  inFlightWrites = maxInFlightWrites = 0;
+  onWrite = null;
+};
+const effectiveKey = (p: FakeProfile) => p.operatorKey ?? p.key;
+const effectiveRelay = (p: FakeProfile) => p.operatorRelay ?? p.relay;
+const gatewayStatus = (name: string) => {
+  const p = profileOf(name);
+  const key = effectiveKey(p), relay = effectiveRelay(p);
+  const paired = !!(key && relay);
+  return {
+    paired,
+    install_id: key ? createHash('sha256').update(key).digest('hex') : null,
+    relay_url: paired ? relay : null,
+    source: paired ? (p.operatorKey || p.operatorRelay ? 'config' : 'plugin') : null,
+    notifications_ready: paired,
+  };
+};
+const gatewayPairResult = (name: string) => {
+  const p = profileOf(name);
+  const key = effectiveKey(p)!;
+  return {
+    install_key: key,
+    install_id: createHash('sha256').update(key).digest('hex'),
+    preview_key: KEY,
+    relay_url: effectiveRelay(p)!,
+    source: p.operatorKey || p.operatorRelay ? 'config' : 'plugin',
+    notifications_ready: true,
+  };
+};
 const gatewayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const path = url.pathname + url.search;
   const method = init?.method ?? 'GET';
   sent.push(`${method} ${path}`);
   assert.equal(init?.credentials, 'omit');
+  if (gatewayDown) throw new TypeError('Network request failed');
+  if (url.pathname === SETUP) {
+    if (method !== 'GET' || !pluginInstalled || setupProfiles === null) return Response.json({ detail: 'Not Found' }, { status: 404 });
+    return Response.json({ protocol_version: 2, plugin_version: setupVersion, state: 'ready', profiles: setupProfiles });
+  }
   if (url.pathname !== PAIR || !pluginInstalled) return Response.json({ detail: 'Not Found' }, { status: 404 });
-  if (pairStatus !== 200) return Response.json({ detail: 'nope' }, { status: pairStatus });
-  const status = () => ({ paired: !!gatewayKey, install_id: gatewayKey && createHash('sha256').update(gatewayKey).digest('hex'),
-    relay_url: gatewayKey ? operatorRelay ?? pairedRelay : null, source: gatewayKey ? operatorRelay ? 'config' : 'plugin' : null,
-    notifications_ready: !!gatewayKey });
-  if (method === 'GET') return Response.json(status());
+  const profile = url.searchParams.get('profile') ?? '';
+  const p = profileOf(profile);
+  if (method === 'GET') {
+    if (p.failGet === 'down') throw new TypeError('Network request failed');
+    if (typeof p.failGet === 'number') return Response.json({ detail: 'nope' }, { status: p.failGet });
+    return Response.json(gatewayStatus(profile));
+  }
   assert(init?.signal, 'pair writes carry their own deadline (the plugin may take 15 s to answer)');
-  if (method === 'DELETE') { gatewayKey = null; return Response.json(status()); }
-  assert.equal(new Headers(init?.headers).get('content-type'), 'application/json');
-  const body = JSON.parse(String(init?.body));
-  lastPairBody = body;
-  pairedRelay = body.relay_url;
-  if (body.install_key && gatewayKey && body.install_key !== gatewayKey) return Response.json({ detail: 'conflict' }, { status: 409 });
-  gatewayKey = body.install_key ?? gatewayKey ?? 'minted-install-key-0123456789abcdefABCDEF';
-  return Response.json({ install_key: gatewayKey, install_id: createHash('sha256').update(gatewayKey!).digest('hex'),
-    preview_key: KEY, relay_url: operatorRelay ?? body.relay_url, source: operatorRelay ? 'config' : 'plugin', notifications_ready: true });
+  inFlightWrites++;
+  maxInFlightWrites = Math.max(maxInFlightWrites, inFlightWrites);
+  try {
+    if (writeDelayMs) await new Promise((resolve) => setTimeout(resolve, writeDelayMs));
+    onWrite?.(profile, method);
+    if (method === 'DELETE') {
+      if (p.failDelete) return Response.json({ detail: 'nope' }, { status: p.failDelete });
+      p.key = null;
+      p.relay = null;
+      return Response.json(gatewayStatus(profile));
+    }
+    assert.equal(method, 'POST');
+    assert.equal(new Headers(init?.headers).get('content-type'), 'application/json');
+    const body = JSON.parse(String(init?.body));
+    lastPairBody = body;
+    const provided = typeof body.install_key === 'string' ? body.install_key : null;
+    if (provided && p.operatorKey && provided !== p.operatorKey) return Response.json({ detail: 'conflict' }, { status: 409 });
+    if (provided && p.key && provided !== p.key) return Response.json({ detail: 'conflict' }, { status: 409 });
+    if (!p.operatorKey) p.key = provided ?? p.key ?? 'minted-install-key-0123456789abcdefABCDEF';
+    if (!p.operatorRelay) p.relay = typeof body.relay_url === 'string' ? body.relay_url : p.relay;
+    return Response.json(gatewayPairResult(profile));
+  } finally {
+    inFlightWrites--;
+  }
 }) as typeof fetch;
 const client = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} }, fetchImpl: gatewayFetch, testProfileOnly: true });
 Object.assign(client as object, { session: new GatewaySession(origin, { fetchImpl: gatewayFetch }) });
@@ -177,60 +256,63 @@ await prodClient.requestHttp(`${PAIR}?profile=default`, { method: 'POST', header
 await prodClient.requestHttp(`${PAIR}?profile=default`, { method: 'DELETE', signal });
 sent.length = 0;
 
-// ---- Gateway /pair ----
+// ---- Gateway /pair and /setup ----
+resetGateway();
+assert.deepEqual(await getPluginSetup(client), { pluginVersion: '2.0.4', profiles: ['default', 'tsumugi', 'hana', 'hermate-test'] });
+setupProfiles = null;
+assert.equal(await getPluginSetup(client), null);
+resetGateway();
 assert.deepEqual(await getPairStatus(client, TEST_PROFILE), { pluginInstalled: true, paired: false, installId: null, relayUrl: null, source: null, notificationsReady: false });
-const minted = await pairGateway(client, TEST_PROFILE, 'http://127.0.0.1:9125');
+const minted = await pairGateway(client, TEST_PROFILE, RELAY_URL);
 assert.equal(minted.installKey, 'minted-install-key-0123456789abcdefABCDEF');
 assert.equal(minted.installId, createHash('sha256').update(minted.installKey).digest('hex'));
 assert.equal(minted.previewKey, KEY);
-assert.deepEqual(sent, [`GET ${PAIR}?profile=hermate-test`, `POST ${PAIR}?profile=hermate-test`]);
-assert.equal((await pairGateway(client, TEST_PROFILE, 'http://127.0.0.1:9125', minted.installKey)).installKey, minted.installKey);
-await assert.rejects(pairGateway(client, TEST_PROFILE, 'http://127.0.0.1:9125', 'other-install-key-0123456789abcdefABCDEF'),
+sent.length = 0;
+assert.equal((await pairGateway(client, TEST_PROFILE, RELAY_URL, minted.installKey)).installKey, minted.installKey);
+assert.deepEqual(sent, [`POST ${PAIR}?profile=hermate-test`]);
+sent.length = 0;
+await assert.rejects(pairGateway(client, TEST_PROFILE, RELAY_URL, 'other-install-key-0123456789abcdefABCDEF'),
   (e: unknown) => e instanceof PushApiError && e.code === 'conflict');
-await assert.rejects(pairGateway(client, 'default', 'http://127.0.0.1:9125'), (e: unknown) => e instanceof PushApiError && e.code === 'test_mode');
+await assert.rejects(pairGateway(client, 'default', RELAY_URL), (e: unknown) => e instanceof PushApiError && e.code === 'test_mode');
 await unpairGateway(client, TEST_PROFILE);
-assert.equal(gatewayKey, null);
+assert.equal(profileOf(TEST_PROFILE).key, null);
 pluginInstalled = false;
 assert.deepEqual(await getPairStatus(client, TEST_PROFILE), { pluginInstalled: false });
 pluginInstalled = true;
 const noSession = new HermesClient({ storage: { load: async () => null, save: async () => {}, clear: async () => {} } });
 await assert.rejects(getPairStatus(noSession, TEST_PROFILE), (e: unknown) => e instanceof PushApiError && e.code === 'no_http_session');
 
-assert.equal(defaultRelayUrl(null), 'http://127.0.0.1:9125');
-assert.equal(defaultRelayUrl('http://127.0.0.1:9120'), 'http://127.0.0.1:9125');
-assert.equal(defaultRelayUrl('https://gw.example.test:8444'), 'https://gw.example.test:8445');
-assert.equal(relayUrlProblem('https://gw.example.test:8445/'), null);
-assert.equal(relayUrlProblem('http://127.0.0.1:9125'), null);
-for (const bad of ['', 'http://gw.example.test:9125', 'https://u:p@gw.example.test', 'https://gw.example.test/?a=1', 'https://gw.example.test/#x', 'ftp://x', 'https://gw example', 'https://ゲート.test'])
-  assert.notEqual(relayUrlProblem(bad), null, bad);
-
 // ---- relay device API (the contract of Issue #17's relay/) ----
-type Call = { method: string; url: string; auth: string | null; body: unknown; credentials?: RequestCredentials };
+type Call = { method: string; origin: string; url: string; auth: string | null; body: unknown; credentials?: RequestCredentials };
 const calls: Call[] = [];
 const devices = new Map<string, { token: string; prefs: unknown }>();
 let relayDown = false;
+const relayOrigin = new URL(RELAY_URL).origin;
+const relayKey = (relayUrl: string, installKey: string, deviceId: string) =>
+  `${new URL(relayUrl).origin}|${createHash('sha256').update(installKey).digest('hex')}:${deviceId}`;
 const relayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (relayDown) throw new TypeError('Network request failed');
   const url = new URL(String(input));
   const auth = new Headers(init?.headers).get('authorization');
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-  calls.push({ method: init?.method ?? 'GET', url: url.pathname, auth, body, credentials: init?.credentials });
+  calls.push({ method: init?.method ?? 'GET', origin: url.origin, url: url.pathname, auth, body, credentials: init?.credentials });
   if (!auth?.startsWith('Bearer ')) return Response.json({ error: 'unauthorized' }, { status: 401 });
   const ns = createHash('sha256').update(auth.slice(7)).digest('hex') + ':';
+  const key = (id: string) => `${url.origin}|${ns}${id}`;
   if (url.pathname === '/devices/register') {
-    devices.set(ns + body.device_id, { token: body.fcm_token, prefs: body.prefs });
+    devices.set(key(body.device_id), { token: body.fcm_token, prefs: body.prefs });
     return Response.json({ ok: true, install_id: ns.slice(0, -1), device_id: body.device_id, registered_at: '2026-12-10T01:02:03.000Z' });
   }
   const m = /^\/devices\/([^/]+)(\/test)?$/.exec(url.pathname);
-  if (m && init?.method === 'DELETE') return Response.json({ ok: true, removed: devices.delete(ns + m[1]) });
-  if (m?.[2]) return devices.has(ns + m[1]) ? Response.json({ status: 'ok', sent: 1 }) : Response.json({ error: 'device_not_found' }, { status: 404 });
+  if (m && init?.method === 'DELETE') return Response.json({ ok: true, removed: devices.delete(key(m[1])) });
+  if (m?.[2]) return devices.has(key(m[1])) ? Response.json({ status: 'ok', sent: 1 }) : Response.json({ error: 'device_not_found' }, { status: 404 });
   return Response.json({ error: 'not_found' }, { status: 404 });
 }) as typeof fetch;
-const relay = 'http://127.0.0.1:9125/';
+const relay = RELAY_URL + '/';
 const opts = { fetchImpl: relayFetch };
 assert.deepEqual(await registerRelayDevice(relay, INSTALL_KEY, { device_id: 'hm-device-1', fcm_token: 'fcm-1', platform: 'android', label: 'Pixel 3',
   prefs: relayPrefsOf({ reply: true, ask: false, routine: true }) }, opts), { registeredAt: '2026-12-10T01:02:03.000Z' });
-assert.deepEqual(calls.at(-1), { method: 'POST', url: '/devices/register', auth: `Bearer ${INSTALL_KEY}`, credentials: 'omit',
+assert.deepEqual(calls.at(-1), { method: 'POST', origin: relayOrigin, url: '/devices/register', auth: `Bearer ${INSTALL_KEY}`, credentials: 'omit',
   body: { device_id: 'hm-device-1', fcm_token: 'fcm-1', platform: 'android', label: 'Pixel 3', prefs: { reply: true, approval: false, routine: true } } });
 await sendRelayTestPush(relay, INSTALL_KEY, 'hm-device-1', SEALED, opts);
 assert.deepEqual(calls.at(-1)?.body, { sealed: { v: 1, data: SEALED } });
@@ -249,78 +331,85 @@ const slow = (async (_: RequestInfo | URL, init?: RequestInit) => new Promise<Re
 await assert.rejects(unregisterRelayDevice(relay, INSTALL_KEY, 'hm-device-1', { fetchImpl: slow, timeoutMs: 20 }), (e: unknown) => e instanceof PushApiError && e.code === 'relay_unreachable');
 
 // ---- D-Push flows over fakes ----
+calls.length = 0;
+devices.clear();
 let saved: PushCredentials | null = null;
 let nativeConfig: [string, string, boolean] | null = null;
 let permission: 'granted' | 'denied' | 'undetermined' = 'undetermined';
 let grant = true;
 let fcmFails = false;
 let fcmFetches = 0;
+let fcmToken = 'fcm-token-1';
 const prefs = { notifications: { reply: true, ask: true, routine: false }, pushPreviewEnabled: true };
-const deps = (c: PushDeps['client'] = client, gw: string | null = c === noSession ? null : origin): PushDeps => ({
-  client: c, profile: TEST_PROFILE, fetchImpl: relayFetch, origin: () => gw, username: () => gw ? 'alice' : null,
+const makeDeps = (c: PushDeps['client'], profile: string, username: string | null, gw: string | null): PushDeps => ({
+  client: c, profile, fetchImpl: relayFetch, origin: () => gw, username: () => username,
   store: { load: async () => saved, save: async (v) => { saved = v; }, clear: async () => { saved = null; } },
   native: { clearMutedProfiles: async () => {}, setConfig: async (k, id, on) => { nativeConfig = [k, id, on]; }, clearConfig: async () => { nativeConfig = null; } },
   device: {
     permission: async () => permission,
     requestPermission: async () => (permission = grant ? 'granted' : 'denied'),
-    fcmToken: async () => { fcmFetches++; if (fcmFails) throw Error('Firebase not configured'); return 'fcm-token-1'; },
+    fcmToken: async () => { fcmFetches++; if (fcmFails) throw Error('Firebase not configured'); return fcmToken; },
     label: () => 'Pixel 3',
     randomBytes: (n) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3) & 255),
   },
   prefs: () => prefs,
 });
-gatewayKey = null;
+const deps = (c: PushDeps['client'] = client, gw: string | null = c === noSession ? null : origin): PushDeps =>
+  makeDeps(c, TEST_PROFILE, gw ? 'alice' : null, gw);
+
+resetGateway();
 assert.deepEqual(await checkPush(deps()), { phase: 'off', creds: null });
 assert.deepEqual(await checkPush(deps(noSession)), { phase: 'signin', creds: null, error: 'no_http_session' });
 pluginInstalled = false;
 assert.deepEqual(await checkPush(deps()), { phase: 'plugin', creds: null });
-assert.equal((await enablePush(deps(), relay)).phase, 'plugin');
+assert.deepEqual(await enablePush(deps()), { phase: 'plugin', creds: null });
 pluginInstalled = true;
 permission = 'undetermined';
 grant = false;
-assert.deepEqual(await enablePush(deps(), relay), { phase: 'perm', creds: null });
+assert.deepEqual(await enablePush(deps()), { phase: 'perm', creds: null });
 assert.equal((await checkPush(deps())).phase, 'perm'); // denied, not paired
 grant = true;
 fcmFails = true;
-assert.deepEqual(await enablePush(deps(), relay), { phase: 'off', creds: null, error: 'fcm_unavailable' });
+assert.deepEqual(await enablePush(deps()), { phase: 'off', creds: null, error: 'fcm_unavailable' });
 fcmFails = false;
-assert.equal((await enablePush(deps(noSession), relay)).phase, 'signin');
+assert.equal((await enablePush(deps(noSession))).phase, 'signin');
 relayDown = true;
-assert.deepEqual(await enablePush(deps(), relay), { phase: 'off', creds: null, error: 'relay_unreachable' });
+assert.deepEqual(await enablePush(deps()), { phase: 'off', creds: null, error: 'relay_unreachable' });
 relayDown = false;
-operatorRelay = 'https://relay.other.test';
-assert.deepEqual(await enablePush(deps(), relay), { phase: 'off', creds: null, error: 'relay_mismatch' });
+profileOf(TEST_PROFILE).operatorRelay = 'https://relay.other.test';
+assert.deepEqual(await enablePush(deps()), { phase: 'off', creds: null, error: 'relay_mismatch' });
 assert.equal(calls.filter((c) => c.url === '/devices/register' && (c.body as { fcm_token?: string }).fcm_token === 'fcm-token-1').length, 0);
-operatorRelay = null;
-const on = await enablePush(deps(), relay);
+profileOf(TEST_PROFILE).operatorRelay = null;
+const on = await enablePush(deps());
 assert.equal(on.phase, 'ok');
-assert.equal(on.creds?.installKey, gatewayKey);
-assert.equal(on.creds?.installId, createHash('sha256').update(gatewayKey!).digest('hex'));
+assert.deepEqual(on.server, { pluginVersion: '2.0.4', paired: 1, total: 1 });
+assert.equal(on.creds?.installKey, profileOf(TEST_PROFILE).key);
+assert.equal(on.creds?.installId, createHash('sha256').update(profileOf(TEST_PROFILE).key!).digest('hex'));
 assert.equal(on.creds?.deviceId, 'hm-030a11181f262d343b424950575e656c');
 assert.equal(on.creds?.registeredAt, '2026-12-10T01:02:03.000Z');
 assert.equal(on.creds?.origin, origin);
-assert.equal(on.creds?.relayUrl, 'http://127.0.0.1:9125');
+assert.equal(on.creds?.relayUrl, RELAY_URL);
+assert.equal(on.creds?.username, 'alice');
 assert.deepEqual(saved, on.creds);
 assert.deepEqual(nativeConfig, [KEY, on.creds!.installId, true]);
-assert.deepEqual(devices.get(`${on.creds!.installId}:${on.creds!.deviceId}`), { token: 'fcm-token-1', prefs: { reply: true, approval: true, routine: false } });
-assert.deepEqual(await checkPush(deps()), { phase: 'ok', creds: on.creds });
+assert.deepEqual(devices.get(relayKey(on.creds!.relayUrl, on.creds!.installKey, on.creds!.deviceId)), { token: 'fcm-token-1', prefs: { reply: true, approval: true, routine: false } });
+assert.deepEqual(await checkPush(deps()), { phase: 'ok', creds: on.creds, server: { pluginVersion: '2.0.4', paired: 1, total: 1 } });
 assert.deepEqual(await checkPush(deps(noSession)), { phase: 'signin', creds: null, error: 'no_http_session' });
-assert.equal(on.creds?.username, 'alice');
 const bob = { ...deps(), username: () => 'bob' };
 assert.equal((await checkPush(bob)).creds, null);
 assert.equal(await syncRelayDevice(bob), null);
 permission = 'denied';
 assert.equal((await checkPush(deps())).phase, 'perm');
 permission = 'granted';
-operatorRelay = 'https://relay.other.test'; // the Gateway's config now sends elsewhere: this device gets nothing
+profileOf(TEST_PROFILE).operatorRelay = 'https://relay.other.test'; // the Gateway's config now sends elsewhere: this device gets nothing
 assert.deepEqual(await checkPush(deps()), { phase: 'off', creds: on.creds, error: 'relay_mismatch' });
-operatorRelay = null;
+profileOf(TEST_PROFILE).operatorRelay = null;
 // Signed in to another Gateway while the token was being fetched: nothing is sent.
-const posts = sent.filter((x) => x.startsWith('POST')).length;
+const posts = sent.filter((x) => x.startsWith('POST ' + PAIR)).length;
 let gw = origin;
 const racing = { ...deps(), origin: () => gw, device: { ...deps().device, fcmToken: async () => { gw = 'https://other-gw.example.test:8444'; return 'fcm-token-1'; } } };
-assert.deepEqual(await enablePush(racing, relay), { phase: 'off', creds: null, error: 'gateway' });
-assert.equal(sent.filter((x) => x.startsWith('POST')).length, posts);
+assert.deepEqual(await enablePush(racing), { phase: 'off', creds: null, error: 'gateway' });
+assert.equal(sent.filter((x) => x.startsWith('POST ' + PAIR)).length, posts);
 
 // Test notification: sealed with the preview key when previews are on, plain otherwise.
 await sendTestPush(deps(), on.creds!);
@@ -355,28 +444,30 @@ assert.equal(calls.at(-1)?.method, 'POST');
 leaveDemo();
 assert.equal(await late, null);
 assert.equal(calls.at(-1)?.method, 'DELETE');
-assert(!devices.has(`${on.creds!.installId}:${on.creds!.deviceId}`));
+assert(!devices.has(relayKey(on.creds!.relayUrl, on.creds!.installKey, on.creds!.deviceId)));
 assert.equal(await syncRelayDevice(deps()), 'fcm-token-1'); // registered again for the checks below
 
 // The Gateway was re-paired elsewhere with another key: the stored key conflicts, so the Gateway's key is adopted.
-gatewayKey = 'rotated-install-key-0123456789abcdefABCDEF';
+profileOf(TEST_PROFILE).key = 'rotated-install-key-0123456789abcdefABCDEF';
 assert.equal((await checkPush(deps())).phase, 'off');
-const adopted = await enablePush(deps(), relay);
+const adopted = await enablePush(deps());
 assert.equal(adopted.phase, 'ok');
-assert.equal(adopted.creds?.installKey, gatewayKey);
+assert.equal(adopted.creds?.installKey, profileOf(TEST_PROFILE).key);
 assert.equal(adopted.creds?.deviceId, on.creds!.deviceId);
-assert(!devices.has(`${on.creds!.installId}:${on.creds!.deviceId}`)); // the old install's registration was removed
+assert(!devices.has(relayKey(on.creds!.relayUrl, on.creds!.installKey, on.creds!.deviceId))); // the old install's registration was removed
+assert(devices.has(relayKey(adopted.creds!.relayUrl, adopted.creds!.installKey, adopted.creds!.deviceId)));
 
 // Credentials from another Gateway are never offered to this one (a fresh key is minted instead).
 const elsewhere = 'https://other-gw.example.test:8444';
 assert.deepEqual(await checkPush(deps(client, elsewhere)), { phase: 'off', creds: null });
-gatewayKey = null;
-const moved = await enablePush(deps(client, elsewhere), relay);
+profileOf(TEST_PROFILE).key = null;
+profileOf(TEST_PROFILE).relay = null;
+const moved = await enablePush(deps(client, elsewhere));
 assert.equal(moved.phase, 'ok');
 assert.equal(lastPairBody?.install_key, undefined);
 assert.equal(moved.creds?.origin, elsewhere);
 assert.notEqual(moved.creds?.installKey, adopted.creds?.installKey);
-assert(!devices.has(`${adopted.creds!.installId}:${adopted.creds!.deviceId}`));
+assert(!devices.has(relayKey(adopted.creds!.relayUrl, adopted.creds!.installKey, adopted.creds!.deviceId)));
 
 // Stop: local wipe even when the relay is down (reported); the Gateway remains paired.
 relayDown = true;
@@ -384,12 +475,281 @@ assert.deepEqual(await stopPushDevice(deps(client, elsewhere)), { phase: 'off', 
 relayDown = false;
 assert.equal(saved, null);
 assert.equal(nativeConfig, null);
-assert.equal(gatewayKey, moved.creds!.installKey);
+assert.equal(profileOf(TEST_PROFILE).key, moved.creds!.installKey);
 await syncRelayDevice(deps()); // not paired: no-op
 assert.deepEqual(await unpairPushGateway(deps(client, elsewhere)), { phase: 'off', creds: null, error: undefined });
-assert.equal(gatewayKey, null);
+assert.equal(profileOf(TEST_PROFILE).key, null);
 
 // No secret ever shows up in an error message.
 for (const e of [new PushApiError('auth', 401), new PushApiError('relay_rejected', 500)]) assert(!e.message.includes(INSTALL_KEY));
+
+// ---- multi-profile pairing ----
+const resetAll = () => {
+  resetGateway();
+  saved = null;
+  nativeConfig = null;
+  permission = 'granted';
+  grant = true;
+  fcmFails = false;
+  fcmFetches = 0;
+  fcmToken = 'fcm-token-1';
+  prefs.notifications = { reply: true, ask: true, routine: false };
+  prefs.pushPreviewEnabled = true;
+  calls.length = 0;
+  devices.clear();
+  relayDown = false;
+  sent.length = 0;
+};
+const prodDeps = (opts: { snap?: string[]; refresh?: string[]; profile?: string; username?: string } = {}) => makeDeps({
+  requestHttp: prodClient.requestHttp.bind(prodClient),
+  getSnapshot: () => ({ profiles: (opts.snap ?? []).map((name) => ({ name })) }),
+  refreshProfiles: async () => (opts.refresh ?? []).map((name) => ({ name })),
+} as unknown as PushDeps['client'], opts.profile ?? 'default', opts.username ?? 'alice', origin);
+const pairWriteProfile = (line: string) => /profile=([^&]+)/.exec(line)?.[1] ?? null;
+
+// All target profiles get one key and relay; repair re-verifies permission, sends the current token and rewrites native config.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+const multi = prodDeps({ snap: ['default', 'tsumugi', 'hana'] });
+const multiStart = await enablePush(multi);
+assert.equal(multiStart.phase, 'ok');
+assert.equal(multiStart.creds?.profile, 'default');
+assert.deepEqual(multiStart.server, { pluginVersion: '2.0.4', paired: 3, total: 3 });
+const sharedKey = profileOf('default').key!;
+for (const name of ['default', 'tsumugi', 'hana']) {
+  assert.equal(profileOf(name).key, sharedKey);
+  assert.equal(profileOf(name).relay, RELAY_URL);
+  assert.deepEqual(await getPairStatus(prodClient, name), {
+    pluginInstalled: true, paired: true, installId: multiStart.creds!.installId, relayUrl: RELAY_URL, source: 'plugin', notificationsReady: true,
+  });
+}
+assert.deepEqual(await checkPush(multi), { phase: 'ok', creds: multiStart.creds, server: { pluginVersion: '2.0.4', paired: 3, total: 3 } });
+fcmToken = 'fcm-token-2';
+permission = 'undetermined';
+grant = true;
+nativeConfig = null;
+fcmFetches = 0;
+prefs.pushPreviewEnabled = false;
+prefs.notifications.routine = true;
+const repaired = await repairPush(multi);
+assert.equal(permission, 'granted');
+assert.equal(fcmFetches, 1);
+assert.deepEqual(repaired.server, { pluginVersion: '2.0.4', paired: 3, total: 3 });
+assert.deepEqual(nativeConfig, [KEY, multiStart.creds!.installId, false]);
+assert.equal((calls.at(-1)?.body as { fcm_token: string }).fcm_token, 'fcm-token-2');
+assert.deepEqual((calls.at(-1)?.body as { prefs: unknown }).prefs, { reply: true, approval: true, routine: true });
+
+// 409 on another profile: delete its stored pairing and retry with the unified key.
+resetAll();
+setupProfiles = ['default', 'tsumugi'];
+profileOf('tsumugi').key = 'other-install-key-0123456789abcdefABCDEF';
+profileOf('tsumugi').relay = 'https://other-relay.example.test';
+const aligned = await enablePush(prodDeps({ snap: ['default', 'tsumugi'] }));
+assert.deepEqual(aligned.server, { pluginVersion: '2.0.4', paired: 2, total: 2 });
+assert.equal(profileOf('tsumugi').key, profileOf('default').key);
+assert.equal(profileOf('tsumugi').relay, RELAY_URL);
+assert.deepEqual(sent.filter((line) => line.includes('profile=tsumugi')), [
+  `POST ${PAIR}?profile=tsumugi`, `DELETE ${PAIR}?profile=tsumugi`, `POST ${PAIR}?profile=tsumugi`,
+]);
+
+// An operator-locked profile (or one whose relay is operator-set) counts as not paired; enable is still ok but incomplete.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana', 'locked'];
+profileOf('hana').operatorKey = 'operator-install-key-0123456789abcdefABCDEF';
+profileOf('locked').operatorRelay = 'https://operator.relay.example.test';
+const partial = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana', 'locked'] }));
+assert.equal(partial.phase, 'ok');
+assert.deepEqual(partial.server, { pluginVersion: '2.0.4', paired: 2, total: 4 });
+assert.equal(profileOf('tsumugi').key, profileOf('default').key);
+assert.deepEqual(sent.filter((line) => line.includes('profile=hana')), [
+  `POST ${PAIR}?profile=hana`, `DELETE ${PAIR}?profile=hana`, `POST ${PAIR}?profile=hana`,
+]);
+assert(!sent.some((line) => line.startsWith('DELETE ') && line.includes('profile=locked')));
+assert.deepEqual(await checkPush(prodDeps({ snap: ['default', 'tsumugi', 'hana', 'locked'] })), {
+  phase: 'ok', creds: partial.creds, server: { pluginVersion: '2.0.4', paired: 2, total: 4 },
+});
+
+// /setup 404 falls back to the client profile list (snapshot, then refreshProfiles), else default; invalid names are ignored.
+resetAll();
+setupProfiles = null;
+const snapshotFallback = await enablePush(prodDeps({ snap: ['default', 'tsumugi'] }));
+assert.deepEqual(snapshotFallback.server, { pluginVersion: null, paired: 2, total: 2 });
+assert.equal(profileOf('tsumugi').key, profileOf('default').key);
+resetAll();
+setupProfiles = null;
+const refreshFallback = await enablePush(prodDeps({ snap: [], refresh: ['default', 'hana'] }));
+assert.deepEqual(refreshFallback.server, { pluginVersion: null, paired: 2, total: 2 });
+assert.equal(profileOf('hana').key, profileOf('default').key);
+resetAll();
+setupProfiles = null;
+const defaultFallback = await enablePush(prodDeps({ snap: [], refresh: [] }));
+assert.deepEqual(defaultFallback.server, { pluginVersion: null, paired: 1, total: 1 });
+resetAll();
+setupProfiles = ['tsumugi', 'Bad Name', '../evil', 'hana', 'tsumugi'];
+const validOnly = await enablePush(prodDeps({ snap: [] }));
+assert.deepEqual(validOnly.server, { pluginVersion: '2.0.4', paired: 3, total: 3 });
+assert.equal(profileOf('tsumugi').key, profileOf('default').key);
+assert.equal(profileOf('hana').key, profileOf('default').key);
+assert(!gateway.has('Bad Name') && !gateway.has('../evil'));
+assert(!sent.some((line) => line.includes('Bad') || line.includes('evil')));
+
+// TEST_PROFILE_ONLY only ever touches hermate-test, whatever the server lists.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana', 'hermate-test'];
+const testOnly = await enablePush(deps());
+assert.deepEqual(testOnly.server, { pluginVersion: '2.0.4', paired: 1, total: 1 });
+assert(sent.filter((line) => line.startsWith('POST ') || line.startsWith('DELETE ')).every((line) => line.endsWith(`profile=${TEST_PROFILE}`)));
+assert(!gateway.has('default') && !gateway.has('tsumugi') && !gateway.has('hana'));
+sent.length = 0;
+assert.equal((await checkPush(deps())).phase, 'ok');
+assert.deepEqual(sent.filter((line) => line.startsWith(`GET ${PAIR}`)), [`GET ${PAIR}?profile=${TEST_PROFILE}`]);
+
+// A down relay leaves the other profiles untouched (registration happens before pairing the rest).
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+profileOf('tsumugi').key = 'existing-other-key-0123456789abcdefABCDEF';
+profileOf('tsumugi').relay = RELAY_URL;
+relayDown = true;
+const down = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana'] }));
+assert.deepEqual(down, { phase: 'off', creds: null, error: 'relay_unreachable' });
+assert(sent.includes(`POST ${PAIR}?profile=default`));
+assert(!sent.some((line) => line.includes('profile=tsumugi') || line.includes('profile=hana')));
+assert.equal(profileOf('tsumugi').key, 'existing-other-key-0123456789abcdefABCDEF');
+assert.equal(profileOf('tsumugi').relay, RELAY_URL);
+
+// Stop mid-pairing stops further per-profile writes and undoes the new device registration.
+resetAll();
+setupProfiles = ['default', 't1', 't2', 't3', 't4', 't5', 't6', 't7'];
+let stopTriggered = false;
+let stopPromise: Promise<unknown> | undefined;
+onWrite = (profile, method) => {
+  if (!stopTriggered && profile === 't1' && method === 'POST') {
+    stopTriggered = true;
+    stopPromise = stopPushDevice(prodDeps({ snap: [] }));
+  }
+};
+writeDelayMs = 15;
+const stopped = await enablePush(prodDeps({ snap: [] }));
+writeDelayMs = 0;
+onWrite = null;
+await stopPromise;
+assert.deepEqual(stopped, { phase: 'off', creds: null, error: 'gateway' });
+const stoppedProfiles = new Set(sent.filter((line) => line.startsWith('POST ') || line.startsWith('DELETE ')).map((line) => pairWriteProfile(line)));
+for (const name of ['t4', 't5', 't6', 't7']) assert(!stoppedProfiles.has(name));
+assert.equal(saved, null);
+assert.equal(nativeConfig, null);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(devices.size, 0); // the stale enable undid its registration
+
+// Switching account mid-pairing also stops further writes.
+resetAll();
+setupProfiles = ['default', 't1', 't2', 't3', 't4', 't5', 't6', 't7'];
+let leaveAccount: (() => void) | undefined;
+onWrite = (profile, method) => {
+  if (!leaveAccount && profile === 't1' && method === 'POST') leaveAccount = enterDemoAccount();
+};
+writeDelayMs = 15;
+const switched = await enablePush(prodDeps({ snap: [] }));
+writeDelayMs = 0;
+onWrite = null;
+leaveAccount?.();
+assert.deepEqual(switched, { phase: 'off', creds: null, error: 'gateway' });
+const switchedProfiles = new Set(sent.filter((line) => line.startsWith('POST ') || line.startsWith('DELETE ')).map((line) => pairWriteProfile(line)));
+for (const name of ['t4', 't5', 't6', 't7']) assert(!switchedProfiles.has(name));
+assert.equal(saved, null);
+assert.equal(nativeConfig, null);
+
+// Old-relay credentials: checkPush is off, syncRelayDevice refuses to send to the old host, repair migrates and removes the old registration.
+resetAll();
+const oldRelay = 'https://old-relay.example.test';
+const oldKey = 'old-install-key-0123456789abcdefABCDEF';
+const oldId = createHash('sha256').update(oldKey).digest('hex');
+const oldDevice = 'hm-old-device';
+profileOf('default').key = oldKey;
+profileOf('default').relay = oldRelay;
+devices.set(relayKey(oldRelay, oldKey, oldDevice), { token: 'fcm-old', prefs: { reply: true, approval: true, routine: true } });
+saved = { installKey: oldKey, installId: oldId, previewKey: KEY, relayUrl: oldRelay, deviceId: oldDevice,
+  registeredAt: '2026-12-01T00:00:00.000Z', profile: 'default', origin, username: 'alice' };
+setupProfiles = ['default', 'tsumugi'];
+fcmToken = 'fcm-token-new';
+const oldDeps = prodDeps({ snap: ['default', 'tsumugi'] });
+assert.deepEqual(await checkPush(oldDeps), { phase: 'off', creds: saved });
+assert.equal(calls.length, 0);
+assert.equal(await syncRelayDevice(oldDeps), null);
+assert.equal(calls.length, 0);
+const migrated = await repairPush(oldDeps);
+assert.equal(migrated.phase, 'ok');
+assert.deepEqual(migrated.server, { pluginVersion: '2.0.4', paired: 2, total: 2 });
+assert.equal(migrated.creds?.relayUrl, RELAY_URL);
+assert.equal(migrated.creds?.deviceId, oldDevice);
+assert.equal(profileOf('default').key, oldKey);
+assert.equal(profileOf('default').relay, RELAY_URL);
+assert.equal(profileOf('tsumugi').key, oldKey);
+assert.equal(profileOf('tsumugi').relay, RELAY_URL);
+assert(!devices.has(relayKey(oldRelay, oldKey, oldDevice)));
+assert(devices.has(relayKey(RELAY_URL, oldKey, oldDevice)));
+assert(calls.some((c) => c.origin === new URL(oldRelay).origin && c.method === 'DELETE' && c.url === `/devices/${oldDevice}`));
+assert.equal((calls.find((c) => c.origin === relayOrigin && c.method === 'POST')?.body as { fcm_token: string }).fcm_token, 'fcm-token-new');
+assert.deepEqual(nativeConfig, [KEY, oldId, true]);
+
+// Degraded check (one profile lost, one read fails = unconfirmed) then repair; offline creds stay ok without a summary.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+const three = prodDeps({ snap: ['default', 'tsumugi', 'hana'] });
+const healthy = await enablePush(three);
+profileOf('tsumugi').key = null;
+profileOf('tsumugi').relay = null;
+profileOf('hana').failGet = 'down';
+assert.deepEqual(await checkPush(three), {
+  phase: 'ok', creds: healthy.creds, server: { pluginVersion: '2.0.4', paired: 1, total: 3 },
+});
+profileOf('hana').failGet = undefined;
+const fixed = await repairPush(three);
+assert.deepEqual(fixed.server, { pluginVersion: '2.0.4', paired: 3, total: 3 });
+assert.deepEqual(await checkPush(three), {
+  phase: 'ok', creds: fixed.creds, server: { pluginVersion: '2.0.4', paired: 3, total: 3 },
+});
+gatewayDown = true;
+assert.deepEqual(await checkPush(three), { phase: 'ok', creds: fixed.creds });
+saved = null;
+assert.deepEqual(await checkPush(prodDeps({ snap: ['default', 'tsumugi'] })), { phase: 'off', creds: null, error: 'gateway' });
+gatewayDown = false;
+
+// Unpair all profiles, skip ones known unpaired, keep going after one DELETE fails and report the error.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+const all = prodDeps({ snap: ['default', 'tsumugi', 'hana'] });
+const allOn = await enablePush(all);
+profileOf('hana').key = null;
+profileOf('hana').relay = null;
+profileOf('tsumugi').failDelete = 500;
+sent.length = 0;
+assert.deepEqual(await unpairPushGateway(all), { phase: 'off', creds: null, error: 'gateway' });
+assert.equal(saved, null);
+assert.equal(nativeConfig, null);
+const deletes = sent.filter((line) => line.startsWith('DELETE ' + PAIR));
+assert(deletes.some((line) => line.endsWith('profile=default')));
+assert(deletes.some((line) => line.endsWith('profile=tsumugi')));
+assert(!deletes.some((line) => line.endsWith('profile=hana')));
+assert.equal(profileOf('default').key, null);
+assert.equal(profileOf('tsumugi').key, allOn.creds!.installKey); // its failed DELETE left it paired
+assert.equal(profileOf('hana').key, null);
+
+// Per-profile writes run at most 3 at a time (enable and unpair).
+resetAll();
+setupProfiles = ['default', 'p1', 'p2', 'p3', 'p4', 'p5'];
+writeDelayMs = 20;
+const many = await enablePush(prodDeps({ snap: ['default', 'p1', 'p2', 'p3', 'p4', 'p5'] }));
+writeDelayMs = 0;
+assert.deepEqual(many.server, { pluginVersion: '2.0.4', paired: 6, total: 6 });
+assert.equal(maxInFlightWrites, 3);
+resetAll();
+setupProfiles = ['default', 'p1', 'p2', 'p3', 'p4', 'p5'];
+await enablePush(prodDeps({ snap: ['default', 'p1', 'p2', 'p3', 'p4', 'p5'] }));
+writeDelayMs = 20;
+maxInFlightWrites = 0;
+await unpairPushGateway(prodDeps({ snap: ['default', 'p1', 'p2', 'p3', 'p4', 'p5'] }));
+writeDelayMs = 0;
+assert.equal(maxInFlightWrites, 3);
 
 console.log('push client: ok');

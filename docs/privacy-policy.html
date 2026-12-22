@@ -20,7 +20,7 @@
   <a href="#en" lang="en">English</a>
   <section id="ja">
     <h1>Hermate プライバシーポリシー</h1>
-    <p>Hermate は利用者が指定した Hermes Gateway に接続するアプリです。開発者はアプリ用のサーバーを運用せず、利用者のデータを収集・保管しません。</p>
+    <p>Hermate は利用者が指定した Hermes Gateway に接続するアプリです。開発者が運用するサーバーは、任意で使うプッシュ通知の中継サーバー（リレー）だけです。プッシュ通知を有効にしない限り、開発者は利用者のデータを収集・保管しません。</p>
     <h3>通信と端末内の保存</h3>
     <p>アプリは、接続確認、認証情報、メッセージ、添付ファイル、音声、操作の要求を指定した Gateway に送ります。Gateway とその連携先（AI サービスなど）での処理・保存は各運用者の設定と方針に従います。外部ログインやサービス連携の認証画面、外部リンクを開くと、ブラウザはそのサイトに接続します。</p>
     <p>端末の SecureStore に Gateway の URL、ユーザー名などのアカウント情報、ロックと重要操作の認証設定、暗号鍵を保存します。サインイン方法に応じて、パスワード認証のセッション Cookie、外部ログイン（Native OAuth）のアクセストークンとリフレッシュトークン、またはセッショントークンも保存します。サインインのパスワードは保存しません。</p>
@@ -29,11 +29,14 @@
     <h3>端末の機能</h3>
     <p>カメラと選択した写真はチャットへの添付と Agent の画像設定に、マイクは文字起こし用の音声入力に使います。Android 9 以前では撮影にストレージへの書き込み権限も使います。アプリロックと重要操作時の認証はそれぞれ任意で、端末の生体認証や PIN などを使います。アプリは認証結果だけを受け取り、生体情報や PIN は取得しません。重要操作時の認証が有効でも端末の画面ロックが未設定の場合は、代わりに確認画面を表示します。</p>
     <h3>通知・解析・広告</h3>
-    <p>Google Play 版は Firebase やプッシュ通知リレーと通信しません。利用分析、広告、トラッキングの機能はありません。受信トレイは Gateway から直接読み込みます。</p>
-    <p>ソースビルドでは Firebase を設定し、自前のリレーと Google の Firebase Cloud Messaging（FCM）でプッシュ通知を利用できます。配信には端末トークン、イベント情報、暗号化した通知本文が使われます。「プッシュ通知」の「この端末への通知を止める」から端末の登録を解除できます。</p>
+    <p>利用分析、広告、トラッキングの機能はありません。受信トレイは Gateway から直接読み込みます。</p>
+    <p>プッシュ通知は任意で、初期状態ではオフです。Google Play 版を含むすべてのビルドで、「プッシュ通知」から有効にした場合だけ、開発者が Cloudflare 上で運用するリレー（<code>hermate-push.quarterlambda.com</code>）と Google の Firebase Cloud Messaging（FCM）を使って通知を届けます。有効にすると、接続中の Gateway のすべてのプロファイルの通知がこのリレーに送られます。</p>
+    <p>通知のタイトルと本文は、Gateway で暗号化（AES-256-GCM）し、この端末で復号します。開発者、Cloudflare、Google は読めません。</p>
+    <p>リレーは、FCM の端末トークン、アプリが作る端末 ID、機種名、受け取る通知の種類の設定、登録・更新日時を保存します。通知を届けるときは、暗号化した通知のほか、通知の種類、送信元の区分、セッション ID、重複を防ぐための ID などの配送情報を処理し、必要なものを FCM に渡します。重複を防ぐための ID は約 10 分間、送信数の記録は最長で約 1 日保存し、期限後に自動で削除します。通知の内容は保存しません。不正利用を防ぐため、IP アドレスを使ってリクエスト数を制限します。</p>
+    <p>「この端末への通知を止める」を選ぶと、リレーの端末登録と、端末内の通知用の鍵を削除します。通信できずリレーの登録が残った場合も、FCM がトークンの失効を返した時点で自動で削除します。Gateway の通知設定は残るため、暗号化した通知はリレーに送られますが、登録端末がなければ配信も保存もせずに破棄します。Gateway からの送信も止めるには「Gateway の通知ペアリングをすべて解除」を選んでください。Cloudflare と Google での処理は、<a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a> と <a href="https://policies.google.com/privacy">Google</a> の方針にも従います。</p>
     <h3>データの削除</h3>
     <p>設定の「サインアウト」では、Cookie 認証の場合のみ Gateway でのログアウトを試みます。Bearer 認証（外部ログイン・セッショントークン）ではサーバー側のログアウトは行いません。トークンの失効は認証元または Gateway の管理者に依頼してください。</p>
-    <p>サインアウト時に、端末の認証情報、検索履歴、端末内の Agent の状態、すべての下書き・読書位置とその暗号鍵、成果物キャッシュ、内蔵ブラウザのデータの削除を試みます。プッシュ通知に対応したソースビルドでは、リレーからの端末登録の解除と、端末内の通知用の登録情報・復号設定・ミュート情報の削除も試みます。Gateway 側の通知ペアリングは自動では解除されません。</p>
+    <p>サインアウト時に、端末の認証情報、検索履歴、端末内の Agent の状態、すべての下書き・読書位置とその暗号鍵、成果物キャッシュ、内蔵ブラウザのデータの削除を試みます。プッシュ通知を有効にしている場合は、リレーからの端末登録の解除と、端末内の通知用の登録情報・復号設定・ミュート情報の削除も試みます。Gateway 側の通知ペアリングは自動では解除されません。</p>
     <p>通信や保存領域の障害で処理が完了しない場合があります。テーマ、アプリロック、重要操作の認証設定など、端末共通の設定は残ります。</p>
     <p>端末内のアプリデータ全体を削除するには、Android の設定でアプリのストレージを消去するか、アンインストールしてください。Gateway 上の会話・Agent などや外部サービスの記録は消えません。削除については各運用者にお問い合わせください。</p>
     <h3>子ども・変更・お問い合わせ</h3>
@@ -41,7 +44,7 @@
   </section>
   <section id="en" lang="en">
     <h2>Hermate Privacy Policy</h2>
-    <p>Hermate connects to a Hermes Gateway you choose. The developer operates no application servers and does not collect or store your data.</p>
+    <p>Hermate connects to a Hermes Gateway you choose. The only server the developer operates is a relay for optional push notifications. Unless you turn on push notifications, the developer does not collect or store your data.</p>
     <h3>Connections and storage</h3>
     <p>The app sends connection checks, credentials, messages, attachments, audio and commands to your chosen Gateway. The Gateway and its integrations, such as AI services, process and retain data under their operators’ settings and policies. When you sign in through an external provider, open external links or authorize integrations, your browser connects to those sites.</p>
     <p>On your device, SecureStore holds the Gateway URL, account details such as your username, app lock and sensitive-action authentication settings, and encryption keys. Depending on how you sign in, it also holds session cookies for password sign-in, access and refresh tokens for external sign-in (Native OAuth), or a session token. The app does not save your sign-in password.</p>
@@ -50,11 +53,14 @@
     <h3>Device features</h3>
     <p>The camera and selected photos supply chat attachments and Agent images. On Android 9 and earlier, taking photos also requires storage write access. The microphone records speech for transcription. You can enable app lock and authentication for sensitive actions independently. Both use device authentication such as biometrics or a PIN. Hermate receives only the result, not biometric data or your PIN. If you enable authentication for sensitive actions without a screen lock, Hermate shows a confirmation prompt instead.</p>
     <h3>Notifications, analytics and ads</h3>
-    <p>The Google Play build does not contact Firebase or a push relay and has no analytics, ads or tracking. The inbox reads directly from the Gateway.</p>
-    <p>Source builds can be configured for optional push via a self-hosted relay and Google Firebase Cloud Messaging (FCM). Delivery uses device tokens, event details and encrypted notification content. You can unregister this device by stopping notifications for it in Push settings.</p>
+    <p>Hermate has no analytics, ads or tracking. The inbox reads directly from the Gateway.</p>
+    <p>Push notifications are optional and off by default in every build, including Google Play. Only after you turn them on in Push settings are notifications delivered through a relay the developer runs on Cloudflare (<code>hermate-push.quarterlambda.com</code>) and Google Firebase Cloud Messaging (FCM). Turning them on sends notifications from all profiles on the connected Gateway to this relay.</p>
+    <p>Notification titles and text are encrypted (AES-256-GCM) on your Gateway and decrypted on this device. The developer, Cloudflare and Google cannot read them.</p>
+    <p>The relay stores the FCM device token, a device ID generated by the app, the device model name, your notification category preferences, and registration and update times. To deliver a notification, it processes the encrypted notification and delivery details such as its category, source type, session ID and an ID used to prevent duplicates, and passes what is needed to FCM. It keeps duplicate-prevention IDs for about 10 minutes and send counts for up to about one day, then deletes them automatically. It does not store notification content. To prevent abuse, it uses IP addresses to limit request rates.</p>
+    <p>Stopping notifications for this device deletes its relay registration and the notification keys on the device. If the relay cannot be reached and the registration remains, it is deleted automatically once FCM reports that the token is no longer valid. The Gateway stays paired and keeps sending encrypted notifications to the relay, which discards them without delivery or storage when no device is registered. To stop the Gateway from sending, remove its notification pairing in Push settings. Processing by Cloudflare and Google is also subject to the <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a> and <a href="https://policies.google.com/privacy">Google</a> policies.</p>
     <h3>Deleting data</h3>
     <p>Signing out in Settings attempts to log out of the Gateway only for cookie sessions. It does not end Bearer sessions (external sign-in or session tokens) on the server. To revoke a token, contact your authentication provider or Gateway administrator.</p>
-    <p>Sign-out attempts to delete local credentials, search history, local Agent state, all drafts and reading positions and their encryption key, cached artifacts and in-app browser data. Push-enabled source builds also attempt to unregister this device from the relay and clear local push registration, decryption settings and mute data. Sign-out does not automatically remove push pairing on the Gateway.</p>
+    <p>Sign-out attempts to delete local credentials, search history, local Agent state, all drafts and reading positions and their encryption key, cached artifacts and in-app browser data. If push notifications are on, Hermate also attempts to unregister this device from the relay and clear local push registration, decryption settings and mute data. Sign-out does not automatically remove push pairing on the Gateway.</p>
     <p>Network or storage failures can prevent cleanup from completing. Device-wide preferences such as the theme, app lock and sensitive-action authentication settings remain.</p>
     <p>Clear app storage in Android settings or uninstall Hermate to remove all local app data. This does not erase conversations or Agents on the Gateway or records held by external services. Contact their operators for deletion.</p>
     <h3>Children, changes and contact</h3>

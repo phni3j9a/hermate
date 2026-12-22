@@ -1,12 +1,13 @@
-// The D-Push flows (check / start / stop / test / re-sync) over injected dependencies, so bun tests drive them with
-// fakes. src/features/notifications/use-push.ts wires the real ones (expo-notifications, secure store, native bridge).
-import type { HermesClient } from '../transport/client';
+// The D-Push flows (check / start / stop / test / re-sync / repair) over injected dependencies, so bun tests drive
+// them with fakes. src/features/notifications/use-push.ts wires the real ones (expo-notifications, secure store,
+// native bridge).
+import { TEST_PROFILE, TEST_PROFILE_ONLY, type HermesClient } from '../transport/client';
 import { currentAccount, outsideDemo } from '../../storage/account-data';
 import { scopeOf } from '../../storage/account-scope';
 import type { Prefs } from '../../storage/prefs-store';
 import {
-  getPairStatus, normalizeRelayUrl, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf, sendRelayTestPush, unpairGateway,
-  unregisterRelayDevice, type PushErrorCode,
+  getPairStatus, getPluginSetup, normalizeRelayUrl, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf,
+  RELAY_URL, sendRelayTestPush, unpairGateway, unregisterRelayDevice, type PairResult, type PluginSetup, type PushErrorCode,
 } from './api';
 import { encryptSealedPreview } from './crypto';
 
@@ -35,12 +36,14 @@ export interface PushStatus {
   creds: PushCredentials | null;
   /** The last failure, shown under the status card. */
   error?: PushError;
+  /** The server's target profiles and how many are paired and ready; absent when offline or unknown. */
+  server?: { pluginVersion: string | null; paired: number; total: number };
 }
 
 export type Permission = 'granted' | 'denied' | 'undetermined';
 
 export interface PushDeps {
-  client: Pick<HermesClient, 'requestHttp'> & Partial<Pick<HermesClient, 'getSnapshot'>>;
+  client: Pick<HermesClient, 'requestHttp'> & Partial<Pick<HermesClient, 'getSnapshot' | 'refreshProfiles'>>;
   /** The Hermes profile to pair (TEST_PROFILE while TEST_PROFILE_ONLY). */
   profile: string;
   /** The signed-in Gateway origin; null under dev-attach (no HTTP session, so nothing can be paired). */
@@ -70,6 +73,8 @@ export interface PushDeps {
 
 const codeOf = (e: unknown): PushError => (e instanceof PushApiError ? e.code : 'gateway');
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const PROFILE_WRITES = 3;
 type Owner = Pick<PushDeps, 'origin' | 'username' | 'profile'> & Partial<Pick<PushDeps, 'client'>>;
 function externalIdentity(deps: Owner) {
   const snap = deps.client?.getSnapshot?.();
@@ -89,6 +94,28 @@ function localTask<T>(task: () => Promise<T>) {
   const result = local.then(task);
   local = result.then(() => {}, () => {});
   return result;
+}
+
+/** The server profiles to pair: /setup's list, else the client's profile list, always including default. */
+async function targetProfiles(deps: PushDeps, setup: PluginSetup | null): Promise<string[]> {
+  if (TEST_PROFILE_ONLY || deps.profile === TEST_PROFILE) return [TEST_PROFILE];
+  let names: string[] = [];
+  if (setup?.profiles?.length) names = setup.profiles;
+  else {
+    let rows = deps.client.getSnapshot?.().profiles ?? [];
+    if (!rows.length && deps.client.refreshProfiles) {
+      try { rows = await deps.client.refreshProfiles(); } catch {}
+    }
+    names = rows.map((row) => row.name);
+  }
+  return [...new Set([deps.profile, 'default', ...names.filter((name) => PROFILE_NAME_RE.test(name))])];
+}
+
+async function eachLimited<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await task(items[next++]);
+  }));
 }
 
 export interface MutedProfilesNative {
@@ -115,28 +142,83 @@ export async function syncMutedBots(
 /** Local credentials win when the Gateway cannot be asked offline. */
 export async function checkPush(deps: PushDeps): Promise<PushStatus> {
   const creds = ownOf(deps, await localTask(() => deps.store.load()));
+  // Credentials for another relay are migrated by start/repair, never reported as receiving.
+  if (creds && normalizeRelayUrl(creds.relayUrl) !== RELAY_URL) return { phase: 'off', creds };
   const permission = await deps.device.permission();
   if (creds && permission !== 'granted') return { phase: 'perm', creds };
-  try {
-    const pair = await getPairStatus(deps.client, deps.profile);
-    if (!pair.pluginInstalled) return { phase: 'plugin', creds };
-    if (!creds) return { phase: permission === 'denied' ? 'perm' : 'off', creds };
-    if (!pair.paired || pair.installId !== creds.installId) return { phase: 'off', creds };
-    // Paired with our key, but the Gateway now sends elsewhere (operator config): this device would get nothing.
-    if (!pair.notificationsReady || normalizeRelayUrl(pair.relayUrl ?? '') !== creds.relayUrl) {
-      return { phase: 'off', creds, error: 'relay_mismatch' };
+  const setup = await getPluginSetup(deps.client);
+  const profiles = await targetProfiles(deps, setup);
+  let installed = 0, missing = 0, failed = 0, paired = 0, mismatch = false;
+  let firstError: unknown;
+  const reads = await Promise.all(profiles.map(async (profile) => {
+    try {
+      return { pair: await getPairStatus(deps.client, profile) };
+    } catch (error) {
+      return { error };
     }
-    return { phase: 'ok', creds };
-  } catch (e) {
-    if (creds) return { phase: 'ok', creds };
-    const error = codeOf(e);
+  }));
+  for (const read of reads) {
+    if ('error' in read) {
+      failed++;
+      firstError ??= read.error;
+      continue;
+    }
+    const pair = read.pair;
+    if (!pair.pluginInstalled) {
+      missing++;
+      continue;
+    }
+    installed++;
+    if (!creds || !pair.paired || pair.installId !== creds.installId) continue;
+    // Paired with our key, but the Gateway now sends elsewhere (operator config): this device would get nothing.
+    if (!pair.notificationsReady || normalizeRelayUrl(pair.relayUrl ?? '') !== RELAY_URL) mismatch = true;
+    else paired++;
+  }
+  if (creds) {
+    if (paired > 0) {
+      return { phase: 'ok', creds, server: { pluginVersion: setup?.pluginVersion ?? null, paired, total: profiles.length } };
+    }
+    if (failed === profiles.length) return { phase: 'ok', creds }; // offline: local creds are all we know
+    if (missing > 0 && installed === 0) return { phase: 'plugin', creds };
+    return mismatch ? { phase: 'off', creds, error: 'relay_mismatch' } : { phase: 'off', creds };
+  }
+  if (installed === 0) {
+    if (missing > 0) return { phase: 'plugin', creds };
+    const error = codeOf(firstError);
     return { phase: error === 'no_http_session' ? 'signin' : 'off', creds, error };
   }
+  return { phase: permission === 'denied' ? 'perm' : 'off', creds };
 }
 
-/** 受け取りを始める: permission → FCM token → Gateway /pair → relay registration → secure + native storage. */
-export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise<PushStatus> {
-  const relayUrl = normalizeRelayUrl(relayUrlInput);
+/** `POST /pair` with the unified key, or DELETE + retry when the profile holds another key. */
+async function alignProfile(deps: PushDeps, profile: string, relayUrl: string, base: PairResult, stale: () => boolean): Promise<boolean> {
+  if (stale()) return false;
+  let result: PairResult;
+  try {
+    result = await pairGateway(deps.client, profile, relayUrl, base.installKey);
+  } catch (e) {
+    if (!(e instanceof PushApiError && e.code === 'conflict') || stale()) return false;
+    try {
+      await unpairGateway(deps.client, profile);
+    } catch {
+      return false;
+    }
+    if (stale()) return false;
+    try {
+      result = await pairGateway(deps.client, profile, relayUrl, base.installKey);
+    } catch {
+      return false;
+    }
+  }
+  return result.notificationsReady && result.installId === base.installId && normalizeRelayUrl(result.relayUrl) === relayUrl;
+}
+
+/**
+ * 受け取りを始める: permission → FCM token → Gateway /pair (primary, then the other profiles) → relay registration →
+ * secure + native storage. Also repairs a partial or old-relay setup.
+ */
+export async function enablePush(deps: PushDeps): Promise<PushStatus> {
+  const relayUrl = RELAY_URL;
   const origin = deps.origin(); // fixed for this attempt: the key below is only ever offered to this Gateway
   const username = deps.username(), account = currentAccount(), generation = stopGeneration;
   const stale = () => account !== currentAccount() || generation !== stopGeneration || origin !== deps.origin() || username !== deps.username();
@@ -178,6 +260,13 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
     if (stored && (stored.relayUrl !== relayUrl || stored.installKey !== pair.installKey)) {
       await unregisterRelayDevice(stored.relayUrl, stored.installKey, stored.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
     }
+    // Registering first means a down relay leaves the other profiles as they were.
+    const setup = await getPluginSetup(deps.client);
+    const profiles = await targetProfiles(deps, setup);
+    let paired = profiles.includes(deps.profile) ? 1 : 0;
+    await eachLimited(profiles.filter((profile) => profile !== deps.profile), PROFILE_WRITES, async (profile) => {
+      if (await alignProfile(deps, profile, relayUrl, pair, stale)) paired++;
+    });
     const creds: PushCredentials = {
       installKey: pair.installKey, installId: pair.installId, previewKey: pair.previewKey,
       relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username, ...externalIdentity(deps),
@@ -191,12 +280,17 @@ export async function enablePush(deps: PushDeps, relayUrlInput: string): Promise
       void unregisterRelayDevice(relayUrl, pair.installKey, deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
       return { phase: 'off', creds: null, error: 'gateway' };
     }
-    return { phase: 'ok', creds };
+    return { phase: 'ok', creds, server: { pluginVersion: setup?.pluginVersion ?? null, paired, total: profiles.length } };
   } catch (e) {
     const error = codeOf(e);
     if (e instanceof PushApiError && e.code === 'gateway' && e.status === 404) return { phase: 'plugin', creds: own };
     return { phase: error === 'no_http_session' ? 'signin' : 'off', creds: own, error };
   }
+}
+
+/** Re-verifies permission, token, every profile pairing, the relay registration and the native config. */
+export function repairPush(deps: PushDeps): Promise<PushStatus> {
+  return enablePush(deps);
 }
 
 type Registration = Pick<PushCredentials, 'relayUrl' | 'installKey' | 'deviceId' | 'origin' | 'username'>;
@@ -223,10 +317,27 @@ export async function stopPushDevice(deps: DeviceCleanup, automatic?: { keep: st
   return { phase: 'off', creds: null, error };
 }
 
+async function unpairAllProfiles(deps: PushDeps): Promise<PushError | undefined> {
+  const setup = await getPluginSetup(deps.client);
+  const profiles = await targetProfiles(deps, setup);
+  const errors: (PushError | undefined)[] = profiles.map(() => undefined);
+  await eachLimited(profiles.map((profile, index) => ({ profile, index })), PROFILE_WRITES, async ({ profile, index }) => {
+    let status;
+    try {
+      status = await getPairStatus(deps.client, profile);
+    } catch {}
+    if (status && (!status.pluginInstalled || !status.paired)) return;
+    try {
+      await unpairGateway(deps.client, profile);
+    } catch (e) {
+      errors[index] = codeOf(e);
+    }
+  });
+  return errors.find(Boolean);
+}
+
 export async function unpairPushGateway(deps: PushDeps): Promise<PushStatus> {
-  const [status, error] = await Promise.all([
-    stopPushDevice(deps), unpairGateway(deps.client, deps.profile).then(() => undefined, codeOf),
-  ]);
+  const [status, error] = await Promise.all([stopPushDevice(deps), unpairAllProfiles(deps)]);
   return { ...status, error: error ?? status.error };
 }
 
@@ -246,13 +357,13 @@ export async function sendTestPush(deps: PushDeps, creds: PushCredentials): Prom
 
 /**
  * Re-registers (upsert) with the FCM token (`token`, else fetched) and the current notification prefs.
- * Returns the token sent, or null when not paired.
+ * Returns the token sent, or null when not paired (or when the stored credentials target another relay).
  */
 export async function syncRelayDevice(deps: PushDeps, token?: string): Promise<string | null> {
   const account = currentAccount(), generation = stopGeneration;
   const stale = () => account !== currentAccount() || generation !== stopGeneration;
   const creds = ownOf(deps, await localTask(() => deps.store.load()));
-  if (!creds || stale()) return null;
+  if (!creds || normalizeRelayUrl(creds.relayUrl) !== RELAY_URL || stale()) return null;
   const fcmToken = token ?? await deps.device.fcmToken();
   if (stale() || !ownOf(deps, creds)) return null;
   await registerRelayDevice(creds.relayUrl, creds.installKey, {

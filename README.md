@@ -2,9 +2,9 @@
 
 Hermate は、セルフホストの Hermes Agent をスマートフォンから使うためのモバイルクライアントです。React Native / Expo で開発しています。
 
-- 利用者が自分の Hermes Gateway に接続します。開発者はサーバーを運用しません。
+- 利用者が自分の Hermes Gateway に接続します。開発者が運用するサーバーは、任意で使うプッシュ通知のリレーだけです。
 - 公式 Hermes Desktop と互換性のある会話や Agent のデータを使い、スマートフォンではシンプルな操作を重視します。
-- Google Play 版は Firebase / FCM とプッシュ通知リレーを使いません。通常のソースビルドでは、任意で FCM と自前のリレー（`relay/`）を使えます。
+- プッシュ通知は、Google Play 版を含むすべてのビルドで任意に有効にできます（初期状態はオフ）。サーバーに `hermes-mobile-app-connector` プラグインが必要です。有効にすると、サーバーのすべてのプロファイルを `https://hermate-push.quarterlambda.com`（`relay/`、Cloudflare Workers）につなぎ、Google の FCM 経由で届けます。通知の内容はサーバーで暗号化し、この端末だけで復号します。リレーのデプロイや自前のリレーの使い方は [relay/README.md](relay/README.md) を参照してください。
 
 サーバーやアカウントがなくても、初回画面の「まずはデモで試す（オフライン）」から架空の Agent や会話を試せます。
 
@@ -38,6 +38,12 @@ npx expo run:android
 
 接続先には信頼できる Gateway の HTTPS URL を指定してください。HTTP を使えるのは `localhost` と `127.0.0.1` だけです。
 
+## プッシュ通知を使うビルド
+
+Firebase プロジェクトの `google-services.json` を `~/.config/hermate/google-services.json` に置くか、`HERMATE_GOOGLE_SERVICES_FILE` でパスを指定します。開発ビルドと個人用の Release APK では、ファイルがなければ通知を受け取れないアプリとしてビルドします。Google Play 用のビルドでは、ファイルがなければエラーで止まります。
+
+自前のリレーを使うときは、`EXPO_PUBLIC_HERMATE_RELAY_URL=https://<リレーのホスト>` を指定してビルドします。リレーと `google-services.json` は同じ Firebase プロジェクトのものにしてください。
+
 ## 個人用の Release APK
 
 Metro や USB 接続なしで使える APK を作ります。
@@ -54,6 +60,8 @@ npx expo prebuild --platform android --clean &&
 - `HERMATE_UPLOAD_STORE_PASSWORD`: キーストアのパスワード
 - `HERMATE_UPLOAD_KEY_ALIAS`: アップロード鍵のエイリアス
 - `HERMATE_UPLOAD_KEY_PASSWORD`: アップロード鍵のパスワード
+
+`google-services.json` も必要です（[プッシュ通知を使うビルド](#プッシュ通知を使うビルド)）。
 
 鍵のパスは実際の絶対パスに置き換えてください。モードと署名用の環境変数は Gradle 実行時にも必要です。
 

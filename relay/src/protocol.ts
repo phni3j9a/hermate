@@ -1,5 +1,4 @@
 // Relay wire types and pure helpers: auth, dedupe, prefs filtering, FCM data mapping.
-import { createHash } from 'node:crypto';
 
 export interface DevicePrefs {
   reply: boolean;
@@ -41,38 +40,13 @@ export function extractInstallKey(header: string | undefined): string | null {
 }
 
 /** Lowercase hex sha256 of the install key (pairing.py install_id_for_key). */
-export function installIdFor(installKey: string): string {
-  return createHash('sha256').update(installKey, 'utf8').digest('hex');
+export async function installIdFor(installKey: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(installKey));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export const DEDUPE_TTL_MS = 10 * 60 * 1000;
-// shortcut: past 10k events per 10 minutes (all installs) the oldest are forgotten early; raise if that ever happens.
-const DEDUPE_MAX_ENTRIES = 10_000;
-
-/** Remembers (install_id, event_id) pairs for a TTL; insertion order equals expiry order. */
-export class EventDeduper {
-  private readonly seen = new Map<string, number>();
-  private readonly ttlMs: number;
-  private readonly now: () => number;
-
-  constructor(ttlMs = DEDUPE_TTL_MS, now: () => number = Date.now) {
-    this.ttlMs = ttlMs;
-    this.now = now;
-  }
-
-  /** True when the pair was already seen within the TTL; otherwise records it. */
-  isDuplicate(installId: string, eventId: string): boolean {
-    const now = this.now();
-    for (const [key, expires] of this.seen) {
-      if (expires > now && this.seen.size <= DEDUPE_MAX_ENTRIES) break;
-      this.seen.delete(key);
-    }
-    const key = `${installId}:${eventId}`;
-    if (this.seen.has(key)) return true;
-    this.seen.set(key, now + this.ttlMs);
-    return false;
-  }
-}
+export const MAX_BODY_BYTES = 64 * 1024;
 
 const APPROVAL_KINDS = new Set(['approval', 'clarify', 'input', 'sudo', 'secret']);
 /** Kinds the plugin (push/privacy.py) and the relay itself emit; safe to name in logs. */
