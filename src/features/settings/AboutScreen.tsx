@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BottomSheet, Card, HeaderBack, KeyValue, ListRow, ScreenHeader, Separator, useHeaderPad,
+  AppIcon, AppLogo, BottomSheet, Card, HeaderBack, KeyValue, ListRow, ScreenHeader, Separator, useHeaderPad,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
@@ -73,10 +73,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
         <View style={{ alignItems: 'center' }}>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-            style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: theme.inv, alignItems: 'center', justifyContent: 'center' }}>
-            <AppIcon name="face-fill" size={44} color={theme.invfg} />
-          </View>
+          <AppLogo size={80} />
           <Text accessibilityRole="header" style={{ marginTop: 12, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg }}>Hermate</Text>
           <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`バージョン ${version}`}</Text>
         </View>

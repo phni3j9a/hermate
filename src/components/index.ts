@@ -1,4 +1,5 @@
 export { AppIcon, type AppIconProps, type IconName } from './AppIcon';
+export { AppLogo } from './AppLogo';
 export { AppSwitch, type AppSwitchProps } from './AppSwitch';
 export { BotFace, type BotFaceProps } from './BotFace';
 export { BrandMark, BrandTile } from './BrandIcon';

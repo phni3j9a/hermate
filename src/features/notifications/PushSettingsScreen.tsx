@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, AppSwitch, Card, ConfirmDialog, FieldNote, HeaderBack, KeyValue, ListRow,
+  AppIcon, AppLogo, AppSwitch, Card, ConfirmDialog, FieldNote, HeaderBack, KeyValue, ListRow,
   ScreenHeader, SecondaryButton, SectionLabel, Spinner, StatusDot, Tap, TextButton, useHeaderPad,
   type IconName,
 } from '../../components';
@@ -203,9 +203,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
         <View accessible accessibilityLabel={`通知の見え方の例。Hermate、${sample.title}、${sample.body}`}
           style={{ marginTop: 14, borderRadius: 22, backgroundColor: theme.fill, paddingVertical: 12, paddingHorizontal: 14,
             flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
-          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: theme.inv, alignItems: 'center', justifyContent: 'center' }}>
-            <AppIcon name="face-fill" size={22} color={theme.invfg} />
-          </View>
+          <AppLogo size={36} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
               <Text style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>Hermate</Text>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<title>Hermate: the sky before dawn</title>
+<defs>
+  <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="330" y1="0" x2="694" y2="1024"><stop offset="0" stop-color="#3C466F"/><stop offset=".5" stop-color="#2B2F4C"/><stop offset="1" stop-color="#231B33"/></linearGradient>
+  <radialGradient id="moonlight" gradientUnits="userSpaceOnUse" cx="290" cy="60" r="740"><stop offset="0" stop-color="#6B7DC8" stop-opacity=".42"/><stop offset="1" stop-color="#6B7DC8" stop-opacity="0"/></radialGradient>
+  <radialGradient id="dawn" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(700 1090) scale(860 560)"><stop offset="0" stop-color="#E0607A" stop-opacity=".42"/><stop offset=".45" stop-color="#A84E8C" stop-opacity=".2"/><stop offset="1" stop-color="#8A4A94" stop-opacity="0"/></radialGradient>
+</defs>
+<g><rect x="-512" y="-512" width="2048" height="2048" fill="url(#sky)"/><rect x="-512" y="-512" width="2048" height="2048" fill="url(#moonlight)"/><rect x="-512" y="-512" width="2048" height="2048" fill="url(#dawn)"/></g>
+</svg>

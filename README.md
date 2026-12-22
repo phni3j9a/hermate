@@ -1,3 +1,5 @@
+<img src="assets/app-logo.png" alt="Hermate のロゴ" width="96" height="96">
+
 # hermate
 
 Hermate は、セルフホストの Hermes Agent をスマートフォンから使うためのモバイルクライアントです。React Native / Expo で開発しています。
@@ -91,6 +93,7 @@ npx expo export --platform android
 ## 開発用スクリプト
 
 - `bash scripts/dev-attach.sh`: `adb reverse` と `hermate-test` の接続チケットで開発ビルドをローカルの Gateway につなぎます。
+- `CHROME=/path/to/chrome node scripts/build-brand.mjs`: `assets/brand/*.svg`（ロゴの原本）からアプリアイコン・スプラッシュ・通知アイコン・Google Play 用アイコンの PNG を書き出します。
 - `bash scripts/sync-hermes-shared.sh`: Hermes 公式の `apps/shared` から共有コードを同期します。`src/hermes/vendor/` は手で編集しないでください。
 
 ## 関連情報
