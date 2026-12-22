@@ -30,10 +30,11 @@ const PHASE: Record<PushPhase, { icon?: IconName; title: string; sub: string }> 
 const ERROR_TEXT: Partial<Record<PushError, string>> = {
   relay_unreachable: '通知サーバーにつながりません。\n時間をおいて、もう一度お試しください。',
   relay_rejected: '通知サーバーに断られました。',
-  relay_mismatch: 'サーバーの送り先が、別の通知サーバーになっています。\nもう一度試しても直らない場合は、サーバーの通知設定を確かめてください。',
+  relay_mismatch: 'サーバーが別の通知サーバーに送っています。\nもう一度試しても直らないときは、\nサーバーの設定を確かめてください。',
   fcm_unavailable: 'この端末では通知を受け取れません\n（Firebase が未設定のビルド）。',
   auth: 'サインインし直してください。',
   test_mode: 'テストモード中は hermate-test 以外を登録できません。',
+  operator_config: 'サーバー側の設定で固定されているプロファイルは、解除できませんでした。',
 };
 // no_http_session is the `signin` card itself, not a failure to report
 const errorText = (e?: PushError) => (!e || e === 'no_http_session' ? null : ERROR_TEXT[e] ?? 'サーバーとの通信に失敗しました。');
@@ -115,7 +116,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const switchNotice = (
     <View style={{ paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
       <View style={{ height: 20, justifyContent: 'center' }}><AppIcon name="info" size={15} strokeWidth={2} color={theme.fg2} /></View>
-      <Text style={[note, { flex: 1 }]}>{'このサーバーで別のモバイルアプリの通知を使っている場合は、Hermate に切り替わります。'}</Text>
+      <Text style={[note, { flex: 1 }]}>{'このサーバーの通知を別のアプリで\n受け取っている場合は、\nHermate に切り替わります。'}</Text>
     </View>
   );
 
@@ -141,6 +142,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
               <Text style={para}>{'Agent からの報告や、承認の依頼に\nすぐ気づけるように使います。\nあとから端末の設定でいつでも止められます。'}</Text>
               <PushAction label="通知を許可" onPress={() => void push.allow().catch(() => {})} />
+              {!creds ? switchNotice : null}
             </View>
           ) : null}
 
@@ -270,7 +272,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             </Card>
             <Text style={[note, { marginTop: 8, paddingHorizontal: 4 }]}>
               {incomplete ? '「修復」で残りのプロファイルも設定します。\nサーバー側で固定されている設定は変わりません。'
-                : TEST_PROFILE_ONLY ? 'テスト用プロファイルだけに適用されます。' : 'このサーバーのすべてのプロファイルに適用されます。'}
+                : TEST_PROFILE_ONLY ? 'テスト用プロファイルだけに適用されます。' : 'サーバーのすべてのプロファイルに\n適用されます。'}
             </Text>
           </>
         ) : null}

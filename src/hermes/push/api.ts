@@ -13,7 +13,8 @@ export type PushErrorCode =
   | 'gateway' // any other Gateway failure
   | 'relay_unreachable'
   | 'relay_rejected'
-  | 'invalid_response';
+  | 'invalid_response'
+  | 'operator_config';
 
 export class PushApiError extends Error {
   constructor(readonly code: PushErrorCode, readonly status?: number) {
@@ -116,11 +117,14 @@ export async function pairGateway(client: HttpClient, profile: string, relayUrl:
 
 /** `DELETE …/pair?profile=`: removes the plugin's stored pairing (the preview key is never rotated). */
 export async function unpairGateway(client: HttpClient, profile: string): Promise<void> {
+  let body: Record<string, unknown> | null = null;
   try {
-    await pairWrite(client, profile, { method: 'DELETE' });
+    const response = await pairWrite(client, profile, { method: 'DELETE' });
+    body = await response.json().catch(() => null);
   } catch (e) {
     throw gatewayError(e);
   }
+  if (body?.paired === true) throw new PushApiError('operator_config');
 }
 
 // ---- setup ----

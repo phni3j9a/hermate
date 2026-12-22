@@ -8,6 +8,9 @@ module.exports = ({ config }) => {
   delete android.googleServicesFile;
   const plugins = [...config.plugins, './plugins/withRecentsProtection', './plugins/withInAppBrowser'];
   if (playRelease) {
+    if (process.env.EXPO_PUBLIC_HERMATE_RELAY_URL?.trim()) {
+      throw new Error('EXPO_PUBLIC_HERMATE_RELAY_URL cannot be set in Play builds: Play builds always use the published relay');
+    }
     const missing = ['HERMATE_UPLOAD_STORE_FILE', 'HERMATE_UPLOAD_STORE_PASSWORD', 'HERMATE_UPLOAD_KEY_ALIAS', 'HERMATE_UPLOAD_KEY_PASSWORD']
       .filter(name => !process.env[name]?.trim());
     if (missing.length) throw new Error(`Missing Play signing variables: ${missing.join(', ')}`);

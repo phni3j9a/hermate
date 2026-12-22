@@ -2,6 +2,7 @@
 // Python `cryptography` exactly as hermes-mobile-app-connector push/privacy.py seals it, hermate://push-open links,
 // the TEST_PROFILE_ONLY HTTP write guard, and the Gateway /pair + /setup + relay device API and D-Push flows on fakes.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
 import { GatewaySession } from '../src/hermes/transport/session';
@@ -146,6 +147,7 @@ type FakeProfile = {
   relay: string | null;
   operatorKey: string | null;
   operatorRelay: string | null;
+  environment?: boolean;
   failGet?: number | 'down';
   failDelete?: number;
 };
@@ -171,11 +173,12 @@ const gatewayStatus = (name: string) => {
   const p = profileOf(name);
   const key = effectiveKey(p), relay = effectiveRelay(p);
   const paired = !!(key && relay);
+  const operator = !!(p.operatorKey || p.operatorRelay);
   return {
     paired,
     install_id: key ? createHash('sha256').update(key).digest('hex') : null,
-    relay_url: paired ? relay : null,
-    source: paired ? (p.operatorKey || p.operatorRelay ? 'config' : 'plugin') : null,
+    relay_url: relay ?? null,
+    source: operator ? (p.environment ? 'environment' : 'config') : paired ? 'plugin' : null,
     notifications_ready: paired,
   };
 };
@@ -187,7 +190,7 @@ const gatewayPairResult = (name: string) => {
     install_id: createHash('sha256').update(key).digest('hex'),
     preview_key: KEY,
     relay_url: effectiveRelay(p)!,
-    source: p.operatorKey || p.operatorRelay ? 'config' : 'plugin',
+    source: p.operatorKey || p.operatorRelay ? (p.environment ? 'environment' : 'config') : 'plugin',
     notifications_ready: true,
   };
 };
@@ -500,10 +503,15 @@ const resetAll = () => {
   relayDown = false;
   sent.length = 0;
 };
-const prodDeps = (opts: { snap?: string[]; refresh?: string[]; profile?: string; username?: string } = {}) => makeDeps({
+const prodDeps = (opts: { snap?: string[]; refresh?: string[]; profile?: string; username?: string; noRefresh?: boolean; refreshFails?: boolean } = {}) => makeDeps({
   requestHttp: prodClient.requestHttp.bind(prodClient),
   getSnapshot: () => ({ profiles: (opts.snap ?? []).map((name) => ({ name })) }),
-  refreshProfiles: async () => (opts.refresh ?? []).map((name) => ({ name })),
+  ...(opts.noRefresh ? {} : {
+    refreshProfiles: async () => {
+      if (opts.refreshFails) throw Error('profiles unavailable');
+      return (opts.refresh ?? []).map((name) => ({ name }));
+    },
+  }),
 } as unknown as PushDeps['client'], opts.profile ?? 'default', opts.username ?? 'alice', origin);
 const pairWriteProfile = (line: string) => /profile=([^&]+)/.exec(line)?.[1] ?? null;
 
@@ -542,32 +550,88 @@ assert.deepEqual((calls.at(-1)?.body as { prefs: unknown }).prefs, { reply: true
 // 409 on another profile: delete its stored pairing and retry with the unified key.
 resetAll();
 setupProfiles = ['default', 'tsumugi'];
+profileOf('default').key = 'primary-install-key-0123456789abcdefABCDEF';
+profileOf('default').relay = RELAY_URL;
 profileOf('tsumugi').key = 'other-install-key-0123456789abcdefABCDEF';
 profileOf('tsumugi').relay = 'https://other-relay.example.test';
 const aligned = await enablePush(prodDeps({ snap: ['default', 'tsumugi'] }));
 assert.deepEqual(aligned.server, { pluginVersion: '2.0.4', paired: 2, total: 2 });
 assert.equal(profileOf('tsumugi').key, profileOf('default').key);
 assert.equal(profileOf('tsumugi').relay, RELAY_URL);
-assert.deepEqual(sent.filter((line) => line.includes('profile=tsumugi')), [
+assert.deepEqual(sent.filter((line) => line.includes('profile=tsumugi') && (line.startsWith('POST ') || line.startsWith('DELETE '))), [
   `POST ${PAIR}?profile=tsumugi`, `DELETE ${PAIR}?profile=tsumugi`, `POST ${PAIR}?profile=tsumugi`,
 ]);
 
-// An operator-locked profile (or one whose relay is operator-set) counts as not paired; enable is still ok but incomplete.
+// Profiles whose operator config pins another relay (config or environment) are never written to; enable is ok but incomplete.
 resetAll();
-setupProfiles = ['default', 'tsumugi', 'hana', 'locked'];
+setupProfiles = ['default', 'tsumugi', 'hana', 'locked', 'envlocked'];
 profileOf('hana').operatorKey = 'operator-install-key-0123456789abcdefABCDEF';
+profileOf('hana').operatorRelay = 'https://operator.relay.example.test';
 profileOf('locked').operatorRelay = 'https://operator.relay.example.test';
-const partial = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana', 'locked'] }));
+profileOf('envlocked').operatorKey = 'environment-install-key-0123456789abcdef';
+profileOf('envlocked').operatorRelay = 'https://env.relay.example.test';
+profileOf('envlocked').environment = true;
+const partial = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana', 'locked', 'envlocked'] }));
 assert.equal(partial.phase, 'ok');
-assert.deepEqual(partial.server, { pluginVersion: '2.0.4', paired: 2, total: 4 });
+assert.deepEqual(partial.server, { pluginVersion: '2.0.4', paired: 2, total: 5 });
 assert.equal(profileOf('tsumugi').key, profileOf('default').key);
-assert.deepEqual(sent.filter((line) => line.includes('profile=hana')), [
-  `POST ${PAIR}?profile=hana`, `DELETE ${PAIR}?profile=hana`, `POST ${PAIR}?profile=hana`,
-]);
-assert(!sent.some((line) => line.startsWith('DELETE ') && line.includes('profile=locked')));
-assert.deepEqual(await checkPush(prodDeps({ snap: ['default', 'tsumugi', 'hana', 'locked'] })), {
-  phase: 'ok', creds: partial.creds, server: { pluginVersion: '2.0.4', paired: 2, total: 4 },
+for (const name of ['hana', 'locked', 'envlocked']) {
+  assert(!sent.some((line) => (line.startsWith('POST ') || line.startsWith('DELETE ')) && line.includes(`profile=${name}`)), `no writes to ${name}`);
+}
+assert.deepEqual(await checkPush(prodDeps({ snap: ['default', 'tsumugi', 'hana', 'locked', 'envlocked'] })), {
+  phase: 'ok', creds: partial.creds, server: { pluginVersion: '2.0.4', paired: 2, total: 5 },
 });
+
+// An operator-pinned primary relay fails with relay_mismatch before any POST (and never registers this device).
+resetAll();
+setupProfiles = ['default', 'tsumugi'];
+profileOf('default').operatorKey = 'operator-install-key-0123456789abcdefABCDEF';
+profileOf('default').operatorRelay = 'https://operator.relay.example.test';
+const lockedPrimary = await enablePush(prodDeps({ snap: ['default', 'tsumugi'] }));
+assert.deepEqual(lockedPrimary, { phase: 'off', creds: null, error: 'relay_mismatch' });
+assert(!sent.some((line) => line.startsWith('POST ') || line.startsWith('DELETE ')));
+assert.equal(calls.length, 0);
+assert.equal(devices.size, 0);
+
+// No own key and an unpaired primary adopts an existing key from another non-skipped profile instead of minting one.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+const adoptedKey = 'existing-install-key-0123456789abcdefABCDEF';
+profileOf('tsumugi').key = adoptedKey;
+profileOf('tsumugi').relay = 'https://old-relay.example.test';
+const adoptedMulti = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana'] }));
+assert.equal(adoptedMulti.phase, 'ok');
+assert.deepEqual(adoptedMulti.server, { pluginVersion: '2.0.4', paired: 3, total: 3 });
+assert.equal(adoptedMulti.creds?.installKey, adoptedKey);
+assert.equal(adoptedMulti.creds?.installId, createHash('sha256').update(adoptedKey).digest('hex'));
+for (const name of ['default', 'tsumugi', 'hana']) {
+  assert.equal(profileOf(name).key, adoptedKey);
+  assert.equal(profileOf(name).relay, RELAY_URL);
+}
+const adoptWrites = sent.filter((line) => line.startsWith('POST ') || line.startsWith('DELETE '));
+assert.equal(adoptWrites[0], `POST ${PAIR}?profile=tsumugi`, 'adopting POST comes before pairing the primary');
+assert(adoptWrites.indexOf(`POST ${PAIR}?profile=tsumugi`) < adoptWrites.indexOf(`POST ${PAIR}?profile=default`));
+assert(!adoptWrites.some((line) => line.startsWith('DELETE ')), 'existing key is never deleted');
+const firstWrite = sent.findIndex((line) => line.startsWith('POST ') || line.startsWith('DELETE '));
+for (const name of ['default', 'tsumugi', 'hana']) {
+  assert(sent.findIndex((line) => line === `GET ${PAIR}?profile=${name}`) < firstWrite, `GET ${name} precedes POST`);
+}
+
+// A failed GET for another profile skips writes to it; a failed primary GET goes on as today.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+profileOf('hana').failGet = 'down';
+const skippedRead = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana'] }));
+assert.equal(skippedRead.phase, 'ok');
+assert.deepEqual(skippedRead.server, { pluginVersion: '2.0.4', paired: 2, total: 3 });
+assert(!sent.some((line) => (line.startsWith('POST ') || line.startsWith('DELETE ')) && line.includes('profile=hana')));
+resetAll();
+setupProfiles = ['default', 'tsumugi'];
+profileOf('default').failGet = 500;
+const primaryReadFailed = await enablePush(prodDeps({ snap: ['default', 'tsumugi'] }));
+assert.equal(primaryReadFailed.phase, 'ok');
+assert.deepEqual(primaryReadFailed.server, { pluginVersion: '2.0.4', paired: 2, total: 2 });
+assert(sent.includes(`POST ${PAIR}?profile=default`));
 
 // /setup 404 falls back to the client profile list (snapshot, then refreshProfiles), else default; invalid names are ignored.
 resetAll();
@@ -584,6 +648,19 @@ resetAll();
 setupProfiles = null;
 const defaultFallback = await enablePush(prodDeps({ snap: [], refresh: [] }));
 assert.deepEqual(defaultFallback.server, { pluginVersion: null, paired: 1, total: 1 });
+// A profile list nobody could provide is unknown: only primary + default are tried and no server summary is claimed.
+resetAll();
+setupProfiles = null;
+const unknownList = await enablePush(prodDeps({ snap: [], noRefresh: true }));
+assert.equal(unknownList.phase, 'ok');
+assert.equal('server' in unknownList, false);
+assert.deepEqual(await checkPush(prodDeps({ snap: [], noRefresh: true })), { phase: 'ok', creds: unknownList.creds });
+resetAll();
+setupProfiles = null;
+const failedList = await enablePush(prodDeps({ snap: [], refreshFails: true }));
+assert.equal(failedList.phase, 'ok');
+assert.equal('server' in failedList, false);
+assert.equal('server' in (await checkPush(prodDeps({ snap: [], refreshFails: true }))), false);
 resetAll();
 setupProfiles = ['tsumugi', 'Bad Name', '../evil', 'hana', 'tsumugi'];
 const validOnly = await enablePush(prodDeps({ snap: [] }));
@@ -607,15 +684,44 @@ assert.deepEqual(sent.filter((line) => line.startsWith(`GET ${PAIR}`)), [`GET ${
 // A down relay leaves the other profiles untouched (registration happens before pairing the rest).
 resetAll();
 setupProfiles = ['default', 'tsumugi', 'hana'];
+profileOf('default').key = 'primary-install-key-0123456789abcdefABCDEF';
+profileOf('default').relay = 'https://old-relay.example.test';
 profileOf('tsumugi').key = 'existing-other-key-0123456789abcdefABCDEF';
 profileOf('tsumugi').relay = RELAY_URL;
 relayDown = true;
 const down = await enablePush(prodDeps({ snap: ['default', 'tsumugi', 'hana'] }));
 assert.deepEqual(down, { phase: 'off', creds: null, error: 'relay_unreachable' });
 assert(sent.includes(`POST ${PAIR}?profile=default`));
-assert(!sent.some((line) => line.includes('profile=tsumugi') || line.includes('profile=hana')));
+assert(!sent.some((line) => (line.startsWith('POST ') || line.startsWith('DELETE ')) &&
+  (line.includes('profile=tsumugi') || line.includes('profile=hana'))));
 assert.equal(profileOf('tsumugi').key, 'existing-other-key-0123456789abcdefABCDEF');
 assert.equal(profileOf('tsumugi').relay, RELAY_URL);
+assert.equal(profileOf('default').key, 'primary-install-key-0123456789abcdefABCDEF');
+
+// Credentials and native config are saved before aligning the other profiles: a killed app can stop or repair.
+resetAll();
+setupProfiles = ['default', 'tsumugi', 'hana'];
+const order: string[] = [];
+onWrite = (profile, method) => { if (profile !== 'default') order.push(`${method}:${profile}`); };
+const baseDeps = prodDeps({ snap: ['default', 'tsumugi', 'hana'] });
+const trackedDeps: PushDeps = {
+  ...baseDeps,
+  store: {
+    load: baseDeps.store.load,
+    clear: baseDeps.store.clear,
+    save: async (c) => { order.push('save'); await baseDeps.store.save(c); },
+  },
+  native: {
+    ...baseDeps.native,
+    setConfig: async (k, id, on) => { order.push('native'); await baseDeps.native.setConfig(k, id, on); },
+  },
+};
+const savedEarly = await enablePush(trackedDeps);
+onWrite = null;
+assert.equal(savedEarly.phase, 'ok');
+const firstOtherWrite = order.findIndex((entry) => entry.includes(':'));
+assert(order.indexOf('save') >= 0 && order.indexOf('save') < firstOtherWrite, 'creds saved before other profiles');
+assert(order.indexOf('native') >= 0 && order.indexOf('native') < firstOtherWrite, 'native config saved before other profiles');
 
 // Stop mid-pairing stops further per-profile writes and undoes the new device registration.
 resetAll();
@@ -639,7 +745,8 @@ for (const name of ['t4', 't5', 't6', 't7']) assert(!stoppedProfiles.has(name));
 assert.equal(saved, null);
 assert.equal(nativeConfig, null);
 await new Promise((resolve) => setTimeout(resolve, 10));
-assert.equal(devices.size, 0); // the stale enable undid its registration
+assert.equal(devices.size, 0); // stop found the saved creds and unregistered the device itself
+assert.equal(calls.filter((c) => c.method === 'DELETE' && c.url.startsWith('/devices/')).length, 1, 'not double-handled');
 
 // Switching account mid-pairing also stops further writes.
 resetAll();
@@ -656,8 +763,8 @@ leaveAccount?.();
 assert.deepEqual(switched, { phase: 'off', creds: null, error: 'gateway' });
 const switchedProfiles = new Set(sent.filter((line) => line.startsWith('POST ') || line.startsWith('DELETE ')).map((line) => pairWriteProfile(line)));
 for (const name of ['t4', 't5', 't6', 't7']) assert(!switchedProfiles.has(name));
-assert.equal(saved, null);
-assert.equal(nativeConfig, null);
+assert.equal(saved?.profile, 'default'); // persisted before alignment so stop/repair can still find it
+assert(nativeConfig);
 
 // Old-relay credentials: checkPush is off, syncRelayDevice refuses to send to the old host, repair migrates and removes the old registration.
 resetAll();
@@ -734,6 +841,96 @@ assert(!deletes.some((line) => line.endsWith('profile=hana')));
 assert.equal(profileOf('default').key, null);
 assert.equal(profileOf('tsumugi').key, allOn.creds!.installKey); // its failed DELETE left it paired
 assert.equal(profileOf('hana').key, null);
+
+// Operator config that keeps a profile paired is reported as operator_config; other profiles are still unpaired.
+resetAll();
+setupProfiles = ['default', 'tsumugi'];
+const operatorKey = 'operator-install-key-0123456789abcdefABCDEF';
+const defaultKey = 'default-install-key-0123456789abcdefABCDEF';
+profileOf('default').key = defaultKey;
+profileOf('default').relay = RELAY_URL;
+profileOf('tsumugi').operatorKey = operatorKey;
+profileOf('tsumugi').operatorRelay = 'https://operator.relay.example.test';
+await assert.rejects(unpairGateway(prodClient, 'tsumugi'), (e: unknown) => e instanceof PushApiError && e.code === 'operator_config');
+const operatorUnpair = await unpairPushGateway(prodDeps({ snap: ['default', 'tsumugi'] }));
+assert.deepEqual(operatorUnpair, { phase: 'off', creds: null, error: 'operator_config' });
+assert.equal(profileOf('default').key, null);
+assert.equal(profileOf('tsumugi').operatorKey, operatorKey);
+
+// The internal DELETE+POST re-key path still works for plugin keys, and treats operator-locked config as not paired.
+resetAll();
+setupProfiles = ['default', 'tsumugi'];
+profileOf('default').key = 'primary-key-0123456789abcdefABCDEF';
+profileOf('default').relay = RELAY_URL;
+profileOf('tsumugi').operatorKey = 'locked-operator-key-0123456789abcdefABCDEF';
+profileOf('tsumugi').operatorRelay = RELAY_URL;
+const lockedRekey = await enablePush(prodDeps({ snap: ['default', 'tsumugi'] }));
+assert.equal(lockedRekey.phase, 'ok');
+assert.deepEqual(lockedRekey.server, { pluginVersion: '2.0.4', paired: 1, total: 2 });
+assert.deepEqual(sent.filter((line) => line.includes('profile=tsumugi') && (line.startsWith('POST ') || line.startsWith('DELETE '))), [
+  `POST ${PAIR}?profile=tsumugi`, `DELETE ${PAIR}?profile=tsumugi`,
+]);
+
+// Unpair stops issuing GET/DELETE once the signed-in Gateway identity changes.
+resetAll();
+setupProfiles = ['default'];
+const guardKey = 'unpair-key-0123456789abcdefABCDEF';
+profileOf('default').key = guardKey;
+profileOf('default').relay = RELAY_URL;
+let currentOrigin = origin, currentUsername = 'alice';
+let setupChanged = false;
+const setupClient = {
+  requestHttp: async (path: string, init?: RequestInit) => {
+    const response = await prodClient.requestHttp(path, init);
+    if (!setupChanged && path === SETUP) {
+      setupChanged = true;
+      currentOrigin = 'https://new-gw.example.test:8444';
+    }
+    return response;
+  },
+} as unknown as PushDeps['client'];
+const setupDeps = makeDeps(setupClient, 'default', 'alice', origin);
+setupDeps.origin = () => currentOrigin;
+setupDeps.username = () => currentUsername;
+sent.length = 0;
+const changedAtSetup = await unpairPushGateway(setupDeps);
+assert.equal(setupChanged, true);
+assert.equal(changedAtSetup.error, undefined);
+assert.deepEqual(sent.filter((line) => line.includes(PAIR)), []);
+assert.equal(profileOf('default').key, guardKey);
+
+resetAll();
+setupProfiles = ['default'];
+profileOf('default').key = guardKey;
+profileOf('default').relay = RELAY_URL;
+currentOrigin = origin;
+currentUsername = 'alice';
+let failedPairGet = false;
+const failingClient = {
+  requestHttp: async (path: string, init?: RequestInit) => {
+    if (path.startsWith(`${PAIR}?`) && (init?.method ?? 'GET') === 'GET') {
+      failedPairGet = true;
+      currentOrigin = 'https://new-gw.example.test:8444';
+      throw new TypeError('Network request failed');
+    }
+    return prodClient.requestHttp(path, init);
+  },
+} as unknown as PushDeps['client'];
+const failingDeps = makeDeps(failingClient, 'default', 'alice', origin);
+failingDeps.origin = () => currentOrigin;
+failingDeps.username = () => currentUsername;
+sent.length = 0;
+const changedOnGet = await unpairPushGateway(failingDeps);
+assert.equal(failedPairGet, true);
+assert.equal(changedOnGet.error, undefined);
+assert.deepEqual(sent.filter((line) => line.startsWith('DELETE ')), []);
+assert.equal(profileOf('default').key, guardKey);
+
+// UI: the perm card shows the switch notice without creds, and operator_config has its own message.
+const screenSource = readFileSync(new URL('../src/features/notifications/PushSettingsScreen.tsx', import.meta.url), 'utf8');
+const permBlock = screenSource.slice(screenSource.indexOf("phase === 'perm' ?"), screenSource.indexOf("phase === 'plugin' ?"));
+assert(permBlock.includes('!creds ? switchNotice'));
+assert(screenSource.includes("operator_config: 'サーバー側の設定で固定されているプロファイルは、解除できませんでした。'"));
 
 // Per-profile writes run at most 3 at a time (enable and unpair).
 resetAll();

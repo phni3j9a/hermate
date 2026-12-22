@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AppState, Linking } from 'react-native';
 import { pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { normalizeRelayUrl, RELAY_URL } from '../../hermes/push/api';
 import { inboxOpenOf, parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
 import type { Permission, PushDeps, PushStatus } from '../../hermes/push/service';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
@@ -78,7 +79,10 @@ export function refreshPushSummary(): void {
   if (!pushEnabled || currentAccount().demo) return;
   const owner = currentAccount();
   void pushBridge().pushStore.load().then(c => {
-    if (owner === currentAccount()) setPaired(!!c && !!owner.scope && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE);
+    if (owner === currentAccount()) {
+      setPaired(!!c && !!owner.scope && scopeOf(c) === owner.scope && c.profile === PUSH_PROFILE &&
+        normalizeRelayUrl(c.relayUrl) === RELAY_URL);
+    }
   }, () => {});
 }
 export function usePushPaired(): boolean | null {

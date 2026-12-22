@@ -7,7 +7,8 @@ import { scopeOf } from '../../storage/account-scope';
 import type { Prefs } from '../../storage/prefs-store';
 import {
   getPairStatus, getPluginSetup, normalizeRelayUrl, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf,
-  RELAY_URL, sendRelayTestPush, unpairGateway, unregisterRelayDevice, type PairResult, type PluginSetup, type PushErrorCode,
+  RELAY_URL, sendRelayTestPush, unpairGateway, unregisterRelayDevice, type PairResult, type PairStatus, type PluginSetup,
+  type PushErrorCode,
 } from './api';
 import { encryptSealedPreview } from './crypto';
 
@@ -97,18 +98,37 @@ function localTask<T>(task: () => Promise<T>) {
 }
 
 /** The server profiles to pair: /setup's list, else the client's profile list, always including default. */
-async function targetProfiles(deps: PushDeps, setup: PluginSetup | null): Promise<string[]> {
-  if (TEST_PROFILE_ONLY || deps.profile === TEST_PROFILE) return [TEST_PROFILE];
-  let names: string[] = [];
+async function targetProfiles(deps: PushDeps, setup: PluginSetup | null): Promise<{ profiles: string[]; known: boolean }> {
+  if (TEST_PROFILE_ONLY || deps.profile === TEST_PROFILE) return { profiles: [TEST_PROFILE], known: true };
+  let names: string[] | null = null;
   if (setup?.profiles?.length) names = setup.profiles;
   else {
     let rows = deps.client.getSnapshot?.().profiles ?? [];
-    if (!rows.length && deps.client.refreshProfiles) {
-      try { rows = await deps.client.refreshProfiles(); } catch {}
+    if (rows.length) names = rows.map((row) => row.name);
+    else if (deps.client.refreshProfiles) {
+      try { rows = await deps.client.refreshProfiles(); names = rows.map((row) => row.name); } catch {}
     }
-    names = rows.map((row) => row.name);
   }
-  return [...new Set([deps.profile, 'default', ...names.filter((name) => PROFILE_NAME_RE.test(name))])];
+  return {
+    profiles: [...new Set([deps.profile, 'default', ...(names ?? []).filter((name) => PROFILE_NAME_RE.test(name))])],
+    known: names !== null,
+  };
+}
+
+type PairRead = { pair: PairStatus } | { error: unknown };
+
+async function readPairings(deps: Pick<PushDeps, 'client'>, profiles: string[]): Promise<PairRead[]> {
+  return Promise.all(profiles.map(async (profile) => {
+    try { return { pair: await getPairStatus(deps.client, profile) }; }
+    catch (error) { return { error }; }
+  }));
+}
+
+/** A profile whose operator config pins it to another relay: writing our key there would send it to that relay. */
+function relayLocked(read: PairRead | undefined): boolean {
+  if (!read || !('pair' in read) || !read.pair.pluginInstalled) return false;
+  const { source, relayUrl } = read.pair;
+  return (source === 'config' || source === 'environment') && !!relayUrl && normalizeRelayUrl(relayUrl) !== RELAY_URL;
 }
 
 async function eachLimited<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
@@ -147,16 +167,10 @@ export async function checkPush(deps: PushDeps): Promise<PushStatus> {
   const permission = await deps.device.permission();
   if (creds && permission !== 'granted') return { phase: 'perm', creds };
   const setup = await getPluginSetup(deps.client);
-  const profiles = await targetProfiles(deps, setup);
+  const { profiles, known } = await targetProfiles(deps, setup);
   let installed = 0, missing = 0, failed = 0, paired = 0, mismatch = false;
   let firstError: unknown;
-  const reads = await Promise.all(profiles.map(async (profile) => {
-    try {
-      return { pair: await getPairStatus(deps.client, profile) };
-    } catch (error) {
-      return { error };
-    }
-  }));
+  const reads = await readPairings(deps, profiles);
   for (const read of reads) {
     if ('error' in read) {
       failed++;
@@ -176,7 +190,7 @@ export async function checkPush(deps: PushDeps): Promise<PushStatus> {
   }
   if (creds) {
     if (paired > 0) {
-      return { phase: 'ok', creds, server: { pluginVersion: setup?.pluginVersion ?? null, paired, total: profiles.length } };
+      return { phase: 'ok', creds, ...(known ? { server: { pluginVersion: setup?.pluginVersion ?? null, paired, total: profiles.length } } : {}) };
     }
     if (failed === profiles.length) return { phase: 'ok', creds }; // offline: local creds are all we know
     if (missing > 0 && installed === 0) return { phase: 'plugin', creds };
@@ -238,9 +252,31 @@ export async function enablePush(deps: PushDeps): Promise<PushStatus> {
   // Signed in elsewhere while asking for permission / the token: send nothing.
   if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
   try {
+    // Read every target profile before any POST: operator-pinned relays must not receive our key, and an existing
+    // key on another profile can be adopted instead of minting a new one.
+    const setup = await getPluginSetup(deps.client);
+    const { profiles, known } = await targetProfiles(deps, setup);
+    if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
+    const reads = await readPairings(deps, profiles);
+    if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
+    const readOf = new Map(profiles.map((profile, index) => [profile, reads[index]]));
+    const primaryRead = readOf.get(deps.profile);
+    if (relayLocked(primaryRead)) return { phase: 'off', creds: own, error: 'relay_mismatch' };
+    // No own key and an unpaired primary: adopt a key another (non-skipped) profile already has.
+    let key = own?.installKey;
+    const primary = primaryRead && 'pair' in primaryRead && primaryRead.pair.pluginInstalled ? primaryRead.pair : null;
+    if (!key && primary && !primary.installId) {
+      const adoptFrom = profiles.find((profile) => {
+        if (profile === deps.profile) return false;
+        const read = readOf.get(profile);
+        return !!read && 'pair' in read && read.pair.pluginInstalled && !relayLocked(read) && !!read.pair.installId;
+      });
+      if (adoptFrom) key = (await pairGateway(deps.client, adoptFrom, relayUrl)).installKey;
+    }
+    if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
     let pair;
     try {
-      pair = await pairGateway(deps.client, deps.profile, relayUrl, own?.installKey);
+      pair = await pairGateway(deps.client, deps.profile, relayUrl, key);
     } catch (e) {
       // Our stored key lost to another pairing on the Gateway: adopt the Gateway's key (never rotate it).
       if (!(e instanceof PushApiError && e.code === 'conflict' && own && !stale())) throw e;
@@ -257,30 +293,33 @@ export async function enablePush(deps: PushDeps): Promise<PushStatus> {
       device_id: deviceId, fcm_token: token, platform: 'android', label: deps.device.label(),
       prefs: relayPrefsOf(deps.prefs().notifications),
     }, { fetchImpl: deps.fetchImpl });
-    if (stored && (stored.relayUrl !== relayUrl || stored.installKey !== pair.installKey)) {
-      await unregisterRelayDevice(stored.relayUrl, stored.installKey, stored.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
-    }
-    // Registering first means a down relay leaves the other profiles as they were.
-    const setup = await getPluginSetup(deps.client);
-    const profiles = await targetProfiles(deps, setup);
-    let paired = profiles.includes(deps.profile) ? 1 : 0;
-    await eachLimited(profiles.filter((profile) => profile !== deps.profile), PROFILE_WRITES, async (profile) => {
-      if (await alignProfile(deps, profile, relayUrl, pair, stale)) paired++;
-    });
+    // Save right after registering: an app killed while aligning the other profiles can still stop or repair.
     const creds: PushCredentials = {
       installKey: pair.installKey, installId: pair.installId, previewKey: pair.previewKey,
       relayUrl, deviceId, registeredAt, profile: deps.profile, origin, username, ...externalIdentity(deps),
     };
+    let persisted = false;
     await localTask(async () => {
       if (stale()) return;
       await deps.store.save(creds);
+      persisted = true;
       if (!stale()) await deps.native.setConfig(creds.previewKey, creds.installId, deps.prefs().pushPreviewEnabled);
     });
     if (stale()) {
-      void unregisterRelayDevice(relayUrl, pair.installKey, deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
+      if (!persisted) void unregisterRelayDevice(relayUrl, pair.installKey, deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
       return { phase: 'off', creds: null, error: 'gateway' };
     }
-    return { phase: 'ok', creds, server: { pluginVersion: setup?.pluginVersion ?? null, paired, total: profiles.length } };
+    if (stored && (stored.relayUrl !== relayUrl || stored.installKey !== pair.installKey)) {
+      await unregisterRelayDevice(stored.relayUrl, stored.installKey, stored.deviceId, { fetchImpl: deps.fetchImpl }).catch(() => {});
+    }
+    let paired = profiles.includes(deps.profile) ? 1 : 0;
+    await eachLimited(profiles.filter((profile) => profile !== deps.profile), PROFILE_WRITES, async (profile) => {
+      const read = readOf.get(profile);
+      if (!read || !('pair' in read) || !read.pair.pluginInstalled || relayLocked(read)) return;
+      if (await alignProfile(deps, profile, relayUrl, pair, stale)) paired++;
+    });
+    if (stale()) return { phase: 'off', creds: null, error: 'gateway' };
+    return { phase: 'ok', creds, ...(known ? { server: { pluginVersion: setup?.pluginVersion ?? null, paired, total: profiles.length } } : {}) };
   } catch (e) {
     const error = codeOf(e);
     if (e instanceof PushApiError && e.code === 'gateway' && e.status === 404) return { phase: 'plugin', creds: own };
@@ -317,27 +356,36 @@ export async function stopPushDevice(deps: DeviceCleanup, automatic?: { keep: st
   return { phase: 'off', creds: null, error };
 }
 
-async function unpairAllProfiles(deps: PushDeps): Promise<PushError | undefined> {
+async function unpairAllProfiles(deps: PushDeps, stale: () => boolean): Promise<PushError | undefined> {
+  if (stale()) return;
   const setup = await getPluginSetup(deps.client);
-  const profiles = await targetProfiles(deps, setup);
+  if (stale()) return;
+  const { profiles } = await targetProfiles(deps, setup);
+  if (stale()) return;
   const errors: (PushError | undefined)[] = profiles.map(() => undefined);
   await eachLimited(profiles.map((profile, index) => ({ profile, index })), PROFILE_WRITES, async ({ profile, index }) => {
+    if (stale()) return;
     let status;
     try {
       status = await getPairStatus(deps.client, profile);
     } catch {}
+    if (stale()) return;
     if (status && (!status.pluginInstalled || !status.paired)) return;
+    if (stale()) return;
     try {
       await unpairGateway(deps.client, profile);
     } catch (e) {
-      errors[index] = codeOf(e);
+      if (!stale()) errors[index] = codeOf(e);
     }
   });
   return errors.find(Boolean);
 }
 
 export async function unpairPushGateway(deps: PushDeps): Promise<PushStatus> {
-  const [status, error] = await Promise.all([stopPushDevice(deps), unpairAllProfiles(deps)]);
+  // stopPushDevice bumps stopGeneration itself, so guard the profile writes on the signed-in identity instead.
+  const origin = deps.origin(), username = deps.username(), account = currentAccount();
+  const stale = () => account !== currentAccount() || origin !== deps.origin() || username !== deps.username();
+  const [status, error] = await Promise.all([stopPushDevice(deps), unpairAllProfiles(deps, stale)]);
   return { ...status, error: error ?? status.error };
 }
 

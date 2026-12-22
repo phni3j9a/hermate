@@ -44,6 +44,14 @@ mock.module('expo-device', () => ({}));
 mock.module('react-native', () => ({ Linking: {}, Alert: {}, Share: {}, AppState: { currentState: 'active' }, Platform: { OS: 'android' }, NativeModules: {
   HermatePushNative: { clearConfig: () => forbidden('push clear'), setPreviewEnabled: () => forbidden('push preview') },
 } }));
+mock.module('react', () => ({
+  useCallback: (fn: unknown) => fn,
+  useEffect: () => {},
+  useMemo: (fn: () => unknown) => fn(),
+  useRef: (v: unknown) => ({ current: v }),
+  useState: (v: unknown) => [v, () => {}],
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+}));
 mock.module('@react-navigation/native', () => ({ useFocusEffect: null }));
 mock.module('../src/hermes/client-context', () => ({ useHermesClient: null, useAuthState: null }));
 mock.module('../src/config/release', () => ({ pushEnabled: true }));
@@ -55,7 +63,7 @@ const { loadPrefs, updatePrefs, getPrefs } = await import('../src/storage/prefs-
 const { readStepUp, setStepUp, stepUp } = await import('../src/features/lock/step-up-auth');
 const { loadLock } = await import('../src/features/lock/lock-store');
 const { clearPushExcept, pushStore, pushNative } = await import('../src/hermes/push/store');
-const { refreshPushSummary, syncPushPrefs, syncBotMutes } = await import('../src/features/notifications/use-push');
+const { refreshPushSummary, syncPushPrefs, syncBotMutes, usePushPaired } = await import('../src/features/notifications/use-push');
 const { sweepCache, saveLocal } = await import('../src/features/artifacts/files');
 
 // Exercise the expired-credentials gate as well as a cold signed-out start. Seed real data *before* counting.
@@ -209,4 +217,27 @@ await Promise.all([logout, enter]);
 assert(!secure.data.has('hermate.auth.v1'));
 assert(exiting.getSnapshot().demo);
 exiting.stopDemo();
+
+// Settings summary counts only creds for the published relay, same as checkPush.
+{
+  const scope = scopeOf({ origin: 'https://gw.example.test', username: 'alice' });
+  await switchAccount(scope, { storage: disk, drafts, sweepCache() {} });
+  const creds = {
+    installKey: 'install-key-0123456789abcdefABCDEF', installId: 'a'.repeat(64), previewKey: 'k',
+    relayUrl: 'https://hermate-push.quarterlambda.com', deviceId: 'hm-1',
+    registeredAt: '2026-12-10T00:00:00.000Z', profile: 'default', origin: 'https://gw.example.test', username: 'alice',
+  };
+  await pushStore.save(creds);
+  refreshPushSummary();
+  await Bun.sleep(0);
+  assert.equal(usePushPaired(), true);
+  await pushStore.save({ ...creds, relayUrl: 'https://old-relay.example.test' });
+  refreshPushSummary();
+  await Bun.sleep(0);
+  assert.equal(usePushPaired(), false);
+  await pushStore.clear();
+  refreshPushSummary();
+  await Bun.sleep(0);
+  assert.equal(usePushPaired(), false);
+}
 console.log('demo mode: streams, history, bots, approvals, reset and zero network / storage calls OK');

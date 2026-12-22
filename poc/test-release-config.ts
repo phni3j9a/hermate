@@ -17,7 +17,7 @@ const platformProjectRoot = join(root, 'project');
 await mkdir(platformProjectRoot);
 const modRequest = { platformProjectRoot };
 const vars = ['HERMATE_UPLOAD_STORE_FILE', 'HERMATE_UPLOAD_STORE_PASSWORD', 'HERMATE_UPLOAD_KEY_ALIAS', 'HERMATE_UPLOAD_KEY_PASSWORD'];
-const envKeys = ['HOME', 'HERMATE_PLAY_RELEASE', 'HERMATE_GOOGLE_SERVICES_FILE', ...vars];
+const envKeys = ['HOME', 'HERMATE_PLAY_RELEASE', 'HERMATE_GOOGLE_SERVICES_FILE', 'EXPO_PUBLIC_HERMATE_RELAY_URL', ...vars];
 const original = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 const restoreEnv = () => {
   for (const [key, value] of Object.entries(original)) {
@@ -33,7 +33,7 @@ try {
   await mkdir(fakeHome, { recursive: true });
   process.env.HOME = fakeHome;
   delete process.env.HERMATE_PLAY_RELEASE;
-  for (const key of ['HERMATE_GOOGLE_SERVICES_FILE', ...vars]) delete process.env[key];
+  for (const key of ['HERMATE_GOOGLE_SERVICES_FILE', 'EXPO_PUBLIC_HERMATE_RELAY_URL', ...vars]) delete process.env[key];
 
   // Normal mode: missing file is silently omitted; the default path is used when it exists.
   assert.equal(build().android.googleServicesFile, undefined);
@@ -43,6 +43,10 @@ try {
   const normal = build();
   assert.deepEqual(normal.extra, { playRelease: false, pushEnabled: true });
   assert.equal(normal.android.googleServicesFile, defaultFile);
+  // Ordinary builds may point at a self-hosted relay.
+  process.env.EXPO_PUBLIC_HERMATE_RELAY_URL = 'https://relay.example.test';
+  assert.equal(build().android.googleServicesFile, defaultFile);
+  delete process.env.EXPO_PUBLIC_HERMATE_RELAY_URL;
   const envFile = join(root, 'env-google-services.json');
   await writeFile(envFile, '{}');
   process.env.HERMATE_GOOGLE_SERVICES_FILE = envFile;
@@ -67,6 +71,11 @@ try {
   process.env.HOME = emptyHome;
   assert.throws(build, /HERMATE_GOOGLE_SERVICES_FILE/);
   process.env.HOME = fakeHome;
+  // Play builds always use the published relay and reject a build-time override.
+  process.env.EXPO_PUBLIC_HERMATE_RELAY_URL = 'https://relay.example.test';
+  assert.throws(build, (error: Error) => error.message.includes('EXPO_PUBLIC_HERMATE_RELAY_URL') &&
+    error.message.includes('Play builds always use the published relay'));
+  delete process.env.EXPO_PUBLIC_HERMATE_RELAY_URL;
   const play = build(); // falls back to the default ~/.config path
   assert.deepEqual(play.extra, { playRelease: true, pushEnabled: true });
   assert.equal(play.android.googleServicesFile, defaultFile);

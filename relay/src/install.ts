@@ -17,6 +17,8 @@ export const DAILY_LIMIT = 500;
 export const MAX_DEVICES = 10;
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
+// FCM's own staleness limit; the app re-registers on every launch.
+const REGISTRATION_TTL_MS = 270 * DAY_MS;
 
 type DeviceRow = {
   device_id: string;
@@ -77,7 +79,9 @@ export class InstallStore {
     const now = Date.now();
     const canSend = body.canSend !== false;
     if (op === 'POST /register') {
-      return replyJson(200, this.register(body as unknown as DeviceInput, now));
+      const outcome = this.register(body as unknown as DeviceInput, now);
+      if (outcome.ok) await this.ensureAlarm(now + REGISTRATION_TTL_MS);
+      return replyJson(200, outcome);
     }
     if (op === 'POST /notify') {
       return replyJson(200, await this.notify(String(body.kind ?? ''), typeof body.eventId === 'string' && body.eventId ? body.eventId : undefined, canSend, now));
@@ -278,9 +282,10 @@ export class InstallStore {
     });
   }
 
-  /** Purges expired events/counters and reports the next expiry (or that the install can be wiped). */
+  /** Purges expired events/counters/devices and reports the next expiry (or that the install can be wiped). */
   private cleanupSync(now: number): { next?: number; wipe: boolean } {
     this.sql.exec('DELETE FROM events WHERE expires_at <= ?', now);
+    this.sql.exec('DELETE FROM devices WHERE updated_at <= ?', new Date(now - REGISTRATION_TTL_MS).toISOString());
     const minuteStart = Math.floor(now / MINUTE_MS) * MINUTE_MS;
     const dayStart = Math.floor(now / DAY_MS) * DAY_MS;
     const rate = this.sql.exec<RateRow>('SELECT minute_start, minute_count, day_start, day_count FROM rate WHERE id = 1').toArray()[0];
@@ -310,6 +315,10 @@ export class InstallStore {
     if (typeof minEvent === 'number') consider(minEvent);
     if (minuteCount > 0) consider(minuteStart + MINUTE_MS);
     if (dayCount > 0) consider(dayStart + DAY_MS);
+    if (devices > 0) {
+      const oldest = this.sql.exec<{ next: string | null }>('SELECT MIN(updated_at) AS next FROM devices').one().next;
+      if (oldest) consider(Date.parse(oldest) + REGISTRATION_TTL_MS);
+    }
     const wipe = devices === 0 && minuteCount === 0 && dayCount === 0 && minEvent === null;
     return { ...(next !== undefined ? { next } : {}), wipe };
   }

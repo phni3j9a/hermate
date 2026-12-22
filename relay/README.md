@@ -15,7 +15,7 @@ Node/Bun の常駐サーバーは無く、Cloudflare Workers 上で動きます�
 
 ## 保存するもの / 保存しないもの
 
-DO に保存するのは、インストールごとの端末情報（`device_id`、FCM token、`platform`、`label`、`prefs`、`registered_at`/`updated_at`）、10 分間のイベント重複判定用の `event_id` と期限、レート制限カウンタ（1 分・1 日）だけです。
+DO に保存するのは、インストールごとの端末情報（`device_id`、FCM token、`platform`、`label`、`prefs`、`registered_at`/`updated_at`）、10 分間のイベント重複判定用の `event_id` と期限、レート制限カウンタ（1 分・1 日）だけです。端末の登録は `updated_at` から 270 日で期限切れになり、アラームで削除されます（アプリは起動のたびに再登録します）。
 
 - install key そのものは保存しません（DO の名前は SHA-256 ハッシュ、状態にも残しません）。
 - 通知の `title` / `body` / `sealed`（暗号化プレビュー）は保存しません。FCM へ渡すだけです。

@@ -1,5 +1,6 @@
 // bun poc/test-push-relay.ts — integration test for relay/ against a local fake OAuth2 + FCM HTTP v1 server.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -846,6 +847,44 @@ const sealed = { v: 1, data: Buffer.from('opaque-ciphertext').toString('base64')
   } finally {
     Date.now = realNow;
   }
+}
+
+// 22. Device registrations expire 270 days after updated_at; register ensures the alarm and cleanup re-arms it.
+{
+  const realNow = Date.now;
+  const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const ttl = 270 * 86_400_000;
+  let fakeNow = base;
+  Date.now = () => fakeNow;
+  try {
+    const key = randomBytes(32).toString('base64url');
+    const id = await installIdFor(key);
+    allKeys.push(key);
+    await register(key, { device_id: 'expire-1', fcm_token: 'tok-good-expire-1' });
+    const st = namespace.state(id);
+    assert.equal(st.alarm, base + ttl, 'register ensures an alarm for the device expiry');
+    fakeNow = base + 1000;
+    await register(key, { device_id: 'expire-2', fcm_token: 'tok-good-expire-2' });
+    assert.equal(st.alarm, base + ttl, 'earlier device expiry stays the next alarm');
+    fakeNow = base + ttl + 1;
+    await namespace.alarm(id);
+    assert.deepEqual(namespace.rows(id, 'devices').map((d) => d.device_id), ['expire-2']);
+    assert.equal(st.alarm, base + 1000 + ttl, 'alarm re-armed for the next device expiry');
+    fakeNow = base + 1000 + ttl + 1;
+    await namespace.alarm(id);
+    assert.deepEqual(namespace.tables(id), [], 'empty install is wiped after its last device expires');
+    assert.equal(st.alarm, null);
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+// Old relay state files stay ignored, and the docs mention the registration expiry.
+{
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const ignored = read('../.gitignore');
+  assert.ok(ignored.includes('relay/state*.json*') && ignored.includes('relay-state*.json*'));
+  assert.match(read('../relay/README.md'), /270 日/);
 }
 
 // 19. Install isolation (devices, dedupe, limits)

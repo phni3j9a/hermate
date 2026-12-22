@@ -42,7 +42,7 @@ npx expo run:android
 
 Firebase プロジェクトの `google-services.json` を `~/.config/hermate/google-services.json` に置くか、`HERMATE_GOOGLE_SERVICES_FILE` でパスを指定します。開発ビルドと個人用の Release APK では、ファイルがなければ通知を受け取れないアプリとしてビルドします。Google Play 用のビルドでは、ファイルがなければエラーで止まります。
 
-自前のリレーを使うときは、`EXPO_PUBLIC_HERMATE_RELAY_URL=https://<リレーのホスト>` を指定してビルドします。リレーと `google-services.json` は同じ Firebase プロジェクトのものにしてください。
+自前のリレーを使うときは、`EXPO_PUBLIC_HERMATE_RELAY_URL=https://<リレーのホスト>` を指定してビルドします。Google Play 用のビルドでは指定できません。リレーと `google-services.json` は同じ Firebase プロジェクトのものにしてください。
 
 ## 個人用の Release APK
 
