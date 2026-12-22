@@ -1,4 +1,4 @@
-// 土台：小さな道具、部品のHTML、画面の行き来、下の帯、重なる紙。
+// 土台：小さなツール、部品のHTML、画面の行き来、下の帯、重なる紙。
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const app = $('#app'), dock = $('#dock'), log = $('#log'), askT = $('#askT');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -56,7 +56,7 @@ const NAMELESS = '新しいサイドチャット';
 const titleOf = (m, i = m.th) => i === 0 ? (m.members ? 'グループチャット' : 'メインチャット') : m.threads[i].title || NAMELESS;
 
 /* ---------- 部品（HTMLの文字列を返す） ---------- */
-let VS = {}; // いま描いている画面が持つ値
+let VS = {}; // 今描いている画面が持つ値
 const bind = (o) => (o.go ? ` data-go="${o.go}"${o.arg !== undefined ? ` data-arg="${esc(o.arg)}"` : ''}` : '') + (o.do ? ` data-do="${o.do}"` : '') + (o.x !== undefined ? ` data-x="${esc(o.x)}"` : '') + (o.set ? ` data-set="${esc(o.set)}"` : '') + (o.copy ? ` data-copy="${esc(o.copy)}"` : '');
 const row = (t, o = {}) => { const tap = o.go || o.do || o.set || o.copy, tag = tap ? 'button' : 'div'; return `<${tag} class="r ${o.c || ''}${o.danger ? ' danger' : ''}"${bind(o)}${o.off ? ' disabled' : ''}${o.on !== undefined ? ` aria-pressed="${!!o.on}"` : ''}${o.aria ? ` aria-label="${esc(o.aria)}"` : ''}>${o.lead ? `<span class="rl0">${o.lead}</span>` : o.i ? `<span class="rl0">${ico(I[o.i], 23)}</span>` : ''}<span class="rt"><span>${o.th || esc(t)}</span>${o.s || o.sh ? `<small>${o.sh || esc(o.s)}</small>` : ''}</span>${o.r !== undefined || o.rh ? `<span class="rr">${o.rh || esc(o.r)}</span>` : ''}${o.on ? ico(I.ok, 20, 2.8) : tap && o.chev !== false && o.on === undefined ? ico(I.go, 18) : ''}</${tag}>`; };
 const rows = (...r) => `<div class="rows">${r.flat(3).filter(Boolean).join('')}</div>`;
@@ -126,8 +126,8 @@ function setMe(m) { app.style.setProperty('--me', m ? m.color : '#ffcb3d'); }
 
 /* ---------- 画面の行き来 ---------- */
 const ROOTS = {
-  home: { n: 'なかま', i: 'mates' }, today: { n: 'きょう', i: 'today' }, board: { n: 'しごと', i: 'board' }, inbox: { n: '届いた', i: 'inbox', page: 'inbox' }, connect: { n: 'つなぐ', i: 'link', page: 'connect' },
-  limits: { n: '残り', i: 'gauge', page: 'limits' }, setup: { n: '設定', i: 'gear', page: 'setup' }, tools: { n: 'どうぐ', i: 'tools' },
+  home: { n: 'チーム', i: 'mates' }, today: { n: '今日', i: 'today' }, board: { n: 'タスク', i: 'board' }, inbox: { n: '受信', i: 'inbox', page: 'inbox' }, connect: { n: '連携', i: 'link', page: 'connect' },
+  limits: { n: '利用枠', i: 'gauge', page: 'limits' }, setup: { n: '設定', i: 'gear', page: 'setup' }, tools: { n: '管理', i: 'tools' },
 };
 const hist = [];
 const DOCKS = { home: 'tabs', today: 'tabs', board: 'tabs', tools: 'tabs', chat: 'chat' };
@@ -142,7 +142,7 @@ function toRoot(name, keep) {
   if (r.page) openPage(r.page, undefined, { root: true }); else show(name);
   if (!keep) try { history.replaceState(null, '', '#' + name); } catch {}
 }
-/** いまの場所へ戻る手順をしまっておく。 */
+/** 今の場所へ戻るスキルをしまっておく。 */
 function here() {
   const s = S.scr, m = S.m; if (s === 'page') { const c = pg.cur; c.y = $('#pageScroll').scrollTop; return () => { pg.cur = c; showPage(-1); }; }
   if (s === 'chat') { const th = m.th; return () => { m.th = th; openChat(m, true); }; } if (s === 'self') return () => openSelf(m, true); if (s === 'live') return () => openLive(m, true); if (s === 'web') return () => openWeb(m, true); if (s === 'mem') return () => openMem(m, true); if (s === 'gate') { const k = gate.k; return () => openGate(k); }
@@ -160,7 +160,7 @@ function openPage(id, arg, o = {}) {
   if (id && !o.root) try { history.replaceState(null, '', '#' + id); } catch {}
 }
 function showPage(dir) {
-  const c = pg.cur; c.who = [val(c.p.who, c) ?? []].flat().map((w) => typeof w === 'string' ? w === 'all' ? null : by(w) : w).filter(Boolean); c.all = val(c.p.who, c) === 'all';
+  const c = pg.cur; c.who = [val(c.p.who, c) ?? []].flat().map((w) => typeof w === 'string' ? w === 'all' ? null : by(w) : w).filter(Boolean);
   for (const q of mates) { q.e.t = 0; q.z = 0; } S.m = c.who.length === 1 ? c.who[0] : null; setMe(S.m || c.who[0]); if (S.m) S.m.z = 9;
   show('page'); drawPage(); pageS.scrollTop = c.y; pageBar();
   const s = $('#pageSlab'); if (!calm.matches) s.animate(dir < 0 ? [{ transform: 'translateY(-14px)', opacity: .4 }, { transform: 'none', opacity: 1 }] : [{ transform: 'translateY(90px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: dir < 0 ? 260 : 420, easing: 'cubic-bezier(.2,.9,.25,1)' });
@@ -169,11 +169,11 @@ function drawPage() {
   const c = pg.cur, p = c.p, s = $('#pageSlab'); if (!c || S.scr !== 'page') return; VS = c.v;
   const f = document.activeElement, fid = s.contains(f) ? f.id : null, sel = fid ? f.selectionStart : 0, hs = $$('.hs', s).map((n) => n.scrollLeft);
   $('#pageBar').innerHTML = `${c.root ? '<span></span>' : `<button class="round" data-do="back" aria-label="${esc(val(p.backLabel, c) || '戻る')}">${ico(I[p.close ? 'x' : 'back'], 26)}</button>`}<b>${esc(val(p.t, c))}</b><span class="pr">${val(p.right, c) || ''}</span>`;
-  const n = c.all ? 0 : c.who.length; $('#pageHead').innerHTML = `<h2>${phrase(val(p.t, c))}</h2>${p.s ? `<p>${phrase(val(p.s, c) || '')}</p>` : ''}`; $('#pageHead').style.paddingRight = `${n ? 30 + n * 58 : 22}px`; $('#pageHead').classList.toggle('lined', c.all);
+  const n = c.who.length; $('#pageHead').innerHTML = `<h2>${phrase(val(p.t, c))}</h2>${p.s ? `<p>${phrase(val(p.s, c) || '')}</p>` : ''}`; $('#pageHead').classList.toggle('calm', !n); $('#pageHead').style.paddingRight = `${n ? 30 + n * 58 : 22}px`;
   let b = ''; if (S.test && p.write !== false) b += notice('テストモードです。表示だけで、書き込みは止めています。', { i: 'lock' });
-  if (p.data !== false && S.view === 'off') b += notice('サーバーにつながっていません。前回の内容を表示しています。', { i: 'warn', t: '再接続', do: 'reconnect' });
+  if (p.data !== false && S.view === 'off') b += notice('サーバーに接続していません。前回の内容を表示しています。', { i: 'warn', t: '再接続', do: 'reconnect' });
   if (p.data !== false && S.view === 'load') b += '<div class="loading" role="status"><i><u></u></i><span>読み込んでいます</span></div>' + '<div class="ghosts"><i></i><i></i><i></i><i></i></div>';
-  else if (p.data !== false && S.view === 'err') b += blank('読み込めませんでした', '接続を確かめて、もう一度お試しください。', btn('もう一度試す', { do: 'reconnect', i: 'redo' }));
+  else if (p.data !== false && S.view === 'err') b += blank('読み込めませんでした', '接続を確認して、もう一度お試しください。', btn('再試行', { do: 'reconnect', i: 'redo' }));
   else if (p.empty && S.view === 'empty') { const e = val(p.empty, c); b += blank(e[0], e[1], e[2] || ''); } else b += p.body(c);
   s.innerHTML = b; $$('.hs', s).forEach((n, i) => { n.scrollLeft = hs[i] || 0; });
   const a = S.view === 'load' || S.view === 'err' ? null : val(p.act, c), D = $('.actb'); if (a) { D.innerHTML = `${a.alt ? `<button class="alt"${bind(a.alt)}>${esc(a.alt.t)}</button>` : ''}<button class="main"${bind(a)}${a.off ? ' disabled' : ''}>${a.i ? ico(I[a.i], 22, 2.5) : ''}${esc(a.t)}</button>`; setDock('act'); } else setDock(c.root ? 'tabs' : 'none');
@@ -189,7 +189,7 @@ function setView(v) { S.view = v; app.dataset.view = v; for (const m of mates) i
 const lineUp = (y, dt, list = mates.filter((m) => !m.away)) => { const n = list.length; list.forEach((m, i) => { const R = n > 9 ? 26 : 34 + (i % 3) * 5; toward(m, 38 + (world.W - 76) * (n > 1 ? i / (n - 1) : .5), y - R * .2 + (i % 2) * 7, R, dt, 130, 17); m.eyeUp.t = .95; m.eyeK.t = 1; }); };
 const page = {
   tick(dt) {
-    const c = pg.cur, a = app.getBoundingClientRect(), y = $('#pageSlab').getBoundingClientRect().top - a.top; if (!c) return; if (c.all) { lineUp(y, dt); return; }
+    const c = pg.cur, a = app.getBoundingClientRect(), y = $('#pageSlab').getBoundingClientRect().top - a.top; if (!c) return;
     const f = document.activeElement, r = f && $('#pageSlab').contains(f) && f.matches('input,textarea') ? f.getBoundingClientRect() : null;
     for (const m of mates) {
       const i = c.who.indexOf(m); if (i < 0) { toward(m, m.x < world.W / 2 ? -110 : world.W + 110, clamp(m.y, 120, world.H - 60), 36, dt, 60, 14); continue; }
@@ -202,14 +202,14 @@ const page = {
 /* ---------- 下の帯 ---------- */
 let sayT; function say(t) { const b = $('#say'); b.textContent = t; b.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => b.classList.remove('on'), 2600); }
 function drawTabs() {
-  const T = [...V.tabs, 'tools']; $('.tabs').dataset.n = T.length; $('.tabs').innerHTML = T.map((t) => `<button data-t="${t}">${ico(I[ROOTS[t].i], 24, 2.2)}<span>${ROOTS[t].n}</span></button>`).join('') + '<button class="askb" id="askb">頼む</button>';
+  const T = [...V.tabs, 'tools']; $('.tabs').dataset.n = T.length; $('.tabs').innerHTML = T.map((t) => `<button data-t="${t}">${ico(I[ROOTS[t].i], 24, 2.2)}<span>${ROOTS[t].n}</span></button>`).join('') + '<button class="askb" id="askb">依頼</button>';
   $$('.tabs button[data-t]').forEach((b) => { b.onclick = () => { buzz(5); if (S.root !== b.dataset.t || S.scr !== b.dataset.t || hist.length) toRoot(b.dataset.t); else if (b.dataset.t === 'home') SC.home.top?.(); }; }); $('#askb').onclick = () => startAsk(); markTabs();
 }
 function markTabs() { $$('.tabs button[data-t]').forEach((b) => b.dataset.t === S.root ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); const n = mates.some((m) => m.state === 'wait'), h = $('.tabs [data-t=inbox]'); h?.classList.toggle('dot', n); }
 function setDock(mode) {
   if (dock.dataset.mode === mode && mode !== 'chat') return; dock.dataset.mode = mode; if (mode !== 'ask') $('#hits').hidden = true;
-  $('#askL').innerHTML = ico(mode === 'ask' ? I.x : I.plus); $('#askL').setAttribute('aria-label', mode === 'ask' ? 'やめる' : '添付する');
-  if (mode === 'chat' && S.m) dockChat(); if (mode === 'ask') { askT.placeholder = '頼むこと、探すことを書く'; }
+  $('#askL').innerHTML = ico(mode === 'ask' ? I.x : I.plus); $('#askL').setAttribute('aria-label', mode === 'ask' ? 'キャンセル' : '添付する');
+  if (mode === 'chat' && S.m) dockChat(); if (mode === 'ask') { askT.placeholder = '依頼や検索したいことを入力'; }
 }
 
 /* ---------- 重なる紙（シート） ---------- */
@@ -224,8 +224,8 @@ wire(sh, () => SX);
 shade.onclick = () => { closeSheet(); closeSide(); };
 { let y0 = null; sh.addEventListener('pointerdown', (e) => { y0 = sh.scrollTop < 1 && e.clientY - sh.getBoundingClientRect().top < 40 ? e.clientY : null; }); sh.addEventListener('pointermove', (e) => { if (y0 !== null) { sh.style.transition = 'none'; sh.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; } }); const up = (e) => { if (y0 === null) return; const d = e.clientY - y0; y0 = null; sh.style.transition = sh.style.transform = ''; if (d > 80) closeSheet(); }; sh.addEventListener('pointerup', up); sh.addEventListener('pointercancel', up); }
 /** 取り消しにくい操作の確認。 */
-const sure = (t, d, yes, go, o = {}) => sheet(`${o.face ? `<div class="shface">${o.face}</div>` : ''}<h2>${phrase(t)}</h2><p class="d">${d}</p>${o.more || ''}<div class="acts"><button class="obtn" data-do="close">${o.no || 'やめる'}</button><button class="ibtn ${o.danger === false ? '' : 'danger'}" style="flex:1" data-do="yes">${esc(yes)}</button></div>`, { yes: (x, c) => { closeSheet(); go(c); }, ...o.on }, o.v);
+const sure = (t, d, yes, go, o = {}) => sheet(`${o.face ? `<div class="shface">${o.face}</div>` : ''}<h2>${phrase(t)}</h2><p class="d">${d}</p>${o.more || ''}<div class="acts"><button class="obtn" data-do="close">${o.no || 'キャンセル'}</button><button class="ibtn ${o.danger === false ? '' : 'danger'}" style="flex:1" data-do="yes">${esc(yes)}</button></div>`, { yes: (x, c) => { closeSheet(); go(c); }, ...o.on }, o.v);
 /** 項目を並べたメニュー。 items: [文字, アイコン, 動き, {danger, s, off, on}] */
 const menu = (t, items, o = {}) => sheet(`<div class="shhead">${o.face || ''}<div><h2>${esc(t)}</h2>${o.s ? `<p class="sub">${esc(o.s)}</p>` : ''}</div></div>${rows(items.filter(Boolean).map((q, i) => row(q[0], { i: q[1], do: 'pick', x: i, chev: false, ...q[3], ...(q[3]?.on === false ? { on: undefined } : {}) })))}`, { pick: (i, c, b) => { const q = items.filter(Boolean)[i]; if (q[3]?.keep) { q[2](); return; } closeSheet(); q[2](); } });
 /** 大事な操作の前の本人確認。 */
-const verify = (what, go) => { if (!V.bio) { go(); return; } sheet(`<div class="bio"><button class="finger" data-do="ok" aria-label="指紋で確認する"><svg viewBox="0 0 64 64" width="76" height="76" fill="none" stroke="currentColor" stroke-width="3.400" stroke-linecap="round" aria-hidden="true"><path d="M14 27c2-11 10-17 18-17s16 6 18 17M12 40c2-4 3-7 3-11a17 17 0 0 1 34 0c0 6 0 10-1 15M20 48c3-6 4-12 4-19a8 8 0 0 1 16 0c0 10-1 17-3 24M28 54c3-7 4-15 4-25"/></svg></button><h2>本人確認</h2><p class="d">${esc(what)}</p></div><div class="acts"><button class="obtn" data-do="close" style="flex:1">やめる</button><button class="obtn" data-do="ok" style="flex:1">PINを使う</button></div>`, { ok: async () => { $('.finger', sh)?.classList.add('ok'); buzz(18); await wait(calm.matches ? 10 : 420); closeSheet(); go(); } }); };
+const verify = (what, go) => { if (!V.bio) { go(); return; } sheet(`<div class="bio"><button class="finger" data-do="ok" aria-label="指紋で確認する"><svg viewBox="0 0 64 64" width="76" height="76" fill="none" stroke="currentColor" stroke-width="3.400" stroke-linecap="round" aria-hidden="true"><path d="M14 27c2-11 10-17 18-17s16 6 18 17M12 40c2-4 3-7 3-11a17 17 0 0 1 34 0c0 6 0 10-1 15M20 48c3-6 4-12 4-19a8 8 0 0 1 16 0c0 10-1 17-3 24M28 54c3-7 4-15 4-25"/></svg></button><h2>本人確認</h2><p class="d">${esc(what)}</p></div><div class="acts"><button class="obtn" data-do="close" style="flex:1">キャンセル</button><button class="obtn" data-do="ok" style="flex:1">PINを使う</button></div>`, { ok: async () => { $('.finger', sh)?.classList.add('ok'); buzz(18); await wait(calm.matches ? 10 : 420); closeSheet(); go(); } }); };

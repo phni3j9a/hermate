@@ -1,4 +1,4 @@
-// なかまの「からだ」。1枚のcanvasに全員を描き続け、画面が変わっても同じ個体が動いて移る。
+// エージェントの「本体」。1枚のcanvasに全員を描き続け、画面が変わっても同じ個体が動いて移る。
 const N = 96, TAU = Math.PI * 2;
 const COS = Float32Array.from({ length: N }, (_, i) => Math.cos(i / N * TAU));
 const SIN = Float32Array.from({ length: N }, (_, i) => Math.sin(i / N * TAU));
@@ -163,7 +163,7 @@ class Mate {
   draw(c) {
     const e = clamp(this.e.x, 0, 1), R = this.R.x; if (R < 3 && e < .01) return;
     const body = mix(this.tint, mix(this.tint, NIGHT, .88), e * world.dark.x);
-    // 影の面は三日月の形。からだの輪郭で切り抜く
+    // 影の面は三日月の形。本体の輪郭で切り抜く
     const shade = mix(body, [90, 40, 20], .13 * (1 - e));
     c.save(); this.path(c); c.fillStyle = css(shade); c.fill();
     if (e < .98) { c.clip(); const o = R * .085 * (1 - e); this.path(c, -o, -o * 1.25); c.fillStyle = css(body); c.fill(); }

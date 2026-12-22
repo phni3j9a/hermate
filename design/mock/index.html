@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Hermate 新デザイン</title>
-<meta name="claude:search" content="Hermate モバイルアプリの全機能を新しい UI/UX で触れる、操作できるモック。目のついた色とりどりのなかま（AI エージェント）が画面で押し合い、触ると体が広がって会話になる。サインイン、会話、承認、画面の引き継ぎ、記憶の地図、ルーティン、しごと、つながり、金庫、設定までを、いまのアプリの場所と対応づけた全機能マップからたどれる。">
+<meta name="claude:search" content="Hermate モバイルアプリの全機能を新しい UI/UX で触れる、操作できるモック。目のついた色とりどりの AI エージェントが画面で押し合い、触るとそのまま会話に広がる。サインイン、会話、承認、画面の引き継ぎ、記憶の地図、ルーティン、タスク、連携、保管庫、設定までを、現在のアプリの場所と対応づけた全機能マップからたどれる。">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,7 +16,7 @@
   <button id="strip" aria-label="全機能マップを開く"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.500 9.500 4l5 2.500L20 4v13.500L14.500 20l-5-2.500L4 20V6.500ZM9.500 4v13.500M14.500 6.500V20"/></svg><b id="stripT">全機能マップ</b><i id="stripS"></i></button>
   <section id="about" aria-label="このモックの案内">
     <header><h1>Hermate</h1><button class="round" id="mapX" aria-label="案内を閉じる"></button></header>
-    <p class="lead">いまのアプリの全機能を、新しいデザインで触れるモックです。</p>
+    <p class="lead">現在のアプリの全機能を、新しいデザインで操作できるモックです。</p>
     <dl class="stuff">
       <div><dt><i class="s-col"></i>色</dt><dd>エージェント</dd></div>
       <div><dt><i class="s-pap"></i>紙</dt><dd>渡されたもの</dd></div>
@@ -33,18 +33,18 @@
 
     <div id="flag" role="status" hidden></div>
 
-    <section class="scr" id="s-home" aria-label="なかま">
+    <section class="scr" id="s-home" aria-label="エージェント">
       <header class="top"><p id="date"></p><h2 id="headline"></h2><div id="homePills" hidden></div></header>
-      <div class="hbtns"><button class="round hbtn" id="h-list"></button><button class="round hbtn" id="h-inbox"></button><button class="round hbtn" id="b-new" aria-label="増やす"></button></div>
+      <div class="hbtns"><button class="round hbtn" id="h-list"></button><button class="round hbtn" id="h-inbox"></button><button class="round hbtn" id="b-new" aria-label="追加"></button></div>
       <div id="labels"></div>
       <div id="homeList" class="scroll" hidden></div>
       <div id="homeBlank" hidden></div>
       <div id="hits" class="paper" hidden></div>
     </section>
 
-    <section class="scr" id="s-today" aria-label="きょう">
+    <section class="scr" id="s-today" aria-label="今日">
       <header class="top tdtop"><p id="tdWhen"></p>
-        <div class="tdbtn"><button id="b-now">いまに戻る</button><button class="round" id="b-list" aria-label="一覧で見る" aria-pressed="false"></button><button class="round" id="b-addr" aria-label="ルーティンを作る"></button></div>
+        <div class="tdbtn"><button id="b-now">現在に戻る</button><button class="round" id="b-list" aria-label="リスト表示" aria-pressed="false"></button><button class="round" id="b-addr" aria-label="ルーティンを作成"></button></div>
         <div class="clock"><button class="step" id="b-prev" aria-label="前の予定"></button><strong id="clock"></strong><button class="step" id="b-next" aria-label="次の予定"></button></div>
       </header>
       <article class="paper" id="tdCard"></article>
@@ -52,16 +52,16 @@
       <div id="tdBlank" hidden></div>
     </section>
 
-    <section class="scr" id="s-board" aria-label="しごと">
-      <header class="top"><div class="bdtop"><button id="bdName" data-do="boards" aria-label="ボードを切り替える"></button><button class="round" id="b-bdFind" data-do="find" aria-label="探す・絞り込む"></button><button class="round" id="b-bdNew" data-do="new" aria-label="しごとを書く"></button><button class="round" id="b-bdMore" data-do="more" aria-label="ボードの操作"></button></div>
-        <div id="pileTabs" role="tablist" aria-label="しごとの山"></div><div id="bdFil" hidden></div></header>
+    <section class="scr" id="s-board" aria-label="タスク">
+      <header class="top"><div class="bdtop"><button id="bdName" data-do="boards" aria-label="ボードを切り替える"></button><button class="round" id="b-bdFind" data-do="find" aria-label="検索と絞り込み"></button><button class="round" id="b-bdNew" data-do="new" aria-label="タスクを作成"></button><button class="round" id="b-bdMore" data-do="more" aria-label="ボードの操作"></button></div>
+        <div id="pileTabs" role="tablist" aria-label="タスクの列"></div><div id="bdFil" hidden></div></header>
       <div id="piles"></div>
       <div id="bdBlank" hidden></div>
     </section>
 
-    <section class="scr" id="s-tools" aria-label="どうぐ">
+    <section class="scr" id="s-tools" aria-label="管理">
       <div class="scroll" id="toolScroll">
-        <header class="top"><h2>どうぐ</h2><p>みんなで使うもの</p></header>
+        <header class="top"><h2>管理</h2><p>共有</p></header>
         <div class="paper slab" id="toolSlab"></div>
       </div>
     </section>
@@ -70,7 +70,7 @@
       <header id="chatTop">
         <button class="round" id="b-back" aria-label="戻る"></button>
         <button id="b-eye"></button>
-        <button class="round" id="b-threads" aria-label="ほかの会話"></button>
+        <button class="round" id="b-threads" aria-label="他の会話"></button>
         <button id="who"></button><button id="whoSub"></button>
       </header>
       <div id="log" class="scroll" role="log" aria-live="polite"></div>
@@ -95,27 +95,27 @@
     </section>
 
     <section class="scr" id="s-self" aria-label="プロフィール">
-      <button class="round" id="b-selfBack" aria-label="戻る"></button><button class="round" id="b-selfMore" aria-label="このなかまの操作"></button>
+      <button class="round" id="b-selfBack" aria-label="戻る"></button><button class="round" id="b-selfMore" aria-label="このエージェントの操作"></button>
       <div class="paper slab scroll" id="selfSlab"></div>
     </section>
 
-    <section class="scr" id="s-new" aria-label="なかまを増やす">
-      <button class="round" id="b-newBack" aria-label="やめる"></button>
-      <canvas id="draw" aria-label="ここに指でかたちを描く"></canvas>
-      <div id="newText"><h2>ひと筆で、なかまを描く</h2><p>どんなかたちでも大丈夫です。指を離すと目をさまします。</p></div>
-      <button id="b-newPick" class="obtn">描かずに、かたちをまかせる</button>
+    <section class="scr" id="s-new" aria-label="エージェントを追加">
+      <button class="round" id="b-newBack" aria-label="キャンセル"></button>
+      <canvas id="draw" aria-label="ここに指で形を描く"></canvas>
+      <div id="newText"><h2>一筆で、エージェントを描く</h2><p>どんな形でも構いません。指を離すと動きます。</p></div>
+      <button id="b-newPick" class="obtn">描かずに自動で作成</button>
       <form id="newForm" class="scroll" hidden></form>
     </section>
 
     <section class="scr" id="s-mem" aria-label="記憶">
       <canvas id="stars" aria-hidden="true"></canvas>
-      <header id="memTop"><button class="round" id="b-memBack" aria-label="目の外に戻る"></button><h2 id="memTitle"></h2><button class="round" id="b-memList" aria-label="一覧で見る"></button><button class="round" id="b-memMore" aria-label="地図の操作"></button></header>
+      <header id="memTop"><button class="round" id="b-memBack" aria-label="会話に戻る"></button><h2 id="memTitle"></h2><button class="round" id="b-memList" aria-label="リスト表示"></button><button class="round" id="b-memMore" aria-label="地図の操作"></button></header>
       <div id="memNodes"></div>
       <div id="memBlank" hidden></div>
       <div id="memFoot">
         <article class="paper" id="memCard" hidden></article>
-        <ul id="memKey"><li><i class="k-skill"></i>身につけた手順</li><li><i class="k-mem"></i>仕事の記憶</li><li><i class="k-you"></i>あなたについて</li></ul>
-        <div class="era"><button class="round" id="b-memPlay" aria-label="育つようすを再生"></button><input type="range" id="memTime" min="0" max="100" value="100" aria-label="いつまでの記憶を見るか"><output id="memOut">今日</output></div>
+        <ul id="memKey"><li><i class="k-skill"></i>習得したスキル</li><li><i class="k-mem"></i>仕事の記憶</li><li><i class="k-you"></i>ユーザー情報</li></ul>
+        <div class="era"><button class="round" id="b-memPlay" aria-label="記憶の推移を再生"></button><input type="range" id="memTime" min="0" max="100" value="100" aria-label="表示する記憶の期間"><output id="memOut">今日</output></div>
       </div>
     </section>
 
@@ -129,12 +129,12 @@
       <nav class="tabs" aria-label="メイン"></nav>
       <form class="ask"><button type="button" id="askL"></button><div class="fld"><div id="chips"></div><textarea id="askT" rows="1" aria-label="メッセージ" enterkeyhint="send"></textarea></div><button type="submit" id="askS" aria-label="送る"></button></form>
       <div class="dict"></div>
-      <div class="find"><input id="findQ" type="search" placeholder="この会話を探す" aria-label="この会話を探す" autocomplete="off"><span id="findN" role="status"></span><button type="button" id="findU" aria-label="前の一致"></button><button type="button" id="findD" aria-label="次の一致"></button><button type="button" id="findX" aria-label="探すのをやめる"></button></div>
+      <div class="find"><input id="findQ" type="search" placeholder="この会話を検索" aria-label="この会話を検索" autocomplete="off"><span id="findN" role="status"></span><button type="button" id="findU" aria-label="前の一致"></button><button type="button" id="findD" aria-label="次の一致"></button><button type="button" id="findX" aria-label="検索を終了"></button></div>
       <div class="actb"></div>
       <div class="drop" aria-hidden="true"></div>
     </div>
     <div id="shade"></div>
-    <aside id="side" class="paper" role="dialog" aria-modal="true" aria-label="会話の棚" hidden></aside>
+    <aside id="side" class="paper" role="dialog" aria-modal="true" aria-label="会話の一覧" hidden></aside>
     <div id="sheet" class="paper" role="dialog" aria-modal="true" hidden></div>
     <div id="say" role="status"></div>
   </div></div>

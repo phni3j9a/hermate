@@ -24,7 +24,7 @@ const Mem = {
     const byId = new Map(this.nodes.filter((n) => n.id).map((n) => [n.id, n]));
     this.links = this.nodes.flatMap((n) => (n.to || []).map((id) => byId.get(id)).filter(Boolean).map((q) => [n, q]));
     this.box.replaceChildren(...this.nodes.map((n) => {
-      const b = document.createElement('button'); b.setAttribute('aria-label', `${n.k === 'skill' ? '手順' : '記憶'}、${n.name || n.t}`); b.onclick = () => this.select(n); n.el = b; return b;
+      const b = document.createElement('button'); b.setAttribute('aria-label', `${n.k === 'skill' ? 'スキル' : '記憶'}、${n.name || n.t}`); b.onclick = () => this.select(n); n.el = b; return b;
     }));
     this.core = new Mate({ ...m, src: m.src, state: 'idle' }); this.core.R.set(21); this.core.eyeUp.set(0); this.core.eyeK.set(1.15); this.core.r.fill(21);
   },

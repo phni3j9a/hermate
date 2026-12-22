@@ -15,12 +15,12 @@ setInterval(() => {
   if (mech.q.length) return;
   m.busy = false;
   if (k) { k.p = 3; if (k.stage === 'running') setStage(k, 'done', true); }
-  const t = m.threads.find((x) => x.msgs.some((q) => q.log)) || m.threads[0], a = { a: '点検が終わりました。ファン、温度、結露のどれも正常です。今夜の観測はこのまま始められます。', ts: hm(nowH()) };
+  const t = m.threads.find((x) => x.msgs.some((q) => q.log)) || m.threads[0], a = { a: '点検が完了しました。ファン、温度、結露はいずれも正常です。今夜の観測は予定どおり開始できます。', ts: hm(nowH()) };
   t.msgs.push(a);
   const h = live(m) && thread(m) === t;
   if (h) { addMsg(m, a); refoot(); dockTyping(askT.value.trim()); }
-  m.state = h ? 'idle' : 'news'; m.line = m.after = '冷却点検が終わりました'; m.smile(2); m.boing(240);
-  if (!h && S.scr !== 'home') say('整備士の点検が終わりました');
+  m.state = h ? 'idle' : 'news'; m.line = m.after = '冷却点検が完了しました'; m.smile(2); m.boing(240);
+  if (!h && S.scr !== 'home') say('整備士の点検が完了しました');
   refresh();
 }, 3400);
 by('research').busy = by('mech').busy = true;
