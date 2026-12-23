@@ -1,7 +1,7 @@
 # Hermate のロゴ
 
 上の青と下の珊瑚に押されて、体が「H」になった白い顔です。青と珊瑚はエージェントの色で、形も色も新デザインのモック（`design/mock`）に合わせています。
-アプリ本体の `assets/` と `app.json` はまだ差し替えていません。
+アプリ本体の `assets/` と `app.json` にも、この一式を入れています。
 
 - くぼみ、目、青と珊瑚の境目は、どれも同じ 7° に傾けています。
 - 白い顔が背景に溶けないよう、アイコンでは四方に必ず地の色を残します。
@@ -33,13 +33,15 @@
 起動画面の背景は、アプリの背景と同じ `#FAFAFA`（ライト）と `#282C34`（ダーク）です。
 エージェントの色の上に置くときは `*-ink` を使います。
 
-## アプリに入れるとき
+## アプリとの対応
 
-`png/` の同名ファイルを `assets/` に置き、`app.json` を1か所だけ変えます。起動画面の背景色（`#FAFAFA` / `#282C34`）は今の設定と同じです。
+次の7枚は `png/` と `assets/` で同じファイルです。作り直したら `assets/` にも写します。
 
-- 置き換える: `icon` `adaptive-icon-foreground` `adaptive-icon-monochrome` `notification-icon` `splash-icon-light` `splash-icon-dark`
-- 足す: `adaptive-icon-background` を置き、`android.adaptiveIcon` に `"backgroundImage": "./assets/adaptive-icon-background.png"` を加える（`backgroundColor` より優先される）
-- iOS 版を出すときに足す: `ios.icon` に `light`（`icon`）、`dark`（`icon-dark`）、`tinted`（`icon-tinted`）を指定する
+`icon` `adaptive-icon-background` `adaptive-icon-foreground` `adaptive-icon-monochrome` `notification-icon` `splash-icon-light` `splash-icon-dark`
+
+- Android のアイコンの地は `android.adaptiveIcon.backgroundImage` で指定しています（`backgroundColor` より優先される）。
+- iOS 版を出すときは、`ios.icon` に `light`（`icon`）、`dark`（`icon-dark`）、`tinted`（`icon-tinted`）を足します。
+- アイコンと起動画面はネイティブ側の画像なので、変えたらアプリのビルドし直しが必要です。
 
 ## 作り直す
 
