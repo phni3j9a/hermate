@@ -45,7 +45,7 @@ const Mem = {
     this.cyy = lerp(this.cyy || H * .44, this.sel ? H * .37 : H * .44, ease(6, dt));
     if (!this.held) { this.yaw += (calm.matches ? 0 : this.vy) * dt; this.vy = lerp(this.vy, this.sel ? 0 : .1, ease(1.6, dt)); }
     this.cutS.t = this.cut; const cut = this.cutS.step(dt);
-    c.fillStyle = '#100e14'; c.fillRect(0, 0, W, H);
+    c.fillStyle = '#1b1e24'; c.fillRect(0, 0, W, H);
     for (const [x, y, r, p] of this.dust) { const q = ((x + this.yaw * .05 * r) % 1 + 1) % 1; c.globalAlpha = .35 + .3 * Math.sin(t * .8 + p); c.fillStyle = '#fff'; c.beginPath(); c.arc(q * W, y * H, r, 0, TAU); c.fill(); }
     c.globalAlpha = 1;
     // 年輪
@@ -59,14 +59,14 @@ const Mem = {
       if (free(S.t) < 21) S.t = [0, .22, -.22, .42, -.42, .62, -.62].find((o) => free(o) > 27) ?? S.t;
       const front = spot(S.step(dt));
       c.font = '700 13px "LINE Seed JP", sans-serif'; c.textAlign = 'center'; const w = c.measureText(name).width;
-      c.fillStyle = '#100e14'; c.fillRect(front.x - w / 2 - 6, front.y - 9, w + 12, 18); c.fillStyle = `rgba(246,242,235,${lit ? .8 : .45})`; c.fillText(name, front.x, front.y + 4.5);
+      c.fillStyle = '#1b1e24'; c.fillRect(front.x - w / 2 - 6, front.y - 9, w + 12, 18); c.fillStyle = `rgba(220,223,228,${lit ? .8 : .45})`; c.fillText(name, front.x, front.y + 4.5);
     }
     const sel = this.sel, kin = new Set(); if (sel) { kin.add(sel); for (const [a, b] of this.links) { if (a === sel) kin.add(b); if (b === sel) kin.add(a); } }
     for (const n of this.nodes) { n.show.t = n.days >= cut - .5 ? 1 : 0; n.show.step(dt); n.p = this.proj(Math.cos(n.a) * n.r, n.y + (calm.matches ? 0 : Math.sin(t * .9 + n.a) * 2), Math.sin(n.a) * n.r); n.el.style.transform = `translate(${n.p.x}px,${n.p.y}px)`; n.el.hidden = n.show.x < .5; }
     for (const [a, b] of this.links) {
       const s = Math.min(a.show.x, b.show.x); if (s < .05) continue; const hot = sel && (a === sel || b === sel);
       c.beginPath(); c.moveTo(a.p.x, a.p.y); c.quadraticCurveTo((a.p.x + b.p.x) / 2, (a.p.y + b.p.y) / 2 - 26, b.p.x, b.p.y);
-      c.strokeStyle = hot ? css(this.rgb, .95) : `rgba(246,242,235,${(sel ? .1 : .26) * s})`; c.lineWidth = hot ? 2.4 : 1.2; c.stroke();
+      c.strokeStyle = hot ? css(this.rgb, .95) : `rgba(220,223,228,${(sel ? .1 : .26) * s})`; c.lineWidth = hot ? 2.4 : 1.2; c.stroke();
     }
     const core = this.core, cp = this.proj(0, 0, 0); core.x = cp.x; core.y = cp.y; core.look = sel ? sel.p : null; core.R.t = 21 * cp.k;
     const list = [...this.nodes, { core: 1, p: { ...cp, z: 0 } }].sort((a, b) => a.p.z - b.p.z);
@@ -76,13 +76,13 @@ const Mem = {
       const s = clamp(n.show.x, 0, 1.3); if (s < .03) continue; const { x, y, k } = n.p, dim = sel && !kin.has(n) ? .32 : clamp(.62 + n.p.z / 420, .45, 1);
       c.globalAlpha = dim;
       if (n.k === 'skill') {
-        const r = (8 + n.use * 1.7) * k * s; c.save(); c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = css(mix(this.rgb, [60, 20, 40], .3)); c.fill(); c.clip(); c.beginPath(); c.arc(x - r * .2, y - r * .24, r, 0, TAU); c.fillStyle = css(this.rgb); c.fill(); c.restore();
+        const r = (8 + n.use * 1.7) * k * s; c.save(); c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = css(mix(this.rgb, INK, .34)); c.fill(); c.clip(); c.beginPath(); c.arc(x - r * .2, y - r * .24, r, 0, TAU); c.fillStyle = css(this.rgb); c.fill(); c.restore();
       } else {
         const r = 9.5 * k * s; c.save(); c.translate(x, y); c.rotate(Math.PI / 4); c.beginPath(); c.roundRect(-r * .8, -r * .8, r * 1.6, r * 1.6, r * .32);
-        if (n.k === 'mem') { c.fillStyle = '#fff'; c.fill(); } else { c.fillStyle = '#100e14'; c.fill(); c.lineWidth = 2.6 * k; c.strokeStyle = '#fff'; c.stroke(); } c.restore();
+        if (n.k === 'mem') { c.fillStyle = '#fff'; c.fill(); } else { c.fillStyle = '#1b1e24'; c.fill(); c.lineWidth = 2.6 * k; c.strokeStyle = '#fff'; c.stroke(); } c.restore();
       }
       if (n === sel) { c.beginPath(); c.arc(x, y, (n.k === 'skill' ? 13 + n.use * 1.7 : 19) * k, 0, TAU); c.strokeStyle = '#fff'; c.lineWidth = 2.4; c.stroke(); }
-      if (n.k === 'skill' && (n.use > 2 || kin.has(n)) && s > .6) { c.globalAlpha = sel && !kin.has(n) ? .3 : 1; c.font = '700 13px "LINE Seed JP", sans-serif'; c.textAlign = 'center'; c.fillStyle = '#f6f2eb'; c.fillText(n.name, x, y + (8 + n.use * 1.7) * k + 19); }
+      if (n.k === 'skill' && (n.use > 2 || kin.has(n)) && s > .6) { c.globalAlpha = sel && !kin.has(n) ? .3 : 1; c.font = '700 13px "LINE Seed JP", sans-serif'; c.textAlign = 'center'; c.fillStyle = '#dcdfe4'; c.fillText(n.name, x, y + (8 + n.use * 1.7) * k + 19); }
       c.globalAlpha = 1;
     }
     world.press.x = pr;

@@ -1,5 +1,5 @@
 // 入口：はじめて開いたとき、サインイン、ロック、接続できないとき。
-const gate = { k: 'welcome', heap: false, v: {}, ground: () => ({ welcome: S.dark ? NIGHT : WHITE, signin: tinted(by('luna') || mates[0], .5), lock: S.dark ? mix((by('luna') || mates[0]).rgb, NIGHT, .82) : (by('luna') || mates[0]).rgb, offline: S.dark ? NIGHT : STONE })[gate.k] };
+const gate = { k: 'welcome', heap: false, v: {}, ground: () => ({ welcome: S.dark ? NIGHT : WHITE, signin: tinted(by('luna') || mates[0]), lock: S.dark ? mix((by('luna') || mates[0]).rgb, NIGHT, .82) : (by('luna') || mates[0]).rgb, offline: S.dark ? NIGHT : STONE })[gate.k] };
 const HOSTV = 'https://my-pc.moon.example';
 function openGate(k, v = {}) {
   closeSheet(); if (['welcome', 'signin'].includes(k)) hist.length = 0; gate.k = k; gate.v = v; gate.heap = k === 'welcome'; S.m = null; for (const m of mates) { m.e.t = 0; m.z = 0; m.dozing = k === 'offline' || k === 'lock'; }

@@ -9,7 +9,7 @@ const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const mix = (a, b, t) => [0, 1, 2].map((i) => lerp(a[i], b[i], t));
 const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 const lum = (c) => (c[0] * .299 + c[1] * .587 + c[2] * .114) / 255;
-const INK = [23, 20, 15], NIGHT = [18, 16, 20], WHITE = [255, 255, 255];
+const INK = [56, 58, 66], INKN = [33, 37, 43], NIGHT = [40, 44, 52], WHITE = [250, 250, 250];
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 class Spring {
@@ -56,7 +56,7 @@ class Mate {
     Object.assign(this, d);
     this.src = d.src || SHAPES[d.face];
     this.goal = shapeOf(this.src); this.s = this.goal.slice();
-    this.rgb = rgb(d.color); this.tint = this.rgb.slice();
+    this.setColor(d.color); this.tint = this.rgb.slice();
     this.x = this.y = 0; this.vx = this.vy = 0;
     this.R = new Spring(10, 130, 17); this.e = new Spring(0, 120, 21);
     this.r = new Float32Array(N).fill(10); this.rv = new Float32Array(N); this.tr = new Float32Array(N);
@@ -70,7 +70,8 @@ class Mate {
     this.contacts = []; this.happyUntil = 0; this.z = 0; this.ox = this.oy = 0; this.vis = 10;
   }
   setPic(src) { this.picSrc = src; this.pic = null; if (src) { const i = new Image(); i.onload = () => { if (this.picSrc === src) this.pic = i; }; i.src = src; } }
-  setColor(hex) { this.color = hex; this.rgb = rgb(hex); }
+  setColor(hex) { this.color = hex; this.day = rgb(hex); this.night = rgb(NIGHTLY[hex] || hex); }
+  get rgb() { return world.dark.t ? this.night : this.day; }
   setShape(src) { this.src = src; this.goal = shapeOf(src); }
   /** 角度 a の方向を amp だけ押す（負で引く）。ぷるんと戻る。 */
   poke(a, amp) {
@@ -162,9 +163,10 @@ class Mate {
   }
   draw(c) {
     const e = clamp(this.e.x, 0, 1), R = this.R.x; if (R < 3 && e < .01) return;
-    const body = mix(this.tint, mix(this.tint, NIGHT, .88), e * world.dark.x);
+    // 会話を開くと、体が画面いっぱいに広がりながら、読みやすい淡い色（ダークでは暗い色）に変わる
+    const body = mix(this.tint, mix(mix(this.tint, WHITE, .7), mix(this.tint, NIGHT, .9), world.dark.x), e);
     // 影の面は三日月の形。本体の輪郭で切り抜く
-    const shade = mix(body, [90, 40, 20], .13 * (1 - e));
+    const shade = mix(body, INK, .16 * (1 - e));
     c.save(); this.path(c); c.fillStyle = css(shade); c.fill();
     if (e < .98) { c.clip(); const o = R * .085 * (1 - e); this.path(c, -o, -o * 1.25); c.fillStyle = css(body); c.fill(); }
     if (this.pic && e < .98) { const q = this.vis * 1.18; c.save(); this.path(c); c.clip(); c.globalAlpha = 1 - e; c.drawImage(this.pic, this.x + this.ox - q, this.y + this.oy - q, q * 2, q * 2); c.restore(); }
@@ -182,7 +184,7 @@ class Mate {
       const a = i / n * TAU - Math.PI / 2 + Math.sin(world.t * .5 + this.ph) * .08, k = n < 3 ? .3 : .36, r0 = V * (n > 4 ? .21 : n > 3 ? .25 : .29), wob = calm.matches ? 0 : Math.sin(world.t * 1.6 + i * 2) * V * .012;
       const r = lerp(r0, n > 4 ? 19 : 23, e), x = lerp(cx + Math.cos(a) * V * k, world.face.x + (i - (n - 1) / 2) * (n > 4 ? 38 : 50), e), y = lerp(cy + Math.sin(a) * V * k + wob, world.face.y, e);
       c.beginPath(); for (let j = 0; j < 32; j++) { const q = j * 3, p = m.goal[q] * r; j ? c.lineTo(x + COS[q] * p, y + SIN[q] * p) : c.moveTo(x + COS[q] * p, y + SIN[q] * p); } c.closePath(); c.lineJoin = 'round'; c.lineWidth = r * .1; c.fillStyle = c.strokeStyle = css(m.rgb); c.fill(); c.stroke();
-      const shut = m.state === 'sleep' || this.dozing, bl = world.t - m.blink < .14 ? .2 : 1, gx = this.gx.x * r * .1, gy = this.gy.x * r * .08; c.strokeStyle = css(INK); c.lineCap = 'round'; c.lineWidth = r * (shut ? .12 : .2);
+      const shut = m.state === 'sleep' || this.dozing, bl = world.t - m.blink < .14 ? .2 : 1, gx = this.gx.x * r * .1, gy = this.gy.x * r * .08; c.strokeStyle = css(mix(INK, INKN, world.dark.x)); c.lineCap = 'round'; c.lineWidth = r * (shut ? .12 : .2);
       for (const s of [-1, 1]) { c.beginPath(); if (shut) { c.moveTo(x + s * r * .3 - r * .14, y); c.quadraticCurveTo(x + s * r * .3, y + r * .14, x + s * r * .3 + r * .14, y); } else { c.moveTo(x + s * r * .28 + gx, y - r * .15 * bl + gy); c.lineTo(x + s * r * .28 + gx, y + r * .15 * bl + gy); } c.stroke(); }
     });
   }
@@ -193,7 +195,7 @@ class Mate {
     const ox = this.gx.x * reach, oy = this.gy.x * reach * .8;
     const since = world.t - this.blink, bl = since < .16 ? Math.max(.1, Math.abs(since - .08) / .08) : 1;
     const hp = clamp(this.happy.x, 0, 1.1), sl = clamp(this.sleep.x, 0, 1.1) * (1 - hp), op = Math.max(0, 1 - hp - sl);
-    const ink = mix(INK, mix(this.tint, WHITE, .12), e * world.dark.x);
+    const ink = mix(mix(INK, INKN, world.dark.x), mix(this.tint, WHITE, .12), e * world.dark.x);
     c.lineCap = 'round'; c.strokeStyle = c.fillStyle = css(ink);
     c.save(); c.translate(cx + ox, cy + oy); c.rotate(this.rot.x * (1 - e));
     for (const s of [-1, 1]) {
@@ -219,7 +221,7 @@ class Mate {
 
 const world = {
   W: 390, H: 780, t: 0, ptr: { x: 0, y: 0, t: -9 }, press: new Spring(1, 90, 18), dark: new Spring(0, 90, 19),
-  face: { x: 195, y: 90, h: 42, gap: 31 }, ground: [255, 255, 255], groundTo: [255, 255, 255], mates: [], scene: null, canvas: null,
+  face: { x: 195, y: 90, h: 42, gap: 31 }, ground: WHITE, groundTo: WHITE, mates: [], scene: null, canvas: null,
   init(canvas) {
     this.canvas = canvas; this.c = canvas.getContext('2d');
     let last = performance.now();
@@ -275,5 +277,5 @@ function faceSVG(m, size, mood = m.state) {
   P.forEach((p, i) => { const q = P[(i + 1) % n]; d += `Q${f(p[0])} ${f(p[1])} ${f((p[0] + q[0]) / 2)} ${f((p[1] + q[1]) / 2)}`; });
   const eye = (x) => mood === 'sleep' ? `M${x - 6} 50q6 6 12 0` : mood === 'happy' ? `M${x - 6} 53q6-11 12 0` : `M${x + .8} 44l-1.6 11`;
   if (m.picSrc) { const id = `pc${faceSVG.n = (faceSVG.n || 0) + 1}`; return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><clipPath id="${id}"><path d="${d}Z"/></clipPath><image href="${m.picSrc}" x="4" y="4" width="92" height="92" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/></svg>`; }
-  return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><path d="${d}Z" fill="${m.color}"/><path d="${eye(39)}${eye(61)}" fill="none" stroke="#17140f" stroke-width="${mood === 'sleep' || mood === 'happy' ? 5 : 9}" stroke-linecap="round"/></svg>`;
+  return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><path d="${d}Z" fill="${skin(m.color)}"/><path d="${eye(39)}${eye(61)}" fill="none" stroke="var(--on)" stroke-width="${mood === 'sleep' || mood === 'happy' ? 5 : 9}" stroke-linecap="round"/></svg>`;
 }

@@ -1,7 +1,7 @@
 // 管理：連携、保管庫、利用枠、設定。
 
 /* ---------- 管理の一覧 ---------- */
-const tank = (l, i) => `<div class="tank" style="--v:${l.v}%;--c:${l.v < 20 ? '#ff8264' : PALETTE[i % 8]}">${twice(`<span>${esc(l.n)}<b>${l.v}%</b></span>`)}</div><p class="tr">${esc(l.r)}</p>`;
+const tank = (l, i) => `<div class="tank" style="--v:${l.v}%;--c:${l.v < 20 ? 'var(--low)' : skin(PALETTE[i % 8])}">${twice(`<span>${esc(l.n)}<b>${l.v}%</b></span>`)}</div><p class="tr">${esc(l.r)}</p>`;
 const needs = () => [...APPS.filter((a) => a.on && a.warn), ...MCPS.filter((m) => m.warn)];
 const HUB = {
   limits: { t: '利用枠', go: 'limits', h: () => LIMITS.slice(0, 2).map(tank).join('') },

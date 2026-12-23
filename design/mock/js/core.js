@@ -102,27 +102,29 @@ function wire(box, get) {
 }
 
 /* ---------- 色 ---------- */
-const STONE = [217, 213, 205], STONEN = [30, 28, 34];
+const STONE = [235, 235, 236], STONEN = [33, 37, 43];
 const TONE = () => S.dark ? { home: NIGHT, board: STONEN, tools: STONEN, page: STONEN } : { home: WHITE, board: STONE, tools: STONE, page: STONE };
 let fieldKey = '';
 function setField(c) {
   const k = css(c); if (k === fieldKey) return; fieldKey = k; const st = document.documentElement.style;
-  st.setProperty('--field', k); st.setProperty('--field-ink', lum(c) > .5 ? '#17140f' : '#f6f2eb');
+  st.setProperty('--field', k); st.setProperty('--field-ink', lum(c) > .5 ? '#383a42' : '#dcdfe4');
 }
-const tinted = (m, k = .62) => S.dark ? mix(m.rgb, NIGHT, .78) : mix(m.rgb, WHITE, k);
+const tinted = (m, k = .7) => S.dark ? mix(m.rgb, NIGHT, .84) : mix(m.rgb, WHITE, k);
+/** 端末のまわりの色（幅の広い画面）。会話の背景より一段だけ濃くする。 */
+const around = (m) => S.dark ? mix(m.rgb, NIGHT, .82) : mix(m.rgb, WHITE, .5);
 function paint() {
   const T = TONE(), s = S.scr, m = S.m; let g = T[s] || world.groundTo, f = null, bar = '';
   const lead = [...mates].filter((q) => !q.members && !q.away).sort((a, b) => rank(b) - rank(a))[0];
-  if (s === 'home') f = lead ? S.dark ? mix(lead.rgb, NIGHT, .8) : lead.rgb : g;
-  if (s === 'today') { g = sky(td.rot); f = g; bar = lum(g) > .5 ? '#17140f' : '#f6f2eb'; }
+  if (s === 'home') f = lead ? around(lead) : g;
+  if (s === 'today') { g = sky(td.rot); f = g; bar = lum(g) > .5 ? '#383a42' : '#dcdfe4'; }
   if (s === 'self' || s === 'new') g = s === 'new' && !born ? T.home : tinted(m);
-  if (s === 'page' && m) g = tinted(m, .5);
-  if (s === 'gate') { g = gate.ground(); f = g; bar = lum(g) > .5 ? '#17140f' : '#f6f2eb'; }
-  if (s === 'mem') { f = [16, 14, 20]; bar = '#f6f2eb'; }
-  if (!f && m && s !== 'board' && s !== 'tools') f = S.dark ? mix(m.rgb, NIGHT, .82) : m.rgb;
+  if (s === 'page' && m) g = tinted(m);
+  if (s === 'gate') { g = gate.ground(); f = g; bar = lum(g) > .5 ? '#383a42' : '#dcdfe4'; }
+  if (s === 'mem') { f = [27, 30, 36]; bar = '#dcdfe4'; }
+  if (!f && m && s !== 'board' && s !== 'tools') f = around(m);
   world.groundTo = g; app.style.setProperty('--ground', css(g)); setField(f || (S.dark ? mix(g, NIGHT, .4) : g)); app.style.setProperty('--bar', bar || 'var(--fg)');
 }
-function setMe(m) { app.style.setProperty('--me', m ? m.color : '#ffcb3d'); }
+function setMe(m) { app.style.setProperty('--me', skin(m ? m.color : PALETTE[0])); }
 
 /* ---------- 画面の行き来 ---------- */
 const ROOTS = {

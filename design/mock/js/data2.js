@@ -65,9 +65,9 @@ const TASKS = [
   { id: 'k14', stage: 'archived', m: 'letter', t: '朝のブリーフィング 第11号', d: '3日前に届けた。' },
 ].map((k) => ({ pri: 0, cm: 0, at: 0, par: [], ten: k.m === 'mech' ? '基地設備' : '図書館', notes: k.cm ? [['整備士', '在庫を見てきました。左の後輪だけ替えがありません。'], ['あなた', '発注の前に金額を教えてください。'], ['ルナ', '紹介文を書き直しました。']].slice(0, k.cm) : [], ...k }));
 const BOARDS = [
-  { id: 'base', n: '月面基地', ic: '月', c: 11, pin: true, col: '#6CA6FF', d: '基地の日常業務', dir: '/srv/base', p: '月面基地' },
-  { id: 'lib', n: '図書館の改装', ic: '本', c: 6, pin: true, col: '#FFCB3D', d: '新刊棚を増設する', dir: '', p: '' },
-  { id: 'obs', n: '観測プログラム', c: 9, col: '#B9A6FF', d: '集計スクリプトの改修', dir: '/srv/observatory', p: 'observatory' },
+  { id: 'base', n: '月面基地', ic: '月', c: 11, pin: true, col: PALETTE[1], d: '基地の日常業務', dir: '/srv/base', p: '月面基地' },
+  { id: 'lib', n: '図書館の改装', ic: '本', c: 6, pin: true, col: PALETTE[0], d: '新刊棚を増設する', dir: '', p: '' },
+  { id: 'obs', n: '観測プログラム', c: 9, col: PALETTE[3], d: '集計スクリプトの改修', dir: '/srv/observatory', p: 'observatory' },
 ];
 const RUNLOG = ['[09:31:02] worker started  pid=48213  profile=mech', '[09:31:04] read SOUL.md, telescope-cooling/SKILL.md', '[09:31:09] fan: 1180 rpm (base 1150±60) ok', '[09:31:15] sensor A −41.2C  B −41.0C  C −41.3C', '[09:31:18] heartbeat', '[09:31:22] checking mirror for condensation …'];
 const DIAG = [

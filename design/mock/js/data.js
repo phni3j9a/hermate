@@ -6,7 +6,13 @@ const fmtDay = (d) => `${d.getMonth() + 1}月${d.getDate()}日`;
 const nextFriday = (() => { const d = new Date(now0); d.setDate(d.getDate() + (((5 - d.getDay()) + 7) % 7 || 7)); return d; })();
 const FRI = `${fmtDay(nextFriday)}（金）`;
 
-const PALETTE = ['#FFCB3D', '#6CA6FF', '#FF8264', '#62CC93', '#FF9FC6', '#B9A6FF', '#4CC9D2', '#C9D94A'];
+// 色は、アプリの配色（src/theme/tokens.ts と src/components/face-colors.ts）から。最後の2色は、選べる数を増やすための追加。
+const PALETTE = ['#7ABADC', '#E5C98B', '#B3D6A9', '#C59CD4', '#8CD0C5', '#EFA29B', '#BAC4EE', '#D5CAC0'];
+const HUES = ['青', '砂', '若葉', '藤', '青磁', '珊瑚', 'すみれ', 'グレージュ'];
+/** ダークテーマで使う色。データにはライトの色だけを持ち、描くときに読み替える。 */
+const NIGHTLY = { '#7ABADC': '#6AA8DA', '#E5C98B': '#D9BC82', '#B3D6A9': '#9CC384', '#C59CD4': '#B28EC8', '#8CD0C5': '#5BB5AA', '#EFA29B': '#DB8086', '#BAC4EE': '#98A5DE', '#D5CAC0': '#ADA49B', '#E2E4E9': '#9AA1AF', '#C5C8D0': '#868E9D' };
+/** HTML や SVG に置く色。テーマを切り替えると、描き直さなくても変わる。 */
+const skin = (hex) => NIGHTLY[hex] ? `var(--x${hex.slice(1)}, ${hex})` : hex;
 
 // state: wait=返信待ち / news=新しい結果 / work=作業中 / idle=手があいている / sleep=おやすみ
 // threads[0] がメインチャット、それ以外がサイドチャット。archived はしまった会話。
@@ -148,7 +154,7 @@ const MATES = [
   },
   // グループは、何人かが入った大きなかたまり。lead=リーダー、route=誰が答えるか
   {
-    id: 'room', name: '観測会準備室', role: 'グループ', members: ['luna', 'letter', 'mech'], lead: 'luna', route: 'lead', color: '#E6DECF', face: 'minato', state: 'idle', folder: '',
+    id: 'room', name: '観測会準備室', role: 'グループ', members: ['luna', 'letter', 'mech'], lead: 'luna', route: 'lead', color: '#E2E4E9', face: 'minato', state: 'idle', folder: '',
     line: '広報: 招待状の下書きを作成しました', purpose: '金曜の観測会を滞りなく開催する', ctx: 22, think: 2, model: '', soul: [], skills: [],
     memo: '会場は展望デッキ。椅子は24脚。雨天時は図書館の1階に変更。',
     threads: [{ when: '35分前', msgs: [
@@ -163,7 +169,7 @@ const MATES = [
       { gact: { kind: 'continue' } },
     ] }],
   },
-  { id: 'old', extra: true, hidden: true, name: '受付', role: '来館者の受付', color: '#A9B7C4', face: 'minato', state: 'sleep', line: '休止中', folder: '図書館', model: 'luna-mini', think: 1, soul: [], skills: [], threads: [{ when: '2か月前', msgs: [] }] },
+  { id: 'old', extra: true, hidden: true, name: '受付', role: '来館者の受付', color: '#C5C8D0', face: 'minato', state: 'sleep', line: '休止中', folder: '図書館', model: 'luna-mini', think: 1, soul: [], skills: [], threads: [{ when: '2か月前', msgs: [] }] },
   // エージェントが多いときの見え方を確認するための追加
   ...[['気象', '観測', 6, 'ren', 'idle', '今夜は快晴です'], ['航路', '観測', 1, 'haru', 'idle', '次の便は14時です'], ['通信士', '基地', 2, 'sora', 'news', '地上から返信が来ました'], ['翻訳', '図書館', 4, 'tsumugi', 'idle', '3章まで訳しました'], ['倉庫', '基地', 7, 'tomo', 'idle', '電池を20本補充しました'], ['医務室', '基地', 5, 'yui', 'idle', '健診は来週です'], ['写真', '観測', 0, 'haru', 'work', '写真を並べています'], ['音楽', '図書館', 3, 'minato', 'idle', '夜の曲を選びました'], ['工作室', '基地', 6, 'sora', 'sleep', '休止中'], ['宿直', '基地', 1, 'ren', 'idle', '異常ありません'], ['天文台', '観測', 5, 'tomo', 'wait', 'ドームを開けてよいですか？'], ['配送', '基地', 2, 'minato', 'idle', '9件届けました']]
     .map(([name, folder, c, face, state, line], i) => ({ id: `x${i}`, extra: true, crowd: true, name, role: line, color: PALETTE[c], face, state, line, folder, model: 'luna-mini', think: 1, ctx: 10, soul: [], skills: [], threads: [{ when: '今日', msgs: [{ a: line, ts: '9:00' }] }] })),

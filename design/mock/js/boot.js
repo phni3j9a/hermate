@@ -49,8 +49,9 @@ function fit() {
 }
 const media = matchMedia('(prefers-color-scheme: dark)'), root = document.documentElement;
 const host = () => { const t = root.dataset.theme; return t ? t === 'dark' : media.matches; };
+const dye = () => { for (const [a, b] of Object.entries(NIGHTLY)) root.style.setProperty('--x' + a.slice(1), S.dark ? b : a); };
 function setDark(on) {
-  S.dark = on; app.classList.toggle('dark', on); world.dark.t = on ? 1 : 0; paint();
+  S.dark = on; app.classList.toggle('dark', on); world.dark.t = on ? 1 : 0; dye(); paint();
   if (S.scr === 'new' && !born) hint();
   if (S.scr === 'home') drawHome();
 }
@@ -96,7 +97,7 @@ addEventListener('hashchange', route);
 /* ---------- 最初の画面 ---------- */
 function start(saved) {
   world.init($('#world'));
-  S.dark = V.theme === 'auto' ? host() : V.theme === 'dark'; app.classList.toggle('dark', S.dark); world.dark.set(S.dark ? 1 : 0);
+  S.dark = V.theme === 'auto' ? host() : V.theme === 'dark'; app.classList.toggle('dark', S.dark); world.dark.set(S.dark ? 1 : 0); dye();
   $('#b-bdFind').innerHTML = ico(I.seek, 24); $('#b-bdNew').innerHTML = ico(I.plus, 25); $('#b-bdMore').innerHTML = ico(I.more, 25);
   drawTabs(); fit(); new ResizeObserver(fit).observe(app); labels(); drawBoard(); refresh();
   homeTop = $('#s-home .top').offsetHeight + 12; homeSpots(); world.face.y = faceY; world.ground = TONE().home; show('home'); drawMap(); stateMark();
