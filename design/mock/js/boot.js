@@ -45,14 +45,14 @@ function fit() {
   homeTop = $('#s-home .top').offsetHeight + 12; $('#homeList').style.top = `${homeTop - 8}px`;
   if (S.scr === 'board') piles.scrollLeft = pileX(pile);
   if (S.scr === 'live') livePanel();
-  if (S.scr === 'new' && !born) { const d = Math.min(2.5, devicePixelRatio || 1); dc.width = W * d; dc.height = H * d; dx.setTransform(d, 0, 0, d, 0, 0); hint(); }
+  if (S.scr === 'new' && mk.kind === 'draw') fitPad();
 }
 const media = matchMedia('(prefers-color-scheme: dark)'), root = document.documentElement;
 const host = () => { const t = root.dataset.theme; return t ? t === 'dark' : media.matches; };
 const dye = () => { for (const [a, b] of Object.entries(NIGHTLY)) root.style.setProperty('--x' + a.slice(1), S.dark ? b : a); };
 function setDark(on) {
   S.dark = on; app.classList.toggle('dark', on); world.dark.t = on ? 1 : 0; dye(); paint();
-  if (S.scr === 'new' && !born) hint();
+  if (S.scr === 'new' && mk.kind === 'draw') hint();
   if (S.scr === 'home') drawHome();
 }
 function themeOn() { setDark(V.theme === 'auto' ? host() : V.theme === 'dark'); if (MP.tab === 'state') drawMap(); }

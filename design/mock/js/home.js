@@ -113,7 +113,7 @@ function drawHome() {
   const many = mates.length > 9, P = $('#homePills'), show = (many || listing() || V.folder !== 'all') && !asking() && S.view === 'ok'; P.hidden = !show;
   if (show) P.innerHTML = pills('folder', [['all', 'すべて'], ['fav', 'お気に入り'], ...FOLDERS.map((f) => [f, f]), ['group', 'グループ']], V.folder, 'フォルダ');
   $('#s-home').classList.toggle('listed', listing()); const B = $('#homeBlank'); B.hidden = !['empty', 'err'].includes(S.view);
-  if (!B.hidden) B.innerHTML = S.view === 'empty' ? blank('最初のエージェントを作成してください', '名前と役割を決めるだけで作成できます。<br>記憶とスキルは、エージェントごとに独立しています。', btn('エージェントを描く', { ink: 1, do: 'new', i: 'plus' })) : blank('一覧を表示できません', '接続を確認して、もう一度試してください。', btn('再接続', { ink: 1, do: 'reconnect', i: 'redo' }));
+  if (!B.hidden) B.innerHTML = S.view === 'empty' ? blank('最初のエージェントを作成してください', '名前と役割を決めるだけで作成できます。<br>記憶とスキルは、エージェントごとに独立しています。', btn('エージェントを作成', { ink: 1, do: 'new', i: 'plus' })) : blank('一覧を表示できません', '接続を確認して、もう一度試してください。', btn('再接続', { ink: 1, do: 'reconnect', i: 'redo' }));
   const H = $('#homeList'); H.hidden = !listing() || !['ok', 'off', 'load'].includes(S.view); if (H.hidden) return;
   H.style.top = `${$('#s-home .top').offsetHeight + 4}px`; homeTop = $('#s-home .top').offsetHeight + 12; const y = H.scrollTop, F = V.folder, all = mates.filter((m) => !m.hidden), sec = [];
   const add = (k, t, L) => { if (L.length) sec.push([k, t, L]); }; const free = bots().filter((m) => !m.hidden);
@@ -132,7 +132,7 @@ wire($('#s-home'), () => ({ v: {}, redraw() { drawHome(); refresh(); }, on: {
   unhide: (id) => { let m = by(id); if (!m) m = join(MATES.find((q) => q.id === id)); m.hidden = false; labels(); drawHome(); say(`${m.name}を一覧に戻しました`); },
 } }));
 $('#h-inbox').onclick = () => goTo('inbox'); $('#h-list').onclick = () => { V.home = V.home === 'list' ? 'body' : 'list'; buzz(8); drawHome(); refresh(); mates.forEach((m) => m.boing(90)); };
-$('#b-new').innerHTML = ico(I.plus, 26); $('#b-new').onclick = () => menu('追加', [['エージェントを描く', 'mates', () => openNew(), { s: '形を描いて、名前と役割を決める' }], ['グループを作成', 'users', () => goTo('roomnew'), { s: '2〜6人で1つの会話をする' }]]);
+$('#b-new').innerHTML = ico(I.plus, 26); $('#b-new').onclick = () => menu('追加', [['エージェントを作成', 'mates', () => openNew(), { s: '形と色を選んで、名前と役割を決める' }], ['グループを作成', 'users', () => goTo('roomnew'), { s: '2〜6人で1つの会話をする' }]]);
 /** エージェントを画面に加える。 */
 function join(d) { const m = new Mate({ ...d, th: 0 }); const a = mates.length * 2.4; m.x = world.W / 2 + Math.cos(a) * 110; m.y = world.H / 2 + Math.sin(a) * 190; mates.push(m); return m; }
 function setCrowd(on) { S.crowd = on; if (on) MATES.filter((d) => d.crowd && !by(d.id)).forEach(join); else for (let i = mates.length - 1; i >= 0; i--) if (mates[i].crowd) mates.splice(i, 1); if (!on) V.folder = 'all'; labels(); drawHome(); refresh(); }

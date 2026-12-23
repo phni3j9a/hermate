@@ -99,12 +99,19 @@
       <div class="paper slab scroll" id="selfSlab"></div>
     </section>
 
-    <section class="scr" id="s-new" aria-label="エージェントを追加">
+    <section class="scr" id="s-new" aria-label="エージェントを追加" data-k="pick">
       <button class="round" id="b-newBack" aria-label="キャンセル"></button>
-      <canvas id="draw" aria-label="ここに指で形を描く"></canvas>
-      <div id="newText"><h2>一筆で、エージェントを描く</h2><p>どんな形でも構いません。指を離すと動きます。</p></div>
-      <button id="b-newPick" class="obtn">描かずに自動で作成</button>
-      <form id="newForm" class="scroll" hidden></form>
+      <div id="newWrap">
+        <header><h2>新しいエージェント</h2><button type="button" class="obtn" id="b-newDraw"></button></header>
+        <div id="newStage" role="group" aria-label="形を選ぶ"><button type="button" id="b-formPrev" aria-label="前の形"></button><button type="button" id="b-formNext" aria-label="次の形"></button></div>
+        <div id="newLook"><p id="newHint">左右にスワイプして形を選択</p><div id="newForms" role="radiogroup" aria-label="形"></div><div id="newHues" role="radiogroup" aria-label="色"></div></div>
+        <form id="newForm"></form><p class="hear" id="newSay" role="status"></p>
+      </div>
+      <div id="newPad">
+        <canvas id="draw" aria-label="ここに指で形を描く"></canvas>
+        <div id="newText"><h2>一筆で、エージェントを描く</h2><p>どんな形でも構いません。指を離すと動きます。</p></div>
+        <button id="b-newPick" class="obtn">形の一覧から選ぶ</button>
+      </div>
     </section>
 
     <section class="scr" id="s-mem" aria-label="記憶">
@@ -152,6 +159,7 @@
 <script src="js/today.js"></script>
 <script src="js/board.js"></script>
 <script src="js/agent.js"></script>
+<script src="js/create.js"></script>
 <script src="js/daily.js"></script>
 <script src="js/hub.js"></script>
 <script src="js/gate.js"></script>
