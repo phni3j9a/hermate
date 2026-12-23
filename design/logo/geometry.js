@@ -1,8 +1,9 @@
 // Hermate のロゴの形。記号・アイコン・ワードマークはすべてここから作る。
 // 決まりはひとつ：丸い塊に、7°傾いたくぼみと目を入れる。
 const TILT = 7, TAN = Math.tan(TILT * Math.PI / 180);
-/** 墨と白だけ。Dark は暗い画面で使う組。paper / paperDark はアプリの背景と同じ */
-const COLORS = { ink: '#383A42', white: '#FFFFFF', inkDark: '#21252B', whiteDark: '#DCDFE4', paper: '#FAFAFA', paperDark: '#282C34' };
+/** 顔は白、目は墨、地は青と珊瑚。Dark は暗い画面で使う組。paper / paperDark はアプリの背景と同じ */
+const COLORS = { ink: '#383A42', white: '#FFFFFF', blue: '#7ABADC', coral: '#EFA29B',
+  inkDark: '#21252B', whiteDark: '#DCDFE4', blueDark: '#2B4C61', coralDark: '#673F42', paper: '#FAFAFA', paperDark: '#282C34' };
 const n = (v) => +v.toFixed(2);
 
 /** 角ごとに半径を持つ多角形を、なめらかな1本のパスにする。pts = [x, y, r][] */
