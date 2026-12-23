@@ -89,7 +89,7 @@ const GROUPS = [
 const ALLE = GROUPS.flatMap((g) => g.L);
 const TOUR = [
   ['対応を待つ相手ほど、大きく表示', () => base(), 'home'], ['触れると、その色のまま会話へ', () => { askBack(); talk('luna'); }, 'luna'], ['作業画面を見て、途中で引き継ぐ', () => { deskBack(); base(); JUMP.live('research'); }, 'live'], ['目の奥に、記憶の地図', () => { talk('research'); then(650, () => openMem(by('research'))); }, 'mem'],
-  ['1日の予定を、月の一周で', () => base('today'), 'today'], ['9段階のタスクを、4つの列に', () => base('board'), 'board'], ['一筆で、エージェントを作る', () => { base(); openNew(); }, 'new'], ['パスワード入力中は、目を閉じる', () => { gateTo('signin', { url: HOSTV, st: 'ok', user: 'moonbase' })(); then(700, () => $('#f-pw')?.focus({ preventScroll: true })); }, 'signin'],
+  ['1日の予定を、月の一周で', () => base('today'), 'today'], ['9段階のタスクを、4つの列に', () => base('board'), 'board'], ['スワイプで形を選び、エージェントを作成', () => { base(); openNew(); }, 'new'], ['パスワード入力中は、目を閉じる', () => { gateTo('signin', { url: HOSTV, st: 'ok', user: 'moonbase' })(); then(700, () => $('#f-pw')?.focus({ preventScroll: true })); }, 'signin'],
 ].map(([t, go, id]) => ({ t, go, id: `tour/${id}`, hash: id }));
 // 今のタブが、どこへ移ったか
 const MOVED = [['Chat', 'チーム', () => base()], ['Board', 'タスク', () => base('board')], ['Routine', '今日', () => base('today')], ['Connectors', '管理 › 連携', pageTo('connect', undefined, 'tools')], ['Hub', '管理', () => base('tools')], ['受信トレイ', 'チームの右上', () => { base(); goTo('inbox'); }], ['スレッド', '会話の右上の一覧', () => { talk('luna'); then(500, () => openSide(by('luna'))); }]].map(([a, b, go], i) => ({ id: `moved/${i}`, t: a, to: b, go }));

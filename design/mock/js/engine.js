@@ -267,14 +267,19 @@ const world = {
   },
 };
 
+/** 輪郭を、100×100 の枠に入る SVG のパスにする。 */
+function outline(s, R = 38) {
+  const n = 32, P = [], f = (v) => v.toFixed(1);
+  for (let i = 0; i < n; i++) { const a = i / n * TAU, r = R * s[Math.round(i / n * N) % N]; P.push([50 + Math.cos(a) * r, 50 + Math.sin(a) * r]); }
+  let d = `M${f((P[n - 1][0] + P[0][0]) / 2)} ${f((P[n - 1][1] + P[0][1]) / 2)}`;
+  P.forEach((p, i) => { const q = P[(i + 1) % n]; d += `Q${f(p[0])} ${f(p[1])} ${f((p[0] + q[0]) / 2)} ${f((p[1] + q[1]) / 2)}`; });
+  return d;
+}
+
 /** リストの中などに置く、動かない小さな顔。輪郭と目の位置は本体と同じ。 */
 function faceSVG(m, size, mood = m.state) {
   if (m.members) { const L = m.members.slice(0, 4), n = L.length, k = size / (n > 3 ? 2.3 : 2); return `<span class="cluster" style="width:${size}px;height:${size}px">${L.map((id, i) => { const a = i / n * TAU - Math.PI / 2, q = size * .25; return `<i style="left:${size / 2 + Math.cos(a) * q - k / 2}px;top:${size / 2 + Math.sin(a) * q - k / 2}px">${faceSVG(world.mates.find((x) => x.id === id), k, 'idle')}</i>`; }).join('')}</span>`; }
-  const s = m.goal, n = 32, P = [];
-  for (let i = 0; i < n; i++) { const a = i / n * TAU, r = 38 * s[Math.round(i / n * N) % N]; P.push([50 + Math.cos(a) * r, 50 + Math.sin(a) * r]); }
-  const f = (v) => v.toFixed(1);
-  let d = `M${f((P[n - 1][0] + P[0][0]) / 2)} ${f((P[n - 1][1] + P[0][1]) / 2)}`;
-  P.forEach((p, i) => { const q = P[(i + 1) % n]; d += `Q${f(p[0])} ${f(p[1])} ${f((p[0] + q[0]) / 2)} ${f((p[1] + q[1]) / 2)}`; });
+  const d = outline(m.goal);
   const eye = (x) => mood === 'sleep' ? `M${x - 6} 50q6 6 12 0` : mood === 'happy' ? `M${x - 6} 53q6-11 12 0` : `M${x + .8} 44l-1.6 11`;
   if (m.picSrc) { const id = `pc${faceSVG.n = (faceSVG.n || 0) + 1}`; return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><clipPath id="${id}"><path d="${d}Z"/></clipPath><image href="${m.picSrc}" x="4" y="4" width="92" height="92" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/></svg>`; }
   return `<svg class="face" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><path d="${d}Z" fill="${skin(m.color)}"/><path d="${eye(39)}${eye(61)}" fill="none" stroke="var(--on)" stroke-width="${mood === 'sleep' || mood === 'happy' ? 5 : 9}" stroke-linecap="round"/></svg>`;
