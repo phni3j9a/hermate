@@ -1,37 +1,44 @@
 # Hermate のロゴ
 
-なかまに上と下から押されて、体が「H」になった顔です。新デザインのモック（`design/mock`）と同じ体・目・色で作っています。
+上と下から押されて、体が「H」になった顔です。墨色の地に白い顔を置きます。今のアプリアイコンと同じ配色で、形は新デザインのモック（`design/mock`）の体と目に合わせています。
 アプリ本体の `assets/` と `app.json` はまだ差し替えていません。
 
 - くぼみと目は、どれも同じ 7° に傾けています。
+- 使う色は墨と白だけです。目は抜いてあり、地の色がそのまま見えます。
+- 白い顔が背景に溶けないよう、アイコンでは四方に必ず墨の地を残します。
 - ワードマークは既存の書体を使わず、H と同じ作りで描いています。
-- 起動画面は目だけです。昼は黄色い体が画面いっぱいに広がり、夜は暗い中で目だけが光ります。
+- 起動画面は目だけです。アイコンの白い顔が、画面いっぱいに広がった見え方になります。
 
 ## 使い分け
 
 | ファイル | 使う場所 |
 | --- | --- |
-| `symbol` | 記号だけを置くとき |
-| `wordmark-light` / `wordmark-dark` | 明るい地 / 暗い地。白地で H を黄色にすると「ermate」と読めるので、明るい地では墨にする |
-| `symbol-ink` `symbol-white` `wordmark-ink` `wordmark-white` | 一色で使うとき。目は抜けていて地の色が見える |
+| `symbol` | 記号だけを置くとき。角丸の墨の地つきなので、背景を選ばない |
+| `symbol-ink` / `symbol-white` | 地をつけずに置くとき。明るい地は墨、暗い地は白 |
+| `wordmark-ink` / `wordmark-white` | ワードマーク。明るい地は墨、暗い地は白 |
 | `icon` | アプリアイコン。角は丸めていない（OS が丸める） |
 | `icon-dark` `icon-tinted` | iOS のダークと色合い調整 |
 | `google-play-512` | Google Play の掲載用（PNG のみ） |
-| `adaptive-icon-*` | Android のアイコン。108dp の層のうち中央 72dp が見える前提で配置 |
+| `adaptive-icon-foreground` `adaptive-icon-monochrome` | Android のアイコン。108dp の層のうち中央 66dp に収まる。2つは同じ絵 |
 | `notification-icon` | Android の通知。小さくても潰れないよう目を太くした白一色 |
-| `splash-icon-light` / `splash-icon-dark` | 起動画面。背景は `#FFCB3D` / `#121014` |
+| `splash-icon-light` / `splash-icon-dark` | 起動画面。背景は `#FAFAFA` / `#282C34` |
 
 ## 色
 
-黄 `#FFCB3D`、青 `#6CA6FF`、コーラル `#FF8264`、墨 `#17140F`、夜 `#121014`、紙 `#F6F2EB`
+| | 地 | 顔 |
+| --- | --- | --- |
+| 基本 | 墨 `#383A42` | 白 `#FFFFFF` |
+| 暗い画面（`icon-dark`） | `#21252B` | `#DCDFE4` |
+
+起動画面の背景は、アプリの背景と同じ `#FAFAFA`（ライト）と `#282C34`（ダーク）です。
+エージェントの色の上に置くときは `*-ink` を使います。
 
 ## アプリに入れるとき
 
-`png/` の同名ファイルを `assets/` に置き、`app.json` を次のように変えます。
+`png/` の同名ファイルを `assets/` に置きます。Android のアイコンの背景色（`#383A42`）と起動画面の背景色（`#FAFAFA` / `#282C34`）は今の `app.json` と同じなので、設定は変えずに済みます。
 
-- `android.adaptiveIcon`: `backgroundImage` に `./assets/adaptive-icon-background.png` を足し、`backgroundColor` を `#6CA6FF` にする
-- `expo-splash-screen`: `backgroundColor` を昼 `#FFCB3D`、夜 `#121014` にする（`imageWidth` は 200 のまま）
-- `expo-notifications`: `color` を `#17140F` などのブランド色にする
+- 置き換える: `icon` `adaptive-icon-foreground` `adaptive-icon-monochrome` `notification-icon` `splash-icon-light` `splash-icon-dark`
+- iOS 版を出すときに足す: `ios.icon` に `light`（`icon`）、`dark`（`icon-dark`）、`tinted`（`icon-tinted`）を指定する
 
 ## 作り直す
 

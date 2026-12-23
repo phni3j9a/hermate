@@ -1,7 +1,8 @@
 // Hermate のロゴの形。記号・アイコン・ワードマークはすべてここから作る。
 // 決まりはひとつ：丸い塊に、7°傾いたくぼみと目を入れる。
 const TILT = 7, TAN = Math.tan(TILT * Math.PI / 180);
-const COLORS = { yellow: '#FFCB3D', blue: '#6CA6FF', coral: '#FF8264', ink: '#17140F', night: '#121014', paper: '#F6F2EB', white: '#FFFFFF' };
+/** 墨と白だけ。Dark は暗い画面で使う組。paper / paperDark はアプリの背景と同じ */
+const COLORS = { ink: '#383A42', white: '#FFFFFF', inkDark: '#21252B', whiteDark: '#DCDFE4', paper: '#FAFAFA', paperDark: '#282C34' };
 const n = (v) => +v.toFixed(2);
 
 /** 角ごとに半径を持つ多角形を、なめらかな1本のパスにする。pts = [x, y, r][] */
@@ -34,8 +35,8 @@ const eyes = ({ w, h, eye }) => pill(w / 2 - eye.gap, h / 2, eye.w, eye.h) + pil
 
 /** 単独で置くときの形 */
 const SYMBOL = { w: 800, h: 744, dent: 150, depth: 224, R: 214, m: 136, i: 74, fl: 6, eye: { gap: 138, w: 86, h: 200 } };
-/** アイコン用。枠の左右いっぱいまで広げ、目を少し大きくする（1024 の枠に中央で置く） */
-const TILE = { w: 1036, h: 784, dent: 164, depth: 236, R: 216, m: 150, i: 81, fl: 8, eye: { gap: 164, w: 98, h: 222 } };
+/** アイコン用。横に少し広げ、目を大きくする（1024 の枠に中央で置く）。どこも半径 469 の円＝Android の 66dp に収まる */
+const TILE = { w: 830, h: 692, dent: 148, depth: 197, R: 206, m: 138, i: 73, fl: 8, eye: { gap: 148, w: 98, h: 212 } };
 /** 24dp で出す通知用。目を太くして潰れないようにする */
 const TINY = { ...SYMBOL, dent: 164, i: 81, eye: { gap: 142, w: 112, h: 224 } };
 
