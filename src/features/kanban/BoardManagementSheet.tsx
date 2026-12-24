@@ -10,7 +10,7 @@ import {
 } from '../../components';
 import type { KanbanBoardPrefs } from '../../hermes/kanban/scope';
 import type { KanbanBoardMeta } from '../../hermes/kanban/types';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, readableInk, TABULAR_NUMS, useTheme } from '../../theme';
 import { Note } from '../connectors/parts';
 import {
   boardColor, boardTaskCount, canMoveBoard, isBoardPinned,
@@ -41,7 +41,6 @@ export function BoardManagementSheet({
   const height = useWindowDimensions().height;
   const slugs = useMemo(() => boards.map((b) => b.slug), [boards]);
   const scrollMax = Math.max(170, Math.min(height * 0.58, height - 280));
-  const onColor = theme.dark ? '#21252B' : '#383A42';
 
   return (
     <BottomSheet visible={visible} onClose={onClose} title="ボード管理">
@@ -57,7 +56,7 @@ export function BoardManagementSheet({
             const pinned = isBoardPinned(prefs, board.slug);
             const moves = canMoveBoard(slugs, prefs, board.slug);
             const count = boardTaskCount(board);
-            const color = boardColor(board.color);
+            const color = boardColor(board.color, theme);
             const subtitle = [
               board.description?.trim() ?? '',
               board.project_name ? `プロジェクト: ${board.project_name}` : '',
@@ -75,7 +74,7 @@ export function BoardManagementSheet({
                         width: 28, height: 28, borderRadius: 10,
                         backgroundColor: color ?? theme.fill, alignItems: 'center', justifyContent: 'center',
                       }}>
-                        <Text style={{ ...fontStyle('800'), fontSize: 14, lineHeight: 18, color: color ? onColor : theme.fg }}>
+                        <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 18, color: color ? readableInk(color) : theme.fg }}>
                           {board.icon}
                         </Text>
                       </View>

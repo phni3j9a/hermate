@@ -66,7 +66,7 @@ function FrontmatterFields({ view }: { view: FrontmatterView }) {
     <View style={{ marginBottom: 24, paddingBottom: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.line, gap: 6 }}>
       {view.fields ? view.fields.map((f, i) => (
         <View key={`${f.key}\0${i}`} style={{ flexDirection: 'row', gap: 12 }}>
-          <Text style={{ width: 88, fontSize: 13, lineHeight: 22, ...fontStyle('400'), color: theme.fg2, opacity: 0.72 }}>{f.label}</Text>
+          <Text style={{ width: 88, fontSize: 13, lineHeight: 22, ...fontStyle('400'), color: theme.fg2 }}>{f.label}</Text>
           <Text selectable style={{ ...value, ...(f.nested ? { ...fontStyle('400', true), fontSize: 13 } : fontStyle('400')) }}>{f.value}</Text>
         </View>
       )) : (
@@ -336,7 +336,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         <View style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
           <EmptyState
             icon={loadState.unsupported ? 'info' : 'circle-alert'}
-            title={loadState.unsupported ? 'Gateway が未対応です' : '読み込めませんでした'}
+            title={loadState.unsupported ? 'サーバーが未対応です' : '読み込めませんでした'}
             body={loadState.unsupported ? 'Gateway を更新してから\nもう一度お試しください。'
               : loadState.message ?? '接続を確認して、\nもう一度お試しください。'}
             style={EMPTY_STATE}>

@@ -1,5 +1,4 @@
-// The mock's [[spin n]]: a 2 px ring in blue_t with a blue head, turning. `color` paints the head instead (a
-// button's text colour) over a faint ring of it.
+// A spinner uses the surrounding text colour over a faint ring.
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing } from 'react-native';
 import { useTheme } from '../theme';
@@ -28,8 +27,8 @@ export function Spinner({ size = 16, color }: { size?: number; color?: string })
         borderRadius: size / 2,
         borderWidth: 2,
         // a faint ring needs a hex to add alpha to; any other colour draws the head alone
-        borderColor: !color ? theme.blue_t : /^#[0-9a-f]{6}$/i.test(color) ? `${color}33` : 'transparent',
-        borderTopColor: color ?? theme.blue,
+        borderColor: !color ? theme.line : /^#[0-9a-f]{6}$/i.test(color) ? `${color}33` : 'transparent',
+        borderTopColor: color ?? theme.fg,
         transform: [{ rotate }],
       }}
     />

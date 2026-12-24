@@ -188,7 +188,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
             <View style={{ marginTop: 4, paddingHorizontal: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 10 }}>
                 <ResultMark kind={sel.status} size={22} />
-                <Text style={{ flexShrink: 1, ...fontStyle('800'), fontSize: 24, lineHeight: 32, color: theme.fg }}>{STATUS_WORD[sel.status]}</Text>
+                <Text style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 24, lineHeight: 32, color: theme.fg }}>{STATUS_WORD[sel.status]}</Text>
               </View>
               <Line label="所要時間">{durationLabel(sel)}</Line>
               <Line label={sel.status === 'error' ? '失敗時の送信先' : '結果の送信先'}>{deliverLabel(destination, bot, nameOf)}</Line>

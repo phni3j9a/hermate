@@ -91,8 +91,8 @@ export function BrowserHeader({ tab, visible, preview, count, expanded, progress
             : { ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{host}</Text>
         </View>
         {tab.loading && <View pointerEvents="none" style={{ position: 'absolute', left: 22, right: 22, bottom: 0, height: 2,
-          borderRadius: 1, backgroundColor: theme.blue_t }}>
-          <View style={{ height: 2, borderRadius: 1, width: `${progress * 100}%`, backgroundColor: theme.blue }} />
+          borderRadius: 1, backgroundColor: theme.fill2 }}>
+          <View style={{ height: 2, borderRadius: 1, width: `${progress * 100}%`, backgroundColor: theme.fg }} />
         </View>}
       </View>
     </Tap>

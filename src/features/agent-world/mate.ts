@@ -178,7 +178,7 @@ export class Mate {
   }
 
   smile(sec = 1.6): void {
-    if (this.world?.reducedMotion) return;
+    // Expression only (no movement); reduced motion snaps to the happy eyes in update().
     this.happyUntil = (this.world?.t ?? 0) + sec;
   }
 

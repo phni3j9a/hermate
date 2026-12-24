@@ -5,7 +5,7 @@ import { Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
 import { AppIcon, Tap } from '../../../components';
-import { fontStyle, TABULAR_NUMS } from '../../../theme';
+import { fontStyle, TABULAR_NUMS, THEMES } from '../../../theme';
 import { cutoffLabelForReveal, revealForAgeDays } from './treering';
 import type { RevealSignal } from './reveal-signal';
 
@@ -16,7 +16,7 @@ export interface TimelineProps {
   playing: boolean;
 }
 
-const NIGHT_FG = '#DCDFE4';
+const NIGHT_FG = THEMES.dark.fg;
 const NIGHT_SOFT = 'rgba(220,223,228,0.58)';
 const TRACK = 'rgba(220,223,228,0.16)';
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));

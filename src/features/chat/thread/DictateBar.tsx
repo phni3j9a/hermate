@@ -203,7 +203,7 @@ export function DictateBar({ profile, onPhase, onText, onClose, tone = 'paper', 
         </View>
         <Text style={[body, { textAlign: 'center', marginVertical: 12 }]}>話した内容を文字にするために使います。マイクを使うのは、音声入力と音声会話のあいだだけです。</Text>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          <SecondaryButton label="あとで" onPress={() => close.current()} />
+          <SecondaryButton label="後で" onPress={() => close.current()} />
           <PrimaryButton label="許可する" style={{ flex: 1.4 }} onPress={() => setPhase('request')} />
         </View>
       </BottomSheet>

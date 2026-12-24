@@ -760,7 +760,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       {body}
-      <ScreenHeader title="タスク" left={<HeaderBack label="Kanban に戻る" onPress={() => navigation.goBack()} />} />
+      <ScreenHeader title="タスク" left={<HeaderBack label="タスクに戻る" onPress={() => navigation.goBack()} />} />
 
       {showDock && task ? (
         <View style={{

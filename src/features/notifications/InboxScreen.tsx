@@ -368,7 +368,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
                   <PressableRow key={e.session_id} accessibilityLabel={`${e.title}、${bot}${e.running ? '、実行中' : e.unread ? '、未読' : ''}`}
                     accessibilityState={{ disabled: e.running }} disabled={e.running} onPress={() => openResult(e)}
                     style={{ minHeight: 64, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
-                      borderTopWidth: i ? 1 : 0, borderTopColor: theme.line, opacity: e.running ? 0.55 : 1 }}>
+                      borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
                     <BotAvatar row={rowOf(e.bot ?? e.profile)} size={40} box={40} running={e.running} />
                     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                       <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 24, color: theme.fg }}>{e.title}</Text>
@@ -432,7 +432,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
         title="受信トレイ"
         left={route.name === 'InboxTab' ? null : route.name === 'HubInbox'
           ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
-          : <HeaderBack label="Agent の一覧に戻る" onPress={() => navigation.goBack()} />}
+          : <HeaderBack label="チームに戻る" onPress={() => navigation.goBack()} />}
         right={
           !TEST_PROFILE_ONLY && unreadCount(inbox.items) > 0 ? (
             <HeaderCircleButton icon="check-check" iconSize={22} label="すべて既読にする" onPress={() => void readAll()} />

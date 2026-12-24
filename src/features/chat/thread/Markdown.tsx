@@ -11,8 +11,6 @@ export interface TextBase {
   fontSize: number;
   lineHeight: number;
   color: string;
-  /** Document variant only: links are fg in light mode and blue in dark mode. */
-  linkColor?: string;
 }
 
 type BlockBase = TextBase & { quoted?: boolean };
@@ -60,7 +58,7 @@ function renderInline(nodes: MdInline[], theme: Theme, base: BlockBase): React.R
         if (!SAFE_LINK.test(n.url)) return <Text key={i}>{renderInline(n.children, theme, base)}</Text>;
         return (
           <Text key={i} accessibilityRole="link" onPress={() => openLink(n.url)}
-            style={{ color: base.linkColor ?? theme.blue, textDecorationLine: 'underline' }}>
+            style={{ color: theme.fg, textDecorationLine: 'underline' }}>
             {renderInline(n.children, theme, base)}
           </Text>
         );
@@ -199,7 +197,6 @@ function Block({ block, base, depth, first, prev, onSurface, variant }: {
     case 'blockquote': {
       const quote = {
         quoted: true, fontSize: base.fontSize - 1, lineHeight: base.lineHeight - 2, color: theme.fg2,
-        ...(base.linkColor ? { linkColor: base.linkColor } : {}),
       };
       return (
         <View style={{ paddingVertical: 2, paddingLeft: 14, borderLeftWidth: 3, borderLeftColor: theme.fill2 }}>
@@ -243,10 +240,9 @@ export const Markdown = memo(function Markdown({ text, base, onSurface, variant 
       fontSize: 16,
       lineHeight: variant === 'document' ? 28 : 26,
       color: theme.fg,
-      ...(variant === 'document' ? { linkColor: theme.dark ? theme.blue : theme.fg } : {}),
       ...base,
     }),
-    [theme.fg, theme.dark, theme.blue, variant, base?.fontSize, base?.lineHeight, base?.color, base?.linkColor],
+    [theme.fg, variant, base?.fontSize, base?.lineHeight, base?.color],
   );
   return <Blocks blocks={blocks} base={style} onSurface={onSurface} variant={variant} />;
 });

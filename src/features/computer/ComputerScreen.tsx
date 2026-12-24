@@ -50,6 +50,6 @@ function Viewer({ route, navigation, origin }: Props & { origin: string | null }
     }
   };
   return <ComputerLive viewer={viewer} profile={profile} botName={bot.name} mode="full"
-    onExitFull={() => navigation.goBack()} backLabel="Agent の詳細に戻る" onOpenChat={openChat}
+    onExitFull={() => navigation.goBack()} backLabel="プロフィールに戻る" onOpenChat={openChat}
     canFinish finishing={finishing} onFinish={() => { void finish(); }} keyboard={keyboard} bottomInset={insets.bottom} />;
 }

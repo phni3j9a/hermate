@@ -440,7 +440,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
               <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg, textAlign: 'center' }}>ブラウザでの許可を待っています</Text>
               <Text style={{ maxWidth: 280, ...note, textAlign: 'center' }}>終わるとこの画面に戻ります。</Text>
             </View>
-            <MainButton label="やめる" tone="secondary" height={48} onPress={flow.cancel} style={{ marginTop: 12 }} />
+            <MainButton label="キャンセル" tone="secondary" height={48} onPress={flow.cancel} style={{ marginTop: 12 }} />
           </>
         ) : (
           <>

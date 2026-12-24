@@ -117,7 +117,7 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
         />
         {showCenteredPlaceholder ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 64 }]}>
-            <Text numberOfLines={1} style={{ textAlign: 'center', ...fontStyle(), fontSize: 15.5, lineHeight: 22, color: theme.fg2, opacity: 0.8 }}>
+            <Text numberOfLines={1} style={{ textAlign: 'center', ...fontStyle(), fontSize: 15.5, lineHeight: 22, color: theme.fg2 }}>
               {placeholder}
             </Text>
           </View>

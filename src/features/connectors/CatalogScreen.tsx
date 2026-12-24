@@ -248,7 +248,7 @@ export function CatalogScreen({ navigation, route }: RootScreenProps<'Catalog'>)
               <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg, textAlign: 'center' }}>ブラウザでの許可を待っています</Text>
               <Text style={{ maxWidth: 280, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>終わると自動でこの画面に戻ります。</Text>
             </View>
-            <MainButton label="やめる" tone="secondary" height={48} onPress={flow.cancel} style={{ marginTop: 12 }} />
+            <MainButton label="キャンセル" tone="secondary" height={48} onPress={flow.cancel} style={{ marginTop: 12 }} />
           </>
         ) : flow.step === 'done' ? (
           <>

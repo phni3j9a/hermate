@@ -372,7 +372,7 @@ export class HermesClient {
     origin = normalizeOrigin(origin);
     const identity = this.identity, start = Date.now();
     const data = await this.probe(origin, '/api/status');
-    const server = { version: data.version, authRequired: !!data.auth_required,
+    const server = { version: typeof data.version === 'string' ? data.version : '', authRequired: !!data.auth_required,
       authProviders: Array.isArray(data.auth_providers) ? data.auth_providers : [],
       authFlows: Array.isArray(data.auth_flows) ? data.auth_flows : [], latencyMs: Date.now() - start };
     if (identity === this.identity && origin === this.snap.origin) this.update({ server });
@@ -658,7 +658,7 @@ export class HermesClient {
     else await this.attempt(this.generation);
   }
   cancelReconnect(): void {
-    if (this.demo) return;
+    if (this.demo || (this.snap.state !== 'connecting' && this.snap.state !== 'reconnecting')) return;
     this.update({ state: 'offline', writable: false });
     this.stop();
   }

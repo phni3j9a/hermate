@@ -55,7 +55,7 @@ export function BrowserLivePip({ sessionId, tab, state, botName, panelTop, prece
       style={{ width, height: Math.max(56, Math.round(width * 10 / 16)), borderRadius: 16,
         overflow: 'hidden', backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center', gap: 2 }}>
       {copy.initial
-        ? <Text style={{ ...fontStyle('800'), fontSize: 22, lineHeight: 26, color: theme.fg2 }}>{copy.initial}</Text>
+        ? <Text style={{ ...fontStyle('700'), fontSize: 22, lineHeight: 26, color: theme.fg2 }}>{copy.initial}</Text>
         : <Globe size={22} strokeWidth={1.8} color={theme.fg2} />}
       <Text numberOfLines={1} style={{ maxWidth: '100%', paddingHorizontal: 6, ...fontStyle('600'), fontSize: 11, lineHeight: 14, color: theme.fg2 }}>
         {copy.livePreview ? copy.domain : copy.fallbackLabel}

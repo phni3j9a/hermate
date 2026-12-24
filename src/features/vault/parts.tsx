@@ -142,7 +142,7 @@ export function SheetConfirm({ sure, body, label, icon, onCancel, onConfirm, chi
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite"
         style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
       <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-        <SecondaryButton label="やめる" onPress={onCancel} />
+        <SecondaryButton label="キャンセル" onPress={onCancel} />
         <DangerButton label={label} icon={icon} onPress={() => { hapticWarning(); onConfirm(); }} />
       </View>
     </Reanimated.View>

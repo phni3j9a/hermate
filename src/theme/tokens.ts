@@ -115,6 +115,11 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** Opaque surfaces such as the sky or custom board colours can fall between both theme inks. */
+export function readableInk(bg: string): string {
+  return [BASE.light.fg, BASE.dark.fg, '#000000', BASE.light.surface].find(ink => contrast(bg, ink) >= 4.5) ?? BASE.light.fg;
+}
+
 function build(scheme: ColorScheme): Theme {
   const t = { ...BASE[scheme] } as Record<string, string>;
   t.red = t.warnfg = t.warn;
@@ -211,8 +216,8 @@ export const TABULAR_NUMS = { fontVariant: ['tabular-nums'] as ['tabular-nums'] 
 export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
   ['fg', 'bg'], ['fg', 'surface'], ['fg', 'fill'], ['fg', 'fill2'], ['fg', 'codebg'], ['fg', 'navpill'],
   ['fg', 'segon'], ['fg2', 'seg'], ['fg2', 'seg0'],
-  ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
-  ['invfg', 'inv'], ['inv', 'invfg'], ['invfg', 'dockActive'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
+  ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'fill2'], ['fg2', 'navpill'], ['fg2', 'segon'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
+  ['invfg', 'inv'], ['inv', 'invfg'], ['invfg', 'dockActive'], ['invfg2', 'inv'], ['invfg2', 'dockActive'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'], ['fg2', 'blue_t'], ['fg2', 'warnbg'],
   ['fg', 'red_t'], ['fg', 'warnbg'], ['warn', 'bg'], ['warn', 'surface'], ['warn', 'fill'], ['warn', 'fill2'],
   ['warn', 'red_t'], ['warn', 'warnbg'], ['invfg', 'warn'],
 ];
