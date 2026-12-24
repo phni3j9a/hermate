@@ -16,10 +16,10 @@ import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon } from '../connectors/icons';
 import {
-  Blank, Layer, Loading, MainButton, Note, Notice, PageHead, PageSlab, SearchField, spaced, TwoLine,
+  Blank, Layer, Loading, MainButton, MiniAction, Note, Notice, PageHead, PageSlab, SearchField, spaced, TwoLine,
 } from '../connectors/parts';
 import { VaultIcon } from './parts';
-import { useVault, useVaultSources } from './use-vault';
+import { useVault, useVaultCounts, useVaultSources } from './use-vault';
 import { KIND_ICON, ShieldNote, scopeOf, useVaultScopes, type VaultScope } from './vault-screen-parts';
 import {
   VAULT_KIND_LABEL, VAULT_KIND_NOTES, vaultKindTabs, vaultSearchVisible,
@@ -36,6 +36,8 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
   const scope = scopeOf(scopes, profile);
   const [tab, setTab] = useState<VaultKind>('login');
   const [q, setQ] = useState('');
+  const [showCounts, setShowCounts] = useState(false);
+  const counts = useVaultCounts(scopes.map(s => s.profile), showCounts);
 
   const reloadAll = () => { void vault.reload(); void sources.reload(); };
   const refreshAll = () => { void vault.refresh(); void sources.refresh(); };
@@ -67,9 +69,11 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
 
   const ownerButton = (s: VaultScope) => {
     const on = s.profile === profile;
+    const count = on ? vault.data?.length : counts[s.profile];
+    const total = showCounts && count != null ? `${count} 件` : null;
     return (
       <PressableRow key={s.profile} accessibilityRole="radio" accessibilityState={{ checked: on }}
-        accessibilityLabel={`${s.label}の保管庫`} onPress={() => selectOwner(s)}
+        accessibilityLabel={[s.label + 'の保管庫', total].filter(Boolean).join('、')} onPress={() => selectOwner(s)}
         style={{ width: 86, borderRadius: 20, paddingVertical: 7, paddingHorizontal: 4, alignItems: 'center', gap: 4 }}>
         {on ? <Layer radius={20} color={theme.fill} /> : null}
         {on ? (
@@ -82,6 +86,7 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
           </View>
         )}
         <Text numberOfLines={1} style={{ maxWidth: 78, textAlign: 'center', ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>{s.label}</Text>
+        {total ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{total}</Text> : null}
       </PressableRow>
     );
   };
@@ -102,6 +107,17 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
             </View>
           ) : null}
 
+          <Notice tone="info" icon="shield" text="秘密の情報は、接続先のあなたのサーバーに送られて保存されます。信頼できるサーバーでだけ使ってください。" />
+
+          <View style={{ marginTop: 8, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>保管庫の所有者</Text>
+            {scopes.length > 1 ? <MiniAction label={showCounts ? '件数を隠す' : '件数を表示'} onPress={() => setShowCounts(!showCounts)} /> : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel="保管庫の所有者"
+            style={{ flexGrow: 0, marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 3, gap: 2, alignItems: 'center' }}>
+            {scopes.map(ownerButton)}
+          </ScrollView>
+
           {!vault.data ? (
             !connected ? (
               <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、保管庫の中身を\n表示します。'} />
@@ -112,14 +128,6 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
             ) : <Loading />
           ) : (
             <>
-              <Notice tone="info" icon="shield" text="秘密の情報は、接続先のあなたのサーバーに送られて保存されます。信頼できるサーバーでだけ使ってください。" />
-
-              <Text style={{ marginTop: 20, marginBottom: 6, paddingHorizontal: 4, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>保管庫の所有者</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel="保管庫の所有者"
-                style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 3, gap: 2, alignItems: 'center' }}>
-                {scopes.map(ownerButton)}
-              </ScrollView>
-
               <View style={{ marginTop: 14 }}>
                 <SegmentedControl label="種類" options={kindTabs} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
               </View>

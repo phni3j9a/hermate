@@ -10,12 +10,10 @@ import {
 } from '../../components';
 import {
   appAction, appBadge, categoryLabel, linkedApps, managerSummary, mcpBadge, mcpPhase,
-  type AppItem, type Badge, type McpPhase,
 } from '../../hermes/connectors/connectors-format';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { apiKeyGroups } from '../../hermes/vault/providers-api';
 import { SOURCE_STATE_LABEL, vaultProfile, type VaultSourceRow } from '../../hermes/vault/vault-api';
-import type { McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps } from '../../navigation/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -29,14 +27,11 @@ import {
 } from './parts';
 import {
   catalogSearchResults, connectorCounts, CONNECT_FILTERS, filterConnectorRows, passwordVisibility, showAddSection,
-  type ConnectFilter,
+  type ConnectFilter, type ConnectorAppRow as AppRow, type ConnectorMcpRow as McpRow,
 } from './connector-logic';
 import { useApps, useConnectFlow, useMcpServers } from './use-connectors';
 
 const WAITING = 'ブラウザでの許可を待っています';
-
-type AppRow = { item: AppItem; badge: Badge };
-type McpRow = { server: McpServerSummary; phase: McpPhase; badge: Badge };
 
 export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | HubStackScreenProps<'HubConnect'>) {
   const navigation = useNavigation();
@@ -227,7 +222,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
     </View>
   );
 
-  const banners = mode === 'all' ? (
+  const banners = mode === 'all' && !needle && counts.attention > 0 ? (
     <View style={{ gap: 8, marginTop: 12 }}>
       {warnApps.map(({ item, badge }) => (
         <Notice key={`app:${item.slug}`} tone="warn"

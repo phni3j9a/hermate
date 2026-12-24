@@ -42,17 +42,6 @@ export const KIND_ICON: Record<VaultEntry['kind'], VaultIconName> = {
   login: 'key-round', payment: 'credit-card', address: 'map-pin', other: 'lock',
 };
 
-/** The 44 dp tile of an item (key / credit-card / map-pin, 21 / 1.9). */
-export function KindTile({ kind }: { kind: VaultEntry['kind'] }) {
-  const { theme } = useTheme();
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-      <VaultIcon name={KIND_ICON[kind]} size={21} strokeWidth={1.9} />
-    </View>
-  );
-}
-
 /** The fill note with shield-check (13 / 20 fg2). Write the line breaks in. */
 export function ShieldNote({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
   const { theme } = useTheme();

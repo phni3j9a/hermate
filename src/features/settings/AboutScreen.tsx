@@ -13,6 +13,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { serverName } from '../connection';
 import { MainButton, Note, PageHead, PageSlab } from '../connectors/parts';
+import { KVList } from './rows';
 import { APP_VERSION, MIN_SERVER_VERSION } from './app-info';
 import { diagnosticsText, versionLabel } from './settings-logic';
 
@@ -36,23 +37,11 @@ const LICENSES: [string, string][] = [
   ['react-native-reanimated', 'MIT'],
   ['react-native-gesture-handler', 'MIT'],
   ['Lucide', 'ISC'],
+  ['React Native Skia', 'MIT'],
+  ['Skia', 'BSD-3-Clause'],
   ['One Half', 'MIT'],
   ['blobatar', 'MIT'],
 ];
-
-function KVList({ rows }: { rows: readonly { label: string; value: string }[] }) {
-  const { theme } = useTheme();
-  return (
-    <View style={{ marginTop: 6 }}>
-      {rows.map(({ label, value }) => (
-        <View key={label} accessible style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 4 }}>
-          <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{label}</Text>
-          <Text style={{ flex: 1, minWidth: 0, ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg }}>{value}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
 
 export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
   const { theme } = useTheme();

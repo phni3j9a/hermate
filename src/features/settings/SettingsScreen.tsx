@@ -7,7 +7,7 @@ import React, { useCallback, useState } from 'react';
 import { Linking, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, AppSwitch, BottomSheet, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, SegmentedControl,
+  AppIcon, BottomSheet, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, SegmentedControl,
   useDockPad, useHeaderPad, type IconName,
 } from '../../components';
 import { PRIVACY_POLICY_URL, pushEnabled } from '../../config/release';
@@ -25,6 +25,7 @@ import { LockSettingsSection } from '../lock/LockSettingsSection';
 import { useLock } from '../lock/lock-store';
 import { usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
+import { ToggleRow } from './rows';
 import { ServerRow } from './ServerRow';
 import { lockSummary } from './settings-logic';
 
@@ -82,36 +83,6 @@ function Row({ label, sub, value, icon, onPress, danger, disabled, first, access
   return (
     <View accessible accessibilityLabel={accessibilityLabel ?? [label, sub, value].filter(Boolean).join('、')} style={style}>
       {body}
-    </View>
-  );
-}
-
-function ToggleRow({ label, sub, icon, value, onValueChange, disabled, first }: {
-  label: string;
-  sub?: string;
-  icon?: IconName;
-  value: boolean;
-  onValueChange: (on: boolean) => void;
-  disabled?: boolean;
-  first?: boolean;
-}) {
-  const { theme } = useTheme();
-  return (
-    <View style={[
-      { minHeight: 58, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
-      !first && { borderTopWidth: 1, borderTopColor: theme.line },
-      disabled && { opacity: 0.5 },
-    ]}>
-      {icon ? (
-        <View style={{ width: 24, alignItems: 'center', justifyContent: 'center' }}>
-          <AppIcon name={icon} size={20} strokeWidth={2} color={theme.fg} />
-        </View>
-      ) : null}
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
-        {sub ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sub}</Text> : null}
-      </View>
-      <AppSwitch label={label} value={value} disabled={disabled} onValueChange={onValueChange} />
     </View>
   );
 }

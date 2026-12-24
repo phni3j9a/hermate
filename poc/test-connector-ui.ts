@@ -54,18 +54,18 @@ const mcp = [
   mcpRow('lazy', 'idle'),
   mcpRow('disabled', 'off'),
 ];
-// linked includes healthy / in-progress rows, not attention or disabled ones
-assert.deepEqual(apps.map(isLinkedAppRow), [true, false, true, false, false]);
-assert.deepEqual(mcp.map(isLinkedMcpRow), [true, false, false, true, false]);
-assert.deepEqual(connectorCounts(apps, mcp, 2), { linked: 4, attention: 1 + 2 + 2 });
+// Only confirmed connections belong under 接続済み.
+assert.deepEqual(apps.map(isLinkedAppRow), [true, false, false, false, false]);
+assert.deepEqual(mcp.map(isLinkedMcpRow), [true, false, false, false, false]);
+assert.deepEqual(connectorCounts(apps, mcp, 2), { linked: 2, attention: 1 + 2 + 2 });
 assert.deepEqual(connectorCounts([], [], -1), { linked: 0, attention: 0 });
 
 // filterConnectorRows: every row in すべて, healthy in 接続済み, attention only in 要対応; query matches name / slug
 const names = (rows: { item?: AppItem; server?: McpServerSummary }[]) => rows.map((r) => r.item?.slug ?? r.server?.name);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'all').apps), ['gmail', 'notion', 'slack', 'off', 'new']);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'all').mcp), ['calendar', 'linear', 'broken', 'lazy', 'disabled']);
-assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'linked').apps), ['gmail', 'slack']);
-assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'linked').mcp), ['calendar', 'lazy']);
+assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'linked').apps), ['gmail']);
+assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'linked').mcp), ['calendar']);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'warn').apps), ['notion']);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '', 'warn').mcp), ['linear', 'broken']);
 assert.deepEqual(names(filterConnectorRows(apps, mcp, '  ｎｏｔｉｏｎ ', 'all').apps), ['notion'], 'width / case insensitive');

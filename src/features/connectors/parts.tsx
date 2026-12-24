@@ -422,7 +422,7 @@ export function PillRow({ children, accessibilityLabel, style }: {
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false}
       accessibilityRole={accessibilityLabel ? 'radiogroup' : undefined} accessibilityLabel={accessibilityLabel}
-      style={[{ marginHorizontal: -20 }, style]}
+      style={[{ flexGrow: 0, marginHorizontal: -20 }, style]}
       contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 2, gap: 6, flexDirection: 'row', alignItems: 'center' }}>
       {children}
     </ScrollView>

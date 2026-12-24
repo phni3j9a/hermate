@@ -5,33 +5,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, Spinner, StatusDot, useHeaderPad,
+  AppIcon, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, Spinner, StatusDot, useHeaderPad, type StatusTone,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { authMethod, connectionStatus, displayHost, signOutBody } from '../connection';
 import { MainButton, Note, PageHead, PageSection, PageSlab } from '../connectors/parts';
+import { KVList } from './rows';
 
 type Check = { kind: 'idle' } | { kind: 'testing' } | { kind: 'ok'; ms: number } | { kind: 'failed' };
-
-function KVList({ rows }: { rows: readonly { label: string; value: React.ReactNode }[] }) {
-  const { theme } = useTheme();
-  return (
-    <View style={{ marginTop: 6 }}>
-      {rows.map(({ label, value }) => (
-        <View key={label} accessible style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 4 }}>
-          <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{label}</Text>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            {typeof value === 'string' ? (
-              <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg }}>{value}</Text>
-            ) : value}
-          </View>
-        </View>
-      ))}
-    </View>
-  );
-}
 
 export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const { theme } = useTheme();
@@ -54,11 +37,11 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   useEffect(ping, [ping]);
 
   const live = connectionStatus(snap);
-  const status: { tone: 'ok' | 'busy' | 'idle' | 'attention' | 'error'; label: string } =
-    check.kind === 'ok'
-      ? { tone: 'ok', label: '正常です・たったいま確認' }
+  const status: { tone: StatusTone; label: string } =
+    snap.state !== 'connected' ? live : check.kind === 'ok'
+      ? { tone: 'ok', label: '正常です' }
       : check.kind === 'failed'
-        ? { tone: 'error', label: '応答がありません・たったいま確認' }
+        ? { tone: 'error', label: '応答がありません' }
         : live;
   const https = snap.origin?.startsWith('https://');
   const testing = check.kind === 'testing';
@@ -68,7 +51,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
   const lockLine = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <AppIcon name="lock" size={14} strokeWidth={2.2} color={theme.fg2} />
-      <Text style={value}>端末の安全な領域に保存</Text>
+      <Text style={[value, { flexShrink: 1 }]}>端末の安全な領域に保存</Text>
     </View>
   );
 
@@ -127,7 +110,7 @@ export function ServerScreen({ navigation }: RootScreenProps<'Server'>) {
           <KVList rows={[
             { label: 'ユーザー名', value: snap.username ?? '—' },
             { label: '方法', value: authMethod(snap) || '—' },
-            { label: 'サインイン情報', value: lockLine },
+            { label: 'サインイン情報', value: snap.devAttach ? '保存していません' : lockLine },
           ]} />
 
           <View style={{ marginTop: 20, borderTopWidth: 1, borderTopColor: theme.line }}>

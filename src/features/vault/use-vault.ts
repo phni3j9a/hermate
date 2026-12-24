@@ -39,12 +39,13 @@ export function useRemote<T>(name: string, profile: string, load: (c: HermesClie
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [shownKey, setShownKey] = useState(key);
+  const seq = useRef(0);
   if (shownKey !== key) {
+    seq.current++; // An offline owner switch may not start a new request to invalidate the previous owner.
     setShownKey(key);
     setData((cache.get(key) as T | undefined) ?? null);
     setError(null);
   }
-  const seq = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
 

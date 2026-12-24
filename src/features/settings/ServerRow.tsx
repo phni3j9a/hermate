@@ -50,7 +50,7 @@ export function ServerRow({ host, tone, status, label, statusNode, onPress, acce
         <AppIcon name="server" size={iconSize} strokeWidth={1.9} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{host}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('700'), lineHeight: 22, color: theme.fg }}>{host}</Text>
         <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           {statusNode ?? (
             <>

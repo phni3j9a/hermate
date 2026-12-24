@@ -27,12 +27,10 @@ export interface ConnectorMcpRow {
   badge: Badge;
 }
 
-/** Linked and healthy / in progress (pending apps and connecting servers are not in 要対応). */
-export const isLinkedAppRow = (row: ConnectorAppRow) =>
-  row.item.phase !== 'off' && row.item.phase !== 'available' && !row.badge.attention;
-export const isLinkedMcpRow = (row: ConnectorMcpRow) => row.phase !== 'off' && !row.badge.attention;
+// Pending approvals and lazy MCP servers are not yet connected.
+export const isLinkedAppRow = (row: ConnectorAppRow) => row.item.phase === 'connected';
+export const isLinkedMcpRow = (row: ConnectorMcpRow) => row.phase === 'connected';
 
-/** Counts under the filter pills: linked rows (non-attention) and everything needing the person, incl. locked managers. */
 export function connectorCounts(
   apps: readonly ConnectorAppRow[], mcp: readonly ConnectorMcpRow[], lockedManagers = 0,
 ): { linked: number; attention: number } {

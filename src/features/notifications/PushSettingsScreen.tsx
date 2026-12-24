@@ -22,6 +22,7 @@ import { DangerLink, MainButton, Note, Notice, PageHead, PageSection, PageSlab }
 import {
   NOTIFY_ROWS, pushDeliveryRows, pushServerNote, pushStatusView, type PushViewInput,
 } from '../settings/settings-logic';
+import { KVList, ToggleRow } from '../settings/rows';
 import { syncBotMutes, syncPushPrefs, usePush } from './use-push';
 
 const PLUGIN_COMMAND = 'hermes plugins install hermes-mobile-app-connector';
@@ -43,44 +44,6 @@ type Test = 'idle' | 'sending' | 'sent' | 'failed';
 const PHASE_ICON = {
   ok: 'bell-ring', perm: 'bell-off', plugin: 'puzzle', off: 'bell-off', busy: 'bell-off', signin: 'key-round',
 } as const;
-
-function ToggleRow({ label, sub, value, onValueChange, disabled, first }: {
-  label: string;
-  sub?: string;
-  value: boolean;
-  onValueChange: (on: boolean) => void;
-  disabled?: boolean;
-  first?: boolean;
-}) {
-  const { theme } = useTheme();
-  return (
-    <View style={[
-      { minHeight: 58, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
-      !first && { borderTopWidth: 1, borderTopColor: theme.line },
-      disabled && { opacity: 0.5 },
-    ]}>
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
-        {sub ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sub}</Text> : null}
-      </View>
-      <AppSwitch label={label} value={value} disabled={disabled} onValueChange={onValueChange} />
-    </View>
-  );
-}
-
-function KVList({ rows }: { rows: readonly { label: string; value: string }[] }) {
-  const { theme } = useTheme();
-  return (
-    <View style={{ marginTop: 6 }}>
-      {rows.map(({ label, value }) => (
-        <View key={label} accessible style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 4 }}>
-          <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{label}</Text>
-          <Text style={{ flex: 1, minWidth: 0, ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg }}>{value}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
 
 export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const { theme } = useTheme();
@@ -130,7 +93,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
     setTest('sending');
     push.sendTest().then(() => setTest('sent'), () => setTest('failed'));
   };
-  const testLabel = { idle: '', sending: '送っています…', sent: '送りました', failed: '送れませんでした' }[test];
+  const testLabel = { idle: '', sending: '送っています…', sent: '送信しました', failed: '送れませんでした' }[test];
   const repair = () => {
     setStopped(false);
     setTest('idle');
@@ -280,10 +243,10 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           {ok ? (
             <View style={{ marginTop: 16, gap: 8 }}>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <MainButton label="テスト通知を送る" icon="send" tone="secondary" height={48}
+                <MainButton label="テスト通知を送る" tone="secondary" height={48}
                   busy={test === 'sending'} disabled={test === 'sending'} onPress={sendTest}
-                  accessibilityLabel={testLabel ? `テスト通知を送る、${testLabel}` : 'テスト通知を送る'} style={{ flex: 1 }} />
-                <MainButton label="修復" icon="refresh-cw" tone="secondary" height={48} onPress={repair} style={{ flex: 1 }} />
+                  accessibilityLabel={testLabel ? `テスト通知を送る、${testLabel}` : 'テスト通知を送る'} style={{ flex: 1, paddingHorizontal: 8 }} />
+                <MainButton label="修復" icon="refresh-cw" tone="secondary" height={48} onPress={repair} style={{ paddingHorizontal: 12 }} />
               </View>
               {test !== 'idle' ? (
                 <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, minHeight: 20 }}>
