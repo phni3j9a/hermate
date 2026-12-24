@@ -10,7 +10,8 @@ import {
 } from '../src/features/memory/starmap/treering';
 import {
   MEMORY_LIST_FILTERS, MEMORY_LIST_KIND_LABELS, buildImportedMemoryList, buildLiveMemoryList,
-  buildMemoryTalkDraft, filterMemoryListEntries, memoryCapacities, memoryCapacity,
+  buildMemoryTalkDraft, captureMemoryActionProof, filterMemoryListEntries, memoryCapacities,
+  memoryCapacity, renderedMemoryNodeCount, verifyMemoryActionProof,
   type MemoryListEntry,
 } from '../src/features/memory/memory-list';
 import { buildMemoryEntries, type MemoryCard, type MemoryGraph, type MemoryNode } from '../src/features/memory/memory-logic';
@@ -302,6 +303,117 @@ const converted = toStarmapGraph(liveGraph);
 const fromConverted = buildImportedMemoryList(converted, NOW);
 assert.equal(fromConverted.length, 5);
 assert(fromConverted.every((e) => e.readOnly));
+// unmatched memory nodes without cards stay in the live list (dedup by node id, not label);
+// a card is never paired with a node by position alone, and node-only rows open by node id
+{
+  const cards: MemoryCard[] = [
+    { index: 0, source: 'memory', title: 'カードA', body: 'A本文', bodyComplete: true, fingerprint: 'fpA', timestamp: NOW - 1 * DAY },
+    { index: 1, source: 'memory', title: '同じ位置の別カード', body: '別本文', bodyComplete: true, fingerprint: 'fpOther', timestamp: NOW - 2 * DAY },
+  ];
+  const nodes: MemoryNode[] = [
+    rawNode('memory:memory:0:fpA', { kind: 'memory', memorySource: 'memory', label: 'カードAノード', timestamp: NOW - 1 * DAY }),
+    rawNode('memory:memory:1:fpB', { kind: 'memory', memorySource: 'memory', label: 'カードなし仕事', timestamp: NOW - 3 * DAY }),
+    rawNode('memory:memory:1:fpB', { kind: 'memory', memorySource: 'memory', label: '重複ノード別ラベル', timestamp: NOW - 9 * DAY }),
+    rawNode('memory:profile:2:fpP', { kind: 'memory', memorySource: 'profile', label: '同じ名前', timestamp: NOW - 4 * DAY }),
+    rawNode('memory:memory:3:fpS', { kind: 'memory', memorySource: 'memory', label: '同じ名前', timestamp: NOW - 5 * DAY }),
+    rawNode('skill-same', { label: '同じ名前', timestamp: NOW - 6 * DAY }),
+    rawNode('weird', { kind: 'other', label: '無視' }),
+  ];
+  const graph: MemoryGraph = { nodes, edges: [], cards, hasMemoryCards: true, clusters: [], stats: {} };
+  const list = buildLiveMemoryList(graph, NOW);
+  assert.equal(list.length, 6);
+  assert.deepEqual(list.map((e) => e.key).sort(), [
+    'memory-node:memory:memory:1:fpB',
+    'memory-node:memory:memory:3:fpS',
+    'memory-node:memory:profile:2:fpP',
+    'memory:0',
+    'memory:1',
+    'skill:skill-same',
+  ]);
+  // the card at index 1 was not verified against the fpB node at the same index
+  assert.equal(list.find((e) => e.key === 'memory:1')!.nodeId, null);
+  assert.equal(list.find((e) => e.key === 'memory:1')!.title, '同じ位置の別カード');
+  const nodeOnly = list.find((e) => e.key === 'memory-node:memory:memory:1:fpB')!;
+  assert.equal(nodeOnly.kind, 'memory');
+  assert.equal(nodeOnly.title, 'カードなし仕事');
+  assert.equal(nodeOnly.nodeId, 'memory:memory:1:fpB');
+  assert.equal(nodeOnly.memoryEntry, undefined);
+  assert.equal(nodeOnly.node?.id, 'memory:memory:1:fpB');
+  assert.equal(nodeOnly.body, '');
+  assert.equal(nodeOnly.readOnly, false);
+  // duplicate node ids collapse to the first node (its label never becomes a second row)
+  assert.equal(list.filter((e) => e.nodeId === 'memory:memory:1:fpB').length, 1);
+  assert.equal(list.some((e) => e.title === '重複ノード別ラベル'), false);
+  // profile source is kept for a node-only profile memory
+  const profileOnly = list.find((e) => e.key === 'memory-node:memory:profile:2:fpP')!;
+  assert.equal(profileOnly.kind, 'profile');
+  assert.deepEqual(filterMemoryListEntries(list, 'profile', '').map((e) => e.nodeId), ['memory:profile:2:fpP']);
+  // identical labels are distinct rows; dedup is by node id only
+  assert.equal(list.filter((e) => e.title === '同じ名前').length, 3);
+  // map count reflects rendered memory/skill nodes (dedup by id, other excluded), not list rows
+  const star = toStarmapGraph(graph);
+  assert.equal(renderedMemoryNodeCount(star), 5);
+  assert.equal(renderedMemoryNodeCount(null), 0);
+}
+// legacy un-fingerprinted memory ids are positional: a shifted index or changed card is stale
+{
+  const cards: MemoryCard[] = [
+    { index: 0, source: 'memory', title: 'A', body: 'A本文', bodyComplete: true, fingerprint: 'fp-a', timestamp: NOW - 10 },
+    { index: 1, source: 'memory', title: 'B', body: 'B本文', bodyComplete: true, fingerprint: 'fp-b', timestamp: NOW - 20 },
+  ];
+  const nodes: MemoryNode[] = [
+    rawNode('memory:memory:0', { kind: 'memory', memorySource: 'memory', label: 'A', timestamp: NOW - 10 }),
+    rawNode('memory:memory:1', { kind: 'memory', memorySource: 'memory', label: 'B', timestamp: NOW - 20 }),
+  ];
+  const g1: MemoryGraph = { nodes, edges: [], cards, hasMemoryCards: true, clusters: [], stats: {} };
+  const target = { id: 'memory:memory:1', kind: 'memory' as const, label: 'B' };
+  const proof = captureMemoryActionProof({ action: 'delete', target, graph: g1, graphVersion: 7 });
+  assert.ok(proof);
+  assert.equal(verifyMemoryActionProof(proof!, { graph: g1, graphVersion: 7, imported: false }), 'ok');
+  // earlier delete shifted C into index 1 while the legacy id stayed `memory:memory:1`
+  const g2: MemoryGraph = {
+    nodes: [
+      rawNode('memory:memory:0', { kind: 'memory', memorySource: 'memory', label: 'A', timestamp: NOW - 10 }),
+      rawNode('memory:memory:1', { kind: 'memory', memorySource: 'memory', label: 'C', timestamp: NOW - 30 }),
+    ],
+    edges: [], hasMemoryCards: true, clusters: [], stats: {},
+    cards: [
+      { index: 0, source: 'memory', title: 'A', body: 'A本文', bodyComplete: true, fingerprint: 'fp-a', timestamp: NOW - 10 },
+      { index: 1, source: 'memory', title: 'C', body: 'C本文', bodyComplete: true, fingerprint: 'fp-c', timestamp: NOW - 30 },
+    ],
+  };
+  assert.equal(verifyMemoryActionProof(proof!, { graph: g2, graphVersion: 7, imported: false }), 'stale');
+  assert.equal(verifyMemoryActionProof(proof!, { graph: g2, graphVersion: 8, imported: false }), 'stale');
+  assert.equal(verifyMemoryActionProof(proof!, { graph: g1, graphVersion: 7, imported: true }), 'stale');
+  assert.equal(verifyMemoryActionProof(proof!, { graph: null, graphVersion: 7, imported: false }), 'stale');
+  // same id/label/timestamp but a changed card body is still stale
+  const g3: MemoryGraph = {
+    nodes: [
+      rawNode('memory:memory:0', { kind: 'memory', memorySource: 'memory', label: 'A', timestamp: NOW - 10 }),
+      rawNode('memory:memory:1', { kind: 'memory', memorySource: 'memory', label: 'B', timestamp: NOW - 20 }),
+    ],
+    edges: [], hasMemoryCards: true, clusters: [], stats: {},
+    cards: [
+      { index: 0, source: 'memory', title: 'A', body: 'A本文', bodyComplete: true, fingerprint: 'fp-a', timestamp: NOW - 10 },
+      { index: 1, source: 'memory', title: 'B', body: 'B別本文', bodyComplete: true, fingerprint: 'fp-b', timestamp: NOW - 20 },
+    ],
+  };
+  assert.equal(verifyMemoryActionProof(proof!, { graph: g3, graphVersion: 7, imported: false }), 'stale');
+  // id-class matching guards remain: archive cannot target a memory id; delete requires a memory id
+  assert.equal(captureMemoryActionProof({ action: 'archive', target, graph: g1, graphVersion: 7 }), null);
+  assert.equal(captureMemoryActionProof({ action: 'delete', target: { id: 'skill-a', kind: 'skill', label: 'x' }, graph: g1, graphVersion: 7 }), null);
+  const gSkill: MemoryGraph = {
+    nodes: [rawNode('skill-a', { kind: 'skill', label: 'スキルA' })],
+    edges: [], cards: [], hasMemoryCards: true, clusters: [], stats: {},
+  };
+  const skillProof = captureMemoryActionProof({
+    action: 'archive', target: { id: 'skill-a', kind: 'skill', label: 'スキルA' }, graph: gSkill, graphVersion: 3,
+  });
+  assert.ok(skillProof);
+  assert.equal(verifyMemoryActionProof(skillProof!, { graph: gSkill, graphVersion: 3, imported: false }), 'ok');
+  assert.equal(verifyMemoryActionProof(skillProof!, { graph: gSkill, graphVersion: 4, imported: false }), 'stale');
+}
+
 // unknown timestamp cards stay listed as 時期不明
 {
   const noStampGraph: MemoryGraph = {

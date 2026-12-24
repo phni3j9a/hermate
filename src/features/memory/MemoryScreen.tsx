@@ -20,6 +20,7 @@ import {
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { UnsafeProfileTargetError } from '../../hermes/transport/profile-guard';
 import type { RootScreenProps } from '../../navigation/types';
+import { currentAccount } from '../../storage/account-data';
 import { drafts } from '../../storage/drafts-store';
 import { getPrefs } from '../../storage/prefs-store';
 import { draftKey } from '../../storage/drafts-logic';
@@ -27,13 +28,16 @@ import { agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { agentFaceColor } from '../bots/avatar-draft';
 import { BotIcon } from '../bots/bot-icons';
 import { conversationDraftKey, newDraftId } from '../bots/conversation';
+import { queueQuickSend } from '../bots/quick-send';
 import { useToast } from '../bots/Toast';
 import { useBot } from '../bots/use-bot';
 import { verifyMemorySkill } from '../bots/skills-logic';
 import {
   MEMORY_LIST_FILTERS, MEMORY_LIST_KIND_LABELS, buildImportedMemoryList, buildLiveMemoryList,
-  buildMemoryTalkDraft, filterMemoryListEntries, memoryCapacities,
-  type MemoryListEntry, type MemoryListFilter, type MemoryListKind, type MemoryCapacity,
+  buildMemoryTalkDraft, captureMemoryActionProof, filterMemoryListEntries, memoryCapacities,
+  renderedMemoryNodeCount, verifyMemoryActionProof,
+  type MemoryActionProof, type MemoryListEntry, type MemoryListFilter, type MemoryListKind,
+  type MemoryCapacity,
 } from './memory-list';
 import {
   buildMemoryEntries, memoryActionMatches, memoryEntryForNodeId, memoryFileTotals,
@@ -54,6 +58,11 @@ const PAPER = '#FFFFFF';
 const INK = '#383A42';
 const INK_SOFT = '#5D606B';
 const PAPER_WASH = 'rgba(56, 58, 66, 0.065)';
+const STALE_TARGET_ERROR = '項目が古くなっています。一覧を更新してからもう一度お試しください。';
+
+const actionMismatchError = (kind: 'archive' | 'delete'): string => (kind === 'archive'
+  ? 'この項目はスキルとしてアーカイブできません。一覧を更新してからもう一度お試しください。'
+  : 'この項目はメモリーとして削除できません。一覧を更新してからもう一度お試しください。');
 
 type ScreenState =
   | { kind: 'loading' }
@@ -61,7 +70,12 @@ type ScreenState =
   | { kind: 'unsupported' }
   | { kind: 'ready'; graph: MemoryGraph; limits: MemoryLimits };
 
-type ConfirmAction = { kind: 'archive' | 'delete'; target: StarMapNodeTarget };
+type ConfirmAction = { kind: 'archive' | 'delete'; target: StarMapNodeTarget; proof: MemoryActionProof };
+type DemoTalk = {
+  text: string;
+  draftId: string;
+  owner: { account: ReturnType<typeof currentAccount>; epoch: number; scope: string | null };
+};
 type ViewMode = 'map' | 'list';
 
 const kindLabelOf = (node: Pick<StarmapNode, 'kind' | 'memorySource'>): string =>
@@ -419,6 +433,7 @@ function SelectedMemoryCard({ node, entry, imported, ageLabel, busy, onOpen, onC
           <CardAction
             label="これについて話す"
             primary
+            disabled={busy}
             accessibilityLabel={`${node.label || entry?.displayTitle || '無題'} について話す`}
             onPress={onTalk}
           />
@@ -483,6 +498,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const [menuTarget, setMenuTarget] = useState<StarMapNodeTarget | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [staleAfterChange, setStaleAfterChange] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -493,6 +509,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const [shareOpen, setShareOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
   const [playSignal, setPlaySignal] = useState(0);
+  const [demoTalk, setDemoTalk] = useState<DemoTalk | null>(null);
 
   const alive = useRef(true);
   const seqRef = useRef(0);
@@ -505,6 +522,10 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   stateRef.current = state;
   const staleRef = useRef(false);
   staleRef.current = staleAfterChange;
+  const importedRef = useRef(imported);
+  importedRef.current = imported;
+  const liveGraphRef = useRef<MemoryGraph | null>(null);
+  const graphVersionRef = useRef(0);
 
   useEffect(() => {
     alive.current = true;
@@ -522,16 +543,28 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     const seq = ++seqRef.current;
     const background = loadMode === 'refresh' || loadMode === 'after-change';
     refreshingRef.current = background;
+    setRefreshing(background);
+    // A load starts a new graph revision; any open sheet, confirmation or pending
+    // verification belongs to the previous graph and is no longer actionable.
+    graphVersionRef.current++;
+    verifySeqRef.current++;
+    setMenuTarget(null);
+    setConfirmAction(null);
+    setListOpen(null);
+    setDemoTalk(null);
     if (!background) setState({ kind: 'loading' });
     return loadMemoryGraph(client, profile).then((res) => {
       if (loadMode === 'retry') retryRef.current = false;
       if (!alive.current || seq !== seqRef.current) return false;
       refreshingRef.current = false;
+      setRefreshing(false);
       if ('unsupported' in res) {
         if (loadMode === 'after-change') setStaleAfterChange(true);
         setState((prev) => (background && prev.kind === 'ready' ? prev : { kind: 'unsupported' }));
         return false;
       }
+      liveGraphRef.current = res.graph;
+      graphVersionRef.current++;
       setNowSec(Math.floor(Date.now() / 1000));
       setState({ kind: 'ready', graph: res.graph, limits: res.limits });
       setStaleAfterChange(false);
@@ -540,6 +573,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       if (loadMode === 'retry') retryRef.current = false;
       if (!alive.current || seq !== seqRef.current) return false;
       refreshingRef.current = false;
+      setRefreshing(false);
       const failed = { kind: 'failed' as const, ...(e instanceof UnsafeProfileTargetError ? { message: e.message } : {}) };
       if (loadMode === 'after-change') {
         setStaleAfterChange(true);
@@ -557,11 +591,14 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     return () => {
       focusedRef.current = false;
       verifySeqRef.current++;
+      graphVersionRef.current++;
       seqRef.current++;
       refreshingRef.current = false;
+      setRefreshing(false);
       setMenuTarget(null);
       setConfirmAction(null);
       setListOpen(null);
+      setDemoTalk(null);
       setMoreOpen(false);
       setShareOpen(false);
       setActionError(null);
@@ -569,10 +606,18 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, [load]));
 
   const ready = state.kind === 'ready' ? state : null;
+  liveGraphRef.current = ready?.graph ?? null;
   const liveGraph = useMemo(() => (ready ? toStarmapGraph(ready.graph) : null), [ready]);
-  // Drop a stale import whenever a fresh live profile graph arrives (desktop behaviour).
+  // Drop a stale import whenever a fresh live profile graph arrives (desktop behaviour),
+  // and invalidate any action captured against the previous graph.
   useEffect(() => {
     setImported(null);
+    graphVersionRef.current++;
+    verifySeqRef.current++;
+    setMenuTarget(null);
+    setConfirmAction(null);
+    setListOpen(null);
+    setDemoTalk(null);
   }, [liveGraph]);
 
   const shownGraph = imported ?? liveGraph;
@@ -618,15 +663,17 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     setActionError(null);
   }, [selectedId, imported, listOpen]);
 
+  const actionsBlockedNow = () => importedRef.current || busyRef.current || refreshingRef.current || staleRef.current;
+
   const openEntry = useCallback((entry: MemoryEntry, nodeId?: string) => {
-    if (imported || refreshingRef.current || staleRef.current) return;
+    if (actionsBlockedNow() || !focusedRef.current) return;
     const id = nodeId ?? entry.nodeId ?? `memory:${entry.source}:${entry.globalIndex}`;
     setSelectedId(null);
     navigation.navigate('MemoryEntry', { profile, id, source: entry.source });
-  }, [imported, navigation, profile]);
+  }, [navigation, profile]);
 
   const openMemoryNode = useCallback((nodeId: string) => {
-    if (imported || refreshingRef.current || staleRef.current) return;
+    if (actionsBlockedNow() || !focusedRef.current) return;
     const entry = memoryEntryForNodeId(entries, nodeId);
     if (entry) {
       openEntry(entry, nodeId);
@@ -635,10 +682,10 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     const parsed = parseMemoryNodeId(nodeId);
     setSelectedId(null);
     navigation.navigate('MemoryEntry', { profile, id: nodeId, source: parsed?.source ?? 'memory' });
-  }, [entries, imported, navigation, openEntry, profile]);
+  }, [entries, navigation, openEntry, profile]);
 
   const openSkill = useCallback(async (name: string) => {
-    if (imported || refreshingRef.current || staleRef.current) return;
+    if (actionsBlockedNow() || !focusedRef.current) return;
     const request = ++verifySeqRef.current;
     setActionError(null);
     const check = await verifyMemorySkill(client, profile, name);
@@ -647,38 +694,80 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       setActionError(check.message);
       return;
     }
-    if (refreshingRef.current || staleRef.current) return;
+    if (actionsBlockedNow()) return;
     navigation.navigate('BotSkill', { profile, name });
-  }, [client, imported, navigation, profile]);
+  }, [client, navigation, profile]);
+
+  const invalidateGraphActions = useCallback(() => {
+    graphVersionRef.current++;
+    verifySeqRef.current++;
+    setMenuTarget(null);
+    setConfirmAction(null);
+    setListOpen(null);
+    setDemoTalk(null);
+    setActionError(null);
+  }, []);
 
   const handleImport = useCallback((next: StarmapGraph) => {
+    invalidateGraphActions();
     setImported(next);
     setSelectedId(null);
-    setMenuTarget(null);
-    setConfirmAction(null);
-    setListOpen(null);
     setShareOpen(false);
-    setActionError(null);
-  }, []);
+  }, [invalidateGraphActions]);
 
   const resetMap = useCallback(() => {
+    invalidateGraphActions();
     setImported(null);
     setSelectedId(null);
-    setMenuTarget(null);
-    setConfirmAction(null);
-    setListOpen(null);
-    setActionError(null);
+  }, [invalidateGraphActions]);
+
+  const canWriteNow = useCallback((proof: MemoryActionProof): boolean => {
+    if (!alive.current || !focusedRef.current) return false;
+    if (importedRef.current || refreshingRef.current || staleRef.current) return false;
+    return verifyMemoryActionProof(proof, {
+      graph: liveGraphRef.current,
+      graphVersion: graphVersionRef.current,
+      imported: importedRef.current !== null,
+    }) === 'ok';
   }, []);
 
-  const runAction = useCallback(async (kind: 'archive' | 'delete', target: StarMapNodeTarget) => {
+  const requestConfirm = useCallback((kind: 'archive' | 'delete', target: StarMapNodeTarget): boolean => {
+    if (actionsBlockedNow() || !focusedRef.current) return false;
+    // Verify the confirmed action agrees with the id class the server routes on
+    // (`memory:` → delete memory, everything else → archive skill) BEFORE opening.
+    if (!memoryActionMatches(kind, target.kind, target.id)) {
+      setConfirmAction(null);
+      setActionError(actionMismatchError(kind));
+      return false;
+    }
+    const graph = liveGraphRef.current;
+    const proof = graph
+      ? captureMemoryActionProof({ action: kind, target, graph, graphVersion: graphVersionRef.current })
+      : null;
+    if (!proof) {
+      setConfirmAction(null);
+      setActionError(STALE_TARGET_ERROR);
+      return false;
+    }
+    setActionError(null);
+    setConfirmAction({ kind, target, proof });
+    return true;
+  }, []);
+
+  const runAction = useCallback(async (
+    kind: 'archive' | 'delete', target: StarMapNodeTarget, proof: MemoryActionProof,
+  ) => {
     if (busyRef.current) return;
     // Verify the confirmed action agrees with the id class the server routes on
     // (`memory:` → delete memory, everything else → archive skill) BEFORE sending.
     if (!memoryActionMatches(kind, target.kind, target.id)) {
       setConfirmAction(null);
-      setActionError(kind === 'archive'
-        ? 'この項目はスキルとしてアーカイブできません。一覧を更新してからもう一度お試しください。'
-        : 'この項目はメモリーとして削除できません。一覧を更新してからもう一度お試しください。');
+      setActionError(actionMismatchError(kind));
+      return;
+    }
+    if (!canWriteNow(proof)) {
+      setConfirmAction(null);
+      if (alive.current && focusedRef.current) setActionError(STALE_TARGET_ERROR);
       return;
     }
     busyRef.current = true;
@@ -695,11 +784,18 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
           return;
         }
       }
+      // Final guard right before the write: refresh/import/blur/graph shift while
+      // verifying (or a legacy index shift) must never send the stale target.
+      if (!canWriteNow(proof)) {
+        if (alive.current && focusedRef.current) setActionError(STALE_TARGET_ERROR);
+        return;
+      }
       await deleteLearningNode(client, profile, target.id);
       if (!alive.current) return;
       setSelectedId(null);
       setMenuTarget(null);
       setListOpen(null);
+      setDemoTalk(null);
       await load('after-change');
       if (!alive.current) return;
       showToast(kind === 'archive' ? 'スキルをアーカイブしました' : '記憶を削除しました');
@@ -718,7 +814,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       busyRef.current = false;
       if (alive.current) setBusy(false);
     }
-  }, [client, load, profile, showToast]);
+  }, [canWriteNow, client, load, profile, showToast]);
 
   const retryAfterChange = useCallback(async () => {
     if (busyRef.current) return;
@@ -733,10 +829,18 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     }
   }, [load]);
 
+  const openDraftChat = useCallback((draftId: string) => {
+    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', {
+      screen: 'BotChat',
+      params: { profile, draftId, sessionId: undefined },
+    }));
+  }, [navigation, profile]);
+
   const talkAbout = useCallback((input: { kind: MemoryListKind; title: string; text?: string; useCount?: number }) => {
-    if (imported) return;
+    if (actionsBlockedNow() || !focusedRef.current) return;
     setMenuTarget(null);
     setListOpen(null);
+    const text = buildMemoryTalkDraft(input);
     const draftId = newDraftId();
     if (!auth.demo) {
       const conversation = { kind: 'draft' as const, profile, draftId };
@@ -744,13 +848,49 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         { origin: auth.origin, username: auth.username, issuer: auth.issuer, subject: auth.subject },
         conversationDraftKey(conversation),
       );
-      if (key) drafts.open(key).update({ text: buildMemoryTalkDraft(input) });
+      if (!key) {
+        showToast('このアカウントでは下書きを作成できませんでした');
+        return;
+      }
+      const entry = drafts.open(key);
+      entry.update({ text });
+      if (entry.read()?.text !== text) {
+        showToast('下書きを作成できませんでした');
+        return;
+      }
+      openDraftChat(draftId);
+      return;
     }
-    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', {
-      screen: 'BotChat',
-      params: { profile, draftId, sessionId: undefined },
-    }));
-  }, [auth.demo, auth.issuer, auth.origin, auth.subject, auth.username, imported, navigation, profile]);
+    const account = currentAccount();
+    if (!account.demo) {
+      showToast('デモモードではないため送信できませんでした');
+      return;
+    }
+    setDemoTalk({
+      text,
+      draftId,
+      owner: { account, epoch: account.epoch, scope: account.scope },
+    });
+  }, [auth.demo, auth.issuer, auth.origin, auth.subject, auth.username, openDraftChat, profile, showToast]);
+
+  const confirmDemoTalk = useCallback(() => {
+    const pending = demoTalk;
+    if (!pending) return;
+    const owner = currentAccount();
+    if (!owner.demo || owner !== pending.owner.account
+      || owner.epoch !== pending.owner.epoch || owner.scope !== pending.owner.scope) {
+      setDemoTalk(null);
+      showToast('アカウントが切り替わったため送信できませんでした');
+      return;
+    }
+    if (actionsBlockedNow() || !focusedRef.current) {
+      setDemoTalk(null);
+      return;
+    }
+    setDemoTalk(null);
+    queueQuickSend({ kind: 'draft', profile, draftId: pending.draftId }, pending.text, { literal: true });
+    openDraftChat(pending.draftId);
+  }, [openDraftChat, profile, showToast]);
 
   const copyShareCode = useCallback(async () => {
     setMoreOpen(false);
@@ -781,17 +921,20 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, []);
 
   const openListEntry = useCallback((entry: MemoryListEntry) => {
+    // Imported rows stay readable (their sheet is read-only); writes are blocked elsewhere.
+    if (busyRef.current || refreshingRef.current || staleRef.current || !focusedRef.current) return;
     setActionError(null);
     setListOpen(entry);
   }, []);
 
   const selectListAction = useCallback((action: 'open' | 'talk' | 'cut') => {
     const entry = listOpen;
-    if (!entry) return;
+    if (!entry || actionsBlockedNow() || !focusedRef.current) return;
     if (action === 'open') {
       setListOpen(null);
       if (entry.kind === 'skill') void openSkill(entry.nodeId ?? entry.title);
       else if (entry.memoryEntry) openEntry(entry.memoryEntry);
+      else if (entry.nodeId) openMemoryNode(entry.nodeId);
       return;
     }
     if (action === 'talk') {
@@ -805,14 +948,14 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       return;
     }
     setListOpen(null);
-    if (!entry.nodeId || staleRef.current) return;
+    if (!entry.nodeId) return;
     const target: StarMapNodeTarget = {
       id: entry.nodeId,
       kind: entry.kind === 'skill' ? 'skill' : 'memory',
       label: entry.title,
     };
-    setConfirmAction({ kind: entry.kind === 'skill' ? 'archive' : 'delete', target });
-  }, [listOpen, openEntry, openSkill, talkAbout]);
+    requestConfirm(entry.kind === 'skill' ? 'archive' : 'delete', target);
+  }, [listOpen, openEntry, openMemoryNode, openSkill, requestConfirm, talkAbout]);
 
   const openSelectedNode = useCallback(() => {
     if (!selectedNode) return;
@@ -823,11 +966,10 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const cutSelectedNode = useCallback(() => {
     if (!selectedNode) return;
     const label = selectedEntry?.displayTitle ?? (selectedNode.label.trim() || '無題');
-    setConfirmAction({
-      kind: selectedNode.kind === 'skill' ? 'archive' : 'delete',
-      target: { id: selectedNode.id, kind: selectedNode.kind, label },
+    requestConfirm(selectedNode.kind === 'skill' ? 'archive' : 'delete', {
+      id: selectedNode.id, kind: selectedNode.kind, label,
     });
-  }, [selectedEntry, selectedNode]);
+  }, [requestConfirm, selectedEntry, selectedNode]);
 
   const talkSelectedNode = useCallback(() => {
     if (!selectedNode) return;
@@ -852,12 +994,12 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, []);
 
   const handleLongPressNode = useCallback((node: StarMapNodeTarget) => {
-    if (imported || staleRef.current || busyRef.current) return;
+    if (actionsBlockedNow() || !focusedRef.current) return;
     verifySeqRef.current++;
     setSelectedId(node.id);
     setMenuTarget(node);
     setActionError(null);
-  }, [imported]);
+  }, []);
 
   const deleteFile = (() => {
     if (!confirmAction) return 'MEMORY.md / USER.md';
@@ -868,11 +1010,14 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   })();
 
   const count = shownList.length;
+  const mapNodeCount = renderedMemoryNodeCount(shownGraph);
+  const actionsBlocked = busy || refreshing || staleAfterChange;
   let subtitle: string;
   if (state.kind === 'loading') subtitle = '読み込み中';
   else if (state.kind === 'unsupported') subtitle = 'Gateway が未対応です';
   else if (state.kind === 'failed') subtitle = '読み込めませんでした';
   else if (imported) subtitle = mode === 'map' ? '共有コードで読み込んだ地図・読み取り専用' : '共有コードで読み込んだ一覧・読み取り専用';
+  else if (mode === 'map') subtitle = mapNodeCount > 0 ? `${mapNodeCount}件の記憶` : '記憶はまだありません';
   else subtitle = count > 0 ? `${count}件の記憶` : '記憶はまだありません';
 
   const fullWidth = Math.max(0, window.width);
@@ -916,7 +1061,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         {staleBanner}
         {windowError}
       </View>
-      {count === 0 ? (
+      {mapNodeCount === 0 ? (
         <View pointerEvents="none" style={{
           position: 'absolute', left: 28, right: 28, bottom: insets.bottom + 42, alignItems: 'center', gap: 6,
         }}>
@@ -931,7 +1076,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     </View>
   ) : null;
 
-  const listBody = ready ? (
+  const listBody = mode === 'list' && ready ? (
     <View style={[StyleSheet.absoluteFill, { zIndex: 30, backgroundColor: theme.bg }]}>
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -1057,6 +1202,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                 <PressableRow
                   accessibilityLabel={`${entry.title}、${metaForListEntry(entry)}${entry.readOnly ? '、読み取り専用' : ''}`}
                   accessibilityHint={entry.readOnly ? '読み取り専用の詳細を開きます' : '操作メニューを開きます'}
+                  accessibilityState={{ disabled: actionsBlocked }}
+                  disabled={actionsBlocked}
                   onPress={() => openListEntry(entry)}
                   style={{
                     minHeight: 64, paddingHorizontal: 14, paddingVertical: 10,
@@ -1172,7 +1319,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       entry={selectedEntry}
       imported={imported !== null}
       ageLabel={selectedAgeLabel}
-      busy={busy || staleAfterChange}
+      busy={actionsBlocked}
       onOpen={openSelectedNode}
       onCut={cutSelectedNode}
       onTalk={talkSelectedNode}
@@ -1183,7 +1330,12 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     <View style={{ flex: 1, backgroundColor: NIGHT_BG }}>
       {ready && shownGraph ? (
         <>
-          <View style={[StyleSheet.absoluteFill, { zIndex: 1 }]} pointerEvents={mode === 'map' ? 'auto' : 'none'}>
+          <View
+            style={[StyleSheet.absoluteFill, { zIndex: 1 }]}
+            pointerEvents={mode === 'map' ? 'auto' : 'none'}
+            accessibilityElementsHidden={mode !== 'map'}
+            importantForAccessibility={mode === 'map' ? 'auto' : 'no-hide-descendants'}
+          >
             <StarMap
               graph={shownGraph}
               width={fullWidth}
@@ -1193,7 +1345,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
               face={{ face: bot.face, color: bot.meta.color, outline: bot.meta.outline }}
               nowSec={nowSec}
               active={mode === 'map'}
-              showFooter={count > 0}
+              showFooter={mapNodeCount > 0}
               footerTop={mode === 'map' ? footerCard : undefined}
               resetSignal={resetSignal}
               playSignal={playSignal}
@@ -1258,7 +1410,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
               onPress={() => {
                 const target = menuTarget;
                 setMenuTarget(null);
-                setConfirmAction({ kind: target.kind === 'skill' ? 'archive' : 'delete', target });
+                requestConfirm(target.kind === 'skill' ? 'archive' : 'delete', target);
               }}
             />
           </View>
@@ -1326,6 +1478,41 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         onImport={handleImport}
       />
 
+      <BottomSheet visible={!!demoTalk} onClose={() => setDemoTalk(null)} title="デモで送信しますか？">
+        {demoTalk ? (
+          <View style={{ paddingTop: 8, gap: 12 }}>
+            <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+              デモモードでは下書きを保存できません。確認後、次の内容を新しいチャットで送信します。
+            </Text>
+            <View style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16, backgroundColor: theme.fill }}>
+              <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg }}>{demoTalk.text}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Tap
+                accessibilityLabel="キャンセル"
+                onPress={() => setDemoTalk(null)}
+                style={{
+                  flex: 1, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: theme.fill,
+                }}
+              >
+                <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>キャンセル</Text>
+              </Tap>
+              <Tap
+                accessibilityLabel="デモで送信"
+                onPress={confirmDemoTalk}
+                style={{
+                  flex: 1, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: INK,
+                }}
+              >
+                <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: PAPER }}>デモで送信</Text>
+              </Tap>
+            </View>
+          </View>
+        ) : null}
+      </BottomSheet>
+
       <ConfirmDialog
         visible={confirmAction?.kind === 'archive'}
         title={confirmAction ? `${confirmAction.target.label}をアーカイブしますか？` : ''}
@@ -1336,7 +1523,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         confirmIcon="archive"
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => {
-          if (confirmAction) void runAction('archive', confirmAction.target);
+          if (confirmAction) void runAction('archive', confirmAction.target, confirmAction.proof);
         }}
       />
 
@@ -1350,7 +1537,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         confirmIcon="trash-2"
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => {
-          if (confirmAction) void runAction('delete', confirmAction.target);
+          if (confirmAction) void runAction('delete', confirmAction.target, confirmAction.proof);
         }}
       />
 
