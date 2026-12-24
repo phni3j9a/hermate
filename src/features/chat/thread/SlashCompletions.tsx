@@ -1,7 +1,7 @@
 // The `/` popover over the input bar: command (and skill) names with their one-line description. A row fills the
 // input (useSlashCompletions.accept); taps are handled here so the keyboard stays up and the input keeps focus.
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 import { PressableRow } from '../../../components';
 import type { CompletionItem } from '../../../hermes/vendor/gateway-contract.generated';
@@ -18,10 +18,10 @@ export function SlashCompletions({ items, bottom, onPick }: {
   const { theme } = useTheme();
   return (
     <Animated.View entering={entrance} exiting={FadeOut.duration(90)}
-      style={{ position: 'absolute', left: 14, right: 14, bottom: bottom + 2, borderRadius: 20, backgroundColor: theme.surface,
-        borderWidth: StyleSheet.hairlineWidth, borderColor: theme.line, boxShadow: theme.elev2 }}>
+      style={{ position: 'absolute', left: 12, right: 12, bottom: bottom + 2, borderRadius: 26, backgroundColor: theme.surface,
+        boxShadow: theme.elev2, padding: 8 }}>
       <ScrollView accessibilityLabel="コマンドの候補" keyboardShouldPersistTaps="handled" nestedScrollEnabled
-        style={{ maxHeight: 240, borderRadius: 20 }} contentContainerStyle={{ padding: 6 }}>
+        style={{ maxHeight: 288, borderRadius: 20 }}>
         {items.map((item) => <Row key={item.text} item={item} onPick={onPick} />)}
       </ScrollView>
     </Animated.View>
@@ -34,12 +34,12 @@ function Row({ item, onPick }: { item: CompletionItem; onPick(item: CompletionIt
   const skill = item.kind === 'skill';
   return (
     <PressableRow accessibilityLabel={[name, skill ? 'スキル' : '', item.meta].filter(Boolean).join(' ')} onPress={() => onPick(item)}
-      style={{ minHeight: 44, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 14, justifyContent: 'center', gap: 1 }}>
+      style={{ minHeight: 46, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 16, justifyContent: 'center', gap: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('500', true), fontSize: 14.5, lineHeight: 22, color: theme.fg }}>{name}</Text>
         {skill ? (
-          <View style={{ height: 18, paddingHorizontal: 7, borderRadius: 9, backgroundColor: theme.blue_t, justifyContent: 'center' }}>
-            <Text style={{ ...fontStyle('600'), fontSize: 11, lineHeight: 14, color: theme.fg }}>スキル</Text>
+          <View style={{ height: 18, paddingHorizontal: 7, borderRadius: 9, backgroundColor: theme.fill, justifyContent: 'center' }}>
+            <Text style={{ ...fontStyle('700'), fontSize: 11, lineHeight: 14, color: theme.fg2 }}>スキル</Text>
           </View>
         ) : null}
       </View>

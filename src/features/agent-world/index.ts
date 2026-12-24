@@ -17,3 +17,5 @@ export { AgentWorld } from './world';
 export type { AgentWorldOptions, WorldScene } from './world';
 export { TeamScene } from './scene';
 export type { TeamSceneOptions, RowTarget, RowTargets } from './scene';
+export { ChatScene } from './chat-scene';
+export type { ChatComposerCue } from './chat-scene';

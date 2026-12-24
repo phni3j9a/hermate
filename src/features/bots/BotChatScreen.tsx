@@ -9,35 +9,47 @@
 // submission (logic/submission.ts, shared with the normal chat). S-7: the reasoning as delivered folds under its
 // turn, and the header's context ring opens the normal chat's context sheet (breakdown, compaction).
 import { useFocusEffect } from '@react-navigation/native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BottomSheet, EmptyState, hapticLight, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import type { SkImage } from '@shopify/react-native-skia';
+import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
-import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity } from '../../hermes/bots/local-state';
+import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity, unreadCount } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { CanonicalPendingAdmission, CanonicalSnapshot, StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { agentColor, agentSurface, fontStyle, mix, useTheme } from '../../theme';
+import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { ChatScene } from '../agent-world';
+import { useSkiaPhoto } from '../agent-world/photo';
+import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
 import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
-import { LIVE_PILL_HEIGHT, liveDockHeight, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
+import { liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
 import { useBusyQueue } from '../chat/hooks/useBusyQueue';
 import { refusal } from '../chat/logic/queue';
 import { BusyQueue } from '../chat/thread/BusyQueue';
 import { useSlashCompletions } from '../chat/hooks/useSlashCompletions';
 import { botCompletions, botSlashNeed, directiveStep, routeSlash, slashErrorText } from '../chat/logic/slash';
 import { confirmSubmission, payloadFor, pendingFor, replayable, submitPayload, type Confirmation, type Ledger } from '../chat/logic/submission';
-import { AttachMenu } from '../chat/thread/Attachments';
 import { useRestoredContext } from '../chat/hooks/useRestoredContext';
+import {
+  chatHeaderLayout, chatSwipeExpansion, chatSwipeFade, findCountLabel, shouldCloseChatSwipe, withAlpha,
+} from '../chat/logic/chat-shell';
+import { ComposerMenu } from '../chat/thread/ComposerMenu';
+import { FindActions, FindBar, type FindAction } from '../chat/thread/FindBar';
+import { PastRequestsSheet } from '../chat/thread/ThreadSearch';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
 import { ContextSheet } from '../chat/thread/ContextSheet';
 import { isQuotaError } from '../rate-limits/logic';
@@ -55,21 +67,20 @@ import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
 import { takeQuickSend, type QuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
-import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
 import { currentAccount } from '../../storage/account-data';
 import { MAIN_ATTENTION_KEY, reportAttention, updateBotsLocal, useBotsLocal } from './bots-store';
 import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
-import { holdBotSession, liveBotSession, releaseBotSession, useBot } from './use-bot';
+import { holdBotSession, liveBotSession, releaseBotSession, useBot, useBotAvatar } from './use-bot';
 import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
 import { useSessions } from '../chat/hooks/useSessions';
 import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
 import { branchAction, branchBlockReason, branchItems, branchRowId, branchWithUniqueTitle, editAction } from './branch-logic';
 import type { Loose } from './live-turn';
 
-const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 const PAGE = 50;
+const HEADER_SIDE = { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' } as const;
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
 interface Own { submission: string; text: string; admission?: string; gen?: number; stopping?: boolean }
 type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string; wire?: string };
@@ -84,6 +95,14 @@ type Selection = {
 type EditState = { target: BranchTarget; text: string; previous: string; revision: number | null };
 
 const Gap = () => <View style={{ height: 20 }} />;
+
+/** Loads the Agent's saved photo into the shared Skia world (round photo in the conversation header). */
+function FacePhoto({ id, uri, onPhoto }: {
+  id: string; uri?: string; onPhoto: (id: string, image: SkImage | null) => void;
+}) {
+  useSkiaPhoto(id, uri, onPhoto);
+  return null;
+}
 const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
@@ -130,6 +149,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [draftModel, setDraftModel] = useState<ConversationDraftModel | undefined>(undefined);
   const [archivedTitles, setArchivedTitles] = useState<readonly string[]>([]);
+  const [queueCount, setQueueCount] = useState(0);
+  const [activeRunning, setActiveRunning] = useState(false);
   // An external route-param open by session id waits for its one archived lookup before mounting writable.
   const [checking, setChecking] = useState(initial.kind === 'session');
   const checkSeq = useRef(0);
@@ -194,6 +215,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     setInitialPrompt(opts?.initialPrompt);
     setLiteralPrompt(!!opts?.literal);
     setDraftModel(undefined);
+    setQueueCount(0);
+    setActiveRunning(false);
     setPendingSearch(searchQuery);
     remount();
     setSidebarOpen(false);
@@ -282,6 +305,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
       setInitialPrompt(undefined);
       setLiteralPrompt(false);
       setDraftModel(undefined);
+      setQueueCount(0);
+      setActiveRunning(false);
       setPendingSearch(search);
       remount();
       setSidebarOpen(false);
@@ -322,7 +347,10 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }, [profile, currentSideId, currentSideCount, archived]));
 
   const sideBadge = useMemo(() => otherSideChatActivity(local, profile, sideRows,
-    conversation.kind === 'session' ? conversation.storedSessionId : undefined), [local, profile, sideRows, conversation]);
+    conversation.kind === 'session' ? conversation.storedSessionId : undefined)
+    || (conversation.kind !== 'main' && !!bot.row && unreadCount({ seen: local.seen }, bot.row) > 0),
+  [local, profile, sideRows, conversation, bot.row]);
+  const shellLook = useMemo(() => agentLook(bot.row ?? { name: profile, path: '' }, bot.meta), [bot.row, bot.meta, profile]);
   const sideTitle = currentRow ? (currentRow.title.trim() || currentRow.preview.trim() || undefined) : undefined;
 
   const openMain = useCallback((searchQuery?: string) =>
@@ -348,7 +376,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   if (checking) {
     return (
-      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center' }}>
+      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, backgroundColor: agentSurface(shellLook.color, theme), alignItems: 'center', justifyContent: 'center' }}>
         <Spinner size={24} />
       </View>
     );
@@ -361,7 +389,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         initialSearchQuery={pendingSearch} searchRequest={searchRequest} draftModel={draftModel}
         sidebarOpen={sidebarOpen}
         sideTitle={sideTitle} sideBadge={sideBadge} onOpenSidebar={openSidebar} onPromoted={onPromoted}
-        onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo} />
+        onRestored={onRestored} onDraftModel={setDraftModel} switchTo={switchTo}
+        onPendingCount={setQueueCount} onRunningChange={setActiveRunning} />
       <AgentSidebar
         visible={sidebarOpen}
         onClose={closeSidebar}
@@ -380,6 +409,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
         onSessionGone={onSessionGone}
         onArchivedRestored={onArchivedRestored}
         onArchivedTitles={onArchivedTitles}
+        queueCount={queueCount}
+        activeRunning={activeRunning}
       />
     </>
   );
@@ -403,9 +434,11 @@ interface BotConversationProps {
   onPromoted: (storedSessionId: string, draftId: string, promote: boolean) => void;
   onRestored: () => Promise<void>;
   switchTo: (conversation: AgentConversation, opts?: SwitchOptions) => void;
+  onPendingCount?: (count: number) => void;
+  onRunningChange?: (running: boolean) => void;
 }
 
-function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo }: BotConversationProps) {
+function BotConversation({ navigation, conversation, archived, sidebarOpen, initialPrompt, initialPromptLiteral, knownTitles, initialSearchQuery, searchRequest, draftModel, onDraftModel, sideTitle, sideBadge, onOpenSidebar, onPromoted, onRestored, switchTo, onPendingCount, onRunningChange }: BotConversationProps) {
   const { profile } = conversation;
   // The mount-time conversation decides the open path; promotion (draft → session) keeps this instance alive.
   const initial = useRef(conversation).current;
@@ -416,7 +449,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const promoted = useRef(false);
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
-  const { height: winH } = useWindowDimensions();
+  const layout = useMemo(() => chatHeaderLayout(top), [top]);
+  const { width: winW, height: winH } = useWindowDimensions();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const dockBottom = keyboard || TAB_ROW + foot;
@@ -425,6 +459,26 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const online = auth.state === 'connected';
   const bot = useBot(profile);
   const who: Who = useMemo(() => ({ row: bot.row, meta: bot.meta, name: bot.name }), [bot.row, bot.name]); // meta derives from row
+  const look = useMemo(() => agentLook(bot.row ?? { name: profile, path: '' }, bot.meta), [bot.row, bot.meta, profile]);
+  const pageBg = agentSurface(look.color, theme);
+  const accent = agentColor(look.color, theme.dark);
+  const worldActive = useAgentWorldFocus();
+  const { world, scene: worldScene, invalidate } = useAgentWorld();
+  const chatScene = useRef<ChatScene | null>(null);
+  if (!chatScene.current) chatScene.current = new ChatScene();
+  const photosRef = useRef<Map<string, SkImage>>(new Map());
+  const avatarUri = useBotAvatar(bot.row, bot.meta);
+  const onPhoto = useCallback((id: string, image: SkImage | null) => {
+    const map = photosRef.current;
+    if (image) {
+      if (map.get(id) === image) return;
+      map.set(id, image);
+    } else {
+      if (!map.has(id)) return;
+      map.delete(id);
+    }
+    invalidate();
+  }, [invalidate]);
   const { show: toast, node: toastNode } = useToast();
   // Under the test guard only the test Bot is opened for real; others are a read of their stored transcript.
   const canWrite = !TEST_PROFILE_ONLY || profile === TEST_PROFILE;
@@ -465,6 +519,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
   const [composerFocused, setComposerFocused] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const draft = useComposerDraft(toast);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
@@ -482,6 +537,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
   const busyRef = useRef(false), compactingRef = useRef(false);
+  const runningRef = useRef(false);
+  const wasRunning = useRef(false);
   // the session's CAS fences a compaction presents (snapshot, then session.info and the turns' frames)
   const fence = useRef<{ revision: number | null; generation: number | null }>({ revision: null, generation: null });
   // S-6: each submission id's exact payload (a retry replays it) and the admission it got
@@ -502,6 +559,49 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
   const openSeq = useRef(0), loadSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lookRef = useRef(look);
+  lookRef.current = look;
+  const outlineKey = look.outline ? look.outline.join(',') : '';
+
+  // The selected Agent expands from the shared Team world into the conversation header; leaving collapses it and
+  // restores the other bodies. The face anchor sits where the mock draws its eyes (safe top + 38).
+  useLayoutEffect(() => {
+    if (!worldActive) return;
+    const scene = chatScene.current!;
+    const current = lookRef.current;
+    let mate = world.mates.find((m) => m.id === profile);
+    const mateState = runningRef.current ? 'work' as const : 'idle' as const;
+    const descriptor = {
+      name: bot.name, role: bot.tag, color: current.color, darkColor: current.darkColor, face: current.face,
+      outline: current.outline, state: mateState,
+    };
+    if (!mate) mate = world.addMate({ id: profile, ...descriptor, away: false, awake: true, x: world.W / 2, y: world.H * 0.45 });
+    else {
+      mate.updateFrom({ ...descriptor, away: false });
+      mate.away = false;
+      mate.awake = true;
+    }
+    scene.enter(world, profile);
+    worldScene.setFaceAnchor({ y: layout.faceY, h: 42, gap: 31 });
+    worldScene.expand(profile, 1);
+    invalidate();
+    return () => {
+      scene.leave(world);
+      worldScene.setFaceAnchor(null);
+      worldScene.expand(null);
+      invalidate();
+    };
+  }, [worldActive, world, worldScene, invalidate, profile, bot.name, bot.tag, look.face, look.color, look.darkColor, outlineKey, layout.faceY]);
+
+  // Eyes follow the composer text while typing and widen during dictation (mock chat.tick).
+  useEffect(() => {
+    const scene = chatScene.current;
+    if (!scene) return;
+    scene.setCue({ focused: composerFocused, dictating: !!draft.dictating, caret: (edit ? edit.text : text).length });
+    invalidate();
+  }, [composerFocused, draft.dictating, edit, text, invalidate]);
+
+  const facePhoto = <FacePhoto id={profile} uri={avatarUri} onPhoto={onPhoto} />;
 
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
   const setBusy = useCallback((v: boolean) => {
@@ -1048,6 +1148,15 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
+  runningRef.current = running;
+  useEffect(() => {
+    const mate = worldActive ? world.mates.find((m) => m.id === profile) : undefined;
+    if (!mate) { wasRunning.current = running; return; }
+    mate.state = running ? 'work' : archived ? 'sleep' : 'idle';
+    if (wasRunning.current && !running) mate.smile(1.4);
+    wasRunning.current = running;
+    invalidate();
+  }, [running, archived, worldActive, world, profile, invalidate]);
   const contextSession = writable && phase === 'ready' ? sid.current ?? null : null;
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
     sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
@@ -1057,6 +1166,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     runningGeneration: running ? generation ?? own?.gen ?? null : null,
     disabled: !writable || !online || phase !== 'ready' || compacting, refresh: () => void openRef.current(),
   });
+  useEffect(() => { onPendingCount?.(queue.rows.length); }, [queue.rows.length, onPendingCount]);
+  useEffect(() => { onRunningChange?.(running); }, [running, onRunningChange]);
   /** S-7: session.mutate compress against the session's revision and generation (no retry: the paid summary ran
    *  before a conflict is found), as the context sheet's button. The conversation goes on in a new stored segment,
    *  so the canonical session, its transcript and the unread mark (its message count) are read again after it. */
@@ -1325,6 +1436,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   // A search query from global search seeds only this mount; conversation switches remount the body.
   const seeded = initialSearchQuery?.trim() ?? '';
   const [search, setSearch] = useState(!!seeded), [query, setQuery] = useState(seeded), [hit, setHit] = useState(0);
+  const [pastOpen, setPastOpen] = useState(false);
   const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1337,7 +1449,17 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
     return () => clearTimeout(retryScroll.current);
   }, [index, highlight]);
-  const closeSearch = useCallback(() => { setSearch(false); setQuery(''); setHit(0); }, []);
+  const closeSearch = useCallback(() => {
+    setSearch(false); setQuery(''); setHit(0); setPastOpen(false);
+  }, []);
+  const jumpPast = useCallback((rowId: number) => {
+    const targetKey = String(rowId);
+    const at = hits.findIndex((dataIndex) => data[dataIndex]?.key === targetKey);
+    if (at < 0) return false;
+    setHit(at);
+    return true;
+  }, [hits, data]);
+  useEffect(() => { if (search) draft.closeMenu(); }, [search, draft.closeMenu]);
   // B2's sidebar increments searchRequest to open the in-conversation search bar; a global search result also
   // seeds its query.
   useEffect(() => {
@@ -1496,11 +1618,15 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     }
   }, [restoring, conversation, canWrite, client, profile, onRestored, toast]);
   const subtitle = conversationSubtitle(conversation, sideTitle || sessionTitle || undefined);
+  const conversationTitle = subtitle ?? 'メインチャット';
+  const activeModel = model ?? draftModel?.model ?? bot.row?.model ?? null;
+  const modelLabel = activeModel ? shortModelName(activeModel) : null;
+  const pastSessionId = runtimeSessionId ?? history.sessionId ?? (conversation.kind === 'session' ? conversation.storedSessionId : null);
   const emptyTitle = conversation.kind === 'draft' ? '新しいサイドチャット'
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
   const emptyBody = conversation.kind === 'draft' ? `${bot.name}に何でも話しかけてください` : bot.tag || undefined;
   const reconnecting = auth.state === 'connecting' || auth.state === 'reconnecting';
-  const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu;
+  const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu || pastOpen;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
   const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending
@@ -1511,9 +1637,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     void send(message, false, []);
   }, [send]);
   const panelShown = live.engaged && !live.covered && !suppressed;
-  const panelTop = top + (search || connectionPill ? 112 : 64);
+  const headerBottom = layout.headerHeight;
+  const connectionPillTop = headerBottom + 6;
+  const panelTop = headerBottom + (connectionPill ? 58 : 6);
   const dockSuppressed = liveDockSuppressed({
-    slashCompletions: writable && completions.length > 0,
+    slashCompletions: writable && !search && completions.length > 0,
     composerFocused,
     keyboard,
     panelTop,
@@ -1523,51 +1651,113 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const dockVisible = panelShown && !dockSuppressed && live.botAvailable && live.panel?.view === 'dock';
   const pillsVisible = panelShown && live.botAvailable && live.panel?.view === 'pill' && !!live.botSummary.pillText;
   const liveInset = livePanelInset(panelTop, dockVisible ? 'dock' : pillsVisible ? 'pill' : null, live.botSummary.dockFooter);
-  const bottomPad = search ? top + 116 : liveInset ?? top + (connectionPill ? 160 : 72);
-  // EmptyState centers its mark between the top and bottom paddings: reserve the panel height above it.
-  const emptyTop = panelTop + (dockVisible ? liveDockHeight(live.botSummary.dockFooter) : pillsVisible ? LIVE_PILL_HEIGHT : 0);
+  const contentClear = liveInset ?? (connectionPill ? connectionPillTop + 44 + 8 : headerBottom + 8);
+  // Inverted FlatList inside a viewport that starts under the header: paddingTop is the dock room, paddingBottom
+  // is the room under the header (and any live panel / connection pill floating below it).
+  const bottomPad = Math.max(8, contentClear - headerBottom);
+  const emptyTop = bottomPad;
   const retry = () => {
     if (auth.state === 'offline') return void client.reconnect().catch(() => {});
     setPhase('loading');
     void open();
   };
 
+  const canSearchOlder = !!cursor && !older && history.sessionId === storedSid.current;
+  const findActions: FindAction[] = [
+    { key: 'older', label: 'さらに前を読み込んで検索', icon: 'arrow-up', busy: older, disabled: !canSearchOlder, onPress: () => void loadOlder() },
+    { key: 'past', label: '以前の依頼を検索', icon: 'clock', disabled: !pastSessionId,
+      hint: pastSessionId ? undefined : 'この会話ではまだ検索できません', onPress: () => setPastOpen(true) },
+    { key: 'global', label: 'すべての会話から検索', icon: 'search',
+      onPress: () => { const failed = query.trim(); closeSearch(); navigation.navigate('BotSearch', failed ? { query: failed } : undefined); } },
+  ];
+  const openSearchFromSheet = useCallback(() => {
+    setContextOpen(false); setQuery(''); setHit(0); setSearch(true);
+  }, []);
+  const changeModelFromSheet = useCallback(() => {
+    setContextOpen(false);
+    if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams(sid.current).chat });
+    else setModelChoiceOpen(true);
+  }, [isMain, navigation, profile, chatPickerParams]);
+  const swipe = useSharedValue(1);
+  const swipeDy = useRef(0);
+  const resetSwipe = useCallback(() => {
+    swipe.value = withSpring(1, { damping: 20, stiffness: 180, mass: 1 });
+    chatScene.current?.setExpansion(1);
+    invalidate();
+  }, [swipe, invalidate]);
+  const headerPan = usePanGesture({
+    runOnJS: true,
+    activeOffsetY: 10,
+    failOffsetX: [-24, 24],
+    onBegin: () => { swipeDy.current = 0; },
+    onUpdate: (e) => {
+      const dy = Math.max(0, e.translationY);
+      swipeDy.current = dy;
+      swipe.value = chatSwipeFade(dy);
+      chatScene.current?.setExpansion(chatSwipeExpansion(dy));
+      invalidate();
+    },
+    onDeactivate: (e) => {
+      const dy = swipeDy.current;
+      swipeDy.current = 0;
+      if (!e.canceled && shouldCloseChatSwipe(dy)) {
+        if (search) {
+          closeSearch();
+          resetSwipe();
+        } else if (navigation.canGoBack()) {
+          navigation.goBack();
+        } else {
+          resetSwipe();
+        }
+        return;
+      }
+      resetSwipe();
+    },
+  });
+  const headerFade = useAnimatedStyle(() => ({ opacity: swipe.value }));
+  const contentFade = useAnimatedStyle(() => ({ opacity: swipe.value }));
+
   return (
-    <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
-      {phase === 'ready' && data.length ? (
-        <FlatList
-          ref={list} inverted showsVerticalScrollIndicator={false}
-          {...reading.props}
-          onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
-            if (reading.onFailed({ index: missed, averageItemLength })) return;
-            if (missed !== index || retries.current++ >= 4) return;
-            list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
-            clearTimeout(retryScroll.current);
-            retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
-          }}
-          data={data}
-          keyExtractor={(x) => x.key}
-          renderItem={renderItem}
-          ItemSeparatorComponent={Gap}
-          onEndReached={() => void loadOlder()}
-          onEndReachedThreshold={0.6}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: room, paddingBottom: bottomPad }}
-          ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
-        />
-      ) : phase === 'ready' ? (
-        <EmptyState
-          mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
-          title={emptyTitle} body={emptyBody} style={{ paddingTop: emptyTop, paddingBottom: room }} />
-      ) : phase === 'error' ? (
-        <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: emptyTop, paddingBottom: room }}>
-          <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
-        </EmptyState>
-      ) : (
-        <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
-      )}
+    <ArtifactHost><View style={{ flex: 1, backgroundColor: pageBg }}>
+      {facePhoto}
+      <AgentWorldHost active={worldActive} scene={chatScene.current} width={winW} height={winH} photosRef={photosRef}
+        style={{ position: 'absolute', left: 0, top: 0, width: winW, height: winH }} />
+      <Animated.View style={[{ flex: 1, marginTop: headerBottom }, contentFade]}>
+        {phase === 'ready' && data.length ? (
+          <FlatList
+            ref={list} inverted showsVerticalScrollIndicator={false}
+            {...reading.props}
+            onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
+              if (reading.onFailed({ index: missed, averageItemLength })) return;
+              if (missed !== index || retries.current++ >= 4) return;
+              list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
+              clearTimeout(retryScroll.current);
+              retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
+            }}
+            data={data}
+            keyExtractor={(x) => x.key}
+            renderItem={renderItem}
+            ItemSeparatorComponent={Gap}
+            onEndReached={() => void loadOlder()}
+            onEndReachedThreshold={0.6}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
+            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: room, paddingBottom: bottomPad }}
+            ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
+          />
+        ) : phase === 'ready' ? (
+          <EmptyState
+            mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
+            title={emptyTitle} body={emptyBody} style={{ paddingTop: emptyTop, paddingBottom: room }} />
+        ) : phase === 'error' ? (
+          <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: emptyTop, paddingBottom: room }}>
+            <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+          </EmptyState>
+        ) : (
+          <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
+        )}
+      </Animated.View>
 
       {writable && draft.dictation ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: room + 4, alignItems: 'center' }}>
@@ -1575,13 +1765,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         </View>
       ) : null}
 
-      {!keyboard ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: dockBottom + 2, backgroundColor: theme.bg }} /> : null}
+      {!keyboard ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: dockBottom + 2, backgroundColor: pageBg }} /> : null}
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
-          backgroundImage: `linear-gradient(${theme.bg0} 0px, ${theme.bg} 34px)` }}>
-        {writable && !edit && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={normalCanSend}
+          backgroundImage: `linear-gradient(${withAlpha(pageBg, 0)} 0px, ${pageBg} 34px)` }}>
+        {!search && writable && !edit && <BusyQueue queue={queue} text={text.trim()} hasAttachments={!!draft.items.length} canSend={normalCanSend}
           onReserve={submit} onSteered={() => { setText(''); toast('実行中の依頼に補足しました'); }} />}
-        {writable && edit ? (
+        {!search && writable && edit ? (
           <View style={{ marginTop: 4, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, paddingVertical: 2, borderRadius: 18,
             backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <AppIcon name="square-pen" size={15} strokeWidth={2.2} color={theme.fg2} />
@@ -1592,30 +1782,24 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
             </Tap>
           </View>
         ) : null}
-        {archived ? (
-          <Tap accessibilityRole="button" accessibilityLabel="アーカイブ済み — 履歴に戻す" accessibilityState={{ disabled: restoring, busy: restoring }}
-            disabled={restoring} onPress={() => void restoreArchived()}
-            style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 26,
-              backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-              opacity: restoring ? 0.6 : 1 }}>
-            {restoring ? <Spinner size={16} /> : <AppIcon name="archive" size={17} strokeWidth={2.2} color={theme.fg2} />}
-            <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{restoring ? '履歴に戻しています…' : 'アーカイブ済み — 履歴に戻す'}</Text>
-          </Tap>
-        ) : writable ? (
-          <InputBar draft={draft} profile={profile} value={shownText}
-            onChangeText={edit ? (v) => setEdit((e) => e ? { ...e, text: v } : e) : setText}
-            textOnly={!!edit} locked={branching}
-            placeholder={edit ? '修正した内容を送信' : `${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
-            onSend={() => {
-              hapticLight();
-              if (edit) void submitEdit();
-              else if (slashLine) { setText(''); void runSlash(slashLine); }
-              else if (running) queue.choose();
-              else submit();
-            }} canSend={canSend} busySend={!edit}
-            running={running && !slashLine} canStop={stoppable} onStop={() => void stop()}
-            onFocusChange={setComposerFocused} />
-        ) : (
+        {!search && archived ? (
+          <>
+            <View accessibilityRole="text" style={{ marginTop: 6, marginHorizontal: 12, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18,
+              backgroundColor: theme.surface, boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <AppIcon name="archive" size={18} strokeWidth={2} color={theme.fg2} />
+              <Text style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg }}>アーカイブした会話です。閲覧のみできます。</Text>
+            </View>
+            <Tap accessibilityRole="button" accessibilityLabel={restoring ? '履歴に戻しています' : '履歴に戻す'} accessibilityState={{ disabled: restoring, busy: restoring }}
+              disabled={restoring} onPress={() => void restoreArchived()}
+              style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 26,
+                backgroundColor: theme.inv, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+                opacity: restoring ? 0.6 : 1 }}>
+              {restoring ? <Spinner size={16} color={theme.invfg} /> : <AppIcon name="archive" size={19} strokeWidth={2.2} color={theme.invfg} />}
+              <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.invfg }}>{restoring ? '履歴に戻しています…' : '履歴に戻す'}</Text>
+            </Tap>
+          </>
+        ) : null}
+        {!search && !archived && !writable ? (
           <View style={{ minHeight: 52, marginTop: 8, marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 26,
             backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <AppIcon name="flask-conical" size={16} strokeWidth={2.2} color={theme.warnfg} />
@@ -1625,10 +1809,52 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
               <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.warnfg }}>{`テストモード:\n送信できるのは ${TEST_PROFILE} だけです`}</Text>
             </View>
           </View>
-        )}
+        ) : null}
+        {writable ? (
+          // Kept mounted while the find bar replaces it so an active dictation (and its recorder) survives search.
+          <View style={search ? { display: 'none' } : undefined}>
+            <InputBar draft={draft} profile={profile} value={shownText}
+              onChangeText={edit ? (v) => setEdit((e) => e ? { ...e, text: v } : e) : setText}
+              textOnly={!!edit} locked={branching}
+              placeholder={edit ? '修正した内容を送信' : `${bot.name}にメッセージ`} inputLabel={`${bot.name}にメッセージ`}
+              onSend={() => {
+                hapticLight();
+                if (edit) void submitEdit();
+                else if (slashLine) { setText(''); void runSlash(slashLine); }
+                else if (running) queue.choose();
+                else submit();
+              }} canSend={canSend} busySend={!edit}
+              running={running && !slashLine} canStop={stoppable} onStop={() => void stop()}
+              onFocusChange={setComposerFocused} accentColor={accent} focusRequest={focusRequest} />
+          </View>
+        ) : null}
+        {search ? (
+          <View style={{ marginHorizontal: 12, marginTop: 6, marginBottom: 8 }}>
+            <FindBar
+              value={query}
+              onChangeText={(v) => { setQuery(v); setHit(0); }}
+              countLabel={findCountLabel(query, pos + 1, hits.length)}
+              countAccessibilityLabel={!query.trim() ? '検索語を入力' : hits.length ? `一致 ${pos + 1}件目、全${hits.length}件` : '一致なし'}
+              onPrev={() => { if (hits.length) setHit((pos - 1 + hits.length) % hits.length); }}
+              onNext={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
+              onSubmit={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
+              disabled={!hits.length}
+              autoFocus
+              onClose={closeSearch}
+              placeholder="この会話を検索"
+              accessibilityLabel="この会話を検索"
+            />
+          </View>
+        ) : null}
       </View>
 
-      {writable && completions.length > 0 ? (
+      {search ? (
+        <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 2, left: 12, right: 12, bottom: dockBottom + dockH + 8 }}>
+          <FindActions actions={findActions} />
+        </View>
+      ) : null}
+
+      {writable && !search && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
       ) : null}
 
@@ -1643,7 +1869,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         onContinue={continueSend}
       />
       {connectionPill ? (
-        <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 4, top: top + 60, left: 0, right: 0, alignItems: 'center' }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 4, top: connectionPillTop, left: 0, right: 0, alignItems: 'center' }}>
           <Tap accessibilityRole={reconnecting ? 'text' : 'button'} accessibilityLiveRegion="polite" disabled={reconnecting}
             onPress={() => navigation.navigate('Offline', { reason: auth.state === 'auth_expired' ? 'auth' : 'down' })}
             style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -1653,50 +1879,61 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         </View>
       ) : null}
 
-      <ScreenHeader
-        left={<HeaderCircleButton icon="arrow-left" label={search ? '検索を閉じる' : 'Agent の一覧に戻る'} onPress={search ? closeSearch : () => navigation.goBack()} />}
-        center={
-          // S-7: the context ring beside the Bot, as beside the normal chat's model (only once a reading names the window)
-          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 8 }}>
-            <Tap accessibilityLabel={`${bot.name}の詳細を開く`} onPress={() => navigation.navigate('BotDetail', { profile })}
-              style={{ flexShrink: 1, height: 44, paddingLeft: 7, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
-                boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <BotAvatar row={bot.row} meta={bot.meta} size={40} box={30} />
-              <View style={{ flexShrink: 1, minWidth: 0 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>{bot.name}</Text>
-                  <BotIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />
-                </View>
-                {subtitle ? <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginTop: -1, fontSize: 11, ...fontStyle(), lineHeight: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
-              </View>
+      <GestureDetector gesture={headerPan}>
+        <View collapsable={false} style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: headerBottom }}>
+          <Tap accessibilityRole="button" accessibilityLabel={search ? '検索を閉じる' : 'Agent の一覧に戻る'}
+            onPress={search ? closeSearch : () => navigation.goBack()}
+            style={{ position: 'absolute', left: 8, top: top + 4, ...HEADER_SIDE }}>
+            <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
+          </Tap>
+          <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}の記憶を見る`} accessibilityHint="タップで記憶を開く"
+            onPress={() => navigation.navigate('Memory', { profile })}
+            style={{ position: 'absolute', left: '50%', marginLeft: -70, top: layout.faceTop, width: 140, height: 70, borderRadius: 35 }} />
+          <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, headerFade]}>
+            <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.nameTop, left: 22, right: 22, alignItems: 'center' }}>
+              <Tap accessibilityRole="button" accessibilityLabel={`${bot.name}、プロフィールを開く`}
+                onPress={() => navigation.navigate('BotDetail', { profile })}
+                style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 14, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}>
+                <Text numberOfLines={1} style={{ fontSize: 18, ...fontStyle('800'), lineHeight: 30, color: theme.fg }}>{bot.name}</Text>
+              </Tap>
+            </View>
+            <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.subTop, left: 12, right: 12, alignItems: 'center' }}>
+              <Tap accessibilityRole="button"
+                accessibilityLabel={`${conversationTitle}。使用率${displayUsage ? `${displayUsage.estimated ? '約' : ''}${displayUsage.percent}%${displayUsage.percent >= 90 ? '、ほぼ上限' : displayUsage.percent >= 70 ? '、残りわずか' : ''}` : '未取得'}。${modelLabel ? `モデル ${modelLabel}。` : ''}この会話の設定を開く`}
+                onPress={() => setContextOpen(true)}
+                style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 12, borderRadius: 17, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <ContextIndicator usage={displayUsage} inline />
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.fg2 }}>{conversationTitle}</Text>
+                {modelLabel ? (
+                  <>
+                    <View style={{ width: 1.5, height: 14, backgroundColor: mix(theme.fg2, pageBg, 0.4) }} />
+                    <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('500', true), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{modelLabel}</Text>
+                  </>
+                ) : null}
+              </Tap>
+            </View>
+          </Animated.View>
+          <View style={{ position: 'absolute', right: 8, top: top + 4, width: 44, height: 44 }}>
+            <Tap accessibilityRole="button" accessibilityLabel={sideBadge ? '会話の一覧を開く、他の会話に未読または実行中があります' : '会話の一覧を開く'} accessibilityState={{ expanded: sidebarOpen }}
+              onPress={onOpenSidebar} style={HEADER_SIDE}>
+              <AppIcon name="menu-2" size={25} strokeWidth={2} color={theme.fg} />
             </Tap>
-            {writable && !search && (conversation.kind !== 'draft' || !!runtimeSessionId) ? <ContextIndicator usage={displayUsage} onPress={() => setContextOpen(true)} /> : null}
+            {sideBadge ? <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+              style={{ position: 'absolute', top: 7, right: 7, width: 11, height: 11, borderRadius: 5.5, backgroundColor: theme.warn, borderWidth: 2, borderColor: pageBg }} /> : null}
           </View>
-        }
-        right={
-          <View style={{ position: 'relative' }}>
-            <HeaderCircleButton icon="menu-2" label="サイドチャット一覧" iconSize={21} onPress={onOpenSidebar} />
-            {sideBadge ? <View pointerEvents="none" accessibilityLabel="他のサイドチャットに未読または実行中があります"
-              style={{ position: 'absolute', top: 5, right: 5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: theme.blue, borderWidth: 1.5, borderColor: theme.bg }} /> : null}
-          </View>
-        }
-      />
-      {search && <View style={{ position: 'absolute', top: top + 60, left: 12, right: 12, zIndex: 5, height: 44, borderRadius: 22,
-        backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
-        <AppIcon name="search" size={17} color={theme.fg2} />
-        <TextInput autoFocus accessibilityLabel="この会話を検索" placeholder="この会話を検索" placeholderTextColor={theme.fg2} value={query}
-          onChangeText={(v) => { setQuery(v); setHit(0); }} style={{ ...fontStyle(), flex: 1, minWidth: 0, paddingHorizontal: 7, fontSize: 15, color: theme.fg }} />
-        <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>{pos + 1} / {hits.length}</Text>
-        {[-1, 1].map((step) => <Tap key={step} disabled={hits.length < 2} accessibilityLabel={step < 0 ? '前の一致' : '次の一致'}
-          onPress={() => setHit((pos + step + hits.length) % hits.length)} style={SEARCH_HIT}>
-          <View style={{ transform: [{ rotate: step < 0 ? '0deg' : '180deg' }] }}><AppIcon name="chevron-down" size={16} color={theme.fg2} /></View>
-        </Tap>)}
-        <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
-      </View>}
+        </View>
+      </GestureDetector>
+
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
-        running={running} offline={!online} compacting={compacting} onCompact={() => compact()} />
-      <AttachMenu anchor={draft.anchor} visible={draft.menu && !edit} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)} />
+        running={running} offline={!online} compacting={compacting} onCompact={() => compact()}
+        title={conversationTitle} subtitle={bot.name} model={modelLabel} accentColor={look.color}
+        onChangeModel={writable ? changeModelFromSheet : undefined} onSearchInConversation={openSearchFromSheet} />
+      <ComposerMenu anchor={draft.anchor} visible={draft.menu && !edit && !search} bottom={dockBottom + dockH - 2}
+        onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)}
+        onCommand={() => { setText('/'); setFocusRequest((n) => n + 1); }} />
+      <PastRequestsSheet visible={pastOpen} sessionId={pastSessionId} profile={profile} initialQuery={query}
+        onClose={() => setPastOpen(false)} onJump={jumpPast} />
 
       <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
         {selection && ([{

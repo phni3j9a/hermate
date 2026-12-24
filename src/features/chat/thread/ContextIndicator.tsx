@@ -1,5 +1,6 @@
-// The context window's fill (#57) beside the model pill: a ring in a 44 dp header circle with the percent inside,
-// quiet until 70 %, yellow to 90 %, red past it. `~` marks an estimate. Tapping it opens the context sheet.
+// The context window's fill (#57) beside the header's conversation title (design/mock `ring()`): a small ring
+// that turns warning / danger colour near the limit. `~` marks an estimate. Tapping the header row opens the
+// context sheet; the older round header variant is kept for callers that still mount it on its own.
 import React from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -13,13 +14,15 @@ export const tierColor = (theme: Theme, tier: ContextTier) =>
 const tierWords: Record<ContextTier, string> = { normal: '', warning: '、残りわずか', critical: '、ほぼ上限' };
 
 /** The ring alone (`size` across, `stroke` thick), filled to `percent`. */
-export function ContextRing({ percent, color, size, stroke }: { percent: number; color: string; size: number; stroke: number }) {
+export function ContextRing({ percent, color, size, stroke, trackColor, trackOpacity }: {
+  percent: number; color: string; size: number; stroke: number; trackColor?: string; trackOpacity?: number;
+}) {
   const { theme } = useTheme();
   const r = (size - stroke) / 2,
     c = 2 * Math.PI * r;
   return (
     <Svg width={size} height={size} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
-      <Circle cx={size / 2} cy={size / 2} r={r} stroke={theme.fill2} strokeWidth={stroke} fill="none" />
+      <Circle cx={size / 2} cy={size / 2} r={r} stroke={trackColor ?? theme.fill2} strokeWidth={stroke} strokeOpacity={trackOpacity} fill="none" />
       {percent > 0 ? (
         <Circle cx={size / 2} cy={size / 2} r={r} stroke={color} strokeWidth={stroke} fill="none" strokeLinecap="round"
           strokeDasharray={`${(c * Math.min(percent, 100)) / 100} ${c}`} />
@@ -28,11 +31,28 @@ export function ContextRing({ percent, color, size, stroke }: { percent: number;
   );
 }
 
-export function ContextIndicator({ usage, onPress }: {
-  usage: ContextUsage | null; onPress: () => void;
-}) {
+export interface ContextIndicatorProps {
+  usage: ContextUsage | null;
+  onPress?: () => void;
+  /** Inline ring for the header's context sub-row: no circle backing, no percent text, decorative (the row labels it). */
+  inline?: boolean;
+}
+
+export function ContextIndicator({ usage, onPress, inline = false }: ContextIndicatorProps) {
   const { theme } = useTheme();
   const tier = contextTier(usage?.percent ?? 0);
+  if (inline) {
+    const size = 18;
+    // Mock ring: the soft ink until the near-limit threshold, then the warning red.
+    const color = usage && usage.percent > 85 ? theme.red : theme.fg2;
+    return (
+      <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <ContextRing percent={usage?.percent ?? 0} color={color} size={size} stroke={3.2}
+          trackColor={theme.fg2} trackOpacity={0.25} />
+      </View>
+    );
+  }
   return (
     <Tap
       accessibilityRole="button"
