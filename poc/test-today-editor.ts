@@ -1,12 +1,13 @@
 // bun poc/test-today-editor.ts — routine create/duplicate/focus logic against fake gateways; no network.
 import assert from 'node:assert/strict';
 import {
-  composeSchedule, defaultDraft, draftFromSchedule, draftSummary, findRunForFocus, RUN_FOCUS_TOLERANCE_MS, sameSchedule,
+  composeSchedule, defaultDraft, draftFromSchedule, draftSummary, findRunForFocus, FREQS, RUN_FOCUS_TOLERANCE_MS, sameSchedule,
   type RunRow,
 } from '../src/hermes/routines/routine-format';
 import {
-  CreateUnsupported, createRoutineAdvanced, CronRefused, duplicateRoutine, HttpRequired, needsHttpCreate, newRoutinePayload,
-  PausedCreateUnsupported, RoutineCreatePartial, RoutinePausedConflict, type NewRoutineAdvanced, type RoutineClient,
+  CopyUnsupported, createRoutine, CreateUnsupported, createRoutineAdvanced, CronRefused, duplicateRoutine,
+  HttpRequired, keepInternalDelivery, needsHttpCreate, newRoutinePayload, PausedCreateUnsupported, repeatableSchedule,
+  RoutineBusy, RoutineCreatePartial, RoutinePausedConflict, toRoutine, type NewRoutineAdvanced, type RoutineClient,
 } from '../src/hermes/routines/routines-api';
 
 // ---------------------------------------------------------------- hourly minute picker / legacy `every 1h`
@@ -35,18 +36,21 @@ import {
 }
 
 // ---------------------------------------------------------------- create payloads and the HTTP decision
+assert.deepEqual(FREQS.map((x) => x.value), ['once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'interval', 'advanced']);
 const basics: NewRoutineAdvanced = {
   profile: 'haru', title: ' 朝の予定 ', prompt: ' まとめて ', schedule: ' 0 7 * * * ', repeat: null,
   deliver: '', continuity: false, failureDeliver: null, timezone: '', catchUp: null, graceMinutes: null, model: '', provider: '',
 };
 {
   assert.equal(needsHttpCreate(basics), false);
+  assert.equal(needsHttpCreate({ ...basics, continuity: true }), false, 'continuity alone rides cron.manage add');
   assert.deepEqual(newRoutinePayload(basics), {
     name: '[bot:haru] 朝の予定', prompt: 'まとめて', schedule: '0 7 * * *', deliver: 'local',
   });
   for (const patch of [
-    { continuity: true }, { failureDeliver: 'local' }, { timezone: 'Asia/Tokyo' }, { catchUp: false }, { graceMinutes: 0 },
-    { model: 'gpt-x' }, { provider: 'openrouter' }, { contextFrom: ['other'] },
+    { failureDeliver: 'local' }, { timezone: 'Asia/Tokyo' }, { catchUp: false }, { graceMinutes: 0 },
+    { model: 'gpt-x' }, { provider: 'openrouter' }, { contextFrom: ['other'] }, { enabledToolsets: [] },
+    { enabledToolsets: ['read'] },
   ] satisfies Partial<NewRoutineAdvanced>[]) {
     assert.equal(needsHttpCreate({ ...basics, ...patch }), true, JSON.stringify(patch));
   }
@@ -56,14 +60,46 @@ const basics: NewRoutineAdvanced = {
     ...basics,
     continuity: true, failureDeliver: 'inbox', timezone: ' Asia/Tokyo ', catchUp: false, graceMinutes: 0,
     model: ' gpt-x ', provider: ' openrouter ', repeat: 3, deliver: 'bot-chat', contextFrom: ['other', 'self'],
+    enabledToolsets: [' read ', '', 'web'],
   });
   assert.deepEqual(full, {
     name: '[bot:haru] 朝の予定', prompt: 'まとめて', schedule: '0 7 * * *', deliver: 'bot-chat', repeat: 3,
     context_from: ['other', 'self'], timezone: 'Asia/Tokyo', catch_up: false, grace_minutes: 0, model: 'gpt-x', provider: 'openrouter',
+    enabled_toolsets: ['read', 'web'],
   });
   assert.equal('failure_deliver' in full, false, 'failure_deliver is never part of the create POST body');
+  assert.deepEqual(newRoutinePayload({ ...basics, enabledToolsets: [] }).enabled_toolsets, [], '[] is kept, not dropped');
+  assert.equal('enabled_toolsets' in newRoutinePayload(basics), false, 'no allowlist key when unrestricted');
   assert.deepEqual(newRoutinePayload({ ...basics, contextFrom: ['other'] }).context_from, ['other']);
   assert.equal(newRoutinePayload({ ...basics, repeat: 1 }).repeat, 1);
+
+  // continuity alone can be created by cron.manage add: only the RPC goes out
+  const rpcOnly = fake({ 'cron.manage add': { success: true, job_id: 'r1' } });
+  await createRoutine(rpcOnly.client, {
+    profile: 'haru', title: '朝の予定', prompt: 'まとめて', schedule: '0 7 * * *', repeat: null, deliver: 'local', continuity: true,
+  });
+  assert.deepEqual(rpcOnly.calls, []);
+  assert.deepEqual(rpcOnly.rpcCalls.map(([m, p]) => [m, p.action]), [['cron.manage', 'add']]);
+  assert.deepEqual(rpcOnly.rpcCalls[0][1], {
+    action: 'add', name: '[bot:haru] 朝の予定', schedule: '0 7 * * *', prompt: 'まとめて', continuity: true, deliver: 'local', profile: 'haru',
+  });
+}
+{
+  // advanced cron keeps a run limit; non-cron advanced text and one-offs do not offer one
+  assert.equal(repeatableSchedule('advanced', '*/15 * * * *'), true);
+  assert.equal(repeatableSchedule('advanced', '0 9 * * 1,3,5'), true);
+  assert.equal(repeatableSchedule('advanced', 'every monday 9am'), false);
+  assert.equal(repeatableSchedule('once', 'in 30m'), false);
+  assert.equal(repeatableSchedule('daily', '0 7 * * *'), true);
+
+  // switching the assignee drops external success / failure targets but keeps chat / inbox / local
+  assert.equal(keepInternalDelivery('bot-chat,telegram,inbox', ''), 'bot-chat,inbox');
+  assert.equal(keepInternalDelivery('telegram', ''), '', 'an external-only success target clears');
+  assert.equal(keepInternalDelivery('telegram:123,inbox', null), 'inbox');
+  assert.equal(keepInternalDelivery('telegram', null), null, 'an external-only failure target falls back to same-as-success');
+  assert.equal(keepInternalDelivery('local,discord', null), 'local');
+  assert.equal(keepInternalDelivery('bot-chat:haru,discord', null), 'bot-chat:haru');
+  assert.equal(keepInternalDelivery(null, null), null);
 }
 
 // ---------------------------------------------------------------- fake gateway
@@ -105,6 +141,30 @@ const pausedRaw = {
 const POST_CREATE = 'POST /api/cron/jobs?profile=haru';
 const LIST = 'GET /api/cron/jobs?profile=haru';
 
+// ---------------------------------------------------------------- parsed allowlists / copy guard / constant PUT rules
+const draftId = '11111111-1111-4111-8111-111111111111';
+const PREFLIGHT = `GET /api/cron/jobs/paused/${draftId}?profile=haru`;
+const PAUSED_POST = `POST /api/cron/jobs/paused/${draftId}?profile=haru&expected_install=inst-1&expected_profile=haru`;
+const pausedNew = { ...pausedRaw, id: 'j1' };
+const PUT_NEW = 'PUT /api/cron/jobs/j1?profile=haru';
+const RESUME = 'cron.manage resume';
+{
+  assert.equal(toRoutine(planned)!.enabledToolsets, null);
+  assert.deepEqual(toRoutine({ ...planned, enabled_toolsets: [] })!.enabledToolsets, []);
+  assert.deepEqual(toRoutine({ ...planned, enabled_toolsets: ['read', ' web '] })!.enabledToolsets, ['read', 'web']);
+  assert.equal(toRoutine({ ...planned, enabled_toolsets: [] })!.copyBlocked, null, 'an allowlist is carried, not a copy block');
+  for (const over of [
+    { enabled_toolsets: 'unexpected' }, { script: '/tmp/job.py' }, { no_agent: true }, { skills: ['research'] }, { skill: 'research' },
+    { workdir: '/tmp/work' }, { base_url: 'https://api.example.test' }, { monitor_script: 'mon.py' },
+    { monitor_url: 'https://example.test/hook' }, { origin: { platform: 'telegram', chat_id: '1' } },
+    { attach_to_session: false }, { reasoning_effort: 'high' }, { wrap_response: false }, { interpreter: 'python3' },
+  ]) {
+    const source = toRoutine({ ...planned, ...over })!;
+    assert(source.copyBlocked, `copy guard: ${JSON.stringify(over)}`);
+  }
+  assert.equal(toRoutine({ ...planned, script: null, no_agent: false, skills: [], skill: null, origin: null })!.copyBlocked, null);
+}
+
 // ---------------------------------------------------------------- POST create + failure_deliver PUT
 {
   const { client, calls } = fake({ [POST_CREATE]: { ...planned, context_from: ['self'] } });
@@ -118,54 +178,174 @@ const LIST = 'GET /api/cron/jobs?profile=haru';
   assert.equal(made.continuity, true);
 }
 {
-  // failure_deliver: POST, proof of ownership (GET list), then PUT; executed only when asked
-  const { client, calls } = fake({
-    [POST_CREATE]: planned, [LIST]: [planned],
-    'PUT /api/cron/jobs/j1?profile=haru': { ...planned, failure_deliver: 'inbox' },
+  // failure_deliver on a NEW routine: paused create -> prove paused -> PUT failure_deliver -> prove it -> resume
+  const resumed = { success: true, job: { job_id: 'j1', name: '[bot:haru] 朝の予定', enabled: true, state: 'scheduled', schedule: '0 7 * * *' } };
+  const { client, calls, rpcCalls } = fake({
+    [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' },
+    [PAUSED_POST]: pausedNew,
+    [LIST]: [pausedNew],
+    [PUT_NEW]: { ...pausedNew, failure_deliver: 'inbox' },
+    [RESUME]: resumed,
   });
-  const made = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'inbox', catchUp: true });
-  assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [POST_CREATE, LIST, 'PUT /api/cron/jobs/j1?profile=haru']);
-  assert.equal('failure_deliver' in bodyOf(calls[0]), false);
-  assert.deepEqual(bodyOf(calls[2]), { updates: { failure_deliver: 'inbox' } });
-  assert.equal(new Headers(calls[2][2]?.headers).get('content-type'), 'application/json');
+  const made = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'inbox', catchUp: true }, draftId);
+  assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [PREFLIGHT, PAUSED_POST, LIST, PUT_NEW]);
+  assert.deepEqual(rpcCalls.map(([m, p]) => [m, p.action]), [['cron.manage', 'resume']]);
+  assert.deepEqual(rpcCalls[0][1], { action: 'resume', name: 'j1', profile: 'haru' });
+  assert.equal(bodyOf(calls[1]).paused, true);
+  assert.equal(bodyOf(calls[1]).catch_up, true);
+  assert.equal('failure_deliver' in bodyOf(calls[1]), false);
+  assert.deepEqual(bodyOf(calls[3]), { updates: { failure_deliver: 'inbox' } });
+  assert.equal(new Headers(calls[3][2]?.headers).get('content-type'), 'application/json');
   assert.equal(made.failureDeliver, 'inbox');
+  assert.equal(made.enabled, true);
+  assert.equal(made.id, 'j1');
 }
 {
-  // a failed failure_deliver PUT is a partial create: never recreated
-  const { client, calls } = fake({
-    [POST_CREATE]: planned, [LIST]: [planned],
-    'PUT /api/cron/jobs/j1?profile=haru': () => { throw httpError(500); },
+  // the failure_deliver PUT must answer with the job still paused and carrying the requested target
+  for (const bad of [
+    pausedNew,
+    { ...pausedNew, failure_deliver: 'local' },
+    { ...pausedNew, failure_deliver: 'inbox', enabled: true, state: 'scheduled', next_run_at: '2026-12-10T07:00:00+09:00' },
+    { ...pausedNew, failure_deliver: 'inbox', profile: 'other' },
+  ]) {
+    const { client, calls, rpcCalls } = fake({
+      [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' }, [PAUSED_POST]: pausedNew, [LIST]: [pausedNew], [PUT_NEW]: bad,
+    });
+    const err = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
+    assert(err instanceof RoutineCreatePartial);
+    assert.equal(err.stage, 'failure_deliver');
+    assert.deepEqual(calls.map((c) => `${c[0]} ${c[1]}`), [PREFLIGHT, PAUSED_POST, LIST, PUT_NEW]);
+    assert.deepEqual(rpcCalls, [], 'resume only after the PUT is verified');
+  }
+}
+{
+  // a failed failure_deliver PUT is a partial create: never recreated or resumed
+  const { client, calls, rpcCalls } = fake({
+    [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' }, [PAUSED_POST]: pausedNew, [LIST]: [pausedNew],
+    [PUT_NEW]: () => { throw httpError(500); },
   });
-  const err = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'inbox' }).catch((e: unknown) => e);
+  const err = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
   assert(err instanceof RoutineCreatePartial);
   assert.equal(err.stage, 'failure_deliver');
   assert.deepEqual(err.job, { id: 'j1', profile: 'haru' });
-  assert.deepEqual(calls.map((c) => c[0]), ['POST', 'GET', 'PUT'], 'no second create');
+  assert.deepEqual(calls.map((c) => c[0]), ['GET', 'POST', 'GET', 'PUT'], 'no second create');
+  assert.deepEqual(rpcCalls, []);
 }
 {
-  // ownership check fails: no PUT at all, still partial
-  const { client, calls } = fake({ [POST_CREATE]: planned, [LIST]: [] });
-  const err = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'local' }).catch((e: unknown) => e);
-  assert(err instanceof RoutineCreatePartial);
-  assert.equal(err.stage, 'failure_deliver');
-  assert.deepEqual(calls.map((c) => c[0]), ['POST', 'GET']);
+  // ownership / profile / id / paused must be proven before the PUT
+  for (const listed of [
+    [],
+    [{ ...pausedNew, id: 'other' }],
+    [{ ...pausedNew, profile: 'other' }],
+    [{ ...pausedNew, enabled: true, state: 'scheduled' }],
+    [{ ...pausedNew, next_run_at: '2026-12-10T07:00:00+09:00' }],
+  ]) {
+    const { client, calls, rpcCalls } = fake({
+      [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' }, [PAUSED_POST]: pausedNew, [LIST]: listed, [PUT_NEW]: pausedNew,
+    });
+    const err = await createRoutineAdvanced(client, { ...basics, failureDeliver: 'local' }, draftId).catch((e: unknown) => e);
+    assert(err instanceof RoutineCreatePartial && err.stage === 'failure_deliver');
+    assert.deepEqual(calls.map((c) => c[0]), ['GET', 'POST', 'GET'], 'no PUT without ownership and paused proof');
+    assert.deepEqual(rpcCalls, []);
+  }
+}
+{
+  // old server without the paused route: unsupported, never a normal armed POST
+  const noRoute = fake({});
+  await assert.rejects(createRoutineAdvanced(noRoute.client, { ...basics, failureDeliver: 'inbox' }, draftId), PausedCreateUnsupported);
+  assert.deepEqual(noRoute.calls.map((c) => `${c[0]} ${c[1]}`), [PREFLIGHT]);
+  assert.deepEqual(noRoute.rpcCalls, []);
+  const oldPost = fake({
+    [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' },
+    [PAUSED_POST]: () => { throw httpError(404); },
+  });
+  await assert.rejects(createRoutineAdvanced(oldPost.client, { ...basics, failureDeliver: 'inbox' }, draftId), PausedCreateUnsupported);
+  assert.deepEqual(oldPost.calls.map((c) => c[0]), ['GET', 'POST'], 'no fallback create or resume');
+  assert(oldPost.calls.every((c) => c[1].includes('/paused/')));
+  assert.deepEqual(oldPost.rpcCalls, []);
+}
+{
+  // paused POST status mapping and unknown answers (never retried, never resumed)
+  const answer = (status: number) => fake({
+    [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' }, [PAUSED_POST]: () => { throw httpError(status); },
+  });
+  for (const status of [400, 422, 409, 424, 503]) {
+    const f = answer(status);
+    const err = await createRoutineAdvanced(f.client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
+    if (status === 400 || status === 422) assert(err instanceof CronRefused);
+    else if (status === 409) assert(err instanceof RoutinePausedConflict);
+    else if (status === 424) assert(err instanceof RoutineCreatePartial && err.stage === 'scheduler');
+    else assert(err instanceof RoutineCreatePartial && err.stage === 'unknown');
+    assert.deepEqual(f.calls.map((c) => c[0]), ['GET', 'POST']);
+    assert.deepEqual(f.rpcCalls, []);
+  }
+  const transport = fake({
+    [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' },
+    [PAUSED_POST]: () => { throw TypeError('Network request failed'); },
+  });
+  const unknown = await createRoutineAdvanced(transport.client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
+  assert(unknown instanceof RoutineCreatePartial && unknown.stage === 'unknown');
+  assert.deepEqual(transport.calls.map((c) => c[0]), ['GET', 'POST'], 'one paused POST only');
+  assert.deepEqual(transport.rpcCalls, []);
+  for (const bad of [
+    { ...pausedNew, enabled: true, state: 'scheduled' },
+    { ...pausedNew, next_run_at: '2026-12-10T07:00:00+09:00' },
+    { ...pausedNew, profile: 'other' },
+  ]) {
+    const f = fake({ [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' }, [PAUSED_POST]: bad });
+    const err = await createRoutineAdvanced(f.client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
+    assert(err instanceof RoutineCreatePartial && err.stage === 'unconfirmed');
+    assert.deepEqual(f.calls.map((c) => c[0]), ['GET', 'POST']);
+    assert.deepEqual(f.rpcCalls, []);
+  }
+}
+{
+  // resume is only attempted after failure_deliver is saved; a failed/unconfirmed resume is a partial, never retried
+  const base = {
+    [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' }, [PAUSED_POST]: pausedNew, [LIST]: [pausedNew],
+    [PUT_NEW]: { ...pausedNew, failure_deliver: 'inbox' },
+  };
+  for (const resume of [
+    { success: false, error: 'busy' },
+    { success: true, job: { job_id: 'j1', name: '[bot:haru] 朝の予定', enabled: false, state: 'paused' } },
+    { success: true, job: { job_id: 'other', name: '[bot:haru] 朝の予定', enabled: true, state: 'scheduled' } },
+  ]) {
+    const f = fake({ ...base, [RESUME]: resume });
+    const err = await createRoutineAdvanced(f.client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
+    assert(err instanceof RoutineCreatePartial && err.stage === 'resume');
+    assert.deepEqual(f.calls.map((c) => c[0]), ['GET', 'POST', 'GET', 'PUT'], 'no recreate after an attempted resume');
+    assert.deepEqual(f.rpcCalls.map(([m, p]) => [m, p.action]), [['cron.manage', 'resume']]);
+  }
+  const transport = fake({ ...base, [RESUME]: () => { throw TypeError('Network request failed'); } });
+  const lost = await createRoutineAdvanced(transport.client, { ...basics, failureDeliver: 'inbox' }, draftId).catch((e: unknown) => e);
+  assert(lost instanceof RoutineCreatePartial && lost.stage === 'resume');
+  assert.equal(transport.calls.filter((c) => c[0] === 'POST').length, 1);
+  assert.deepEqual(transport.rpcCalls.map(([m, p]) => [m, p.action]), [['cron.manage', 'resume']]);
+  const ack = fake({ ...base, [RESUME]: { success: true } });
+  const made = await createRoutineAdvanced(ack.client, { ...basics, failureDeliver: 'inbox' }, draftId);
+  assert.equal(made.enabled, true);
+  assert.equal(made.failureDeliver, 'inbox');
 }
 {
   const answer = (status: number) => fake({ [POST_CREATE]: () => { throw httpError(status); } }).client;
   await assert.rejects(createRoutineAdvanced(answer(400), basics), CronRefused);
   await assert.rejects(createRoutineAdvanced(answer(422), basics), CronRefused);
   await assert.rejects(createRoutineAdvanced(answer(404), basics), CreateUnsupported);
+  await assert.rejects(createRoutineAdvanced(answer(409), basics), RoutineBusy);
   const scheduler = await createRoutineAdvanced(answer(424), basics).catch((e: unknown) => e);
   assert(scheduler instanceof RoutineCreatePartial && scheduler.stage === 'scheduler');
+  const lostFake = fake({ [POST_CREATE]: () => { throw TypeError('Network request failed'); } });
+  const lost = await createRoutineAdvanced(lostFake.client, basics).catch((e: unknown) => e);
+  assert(lost instanceof RoutineCreatePartial && lost.stage === 'unknown');
+  assert.deepEqual(lostFake.calls.map((c) => c[0]), ['POST'], 'one unconfirmed POST, never retried');
+  assert.deepEqual(lostFake.rpcCalls, []);
   const dev = fake({}, { devAttach: true });
   await assert.rejects(createRoutineAdvanced(dev.client, basics), HttpRequired);
+  await assert.rejects(createRoutineAdvanced(dev.client, { ...basics, failureDeliver: 'inbox' }), HttpRequired);
   assert.deepEqual(dev.calls, []);
 }
 
 // ---------------------------------------------------------------- paused duplicate (HTTP)
-const draftId = '11111111-1111-4111-8111-111111111111';
-const PREFLIGHT = `GET /api/cron/jobs/paused/${draftId}?profile=haru`;
-const PAUSED_POST = `POST /api/cron/jobs/paused/${draftId}?profile=haru&expected_install=inst-1&expected_profile=haru`;
 const copySpec: NewRoutineAdvanced = {
   ...basics, title: '朝の予定のコピー', continuity: true, timezone: 'Asia/Tokyo', catchUp: false, graceMinutes: 15,
   model: 'gpt-x', provider: 'openrouter', failureDeliver: null,
@@ -187,6 +367,51 @@ const copySpec: NewRoutineAdvanced = {
   assert.equal(body.model, 'gpt-x');
   assert.equal(body.provider, 'openrouter');
   assert.equal('failure_deliver' in body, false);
+}
+{
+  // a source allowlist (including []) is passed on the create POST and must come back unchanged; still no resume
+  for (const tools of [[], ['read', 'web']]) {
+    const source = toRoutine({ ...planned, id: 'src1', profile: 'haru', enabled_toolsets: tools })!;
+    const { client, calls, rpcCalls } = fake({
+      [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' },
+      [PAUSED_POST]: { ...pausedRaw, enabled_toolsets: tools },
+    });
+    const made = await duplicateRoutine(client, { ...copySpec, enabledToolsets: undefined }, draftId, source);
+    assert.deepEqual(made, { id: 'copy1', profile: 'haru' });
+    assert.deepEqual(bodyOf(calls[1]).enabled_toolsets, tools);
+    assert.equal(bodyOf(calls[1]).paused, true);
+    assert.deepEqual(calls.map((c) => c[0]), ['GET', 'POST']);
+    assert.deepEqual(rpcCalls, [], 'duplicates are never resumed');
+  }
+  // response missing or widening/altering the allowlist is a partial unconfirmed copy: no PUT / failure step / resume
+  for (const [expected, returned] of [
+    [[], undefined],
+    [[], ['web']],
+    [['read'], null],
+    [['read'], ['read', 'web']],
+  ] as const) {
+    const source = toRoutine({ ...planned, id: 'src1', profile: 'haru', enabled_toolsets: [...expected] })!;
+    const { client, calls, rpcCalls } = fake({
+      [PREFLIGHT]: { install_id: 'inst-1', profile: 'haru' },
+      [PAUSED_POST]: { ...pausedRaw, ...(returned === undefined ? {} : { enabled_toolsets: returned }) },
+    });
+    const err = await duplicateRoutine(client, { ...copySpec, failureDeliver: 'inbox' }, draftId, source).catch((e: unknown) => e);
+    assert(err instanceof RoutineCreatePartial);
+    assert.equal(err.stage, 'enabled_toolsets');
+    assert.deepEqual(calls.map((c) => c[0]), ['GET', 'POST'], 'one paused POST only');
+    assert.deepEqual(rpcCalls, []);
+  }
+  // special modes / constraints guard the copy before any create request
+  for (const over of [
+    { script: '/tmp/job.py' }, { no_agent: true }, { skills: ['research'] }, { workdir: '/tmp/work' },
+    { base_url: 'https://api.example.test' }, { monitor_script: 'mon.py' }, { monitor_url: 'https://example.test/hook' },
+  ]) {
+    const source = toRoutine({ ...planned, id: 'src1', profile: 'haru', ...over })!;
+    const { client, calls, rpcCalls } = fake({});
+    await assert.rejects(duplicateRoutine(client, copySpec, draftId, source), CopyUnsupported);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(rpcCalls, []);
+  }
 }
 {
   // failure_deliver on a paused copy: ownership-checked PUT after the paused POST
@@ -271,6 +496,11 @@ const copySpec: NewRoutineAdvanced = {
   });
   assert.deepEqual(rpcCalls[1][1], { action: 'pause', name: 'copy1', profile: 'haru' });
 
+  // a demo copy cannot preserve an allowlist over the RPC, so it is refused instead of widening permissions
+  const toolsSource = toRoutine({ ...planned, id: 'src1', profile: 'haru', enabled_toolsets: [] })!;
+  const before = rpcCalls.length;
+  await assert.rejects(duplicateRoutine(client, copySpec, draftId, toolsSource), CopyUnsupported);
+  assert.equal(rpcCalls.length, before);
   // pause refusal: the copy exists but is not proven paused -> partial
   pauseResult = { success: false, error: 'refused' };
   const err = await duplicateRoutine(client, copySpec, draftId).catch((e: unknown) => e);
@@ -307,4 +537,4 @@ const copySpec: NewRoutineAdvanced = {
   assert.equal(findRunForFocus([late, early], base + 2 * min)?.id, 'early');
 }
 
-console.log('today editor: hourly cron/legacy, advanced payload, POST create/failure_deliver, paused duplicate, demo RPC, focusAt: ok');
+console.log('today editor: hourly cron/legacy, advanced payload, paused create/failure_deliver, toolsets copy guard, paused duplicate, demo RPC, focusAt: ok');

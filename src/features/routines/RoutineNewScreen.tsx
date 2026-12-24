@@ -19,9 +19,10 @@ import {
   repeatableFreq, repeatOptionLabel, timedFreq, UNIT_WORD, WEEK, WEEK_ORDER, type Freq, type ScheduleDraft, type Unit,
 } from '../../hermes/routines/routine-format';
 import {
-  CronRefused, CreateUnsupported, createRoutine, createRoutineAdvanced, duplicateRoutine, editedKind, HttpRequired,
-  isCronSchedule, needsHttpCreate, PausedCreateUnsupported, RoutineBusy, RoutineChanged, RoutineCreatePartial, RoutineGone,
-  RoutinePartlySaved, RoutinePausedConflict, routineScope, updateRoutine, type NewRoutine, type NewRoutineAdvanced, type Routine,
+  CopyUnsupported, CronRefused, CreateUnsupported, createRoutine, createRoutineAdvanced, duplicateRoutine,
+  editedKind, HttpRequired, isCronSchedule, keepInternalDelivery, needsHttpCreate, PausedCreateUnsupported,
+  repeatableSchedule, RoutineBusy, RoutineChanged, RoutineCreatePartial, RoutineGone, RoutinePartlySaved,
+  RoutinePausedConflict, routineScope, updateRoutine, type NewRoutine, type NewRoutineAdvanced, type Routine,
 } from '../../hermes/routines/routines-api';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
@@ -74,15 +75,18 @@ function saveFailureText(e: unknown): string {
 }
 
 function partialCreateText(e: RoutineCreatePartial, copying: boolean): string {
+  const verb = copying ? '複製' : '作成';
   switch (e.stage) {
     case 'failure_deliver':
-      return copying
-        ? 'ルーティンは複製しましたが、失敗時の送信先を保存できませんでした。ルーティン一覧で確認してください'
-        : 'ルーティンは作成しましたが、失敗時の送信先を保存できませんでした。ルーティン一覧で確認してください';
+      return `ルーティンは${verb}しましたが、失敗時の送信先を保存できませんでした。ルーティン一覧で確認してください`;
+    case 'enabled_toolsets':
+      return `ルーティンは${verb}しましたが、ツールの制限を引き継げたか確認できませんでした。ルーティン一覧で確認してください`;
+    case 'resume':
+      return 'ルーティンは作成しましたが、有効になったか確認できませんでした。ルーティン一覧で確認してください';
     case 'pause':
-      return 'ルーティンは複製しましたが、停止状態にできませんでした。ルーティン一覧を確認してください';
+      return 'ルーティンは複製しましたが、停止状態にできませんでした。ルーティン一覧で確認してください';
     case 'unconfirmed':
-      return 'ルーティンは保存しましたが、停止状態を確認できませんでした。ルーティン一覧を確認してください';
+      return 'ルーティンは保存しましたが、停止状態を確認できませんでした。ルーティン一覧で確認してください';
     case 'unknown':
       return 'ルーティンを保存したか確認できませんでした。ルーティン一覧で確認してください';
     default:
@@ -102,15 +106,14 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const duplicateId = !jobId && params.duplicateId ? params.duplicateId : undefined;
   const editing = !!jobId;
   const copying = !!duplicateId;
-  const testMode = TEST_PROFILE_ONLY;
+  const testMode = TEST_PROFILE_ONLY && !snap.demo;
   const demo = snap.demo;
   const devAttach = snap.devAttach;
   const routeProfile = routineScope(params.profile);
   const nameOf = useBotName();
   const [pickedProfile, setPickedProfile] = useState<string | undefined>(routeProfile);
   const visibleProfiles = testMode ? profiles.filter((p) => p.name === TEST_PROFILE) : profiles;
-  const selectedProfile = editing || copying ? routeProfile : routineScope(pickedProfile ?? visibleProfiles[0]?.name);
-  const profile = selectedProfile;
+  const profile = editing || copying ? routeProfile : routineScope(pickedProfile ?? visibleProfiles[0]?.name);
   const bot = nameOf(profile);
   const rowOf = (name?: string | null) => profiles.find((p) => p.name === name) ?? { name: name ?? '', path: '' };
 
@@ -126,7 +129,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const [failure, setFailure] = useState<string | null>(null);
   const [partial, setPartial] = useState<string | null>(null);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const copyDraftId = useRef<string | null>(null);
+  const pausedDraftId = useRef<string | null>(null);
   const fill = useCallback((job: Routine) => {
     setName(copying ? `${job.title}のコピー` : job.title);
     setPrompt(job.prompt);
@@ -171,9 +174,14 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
   const graceShown = editing && base ? editedKind(base, schedule) === 'cron'
     : copying && source ? editedKind(source, schedule) === 'cron'
     : isCronSchedule(schedule);
+  // advanced cron expressions take a run limit too (a one-off or non-cron advanced string does not)
+  const canRepeat = repeatableSchedule(f, schedule);
+  const copyBlock = copying && source
+    ? source.copyBlocked ?? (demo && source.enabledToolsets != null ? 'ツールの制限' : null)
+    : null;
   // an existing job may run a script or skill with no instruction: an edit keeps that empty instruction
   const promptOk = !!prompt.trim() || (editing && !!base && !base.prompt);
-  const canSave = !testMode && !partial && !!profile && !!name.trim() && promptOk && !!schedule && !saving
+  const canSave = snap.state === 'connected' && !testMode && !partial && !copyBlock && !!profile && !!name.trim() && promptOk && !!schedule && !saving
     && (!graceShown || graceOk(extra.grace))
     && (!editing || (!!base && load === 'ready' && stale !== 'gone'))
     && (!copying || load === 'ready');
@@ -188,17 +196,32 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
     setPartial(block ? text : null);
     scroll.current?.scrollTo({ y: 0, animated: true });
   };
-  const draftIdForCopy = () => {
-    if (!copyDraftId.current) copyDraftId.current = randomUUID();
-    return copyDraftId.current;
+  const draftIdForPaused = () => {
+    if (!pausedDraftId.current) pausedDraftId.current = randomUUID();
+    return pausedDraftId.current;
+  };
+  const chooseProfile = (next: string) => {
+    if (next === profile) return;
+    setPickedProfile(next);
+    // a platform target selected for the old Bot does not carry over: make the person pick again
+    setExtra((x) => ({
+      ...x,
+      deliver: keepInternalDelivery(x.deliver) ?? '',
+      failureDeliver: keepInternalDelivery(x.failureDeliver),
+    }));
+    pausedDraftId.current = null;
   };
   const createFailed = (e: unknown) => {
     if (e instanceof RoutineCreatePartial) return failed(partialCreateText(e, copying), true);
+    if (e instanceof CopyUnsupported) {
+      return failed(`このルーティンは複製できません（${e.reason}は複製で引き継げません）。新規作成から作り直してください`);
+    }
     if (e instanceof RoutinePausedConflict) {
-      return failed('複製は保存されたか、このプロファイルがほかの場所で動いています。ルーティン一覧で確認してください', true);
+      return failed('ルーティンは保存されたか、このプロファイルがほかの場所で動いています。ルーティン一覧で確認してください', true);
     }
     if (e instanceof PausedCreateUnsupported) {
-      return failed('このサーバーでは、停止した状態での複製に対応していません。ルーティンは作成していません。サーバーを更新してからお試しください');
+      const what = copying ? '停止した状態での複製' : '失敗時の送信先を安全に保存するための停止作成';
+      return failed(`このサーバーでは、${what}に対応していません。ルーティンは作成していません。サーバーを更新してからお試しください`);
     }
     if (e instanceof CreateUnsupported) {
       return failed('このサーバーでは詳細設定を保存できません。詳細設定を空にして、もう一度お試しください');
@@ -221,8 +244,8 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       if (!base) return;
       updateRoutine(client, base, {
         title: name, prompt, schedule,
-        // the 回数の上限 row is hidden for a one-off and 詳細: Hermes keeps or re-derives the limit
-        repeat: repeatableFreq(f) ? repeat : undefined,
+        // the 回数の上限 row is hidden for a one-off and a non-cron 詳細 expression: Hermes keeps that limit
+        repeat: canRepeat ? repeat : undefined,
         deliver: extra.deliver, failureDeliver: extra.failureDeliver, continuity, timezone: extra.timezone,
         catchUp: extra.catchUp, graceMinutes: graceOf(extra.grace), model: extra.model, provider: extra.provider,
       }).then(
@@ -237,7 +260,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       return;
     }
     const deliver = extra.deliver.trim() || 'local';
-    const repeatValue = repeatableFreq(f) ? repeat : null;
+    const repeatValue = canRepeat || (copying && f === 'advanced' && source?.schedule === schedule) ? repeat : null;
     const baseNew: NewRoutine = { profile, title: name, prompt, schedule, repeat: repeatValue, deliver, continuity };
     const full: NewRoutineAdvanced = {
       ...baseNew,
@@ -251,21 +274,21 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
     };
     const done = () => navigation.goBack();
     if (copying) {
-      duplicateRoutine(client, full, draftIdForCopy()).then(done, createFailed);
+      duplicateRoutine(client, full, draftIdForPaused(), source ?? undefined).then(done, createFailed);
       return;
     }
     if (demo || devAttach || !needsHttpCreate(full)) {
       createRoutine(client, baseNew).then(done, createFailed);
       return;
     }
-    createRoutineAdvanced(client, full).then(done, createFailed);
+    createRoutineAdvanced(client, full, draftIdForPaused()).then(done, createFailed);
   };
 
   const rows: React.ReactElement[] = [];
   if (f === 'hourly') {
     rows.push(
-      <ListRow key="hminute" label="分" accessibilityLabel={`分、${draft.hourlyMinute ?? 0}分`} onPress={() => open('hminute')}
-        value={`${draft.hourlyMinute ?? 0} 分`} />,
+      <ListRow key="hminute" label="分" onPress={() => open('hminute')}
+        value={draft.hourlyMinute === null ? '1時間ごと' : `${draft.hourlyMinute} 分`} />,
     );
   }
   if (timedFreq(f)) {
@@ -354,7 +377,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       <InputRow key="model" label="モデル" value={extra.model} onChangeText={(model) => more({ model })} placeholder="プロファイルの設定" />,
       <InputRow key="provider" label="プロバイダー" value={extra.provider} onChangeText={(provider) => more({ provider })} placeholder="プロファイルの設定" />,
     ] : []),
-    ...(repeatableFreq(f)
+    ...(canRepeat
       ? [<ListRow key="repeat" label="回数の上限" value={repeatOptionLabel(repeat)} onPress={() => open('repeat')} />]
       : []),
   ];
@@ -374,9 +397,8 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
       case 'hminute':
         return <Choices label="分" columns={4}
           items={HOURLY_MINUTES.map((m) => ({
-            key: m, text: `${m} 分`, a11y: `${m}分`, on: (draft.hourlyMinute ?? 0) === m,
-            // tapping the already-shown 0 on a legacy `every 1h` keeps its stored shape
-            pick: pickThen(() => set(draft.hourlyMinute === null && m === 0 ? {} : { hourlyMinute: m })),
+            key: m, text: `${m} 分`, a11y: `${m}分`, on: draft.hourlyMinute === m,
+            pick: pickThen(() => set({ hourlyMinute: m })),
           }))} />;
       case 'dom':
         return <Choices label="日付" columns={7}
@@ -424,13 +446,22 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
           )
         ) : <>
         {failure ? <View style={{ marginBottom: 12 }}><AlertLine>{failure}</AlertLine></View> : null}
+        {copyBlock ? (
+          <View style={{ marginBottom: 12 }}>
+            <AlertLine>{`このルーティンは複製できません（${copyBlock}は複製で引き継げません）。新規作成から作り直してください`}</AlertLine>
+          </View>
+        ) : null}
         {partial ? (
           <View style={{ marginBottom: 12, gap: 8 }}>
             <AlertLine>{partial}</AlertLine>
             <WideButton label="ルーティン一覧に戻る" icon="chevron-left" onPress={() => navigation.goBack()} />
           </View>
         ) : null}
+        {snap.state !== 'connected' ? <AlertLine>接続が戻るまで保存できません</AlertLine> : null}
         {testMode ? <View style={{ marginBottom: 12 }}><AlertLine>テストモードでは書き込めません</AlertLine></View> : null}
+        {copying && !copyBlock ? (
+          <Text style={[note, { marginBottom: 12 }]}>コピーは停止した状態で保存します。確認してから有効にしてください。</Text>
+        ) : null}
         {copying && demo ? (
           <View style={{ marginBottom: 12 }}>
             <Text style={[note, { paddingHorizontal: 4 }]}>デモでは基本設定と回数の上限だけを複製します。詳細設定の一部は保存されません。</Text>
@@ -475,7 +506,7 @@ export function RoutineNewScreen({ navigation, route }: RootScreenProps<'Routine
                   return (
                     <Tap key={p.name} haptic="selection" accessibilityRole="radio" accessibilityLabel={`${nameOf(p.name)}、担当`}
                       accessibilityState={{ checked: on, disabled: saving || testMode }} disabled={saving || testMode}
-                      onPress={() => setPickedProfile(p.name)}
+                      onPress={() => chooseProfile(p.name)}
                       style={{ height: 48, paddingLeft: 6, paddingRight: 14, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: on ? theme.inv : theme.fill2 }}>
                       <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}>
                         <BotAvatar row={p} size={30} box={30} />
