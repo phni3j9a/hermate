@@ -1,14 +1,13 @@
-import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, Globe, Info, Lock, RotateCw, Square, X } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, Globe, Info, Lock, RotateCw, Square, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BottomSheet, EmptyState, FloatingPopover, type FloatingPopoverProps, HEADER_GAP, HeaderCircleButton,
-  PressableRow, PrimaryButton, StatusDot, TAB_ROW, Tap, useDockFoot, useReducedMotion } from '../../components';
-import { tabBarGeometry } from '../../navigation/hub-layout';
+import { AppIcon, BottomSheet, EmptyState, FieldNote, HEADER_GAP, HeaderCircleButton, PressableRow, PrimaryButton, StatusDot, Tap,
+  TextField, useDockFoot, useReducedMotion } from '../../components';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { PopRow, RoundRow } from '../chat/parts';
-import { downloadBlocked, pageTitle } from './navigation';
-import { siteInitial } from './presentation';
+import { openPreviewCard } from './bridge';
+import { pageTitle } from './navigation';
+import { siteInitial, validateNewTabInput } from './presentation';
 import { browserStore, type BrowserSnapshot, type BrowserTab } from './store';
 
 export function ActDot({ paused }: { paused: boolean }) {
@@ -44,7 +43,7 @@ export function ActStatus({ sessionId, state }: { sessionId: string; state: Brow
   if (!paused && !label) return null;
   const button = paused ? '再開' : '停止';
   return <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44,
-    paddingLeft: 14, paddingRight: 6, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+    paddingLeft: 14, paddingRight: 4, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }}>
     <View pointerEvents="none"><ActDot paused={paused} /></View>
     <Text pointerEvents="none" numberOfLines={1} accessibilityLiveRegion="polite"
       style={{ flexShrink: 1, ...fontStyle('500'), fontSize: 13, lineHeight: 19, color: theme.fg }}>
@@ -52,41 +51,34 @@ export function ActStatus({ sessionId, state }: { sessionId: string; state: Brow
     </Text>
     <Tap accessibilityLabel={`エージェントの操作を${button}`} haptic="light"
       onPress={() => paused ? browserStore.resumeActs(sessionId) : browserStore.pauseActs(sessionId)}
-      style={{ height: 44, minWidth: 50, justifyContent: 'center' }}>
-      <View style={{ height: 32, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 16, backgroundColor: paused ? theme.fill2 : theme.blue_t }}>
-        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg }}>{button}</Text>
+      style={{ height: 44, minWidth: 44, justifyContent: 'center' }}>
+      <View style={{ height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4,
+        paddingHorizontal: 10, borderRadius: 17, backgroundColor: theme.inv }}>
+        <AppIcon name={paused ? 'play' : 'pause'} size={13} strokeWidth={2.2} color={theme.invfg} />
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.invfg }}>{button}</Text>
       </View>
     </Tap>
   </View>;
 }
 
-export function BrowserHeader({ tab, visible, progress, minimize, copy, openExternal, confirmClear, clearDisabled }: {
-  tab: BrowserTab; visible: boolean; progress: number; minimize: () => void; copy: () => void;
-  openExternal: () => void; confirmClear: () => void; clearDisabled: boolean;
+export function BrowserHeader({ tab, visible, preview, count, expanded, progress, minimize, copy, openExternal, confirmClear, clearDisabled, showTabs }: {
+  tab: BrowserTab; visible: boolean; preview?: boolean; count: number; expanded: boolean; progress: number;
+  minimize: () => void; copy: () => void; openExternal: () => void; confirmClear: () => void; clearDisabled: boolean;
+  showTabs: () => void;
 }) {
   const { theme } = useTheme(), { fontScale } = useWindowDimensions();
-  const button = useRef<React.ComponentRef<typeof View>>(null);
-  const [anchor, setAnchor] = useState<FloatingPopoverProps['anchor']>();
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => { if (!visible) setMenuOpen(false); }, [visible]);
-  function openMenu() {
-    button.current?.measureInWindow((x, y, width, height) => {
-      const state = browserStore.getSnapshot();
-      if (state.shownSessionId !== tab.sessionId || state.activeTabBySession.get(tab.sessionId) !== tab.id) return;
-      setAnchor({ x, y, width, height });
-      setMenuOpen(true);
-    });
-  }
   function choose(action: () => void) {
     setMenuOpen(false);
     action();
   }
-  const { host, protocol } = new URL(tab.url), title = pageTitle(tab);
-  const Icon = protocol === 'https:' ? Lock : Globe;
+  const { host, protocol } = new URL(tab.url);
+  const title = pageTitle(tab), Icon = protocol === 'https:' ? Lock : Globe;
   const single = title === host || fontScale > 1.15;
   return <View style={{ height: HEADER_GAP, flexShrink: 0, paddingTop: 6, paddingBottom: 12, paddingHorizontal: 12,
-    flexDirection: 'row', gap: 8, backgroundColor: theme.bg }}>
-    <HeaderCircleButton accessible={visible} focusable={visible} icon="chevron-down" label="チャットに戻る" onPress={minimize} />
+    flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.bg, opacity: preview ? 0 : 1 }}>
+    <HeaderCircleButton accessible={visible} focusable={visible} icon="x" label="チャットに戻る" onPress={minimize} />
     <Tap accessible={visible} focusable={visible} onPress={copy} accessibilityLabel={`URL をコピー、${title === host ? host : `${title}、${host}`}`}
       style={{ flex: 1, minWidth: 0, height: 44, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }}>
       <View style={{ flex: 1, borderRadius: 22, overflow: 'hidden', paddingHorizontal: 14, paddingBottom: 2,
@@ -104,110 +96,173 @@ export function BrowserHeader({ tab, visible, progress, minimize, copy, openExte
         </View>}
       </View>
     </Tap>
-    <View ref={button} collapsable={false}>
-      <HeaderCircleButton accessible={visible} focusable={visible} icon="ellipsis" label="メニュー" onPress={openMenu} accessibilityState={{ expanded: menuOpen }} />
-    </View>
-    {visible && <FloatingPopover visible={menuOpen} anchor={anchor} onClose={() => setMenuOpen(false)}
-      align="right" width={272} accessibilityLabel="ブラウザメニュー">
-      <ScrollView contentContainerStyle={{ padding: 6 }} keyboardShouldPersistTaps="handled">
+    <Tap accessible={visible} focusable={visible} accessibilityLabel={`タブ一覧、${count}枚`} accessibilityState={{ expanded }}
+      haptic="light" onPress={showTabs}
+      style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elevSoft,
+        alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: theme.fg,
+        alignItems: 'center', justifyContent: 'center' }}>
+        <Text allowFontScaling={false} style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 15, color: theme.fg }}>{count}</Text>
+      </View>
+    </Tap>
+    <HeaderCircleButton accessible={visible} focusable={visible} icon="ellipsis" label="ブラウザメニュー" onPress={() => setMenuOpen(true)}
+      accessibilityState={{ expanded: menuOpen }} />
+    {visible && <BottomSheet title="ブラウザメニュー" visible={menuOpen} onClose={() => setMenuOpen(false)}>
+      <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingTop: 6, gap: 2 }} keyboardShouldPersistTaps="handled">
         <PopRow multiline icon="copy" label="URL をコピー" onPress={() => choose(copy)} />
         <PopRow multiline icon="external-link" label="外部ブラウザで開く" onPress={() => choose(openExternal)} />
         <PopRow multiline icon="x" label="このタブを閉じる" onPress={() => choose(() => browserStore.closeTab(tab.id))} />
         <View style={{ height: 1, backgroundColor: theme.line, marginHorizontal: 12, marginVertical: 6 }} />
         <RoundRow radius={16} disabled={clearDisabled} accessibilityState={{ disabled: clearDisabled }} accessibilityLabel="ブラウザデータを消去"
-          onPress={() => choose(confirmClear)} style={{ minHeight: 48, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row',
-            alignItems: 'center', gap: 12, opacity: clearDisabled ? 0.35 : 1 }}>
-          <AppIcon name="trash-2" size={19} color={theme.red} />
-          <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ブラウザデータを消去</Text>
+          onPress={() => choose(confirmClear)} style={{ minHeight: 48, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16,
+            flexDirection: 'row', alignItems: 'center', gap: 12, opacity: clearDisabled ? 0.35 : 1 }}>
+          <AppIcon name="trash-2" size={19} color={theme.warn} />
+          <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.warn }}>ブラウザデータを消去</Text>
         </RoundRow>
       </ScrollView>
-    </FloatingPopover>}
+    </BottomSheet>}
   </View>;
 }
 
-function DockAction({ visible, disabled = false, label, onPress, children, count, expanded }: {
-  visible: boolean; disabled?: boolean; label: string; onPress: () => void; children: React.ReactNode; count?: number; expanded?: boolean;
+function DockAction({ visible, disabled = false, label, onPress, children }: {
+  visible: boolean; disabled?: boolean; label: string; onPress: () => void; children: React.ReactNode;
 }) {
-  return <Tap accessible={visible} focusable={visible && !disabled} disabled={disabled} accessibilityLabel={label} accessibilityState={{ disabled, expanded }}
-    accessibilityValue={count ? { text: `${count} タブ` } : undefined} haptic="light" onPress={onPress}
-    style={{ flex: 1, minWidth: 44, height: TAB_ROW, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.35 : 1 }}>
+  return <Tap accessible={visible} focusable={visible && !disabled} disabled={disabled} accessibilityLabel={label}
+    accessibilityState={{ disabled }} haptic="light" onPress={onPress}
+    style={{ flex: 1, minWidth: 44, height: 56, justifyContent: 'center', alignItems: 'center', borderRadius: 28, opacity: disabled ? 0.35 : 1 }}>
     {children}
   </Tap>;
 }
 
-export function BrowserDock({ tab, visible, started, count, expanded, back, forward, stop, reload, showTabs }: {
-  tab: BrowserTab; visible: boolean; started: boolean; count: number; expanded: boolean;
-  back: () => void; forward: () => void; stop: () => void; reload: () => void; showTabs: () => void;
+export function BrowserDock({ tab, visible, preview, started, back, forward, stop, reload, openExternal }: {
+  tab: BrowserTab; visible: boolean; preview?: boolean; started: boolean;
+  back: () => void; forward: () => void; stop: () => void; reload: () => void; openExternal: () => void;
 }) {
-  const { theme } = useTheme(), foot = useDockFoot(), { width } = useWindowDimensions(), { left, right } = useSafeAreaInsets();
-  const { marginHorizontal } = tabBarGeometry(4, width - left - right);
-  return <View style={{ height: TAB_ROW + 8 + foot, flexShrink: 0, paddingTop: 8, backgroundColor: theme.bg }}>
-    <View style={{ height: TAB_ROW, marginHorizontal, flexDirection: 'row', borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+  const { theme } = useTheme(), foot = useDockFoot();
+  return <View style={{ paddingTop: 8, paddingBottom: foot, paddingHorizontal: 12, backgroundColor: theme.bg,
+    flexShrink: 0, opacity: preview ? 0 : 1 }}>
+    <View style={{ height: 56, flexDirection: 'row', borderRadius: 28, backgroundColor: theme.surface, boxShadow: theme.elev }}>
       <DockAction visible={visible} label="戻る" disabled={!tab.canGoBack} onPress={back}><ChevronLeft size={24} color={theme.fg} /></DockAction>
       <DockAction visible={visible} label="進む" disabled={!tab.canGoForward} onPress={forward}><ChevronRight size={24} color={theme.fg} /></DockAction>
       <DockAction visible={visible} label={tab.loading ? '停止' : '再読み込み'} disabled={tab.loading && !started} onPress={tab.loading ? stop : reload}>
-        {tab.loading ? <Square size={18} fill={theme.fg} color={theme.fg} /> : <RotateCw size={22} color={theme.fg} />}
+        {tab.loading ? <Square size={17} fill={theme.fg} color={theme.fg} /> : <RotateCw size={22} color={theme.fg} />}
       </DockAction>
-      <DockAction visible={visible} label="タブ一覧" count={count} expanded={expanded} onPress={showTabs}>
-        <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: theme.fg, alignItems: 'center', justifyContent: 'center' }}>
-          <Text allowFontScaling={false} style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 16, color: theme.fg }}>{count}</Text>
-        </View>
+      <DockAction visible={visible} label="外部ブラウザで開く" onPress={openExternal}>
+        <ExternalLink size={21} strokeWidth={2} color={theme.fg} />
       </DockAction>
     </View>
   </View>;
 }
 
-export function TabSheet({ tabs, active, visible, onClose }: {
-  tabs: readonly BrowserTab[]; active: string; visible: boolean; onClose: () => void;
+export function TabSheet({ sessionId, tabs, active, visible, onClose }: {
+  sessionId: string; tabs: readonly BrowserTab[]; active: string | null; visible: boolean; onClose: () => void;
 }) {
   const { theme } = useTheme();
-  return <BottomSheet title="タブ一覧" visible={visible} onClose={onClose}>
-    <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingTop: 6, gap: 4 }} keyboardShouldPersistTaps="handled">
-      {!tabs.length && <EmptyState icon="globe" title="開いているタブはありません" style={{ flex: 0, paddingVertical: 24 }} />}
-      {tabs.map(tab => {
-        const selected = tab.id === active, title = pageTitle(tab), { host, hostname } = new URL(tab.url);
-        const initial = siteInitial(hostname);
-        return <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 4, borderRadius: 16,
-          backgroundColor: selected ? theme.navpill : undefined }}>
-          <PressableRow accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={title === host ? host : `${title}、${host}`}
-            haptic="selection" onPress={() => { browserStore.activate(tab.id); onClose(); }}
-            style={{ flex: 1, minWidth: 0, minHeight: 64, paddingLeft: 12, paddingVertical: 8, gap: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center' }}>
-            <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
-              {initial ? <Text style={{ ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{initial}</Text> : <Globe size={19} color={theme.fg2} />}
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} ellipsizeMode={title === host ? 'middle' : 'tail'} style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{title}</Text>
-              {title !== host && <Text numberOfLines={1} ellipsizeMode="middle" style={{ ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{host}</Text>}
-            </View>
-            {selected && <Check size={18} strokeWidth={2.4} color={theme.blue} />}
-          </PressableRow>
-          <Tap accessibilityLabel={`${title} のタブを閉じる`} onPress={() => browserStore.closeTab(tab.id)}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-            <X size={17} strokeWidth={2.4} color={theme.fg2} />
-          </Tap>
-        </View>;
-      })}
-    </ScrollView>
+  const [adding, setAdding] = useState(false);
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { if (!visible) { setAdding(false); setUrl(''); setError(null); } }, [visible]);
+  function cancelAdd() { setAdding(false); setUrl(''); setError(null); }
+  function submit() {
+    const checked = validateNewTabInput(url, browserStore.blockedHost);
+    if ('reason' in checked) { setError(checked.reason); return; }
+    if (browserStore.getSnapshot().sheetSessionId !== sessionId || !browserStore.isPresent(sessionId)) return;
+    const id = openPreviewCard(sessionId, checked.url);
+    if (!id) {
+      setError(browserStore.getSnapshot().notice.get(sessionId) ?? '新しいタブを開けませんでした');
+      return;
+    }
+    if (browserStore.getSnapshot().shownSessionId !== sessionId) browserStore.show(sessionId);
+    setAdding(false); setUrl(''); setError(null); onClose();
+  }
+  return <BottomSheet title="タブ一覧" visible={visible} onClose={onClose} avoidKeyboard={adding}>
+    <View style={{ paddingTop: 6, gap: 6, flexShrink: 1, minHeight: 0 }}>
+      {adding ? <View style={{ gap: 2 }}>
+        <TextField label="新しいタブの URL" value={url} onChangeText={(value) => { setUrl(value); if (error) setError(null); }}
+          autoFocus autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go"
+          placeholder="https://example.com" error={!!error} onSubmitEditing={submit}
+          right={<Tap accessibilityLabel="入力した URL を開く" disabled={!url.trim()} accessibilityState={{ disabled: !url.trim() }}
+            onPress={submit} style={{ height: 44, minWidth: 52, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color: url.trim() ? theme.fg : theme.fg2 }}>開く</Text>
+          </Tap>}>
+          {error ? <FieldNote alert>{error}</FieldNote> : null}
+        </TextField>
+        <Tap accessibilityLabel="新しいタブをやめる" onPress={cancelAdd}
+          style={{ alignSelf: 'flex-start', minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
+          <Text style={{ ...fontStyle('500'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>キャンセル</Text>
+        </Tap>
+      </View> : <Tap accessibilityLabel="新しいタブを開く" haptic="light" onPress={() => setAdding(true)}
+        style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 16, backgroundColor: theme.fill,
+          flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <AppIcon name="plus" size={18} strokeWidth={2.2} color={theme.fg} />
+        <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>新しいタブ</Text>
+      </Tap>}
+      {!tabs.length ? <EmptyState icon="globe" title="開いているタブはありません" body="「新しいタブ」から URL を開けます。"
+        style={{ flex: 0, paddingVertical: 24, paddingHorizontal: 24 }} /> : (
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingTop: 2, gap: 4 }} keyboardShouldPersistTaps="handled">
+          {tabs.map(tab => {
+            const selected = tab.id === active, title = pageTitle(tab);
+            const { host, hostname } = new URL(tab.url);
+            const initial = siteInitial(hostname);
+            return <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 4, borderRadius: 16,
+              backgroundColor: selected ? theme.navpill : undefined }}>
+              <PressableRow accessibilityRole="tab" accessibilityState={{ selected }}
+                accessibilityLabel={title === host ? host : `${title}、${host}`} haptic="selection"
+                onPress={() => { browserStore.activate(tab.id); browserStore.show(sessionId); }}
+                style={{ flex: 1, minWidth: 0, minHeight: 64, paddingLeft: 12, paddingVertical: 8, gap: 12, borderRadius: 16,
+                  flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
+                  {initial ? <Text style={{ ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{initial}</Text>
+                    : <Globe size={19} color={theme.fg2} />}
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} ellipsizeMode={title === host ? 'middle' : 'tail'}
+                    style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{title}</Text>
+                  {title !== host && <Text numberOfLines={1} ellipsizeMode="middle"
+                    style={{ ...fontStyle(), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{host}</Text>}
+                </View>
+                {selected && <Check size={18} strokeWidth={2.4} color={theme.fg} />}
+              </PressableRow>
+              <Tap accessibilityLabel={`${title} のタブを閉じる`} onPress={() => browserStore.closeTab(tab.id)}
+                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <X size={17} strokeWidth={2.4} color={theme.fg2} />
+              </Tap>
+            </View>;
+          })}
+        </ScrollView>
+      )}
+    </View>
   </BottomSheet>;
+}
+
+export function DownloadBanner({ onDismiss }: { onDismiss: () => void }) {
+  const { theme } = useTheme();
+  return <View accessibilityRole="alert" accessibilityLiveRegion="polite"
+    style={{ width: '100%', minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 14, paddingRight: 4,
+      paddingVertical: 6, borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elev }}>
+    <Download size={19} strokeWidth={2} color={theme.fg2} />
+    <Text style={{ flex: 1, minWidth: 0, ...fontStyle('500'), fontSize: 13, lineHeight: 20, color: theme.fg }}>
+      ダウンロードをブロックしました。外部ブラウザで開いてください。
+    </Text>
+    <Tap accessibilityLabel="ダウンロードの通知を閉じる" haptic="light" onPress={onDismiss}
+      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+      <X size={18} strokeWidth={2.4} color={theme.fg2} />
+    </Tap>
+  </View>;
 }
 
 export function PageError({ error, reload, openExternal }: { error: string; reload: () => void; openExternal: () => void }) {
   const { theme } = useTheme();
-  const download = error === downloadBlocked(false).error;
-  const title = download ? 'ダウンロードをブロックしました' : error;
-  useEffect(() => { AccessibilityInfo.announceForAccessibility(title); }, [title]);
+  useEffect(() => { AccessibilityInfo.announceForAccessibility(error); }, [error]);
   const retry = { label: '再読み込み', icon: 'refresh-cw', onPress: reload } as const;
   const external = { label: '外部ブラウザで開く', icon: 'external-link', onPress: openExternal } as const;
   return <ScrollView style={[StyleSheet.absoluteFill, { backgroundColor: theme.bg }]}
     contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 24 }}>
-    <EmptyState style={{ flex: 0, paddingHorizontal: 24 }} icon="circle-alert" title={title}
-      mark={download ? <View style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-        <Download size={32} strokeWidth={1.8} color={theme.fg2} />
-      </View> : undefined}
-      body={download ? 'ファイルをダウンロードするには、\n外部ブラウザで開いてください。' : '再読み込みするか、外部ブラウザで開いてください。'}>
+    <EmptyState style={{ flex: 0, paddingHorizontal: 24 }} icon="circle-alert" title={error}
+      body="再読み込みするか、外部ブラウザで開いてください。">
       <View style={{ marginTop: 16, width: '100%', maxWidth: 320, gap: 8 }}>
-        <PrimaryButton {...(download ? external : retry)} style={{ paddingHorizontal: 16 }} />
-        <PrimaryButton {...(download ? retry : external)} tone="quiet" style={{ paddingHorizontal: 16 }} />
+        <PrimaryButton {...retry} style={{ paddingHorizontal: 16 }} />
+        <PrimaryButton {...external} tone="quiet" style={{ paddingHorizontal: 16 }} />
       </View>
     </EmptyState>
   </ScrollView>;

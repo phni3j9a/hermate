@@ -24,6 +24,7 @@ import { agentSurface, fontStyle, useTheme } from '../../theme';
 import { agentFaceColor } from '../bots/avatar-draft';
 import { BotAvatar } from '../bots/BotAvatar';
 import { useBot } from '../bots/use-bot';
+import { PIP_HEIGHT } from '../live/live-panel';
 import { DisplayKeys, Pulse, Tool } from './display-ui';
 import { DisplaySurface } from './DisplaySurface';
 import { Trackpad } from './Trackpad';
@@ -307,7 +308,7 @@ export function ComputerLive({
   const rootStyle: StyleProp<ViewStyle> = full
     ? { flex: 1, alignSelf: 'stretch', backgroundColor: pageBg, opacity: 1, overflow: 'hidden' }
     : dock
-      ? { width: '100%', maxWidth: 560, alignSelf: 'center', minHeight: 110, padding: 8, borderRadius: 24, backgroundColor: theme.surface, boxShadow: theme.elev, opacity: 1 }
+      ? { width: '100%', maxWidth: 560, alignSelf: 'center', height: PIP_HEIGHT, justifyContent: 'center', padding: 8, borderRadius: 24, backgroundColor: theme.surface, boxShadow: theme.elev, opacity: 1 }
       : { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 };
   const bodyStyle: StyleProp<ViewStyle> = full
     ? { flex: 1, minHeight: 0, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 8 }

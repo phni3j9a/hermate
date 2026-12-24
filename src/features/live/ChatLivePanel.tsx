@@ -1,25 +1,28 @@
-// The chat's Bot Screen live panel: panel state controller, pill row, and the Bot Screen target (BotLivePanel).
+// The chat's Bot Screen live panel: panel state controller, pill row, the Bot Screen target (BotLivePanel) and
+// the in-app browser target (ink pill → paper PIP → browserStore.show full screen).
 // Rendered outside the inverted FlatList directly under the floating header.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Tap } from '../../components';
+import { AppIcon, Tap } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { getPrefs } from '../../storage/prefs-store';
 import { agentColor, fontStyle, useTheme } from '../../theme';
 import { useFlash } from '../chat/thread/InputBar';
 import { BrowserNotice } from '../browser/BrowserChrome';
+import { activeTabOf, browserChatTargetView, browserPipCopy } from '../browser/presentation';
+import { browserStore, type BrowserSnapshot } from '../browser/store';
 import { usePreviewPresence } from '../browser/use-preview-presence';
-import type { BrowserSnapshot } from '../browser/store';
 import { agentFaceColor } from '../bots/avatar-draft';
 import { useBot } from '../bots/use-bot';
 import { displayMountKey, displayOrigin } from '../computer/display-logic';
 import { Pulse } from '../computer/display-ui';
 import { BotLivePanel, EMPTY_BOT_SUMMARY, sameBotSummary, type BotLiveSummary } from './BotLivePanel';
+import { BrowserLivePip } from './BrowserLivePip';
 import {
-  BOT_CONTINUE_MESSAGE, autoOpenPanel, collapsePanel, expandPanel, lastMinimizeAt, minimizePanel, openPanel,
+  BOT_CONTINUE_MESSAGE, PANEL_GAP, autoOpenPanel, chatPanelLayout, collapsePanel, expandPanel, lastMinimizeAt, minimizePanel, openPanel,
   reconcilePanel, rememberMinimize, samePanel,
-  type AutoOpenInput, type LivePanelState,
+  type AutoOpenInput, type DockHint, type LivePanelState, type LiveView,
 } from './live-panel';
 import { takeMainContinue } from './live-continue';
 
@@ -38,8 +41,10 @@ export interface ChatLivePanelController {
   sessionId: string | null;
   /** Stable conversation identity (conversationKey) used to scope queued continuations. */
   conversationId: string;
+  /** Chat layout uses the combined stage; the RFB viewer uses only its own stage. */
   panel: LivePanelState | null;
-  botSummary: BotLiveSummary;
+  screenView: LiveView | null;
+  botSummary: Omit<BotLiveSummary, 'dockFooter'> & { dockFooter: DockHint };
   onBotSummary: (summary: BotLiveSummary) => void;
   engaged: boolean;
   covered: boolean;
@@ -138,8 +143,14 @@ export function useChatLivePanel({ sessionId, online, conversationId }: ChatLive
     return true;
   }, [conversationId]);
 
+  const screenView = panel?.view === 'pill' && !botSummary.pillText ? null : panel?.view ?? null;
+  const browserView = sessionId && snapshot.activeTabBySession.has(sessionId) ? snapshot.chatViews.get(sessionId) ?? 'pill' : null;
+  const { view, hint } = chatPanelLayout(screenView, browserView);
   return {
-    sessionId, conversationId, panel, botSummary, onBotSummary, engaged, covered, snapshot, botAvailable,
+    sessionId, conversationId, screenView, onBotSummary, engaged, covered, snapshot,
+    panel: view ? { view, minimizedAt: panel?.minimizedAt ?? null } : null,
+    botSummary: { ...botSummary, dockFooter: hint, pillText: botSummary.pillText ?? (browserView ? 'ブラウザ' : null) },
+    botAvailable: botAvailable || !!browserView,
     open, expand, collapse, minimize, maybeAutoOpen,
   };
 }
@@ -164,7 +175,7 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
   const auth = useAuthState();
   const origin = displayOrigin(auth.origin, auth.devAttach);
   const botKey = displayMountKey(profile, origin, auth.username, auth.state);
-  const { panel, botSummary, snapshot, sessionId } = live;
+  const { screenView, botSummary, snapshot, sessionId } = live;
   const shown = live.engaged && !live.covered;
   const bot = useBot(profile);
   const liveColor = agentColor(agentFaceColor(bot.meta.color, bot.face), theme.dark);
@@ -173,7 +184,7 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
   const message = sessionId ? snapshot.notice.get(sessionId) : undefined;
   const previous = useRef<string | undefined>(message);
   const { note, flash } = useFlash();
-  const fullPanel = panel?.view === 'full';
+  const fullPanel = screenView === 'full';
   useEffect(() => {
     if (message && message !== previous.current && shown && !suppressed && !fullPanel) flash(message);
     previous.current = message;
@@ -181,10 +192,11 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
   const noticeNode = shown && !suppressed && !fullPanel && note && note === message
     ? <BrowserNotice message={note} live={false} /> : null;
 
-  // ---- pill row (Bot Screen only; at most one row) ----
-  // Collapsed pill: 「画面」 + live dot; tapping opens the paper PIP card with status, quick hand-off/full/minimize.
-  const pillsVisible = shown && !suppressed && panel?.view === 'pill' && live.botAvailable && !!botSummary.pillText;
-  const pillsNode = pillsVisible ? (
+  // ---- targets: Bot Screen and browser stay independent so one never hides the other ----
+  const fullBot = shown && !suppressed && fullPanel;
+  const botPillVisible = shown && !suppressed && screenView === 'pill';
+  const botDockVisible = shown && !suppressed && screenView === 'dock' && !dockSuppressed;
+  const botPill = botPillVisible ? (
     <Tap accessibilityLabel={`${botName}の画面を開く、${botSummary.pillText}`} haptic="light"
       onPress={() => { Keyboard.dismiss(); live.open(); }}
       style={{ maxWidth: '100%', height: 44, justifyContent: 'center' }}>
@@ -196,12 +208,41 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
     </Tap>
   ) : null;
 
+  const browserTab = activeTabOf(snapshot, sessionId);
+  const browserTargetView = sessionId ? browserChatTargetView({
+    focused: live.engaged, covered: live.covered, suppressed, fullScreenSession: snapshot.shownSessionId,
+    sessionId, hasTab: !!browserTab, browserView: snapshot.chatViews.get(sessionId) ?? 'pill',
+    dockSuppressed, botFullScreen: fullBot,
+  }) : 'hidden';
+  const browserCopy = browserTab && sessionId ? browserPipCopy(snapshot, sessionId, browserTab, botName) : null;
+  const browserPill = browserTargetView === 'pill' && sessionId && browserCopy ? (
+    <Tap accessibilityLabel={`ブラウザを開く、${browserCopy.heading}、${browserCopy.detail}`} haptic="light"
+      onPress={() => { Keyboard.dismiss(); browserStore.expandChat(sessionId); }}
+      style={{ maxWidth: '100%', height: 44, justifyContent: 'center' }}>
+      <View style={{ height: 40, flexDirection: 'row', gap: 8, alignItems: 'center', paddingLeft: 12, paddingRight: 14,
+        borderRadius: 20, backgroundColor: theme.inv }}>
+        <AppIcon name="globe" size={16} strokeWidth={2.2} color={theme.invfg} />
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.invfg }}>ブラウザ</Text>
+        <Pulse><View accessibilityElementsHidden importantForAccessibility="no" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: liveColor }} /></Pulse>
+      </View>
+    </Tap>
+  ) : null;
+  const pillsNode = botPill || browserPill ? (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 8, maxWidth: '100%' }}>
+      {botPill}{browserPill}
+    </View>
+  ) : null;
+  const browserPipNode = browserTargetView === 'dock' && sessionId && browserTab ? (
+    <View style={{ width: '100%', maxWidth: 560, alignItems: 'center', marginTop: botDockVisible || pillsNode ? PANEL_GAP : 0 }}>
+      <BrowserLivePip sessionId={sessionId} tab={browserTab} state={snapshot} botName={botName} panelTop={panelTop} preceding={screenView} />
+    </View>
+  ) : null;
+
   // A standalone Computer screen finish leaves one main-chat continuation; send it once this conversation is ready.
   useEffect(() => {
     if (shown && canContinue && takeMainContinue(live.conversationId)) onContinue(BOT_CONTINUE_MESSAGE);
   }, [shown, canContinue, live.conversationId, onContinue]);
 
-  const fullBot = shown && !suppressed && panel?.view === 'full';
   const hidden = !shown || suppressed;
   const rootStyle: StyleProp<ViewStyle> = fullBot
     ? { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 20, backgroundColor: theme.bg }
@@ -211,7 +252,6 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
   return (
     <View pointerEvents={fullBot ? 'auto' : hidden ? 'none' : 'box-none'}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={hidden} style={rootStyle}>
-      <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 560, alignItems: 'center' }}>{pillsNode}</View>
       <BotLivePanel
         key={botKey}
         profile={profile}
@@ -222,7 +262,7 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
         covered={live.covered}
         suppressed={suppressed}
         dockSuppressed={dockSuppressed}
-        panelView={panel?.view ?? 'pill'}
+        panelView={screenView ?? 'pill'}
         canContinue={canContinue}
         onSummary={live.onBotSummary}
         onExpand={live.expand}
@@ -230,6 +270,12 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
         onMinimize={() => live.minimize()}
         onContinue={() => onContinue(BOT_CONTINUE_MESSAGE)}
       />
+      {pillsNode ? (
+        <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 560, alignItems: 'center', marginTop: botDockVisible ? PANEL_GAP : 0 }}>
+          {pillsNode}
+        </View>
+      ) : null}
+      {browserPipNode}
       <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 560, alignItems: 'center', marginTop: noticeNode ? 6 : 0 }}>
         {noticeNode}
       </View>
