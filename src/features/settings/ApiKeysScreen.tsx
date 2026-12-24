@@ -1,13 +1,14 @@
 // D-ApiKeys: the secrets skills and tools use (GET /api/env; provider keys live in D-Providers, channel credentials on
-// their channel), by name with the server's masked preview. A key can be swapped or deleted (confirmed inside its
-// sheet) and a new one added by name with + (PUT / DELETE /api/env). HermesClient refuses these HTTP writes under
-// TEST_PROFILE_ONLY, so the screen is read-only there; a dev-attach connection cannot read them at all. Typed values
-// live only in this screen's state.
+// their channel), by name with the server's masked preview. Following design/mock PAGES.keys: search once there are
+// more than two keys, monospace key names with their use and masked preview, a safety note and the provider-keys link;
+// a key opens a sheet to swap its value or delete it (confirmed inside the sheet), and + adds a new one by name
+// (PUT / DELETE /api/env). HermesClient refuses these HTTP writes under TEST_PROFILE_ONLY, so the screen is read-only
+// there; a dev-attach connection cannot read them at all. Typed values live only in this screen's state.
 import React, { useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  DangerButton, HeaderBack, HeaderCircleButton, KeyValue, PressableRow, ScreenHeader, SecondaryButton, StatusDot, useHeaderPad,
+  FieldNote, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SecondaryButton, useHeaderPad,
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -20,9 +21,12 @@ import { fontStyle, useTheme } from '../../theme';
 import { invalidateRateLimits } from '../rate-limits/useRateLimits';
 import { useStepUp } from '../lock/use-step-up';
 import { Icon } from '../connectors/icons';
-import { Field, IconTile, LayerPress, Loading, MainButton, Note, Notice, StatusLine, TwoLine } from '../connectors/parts';
+import {
+  Blank, Field, Loading, MainButton, Note, Notice, PageHead, PageSlab, SearchField,
+} from '../connectors/parts';
 import { KeyboardSheet, SecretField, SheetConfirm, TestModeBanner, VaultIcon } from '../vault/parts';
 import { useEnvKeys } from '../vault/use-vault';
+import { apiKeySearchVisible, filterApiKeys } from '../vault/vault-ui-logic';
 import { OutcomeLine, type Outcome } from './ProvidersScreen';
 
 const TEST_BODY =
@@ -33,10 +37,11 @@ type Sheet = { kind: 'edit'; key: EnvKey } | { kind: 'new' };
 export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad();
+  const top = useHeaderPad(60);
   const client = useHermesClient();
   const env = useEnvKeys();
   const { data, connected } = env;
+  const [q, setQ] = useState('');
   const [sheet, setSheet] = useState<Sheet>({ kind: 'new' });
   const [open, setOpen] = useState(false);
   const [swap, setSwap] = useState(false);
@@ -55,6 +60,9 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const why = HTTP_WRITES_GUARDED ? 'テスト中は、追加・入れ替え・削除を止めています。'
     : noHttp ? NO_HTTP_TEXT : !connected ? 'サーバーにつながっていません。' : null;
   const keys = data ? apiKeyGroups(data).set : null;
+  const searchVisible = keys !== null && apiKeySearchVisible(keys.length);
+  const activeQuery = searchVisible ? q : '';
+  const filtered = keys ? filterApiKeys(keys, activeQuery) : [];
   const edited = sheet.kind === 'edit' ? data?.find((k) => k.name === sheet.key.name) ?? sheet.key : null;
 
   const show = (next: Sheet) => {
@@ -120,56 +128,67 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   };
 
   // ---------------------------------------------------------------- rows
-  const mono = { ...fontStyle('600', true), fontSize: 14 } as const;
-  const setRow = (k: EnvKey) => (
+  const monoName = { ...fontStyle('500', true), fontSize: 15, lineHeight: 22 } as const;
+  const monoSmall = { ...fontStyle('400', true), fontSize: 13, lineHeight: 20 } as const;
+  const rowBase = { minHeight: 64, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const hairline = { borderTopWidth: 1, borderTopColor: theme.line };
+  const chevron = <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />;
+
+  const setRow = (k: EnvKey, i: number) => (
     <PressableRow key={k.name} onPress={() => show({ kind: 'edit', key: k })} accessibilityLabel={`${k.name}、${keyUse(k)}、設定済み`}
-      style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <IconTile icon="key-square" />
-      <TwoLine title={k.name} titleStyle={mono}>
-        <StatusLine badge={{ tone: 'ok', label: `${keyUse(k)} · 設定済み`, attention: false }} />
-      </TwoLine>
-      <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+      style={[rowBase, i ? hairline : null]}>
+      <VaultIcon name="key-round" size={23} strokeWidth={2} color={theme.fg} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={2} style={{ ...monoName, color: theme.fg }}>{k.name}</Text>
+        <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{keyUse(k)}</Text>
+      </View>
+      <Text numberOfLines={1} style={{ flexShrink: 1, maxWidth: 96, ...monoSmall, color: theme.fg2 }}>{k.preview ?? '••••'}</Text>
+      {chevron}
     </PressableRow>
   );
 
   // ---------------------------------------------------------------- sheets
-  const errorLines = (
-    <>
-      {valProblem ? <Note style={{ marginTop: 8 }}>{valProblem}</Note> : null}
-      {sheetError ? <Notice tone="error" text={sheetError} style={{ marginTop: 10 }} /> : null}
-    </>
-  );
-
   const editBody = (k: EnvKey) => (
     <>
-      <View style={{ marginTop: 2, paddingHorizontal: 4 }}>
-        <KeyValue label="名前" first>
-          <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', true), fontSize: 13, lineHeight: 22, color: theme.fg }}>{k.name}</Text>
-        </KeyValue>
-        <KeyValue label="状態">
-          <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <StatusDot tone="ok" />
-            <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
-              {`設定済み · ${k.preview ?? '••••'}`}
-            </Text>
-          </View>
-        </KeyValue>
+      <View style={{ marginTop: 2, paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+        <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{`${keyUse(k)}・設定済み`}</Text>
+        <Text style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{k.preview ?? '••••'}</Text>
       </View>
       {swap ? (
-        <View style={{ marginTop: 8 }}>
-          <SecretField flat mono label="新しい値" value={val} onChangeText={setVal} placeholder="キーを貼り付け" error={!!sheetError}
-            onSubmitEditing={() => void save()} />
-          {errorLines}
-          <MainButton label="保存" busy={busy} disabled={!canSave} onPress={() => void save()} style={{ marginTop: 14 }} />
-        </View>
-      ) : (
-        <SheetConfirm sure={sure} label="削除する" icon="trash-2" onCancel={() => setSure(false)} onConfirm={() => void remove(k)}
-          body={'このキーを使うスキルやツールは動かなくなります。\n元に戻せません。'}>
-          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-            <SecondaryButton label="値を入れ替える" icon="refresh-cw" disabled={!writable} onPress={() => { setVal(''); setSwap(true); }} />
-            <DangerButton label="削除" icon="trash-2" disabled={!writable} onPress={() => setSure(true)} />
+        <>
+          <Text style={{ marginTop: 10, paddingHorizontal: 4, ...fontStyle('400', true), fontSize: 15, lineHeight: 22, color: theme.fg }}>{k.name}</Text>
+          <View style={{ marginTop: 10 }}>
+            <SecretField flat mono label="新しい値" value={val} onChangeText={setVal} placeholder="キーを貼り付け" error={!!sheetError}
+              onSubmitEditing={() => void save()}>
+              {valProblem ? <FieldNote alert>{valProblem}</FieldNote> : null}
+            </SecretField>
           </View>
-        </SheetConfirm>
+          {sheetError ? <Notice tone="error" text={sheetError} style={{ marginTop: 10 }} /> : null}
+          <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
+            <SecondaryButton label="キャンセル" onPress={close} style={{ flex: 1 }} />
+            <MainButton label="保存" busy={busy} disabled={!canSave} height={48} onPress={() => void save()} style={{ flex: 1 }} />
+          </View>
+        </>
+      ) : (
+        <>
+          <SheetConfirm sure={sure} label="削除する" icon="trash-2" onCancel={() => setSure(false)} onConfirm={() => void remove(k)}
+            body={'このキーを使うスキルやツールは動作しなくなります。\n元に戻せません。'}>
+            <View style={{ marginTop: 12 }}>
+              <PressableRow accessibilityLabel={`${k.name} の値を入れ替える`} accessibilityState={{ disabled: !writable }} disabled={!writable}
+                onPress={() => { setVal(''); setSheetError(null); setSwap(true); }}
+                style={{ minHeight: 56, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: writable ? 1 : 0.5 }}>
+                <VaultIcon name="pencil" size={21} strokeWidth={2} color={theme.fg} />
+                <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>値を入れ替える</Text>
+              </PressableRow>
+              <PressableRow accessibilityLabel={`${k.name} を削除`} accessibilityState={{ disabled: !writable }} disabled={!writable} onPress={() => setSure(true)}
+                style={{ minHeight: 56, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: 1,
+                  borderTopColor: theme.line, opacity: writable ? 1 : 0.5 }}>
+                <VaultIcon name="trash-2" size={21} strokeWidth={2} color={theme.warn} />
+                <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.warn }}>削除</Text>
+              </PressableRow>
+            </View>
+          </SheetConfirm>
+        </>
       )}
       {why ? <Note icon="info" style={{ marginTop: 12 }}>{why}</Note> : null}
     </>
@@ -178,21 +197,26 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const exists = !edited && !!data?.some((k) => k.isSet && k.name === name.trim());
   const newBody = (
     <>
-      {why ? <Note icon="info" style={{ marginTop: 4 }}>{why}</Note> : null}
-      <View style={{ marginTop: 6 }}>
-        <Field flat mono label="名前" value={name} onChangeText={(v) => setName(v.toUpperCase())} placeholder="WEATHER_API_KEY"
+      {why ? <Note icon="info" style={{ marginTop: 2 }}>{why}</Note> : null}
+      <View style={{ marginTop: 10 }}>
+        <Field flat mono label="名前" value={name} onChangeText={(v) => setName(v.toUpperCase())} placeholder="EXAMPLE_API_KEY"
           autoCapitalize="characters" autoCorrect={false} autoComplete="off" spellCheck={false} error={!!nameProblem}>
-          <Note>
-            {nameProblem ?? (exists ? '同じ名前のキーがあります。\n追加すると値が入れ替わります。' : 'スキルやツールの説明に書かれている名前を、\nそのまま入れます。')}
-          </Note>
+          {nameProblem ? <FieldNote alert>{nameProblem}</FieldNote> : (
+            <Note>{exists ? '同じ名前のキーがあります。\n追加すると値が入れ替わります。' : 'スキルやツールの説明に書かれている名前を、\nそのまま入れます。'}</Note>
+          )}
         </Field>
       </View>
       <View style={{ marginTop: 14 }}>
         <SecretField flat mono label="値" value={val} onChangeText={setVal} placeholder="キーを貼り付け" error={!!sheetError}
-          onSubmitEditing={() => void save()} />
+          onSubmitEditing={() => void save()}>
+          {valProblem ? <FieldNote alert>{valProblem}</FieldNote> : null}
+        </SecretField>
       </View>
-      {errorLines}
-      <MainButton label="追加" busy={busy} disabled={!canSave} onPress={() => void save()} style={{ marginTop: 16 }} />
+      {sheetError ? <Notice tone="error" text={sheetError} style={{ marginTop: 10 }} /> : null}
+      <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
+        <SecondaryButton label="キャンセル" onPress={close} style={{ flex: 1 }} />
+        <MainButton label="保存" busy={busy} disabled={!canSave} height={48} onPress={() => void save()} style={{ flex: 1 }} />
+      </View>
     </>
   );
 
@@ -202,49 +226,53 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
   );
   const error = connected && !noHttp ? env.error : null;
+  const banners = TEST_PROFILE_ONLY || !connected || noHttp || !!error || !!outcome;
+  const query = activeQuery.trim();
+  const sheetTitle = sheet.kind === 'new' ? 'キーを追加' : swap ? '値を入れ替える' : edited?.name ?? 'API キー';
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
-          {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: 表示のみ">{TEST_BODY}</TestModeBanner> : null}
-          {!connected ? <Notice tone="offline" text={data ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると表示します。'} /> : null}
-          {noHttp ? <Notice tone="info" text={NO_HTTP_TEXT} /> : null}
-          {error ? <Notice tone="error" text={error} action="再試行" onAction={() => void env.reload()} /> : null}
-          <OutcomeLine value={outcome} onClose={() => setOutcome(null)} />
-        </View>
+      <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
+        <PageHead title="API キー" subtitle="スキルとツールが使う環境変数" />
+        <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
+          {banners ? (
+            <View style={{ gap: 8, marginBottom: 12 }}>
+              {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: 表示のみ">{TEST_BODY}</TestModeBanner> : null}
+              {!connected ? <Notice tone="offline" text={data ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると表示します。'} /> : null}
+              {noHttp ? <Notice tone="info" text={NO_HTTP_TEXT} /> : null}
+              {error ? <Notice tone="error" text={error} action="再試行" onAction={() => void env.reload()} /> : null}
+              <OutcomeLine value={outcome} onClose={() => setOutcome(null)} />
+            </View>
+          ) : null}
 
-        {!keys ? (connected && !env.error ? <Loading /> : null) : keys.length ? keys.map(setRow) : (
-          <Text style={{ marginTop: 56, marginBottom: 4, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-            {'API キーはまだありません。\nスキルやツールが外のサービスを\n使うときに追加します。'}
-          </Text>
-        )}
+          {keys && searchVisible ? <SearchField flat height={50} value={q} onChangeText={setQ} placeholder="キーを検索" /> : null}
 
-        <View style={{ marginTop: 12, marginHorizontal: 16, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18,
-          backgroundColor: theme.fill, flexDirection: 'row', gap: 10 }}>
-          <View style={{ height: 20, justifyContent: 'center' }}>
-            <Icon name="lock" size={15} strokeWidth={2.2} color={theme.fg2} />
-          </View>
-          <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-            {'値はサーバーの設定ファイルに保存されます。\n保存したあとは、\nこのアプリにも表示されません。'}
-          </Text>
-        </View>
-        <LayerPress radius={18} accessibilityLabel="AI モデルのキーは「AI プロバイダー」へ" onPress={() => navigation.navigate('Providers')}
-          style={{ marginTop: 8, marginHorizontal: 16, minHeight: 52, paddingHorizontal: 14, borderRadius: 18,
-            flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <VaultIcon name="cpu" size={18} strokeWidth={2} color={theme.fg2} />
-          <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg }}>AI モデルのキーは「AI プロバイダー」へ</Text>
-          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        </LayerPress>
+          {!keys ? (connected && !env.error ? <Loading /> : null) : keys.length === 0 ? (
+            <Blank title="キーはまだありません">スキルやツールの説明に書かれている名前で、キーを追加します。</Blank>
+          ) : filtered.length === 0 ? (
+            <Blank title="見つかりませんでした">{`「${query}」に一致するキーはありません。`}</Blank>
+          ) : (
+            <View>{filtered.map(setRow)}</View>
+          )}
+
+          <Note icon="lock" style={{ marginTop: 14 }}>{'値は伏せ字で表示しています。保存したあとは、\nこのアプリからも読めません。'}</Note>
+
+          <PressableRow onPress={() => navigation.navigate('Providers')} accessibilityLabel="AI モデルのキーは「AI プロバイダー」へ"
+            style={[rowBase, { marginTop: 12 }]}>
+            <VaultIcon name="cpu" size={22} strokeWidth={2} color={theme.fg} />
+            <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>AI モデルのキーは「AI プロバイダー」へ</Text>
+            {chevron}
+          </PressableRow>
+        </PageSlab>
       </ScrollView>
 
       <ScreenHeader
-        title="API キー"
         left={<HeaderBack onPress={() => navigation.goBack()} />}
         right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="API キーを追加" onPress={() => show({ kind: 'new' })} />}
       />
 
-      <KeyboardSheet visible={open} onClose={close} title={edited ? keyUse(edited) : 'API キーを追加'}>
+      <KeyboardSheet visible={open} onClose={close} title={sheetTitle} titleMono={sheet.kind === 'edit' && !swap && !!edited}>
         {edited ? editBody(edited) : newBody}
       </KeyboardSheet>
     </View>

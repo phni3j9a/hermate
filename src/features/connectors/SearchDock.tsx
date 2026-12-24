@@ -2,15 +2,6 @@
 import { View } from 'react-native';
 import { TAB_ROW, useDockFoot, useKeyboardHeight } from '../../components';
 import { useTheme } from '../../theme';
-import { SearchField } from './parts';
-
-export function SearchDock({ value, onChangeText }: { value: string; onChangeText: (q: string) => void }) {
-  return (
-    <SearchDockFrame>
-      <SearchField value={value} onChangeText={onChangeText} placeholder="Connectors を検索" height={50} />
-    </SearchDockFrame>
-  );
-}
 
 export function SearchDockFrame({ children, extended = false }: { children: React.ReactNode; extended?: boolean }) {
   const { theme } = useTheme();

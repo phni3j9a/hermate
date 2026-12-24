@@ -1,52 +1,44 @@
 // D-Vault: the logins, cards and addresses a vault keeps (metadata only — no secret ever comes back from the server)
-// and whose vault it is (the default Agent or another Agent; only the test profile under TEST_PROFILE_ONLY), picked from a popover under the
-// header pill with each vault's item count. Items open in D-VaultItem; + adds one. Password managers and API keys
-// live in D-Connectors.
-import React, { useRef, useState } from 'react';
+// and whose vault it is (the default Agent, another Agent or, under TEST_PROFILE_ONLY, the test profile), chosen in the
+// explicit owner row. Following design/mock PAGES.vault: the shield notice, owner row (the only place an Agent's face
+// is drawn), kind tabs with counts, a flat search when there are items, rows with the item's kind mark and added date,
+// the kind's safety note, and the external password manager entry. The + action adds the current kind.
+import React, { useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BotFace, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, Tap,
-  useHeaderPad, type FloatingPopoverProps,
+  BotFace, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, useHeaderPad,
 } from '../../components';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
-import { entrySub, filterEntries, KIND_LABEL, vaultProfile, VAULT_KINDS } from '../../hermes/vault/vault-api';
+import { dateLabel, entrySub, filterEntries, vaultProfile } from '../../hermes/vault/vault-api';
 import type { VaultKind } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Icon } from '../connectors/icons';
-import { LayerPress, Loading, Note, Notice, RowPill, SearchField, TwoLine } from '../connectors/parts';
+import {
+  Blank, Layer, Loading, MainButton, MiniAction, Note, Notice, PageHead, PageSlab, SearchField, spaced, TwoLine,
+} from '../connectors/parts';
 import { VaultIcon } from './parts';
 import { useVault, useVaultCounts, useVaultSources } from './use-vault';
-import { KindTile, ShieldNote, scopeOf, useVaultScopes, type VaultScope } from './vault-screen-parts';
-
-const TABS = VAULT_KINDS.map((value) => ({ value, label: KIND_LABEL[value] }));
-const NOTES: Record<VaultKind, string> = {
-  login: 'ログインするときに、ここから直接ページに\n入力します。パスワードは Agent にも\nアプリにも見えません。',
-  payment: 'カードを使うときは、毎回あなたに確認します。\n登録したサイトでだけ使われ、\n番号はこのアプリに表示されません。',
-  address: '登録したサイトの届け先や申し込みフォームの\n入力に使います。確認はありません。',
-};
+import { KIND_ICON, ShieldNote, scopeOf, useVaultScopes, type VaultScope } from './vault-screen-parts';
+import {
+  VAULT_KIND_LABEL, VAULT_KIND_NOTES, vaultKindTabs, vaultSearchVisible,
+} from './vault-ui-logic';
 
 export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
   const profile = vaultProfile(route.params?.profile);
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad(58);
+  const top = useHeaderPad(60);
   const vault = useVault(profile);
   const sources = useVaultSources(profile);
   const scopes = useVaultScopes();
   const scope = scopeOf(scopes, profile);
   const [tab, setTab] = useState<VaultKind>('login');
   const [q, setQ] = useState('');
-  const [menu, setMenu] = useState(false);
-  const pill = useRef<React.ComponentRef<typeof View>>(null);
-  const [anchor, setAnchor] = useState<FloatingPopoverProps['anchor']>();
-  const counts = useVaultCounts(scopes.map((s) => s.profile), menu);
+  const [showCounts, setShowCounts] = useState(false);
+  const counts = useVaultCounts(scopes.map(s => s.profile), showCounts);
 
-  const openMenu = () => pill.current?.measureInWindow((x, y, width, height) => {
-    setAnchor({ x, y, width, height });
-    setMenu(true);
-  });
   const reloadAll = () => { void vault.reload(); void sources.reload(); };
   const refreshAll = () => { void vault.refresh(); void sources.refresh(); };
   const toAdd = () => navigation.navigate('VaultItem', { profile, initialKind: tab });
@@ -59,148 +51,136 @@ export function VaultScreen({ navigation, route }: RootScreenProps<'Vault'>) {
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
   );
   const testNote = TEST_PROFILE_ONLY
-    ? <Note icon="flask-conical" center style={{ marginTop: 16, paddingHorizontal: 20 }}>{`テスト中: ${TEST_PROFILE} の保管庫を表示しています`}</Note>
+    ? <Note icon="flask-conical" center style={{ marginTop: 16 }}>{`テスト中: ${TEST_PROFILE} の保管庫を表示しています`}</Note>
     : null;
 
-  const header = (
-    <ScreenHeader
-      left={<HeaderBack label="Connectors に戻る" onPress={() => navigation.goBack()} />}
-      center={
-        <View ref={pill} collapsable={false} style={{ flexShrink: 1 }}>
-          <Tap accessibilityLabel={`${scope.who}の保管庫。タップで切り替え`} accessibilityState={{ expanded: menu }} onPress={openMenu}
-            style={{ height: 44, paddingLeft: 16, paddingRight: 12, borderRadius: 22, backgroundColor: theme.surface,
-              boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <ScopeMark scope={scope} small />
-            <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{`${scope.who}の保管庫`}</Text>
-            <Icon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
-          </Tap>
-        </View>
-      }
-      right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="追加" onPress={toAdd} />}
-    />
-  );
-  const scopeMenu = (
-    <FloatingPopover visible={menu} onClose={() => setMenu(false)} anchor={anchor} align="left" width={256} accessibilityLabel="だれの保管庫か">
-      <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={{ maxHeight: 6 * 52 + 12 }} contentContainerStyle={{ padding: 6 }}>
-        {scopes.map((s) => {
-          const on = s.profile === profile;
-          const n = counts[s.profile];
-          const count = n === undefined ? null : n ? `${n} 件` : '空';
-          return (
-            <LayerPress key={s.profile} radius={16} accessibilityRole="radio" accessibilityState={{ checked: on }}
-              accessibilityLabel={`${s.label}の保管庫${count ? `、${count}` : ''}`}
-              onPress={() => { setMenu(false); if (s.profile !== profile) { setQ(''); navigation.setParams({ profile: s.profile }); } }}
-              style={{ height: 52, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <ScopeMark scope={s} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 20, color: theme.fg }}>{s.label}</Text>
-                {count ? (
-                  <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 16, color: theme.fg2, ...TABULAR_NUMS }}>{count}</Text>
-                ) : null}
-              </View>
-              {on ? <Icon name="check" size={18} strokeWidth={2.4} /> : null}
-            </LayerPress>
-          );
-        })}
-      </ScrollView>
-    </FloatingPopover>
-  );
+  const entries = vault.data ?? [];
+  const kindTabs = vaultKindTabs(entries);
+  const searchVisible = vaultSearchVisible(entries.length);
+  const query = searchVisible ? q : '';
+  const rows = vault.data ? filterEntries(vault.data, tab, query) : [];
+  const kind = VAULT_KIND_LABEL[tab];
 
-  // ---------------------------------------------------------------- nothing yet: loading / offline / failed
-  if (!vault.data) {
+  const selectOwner = (s: VaultScope) => {
+    if (s.profile === profile) return;
+    setQ('');
+    navigation.setParams({ profile: s.profile });
+  };
+
+  const ownerButton = (s: VaultScope) => {
+    const on = s.profile === profile;
+    const count = on ? vault.data?.length : counts[s.profile];
+    const total = showCounts && count != null ? `${count} 件` : null;
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
-          {!connected ? (
-            <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、保管庫の中身を\n表示します。'} />
-          ) : vault.error ? (
-            <EmptyState icon="circle-alert" title="読み込めませんでした" body={vault.error}>
-              <View style={{ marginTop: 16 }}><RowPill label="もう一度試す" icon="refresh-cw" onPress={reloadAll} /></View>
-            </EmptyState>
-          ) : <Loading style={{ flex: 1 }} />}
-          {testNote}
-        </ScrollView>
-        {header}
-        {scopeMenu}
-      </View>
+      <PressableRow key={s.profile} accessibilityRole="radio" accessibilityState={{ checked: on }}
+        accessibilityLabel={[s.label + 'の保管庫', total].filter(Boolean).join('、')} onPress={() => selectOwner(s)}
+        style={{ width: 86, borderRadius: 20, paddingVertical: 7, paddingHorizontal: 4, alignItems: 'center', gap: 4 }}>
+        {on ? <Layer radius={20} color={theme.fill} /> : null}
+        {on ? (
+          <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: 20, borderWidth: 2.5, borderColor: theme.fg }} />
+        ) : null}
+        {s.face ? <BotFace {...s.face} size={44} /> : (
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? theme.surface : theme.fill }}>
+            <VaultIcon name={s.icon ?? 'vault'} size={22} strokeWidth={2} color={theme.fg} />
+          </View>
+        )}
+        <Text numberOfLines={1} style={{ maxWidth: 78, textAlign: 'center', ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>{s.label}</Text>
+        {total ? <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{total}</Text> : null}
+      </PressableRow>
     );
-  }
+  };
 
-  const all = filterEntries(vault.data, tab);
-  const rows = filterEntries(vault.data, tab, q);
-  const kind = KIND_LABEL[tab];
+  const rowBase = { minHeight: 58, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const hairline = { borderTopWidth: 1, borderTopColor: theme.line };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom }}>
-        <View style={{ paddingHorizontal: 16, gap: 8 }}>
-          {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-          {error ? <Notice tone="error" text={error} action="再試行" onAction={reloadAll} /> : null}
-          <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>保管庫の秘密情報は接続先の Hermes Gateway に送信・保存されます。信頼できる自分のサーバーでのみ使用してください。</Text>
-          <SegmentedControl label="種類" options={TABS} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
-          {all.length ? <SearchField value={q} onChangeText={setQ} placeholder={`${kind}を検索`} /> : null}
-        </View>
-        <View style={{ height: 8 }} />
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
+        <PageHead title="保管庫" subtitle={`${spaced(scope.who)}の保管庫`} />
+        <PageSlab style={{ paddingBottom: 24 + insets.bottom }}>
+          {vault.data && (!connected || error) ? (
+            <View style={{ gap: 8, marginBottom: 12 }}>
+              {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
+              {error ? <Notice tone="error" text={error} action="再試行" onAction={reloadAll} /> : null}
+            </View>
+          ) : null}
 
-        {rows.length ? (
-          <>
-            {rows.map((e) => {
-              const sub = entrySub(e, sourceName);
-              return (
-                <PressableRow key={e.id} accessibilityLabel={sub ? `${e.label}、${sub}` : e.label}
-                  onPress={() => navigation.navigate('VaultItem', { id: e.id, profile })}
-                  style={{ height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <KindTile kind={e.kind} />
-                  <TwoLine title={e.label}>{sub}</TwoLine>
-                  <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-                </PressableRow>
-              );
-            })}
-            <ShieldNote style={{ marginTop: 12, marginHorizontal: 16 }}>{NOTES[tab]}</ShieldNote>
-            <View style={{ height: 20 }} />
-          </>
-        ) : all.length ? (
-          <Text style={{ marginVertical: 48, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-            {`「${q.trim()}」に一致する${kind}はありません。`}
-          </Text>
-        ) : (
-          <EmptyState title={`${scope.who}の${kind}はまだありません`}
-            body={`保管庫は、Agent ごとに\n分かれています。\nここに入れたものだけを${scope.who}が使えます。`}
-            mark={
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                style={{ width: 72, height: 72, marginBottom: 10, borderRadius: 24, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="vault" size={32} strokeWidth={1.8} color={theme.fg2} />
+          <Notice tone="info" icon="shield" text="秘密の情報は、接続先のあなたのサーバーに送られて保存されます。信頼できるサーバーでだけ使ってください。" />
+
+          <View style={{ marginTop: 8, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>保管庫の所有者</Text>
+            {scopes.length > 1 ? <MiniAction label={showCounts ? '件数を隠す' : '件数を表示'} onPress={() => setShowCounts(!showCounts)} /> : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel="保管庫の所有者"
+            style={{ flexGrow: 0, marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 3, gap: 2, alignItems: 'center' }}>
+            {scopes.map(ownerButton)}
+          </ScrollView>
+
+          {!vault.data ? (
+            !connected ? (
+              <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、保管庫の中身を\n表示します。'} />
+            ) : vault.error ? (
+              <EmptyState icon="circle-alert" title="読み込めませんでした" body={vault.error}>
+                <View style={{ marginTop: 12 }}><MainButton label="もう一度試す" tone="secondary" height={48} onPress={reloadAll} /></View>
+              </EmptyState>
+            ) : <Loading />
+          ) : (
+            <>
+              <View style={{ marginTop: 14 }}>
+                <SegmentedControl label="種類" options={kindTabs} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
               </View>
-            }
-            style={{ paddingBottom: 80 }}>
-            {/* mock: a fill pill on the page (MainButton's secondary is fill2, a card colour) */}
-            <Tap accessibilityLabel={`${kind}を追加`} onPress={toAdd}
-              style={{ marginTop: 14, height: 48, paddingHorizontal: 22, borderRadius: 24, backgroundColor: theme.fill,
-                flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Icon name="plus" size={18} strokeWidth={2.4} />
-              <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color: theme.fg }}>追加</Text>
-            </Tap>
-          </EmptyState>
-        )}
+              <View style={{ height: 12 }} />
+              {searchVisible ? (
+                <SearchField flat height={50} value={q} onChangeText={setQ} placeholder={`${kind}を検索`} />
+              ) : null}
 
-        {testNote}
+              {rows.length ? (
+                <View>
+                  {rows.map((e, i) => {
+                    const sub = entrySub(e, sourceName);
+                    const added = dateLabel(e.createdAt);
+                    return (
+                      <PressableRow key={e.id} accessibilityLabel={[e.label, sub, added].filter(Boolean).join('、')}
+                        onPress={() => navigation.navigate('VaultItem', { id: e.id, profile })}
+                        style={[rowBase, i ? hairline : null]}>
+                        <VaultIcon name={KIND_ICON[e.kind]} size={23} strokeWidth={2} color={theme.fg} />
+                        <TwoLine title={e.label}>{sub || undefined}</TwoLine>
+                        {added ? (
+                          <Text numberOfLines={1} style={{ flexShrink: 0, ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{added}</Text>
+                        ) : null}
+                        <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+                      </PressableRow>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Blank title={query ? '見つかりませんでした' : `${kind}はまだありません`}>
+                  保管庫は、エージェントごとに独立しています。
+                </Blank>
+              )}
+
+              <ShieldNote style={{ marginTop: 12 }}>{VAULT_KIND_NOTES[tab]}</ShieldNote>
+
+              <PressableRow onPress={() => navigation.navigate('Managers', { profile })}
+                accessibilityLabel="外部パスワード管理、1Password や Bitwarden のログインを使う"
+                style={[rowBase, { marginTop: 12 }]}>
+                <VaultIcon name="key-round" size={23} strokeWidth={2} color={theme.fg} />
+                <TwoLine title="外部パスワード管理">1Password や Bitwarden のログインを使う</TwoLine>
+                <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+              </PressableRow>
+            </>
+          )}
+
+          {testNote}
+        </PageSlab>
       </ScrollView>
-      {header}
-      {scopeMenu}
-    </View>
-  );
-}
 
-/** The default Agent's message-circle, an Agent's face or the test flask (22 dp box in the pill, 28 in the menu). */
-function ScopeMark({ scope, small }: { scope: VaultScope; small?: boolean }) {
-  const box = small ? 22 : 28;
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}>
-      {scope.face ? <BotFace {...scope.face} size={small ? 30 : 36} />
-        : <VaultIcon name={scope.icon ?? 'vault'} size={small ? 18 : 20} strokeWidth={small ? 2.2 : 2} />}
+      <ScreenHeader
+        left={<HeaderBack onPress={() => navigation.goBack()} />}
+        right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label={`${kind}を追加`} onPress={toAdd} />}
+      />
     </View>
   );
 }

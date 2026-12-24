@@ -1,78 +1,62 @@
 // D-Connectors: the apps linked through the Nous portal, the gateway's MCP servers and the way to passwords & keys.
-// すべて (the default) puts what needs the person first (an expired app reconnects in place), then the connected apps
-// and servers as a row of tiles, the catalog by category, MCP and passwords. The title switches to the full list of
-// what is connected (接続済み) or only what needs the person (要対応); the bar over the tab bar searches what is connected
-// and the catalog.
+// Following design/mock/js/hub.js PAGES.connect: search and the すべて / 接続済み / 要対応 N pills at the top of a paper
+// slab, 要対応 notices for anything needing the person, then アプリ / MCP サーバー rows, パスワードとログイン and 追加.
+// No faces are drawn here: app ownership is not in the connectors RPC, so only real values (names, counts, states) show.
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { BackHandler, RefreshControl, ScrollView, Text, View } from 'react-native';
 import {
-  BrandTile, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, TAB_ROW, Tap, hapticSelection, useDockFoot,
-  useDockPad, useHeaderPad, useKeyboardHeight, type FloatingPopoverProps,
+  BrandTile, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, useDockPad, useHeaderPad,
 } from '../../components';
 import {
-  appAction, appBadge, catalogSections, categoryLabel, filterCatalog, linkedApps, managerSummary, matchesQuery, mcpBadge, mcpPhase,
-  tileStrip, type AppItem, type Badge, type McpPhase,
+  appAction, appBadge, categoryLabel, linkedApps, managerSummary, mcpBadge, mcpPhase,
 } from '../../hermes/connectors/connectors-format';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { apiKeyGroups } from '../../hermes/vault/providers-api';
 import { SOURCE_STATE_LABEL, vaultProfile, type VaultSourceRow } from '../../hermes/vault/vault-api';
-import type { McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps } from '../../navigation/types';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { useEnvKeys, useVault, useVaultSources } from '../vault/use-vault';
 import { UnlockSheet } from '../vault/UnlockSheet';
 import { Icon } from './icons';
 import {
-  IconTile, McpTile, Loading, Logo, Note, Notice, NOUS_NEEDED, RowPill, Section, spaced, StatusLine, TwoLine, Waiting,
+  Blank, Chip, IconTile, Loading, Logo, McpTile, Note, Notice, NOUS_NEEDED, PageHead, PageSection, PageSlab, PillRow,
+  RowPill, SearchField, StatusLine, TwoLine, Waiting,
 } from './parts';
-import { SearchDock } from './SearchDock';
+import {
+  catalogSearchResults, connectorCounts, CONNECT_FILTERS, filterConnectorRows, passwordVisibility, showAddSection,
+  type ConnectFilter, type ConnectorAppRow as AppRow, type ConnectorMcpRow as McpRow,
+} from './connector-logic';
 import { useApps, useConnectFlow, useMcpServers } from './use-connectors';
 
-const passwordRow = { height: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 } as const;
-/** Catalog rows (the tab's categories, search): a little taller, a plain + at the right. */
-const catalogRowStyle = { height: 72, paddingLeft: 16, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 12 } as const;
-/** Room above each block of すべて. */
-const lead = { marginTop: 8 };
 const WAITING = 'ブラウザでの許可を待っています';
-const GAP = 10;
-const MODE_W = 232;
-
-type AppRow = { item: AppItem; badge: Badge };
-type McpRow = { server: McpServerSummary; phase: McpPhase; badge: Badge };
-type Box = NonNullable<FloatingPopoverProps['anchor']>;
-type Mode = 'all' | 'linked' | 'warn';
-const MODES: Record<Mode, string> = { all: 'すべて', linked: '接続済み', warn: '要対応' };
 
 export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | HubStackScreenProps<'HubConnect'>) {
   const navigation = useNavigation();
   const { theme } = useTheme();
   const top = useHeaderPad(60);
-  const foot = useDockFoot();
-  const keyboard = useKeyboardHeight();
   const padTabs = useDockPad('dockt');
-  // with the keyboard up the search bar rides on it: the last rows stay reachable above it
-  const bottom = useDockPad('dock') + Math.max(0, keyboard - TAB_ROW - foot);
-  const { width } = useWindowDimensions();
   const apps = useApps();
   const mcp = useMcpServers();
   const vault = useVault();
   const sources = useVaultSources();
   const envKeys = useEnvKeys();
   const { source, lockedCount } = managerSummary(sources.data ?? []);
-  const loginCount = vault.data?.filter(e => e.kind === 'login').length;
-  const keyCount = envKeys.data && !envKeys.error && envKeys.connected ? apiKeyGroups(envKeys.data).set.length : null;
-  const vaultSub = loginCount == null ? 'ログイン' : loginCount ? `ログイン ${loginCount} 件` : '空';
+  const locked = source?.state === 'locked';
+  const loginCount = vault.data?.filter((e) => e.kind === 'login').length;
+  const keyCount = envKeys.data && !envKeys.error ? apiKeyGroups(envKeys.data).set.length : null;
+  const vaultSub = loginCount == null ? (vault.error ? '読み込めません' : 'ログイン')
+    : loginCount ? `ログイン ${loginCount} 件` : '空';
+  const keySub = keyCount == null ? (envKeys.error ? '読み込めません' : 'キーを管理') : `${keyCount} 件`;
   const [unlock, setUnlock] = useState<VaultSourceRow | null>(null);
   const flow = useConnectFlow(undefined, () => void apps.reload());
   const authorize = useStepUp(apps.data, apps.connected);
   const [q, setQ] = useState('');
-  const [mode, setMode] = useState<Mode>('all');
+  const [mode, setMode] = useState<ConnectFilter>('all');
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  // a new view or a new query starts at the top
-  useEffect(() => scroller.current?.scrollTo({ y: 0, animated: false }), [mode, q.trim()]);
+  useEffect(() => { scroller.current?.scrollTo({ y: 0, animated: false }); }, [mode]);
   // back from 接続済み / 要対応 returns to すべて (only while this tab is shown)
   useFocusEffect(useCallback(() => {
     if (mode === 'all') return;
@@ -89,9 +73,9 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
     const phase = mcpPhase(server, runtime);
     return { server, phase, badge: mcpBadge(phase, runtime?.tools ?? 0) };
   }), [mcp.data]);
-  const sections = useMemo(() => (apps.data?.available ? catalogSections(apps.data.items) : []), [apps.data]);
-  const nLinked = appRows.length + mcpRows.length;
-  const nWarn = [...appRows, ...mcpRows].filter((r) => r.badge.attention).length + lockedCount;
+  const counts = connectorCounts(appRows, mcpRows, lockedCount);
+  const warnApps = appRows.filter((r) => r.badge.attention);
+  const warnMcp = mcpRows.filter((r) => r.badge.attention);
 
   const reloadAll = () => { void apps.reload(); void mcp.reload(); };
   const refreshAll = () => { void apps.refresh(); void mcp.refresh(); void vault.refresh(); void sources.refresh(); void envKeys.refresh(); };
@@ -102,18 +86,10 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
   const toApp = (slug: string) => navigation.navigate('AppDetail', { slug });
   const toMcp = (name: string) => navigation.navigate('McpDetail', { name });
 
-  // ---------------------------------------------------------------- header: settings and the view (its list hangs from the title)
-  const modeRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [modes, setModes] = useState<{ open: boolean; anchor?: Box }>({ open: false });
-  const closeModes = () => setModes((m) => ({ ...m, open: false }));
-  // the list hangs centred under the title: the anchor is widened to the panel around the title's middle
-  const openModes = () => modeRef.current?.measureInWindow((x, y, w, height) =>
-    setModes({ open: true, anchor: { x: x + w / 2 - MODE_W / 2, y, width: MODE_W, height } }));
-
-  const settings = <HeaderCircleButton icon="settings" label="Settings" onPress={() => navigation.navigate('Settings')} />;
+  const settings = <HeaderCircleButton icon="settings" label="設定" onPress={() => navigation.navigate('Settings')} />;
   const controls = route.name === 'HubConnect'
     ? { left: <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
-    : { left: settings };
+    : { right: settings };
 
   const refresh = (
     <RefreshControl refreshing={apps.refreshing || mcp.refreshing || vault.refreshing || sources.refreshing || envKeys.refreshing} onRefresh={refreshAll} progressViewOffset={top}
@@ -122,327 +98,279 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
   const connected = apps.connected;
   const loaded = !!apps.data && !!mcp.data;
   const error = connected ? apps.error ?? mcp.error : null;
-  const testNote = TEST_PROFILE_ONLY ? <Note icon="flask-conical" center style={{ marginTop: 16, paddingHorizontal: 20 }}>{`テスト中: ${TEST_PROFILE} の設定を表示しています`}</Note> : null;
-
-  // ---------------------------------------------------------------- nothing yet: loading / offline
-  // (one list still on its way waits for the other, so the layout does not flash in half-filled; when both failed the
-  // list below shows the error, so adding MCP servers and the password rows stay reachable)
+  const testNote = TEST_PROFILE_ONLY ? <Note icon="flask-conical" center style={{ marginTop: 16 }}>{`テスト中: ${TEST_PROFILE} の設定を表示しています`}</Note> : null;
   const pending = connected && ((!apps.data && !apps.error) || (!mcp.data && !mcp.error));
-  if ((!apps.data && !mcp.data && !error) || pending) {
+  const initial = (!apps.data && !mcp.data && !error) || pending;
+
+  const pageHead = (
+    <PageHead title="連携" subtitle="メール、予定、ツール、ログイン情報を、エージェントが使えるようにします" />
+  );
+  const slabStyle = { paddingBottom: padTabs + 24 };
+
+  if (initial) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView showsVerticalScrollIndicator={false} refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: padTabs, paddingHorizontal: 16 }}>
-          {!connected ? (
-            <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、つないだアプリと\nMCP サーバーを表示します。'} />
-          ) : <Loading style={{ flex: 1 }} />}
+        <ScrollView ref={scroller} showsVerticalScrollIndicator={false} refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
+          {pageHead}
+          <PageSlab style={slabStyle}>
+            {!connected ? (
+              <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、つないだアプリと\nMCP サーバーを表示します。'} style={{ paddingBottom: 24 }} />
+            ) : <Loading />}
+            {testNote}
+          </PageSlab>
         </ScrollView>
-        {/* no search bar here: the tab bar's fade (it leaves this tab to the screen, AppNavigator DOCKED) */}
-        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: TAB_ROW + foot + 14,
-          backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }} />
-        <ScreenHeader title="Connectors" {...controls} />
+        <ScreenHeader {...controls} />
       </View>
     );
   }
 
   // ---------------------------------------------------------------- the list
   const needle = q.trim();
-  const warnOnly = mode === 'warn' && !needle;
-  const shownApps = appRows.filter((r) => matchesQuery(needle, r.item.name, r.item.slug) && (!warnOnly || r.badge.attention));
-  const shownMcp = mcpRows.filter((r) => matchesQuery(needle, r.server.name) && (!warnOnly || r.badge.attention));
+  const filtered = filterConnectorRows(appRows, mcpRows, needle, mode);
   const managerTitle = source?.displayName ?? '外部パスワード管理';
-  const locked = source?.state === 'locked';
-  // すべて lists a locked manager under 要対応, so the password rows leave it out there
-  const all = mode === 'all' && !needle;
-  const showVault = !warnOnly && matchesQuery(needle, 'Hermes の保管庫', 'ログイン', 'パスワード');
-  const showManager = (!warnOnly || lockedCount > 0) && !(all && locked) && matchesQuery(needle, managerTitle, 'パスワード管理');
-  const showKeys = !warnOnly && matchesQuery(needle, 'API キー');
-  const found = needle && apps.data?.available ? filterCatalog(apps.data.items, needle).filter((i) => i.phase === 'available') : [];
-  // 「ない」 only once both lists are in (a failed one is not empty; its error is shown above)
-  const none = loaded && !shownApps.length && !shownMcp.length && !showVault && !showManager && !showKeys && !found.length;
+  const pwd = passwordVisibility(mode, needle, { managerTitle, locked });
+  const showAdd = showAddSection(mode, needle);
+  const catalogMatches = apps.data?.available ? catalogSearchResults(apps.data.items, needle, mode) : [];
+  const hasContent = filtered.apps.length > 0 || filtered.mcp.length > 0 || pwd.vault || pwd.manager || pwd.keys || catalogMatches.length > 0;
+  const appUnavailable = !!apps.data && !apps.data.available;
+  const nothing = mode === 'all' && !needle && loaded && !appRows.length && !mcpRows.length && !source && !vault.data?.length && !keyCount && !lockedCount;
   const flowFailed = flow.step === 'failed' && flow.slug ? appRows.find((r) => r.item.slug === flow.slug)?.item.name ?? flow.slug : null;
-  const nothing = loaded && !appRows.length && !mcpRows.length && !source && !vault.data?.length && !keyCount;
-  const warnApps = appRows.filter((r) => r.badge.attention);
-  const warnMcp = mcpRows.filter((r) => r.badge.attention);
 
-  const appRow = ({ item, badge }: AppRow) => {
+  const rowBase = { minHeight: 64, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const hairline = { borderTopWidth: 1, borderTopColor: theme.line };
+  const chevron = <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />;
+
+  const innerRow = { flex: 1, minHeight: 44, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+
+  const appRow = ({ item, badge }: AppRow, i: number) => {
     const action = appAction(item.phase);
     const waiting = flow.step === 'waiting' && flow.slug === item.slug;
-    return (
-      <PressableRow key={item.slug} onPress={() => toApp(item.slug)} accessibilityLabel={`${item.name}、${waiting ? WAITING : badge.label}`}
-        style={{ height: 68, paddingLeft: 16, paddingRight: action || waiting ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+    const label = `${item.name}、${waiting ? WAITING : badge.label}`;
+    const body = (
+      <>
         <Logo slug={item.slug} url={item.logoUrl} name={item.name} />
         <TwoLine title={item.name}>
-          <View accessibilityLiveRegion="polite">{waiting ? <Waiting label={WAITING} /> : <StatusLine badge={badge} />}</View>
+          <View accessibilityLiveRegion="polite">{waiting ? <Waiting label={WAITING} small /> : <StatusLine small badge={badge} />}</View>
         </TwoLine>
-        {waiting ? null : action?.kind === 'reconnect' ? (
+      </>
+    );
+    if (!waiting && action?.kind === 'reconnect') {
+      return (
+        <View key={item.slug} style={[rowBase, i ? hairline : null]}>
+          <PressableRow onPress={() => toApp(item.slug)} accessibilityLabel={label} style={innerRow}>{body}</PressableRow>
           <RowPill label={action.label} accessibilityLabel={`${item.name} を再接続`}
             onPress={async () => {
               if (await authorize('コネクタを再接続する')) flow.start(item.slug, { reconnect: true });
             }} />
-        ) : (
-          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        )}
+        </View>
+      );
+    }
+    return (
+      <PressableRow key={item.slug} onPress={() => toApp(item.slug)} accessibilityLabel={label} style={[rowBase, i ? hairline : null]}>
+        {body}{chevron}
       </PressableRow>
     );
   };
 
-  const mcpRow = ({ server, phase, badge }: McpRow) => {
-    const open = () => toMcp(server.name);
-    return (
-      <PressableRow key={server.name} onPress={open} accessibilityLabel={`${server.name}、${badge.label}`}
-        style={{ height: 68, paddingLeft: 16, paddingRight: phase === 'auth' ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+  const mcpRow = ({ server, phase, badge }: McpRow, i: number) => {
+    const label = `${server.name}、${badge.label}`;
+    const body = (
+      <>
         <McpTile name={server.name} />
-        <TwoLine title={server.name}><StatusLine badge={badge} /></TwoLine>
-        {phase === 'auth' ? (
-          <RowPill label="サインイン" accessibilityLabel={`${server.name} にサインイン`} onPress={open} />
-        ) : (
-          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        )}
-      </PressableRow>
+        <TwoLine title={server.name}><StatusLine small badge={badge} /></TwoLine>
+      </>
     );
-  };
-
-  /** An app not linked yet: AppDetail has つなぐ (consent, then the browser). */
-  const catalogRow = (item: AppItem) => {
-    const sub = item.description || categoryLabel(item.category);
+    if (phase === 'auth') {
+      return (
+        <View key={server.name} style={[rowBase, i ? hairline : null]}>
+          <PressableRow onPress={() => toMcp(server.name)} accessibilityLabel={label} style={innerRow}>{body}</PressableRow>
+          <RowPill label="サインイン" accessibilityLabel={`${server.name} にサインイン`} onPress={() => toMcp(server.name)} />
+        </View>
+      );
+    }
     return (
-      <PressableRow key={item.slug} onPress={() => toApp(item.slug)} accessibilityLabel={[item.name, sub].filter(Boolean).join('、')} style={catalogRowStyle}>
-        <Logo slug={item.slug} url={item.logoUrl} name={item.name} />
-        <TwoLine title={item.name}>{sub}</TwoLine>
-        <PlainPlus label={`${spaced(item.name)}をつなぐ`} onPress={() => toApp(item.slug)} />
+      <PressableRow key={server.name} onPress={() => toMcp(server.name)} accessibilityLabel={label} style={[rowBase, i ? hairline : null]}>
+        {body}{chevron}
       </PressableRow>
     );
   };
 
-  const managerRow = (
-    <View key="manager" style={{ flexDirection: 'row', alignItems: 'center' }}>
-      <PressableRow onPress={toManagers} style={[passwordRow, { flex: 1 }]}>
-        {source ? <BrandTile slug={source.name} name={managerTitle} /> : <IconTile icon="key-round" />}
-        <TwoLine title={managerTitle}>{locked ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Icon name="lock" size={14} color={theme.fg2} />
-            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{SOURCE_STATE_LABEL.locked}</Text>
-          </View>
-        ) : source ? SOURCE_STATE_LABEL[source.state] : sources.data ? '未設定' : 'パスワード管理の設定'}</TwoLine>
-        {!locked ? <Icon name="chevron-right" size={16} color={theme.fg2} /> : null}
+  const managerRowTitle = '外部パスワード管理';
+  const managerState = locked ? SOURCE_STATE_LABEL.locked : source ? SOURCE_STATE_LABEL[source.state] : sources.data ? '未設定' : '状態を確認';
+  const managerDetail = source ? `${source.displayName}・${managerState}` : sources.data ? '未設定' : sources.error ? '読み込めません' : 'パスワード管理';
+  const managerSub = locked ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+      <Icon name="lock" size={14} strokeWidth={2.2} color={theme.fg2} />
+      <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{managerDetail}</Text>
+    </View>
+  ) : (
+    <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{managerDetail}</Text>
+  );
+
+  const managerRow = (first: boolean) => (
+    <View key="manager" style={[rowBase, first ? null : hairline]}>
+      <PressableRow onPress={toManagers} accessibilityLabel={`${managerRowTitle}、${managerDetail}`}
+        style={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        {source ? <BrandTile slug={source.name} name={managerRowTitle} /> : <IconTile icon="key-round" />}
+        <TwoLine title={managerRowTitle}>{managerSub}</TwoLine>
+        {locked ? null : chevron}
       </PressableRow>
-      {source && locked ? <View style={{ marginRight: 12 }}><RowPill label="解除" accessibilityLabel={`${managerTitle} のロックを解除`} disabled={!sources.connected} onPress={() => setUnlock(source)} /></View> : null}
+      {source && locked ? (
+        <RowPill label="解除" accessibilityLabel={`${managerRowTitle} のロックを解除`} disabled={!sources.connected}
+          onPress={() => { if (sources.connected) setUnlock(source); else toManagers(); }} />
+      ) : null}
     </View>
   );
 
-  const passwords = showVault || showManager || showKeys ? (
-    <>
-      <Section title="パスワードとログイン" style={all ? lead : undefined} />
-      {showVault ? (
-        <PressableRow accessibilityLabel={`Hermes の保管庫、${vaultSub}`} onPress={toVault} style={passwordRow}>
-          <IconTile icon="vault" />
-          <TwoLine title="Hermes の保管庫">{vaultSub}</TwoLine>
-          <Icon name="chevron-right" size={16} color={theme.fg2} />
-        </PressableRow>
+  const banners = mode === 'all' && !needle && counts.attention > 0 ? (
+    <View style={{ gap: 8, marginTop: 12 }}>
+      {warnApps.map(({ item, badge }) => (
+        <Notice key={`app:${item.slug}`} tone="warn"
+          text={<Text><Text style={{ ...fontStyle('700'), color: theme.fg }}>{item.name}</Text>{`　${badge.label}`}</Text>}
+          action="確認" actionLabel={`${item.name}の詳細を確認`} onAction={() => toApp(item.slug)} />
+      ))}
+      {warnMcp.map(({ server, phase, badge }) => (
+        <Notice key={`mcp:${server.name}`} tone="warn"
+          text={<Text><Text style={{ ...fontStyle('700'), color: theme.fg }}>{server.name}</Text>{`　${badge.label}`}</Text>}
+          action={phase === 'auth' ? 'サインイン' : '確認'} actionLabel={phase === 'auth' ? `${server.name}にサインイン` : `${server.name}の詳細を確認`}
+          onAction={() => toMcp(server.name)} />
+      ))}
+      {source && locked ? (
+        <Notice key="manager" tone="warn"
+          text={<Text><Text style={{ ...fontStyle('700'), color: theme.fg }}>外部パスワード管理</Text>{`　${source.displayName}・${SOURCE_STATE_LABEL.locked}`}</Text>}
+          action="解除" actionLabel="外部パスワード管理のロックを解除"
+          onAction={() => { if (sources.connected) setUnlock(source); else toManagers(); }} />
       ) : null}
-      {showManager ? managerRow : null}
-      {showKeys ? (
-        <PressableRow onPress={() => navigation.navigate('ApiKeys')} style={passwordRow}>
-          <IconTile icon="key-square" />
-          <TwoLine title="API キー">{keyCount == null ? 'キーを管理' : `${keyCount} 件`}</TwoLine>
-          <Icon name="chevron-right" size={16} color={theme.fg2} />
-        </PressableRow>
-      ) : null}
-    </>
+    </View>
   ) : null;
 
-  const unavailableNote = (
-    <>
-      <Section title="アプリ" style={all ? lead : undefined} />
-      <Note icon="info" style={{ paddingHorizontal: 20 }}>このサーバーではアプリの接続が使えません。MCP サーバーは追加できます。</Note>
-    </>
-  );
-
-  // the connected tiles: as many as fit (up to 6, 44–52 dp), the last one +N when there are more
-  const room = width - 32;
-  const max = Math.min(6, Math.max(1, Math.floor((room + GAP) / (44 + GAP))));
-  const size = Math.min(52, Math.floor((room - GAP * (max - 1)) / max));
-  const tileBox = { width: size, height: size, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.line,
-    alignItems: 'center', justifyContent: 'center' } as const;
-  const dots: Partial<Record<Badge['tone'], string>> = { busy: theme.blue, attention: theme.yellow, error: theme.red };
-  const tiles = [
-    ...appRows.map(({ item, badge }) => {
-      const waiting = flow.step === 'waiting' && flow.slug === item.slug;
-      return { key: `app:${item.slug}`, label: `${item.name}、${waiting ? WAITING : badge.label}`, dot: dots[waiting ? 'busy' : badge.tone],
-        logo: <Logo bare slug={item.slug} url={item.logoUrl} name={item.name} />, open: () => toApp(item.slug) };
-    }),
-    ...mcpRows.map(({ server, badge }) => ({ key: `mcp:${server.name}`, label: `${server.name}、${badge.label}`, dot: dots[badge.tone],
-      logo: <McpTile bare name={server.name} />, open: () => toMcp(server.name) })),
-  ];
-  const strip = tileStrip(tiles, max);
-
-  const everything = (
-    <>
-      {nothing ? (
-        <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 4, gap: 4 }}>
-          <Text accessibilityRole="header" style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>まだ何もつないでいません</Text>
-          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>メールや予定、ツール、ログイン情報を、Agent が使えるようにします。</Text>
-        </View>
-      ) : null}
-
-      {warnApps.length || warnMcp.length || locked ? (
-        <>
-          <Section title="要対応" style={lead} />
-          {warnApps.map(appRow)}
-          {warnMcp.map(mcpRow)}
-          {locked ? managerRow : null}
-        </>
-      ) : null}
-
-      {tiles.length ? (
-        <>
-          <SectionLink title="接続済み" label={`接続済み ${tiles.length} 件。すべて表示`} onPress={() => setMode('linked')} />
-          <View style={{ paddingHorizontal: 16, paddingTop: 2, paddingBottom: 8, flexDirection: 'row', gap: GAP }}>
-            {strip.shown.map((t) => (
-              <Tap key={t.key} accessibilityLabel={t.label} onPress={t.open} style={[tileBox, { backgroundColor: theme.surface }]}>
-                {t.logo}
-                {t.dot ? (
-                  <View style={{ position: 'absolute', top: -3, right: -3, width: 10, height: 10, borderRadius: 5, backgroundColor: t.dot,
-                    boxShadow: `0 0 0 2px ${theme.bg}` }} />
-                ) : null}
-              </Tap>
-            ))}
-            {strip.more ? (
-              <Tap accessibilityLabel={`ほか ${strip.more} 件。接続済みをすべて表示`} onPress={() => setMode('linked')}
-                style={[tileBox, { backgroundColor: theme.fill }]}>
-                <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 15, color: theme.fg }}>{`+${strip.more}`}</Text>
-              </Tap>
-            ) : null}
-          </View>
-        </>
-      ) : null}
-
-      {apps.data?.available ? (
-        <>
-          {sections.map((s) => (
-            <React.Fragment key={s.category}>
-              <SectionLink title={s.label} label={`${s.label}のアプリ ${s.total} 件。すべて表示`}
-                onPress={() => navigation.navigate('Catalog', { category: s.category })} />
-              {s.items.map(catalogRow)}
-            </React.Fragment>
-          ))}
-          <Tap accessibilityLabel="すべてのアプリを見る" onPress={toCatalog}
-            style={{ alignSelf: 'flex-start', height: 44, marginTop: 4, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <Text style={{ ...fontStyle('600'), fontSize: 14, color: theme.fg }}>すべてのアプリを見る</Text>
-            <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-          </Tap>
-        </>
-      ) : apps.data ? unavailableNote : null}
-
-      <Section title="MCP サーバー" style={lead} />
-      <PressableRow onPress={toMcpAdd} accessibilityLabel="MCP サーバーを追加、開発ツールや自前のしくみにつなぐ" style={catalogRowStyle}>
-        <IconTile icon="server" />
-        <TwoLine title="MCP サーバーを追加">開発ツールや自前のしくみにつなぐ</TwoLine>
-        <PlainPlus label="MCP サーバーを追加" onPress={toMcpAdd} />
-      </PressableRow>
-
-      {passwords}
-    </>
-  );
-
-  const list = (
-    <>
-      {needle && (shownApps.length || shownMcp.length) ? <Section title="接続済み" /> : null}
-      {!needle && shownApps.length ? <Section title="アプリ" /> : null}
-      {shownApps.map(appRow)}
-      {apps.data && !apps.data.available && !needle && !warnOnly ? unavailableNote : null}
-      {!needle && shownMcp.length ? <Section title="MCP サーバー" /> : null}
-      {shownMcp.map(mcpRow)}
-      {passwords}
-      {found.length ? <Section title="アプリを探す" /> : null}
-      {found.map(catalogRow)}
-      {none ? (
-        <Text style={{ marginTop: 56, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-          {needle ? `「${needle}」に一致するコネクタはありません。` : '要対応のコネクタはありません。'}
-        </Text>
-      ) : null}
-    </>
-  );
+  const pwdKeysFirst = !pwd.vault && !pwd.manager;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView ref={scroller} showsVerticalScrollIndicator={false} refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }}>
-        {!connected || error || flowFailed ? (
-          <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
-            {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-            {/* Nous sign-in is fixed in 設定 (the catalog, which used to lead there, needs the app list) */}
-            {error ? <Notice tone="error" text={error} action={error === NOUS_NEEDED ? '設定を開く' : '再試行'}
-              onAction={error === NOUS_NEEDED ? () => navigation.navigate('Providers') : reloadAll} /> : null}
-            {flowFailed ? <Notice tone="error" text={`${flowFailed}: ${flow.error ?? '接続できませんでした'}`} action="閉じる" onAction={flow.reset} /> : null}
-          </View>
-        ) : null}
-        {all ? everything : list}
-        {testNote}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
+        {pageHead}
+        <PageSlab style={slabStyle}>
+          <SearchField flat height={50} value={q} onChangeText={setQ} placeholder="連携を検索" />
+          <PillRow accessibilityLabel="絞り込み" style={{ marginTop: 8 }}>
+            {CONNECT_FILTERS.map((f) => (
+              <Chip key={f.value} label={f.label} count={f.value === 'warn' ? counts.attention : undefined}
+                on={mode === f.value} onPress={() => setMode(f.value)} />
+            ))}
+          </PillRow>
+
+          {!connected || error || flowFailed ? (
+            <View style={{ gap: 8, marginTop: 12 }}>
+              {!connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
+              {error ? <Notice tone="error" text={error} action={error === NOUS_NEEDED ? '設定を開く' : '再試行'}
+                onAction={error === NOUS_NEEDED ? () => navigation.navigate('Providers') : reloadAll} /> : null}
+              {flowFailed ? <Notice tone="error" text={`${flowFailed}: ${flow.error ?? '接続できませんでした'}`} action="閉じる" onAction={flow.reset} /> : null}
+            </View>
+          ) : null}
+
+          {banners}
+
+          {nothing ? (
+            <Blank title="まだ何もつないでいません" style={{ paddingTop: 18 }}>
+              メールや予定、ツール、ログイン情報を、エージェントが使えるようにします。
+            </Blank>
+          ) : null}
+
+          {filtered.apps.length ? (
+            <>
+              <PageSection title="アプリ" />
+              {filtered.apps.map((r, i) => appRow(r, i))}
+            </>
+          ) : appUnavailable && mode === 'all' && !needle ? (
+            <>
+              <PageSection title="アプリ" />
+              <Note icon="info" style={{ paddingHorizontal: 0, marginTop: 2 }}>このサーバーではアプリの接続が使えません。MCP サーバーは追加できます。</Note>
+            </>
+          ) : null}
+
+          {filtered.mcp.length ? (
+            <>
+              <PageSection title="MCP サーバー" />
+              {filtered.mcp.map((r, i) => mcpRow(r, i))}
+            </>
+          ) : null}
+
+          {catalogMatches.length ? (
+            <>
+              <PageSection title="アプリを探す" />
+              {catalogMatches.map((item, i) => {
+                const sub = item.description || categoryLabel(item.category);
+                return (
+                  <PressableRow key={item.slug} onPress={() => toApp(item.slug)}
+                    accessibilityLabel={[item.name, sub, '詳細を開く'].filter(Boolean).join('、')} style={[rowBase, i ? hairline : null]}>
+                    <Logo slug={item.slug} url={item.logoUrl} name={item.name} />
+                    <TwoLine title={item.name}>{sub}</TwoLine>
+                    {chevron}
+                  </PressableRow>
+                );
+              })}
+            </>
+          ) : null}
+
+          {pwd.vault || pwd.manager || pwd.keys ? (
+            <>
+              <PageSection title="パスワードとログイン" />
+              {pwd.vault ? (
+                <PressableRow key="vault" accessibilityLabel={`Hermes の保管庫、${vaultSub}`} onPress={toVault} style={rowBase}>
+                  <IconTile icon="vault" />
+                  <TwoLine title="Hermes の保管庫">{vaultSub}</TwoLine>
+                  {chevron}
+                </PressableRow>
+              ) : null}
+              {pwd.manager ? managerRow(!pwd.vault) : null}
+              {pwd.keys ? (
+                <PressableRow key="keys" onPress={() => navigation.navigate('ApiKeys')} accessibilityLabel={`API キー、${keySub}`}
+                  style={[rowBase, pwdKeysFirst ? null : hairline]}>
+                  <IconTile icon="key-square" />
+                  <TwoLine title="API キー">{keySub}</TwoLine>
+                  {chevron}
+                </PressableRow>
+              ) : null}
+            </>
+          ) : null}
+
+          {showAdd ? (
+            <>
+              <PageSection title="追加" />
+              <PressableRow onPress={toCatalog} accessibilityLabel="アプリを連携。カタログから選ぶ" style={rowBase}>
+                <IconTile icon="plus" />
+                <TwoLine title="アプリを連携">カタログから選ぶ</TwoLine>
+                {chevron}
+              </PressableRow>
+              <PressableRow onPress={toMcpAdd} accessibilityLabel="MCP サーバーを追加。アドレスやコマンドで追加" style={[rowBase, hairline]}>
+                <IconTile icon="plus" />
+                <TwoLine title="MCP サーバーを追加">アドレスやコマンドで追加</TwoLine>
+                {chevron}
+              </PressableRow>
+            </>
+          ) : null}
+
+          {!hasContent ? (
+            <Blank
+              title={mode === 'warn' ? '要対応の連携はありません' : mode === 'linked' ? '接続済みの連携はありません' : '見つかりませんでした'}
+              style={{ paddingTop: 26 }}>
+              {mode === 'warn'
+                ? (needle ? `「${needle}」に一致する要対応の連携はありません。` : undefined)
+                : mode === 'linked'
+                  ? (needle ? `「${needle}」に一致する接続済みの連携はありません。` : 'アプリや MCP サーバーをつなぐと、ここに並びます。')
+                  : `「${needle}」に一致する連携はありません。`}
+            </Blank>
+          ) : null}
+
+          {testNote}
+        </PageSlab>
       </ScrollView>
 
-      <SearchDock value={q} onChangeText={setQ} />
-
-      <ScreenHeader
-        {...controls}
-        center={
-          <View ref={modeRef} collapsable={false}>
-            <Tap accessibilityLabel={`表示: ${MODES[mode]}。接続済み ${nLinked}、要対応 ${nWarn}。タップで切り替え`}
-              accessibilityState={{ expanded: modes.open }} onPress={openModes}
-              style={{ height: 44, paddingLeft: 12, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>{mode === 'all' ? 'Connectors' : MODES[mode]}</Text>
-              <Icon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
-            </Tap>
-          </View>
-        }
-      />
-
-      <FloatingPopover visible={modes.open} onClose={closeModes} anchor={modes.anchor} width={MODE_W} accessibilityLabel="表示">
-        <View accessibilityRole="radiogroup" accessibilityLabel="表示" style={{ padding: 6 }}>
-          {(['all', 'linked', 'warn'] as const).map((m) => {
-            const on = m === mode;
-            const n = m === 'linked' ? nLinked : m === 'warn' ? nWarn : null;
-            return (
-              <PressableRow key={m} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                accessibilityLabel={n == null ? MODES[m] : `${MODES[m]}、${n} 件`}
-                onPress={() => { hapticSelection(); setMode(m); setQ(''); closeModes(); }}
-                style={{ height: 48, paddingLeft: 12, paddingRight: 10, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, color: theme.fg }}>{MODES[m]}</Text>
-                {m === 'warn' && n ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: theme.yellow }} /> : null}
-                {n != null ? <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 14, color: theme.fg2 }}>{n}</Text> : null}
-                <View style={{ width: 20, alignItems: 'flex-end' }}>{on ? <Icon name="check" size={18} strokeWidth={2.4} color={theme.fg} /> : null}</View>
-              </PressableRow>
-            );
-          })}
-        </View>
-      </FloatingPopover>
+      <ScreenHeader {...controls} />
 
       <UnlockSheet source={unlock} profile={vaultProfile()} onClose={() => setUnlock(null)}
         onDone={() => { setUnlock(null); void sources.reload(); void vault.reload(); }} />
     </View>
-  );
-}
-
-/** A section heading that opens its full list (13/600 fg2 and a chevron), in a 44 dp target. */
-function SectionLink({ title, label, onPress }: { title: string; label: string; onPress: () => void }) {
-  const { theme } = useTheme();
-  return (
-    <View accessibilityRole="header" style={lead}>
-      <Tap accessibilityLabel={label} onPress={onPress}
-        style={{ alignSelf: 'flex-start', height: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-        <Text style={{ fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{title}</Text>
-        <Icon name="chevron-right" size={14} strokeWidth={2.4} color={theme.fg2} />
-      </Tap>
-    </View>
-  );
-}
-
-/** The catalog rows' plain + (no disc), in a 44 dp target. */
-function PlainPlus({ label, onPress }: { label: string; onPress: () => void }) {
-  const { theme } = useTheme();
-  return (
-    <Tap accessibilityLabel={label} onPress={onPress} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name="plus" size={22} strokeWidth={2} color={theme.fg2} />
-    </Tap>
   );
 }

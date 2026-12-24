@@ -1,0 +1,134 @@
+// bun poc/test-settings-logic.ts — pure wording/state logic of Settings, Server, About and Push, plus the paper
+// structure / no-decorative-face source checks for the five Phase 4a screens.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  NOTIFY_ROWS, diagnosticsText, formatRegisteredAt, lockSummary, pushDeliveryRows, pushServerNote,
+  pushStatusView, versionLabel, type PushViewInput,
+} from '../src/features/settings/settings-logic';
+
+// ---------------------------------------------------------------- notification categories (moved from Settings)
+assert.deepEqual(NOTIFY_ROWS.map((r) => r.key), ['reply', 'ask', 'routine']);
+assert.deepEqual(NOTIFY_ROWS.map((r) => r.label), ['返信が届いたとき', '承認や質問があるとき', 'ルーティンの結果']);
+
+// ---------------------------------------------------------------- lock summary
+assert.equal(lockSummary(null), null);
+assert.equal(lockSummary({ enabled: false, grace: '5' }), 'オフ');
+assert.equal(lockSummary({ enabled: true, grace: '0' }), 'すぐ');
+assert.equal(lockSummary({ enabled: true, grace: '1' }), '1分');
+assert.equal(lockSummary({ enabled: true, grace: '5' }), '5分');
+
+// ---------------------------------------------------------------- version + diagnostics
+assert.equal(versionLabel('0.1.0'), '0.1.0');
+assert.equal(versionLabel('0.1.0', 26), '0.1.0 (26)');
+assert.equal(versionLabel('0.1.0', 0), '0.1.0 (0)');
+assert.equal(diagnosticsText({ appVersion: '0.1.0', serverVersion: 'Hermes Agent 0.23.6', os: 'android', osVersion: 36, model: 'Pixel 10' }),
+  'Hermate 0.1.0\nサーバー: Hermes Agent 0.23.6\nOS: android 36\n機種: Pixel 10');
+assert.equal(diagnosticsText({ appVersion: '0.1.0', serverVersion: null, os: 'ios', osVersion: '18.0' }),
+  'Hermate 0.1.0\nサーバー: 不明\nOS: ios 18.0');
+// Only versions/OS/model; no address, user name or secret fields are accepted at all.
+assert.doesNotMatch(diagnosticsText({ appVersion: '0.1.0', serverVersion: null, os: 'android', osVersion: 36, model: 'Pixel 10' }),
+  /https?:\/\/|password|username|user@/i);
+
+// ---------------------------------------------------------------- registration timestamp (local time)
+const iso = new Date(2026, 11, 3, 8, 5).toISOString(); // 木曜 8:05 local
+assert.equal(formatRegisteredAt(iso), '12月3日（木）8:05');
+assert.equal(formatRegisteredAt(new Date(2026, 0, 4, 23, 0).toISOString()), '1月4日（日）23:00');
+assert.equal(formatRegisteredAt(''), null);
+assert.equal(formatRegisteredAt(null), null);
+assert.equal(formatRegisteredAt('not-a-date'), null);
+
+// ---------------------------------------------------------------- Push status card states
+const base: PushViewInput = { phase: 'ok', creds: null, stopped: false, deviceName: 'Pixel 10' };
+assert.deepEqual(pushStatusView({ ...base, creds: { registeredAt: iso } }),
+  { title: 'この端末で受け取れます', sub: 'Pixel 10・12月3日（木）8:05 に登録', warn: false, tone: 'ok' });
+assert.deepEqual(pushStatusView(base), { title: 'この端末で受け取れます', sub: 'Pixel 10', warn: false, tone: 'ok' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'perm' }),
+  { title: '通知が許可されていません', sub: 'この端末の設定で止められています', warn: true, tone: 'warn' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'plugin' }),
+  { title: 'サーバーの準備が必要です', sub: '通知用のプラグインが見つかりません', warn: true, tone: 'warn' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'signin' }),
+  { title: 'サインインが必要です', sub: '開発用の接続では登録できません', warn: true, tone: 'warn' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'busy' }),
+  { title: '確認しています…', sub: 'サーバーに問い合わせ中', warn: false, tone: 'busy' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'off', stopped: true }),
+  { title: 'この端末では受け取りません', sub: '登録を消しました', warn: false, tone: 'idle' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'off', stopped: true, error: 'relay_unreachable' }),
+  { title: 'この端末では受け取りません', sub: '登録されていません', warn: false, tone: 'idle' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'off', creds: { registeredAt: iso }, error: 'relay_mismatch' }),
+  { title: '通知が届いていない可能性があります', sub: '「修復」で登録し直せます', warn: true, tone: 'warn' });
+assert.deepEqual(pushStatusView({ ...base, phase: 'off' }),
+  { title: 'この端末では受け取りません', sub: '登録されていません', warn: false, tone: 'idle' });
+
+// ---------------------------------------------------------------- 配信状況 rows (real values only)
+const fullServer = { pluginVersion: '2.0.4', paired: 3, total: 3 };
+assert.deepEqual(pushDeliveryRows({ ...base, creds: { registeredAt: iso }, server: fullServer }), [
+  { label: '端末', value: 'Pixel 10' },
+  { label: '登録', value: '12月3日（木）8:05' },
+  { label: 'サーバーのプラグイン', value: 'v2.0.4' },
+  { label: '配信経路', value: 'サーバー → リレー → 端末' },
+  { label: '対象', value: 'すべてのプロファイル（3）' },
+]);
+assert.equal(pushDeliveryRows({ ...base, creds: { registeredAt: iso }, server: fullServer, testProfileOnly: true })
+  .find((r) => r.label === '対象')?.value, 'テスト用プロファイルのみ');
+const partial = pushDeliveryRows({ ...base, creds: { registeredAt: iso }, server: { pluginVersion: null, paired: 2, total: 3 } });
+assert.equal(partial.find((r) => r.label === 'サーバーのプラグイン')?.value, '導入済み');
+assert.equal(partial.find((r) => r.label === '対象')?.value, '2 / 3 プロファイル');
+// No server data: never invent a version, date or target.
+const unknown = pushDeliveryRows({ ...base, phase: 'off', creds: null });
+assert.equal(unknown.find((r) => r.label === '登録')?.value, '登録していません');
+assert.equal(unknown.find((r) => r.label === 'サーバーのプラグイン')?.value, '確認できません');
+assert.equal(unknown.find((r) => r.label === '対象')?.value, '—');
+assert.equal(pushDeliveryRows({ ...base, phase: 'plugin', creds: null }).find((r) => r.label === 'サーバーのプラグイン')?.value, '見つかりません');
+assert.equal(pushDeliveryRows({ ...base, phase: 'perm', creds: null }).find((r) => r.label === '登録')?.value, '許可されていません');
+assert.equal(pushDeliveryRows({ ...base, phase: 'off', stopped: true, creds: null }).find((r) => r.label === '登録')?.value, '登録を消しました');
+assert.equal(pushDeliveryRows({ ...base, phase: 'off', creds: { registeredAt: iso }, error: 'relay_mismatch' })
+  .find((r) => r.label === '登録')?.value, '登録を確認できません');
+
+// ---------------------------------------------------------------- server note
+assert.equal(pushServerNote(null), null);
+assert.equal(pushServerNote({ pluginVersion: null, paired: 2, total: 3 }), '「修復」で残りのプロファイルも設定します。\nサーバー側で固定されている設定は変わりません。');
+assert.equal(pushServerNote(fullServer), 'サーバーのすべてのプロファイルに\n適用されます。');
+assert.equal(pushServerNote(fullServer, true), 'テスト用プロファイルだけに適用されます。');
+
+// ---------------------------------------------------------------- source structure of the five screens
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const files = {
+  settings: read('../src/features/settings/SettingsScreen.tsx'),
+  server: read('../src/features/settings/ServerScreen.tsx'),
+  row: read('../src/features/settings/ServerRow.tsx'),
+  about: read('../src/features/settings/AboutScreen.tsx'),
+  push: read('../src/features/notifications/PushSettingsScreen.tsx'),
+};
+for (const [name, source] of Object.entries(files)) {
+  assert.doesNotMatch(source, /face-fill|BotFace|faceOf/, `${name}: no decorative faces`);
+  assert.doesNotMatch(source, /theme\.yellow|theme\.red|fontStyle\('800'\)/, `${name}: warning colour / 800 only where designed`);
+}
+for (const key of ['settings', 'server', 'about', 'push'] as const) {
+  for (const part of ['PageHead', 'PageSlab']) assert.ok(files[key].includes(part), `${key}: ${part}`);
+}
+for (const key of ['settings', 'server', 'push'] as const) assert.ok(files[key].includes('PageSection'), `${key}: PageSection`);
+assert.match(files.settings, /LockSettingsSection/);
+assert.match(files.settings, /BottomSheet/);
+assert.match(files.settings, /pushEnabled && !snap\.demo/);
+assert.match(files.settings, /作業の画面を自動で開く/);
+assert.match(files.settings, /タブバー/);
+assert.match(files.settings, /このアプリについて/);
+assert.match(files.server, /接続を確認/);
+assert.match(files.server, /別のサーバーに接続/);
+assert.match(files.about, /オープンソースライセンス/);
+assert.match(files.about, /診断情報をコピー/);
+assert.ok(!files.about.includes('BottomSheet'));
+assert.match(files.push, /syncPushPrefs/);
+assert.match(files.push, /syncBotMutes/);
+assert.match(files.push, /updateBotsLocal/);
+assert.match(files.push, /通知する内容/);
+assert.match(files.push, /配信状況/);
+assert.match(files.push, /通知に内容を表示/);
+assert.match(files.push, /この端末への通知を止める/);
+assert.match(files.push, /通知のペアリングをすべて解除/);
+assert.match(files.push, /通知するエージェント/);
+assert.match(files.push, /!creds \? switchNotice/);
+assert.ok(files.push.includes("operator_config: 'サーバー側の設定で固定されているプロファイルは、解除できませんでした。'"));
+
+console.log('OK: settings / server / about / push logic and source structure');

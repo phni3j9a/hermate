@@ -69,7 +69,7 @@ export function TestModeBanner({ title, children, style }: { title: string; chil
         <VaultIcon name="flask-conical" size={16} strokeWidth={2.2} color={theme.warnfg} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.warnfg }}>{title}</Text>
+        <Text style={{ ...fontStyle('700'), fontSize: 13.5, lineHeight: 20, color: theme.warnfg }}>{title}</Text>
         <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.warnfg }}>{children}</Text>
       </View>
     </View>
@@ -84,8 +84,8 @@ const RESIZE = LinearTransition.springify().damping(SPRING_SHEET.damping!).stiff
  * The bottom sheet (shade + sheet + grab + sheethead) of the mock, lifted above the keyboard so its field stays in view.
  * Closes on the shade, the back button and its × button. `icon` goes before the title (a brand tile).
  */
-export function KeyboardSheet({ visible, onClose, title, icon, children }: {
-  visible: boolean; onClose: () => void; title: string; icon?: React.ReactNode; children: React.ReactNode;
+export function KeyboardSheet({ visible, onClose, title, titleMono, icon, children }: {
+  visible: boolean; onClose: () => void; title: string; titleMono?: boolean; icon?: React.ReactNode; children: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const bottom = useSafeAreaInsets().bottom;
@@ -112,7 +112,7 @@ export function KeyboardSheet({ visible, onClose, title, icon, children }: {
           <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             {icon}
             <Text accessibilityRole="header" numberOfLines={2}
-              style={{ flex: 1, paddingLeft: icon ? 2 : 4, ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
+              style={{ flex: 1, paddingLeft: icon ? 2 : 4, ...fontStyle('700', titleMono), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
             <Tap accessibilityLabel="閉じる" onPress={onClose}
               style={{ width: 44, height: 44, marginRight: -6, alignItems: 'center', justifyContent: 'center' }}>
               <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>

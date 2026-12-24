@@ -1,5 +1,6 @@
-// Pieces only the Vault / VaultItem / Managers screens use: whose vault it is (the default Agent, another Agent, or the test profile), the
-// kind tile of an item and the fill note with the shield (what the vault does with what is in it).
+// Pieces only the Vault / VaultItem / Managers screens use: whose vault it is (the default Agent, another Agent
+// profile or, under TEST_PROFILE_ONLY, the test profile), the icons of an item's kind and the fill note with the
+// shield (what the vault does with what is in it). Only the explicit owner selector draws an Agent's face.
 import React, { useMemo } from 'react';
 import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { displayName, faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
@@ -12,9 +13,9 @@ import { VaultIcon, type VaultIconName } from './parts';
 /** A vault: the default Agent (`default`), another Agent's profile or, under TEST_PROFILE_ONLY, the test profile. */
 export interface VaultScope {
   profile: string;
-  /** The owner in a sentence: 既定の Agent / the Agent's name (`{who}の保管庫`). */
+  /** The owner in a sentence: 既定のエージェント / the Agent's name (`{who}の保管庫`). */
   who: string;
-  /** The name in the scope menu. */
+  /** The name in the explicit owner selector. */
   label: string;
   /** An Agent’s saved look; otherwise `icon`. */
   face?: { name: string; color?: string; outline?: number[] };
@@ -30,7 +31,7 @@ export function useVaultScopes(): VaultScope[] {
       const who = displayName(row, meta);
       return { profile: row.name, who, label: who, face: { name: faceKeyOf(row, meta), color: meta.color, outline: meta.outline } };
     });
-    return [{ profile: 'default', who: '既定の Agent', label: '既定の Agent', icon: 'message-circle' }, ...bots];
+    return [{ profile: 'default', who: '既定のエージェント', label: '既定のエージェント', icon: 'message-circle' }, ...bots];
   }, [profiles]);
 }
 
@@ -38,19 +39,8 @@ export const scopeOf = (scopes: readonly VaultScope[], profile: string): VaultSc
   scopes.find((s) => s.profile === profile) ?? { profile, who: profile, label: profile };
 
 export const KIND_ICON: Record<VaultEntry['kind'], VaultIconName> = {
-  login: 'globe', payment: 'credit-card', address: 'map-pin', other: 'lock',
+  login: 'key-round', payment: 'credit-card', address: 'map-pin', other: 'lock',
 };
-
-/** The 44 dp tile of an item (globe / credit-card / map-pin, 21 / 1.9). */
-export function KindTile({ kind }: { kind: VaultEntry['kind'] }) {
-  const { theme } = useTheme();
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-      <VaultIcon name={KIND_ICON[kind]} size={21} strokeWidth={1.9} />
-    </View>
-  );
-}
 
 /** The fill note with shield-check (13 / 20 fg2). Write the line breaks in. */
 export function ShieldNote({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {

@@ -25,8 +25,8 @@ export interface Remote<T> {
   connected: boolean;
   /** Pull-to-refresh: shows the spinner while it runs. */
   refresh: () => Promise<void>;
-  /** A quiet reload (after a write). */
-  reload: () => Promise<void>;
+  /** A quiet reload (after a write); resolves with the fresh value, or null when reload failed/was superseded. */
+  reload: () => Promise<T | null>;
 }
 
 /** Runs `load` on focus and when the connection comes up; `name` + the profile key the cache. */
@@ -49,17 +49,19 @@ export function useRemote<T>(name: string, profile: string, load: (c: ConnectorC
   const loadRef = useRef(load);
   loadRef.current = load;
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<T | null> => {
     const n = ++seq.current;
     try {
       const owner = currentAccount();
       const value = await loadRef.current(client, profile);
-      if (n !== seq.current || owner !== currentAccount()) return;
+      if (n !== seq.current || owner !== currentAccount()) return null;
       cache.set(key, value);
       setData(value);
       setError(null);
+      return value;
     } catch (e) {
       if (n === seq.current) setError(describeError(e, fallback));
+      return null;
     }
   }, [client, profile, key, fallback]);
 

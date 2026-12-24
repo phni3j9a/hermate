@@ -1,105 +1,50 @@
+// D-Limits: every provider's remaining usage, following design/mock PAGES.limits: すべて + provider pills, thick
+// colored meters with their reset line, the updated time and a detail sheet (remaining, used, next reset, pace).
+// The shared usage section (conversation / Hub) keeps the same logic exports and hook.
 import React, { useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BottomSheet, BrandTile, Card, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader,
-  Separator, Spinner, Tap, useDockPad, useHeaderPad } from '../../components';
+import {
+  BottomSheet, BrandTile, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, useDockPad, useHeaderPad,
+} from '../../components';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import {
+  Blank, Chip, Loading, MainButton, Note, Notice, PageHead, PageSection, PageSlab, PillRow,
+} from '../connectors/parts';
 import { RichRemainingBar } from '../rate-limits/bars';
 import { stateText } from '../rate-limits/colors';
-import { formatAbsoluteReset, paceLabel, paceShort, resetCountdown,
-  resolveDetail, severity, windowDetails, windowGroups, type DetailTarget, type RateAccount, type RateProvider, type RateWindow } from '../rate-limits/logic';
+import {
+  formatAbsoluteReset, paceLabel, resolveDetail, resetSummary, severity, windowDetails, windowGroups,
+  type DetailTarget, type RateAccount, type RateProvider, type RateWindow,
+} from '../rate-limits/logic';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 
 type Detail = { provider: RateProvider; account: RateAccount | null; window: RateWindow };
-type Layout = { now: number; wide: boolean; open: (target: DetailTarget) => void };
-const row = { flexDirection: 'row', alignItems: 'center', gap: 8 } as const;
-const padding = { paddingHorizontal: 16, paddingVertical: 13, gap: 8 };
-const centered = { maxWidth: 760, width: '100%', alignSelf: 'center' } as const;
+type Open = (target: DetailTarget) => void;
 
-function lines<T>(items: T[], columns: number) {
-  const result: T[][] = [];
-  for (let i = 0; i < items.length; i += columns) result.push(items.slice(i, i + columns));
-  return result;
-}
-
-function Notice({ children }: { children: React.ReactNode }) {
+function ProviderLimits({ provider: p, now, open }: { provider: RateProvider; now: number; open: Open }) {
   const { theme } = useTheme();
-  return <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 13, lineHeight: 19, color: theme.fg2 }}>{children}</Text>;
-}
-
-function WindowRow({ provider, account, window: w, now, wide, open, compare = false }: Detail & Layout & { compare?: boolean }) {
-  const { theme } = useTheme();
-  const split = wide && !compare;
-  const percent = w.remainingPercent;
-  const small = { ...fontStyle(), fontSize: 12, color: theme.fg2 };
-  const label = compare ? account?.label ?? 'プロバイダー全体' : account ? `${w.label} · ${account.label}` : w.label;
-  const reset = w.resetsAtMs === null ? '不明' : resetCountdown(w.resetsAtMs, now);
-  const description = [w.label, account?.label ?? (compare && label), `残り ${percent}%`,
-    w.pace && paceLabel(w.pace.state), `リセット: ${reset}`, '詳細を見る'].filter(Boolean).join('、');
-  const remaining = <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: split ? 20 : compare ? 15 : 17,
-    color: stateText(theme, severity(percent), theme.surface, theme.fill) }}>{percent}%{!compare && <Text style={small}> 残り</Text>}</Text>;
-  const bar = <RichRemainingBar percent={percent} pace={w.pace} resetsAtMs={w.resetsAtMs} now={now} wide={split}
-    slug={provider.slug} name={provider.name} />;
+  const rows = windowGroups(p).flatMap((group) => group.entries.map((entry, i) => {
+    const { account, window: w } = entry;
+    const label = account ? `${group.label} · ${account.label}`
+      : group.entries.length > 1 ? `${group.label} · プロバイダー全体` : group.label;
+    const reset = resetSummary(w.resetsAtMs, now);
+    const description = [label, `残り ${w.remainingPercent}%`, reset, w.pace && paceLabel(w.pace.state), '詳細を見る'].filter(Boolean).join('、');
+    return (
+      <PressableRow key={`${group.scope}:${group.label}:${account?.id ?? 'all'}:${i}`} accessibilityLabel={description}
+        onPress={() => open({ slug: p.slug, accountId: account?.id ?? null, label: w.label, scope: w.scope })}
+        style={{ borderRadius: 20, gap: 5 }}>
+        <RichRemainingBar percent={w.remainingPercent} slug={p.slug} name={p.name} label={label} />
+        <Text style={{ paddingHorizontal: 4, ...fontStyle('400'), ...TABULAR_NUMS, fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{reset}</Text>
+      </PressableRow>
+    );
+  }));
   return (
-    <PressableRow accessibilityLabel={description} onPress={() => open({ slug: provider.slug, accountId: account?.id ?? null, label: w.label, scope: w.scope })}
-      style={[compare ? { minHeight: 44, gap: 6 } : padding, split && row]}>
-      {split ? <>
-        <View style={{ width: 164, gap: 2 }}>
-          <Text style={{ ...fontStyle(), fontSize: 13, color: theme.fg2 }}>{label}</Text>
-          {remaining}
-          {w.pace && <View style={{ ...row, gap: 4 }}>
-            <AppIcon name="activity" size={13} color={theme.fg2} />
-            <Text style={small}>{paceShort(w.pace.state)}</Text>
-          </View>}
-        </View>
-        <View style={{ flex: 1 }}>{bar}</View>
-      </> : <>
-        <View style={{ ...row, gap: 6 }}>
-          <View style={{ ...row, flex: 1, gap: 6 }}>
-            <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('600'), fontSize: compare ? 13 : 14, color: theme.fg }}>{label}</Text>
-            {!compare && w.pace && <View style={{ backgroundColor: theme.fill, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 2 }}>
-              <Text style={small}>{paceShort(w.pace.state)}</Text>
-            </View>}
-          </View>
-          {remaining}
-        </View>
-        {bar}
-      </>}
-    </PressableRow>
-  );
-}
-
-function Provider({ provider: p, ...layout }: Layout & { provider: RateProvider }) {
-  const { theme } = useTheme();
-  return (
-    <View style={{ gap: 10 }}>
-      <View style={{ ...row, gap: 10 }}>
-        <BrandTile slug={p.slug} name={p.name} size={34} radius={10} />
-        <View style={{ flex: 1 }}>
-          <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 16, color: theme.fg }}>{p.name}</Text>
-          {p.plan && <Text style={{ ...fontStyle(), fontSize: 12, color: theme.fg2 }}>{p.plan}</Text>}
-        </View>
-      </View>
-      <Card>
-        {windowGroups(p).map(({ label, scope, entries }, i) => (
-          <React.Fragment key={`${scope}:${label}`}>
-            {i > 0 && <Separator />}
-            {entries.length === 1 ? <WindowRow {...layout} provider={p} {...entries[0]} /> :
-              <View style={padding}>
-                <Text style={{ ...fontStyle('600'), fontSize: 14, color: theme.fg }}>{label}</Text>
-                {lines(entries, layout.wide ? 3 : 1).map((line, j) => (
-                  <View key={j} style={{ flexDirection: 'row', gap: 12 }}>
-                    {line.map((entry, k) => <View key={k} style={{ flex: 1 }}>
-                      <WindowRow {...layout} provider={p} compare {...entry} />
-                    </View>)}
-                  </View>
-                ))}
-              </View>}
-          </React.Fragment>
-        ))}
-      </Card>
+    <View>
+      <PageSection title={p.name} aside={p.plan ?? undefined} />
+      <View style={{ gap: 14 }}>{rows}</View>
     </View>
   );
 }
@@ -107,25 +52,38 @@ function Provider({ provider: p, ...layout }: Layout & { provider: RateProvider 
 function DetailSheet({ detail, now, close }: { detail: Detail | null; now: number; close: () => void }) {
   const { theme } = useTheme();
   const last = useRef<Detail | null>(null);
-  if (detail) last.current = detail; // Keep the content in place while the sheet slides out.
+  if (detail) last.current = detail; // keep the content while the sheet slides out
   const shown = last.current;
   return (
-    <BottomSheet visible={!!detail} title="利用枠の詳細" onClose={close}>
-      {shown && <ScrollView contentContainerStyle={{ ...centered, gap: 12, paddingVertical: 8 }}>
-        <View style={row}>
-          <BrandTile slug={shown.provider.slug} name={shown.provider.name} size={28} radius={8} onCard />
-          <Text style={{ flex: 1, ...fontStyle('600'), fontSize: 16, color: theme.fg }}>{shown.provider.name}{shown.account && ` · ${shown.account.label}`}</Text>
-        </View>
-        <Card style={{ paddingHorizontal: 16 }}>
-          {windowDetails(shown.provider, shown.window, now).map(([label, value], i) => (
-            <View key={label} accessible style={{ ...row, gap: 12, justifyContent: 'space-between', minHeight: 44,
-              paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
-              <Text style={{ ...fontStyle(), flexShrink: 0, fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
-              <Text style={{ ...fontStyle(), ...TABULAR_NUMS, flexShrink: 1, textAlign: 'right', fontSize: 15, color: theme.fg }}>{value}</Text>
-            </View>
-          ))}
-        </Card>
-      </ScrollView>}
+    <BottomSheet visible={!!detail} title={shown?.window.label ?? '利用枠の詳細'} onClose={close}>
+      {shown && (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 6, paddingBottom: 8, gap: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <BrandTile slug={shown.provider.slug} name={shown.provider.name} size={30} radius={10} onCard />
+            <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>
+              {shown.provider.name}{shown.account ? ` · ${shown.account.label}` : ''}
+            </Text>
+          </View>
+          <RichRemainingBar percent={shown.window.remainingPercent} slug={shown.provider.slug} name={shown.provider.name} label={shown.window.label} />
+          <View>
+            {windowDetails(shown.provider, shown.window, now).map(([label, value], i) => {
+              const low = label === '残り' && severity(shown.window.remainingPercent) !== 'normal';
+              const fast = label === '現在のペース' && shown.window.pace?.state === 'ahead';
+              const warn = low || fast;
+              const numeric = value.endsWith('%');
+              return (
+                <View key={label} accessible accessibilityLabel={warn ? `${label}、${value}、注意` : `${label}、${value}`}
+                  style={{ minHeight: 46, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                    borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
+                  <Text style={{ flexShrink: 0, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
+                  <Text style={{ flexShrink: 1, textAlign: 'right', ...fontStyle(numeric ? '800' : warn ? '700' : '400'), ...TABULAR_NUMS,
+                    fontSize: 15, lineHeight: 22, color: warn ? stateText(theme, 'warning', theme.surface) : theme.fg }}>{value}</Text>
+                </View>
+              );
+            })}
+          </View>
+        </ScrollView>
+      )}
     </BottomSheet>
   );
 }
@@ -133,45 +91,59 @@ function DetailSheet({ detail, now, close }: { detail: Detail | null; now: numbe
 export function RateLimitsScreen({ navigation, route }: RootScreenProps<'RateLimits'> | MainTabScreenProps<'LimitsTab'> | HubStackScreenProps<'HubLimits'>) {
   const dockPad = useDockPad('dockt');
   const { theme } = useTheme();
-  const { width } = useWindowDimensions();
-  const wide = width >= 600;
-  const top = useHeaderPad(), insets = useSafeAreaInsets();
+  const top = useHeaderPad(60), insets = useSafeAreaInsets();
   const { providers, now, loading, refreshing, offline, checkedAt, error, refresh } = useRateLimits(route.params);
   const [filter, setFilter] = useState<string | null>(null);
   const [target, setTarget] = useState<DetailTarget | null>(null);
   const detail = target && resolveDetail(target, providers);
   if (target && !detail) setTarget(null);
-  const selected = providers.length > 1 ? providers.find(p => p.slug === filter) : undefined;
-  const layout = { now, wide, open: setTarget };
+  const selected = providers.find((p) => p.slug === filter) ?? null;
+  const shown = selected ? [selected] : providers;
   const update = () => { if (!offline && !loading && !refreshing) void refresh(); };
+  const bottom = route.name === 'RateLimits' ? 28 + insets.bottom : dockPad + 24;
+  const rootNavigation = navigation as RootScreenProps<'RateLimits'>['navigation'];
+  const back = route.name === 'LimitsTab' ? null : (
+    <HeaderBack label={route.name === 'HubLimits' ? '管理に戻る' : undefined}
+      onPress={() => route.name === 'HubLimits' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={[{ paddingTop: top, paddingHorizontal: 16, paddingBottom: route.name === 'RateLimits' ? insets.bottom + 28 : dockPad, gap: 12 }, wide && centered]}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top }}
         refreshControl={<RefreshControl refreshing={refreshing} enabled={!offline} onRefresh={update} progressViewOffset={top}
           colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />}>
-        {providers.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {[null, ...providers].map(p => {
-            const on = (selected ?? null) === p;
-            const label = p?.name ?? 'すべて';
-            return <Tap key={p?.slug ?? ''} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }}
-              onPress={() => setFilter(p?.slug ?? null)} style={{ minWidth: 44, height: 44, justifyContent: 'center' }}>
-              <View style={{ height: 30, paddingHorizontal: 12, borderRadius: 15, backgroundColor: on ? theme.inv : theme.fill, justifyContent: 'center' }}>
-                <Text style={{ ...fontStyle('500'), fontSize: 13, color: on ? theme.invfg : theme.fg }}>{label}</Text>
-              </View>
-            </Tap>;
-          })}
-        </ScrollView>}
-        {!!checkedAt && <Notice>{formatAbsoluteReset(checkedAt).slice(-5)} 更新</Notice>}
-        {offline ? <Notice>オフラインです。接続後に更新してください。</Notice> : error ? <Notice>{error}</Notice> : null}
-        {loading && <View style={{ alignItems: 'center', padding: 24, gap: 10 }}><Spinner size={20} /><Notice>使用状況を取得しています…</Notice></View>}
-        {!providers.length && !loading && !offline && !error && <Notice>このサーバーは使用状況を提供していません</Notice>}
-        {!!providers.length && <View style={{ gap: 24 }}>
-          {(selected ? [selected] : providers).map(p => <Provider key={p.slug} provider={p} {...layout} />)}
-        </View>}
+        <PageHead title="利用枠" />
+        <PageSlab style={{ paddingBottom: bottom }}>
+          {offline ? <Notice tone="offline" text={providers.length ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると利用枠を表示します。'} style={{ marginBottom: 12 }} /> : null}
+          {error ? <Notice tone="error" text={error} action={offline ? undefined : '再試行'} onAction={offline ? undefined : update} style={{ marginBottom: 12 }} /> : null}
+
+          {providers.length > 0 ? (
+            <PillRow accessibilityLabel="プロバイダー">
+              <Chip label="すべて" on={!selected} onPress={() => setFilter(null)} />
+              {providers.map((p) => (
+                <Chip key={p.slug} label={p.name} on={selected?.slug === p.slug} onPress={() => setFilter(p.slug)} />
+              ))}
+            </PillRow>
+          ) : null}
+
+          {loading && !providers.length ? <Loading /> : null}
+          {!providers.length && !loading && !offline && !error ? (
+            <Blank title="使用状況はまだありません"
+              action={<MainButton label="プロバイダーを追加" tone="secondary" height={48} onPress={() => rootNavigation.navigate('Providers')} style={{ alignSelf: 'flex-start' }} />}>
+              AI プロバイダーを接続すると、利用枠の残りがここに表示されます。
+            </Blank>
+          ) : null}
+          {shown.map((p) => <ProviderLimits key={p.slug} provider={p} now={now} open={setTarget} />)}
+          {checkedAt && providers.length > 0 ? (
+            <Note style={{ marginTop: 14 }}>{`${formatAbsoluteReset(checkedAt).slice(-5)} 更新`}</Note>
+          ) : null}
+        </PageSlab>
       </ScrollView>
-      <ScreenHeader title="Rate Limits" left={route.name === 'LimitsTab' ? null : <HeaderBack label={route.name === 'HubLimits' ? '管理に戻る' : undefined}
-        onPress={() => route.name === 'HubLimits' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />}
-        right={<HeaderCircleButton icon="refresh-cw" label="使用状況を更新" accessibilityState={{ disabled: offline, busy: loading || refreshing }} onPress={update} />} />
+
+      <ScreenHeader left={back} right={
+        <HeaderCircleButton icon="refresh-cw" label="使用状況を更新" accessibilityState={{ disabled: offline, busy: loading || refreshing }} onPress={update} />
+      } />
+
       <DetailSheet detail={detail} now={now} close={() => setTarget(null)} />
     </View>
   );
