@@ -188,7 +188,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
     setHintVisible(false);
   }, []);
 
-  async function save(confirmExpensive = false) {
+  async function save(modelDecision?: 'confirm' | 'skip') {
     if (saving.current || busy || done) return;
     if (blocked) {
       toast.show(blocked);
@@ -212,15 +212,17 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
           : { shape: entry.form, outline: undefined }),
       };
       made.current ??= await createBot({ name: n, description: d, soul: soul.trim() });
-      await saveMeta(made.current, { ...look, created: Date.now(), description: d, title });
-      if (newEffort) await setProfileReasoning(client, made.current, newEffort);
-      if (choice) {
-        const result = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive });
+      if (!modelDecision) {
+        await saveMeta(made.current, { ...look, created: Date.now(), description: d, title });
+        if (newEffort) await setProfileReasoning(client, made.current, newEffort);
+      }
+      if (choice && modelDecision !== 'skip') {
+        const result = await setBotModel(client, made.current, choice.model, choice.provider, { confirmExpensive: modelDecision === 'confirm' });
         if (!result.ok) {
           setAskModel(result.confirmMessage);
           return;
         }
-        await Promise.resolve(client.refreshProfiles?.()).catch(() => {});
+        await client.refreshProfiles().catch(() => {});
       }
       const profile = made.current;
       if (inheritFrom && inheritedFor.current !== profile) {
@@ -644,11 +646,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
         body={askModel ?? ''}
         confirmLabel="変更"
         confirmIcon="check"
-        onCancel={() => {
-          setAskModel(null);
-          if (made.current) navigation.replace('BotEdit', { profile: made.current });
-        }}
-        onConfirm={() => void save(true)}
+        onCancel={() => void save('skip')}
+        onConfirm={() => void save('confirm')}
       />
       {toast.node}
     </KeyboardAvoidingView>

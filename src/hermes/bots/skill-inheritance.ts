@@ -1,7 +1,9 @@
 // Copy skills between Agents: read each source SKILL.md over `GET /api/skills` + `GET /api/skills/content`,
 // create missing ones with `POST /api/skills` and reflect each source skill's enabled/disabled state through
-// `profiles.describe` + `profiles.configure` (`disabled_skills` replaces the whole list, so unrelated entries
-// are kept). Pure TS over the structural client so `bun poc/test-skill-inheritance.ts` drives it with fakes.
+// `profiles.describe` + `profiles.configure` (`disabled_skills` replaces the whole list, so the destination is
+// re-read right before configuring and only inherited targets are merged into its latest disabled set).
+// Pure TS over the structural client so `bun poc/test-skill-inheritance.ts` drives it with fakes.
+import { currentAccount } from '../../storage/account-data';
 import { isOwnProfileAlias, UnsafeProfileTargetError } from '../transport/profile-guard';
 import type { ProfilesConfigureResult, ProfilesDescribeResult } from '../vendor/gateway-contract.generated';
 import {
@@ -67,7 +69,6 @@ export type SkillInheritanceResult = {
 
 type SkillStateRow = { name: string; enabled: boolean };
 type Draft = { entry: SkillCatalogEntry; directory: string; content?: string; error?: string };
-type StateTarget = { item: SkillInheritanceItem; directory: string; desired: boolean; current: boolean };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -154,9 +155,11 @@ function indexRows(rows: readonly SkillStateRow[]): Map<string, SkillStateRow[]>
  * Copy every source skill into `destination`:
  * - missing skills are created with the source's directory name, full SKILL.md and category;
  * - bundled/existing same-named destination skills keep their content;
- * - a uniquely matched destination skill gets the source's enabled/disabled state (unrelated disabled skills
- *   in the destination are preserved because `disabled_skills` is written as a complete merged list);
- * - duplicated/ambiguous mappings are skipped, and read/create/configure failures are counted per item.
+ * - a uniquely matched destination skill gets the source's enabled/disabled state; right before configuring,
+ *   the destination is re-read and only inherited targets are merged into the latest disabled list so
+ *   unrelated concurrent changes are preserved;
+ * - duplicated/ambiguous mappings are skipped, and read/create/configure failures or settings skipped at
+ *   final reconciliation are counted/reported per item.
  */
 export async function inheritSkills(
   client: SkillInheritanceClient,
@@ -169,6 +172,11 @@ export async function inheritSkills(
     throw new SkillInheritanceError(SKILL_INHERITANCE_SAME_TEXT);
   }
 
+  // A long copy may outlive the screen and even a login. Never send its documents to the next account.
+  const owner = currentAccount();
+  function requireOwner() {
+    if (owner !== currentAccount()) throw new SkillInheritanceError('接続先が変わったため、スキルの継承を中断しました。');
+  }
   let catalog: SkillCatalogEntry[];
   let sourceRows: SkillStateRow[];
   let destRows: SkillStateRow[];
@@ -186,6 +194,7 @@ export async function inheritSkills(
 
   const drafts: Draft[] = [];
   for (const entry of catalog) {
+    requireOwner();
     const fallbackDirectory = entry.name.split(/[\\/]+/).filter(Boolean).pop() ?? entry.name;
     try {
       const doc = await fetchSkillWithPath(client, source, entry.name);
@@ -204,13 +213,10 @@ export async function inheritSkills(
   const draftCounts = new Map<string, number>();
   for (const draft of drafts) draftCounts.set(draft.directory, (draftCounts.get(draft.directory) ?? 0) + 1);
 
-  const disabledSet = new Set<string>();
-  for (const row of destRows) if (!row.enabled) disabledSet.add(row.name);
-
   const items: SkillInheritanceItem[] = [];
-  const targets: StateTarget[] = [];
 
   for (const draft of drafts) {
+    requireOwner();
     const { entry, directory } = draft;
     const base = { name: entry.name, directory, category: entry.category };
 
@@ -238,94 +244,79 @@ export async function inheritSkills(
       continue;
     }
 
-    if (destMatches.length === 1) {
-      const item: SkillInheritanceItem = { ...base, enabled: sourceEnabled, outcome: 'existing', state: 'skipped' };
-      items.push(item);
-      targets.push({ item, directory, desired: sourceEnabled, current: destMatches[0]!.enabled });
-      continue;
-    }
-
-    try {
-      await createSkill(client, destination, directory, draft.content ?? '', entry.category);
-      const item: SkillInheritanceItem = { ...base, enabled: sourceEnabled, outcome: 'copied', state: 'skipped' };
-      items.push(item);
-      targets.push({ item, directory, desired: sourceEnabled, current: !disabledSet.has(directory) });
-    } catch (e) {
-      if (!isSkillAlreadyExistsError(e)) {
-        items.push({
-          ...base, enabled: sourceEnabled, outcome: 'failed', state: 'skipped',
-          message: failureMessage(e, 'スキルを作成できませんでした。'),
-        });
-        continue;
-      }
-      let refreshed: SkillStateRow[];
+    let outcome: SkillInheritanceOutcome = 'existing';
+    if (!destMatches.length) {
       try {
-        refreshed = await describeProfile(client, destination);
-      } catch (refreshError) {
-        items.push({
-          ...base, enabled: sourceEnabled, outcome: 'failed', state: 'skipped',
-          message: failureMessage(refreshError, '既存のスキルを確認できませんでした。'),
-        });
-        continue;
-      }
-      const matches = refreshed.filter((row) => row.name === directory);
-      if (matches.length === 1) {
-        const row = matches[0]!;
-        if (row.enabled) disabledSet.delete(directory);
-        else disabledSet.add(directory);
-        const item: SkillInheritanceItem = { ...base, enabled: sourceEnabled, outcome: 'existing', state: 'skipped' };
-        items.push(item);
-        targets.push({ item, directory, desired: sourceEnabled, current: row.enabled });
-      } else {
-        items.push({
-          ...base, enabled: sourceEnabled, outcome: 'ambiguous', state: 'skipped',
-          message: matches.length > 1
-            ? '継承先に同名のスキルが複数あるため特定できません。'
-            : '継承先の既存スキルを一意に特定できないため状態を反映できません。',
-        });
+        await createSkill(client, destination, directory, draft.content ?? '', entry.category);
+        outcome = 'copied';
+      } catch (e) {
+        // A bundled directory can be hidden from the initial list. Verify it in the final read.
+        if (!isSkillAlreadyExistsError(e)) {
+          items.push({
+            ...base, enabled: sourceEnabled, outcome: 'failed', state: 'skipped',
+            message: failureMessage(e, 'スキルを作成できませんでした。'),
+          });
+          continue;
+        }
       }
     }
+    items.push({ ...base, enabled: sourceEnabled, outcome, state: 'skipped' });
   }
 
-  const changed: StateTarget[] = [];
-  for (const target of targets) {
-    if (target.desired === target.current) {
-      target.item.state = 'matched';
-    } else {
-      changed.push(target);
-      if (target.desired) disabledSet.delete(target.directory);
-      else disabledSet.add(target.directory);
-    }
-  }
-
-  if (changed.length) {
-    let stateError: string | null = null;
+  const targets = items.filter(item => item.outcome === 'copied' || item.outcome === 'existing');
+  requireOwner();
+  if (targets.length) {
+    let latest: SkillStateRow[];
     try {
-      const raw: unknown = await client.writeRpc<ProfilesConfigureResult>('profiles.configure', {
-        name: destination,
-        disabled_skills: [...disabledSet].sort(),
-      });
-      const response = isRecord(raw) ? raw : null;
-      const applied = response && isRecord(response.applied) ? response.applied : null;
-      const ok = !!response && response.ok !== false && applied?.skills === true;
-      if (!ok) {
-        const detail = response && typeof response.detail === 'string' && response.detail.trim()
-          ? `\n${response.detail.trim()}` : '';
-        stateError = `有効・無効を反映できませんでした。${detail}`;
-      }
+      latest = await describeProfile(client, destination);
     } catch (e) {
-      stateError = `有効・無効を反映できませんでした。\n${failureMessage(e, 'Gateway が更新を拒否しました。')}`;
+      const message = '有効・無効を反映する前に継承先の状態を再取得できませんでした。'
+        + `\n${failureMessage(e, 'Gateway の状態を再取得できませんでした。')}`;
+      for (const item of targets) item.message = message;
+      return summarize(source, destination, items);
     }
-    for (const target of changed) {
-      if (stateError) {
-        target.item.state = 'failed';
-        target.item.message = stateError;
+    requireOwner();
+    const latestByName = indexRows(latest);
+    const disabled = new Set(latest.filter(row => !row.enabled).map(row => row.name));
+    const changed: SkillInheritanceItem[] = [];
+    for (const item of targets) {
+      const matches = latestByName.get(item.directory) ?? [];
+      if (matches.length !== 1) {
+        if (item.outcome === 'existing' && !destByName.has(item.directory)) item.outcome = 'ambiguous';
+        item.message = matches.length > 1
+          ? '継承先に同名のスキルが複数あるため、有効・無効を反映できませんでした。'
+          : '再取得した継承先にスキルが見つからないため、有効・無効を反映できませんでした。';
+      } else if (matches[0]!.enabled === item.enabled) {
+        item.state = 'matched';
       } else {
-        target.item.state = 'applied';
+        changed.push(item);
+        if (item.enabled) disabled.delete(item.directory);
+        else disabled.add(item.directory);
+      }
+    }
+    if (changed.length) {
+      try {
+        const response = await client.writeRpc<ProfilesConfigureResult>('profiles.configure', {
+          name: destination, disabled_skills: [...disabled].sort(),
+        });
+        if (response?.ok !== true || response?.applied?.skills !== true) {
+          throw Error(errorDetail(response) ?? 'Gateway が更新を拒否しました。');
+        }
+        for (const item of changed) item.state = 'applied';
+      } catch (e) {
+        const message = `有効・無効を反映できませんでした。\n${failureMessage(e, 'Gateway が更新を拒否しました。')}`;
+        for (const item of changed) {
+          item.state = 'failed';
+          item.message = message;
+        }
       }
     }
   }
 
+  return summarize(source, destination, items);
+}
+
+function summarize(source: string, destination: string, items: SkillInheritanceItem[]): SkillInheritanceResult {
   return {
     source,
     destination,
@@ -365,14 +356,21 @@ export function formatSkillInheritanceResult(result: SkillInheritanceResult): st
   ].join(' / '));
 
   const stateTotal = summary.stateApplied + summary.stateMatched;
-  if (stateTotal > 0 || summary.stateFailed > 0) {
+  const stateSkipped = result.items.filter((item) =>
+    item.state === 'skipped' && (item.outcome === 'copied' || item.outcome === 'existing')).length;
+  if (stateTotal > 0 || summary.stateFailed > 0 || stateSkipped > 0) {
     let stateLine = stateTotal > 0
       ? `有効・無効: ${stateTotal} 件を反映${summary.stateApplied > 0 ? `（変更 ${summary.stateApplied} 件）` : ''}`
-      : '有効・無効: 反映できず';
+      : summary.stateFailed > 0 ? '有効・無効: 反映できず' : '有効・無効: スキップ';
     if (summary.stateFailed > 0) {
       stateLine = stateTotal > 0
         ? `${stateLine} / 反映できず ${summary.stateFailed} 件`
         : `${stateLine} ${summary.stateFailed} 件`;
+    }
+    if (stateSkipped > 0) {
+      stateLine = stateTotal > 0 || summary.stateFailed > 0
+        ? `${stateLine} / スキップ ${stateSkipped} 件`
+        : `${stateLine} ${stateSkipped} 件`;
     }
     lines.push(stateLine);
   }
@@ -384,6 +382,8 @@ export function formatSkillInheritanceResult(result: SkillInheritanceResult): st
       lines.push(`・失敗: ${itemLabel(item)}${item.message ? ` — ${oneLine(item.message)}` : ''}`);
     } else if (item.state === 'failed') {
       lines.push(`・有効・無効の反映に失敗: ${itemLabel(item)}${item.message ? ` — ${oneLine(item.message)}` : ''}`);
+    } else if (item.state === 'skipped' && item.message) {
+      lines.push(`・有効・無効をスキップ: ${itemLabel(item)} — ${oneLine(item.message)}`);
     }
   }
   return lines.join('\n');

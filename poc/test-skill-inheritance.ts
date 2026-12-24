@@ -9,6 +9,7 @@ import {
   formatSkillInheritanceResult, inheritSkills, SkillInheritanceError,
   type SkillInheritanceClient, type SkillInheritanceResult,
 } from '../src/hermes/bots/skill-inheritance';
+import { enterDemoAccount } from '../src/storage/account-data';
 import { DemoBackend } from '../src/hermes/demo/backend';
 import { HermesClient, isTestHttpWrite, TEST_PROFILE } from '../src/hermes/transport/client';
 
@@ -30,6 +31,7 @@ type FakeOptions = {
   contentErrors?: Record<string, unknown>;
   createErrors?: Record<string, unknown>;
   describeErrors?: Record<string, unknown>;
+  describeErrorOn?: (profile: string, attempt: number) => unknown;
   configureError?: unknown;
   onCreateAttempt?: (profile: string, body: { name: string; content: string; category?: string }) => void;
 };
@@ -42,6 +44,7 @@ function makeGateway(input: Record<string, FakeSkill[]>, options: FakeOptions = 
   const httpCalls: { path: string; init?: RequestInit }[] = [];
   const rpcCalls: { method: string; params: Record<string, unknown> }[] = [];
   const created: { profile: string; body: Record<string, unknown> }[] = [];
+  const describeAttempts = new Map<string, number>();
 
   const dirOf = (skill: FakeSkill) => skill.directory ?? skill.name;
   const catalogOf = (profile: string) => {
@@ -123,6 +126,10 @@ function makeGateway(input: Record<string, FakeSkill[]>, options: FakeOptions = 
     rpcCalls.push({ method, params });
     if (method !== 'profiles.describe') throw Error(`unexpected readRpc ${method}`);
     const name = String(params.name ?? '');
+    const attempt = (describeAttempts.get(name) ?? 0) + 1;
+    describeAttempts.set(name, attempt);
+    const dynamicError = options.describeErrorOn?.(name, attempt);
+    if (dynamicError) throw dynamicError;
     if (options.describeErrors && name in options.describeErrors) throw options.describeErrors[name];
     if (!profiles.has(name)) {
       throw Object.assign(Error('Gateway HTTP 404'), { status: 404, detail: `Profile '${name}' does not exist.` });
@@ -416,6 +423,138 @@ const skill = (name: string, content: string, options: Partial<FakeSkill> = {}):
   assert.equal(dest[0]!.content, sampleSharedExisting, 'bundled content kept');
   assert.equal(dest[0]!.enabled, true, 'state reflected');
   assert.match(formatSkillInheritanceResult(result), /新規 0 件 \/ 既存 1 件/);
+}
+
+// ---------------------------------------------------------------- final re-read merges concurrent unrelated changes
+{
+  let gateway!: ReturnType<typeof makeGateway>;
+  gateway = makeGateway({
+    source: [skill('added', sampleA, { enabled: false })],
+    dest: [
+      skill('unrelated', sampleB, { enabled: true }),
+      skill('keep-off', sampleB, { enabled: false }),
+    ],
+  }, {
+    onCreateAttempt: (profile, body) => {
+      if (profile === 'dest' && body.name === 'added') {
+        gateway.profiles.get('dest')!.find((entry) => entry.name === 'unrelated')!.enabled = false;
+      }
+    },
+  });
+  const result = await inheritSkills(gateway.client, 'source', 'dest');
+  assert.deepEqual(result.summary, {
+    total: 1, copied: 1, existing: 0, ambiguous: 0, failed: 0,
+    stateApplied: 1, stateMatched: 0, stateFailed: 0,
+  });
+  assert.equal(gateway.describeCalls().filter((call) => call.params.name === 'dest').length, 2,
+    'initial + final re-read before configure');
+  assert.deepEqual(gateway.configureCalls(), [{
+    method: 'profiles.configure',
+    params: { name: 'dest', disabled_skills: ['added', 'keep-off', 'unrelated'] },
+  }]);
+  const dest = gateway.profiles.get('dest')!;
+  assert.equal(dest.find((entry) => entry.name === 'unrelated')?.enabled, false,
+    'unrelated skill disabled during create is kept');
+  assert.equal(dest.find((entry) => entry.name === 'keep-off')?.enabled, false);
+  assert.equal(dest.find((entry) => entry.name === 'added')?.enabled, false);
+  assert.equal(result.items[0]!.state, 'applied');
+}
+
+// Changing accounts during a copy must stop before the next document or state write.
+{
+  let restore: (() => void) | undefined;
+  const gateway = makeGateway({ source: [skill('first', sampleA, { enabled: false }), skill('second', sampleB)], dest: [] }, {
+    onCreateAttempt: () => { restore = enterDemoAccount(); },
+  });
+  try {
+    await assert.rejects(inheritSkills(gateway.client, 'source', 'dest'), /接続先が変わった/);
+    assert.equal(gateway.posts().length, 1);
+    assert.equal(gateway.configureCalls().length, 0);
+  } finally {
+    restore?.();
+  }
+}
+
+// ---------------------------------------------------------------- final re-read failure skips state without stale write
+{
+  const gateway = makeGateway({
+    source: [skill('shared', sampleSharedSource, { enabled: false })],
+    dest: [
+      skill('shared', sampleSharedExisting, { enabled: true }),
+      skill('keep-off', sampleB, { enabled: false }),
+    ],
+  }, {
+    describeErrorOn: (profile, attempt) => (profile === 'dest' && attempt === 2
+      ? Object.assign(Error('Gateway HTTP 500'), { status: 500, detail: 'describe locked' })
+      : undefined),
+  });
+  const result = await inheritSkills(gateway.client, 'source', 'dest');
+  assert.deepEqual(result.summary, {
+    total: 1, copied: 0, existing: 1, ambiguous: 0, failed: 0,
+    stateApplied: 0, stateMatched: 0, stateFailed: 0,
+  });
+  assert.equal(gateway.configureCalls().length, 0, 'never writes the stale disabled set');
+  assert.equal(gateway.describeCalls().filter((call) => call.params.name === 'dest').length, 2,
+    'initial + failed final re-read');
+  const item = result.items[0]!;
+  assert.equal(item.outcome, 'existing');
+  assert.equal(item.state, 'skipped');
+  assert.match(item.message ?? '', /再取得できませんでした/);
+  assert.match(item.message ?? '', /describe locked/);
+  const dest = gateway.profiles.get('dest')!;
+  assert.equal(dest.find((entry) => entry.name === 'shared')?.enabled, true, 'destination untouched');
+  assert.equal(dest.find((entry) => entry.name === 'keep-off')?.enabled, false);
+  const text = formatSkillInheritanceResult(result);
+  assert.match(text, /有効・無効: スキップ 1 件/);
+  assert.match(text, /・有効・無効をスキップ: shared .*describe locked/);
+}
+
+// ---------------------------------------------------------------- new conflict/disappearance at final re-read is skipped
+{
+  let conflictGateway!: ReturnType<typeof makeGateway>;
+  conflictGateway = makeGateway({
+    source: [skill('shared', sampleSharedSource, { enabled: false }), skill('added', sampleA)],
+    dest: [
+      skill('shared', sampleSharedExisting, { enabled: true }),
+      skill('keep-off', sampleB, { enabled: false }),
+    ],
+  }, {
+    onCreateAttempt: (profile, body) => {
+      if (profile === 'dest' && body.name === 'added') {
+        conflictGateway.profiles.get('dest')!.push(skill('shared', sampleB, { category: 'dup', enabled: false }));
+      }
+    },
+  });
+  const conflict = await inheritSkills(conflictGateway.client, 'source', 'dest');
+  assert.equal(conflictGateway.configureCalls().length, 0);
+  const conflictShared = conflict.items.find((item) => item.directory === 'shared')!;
+  assert.equal(conflictShared.outcome, 'existing');
+  assert.equal(conflictShared.state, 'skipped');
+  assert.match(conflictShared.message ?? '', /同名のスキルが複数/);
+  assert.equal(conflict.items.find((item) => item.directory === 'added')?.state, 'matched');
+  assert.match(formatSkillInheritanceResult(conflict), /・有効・無効をスキップ: shared/);
+
+  let vanishedGateway!: ReturnType<typeof makeGateway>;
+  vanishedGateway = makeGateway({
+    source: [skill('shared', sampleSharedSource, { enabled: false }), skill('added', sampleA)],
+    dest: [
+      skill('shared', sampleSharedExisting, { enabled: true }),
+      skill('keep-off', sampleB, { enabled: false }),
+    ],
+  }, {
+    onCreateAttempt: (profile, body) => {
+      if (profile === 'dest' && body.name === 'added') {
+        const dest = vanishedGateway.profiles.get('dest')!;
+        dest.splice(dest.findIndex((entry) => entry.name === 'shared'), 1);
+      }
+    },
+  });
+  const vanished = await inheritSkills(vanishedGateway.client, 'source', 'dest');
+  assert.equal(vanishedGateway.configureCalls().length, 0);
+  const vanishedShared = vanished.items.find((item) => item.directory === 'shared')!;
+  assert.equal(vanishedShared.state, 'skipped');
+  assert.match(vanishedShared.message ?? '', /見つからない/);
+  assert.match(formatSkillInheritanceResult(vanished), /・有効・無効をスキップ: shared/);
 }
 
 // ---------------------------------------------------------------- empty source
