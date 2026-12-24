@@ -24,6 +24,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { CanonicalPendingAdmission, CanonicalSnapshot, StoredTranscriptResult, TranscriptMessage } from '../../hermes/vendor/gateway-contract.generated';
 import { jsonRpcErrorReason } from '../../hermes/vendor/json-rpc-channel';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import type { ReasoningLevel } from '../../storage/prefs-store';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { agentColor, agentSurface, fontStyle, mix, useTheme } from '../../theme';
 import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
@@ -32,7 +33,7 @@ import { useSkiaPhoto } from '../agent-world/photo';
 import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, effortLabels, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
 import type { ToolPart } from '../chat/logic/thread';
@@ -66,7 +67,7 @@ import { CommandRow } from '../chat/thread/Messages';
 import { SlashCompletions } from '../chat/thread/SlashCompletions';
 import { friendlyError } from '../chat/thread/format';
 import { useCopy } from '../chat/thread/hooks';
-import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-model-handoff';
+import { clearSessionModelSwitch, setSessionModelSwitch, setSessionReasoningSwitch } from '../chat/session-model-handoff';
 import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
@@ -1458,12 +1459,27 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     return true;
   }, [client, profile, toast]);
 
+  /** Session 思考の深さ: session.mutate reasoning only changes this conversation (not the Agent default). */
+  const applySessionReasoning = useCallback(async (level: ReasoningLevel) => {
+    const id = sid.current;
+    if (!alive.current || !id || isMain) return false;
+    const result = await mutateSession(client, id, 'reasoning', { effort: toHermesEffort(level) },
+      { revision: fence.current.revision, generation: fence.current.generation }, undefined, profile);
+    if (!alive.current || sid.current !== id) return false;
+    if (typeof result?.revision === 'number') fence.current.revision = result.revision;
+    if (typeof result?.execution_generation === 'number') fence.current.generation = result.execution_generation;
+    toast(`この会話の思考の深さを ${effortLabels[toHermesEffort(level)]} に変更しました`);
+    return true;
+  }, [client, profile, isMain, toast]);
+
   /** The choice sheet's 「この会話だけ」: per-session ModelPicker (or the draft's remembered model). */
   const openSessionModelPicker = useCallback(() => {
     if (!alive.current) return;
     const isDraftNow = startedAsDraft && !promoted.current && !sid.current;
     setSessionModelSwitch(async (nextModel, nextProvider) =>
       isDraftNow ? applyDraftModel(nextModel, nextProvider) : (isMain ? false : applySessionModel(nextModel, nextProvider)));
+    setSessionReasoningSwitch(async (level) =>
+      isDraftNow || isMain ? false : applySessionReasoning(level));
     try {
       navigation.navigate('ModelPicker', {
         scope: 'session',
@@ -1475,7 +1491,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       clearSessionModelSwitch();
       toast(friendlyError(String(e)));
     }
-  }, [startedAsDraft, isMain, navigation, profile, draftModel, model, provider, applyDraftModel, applySessionModel, toast]);
+  }, [startedAsDraft, isMain, navigation, profile, draftModel, model, provider, applyDraftModel, applySessionModel, applySessionReasoning, toast]);
 
   const data = useMemo(() => {
     const list: Row[] = [...base];

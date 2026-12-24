@@ -39,6 +39,7 @@ const MORE = {
   pencil: Pencil,
   pin: Pin,
   'pin-off': PinOff,
+  star: Star,
   'text-search': TextSearch,
   'trash-2': Trash2,
 } satisfies Record<string, LucideIcon>;
