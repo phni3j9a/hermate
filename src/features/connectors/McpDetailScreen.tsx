@@ -27,7 +27,7 @@ import {
   DangerLink, Field, IconTile, Loading, MainButton, McpTile, Note, Notice, PageSection, PageSlab, RowPill, StatusLine, Waiting,
 } from './parts';
 import {
-  applyMcpToolToggle, mcpToolEnabled, mcpToolErrorText, mcpToolsPolicy, validEnvVarName,
+  applyMcpToolToggle, mcpDeleteConfirmText, mcpToolEnabled, mcpToolErrorText, mcpToolOffText, mcpToolsPolicy, validEnvVarName,
 } from './connector-logic';
 import { openInBrowser, useMcpServers } from './use-connectors';
 
@@ -422,9 +422,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
                 </PressableRow>
               ) : null}
               {toolPolicy ? (
-                <Note style={{ marginTop: 8 }}>{toolPolicy.editable
-                  ? 'オフにしたツールは、どのエージェントも使えません。\n変更は次の会話から反映されます。'
-                  : toolPolicy.message}</Note>
+                <Note style={{ marginTop: 8 }}>{toolPolicy.editable ? mcpToolOffText(p) : toolPolicy.message}</Note>
               ) : null}
             </>
           ) : emptyTools ? null : (
@@ -469,7 +467,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
       <ConfirmDialog
         visible={ask}
         title={`${server.name} を削除しますか？`}
-        body={'設定とサインイン情報を消します。\nこのサーバーのツールは、\nどのエージェントも使えなくなります。'}
+        body={mcpDeleteConfirmText(p)}
         confirmLabel="削除する"
         confirmIcon="trash-2"
         onCancel={() => setAsk(false)}

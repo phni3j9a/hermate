@@ -27,13 +27,16 @@ import {
   Blank, DangerLink, Field, Loading, Logo, MainButton, MiniAction, Note, Notice, NOUS_NEEDED, PageSection, PageSlab,
   spaced, StatusLine, Waiting,
 } from './parts';
-import { optionalAliasProblem, requiredAliasProblem, toggleDisabledTool } from './connector-logic';
+import {
+  accountNeedsReconnect, appConnectStartOptions, optionalAliasProblem, reconnectAccounts,
+  requiredAliasProblem, toggleDisabledTool,
+} from './connector-logic';
 import { useApps, useConnectFlow, useRemote } from './use-connectors';
 
 /** Tools shown before 「すべて表示」. */
 const FIRST_TOOLS = 12;
 
-type ConnectMode = { kind: 'add' } | { kind: 'connect' } | { kind: 'reconnect'; account: ConnectorAccountRow };
+type ConnectMode = { kind: 'add' } | { kind: 'connect' } | { kind: 'reconnect'; account: ConnectorAccountRow | null };
 
 export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetail'>) {
   const { slug, profile } = route.params;
@@ -55,6 +58,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   const accts = accounts.data ?? item?.accounts ?? [];
   const badge = appBadge(item?.phase ?? 'available', accts.length);
   const loaded = !!accounts.data || !!item;
+  const appActionNow = item ? appAction(item.phase) : null;
 
   // ---------------------------------------------------------------- sheets & dialogs
   const [acct, setAcct] = useState<{ row: ConnectorAccountRow | null; open: boolean }>({ row: null, open: false });
@@ -107,11 +111,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
     const m = connect.mode;
     if (m.kind === 'add' && addProblem) return;
     if (!await authorize('コネクタを接続する')) return;
-    flow.start(slug, m.kind === 'reconnect'
-      ? { reconnect: true, address: { connectionId: m.account.connection_id } }
-      : m.kind === 'add'
-        ? { address: { alias: addNext } }
-        : {});
+    flow.start(slug, appConnectStartOptions(m.kind === 'add' ? { ...m, alias: addNext } : m));
   };
   // a linked account closes the sheet (the list shows it)
   useEffect(() => {
@@ -213,24 +213,23 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   const loadError = apps.connected ? accounts.error ?? apps.error : null;
   const note = { ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 } as const;
   const mode = connect.mode;
-  const connectTitle = mode.kind === 'add' ? 'アカウントを追加' : mode.kind === 'connect' ? `${spaced(name)}をつなぐ` : 'アカウントを再サインイン';
+  const connectTitle = mode.kind === 'add' ? 'アカウントを追加'
+    : mode.kind === 'connect' ? `${spaced(name)}をつなぐ`
+      : mode.account ? 'アカウントに再サインイン' : `${spaced(name)}に再サインイン`;
   const connectBody = mode.kind === 'add'
     ? `ブラウザで、追加したい ${spaced(name)}のアカウントに\nサインインします。\n終わるとこの画面に戻ります。`
     : mode.kind === 'connect'
       ? `ブラウザで ${spaced(name)}にサインインします。\n終わるとこの画面に戻ります。`
-      : `ブラウザで「${accountName(mode.account)}」に\nもう一度サインインします。\n終わるとこの画面に戻ります。`;
+      : mode.account
+        ? `ブラウザで「${accountName(mode.account)}」に\nもう一度サインインします。\n終わるとこの画面に戻ります。`
+        : `ブラウザで ${spaced(name)}にもう一度サインインします。\n終わるとこの画面に戻ります。`;
   const row = acct.row;
-  const badAccounts = accts.filter((a) => a.status !== 'active');
-  const warnText = badge.attention ? badge.label : badAccounts.length ? `${badAccounts.length} 件のアカウントで再サインインが必要です` : null;
-  const reconnectAccount = badAccounts[0] ?? accts[0] ?? null;
-  const startReconnect = () => {
-    if (reconnectAccount) openConnect({ kind: 'reconnect', account: reconnectAccount });
-    else openConnect({ kind: 'connect' });
-  };
+  const reconnectNeeded = reconnectAccounts(accts);
+  const warnText = badge.attention ? badge.label : reconnectNeeded.length ? `${reconnectNeeded.length} 件のアカウントで再サインインが必要です` : null;
+  const startReconnect = () => openConnect({ kind: 'reconnect', account: reconnectNeeded[0] ?? null });
   const rowBase = { minHeight: 64, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
   const hairline = { borderTopWidth: 1, borderTopColor: theme.line };
   const tileStyle = { width: 44, height: 44, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center' as const, justifyContent: 'center' as const };
-  const appActionNow = item ? appAction(item.phase) : null;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -282,13 +281,14 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                   {accts.map((a, i) => {
                     const label = accountName(a);
                     const ok = a.status === 'active';
+                    const warn = accountNeedsReconnect(a.status);
                     return (
                       <PressableRow key={a.connection_id} onPress={() => openAccount(a)}
                         accessibilityLabel={`${label}${label !== a.label ? `、${a.label}` : ''}${ok ? '' : `、${accountStatusLabel(a.status)}`}`}
                         style={[rowBase, i ? hairline : null]}>
                         {ok ? <IconTileUser /> : (
                           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={tileStyle}>
-                            <Icon name="triangle-alert" size={22} strokeWidth={1.9} color={theme.warn} />
+                            <Icon name={warn ? 'triangle-alert' : 'clock'} size={22} strokeWidth={1.9} color={warn ? theme.warn : theme.fg2} />
                           </View>
                         )}
                         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -297,7 +297,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                             label !== a.label ? <Text numberOfLines={1} style={note}>{a.label}</Text> : null
                           ) : (
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                              <Text numberOfLines={1} style={[note, { flexShrink: 1, ...fontStyle('700'), color: theme.warn }]}>
+                              <Text numberOfLines={1} style={[note, { flexShrink: 1, ...fontStyle('700'), color: warn ? theme.warn : theme.fg2 }]}>
                                 {`${accountStatusLabel(a.status)}${label !== a.label ? ` · ${a.label}` : ''}`}
                               </Text>
                             </View>
@@ -314,7 +314,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                   <MainButton label={appActionNow?.kind === 'reconnect' ? '再接続' : 'つなぐ'}
                     icon={appActionNow?.kind === 'reconnect' ? 'refresh-cw' : 'plus'}
                     disabled={!apps.connected || item?.phase === 'off'}
-                    onPress={() => openConnect({ kind: 'connect' })} />
+                    onPress={appActionNow?.kind === 'reconnect' ? startReconnect : () => openConnect({ kind: 'connect' })} />
                   <Note center>{'ブラウザでサインインすると、\nエージェントがこのアプリを使えるようになります。'}</Note>
                 </View>
               )}

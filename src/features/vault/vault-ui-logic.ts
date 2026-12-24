@@ -68,6 +68,13 @@ export function vaultItemFields(entry: VaultEntry): VaultDetailField[] {
 export const vaultReplaceLabel = (entry: Pick<VaultEntry, 'kind'>): string =>
   entry.kind === 'other' ? '入れ替える' : `${SECRET_NOUN[entry.kind]}を入れ替える`;
 
+/** The optional card billing postal code (Hermes PAYMENT_FIELDS.billing_postal_code). */
+export const VAULT_BILLING_POSTAL_LABEL = '請求先郵便番号（任意）';
+
+/** Replace never seeds secrets, so a card replacement must re-enter its secret payment fields. */
+export const VAULT_REPLACE_PAYMENT_REENTER =
+  'カード番号・有効期限・セキュリティコード・名義・請求先郵便番号などの秘密の情報は自動で引き継がれないため、再入力してください。';
+
 /** Where an item is kept and how to change it: a manager item is changed there; a local secret cannot be shown. */
 export function vaultItemNote(entry: VaultEntry, manager: string | null): string {
   if (manager) return `${manager} の項目です。\n変えるときは ${manager} で行います。`;

@@ -4,11 +4,13 @@
 // auto-remove the old item on cancel/failure/unknown/same-id/missing-old/owner-change).
 import assert from 'node:assert/strict';
 import type { EnvKey } from '../src/hermes/vault/providers-api';
-import type { VaultEntry } from '../src/hermes/vault/vault-api';
+import type { VaultClient, VaultDraft, VaultEntry } from '../src/hermes/vault/vault-api';
 import {
-  apiKeySearchVisible, filterApiKeys, managerSetupCommand, managerStatusText, SECRET_NOUN, VAULT_KIND_LABEL,
-  VAULT_KIND_NOTES, vaultItemFields, vaultItemNote, vaultKindTabs, vaultReplaceLabel, vaultSearchVisible,
+  apiKeySearchVisible, filterApiKeys, managerSetupCommand, managerStatusText, SECRET_NOUN, VAULT_BILLING_POSTAL_LABEL,
+  VAULT_KIND_LABEL, VAULT_KIND_NOTES, VAULT_REPLACE_PAYMENT_REENTER, vaultItemFields, vaultItemNote, vaultKindTabs,
+  vaultReplaceLabel, vaultSearchVisible,
 } from '../src/features/vault/vault-ui-logic';
+import { addVaultItemWithBillingPostalCode } from '../src/features/vault/vault-payment';
 import {
   addReplacementVaultItem, removeOldVaultItem, VAULT_REPLACE_BOTH_REMAIN, VAULT_REPLACE_KEEP_OLD, vaultReplaceBlock,
   vaultReplaceGuard, vaultReplaceGuardMessage, vaultReplaceSeed,
@@ -140,6 +142,7 @@ assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, en
 assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, entries: [freshNew] }), 'old-missing');
 assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, entries: [entry({ id: 'old-1', kind: 'payment' }), freshNew] }), 'old-changed');
 assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, entries: [{ ...old, local: false, backend: 'onepassword' }, freshNew] }), 'old-changed');
+assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, entries: [{ ...old, hasOtp: true }, freshNew] }), 'old-changed');
 assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, entries: [old] }), 'new-missing');
 assert.equal(vaultReplaceGuard(old, 'new-1', 'default', 'acct:1', { ...fresh, entries: [old, entry({ id: 'new-1', kind: 'payment' })] }), 'new-mismatch');
 
@@ -164,5 +167,76 @@ assert.deepEqual(await removeOldVaultItem(async () => { removeAttempts++; throw 
 assert.equal(removeAttempts, 1, 'remove is not retried automatically after a failure');
 assert.ok(VAULT_REPLACE_BOTH_REMAIN.includes('両方'));
 assert.ok(VAULT_REPLACE_KEEP_OLD.includes('元の項目'));
+
+// payment billing postal code (Hermes PAYMENT_FIELDS.billing_postal_code): only a payment with an input adds it
+assert.equal(VAULT_BILLING_POSTAL_LABEL, '請求先郵便番号（任意）');
+for (const word of ['名義', '請求先郵便番号', '再入力']) assert.ok(VAULT_REPLACE_PAYMENT_REENTER.includes(word), word);
+
+type Call = { method: string; params: Record<string, unknown> };
+const paymentCalls: Call[] = [];
+let paymentReply: (method: string, params: Record<string, unknown>) => Promise<unknown> = async () => ({ id: 'new-card' });
+const paymentClient = {
+  readRpc: async (method: string, params: Record<string, unknown>) => {
+    paymentCalls.push({ method, params });
+    throw Error('readRpc must not run');
+  },
+  writeRpc: async (method: string, params: Record<string, unknown>) => {
+    paymentCalls.push({ method, params });
+    return paymentReply(method, params);
+  },
+} as unknown as VaultClient;
+const cardDraft: VaultDraft = {
+  kind: 'payment', label: 'メインのカード', site: 'shop.example.com', cardNumber: '4242 4242 4242 4242',
+  expiry: '3 / 29', cvc: '123', holder: 'TARO YAMADA',
+};
+const noBilling = () => ({ card_number: '4242424242424242', exp_month: '03', exp_year: '2029', cvc: '123', cardholder_name: 'TARO YAMADA' });
+
+// with a billing postal code: exactly one vault.add carrying the profile and all payment secrets
+paymentCalls.length = 0;
+paymentReply = async () => ({ id: 'new-card' });
+assert.deepEqual(await addVaultItemWithBillingPostalCode(paymentClient, cardDraft, ' 100-0001 ', 'research'), { id: 'new-card' });
+assert.equal(paymentCalls.length, 1, 'only vault.add is sent');
+assert.deepEqual(paymentCalls[0], {
+  method: 'vault.add',
+  params: {
+    kind: 'payment', label: 'メインのカード', origin: 'https://shop.example.com',
+    secret: { ...noBilling(), billing_postal_code: '100-0001' }, profile: 'research',
+  },
+});
+// no billing input (or a non-payment): existing addVaultItem path, no billing_postal_code key
+paymentCalls.length = 0;
+await addVaultItemWithBillingPostalCode(paymentClient, cardDraft, '   ', 'research');
+assert.deepEqual(paymentCalls[0], {
+  method: 'vault.add',
+  params: { kind: 'payment', label: 'メインのカード', origin: 'https://shop.example.com', secret: noBilling(), profile: 'research' },
+});
+paymentCalls.length = 0;
+const addressDraft: VaultDraft = {
+  kind: 'address', label: '自宅', site: 'https://shop.example.com', postalCode: '100-0001', city: '千代田区', line1: '千代田 1-1', country: '日本',
+};
+await addVaultItemWithBillingPostalCode(paymentClient, addressDraft, '999-9999');
+assert.equal('billing_postal_code' in (paymentCalls[0].params.secret as Record<string, unknown>), false);
+assert.equal(paymentCalls[0].params.profile, 'default');
+
+// validation still uses draftProblem first: no write, and no secret is quoted
+paymentCalls.length = 0;
+await assert.rejects(addVaultItemWithBillingPostalCode(paymentClient, { ...cardDraft, cvc: '1' }, '100-0001'),
+  (e: Error) => /セキュリティコード/.test(e.message) && !e.message.includes('4242'));
+assert.equal(paymentCalls.length, 0);
+
+// scrub: every payment secret (billing code included) is masked and gateway data / reason leaks are dropped
+paymentCalls.length = 0;
+const echoed = 'failed 4242 4242 4242 4242 / 4242424242424242 / 123 / TARO YAMADA / 100-0001 / 03 / 2029';
+paymentReply = async () => {
+  throw Object.assign(new Error(echoed), { code: 5095, data: { params: { leaked: echoed } }, reason: `bad ${echoed}` });
+};
+const scrubError = await addVaultItemWithBillingPostalCode(paymentClient, cardDraft, '100-0001', 'research').catch((e) => e);
+for (const secret of ['4242 4242 4242 4242', '4242424242424242', '123', 'TARO YAMADA', '100-0001', '03', '2029']) {
+  assert.ok(!scrubError.message.includes(secret), secret);
+}
+assert.ok(scrubError.message.includes('••••'));
+assert.equal(scrubError.code, 5095);
+assert.equal(scrubError.data, undefined);
+assert.ok(!String(scrubError.reason).includes('100-0001'));
 
 console.log('OK: vault / managers / API key UI logic');

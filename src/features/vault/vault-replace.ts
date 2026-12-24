@@ -103,7 +103,7 @@ export function vaultReplaceGuard(
   if (!current.entries) return 'unverified';
   const found = current.entries.find((e) => e.id === old.id);
   if (!found) return 'old-missing';
-  if (found.kind !== old.kind || !found.local || found.backend !== old.backend) return 'old-changed';
+  if (found.kind !== old.kind || !found.local || found.backend !== old.backend || found.hasOtp) return 'old-changed';
   const fresh = current.entries.find((e) => e.id === newId);
   if (!fresh) return 'new-missing';
   if (fresh.kind !== old.kind || !fresh.local) return 'new-mismatch';

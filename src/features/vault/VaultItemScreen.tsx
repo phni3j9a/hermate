@@ -1,5 +1,5 @@
 // D-VaultItem / D-VaultAdd: add a login, a card or an address to a vault (new), or look at one (view). Secrets are
-// input-only: they live in this screen's state, go out once through addVaultItem and are cleared as soon as the call
+// input-only: they live in this screen's state, go out once through addVaultItem (or the billing-postal wrapper) and are cleared as soon as the call
 // settles. The server has no update RPC and never returns a secret, so the view shows metadata only (never made-up
 // digits or dates). A local item can be replaced by reusing the add form in this screen: the new item is saved first,
 // then the user explicitly confirms and verifies identity before the old id is removed (never automatically).
@@ -15,7 +15,7 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { describeError } from '../../hermes/vault/secrets';
 import {
-  addVaultItem, dateLabel, draftProblem, listVault, normalizeSite, removeVaultItem, vaultProfile, VAULT_KINDS, type VaultDraft,
+  dateLabel, draftProblem, listVault, normalizeSite, removeVaultItem, vaultProfile, VAULT_KINDS, type VaultDraft,
   type VaultEntry,
 } from '../../hermes/vault/vault-api';
 import type { VaultKind } from '../../hermes/vendor/gateway-contract.generated';
@@ -34,18 +34,20 @@ import {
   vaultReplaceGuard, vaultReplaceGuardMessage, vaultReplaceSeed,
 } from './vault-replace';
 import {
-  VAULT_KIND_LABEL, VAULT_KIND_NOTES, vaultItemFields, vaultItemNote, vaultReplaceLabel, type VaultDetailField,
+  VAULT_BILLING_POSTAL_LABEL, VAULT_KIND_LABEL, VAULT_KIND_NOTES, VAULT_REPLACE_PAYMENT_REENTER, vaultItemFields,
+  vaultItemNote, vaultReplaceLabel, type VaultDetailField,
 } from './vault-ui-logic';
+import { addVaultItemWithBillingPostalCode } from './vault-payment';
 
 const EMPTY = {
-  label: '', site: '', identifier: '', password: '', cardNumber: '', expiry: '', cvc: '', holder: '',
+  label: '', site: '', identifier: '', password: '', cardNumber: '', expiry: '', cvc: '', holder: '', billingPostalCode: '',
   postalCode: '', region: '', city: '', line1: '', line2: '', country: '日本',
 };
 type Form = typeof EMPTY;
 /** The secret payload (every card and address field is secret on the server): it must not outlive a save attempt. */
 const NO_SECRETS = {
-  identifier: '', password: '', cardNumber: '', expiry: '', cvc: '', holder: '', postalCode: '', region: '', city: '', line1: '',
-  line2: '', country: EMPTY.country,
+  identifier: '', password: '', cardNumber: '', expiry: '', cvc: '', holder: '', billingPostalCode: '', postalCode: '', region: '',
+  city: '', line1: '', line2: '', country: EMPTY.country,
 } satisfies Partial<Form>;
 
 function toDraft(kind: VaultKind, f: Form): VaultDraft {
@@ -113,6 +115,7 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
   usePreventRemove(!!replace, () => { cancelRef.current(); });
 
   const draft = toDraft(kind, form);
+  const billingPostalCode = kind === 'payment' ? form.billingPostalCode : '';
   const problem = draftProblem(draft);
   const siteBad = !!form.site.trim() && !normalizeSite(form.site);
   const authorize = useStepUp(profile, kind, form, replace?.id);
@@ -126,7 +129,9 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
       setForm((f) => ({ ...f, ...NO_SECRETS }));
       setSaving(true);
       setError(null);
-      const result = await addReplacementVaultItem(() => addVaultItem(client, draft, profile), old.id);
+      const result = await addReplacementVaultItem(
+        () => addVaultItemWithBillingPostalCode(client, draft, billingPostalCode, profile), old.id,
+      );
       if (n !== run.current) return;
       if (result.status === 'saved') {
         onReplaced?.(result.newId);
@@ -147,7 +152,7 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
     setForm((f) => ({ ...f, ...NO_SECRETS }));
     setSaving(true);
     setError(null);
-    addVaultItem(client, draft, profile).then(
+    addVaultItemWithBillingPostalCode(client, draft, billingPostalCode, profile).then(
       () => navigation.goBack(),
       (e: unknown) => {
         setSaving(false);
@@ -191,6 +196,8 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
       </View>
       <Field flat label="名義（任意）" value={form.holder} onChangeText={set('holder')} placeholder="TARO YAMADA"
         autoCapitalize="characters" autoCorrect={false} autoComplete="off" importantForAutofill="no" />
+      <Field flat label={VAULT_BILLING_POSTAL_LABEL} value={form.billingPostalCode} onChangeText={set('billingPostalCode')}
+        placeholder="100-0001" autoComplete="off" autoCorrect={false} autoCapitalize="none" importantForAutofill="no" />
       {siteField}
     </>
   ) : (
@@ -228,7 +235,8 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
 
           {replace ? (
             <Note icon="info" style={{ marginBottom: 14 }}>
-              {`元の項目は残したまま、新しい内容を保存します。\n保存後、確認してから元の項目を削除します。\n${VAULT_REPLACE_BOTH_REMAIN}`}
+              {`元の項目は残したまま、新しい内容を保存します。\n保存後、確認してから元の項目を削除します。\n${
+                kind === 'payment' ? `${VAULT_REPLACE_PAYMENT_REENTER}\n` : ''}${VAULT_REPLACE_BOTH_REMAIN}`}
             </Note>
           ) : null}
 
@@ -413,7 +421,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
   const note = vaultItemNote(entry, manager);
   const replaceBlock = vaultReplaceBlock(entry, { testMode: TEST_PROFILE_ONLY, demo });
   const replaceLabel = vaultReplaceLabel(entry);
-  const canReplace = replaceBlock === null && !replaceBusy && !removing;
+  const canReplace = vault.connected && replaceBlock === null && !replaceBusy && !removing;
   const storage = manager ?? `${spaced(scope.who)}の保管庫`;
   const info: VaultDetailField[] = [
     { label: '保管先', value: storage },
@@ -449,12 +457,8 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
     let entries: VaultEntry[] | null = null;
     try { entries = await listVault(client, p.profile); } catch { entries = null; }
     if (!alive.current) return;
-    const acct = currentAccount();
-    const currentOwner = [profile, (demo || acct.demo) ? 'demo' : 'account', acct.scope ?? '', acct.epoch,
-      auth.origin ?? '', auth.username ?? '', auth.subject ?? ''].join('\n');
-    const guard = vaultReplaceGuard(p.old, p.newId, p.profile, p.owner, {
-      profile: live.current.profile, owner: currentOwner, entries,
-    });
+    if (currentAccount() !== account || live.current.id !== p.old.id || live.current.owner !== p.owner) return;
+    const guard = vaultReplaceGuard(p.old, p.newId, p.profile, p.owner, { ...live.current, entries });
     const result = await removeOldVaultItem((oldId) => removeVaultItem(client, oldId, p.profile), guard, p.old.id);
     if (!alive.current) return;
     setReplaceBusy(false);

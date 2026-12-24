@@ -5,7 +5,9 @@ import {
   aliasProblem, filterCatalog, linkedApps, matchesQuery,
   type AppItem, type Badge, type McpPhase,
 } from '../../hermes/connectors/connectors-format';
-import type { ConnectorAccountRow, McpProbeTool, McpServerSummary } from '../../hermes/vendor/gateway-contract.generated';
+import type {
+  ConnectorAccountRow, ConnectorAccountStatus, McpProbeTool, McpServerSummary,
+} from '../../hermes/vendor/gateway-contract.generated';
 
 export type ConnectFilter = 'all' | 'linked' | 'warn';
 export const CONNECT_FILTERS: readonly { value: ConnectFilter; label: string }[] = [
@@ -126,6 +128,33 @@ export function requiredAliasProblem(
 /** The member layer's disabled tool list after toggling one tool on (allow) or off. */
 export function toggleDisabledTool(current: readonly string[], slug: string, allow: boolean): string[] {
   return allow ? current.filter((t) => t !== slug) : [...new Set([...current, slug])];
+}
+
+// ---------------------------------------------------------------- app reconnect (account selection & start options)
+/** Account statuses that need a fresh sign-in; pending is still in progress, active is healthy. */
+const RECONNECT_ACCOUNT_STATUSES: readonly ConnectorAccountStatus[] = ['failed', 'expired', 'revoked', 'inactive'];
+export const accountNeedsReconnect = (status: ConnectorAccountStatus | null | undefined): boolean =>
+  !!status && RECONNECT_ACCOUNT_STATUSES.includes(status);
+
+/** Accounts whose sign-in must be redone, in list order (active / pending are never selected). */
+export function reconnectAccounts<A extends Pick<ConnectorAccountRow, 'status'>>(accounts: readonly A[]): A[] {
+  return accounts.filter((a) => accountNeedsReconnect(a.status));
+}
+
+export type AppConnectMode =
+  | { kind: 'add'; alias: string }
+  | { kind: 'connect' }
+  | { kind: 'reconnect'; account: Pick<ConnectorAccountRow, 'connection_id'> | null | undefined };
+
+/** connectors.connect options for each app mode; an accountless reconnect still sends reconnect: true, without an id. */
+export function appConnectStartOptions(mode: AppConnectMode): {
+  reconnect?: boolean;
+  address?: { alias?: string; connectionId?: string };
+} {
+  if (mode.kind === 'add') return { address: { alias: mode.alias } };
+  if (mode.kind !== 'reconnect') return {};
+  const id = mode.account?.connection_id;
+  return id ? { reconnect: true, address: { connectionId: id } } : { reconnect: true };
 }
 
 // ---------------------------------------------------------------- MCP per-tool switches
@@ -300,6 +329,13 @@ export function checkToolsConfigureResponse(raw: unknown, target: string, server
   }
   return { ok: true };
 }
+
+/** MCP tool-off note: tools.configure writes the connected launch profile, so limit the effect to that profile. */
+export const mcpToolOffText = (profile: string) =>
+  `オフにしたツールは、接続先の起動プロファイル「${profile}」のエージェントからは使えません。\n変更は次の会話から反映されます。`;
+
+export const mcpDeleteConfirmText = (profile: string) =>
+  `設定とサインイン情報を消します。\nプロファイル「${profile}」でこのサーバーのツールが使えなくなります。`;
 
 /** Short Japanese text for a failed tools.configure call (gateway codes, local guard, transport). */
 export function mcpToolErrorText(e: unknown, fallback = 'ツールの設定を変更できませんでした。'): string {

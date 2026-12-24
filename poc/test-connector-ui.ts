@@ -5,11 +5,13 @@ import assert from 'node:assert/strict';
 import type { AppItem } from '../src/hermes/connectors/connectors-format';
 import type { ConnectorAccountRow, McpServerSummary } from '../src/hermes/vendor/gateway-contract.generated';
 import {
-  applyMcpToolToggle, catalogSearchResults, checkToolsConfigureResponse, connectorCounts, CONNECT_FILTERS,
-  filterConnectorRows, isLinkedAppRow, isLinkedMcpRow, isSafeMcpServerName, isSafeMcpToolName, mcpToolEnabled,
-  mcpToolErrorText, mcpToolTarget, mcpToolsAuthorityProblem, mcpToolsPolicy, optionalAliasProblem, parseMcpToolsFilter,
-  passwordVisibility, requiredAliasProblem, showAddSection, splitCatalog, toggleDisabledTool, validEnvVarName,
-  type ConnectorAppRow, type ConnectorMcpRow, type McpAuthoritySnapshot, type McpToolToggleInput, type McpToolsPolicyInput,
+  accountNeedsReconnect, appConnectStartOptions, applyMcpToolToggle, catalogSearchResults, checkToolsConfigureResponse,
+  connectorCounts, CONNECT_FILTERS, filterConnectorRows, isLinkedAppRow, isLinkedMcpRow, isSafeMcpServerName,
+  isSafeMcpToolName, mcpDeleteConfirmText, mcpToolEnabled, mcpToolErrorText, mcpToolOffText, mcpToolTarget,
+  mcpToolsAuthorityProblem, mcpToolsPolicy, optionalAliasProblem, parseMcpToolsFilter, passwordVisibility,
+  reconnectAccounts, requiredAliasProblem, showAddSection, splitCatalog, toggleDisabledTool,
+  validEnvVarName, type ConnectorAppRow, type ConnectorMcpRow, type McpAuthoritySnapshot, type McpToolToggleInput,
+  type McpToolsPolicyInput,
 } from '../src/features/connectors/connector-logic';
 
 const app = (slug: string, name: string, phase: AppItem['phase'], extra: Partial<AppItem> = {}): AppItem => ({
@@ -532,5 +534,42 @@ for (const [code, pattern] of [
   assert.equal(r.result.ok, false);
   assert.match(r.result.message, /ほかのツール/);
 }
+
+// app reconnect target selection: only failed/expired/revoked/inactive; pending is in progress, not a warning target
+const accountRow = (id: string, status: ConnectorAccountRow['status'], extra: Partial<ConnectorAccountRow> = {}): ConnectorAccountRow => ({
+  connection_id: id, connector: 'notion', status, label: id, active: status === 'active',
+  created_at: '2026-12-09T00:00:00Z', updated_at: '2026-12-09T00:00:00Z', ...extra,
+});
+for (const status of ['failed', 'expired', 'revoked', 'inactive'] as const) {
+  assert.equal(accountNeedsReconnect(status), true, status);
+}
+for (const status of ['active', 'pending', null, undefined] as const) {
+  assert.equal(accountNeedsReconnect(status), false, String(status));
+}
+const reconnectable = [
+  accountRow('active-1', 'active'), accountRow('pending-1', 'pending'), accountRow('failed-1', 'failed'),
+  accountRow('expired-1', 'expired'), accountRow('revoked-1', 'revoked'), accountRow('inactive-1', 'inactive'),
+];
+assert.deepEqual(reconnectAccounts(reconnectable).map((a) => a.connection_id), ['failed-1', 'expired-1', 'revoked-1', 'inactive-1']);
+assert.deepEqual(reconnectAccounts([accountRow('pending-1', 'pending'), accountRow('active-1', 'active')]), []);
+
+// connect start options: first/add vs connect vs reconnect; an accountless reconnect still sends reconnect:true, no id
+assert.deepEqual(appConnectStartOptions({ kind: 'add', alias: 'work' }), { address: { alias: 'work' } });
+assert.deepEqual(appConnectStartOptions({ kind: 'connect' }), {});
+assert.deepEqual(appConnectStartOptions({ kind: 'reconnect', account: accountRow('failed-1', 'failed', { alias: 'work' }) }), {
+  reconnect: true, address: { connectionId: 'failed-1' },
+});
+assert.deepEqual(appConnectStartOptions({ kind: 'reconnect', account: null }), { reconnect: true });
+assert.equal('address' in appConnectStartOptions({ kind: 'reconnect', account: null }), false);
+assert.equal('reconnect' in appConnectStartOptions({ kind: 'connect' }), false);
+
+// MCP tool-off / delete copy names the connected launch profile, not every agent everywhere
+const mcpOff = mcpToolOffText('default');
+assert.ok(mcpOff.includes('接続先の起動プロファイル「default」'));
+assert.ok(!mcpOff.includes('どのエージェントも'));
+assert.ok(mcpOff.includes('次の会話から反映'));
+const mcpDel = mcpDeleteConfirmText('research');
+assert.ok(mcpDel.includes('プロファイル「research」'));
+assert.ok(!mcpDel.includes('どのエージェントも'));
 
 console.log('test-connector-ui: ok');
