@@ -32,6 +32,7 @@ import type { Who } from './chat-parts';
 import { conversationDraftKey, sideChatRows, type AgentConversation } from './conversation';
 import { mergeSideSearch, sideChatPreview, sideChatTitle, sideRowUnread, type SideSearchHit } from './sidebar-logic';
 import { drafts } from '../../storage/drafts-store';
+import { draftKey } from '../../storage/drafts-logic';
 
 /** The active side-chat list from the shell's useSessions({ archived: false, profile }). */
 export interface SidebarSessions {
@@ -101,8 +102,9 @@ export function AgentSidebar(props: AgentSidebarProps) {
   return mounted ? <Drawer {...props} progress={progress} /> : null;
 }
 
-function draftFor(key: string): boolean {
-  return !!drafts.open(key).read()?.text?.trim();
+function useDraftPreview(conversation: AgentConversation) {
+  const account = useAuthState();
+  return drafts.open(draftKey(account, conversationDraftKey(conversation))).read()?.text?.trim() ?? '';
 }
 
 function Drawer({
@@ -170,8 +172,9 @@ function Drawer({
   };
   const archiveRow = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
-    void sessions.setArchived(row.id, true);
-    AccessibilityInfo.announceForAccessibility('アーカイブしました');
+    void sessions.setArchived(row.id, true).then((ok) => {
+      if (ok) AccessibilityInfo.announceForAccessibility('アーカイブしました');
+    });
   };
   const askDelete = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
@@ -214,11 +217,11 @@ function Drawer({
     go(to)();
   };
 
-  const mainKey = conversationDraftKey({ kind: 'main', profile });
+  const mainDraft = !!useDraftPreview({ kind: 'main', profile });
+  const draftText = useDraftPreview(conversation);
   const mainCurrent = conversation.kind === 'main' && !archived;
-  const mainDraft = draftFor(mainKey);
   const mainQueued = mainCurrent ? queueCount : 0;
-  const mainRunning = mainCurrent ? activeRunning : false;
+  const mainRunning = mainCurrent ? activeRunning : sessions.rows.some((r) => canonical.includes(r.id) && r.running);
   const mainUnread = !mainCurrent && !!bot.row && unreadCount({ seen: local.seen }, bot.row) > 0;
   const mainPreview = stripPreviewMarkdown(bot.row?.canonical_session?.preview ?? '') || 'まだ会話はありません';
   const mainMeta = sideRowMeta({
@@ -226,10 +229,7 @@ function Drawer({
     time: '', current: mainCurrent,
   });
 
-  const draftRow = conversation.kind === 'draft' ? {
-    key: `draft:${conversation.draftId}`,
-    text: drafts.open(conversationDraftKey(conversation)).read()?.text?.trim() ?? '',
-  } : null;
+  const draftRow = conversation.kind === 'draft' ? { text: draftText } : null;
 
   const sideEmpty = (() => {
     if (draftRow || sideRows.length) return null;
@@ -368,7 +368,6 @@ function Drawer({
                   {sideRows.map((row) => {
                     const current = row.id === currentId && !archived;
                     const running = current ? (activeRunning || row.running) : row.running;
-                    const draftMark = draftFor(conversationDraftKey({ kind: 'session', profile, storedSessionId: row.id }));
                     const queued = current ? queueCount : 0;
                     const unread = sideRowUnread(local, profile, row, currentId);
                     return (
@@ -379,7 +378,6 @@ function Drawer({
                         current={current}
                         running={running}
                         queued={queued}
-                        draft={draftMark}
                         unread={unread}
                         onPress={go(() => onOpenSession(row.id, row.archived === true))}
                         onMenu={(anchor) => setMenu({ open: true, row, anchor })}
@@ -573,15 +571,13 @@ function MainRow({ current, meta, onPress }: {
   );
 }
 
-function SideRow({ row, profile, current, running, unread, archived, queued, draft, badge, onPress, onMenu, actions }: {
+function SideRow({ row, profile, current, running, unread, queued, badge, onPress, onMenu, actions }: {
   row: SessionSummary;
   profile: string;
   current?: boolean;
   running?: boolean;
   unread?: boolean;
-  archived?: boolean;
   queued?: number;
-  draft?: boolean;
   /** Show the small アーカイブ label (search results can mix archived and active chats). */
   badge?: boolean;
   onPress: () => void;
@@ -592,7 +588,7 @@ function SideRow({ row, profile, current, running, unread, archived, queued, dra
   const title = sideChatTitle(row);
   const preview = sideChatPreview(row) || (row.messageCount === 0 ? 'まだ会話はありません' : '');
   const time = relativeTime(row.lastActive);
-  const hasDraft = draft ?? draftFor(conversationDraftKey({ kind: 'session', profile, storedSessionId: row.id }));
+  const hasDraft = !!useDraftPreview({ kind: 'session', profile, storedSessionId: row.id });
   const meta = sideRowMeta({ preview, draft: hasDraft, queued, running, unread, time, current });
   const openMenu = () => ref.current?.measureInWindow((x, y, width, height) => onMenu?.({ x, y, width, height }));
   const label = [title, badge ? 'アーカイブ済み' : '', current ? '現在表示中' : '', meta.draft ? '下書き' : '',
@@ -650,7 +646,7 @@ function SearchResults({ query, hits, loading, error, connected, profile, mainCu
       {hits.map((hit) => hit.main
         ? <MainRow key="main" current={mainCurrent}
             meta={sideRowMeta({ ...mainRow, current: mainCurrent })} onPress={() => onOpen(hit)} />
-        : <SideRow key={`side:${hit.row.id}`} row={hit.row} profile={profile} current={false} archived={hit.archived}
+        : <SideRow key={`side:${hit.row.id}`} row={hit.row} profile={profile} current={false}
             running={hit.row.running} badge={hit.archived} onPress={() => onOpen(hit)} />)}
       {!hits.length && !loading ? (
         <Text style={{ paddingVertical: 22, paddingHorizontal: 16, textAlign: 'center', ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>
@@ -702,8 +698,12 @@ function ArchivedSection({ profile, archive, rows, currentId, onOpen, onRestored
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
   const restore = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
-    AccessibilityInfo.announceForAccessibility('履歴に戻しました');
-    void archive.setArchived(row.id, false).then((ok) => { if (ok) void onRestored(row.id); });
+    void archive.setArchived(row.id, false).then((ok) => {
+      if (ok) {
+        AccessibilityInfo.announceForAccessibility('履歴に戻しました');
+        void onRestored(row.id);
+      }
+    });
   };
   const askDelete = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
@@ -754,7 +754,7 @@ function ArchivedSection({ profile, archive, rows, currentId, onOpen, onRestored
   return (
     <View style={{ paddingBottom: 4 }}>
       {rows.map((row) => (
-        <SideRow key={row.id} row={row} profile={profile} archived current={row.id === currentId}
+        <SideRow key={row.id} row={row} profile={profile} current={row.id === currentId}
           onPress={() => onOpen(row.id)}
           onMenu={(anchor) => setMenu({ open: true, row, anchor })} actions={actions} />
       ))}

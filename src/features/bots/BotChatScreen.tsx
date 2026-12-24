@@ -53,7 +53,7 @@ import { useRestoredContext } from '../chat/hooks/useRestoredContext';
 import {
   chatHeaderLayout, chatSwipeExpansion, chatSwipeFade, findCountLabel, shouldCloseChatSwipe, withAlpha,
 } from '../chat/logic/chat-shell';
-import { ComposerMenu } from '../chat/thread/ComposerMenu';
+import { AttachMenu } from '../chat/thread/Attachments';
 import { FindActions, FindBar, type FindAction } from '../chat/thread/FindBar';
 import { PastRequestsSheet } from '../chat/thread/ThreadSearch';
 import { ContextIndicator } from '../chat/thread/ContextIndicator';
@@ -137,7 +137,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   const canonical = useMemo(() => (bot.row ? canonicalIds(bot.row) : []), [bot.row]);
   const sessions = useSessions({ archived: false, profile });
   const { refresh: refreshSessions } = sessions;
-  const sideRows = useMemo(() => sideChatRows(sessions.rows, canonical), [sessions.rows, canonical]);
+  // Keep pinned archive rows for read-only route resolution, never for active search results.
+  const knownSides = useMemo(() => sideChatRows(sessions.rows, canonical), [sessions.rows, canonical]);
+  const sideRows = useMemo(() => knownSides.filter((r) => !r.archived), [knownSides]);
   const local = useBotsLocal();
   const [initial] = useState<AgentConversation>(() => conversationFromParams(route.params));
   const [conversation, setConversation] = useState<AgentConversation>(initial);
@@ -160,8 +162,8 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   // An external route-param open by session id waits for its one archived lookup before mounting writable.
   const [checking, setChecking] = useState(initial.kind === 'session');
   const checkSeq = useRef(0);
-  const sideRowsRef = useRef(sideRows);
-  sideRowsRef.current = sideRows;
+  const sideRowsRef = useRef(knownSides);
+  sideRowsRef.current = knownSides;
 
   // Incoming route.params from outside (Bots menu, Inbox, deep link, Quick Send → main) switch conversation. Params
   // equal to the current conversation (including the echo of our own setParams) are a no-op. `lastRouteKey` is set
@@ -341,7 +343,7 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   }, [profile, sideRows]);
 
   // Side-chat read marks: when the open side chat's row/message count changes while focused, on blur and unmount.
-  const currentRow = conversation.kind === 'session' ? sideRows.find((r) => r.id === conversation.storedSessionId) : undefined;
+  const currentRow = conversation.kind === 'session' ? knownSides.find((r) => r.id === conversation.storedSessionId) : undefined;
   const currentSideId = currentRow?.id, currentSideCount = currentRow?.messageCount;
   useFocusEffect(useCallback(() => {
     if (!currentSideId || currentSideCount == null || archived) return;
@@ -354,8 +356,9 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
 
   const sideBadge = useMemo(() => otherSideChatActivity(local, profile, sideRows,
     conversation.kind === 'session' ? conversation.storedSessionId : undefined)
-    || (conversation.kind !== 'main' && !!bot.row && unreadCount({ seen: local.seen }, bot.row) > 0),
-  [local, profile, sideRows, conversation, bot.row]);
+    || (conversation.kind !== 'main' && (!!bot.row && unreadCount({ seen: local.seen }, bot.row) > 0
+      || sessions.rows.some((r) => canonical.includes(r.id) && r.running))),
+  [local, profile, sideRows, conversation, bot.row, sessions.rows, canonical]);
   const shellLook = useMemo(() => agentLook(bot.row ?? { name: profile, path: '' }, bot.meta), [bot.row, bot.meta, profile]);
   const sideTitle = currentRow ? (currentRow.title.trim() || currentRow.preview.trim() || undefined) : undefined;
 
@@ -526,7 +529,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
-  const [listViewportH, setListViewportH] = useState(0);
   const room = dockH + 8 + dockBottom;
   const [composerFocused, setComposerFocused] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -971,7 +973,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       case 'approval.request': case 'clarify.request':
         if (p.prompt_id) {
           const card: Prompt = { kind: e.type === 'approval.request' ? 'approval' : 'clarify', prompt_id: p.prompt_id,
-            execution_generation: p.execution_generation ?? e.execution_generation ?? 0, choices: Array.isArray(p.choices) ? p.choices : [],
+            execution_generation: p.execution_generation ?? e.execution_generation ?? 0,
+            // Legacy approval events omit choices; as in Inbox, never infer broader scopes.
+            choices: Array.isArray(p.choices) ? p.choices : e.type === 'approval.request' && p.choices == null ? ['once', 'deny'] : [],
             command: p.command, description: p.description, question: p.question, multi_select: p.multi_select };
           setCards((cs) => [...cs.filter((c) => c.prompt_id !== card.prompt_id), card]);
         }
@@ -1152,46 +1156,25 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const authorize = useStepUp(profile, client);
   const respond = useCallback(async (card: Prompt, value: string): Promise<boolean> => {
     const id = sid.current;
-    if (!id) return false;
+    if (!id || !writable) return false;
     const approval = card.kind === 'approval';
-    const current = () => (alive.current && sid.current === id
-      ? cardsRef.current.find((c) => c.prompt_id === card.prompt_id && c.kind === card.kind
-        && c.execution_generation === card.execution_generation)
-      : undefined);
-    const stillCurrent = (choice?: string) => {
-      const live = current();
-      if (!live) return false;
-      return !approval || choice === undefined || approvalChoiceAllowed(live.choices, choice);
-    };
     if (approval && !approvalChoiceAllowed(card.choices, value)) return false;
-    if (!stillCurrent(value)) {
-      toast('この依頼は、すでに対応済みでした');
-      return false;
-    }
-    // 常に: both the hold and the confirm dialog pass through this check, and the card must still be the same
-    // pending prompt before and after the step-up prompt.
+    // A replacement prompt must never inherit a previous hold or device authorization.
+    const stillCurrent = () => alive.current && navigation.isFocused() && id === sid.current && cardsRef.current.includes(card);
+    if (!stillCurrent()) return false;
     if (approval && value === 'always') {
-      const ok = await authorize('ツールの実行を常に許可する', () => stillCurrent(value));
-      if (!ok) return false;
-      if (!stillCurrent(value)) {
-        toast('この依頼は、すでに対応済みでした');
-        return false;
-      }
-    }
-    if (!stillCurrent(value)) {
-      toast('この依頼は、すでに対応済みでした');
-      return false;
+      if (!await authorize('ツールの実行を常に許可する', stillCurrent) || !stillCurrent()) return false;
     }
     try {
       await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
         execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
-      if (sid.current === id) setCards((cs) => cs.filter((c) => c.prompt_id !== card.prompt_id));
+      if (sid.current === id) setCards((cs) => cs.filter((c) => c !== card));
       return true;
     } catch (e) {
       toast(sendError(e));
       return false;
     }
-  }, [client, profile, toast, authorize]);
+  }, [client, profile, toast, authorize, writable, navigation]);
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
@@ -1538,21 +1521,11 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [query, data]);
   const pos = Math.min(hit, hits.length - 1), index = hits[pos], highlight = data[index]?.key;
   const retryScroll = useRef<ReturnType<typeof setTimeout>>(undefined), retries = useRef(0);
-  // Centre a hit in the clear area above the measured dock / find actions (the list is inverted, so a larger
-  // viewPosition moves the row higher up), keeping it visible even with a narrow screen and the keyboard open.
-  const searchHitViewPosition = (() => {
-    if (!search || listViewportH <= 0) return 0.5;
-    const reserved = Math.min(room, Math.max(0, listViewportH - 48));
-    const rowHeight = 80;
-    const clear = Math.max(0, listViewportH - reserved);
-    const bottom = reserved + Math.max(0, (clear - rowHeight) / 2);
-    return Math.max(0, Math.min(1, bottom / Math.max(1, listViewportH - rowHeight)));
-  })();
   useEffect(() => {
     retries.current = 0;
-    if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: searchHitViewPosition, animated: false });
+    if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
     return () => clearTimeout(retryScroll.current);
-  }, [index, highlight, searchHitViewPosition]);
+  }, [index, highlight, search, room]);
   const closeSearch = useCallback(() => {
     setSearch(false); setQuery(''); setHit(0); setPastOpen(false);
   }, []);
@@ -1870,13 +1843,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           <FlatList
             ref={list} inverted showsVerticalScrollIndicator={false}
             {...reading.props}
-            onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
+            // Search scrolls to the centre of the visible area, excluding both the keyboard and action card.
+            style={search ? { marginBottom: room } : undefined}
             onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
               if (reading.onFailed({ index: missed, averageItemLength })) return;
               if (missed !== index || retries.current++ >= 4) return;
               list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
               clearTimeout(retryScroll.current);
-              retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: searchHitViewPosition, animated: false }), 100);
+              retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
             }}
             data={data}
             keyExtractor={(x) => x.key}
@@ -1887,7 +1861,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             // inverted: paddingTop is the room above the dock, paddingBottom the room under the header
-            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: room, paddingBottom: bottomPad }}
+            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: search ? 0 : room, paddingBottom: bottomPad }}
             ListFooterComponent={older ? <View style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View> : undefined}
           />
         ) : phase === 'ready' ? (
@@ -2084,7 +2058,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()}
         title={conversationTitle} subtitle={bot.name} model={modelLabel} accentColor={look.color}
         onChangeModel={writable ? changeModelFromSheet : undefined} onSearchInConversation={openSearchFromSheet} />
-      <ComposerMenu anchor={draft.anchor} visible={draft.menu && !edit && !search} bottom={dockBottom + dockH - 2}
+      <AttachMenu anchor={draft.anchor} visible={draft.menu && !edit && !search} bottom={dockBottom + dockH - 2}
         onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)}
         onCommand={() => {
           setFocusRequest((n) => n + 1);

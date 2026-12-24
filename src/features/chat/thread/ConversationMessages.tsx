@@ -1,7 +1,7 @@
 // Ink / paper message parts for the Agent conversation (#229 Phase 5a): the ink user bubble (tap and long-press
 // actions, failed-send retry), the Bot turn (folded progress with real transcript tools, Markdown answer, preview
 // cards, footer copy / regenerate / branch) and the standalone transcript steps row.
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import type { Attachment } from '../logic/attachments';
@@ -42,7 +42,6 @@ export function InkUserBubble({ text, attachments, highlighted, problem, canRetr
 }) {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
-  const long = useRef(false);
   const maxWidth = Math.min(420, Math.max(220, Math.round(width * 0.86) - 40));
   const bubbleStyle = {
     alignSelf: 'flex-end' as const,
@@ -55,27 +54,24 @@ export function InkUserBubble({ text, attachments, highlighted, problem, canRetr
     ...(highlighted ? { boxShadow: `0 0 0 2px ${theme.blue}` } : null),
   };
   const hasText = text.trim() !== '';
-  const bubble = hasText ? (
-    <View style={bubbleStyle}>
-      <Text selectable={!onOpenActions}
-        style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.invfg }}>{text}</Text>
-    </View>
-  ) : null;
-  const interactive = hasText && onOpenActions ? (
+  const words = <Text selectable={!onOpenActions} style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.invfg }}>{text}</Text>;
+  const bubble = !hasText ? null : onOpenActions ? (
     <Tap accessibilityRole="button" accessibilityLabel={text}
       accessibilityHint="タップまたは長押しで、修正して再送・分岐・コピーを開く"
       haptic="light"
-      onPressIn={() => { long.current = false; }}
-      onLongPress={() => { long.current = true; onOpenActions(); }}
-      onPress={() => { if (!long.current) onOpenActions(); }}
-      style={bubbleStyle}>
-      <Text selectable={false} style={{ ...fontStyle(), fontSize: 16, lineHeight: 26, color: theme.invfg }}>{text}</Text>
+      onLongPress={onOpenActions} onPress={onOpenActions} style={bubbleStyle}>
+      {words}
     </Tap>
-  ) : bubble;
+  ) : <View style={bubbleStyle}>{words}</View>;
   const body = (
     <View style={{ alignSelf: 'flex-end', maxWidth: '100%', alignItems: 'flex-end', gap: 6 }}>
       {attachments?.length ? <MessageAttachments items={attachments} onLongPress={onOpenActions} /> : null}
-      {interactive}
+      {bubble}
+      {!hasText && onOpenActions && attachments?.length ? (
+        <Tap accessibilityLabel="添付した発言の操作" onPress={onOpenActions} style={HIT}>
+          <ChatIcon name="ellipsis" size={19} color={theme.fg2} />
+        </Tap>
+      ) : null}
     </View>
   );
   if (!problem) return body;
@@ -149,11 +145,7 @@ function TurnSteps({ progress, steps, profile, sessionId, onOpenTool }: {
   const { theme } = useTheme();
   const [open, setOpen] = useState(!!progress?.hit);
   useEffect(() => { if (progress?.hit) setOpen(true); }, [progress?.hit]);
-  const count = steps.length > 0 ? steps.length
-    : Number(/途中経過\s*(\d+)件/.exec(progress?.label ?? '')?.[1] ?? (progress?.text ? 1 : 0));
-  const prefix = progress?.label && progress.label.includes('途中経過')
-    ? progress.label.slice(0, progress.label.indexOf('途中経過')) : '';
-  const label = `${prefix}途中経過 ${count}件`;
+  const label = steps.length ? `途中経過 ${steps.length}件` : progress?.label ?? '途中経過';
   return (
     <View style={{ marginBottom: 2 }}>
       <Tap accessibilityRole="button" accessibilityLabel={`${label}、${open ? '閉じる' : '開く'}`}
@@ -162,7 +154,7 @@ function TurnSteps({ progress, steps, profile, sessionId, onOpenTool }: {
         <View style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}>
           <ChatIcon name="chevron-right" size={15} strokeWidth={2.8} color={theme.fg2} />
         </View>
-        <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2, ...(prefix ? TABULAR_NUMS : null) }}>{label}</Text>
+        <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2, ...TABULAR_NUMS }}>{label}</Text>
       </Tap>
       {open ? (
         <View style={{ gap: 2, paddingTop: 2, paddingBottom: 2 }}>

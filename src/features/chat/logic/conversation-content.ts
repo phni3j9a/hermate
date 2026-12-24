@@ -19,12 +19,10 @@ export const APPROVAL_SCOPE_LABELS = {
 export type ApprovalScope = keyof typeof APPROVAL_SCOPE_LABELS;
 
 const SCOPES: readonly ApprovalScope[] = ['once', 'session', 'always'];
-/** The approvals tool always offers at least these two when a broken card omits `choices`. */
-const FALLBACK_CHOICES = ['once', 'deny'] as const;
 
 /** Only choices the server offered may be shown or sent; unknown values are ignored. */
 export function offeredApprovalChoices(choices?: readonly string[] | null): string[] {
-  const raw = Array.isArray(choices) && choices.length ? choices : FALLBACK_CHOICES;
+  const raw = Array.isArray(choices) ? choices : [];
   return raw.filter((c): c is string =>
     typeof c === 'string' && (c === 'deny' || (SCOPES as readonly string[]).includes(c)));
 }
@@ -41,8 +39,7 @@ export function approvalAllowsDeny(choices?: readonly string[] | null): boolean 
 
 /** Initial scope: 今回だけ when offered, else the first offered allow scope, else none. */
 export function defaultApprovalScope(choices?: readonly string[] | null): ApprovalScope | undefined {
-  const scopes = approvalScopes(choices);
-  return scopes.includes('once') ? 'once' : scopes[0];
+  return approvalScopes(choices)[0];
 }
 
 /** An outgoing approval answer must be one the prompt still offers. */

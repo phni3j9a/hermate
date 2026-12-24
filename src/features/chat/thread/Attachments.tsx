@@ -49,7 +49,7 @@ export function MicButton({ disabled, muted, onPress }: { disabled?: boolean; mu
 }
 
 /** [[popover]] at left 12, `bottom` px above the screen's foot; a clear veil behind it closes it. */
-export function AttachMenu({ visible, anchor, bottom, onClose, onPick }: {
+export function AttachMenu({ visible, anchor, bottom, onClose, onPick, onCommand }: {
   visible: boolean;
   /** Fallback placement (callers without an anchor, e.g. BotChat): the menu's foot this far above the screen's foot. */
   bottom: number;
@@ -57,6 +57,7 @@ export function AttachMenu({ visible, anchor, bottom, onClose, onPick }: {
   anchor?: PopoverAnchor;
   onClose: () => void;
   onPick: (source: PickSource) => void;
+  onCommand?: () => void;
 }) {
   const { height } = useWindowDimensions();
   const pick = (s: PickSource) => () => {
@@ -71,6 +72,7 @@ export function AttachMenu({ visible, anchor, bottom, onClose, onPick }: {
         <PopRow icon="image" label="写真を選ぶ" onPress={pick('library')} />
         <PopRow icon="camera" label="カメラで撮る" onPress={pick('camera')} />
         <PopRow icon="paperclip" label="ファイルを選ぶ" onPress={pick('file')} />
+        {onCommand && <PopRow icon="terminal" label="コマンドを使う" onPress={() => { onClose(); onCommand(); }} />}
       </View>
     </FloatingPopover>
   );

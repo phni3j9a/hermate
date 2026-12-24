@@ -46,9 +46,6 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
   const pressScope = useRef<ApprovalScope | undefined>(undefined);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const cardKey = [
-    card.prompt_id, card.execution_generation, (card.choices ?? []).join(','), card.command ?? '', card.description ?? '',
-  ].join('|');
 
   const resetHold = useCallback(() => {
     holdActive.current = false;
@@ -107,7 +104,7 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
     };
   }, [fill]);
 
-  // A different prompt, generation or choice set owns this card now: cancel any hold / dialog and reset.
+  // A replacement event or reconnect must cancel any hold or confirmation, even for the same prompt id.
   useEffect(() => {
     resetHold();
     lock.current = false;
@@ -115,9 +112,8 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
     setBusy(false);
     setConfirmOpen(false);
     setConfirmScope(undefined);
-    const next = approvalScopes(card.choices);
-    setScope((prev) => (prev && next.includes(prev) ? prev : defaultApprovalScope(card.choices)));
-  }, [cardKey, resetHold]);
+    setScope(defaultApprovalScope(card.choices));
+  }, [card, resetHold]);
 
   // Leaving the app mid-hold must not approve when the timer wakes up.
   useEffect(() => {
@@ -246,8 +242,8 @@ export function ApprovalPromptCard({ card, accentColor, onAnswer }: {
               accessibilityRole="button"
               accessibilityLabel="長押しで許可"
               accessibilityHint="押し続けると許可します。長押しできない場合は「長押しせずに許可する」を使ってください"
-              accessibilityState={{ disabled: disabled || !canAllow, busy }}
-              disabled={disabled || !canAllow}
+              accessibilityState={{ disabled: busy, busy }}
+              disabled={busy}
               onPressIn={startHold}
               onPressOut={cancelHold}
               onLayout={(e) => setHoldWidth(e.nativeEvent.layout.width)}
@@ -315,9 +311,7 @@ export function ClarifyPromptCard({ card, whoName, accentColor, onAnswer }: {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const alive = useRef(true);
-  const cardKey = [
-    card.prompt_id, card.execution_generation, card.question ?? '', (card.choices ?? []).join(','), multi ? 'multi' : 'single',
-  ].join('|');
+  const cardKey = JSON.stringify([card.prompt_id, card.execution_generation, card.question, card.choices, multi]);
   const answer = clarifyAnswerValue(card.choices, picked, other, multi);
 
   useEffect(() => {

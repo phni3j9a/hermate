@@ -1,11 +1,11 @@
 // Pure view helpers for the model picker (#229 Phase 5a): scope wording (conversation / Agent default / app
 // default), search, favourites at the top, provider sections behind 「ほかの N 件を表示」, supported 思考の深さ
 // pills and 「既定に合わせる」 reset targets. No React Native imports (bun poc/test-model-picker.ts).
-import type { ModelOptionProvider, ModelOptionsResult } from '../../../hermes/vendor/gateway-contract.generated';
+import type { ModelOptionProvider } from '../../../hermes/vendor/gateway-contract.generated';
 import { matchesQuery } from '../../../hermes/connectors/connectors-format';
 import type { ReasoningLevel } from '../../../storage/prefs-store';
-import { effortLabels, toHermesEffort } from './api';
-import { clampEffortToModel, modelEfforts } from './effort';
+import { effortLabels, shortModelName, toHermesEffort } from './api';
+import { clampEffortToModel } from './effort';
 import {
   partitionProviderModels, sortModelsNewestFirst, sortProviders, usableModels,
   type ModelCuration, type PopoverItem,
@@ -54,8 +54,6 @@ export function pickerScopeCopy(
   };
 }
 
-export const shortModelId = (model: string) => model.split('/').pop() || model;
-
 export function locateModelChoice(
   providers: readonly ModelOptionProvider[],
   model?: string | null,
@@ -80,7 +78,7 @@ export function modelHitsQuery(
   providerName?: string | null,
   providerSlug?: string | null,
 ): boolean {
-  return matchesQuery(query, model, shortModelId(model), providerName, providerSlug);
+  return matchesQuery(query, model, shortModelName(model), providerName, providerSlug);
 }
 
 export interface PickerGroup {
@@ -152,23 +150,6 @@ export function buildPickerView(input: {
 export interface EffortPill {
   level: ReasoningLevel;
   label: string;
-}
-
-export function effortPills(
-  o: ModelOptionsResult,
-  model?: string | null,
-  provider?: string | null,
-): EffortPill[] {
-  return modelEfforts(o, model, provider).map((level) => ({ level, label: effortLabels[toHermesEffort(level)] }));
-}
-
-export function displayEffort(
-  current: ReasoningLevel | null,
-  allowed: readonly ReasoningLevel[],
-  model?: string | null,
-): ReasoningLevel | null {
-  if (!current || !allowed.length) return null;
-  return clampEffortToModel(current, allowed, model);
 }
 
 export type EffortState =

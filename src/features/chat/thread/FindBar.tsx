@@ -99,37 +99,21 @@ export function FindActions({ actions, collapsible = false }: { actions: readonl
   }, [collapsible]);
   if (!actions.length) return null;
   const card = { borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elev2, padding: 8 } as const;
-  if (collapsible && !expanded) {
-    return (
-      <View accessibilityLabel="会話内検索の操作" style={card}>
-        <PressableRow
-          accessibilityRole="button"
-          accessibilityLabel="検索の操作を開く"
-          accessibilityState={{ expanded: false }}
-          onPress={() => setExpanded(true)}
-          style={{ minHeight: 44, paddingVertical: 4, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}
-        >
-          <Icon name="chevron-down" size={19} strokeWidth={2.1} color={theme.fg} />
-          <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>検索の操作</Text>
-        </PressableRow>
-      </View>
-    );
-  }
   return (
     <View accessibilityLabel="会話内検索の操作" style={card}>
       {collapsible ? (
         <PressableRow
           accessibilityRole="button"
-          accessibilityLabel="検索の操作を折り畳む"
-          accessibilityState={{ expanded: true }}
-          onPress={() => setExpanded(false)}
+          accessibilityLabel={expanded ? '検索の操作を折り畳む' : '検索の操作を開く'}
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((open) => !open)}
           style={{ minHeight: 44, paddingVertical: 4, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}
         >
-          <Icon name="chevron-up" size={19} strokeWidth={2.1} color={theme.fg} />
+          <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={19} strokeWidth={2.1} color={theme.fg} />
           <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>検索の操作</Text>
         </PressableRow>
       ) : null}
-      {actions.map((action) => {
+      {(!collapsible || expanded) && actions.map((action) => {
         const off = !!action.disabled || !!action.busy;
         return (
           <PressableRow
@@ -149,4 +133,3 @@ export function FindActions({ actions, collapsible = false }: { actions: readonl
     </View>
   );
 }
-

@@ -1,9 +1,9 @@
 // bun poc/test-model-picker.ts — pure helpers for the Phase 5a model picker: scope copy, favourites/search,
 // provider partitions behind 「ほかの N 件を表示」, supported 思考の深さ pills and 「既定に合わせる」 checks.
 import assert from 'node:assert/strict';
-import type { ModelOptionProvider, ModelOptionsResult } from '../src/hermes/vendor/gateway-contract.generated';
+import type { ModelOptionProvider } from '../src/hermes/vendor/gateway-contract.generated';
 import {
-  buildPickerView, checkResetTarget, displayEffort, effortPills, locateModelChoice, pickerScopeCopy,
+  buildPickerView, checkResetTarget, locateModelChoice, pickerScopeCopy,
   resolveEffortState, sameModelChoice,
 } from '../src/features/chat/logic/model-picker';
 import {
@@ -104,20 +104,6 @@ assert.equal(noHit.emptySearch, true);
 assert.equal(buildPickerView({ providers, prefs, query: '  ' }).emptySearch, false);
 
 // ---- 思考の深さ: only the levels the effective model takes ----
-const options: ModelOptionsResult = {
-  model: 'gpt-6-astra', provider: 'codex',
-  providers: [
-    { slug: 'codex', name: 'Codex', models: ['gpt-6-astra', 'claude-opus-4-6'],
-      capabilities: { 'gpt-6-astra': { fast: true, reasoning: true }, 'claude-opus-4-6': { fast: false, reasoning: false } } },
-  ],
-};
-assert.deepEqual(effortPills(options, 'gpt-6-astra', 'codex').map((p) => [p.level, p.label]), [
-  ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '特高'], ['max', '最大'],
-]);
-assert.deepEqual(effortPills(options, 'claude-opus-4-6', 'codex'), []);
-assert.equal(displayEffort('xhigh', ['low', 'high', 'max'], 'gpt-6-astra'), 'high');
-assert.equal(displayEffort('off', [], 'gpt-6-astra'), null);
-
 const effortBase = {
   scope: 'bot' as const, connected: true, hasSession: true, loading: false, error: null as unknown,
   current: 'medium' as const, allowed: ['low', 'medium', 'high'] as const, model: 'gpt-6-astra',

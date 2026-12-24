@@ -20,10 +20,12 @@ assert.equal(approvalAllowsDeny(['once', 'deny']), true);
 assert.deepEqual(approvalScopes(['session', 'always']), ['session', 'always']);
 assert.equal(defaultApprovalScope(['session', 'always']), 'session');
 assert.equal(approvalAllowsDeny(['session', 'always']), false);
-// a broken card with no choices keeps the restricted legacy fallback (never invents session / always)
-assert.deepEqual(approvalScopes([]), ['once']);
-assert.equal(defaultApprovalScope([]), 'once');
-assert.equal(approvalAllowsDeny([]), true);
+// Do not turn an explicitly empty or malformed approval into permission.
+assert.deepEqual(approvalScopes([]), []);
+assert.equal(defaultApprovalScope([]), undefined);
+assert.equal(approvalAllowsDeny([]), false);
+assert.equal(approvalChoiceAllowed(undefined, 'once'), false);
+assert.equal(approvalChoiceAllowed([], 'once'), false);
 assert.deepEqual(approvalScopes(['deny']), []);
 assert.equal(defaultApprovalScope(['deny']), undefined);
 assert.equal(approvalAllowsDeny(['deny']), true);
