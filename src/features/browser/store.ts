@@ -37,16 +37,29 @@ export type BrowserTab = Readonly<NavigationState & {
   lastUsedAt: number;
 }>;
 
+export type BrowserChatView = 'pill' | 'dock';
+
+export interface BrowserPreview {
+  sessionId: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export interface BrowserSnapshot {
   readonly tabs: readonly BrowserTab[];
   readonly activeTabBySession: ReadonlyMap<string, string>;
+  readonly chatViews: ReadonlyMap<string, BrowserChatView>;
   readonly shownSessionId: string | null;
+  readonly sheetSessionId: string | null;
+  readonly preview: BrowserPreview | null;
   readonly acting: ReadonlyMap<string, string>;
   readonly actPaused: ReadonlySet<string>;
   readonly notice: ReadonlyMap<string, string>;
 }
 
-const empty = (): BrowserSnapshot => ({ tabs: [], activeTabBySession: new Map(), shownSessionId: null,
+const empty = (): BrowserSnapshot => ({ tabs: [], activeTabBySession: new Map(), chatViews: new Map(), shownSessionId: null, sheetSessionId: null, preview: null,
   notice: new Map(), acting: new Map(), actPaused: new Set() });
 let nextId = 0; // Never reuse a mounted WebView's key, even across accounts.
 
@@ -60,8 +73,13 @@ function without(state: BrowserSnapshot, remove: (tab: BrowserTab) => boolean): 
     if (fallback) active.set(sessionId, fallback.id);
     else active.delete(sessionId);
   }
+  const chatViews = new Map(state.chatViews);
+  for (const sessionId of chatViews.keys()) {
+    if (!active.has(sessionId)) chatViews.delete(sessionId);
+  }
   const shown = state.shownSessionId;
-  return { ...state, tabs, activeTabBySession: active, shownSessionId: shown && active.has(shown) ? shown : null };
+  const preview = state.preview && active.has(state.preview.sessionId) ? state.preview : null;
+  return { ...state, tabs, activeTabBySession: active, chatViews, preview, shownSessionId: shown && active.has(shown) ? shown : null };
 }
 
 export class BrowserStore {
@@ -96,6 +114,7 @@ export class BrowserStore {
       if (remaining) this.presence.set(sessionId, remaining);
       else {
         this.presence.delete(sessionId);
+        if (this.state.sheetSessionId === sessionId) this.showTabs(null);
         // Wake pending reads and acts before the chat's passive session.detach cleanup.
         for (const listener of this.listeners) listener();
       }
@@ -219,10 +238,44 @@ export class BrowserStore {
     const active = new Map(this.state.activeTabBySession).set(tab.sessionId, tabId);
     this.update({ ...this.state, activeTabBySession: active, tabs: this.touch(tabId) });
   }
+  /** Chat browser target: collapsed ink pill by default, expanded PIP dock when requested. */
+  chatView(sessionId: string): BrowserChatView {
+    return this.state.chatViews.get(sessionId) ?? 'pill';
+  }
+  expandChat(sessionId: string) {
+    if (!this.state.activeTabBySession.has(sessionId)) return;
+    this.setChatView(sessionId, 'dock');
+  }
+  minimizeChat(sessionId: string) {
+    if (!this.state.activeTabBySession.has(sessionId)) return;
+    this.setChatView(sessionId, 'pill');
+  }
+  private setChatView(sessionId: string, view: BrowserChatView) {
+    if (this.chatView(sessionId) === view) return;
+    const chatViews = new Map(this.state.chatViews);
+    if (view === 'pill') chatViews.delete(sessionId);
+    else chatViews.set(sessionId, view);
+    this.update({ ...this.state, chatViews });
+  }
+  // The last tab may be closed while the sheet remains open. Explicit dismissal, blur
+  // and account changes must also close the empty sheet and discard the URL field.
+  showTabs(sessionId: string | null) {
+    if (sessionId && sessionId !== this.state.shownSessionId) return;
+    this.update({ ...this.state, sheetSessionId: sessionId });
+  }
+  setPreview(sessionId: string, rect: Omit<BrowserPreview, 'sessionId'> | null) {
+    const current = this.state.preview;
+    if (rect) {
+      if (this.chatView(sessionId) !== 'dock' || rect.width <= 0 || rect.height <= 0) return;
+      if (current?.sessionId === sessionId && current.left === rect.left && current.top === rect.top &&
+          current.width === rect.width && current.height === rect.height) return;
+    } else if (current?.sessionId !== sessionId) return;
+    this.update({ ...this.state, preview: rect && { sessionId, ...rect } });
+  }
   show(sessionId: string | null) {
     const id = sessionId && this.state.activeTabBySession.get(sessionId);
     if (sessionId !== null && !id) return;
-    this.update({ ...this.state, shownSessionId: sessionId, tabs: id ? this.touch(id) : this.state.tabs });
+    this.update({ ...this.state, shownSessionId: sessionId, sheetSessionId: null, tabs: id ? this.touch(id) : this.state.tabs });
   }
   patchTab(tabId: string, patch: Partial<NavigationState>) {
     const tab = this.state.tabs.find(t => t.id === tabId);

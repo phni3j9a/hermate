@@ -11,14 +11,28 @@ export interface LivePanelState {
 }
 
 export const AUTO_OPEN_COOLDOWN_MS = 60_000;
-/** Dock card: 44 header + 180 surface = 224 dp (a you-mode footer adds LIVE_DOCK_FOOTER_HEIGHT below the surface). */
+/** Original dock geometry for callers using the boolean footer contract. */
 export const LIVE_DOCK_HEIGHT = 224;
-/** You-mode dock footer row (hand back / finish), keep in sync with BotLivePanel's footer row height. */
 export const LIVE_DOCK_FOOTER_HEIGHT = 48;
-/** Actual dock card height for the current footer state. */
-export function liveDockHeight(footer: boolean): number {
-  return LIVE_DOCK_HEIGHT + (footer ? LIVE_DOCK_FOOTER_HEIGHT : 0);
+export const PIP_HEIGHT = 110;
+export const PANEL_GAP = 8;
+
+// The chat passes this hint through to its layout helpers. Boolean hints still describe the original dock.
+export type DockHint = boolean | 'pip' | 'pip-and-pill' | 'two-pips';
+export function liveDockHeight(hint: DockHint): number {
+  if (hint === 'pip') return PIP_HEIGHT;
+  if (hint === 'pip-and-pill') return PIP_HEIGHT + PANEL_GAP + LIVE_PILL_HEIGHT;
+  if (hint === 'two-pips') return 2 * PIP_HEIGHT + PANEL_GAP;
+  return LIVE_DOCK_HEIGHT + (hint ? LIVE_DOCK_FOOTER_HEIGHT : 0);
 }
+
+export function chatPanelLayout(screen: LiveView | null, browser: 'pill' | 'dock' | null): { view: LiveView | null; hint: DockHint } {
+  const view = screen === 'full' ? 'full' : screen === 'dock' || browser === 'dock' ? 'dock' : screen ?? browser;
+  const hint: DockHint = screen === 'dock' && browser === 'dock' ? 'two-pips'
+    : screen && browser && view === 'dock' ? 'pip-and-pill' : 'pip';
+  return { view, hint };
+}
+
 /** Pill hit target (36 dp visual pill centered in a 44 dp tap row). */
 export const LIVE_PILL_HEIGHT = 44;
 /** Gap between the live panel bottom and the chat list's top edge (date separator). */
@@ -54,15 +68,14 @@ export function liveDockSuppressed(input: {
   keyboard: number;
   panelTop: number;
   composerTop: number;
-  /** Whether the dock currently shows the you-mode footer row (see BotLiveSummary.dockFooter). */
-  dockFooter?: boolean;
+  dockFooter?: DockHint;
 }): boolean {
   if (input.slashCompletions) return true;
-  return input.composerFocused && input.keyboard > 0 && input.composerTop - input.panelTop < liveDockHeight(!!input.dockFooter);
+  return input.composerFocused && input.keyboard > 0 && input.composerTop - input.panelTop < liveDockHeight(input.dockFooter ?? false);
 }
 
 /** Visual top inset for the inverted chat list: clears the live pill/dock and leaves a margin under it. */
-export function livePanelInset(panelTop: number, view: LiveView | null, dockFooter = false): number | null {
+export function livePanelInset(panelTop: number, view: LiveView | null, dockFooter: DockHint = false): number | null {
   if (view === 'dock') return panelTop + liveDockHeight(dockFooter) + LIVE_DOCK_CLEARANCE + LIVE_PANEL_MARGIN;
   if (view === 'pill') return panelTop + LIVE_PILL_HEIGHT + LIVE_PANEL_MARGIN;
   return null;

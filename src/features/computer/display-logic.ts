@@ -42,6 +42,26 @@ export function splitLabel(label: string): { head: string; tail?: string } {
   return cut < 0 ? { head: label } : { head: label.slice(0, cut), tail: label.slice(cut + 3) };
 }
 
+/** Short live headline used by the PIP card and the full-screen header. */
+export function displayStatusLine(input: { botName: string; status?: DisplayStatus; mode?: string; live: boolean; lost: string; restricted: boolean }): string {
+  const { botName, status, mode, live, lost, restricted } = input;
+  if (mode === 'unavailable') return '画面を利用できません';
+  if (lost) return '接続が切れています';
+  if (restricted && status?.running) return '画面は起動中です';
+  if (mode === 'off') return '画面はオフです';
+  if (!live) return '接続しています…';
+  if (mode === 'you') return '手動で操作中';
+  if (mode === 'other-human') return 'ほかの人が操作中';
+  return `${botName}が操作中`;
+}
+
+/** JS injected into the RFB page: 2× at the viewport centre (existing global `window.zoom`), or reset to 1×. */
+export function displayZoomScript(zoomed: boolean): string {
+  if (!zoomed) return 'screenZoomReset?.()';
+  const center = '{x:window.innerWidth/2,y:window.innerHeight/2}';
+  return `zoom?.(2,${center},${center})`;
+}
+
 export type RfbEvent =
   | { kind: 'zoom'; scale: number }
   | { kind: 'modifiers'; ctrl: boolean; alt: boolean }

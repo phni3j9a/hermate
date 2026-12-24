@@ -45,7 +45,8 @@ export function Trackpad({ viewer, height }: { viewer: DisplayViewer; height: nu
     onFinalize: () => finish(true),
   });
   if (!enabled) return null;
-  return <View style={{ height, borderRadius: 18, backgroundColor: theme.fill, overflow: 'hidden', boxShadow: theme.elevSoft }}>
+  const padText = theme.dark ? theme.fg : theme.invfg;
+  return <View style={{ height, borderRadius: 26, backgroundColor: theme.dark ? theme.fill2 : theme.inv, overflow: 'hidden', boxShadow: theme.elevSoft }}>
     <GestureDetector gesture={pan}>
       <View accessible accessibilityLabel="トラックパッド" accessibilityHint="指で移動、タップで左クリック、長押しでドラッグ、2本指でスクロール"
         accessibilityActions={[{ name: 'scrollUp', label: '上にスクロール' }, { name: 'scrollDown', label: '下にスクロール' }]}
@@ -54,11 +55,11 @@ export function Trackpad({ viewer, height }: { viewer: DisplayViewer; height: nu
         }}
         style={{ height: height - 44, justifyContent: 'center', alignItems: 'center', gap: 4 }}>
         <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Touchpad size={18} color={theme.fg} />
-          <Text style={{ ...fontStyle('600'), fontSize: 14, color: theme.fg }}>トラックパッド</Text>
+          <Touchpad size={18} color={padText} />
+          <Text style={{ ...fontStyle('600'), fontSize: 14, color: padText }}>ドラッグでカーソルを移動</Text>
         </View>
-        <Text pointerEvents="none" numberOfLines={1} adjustsFontSizeToFit style={{ ...fontStyle(), fontSize: 12, color: theme.fg2 }}>
-          長押しでドラッグ · 2本指でスクロール
+        <Text pointerEvents="none" numberOfLines={1} adjustsFontSizeToFit style={{ ...fontStyle(), fontSize: 12, color: padText }}>
+          タップで左クリック · 長押しでドラッグ · 2本指でスクロール
         </Text>
       </View>
     </GestureDetector>
