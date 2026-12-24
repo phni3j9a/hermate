@@ -115,9 +115,90 @@ export class Mate {
     return this.world && this.world.dark.t ? this.night : this.day;
   }
 
+  /** Set the day/night colour pair; returns true when it changed (tint settles in update). */
+  setColors(dayHex?: string, nightHex?: string): boolean {
+    if (dayHex === undefined && nightHex === undefined) return false;
+    const day = dayHex !== undefined ? rgbOf(dayHex) : this.day;
+    const night = nightHex !== undefined ? rgbOf(nightHex) : (dayHex !== undefined ? rgbOf(dayHex) : this.night);
+    if (day[0] === this.day[0] && day[1] === this.day[1] && day[2] === this.day[2] &&
+        night[0] === this.night[0] && night[1] === this.night[1] && night[2] === this.night[2]) return false;
+    this.day = day;
+    this.night = night;
+    return true;
+  }
+
+  /** Set the face / custom outline goal without snapping the current shape; returns true if changed. */
+  setShape(face?: string, outline?: readonly number[]): boolean {
+    if (face === undefined && outline === undefined) return false;
+    const ring = outline !== undefined ? customRing(outline) : undefined;
+    let nextFace = this.face;
+    let nextGoal = this.goal;
+    if (ring) {
+      nextFace = face ?? 'custom';
+      nextGoal = ring;
+    } else if (outline !== undefined) {
+      // Invalid / removed custom outline falls back to the named face (constructor rule).
+      const f = face && isShapeName(face) ? face : 'sora';
+      nextFace = f;
+      nextGoal = shapeOf(SHAPES[f]);
+    } else if (face !== undefined) {
+      const f = isShapeName(face) ? face : 'sora';
+      nextFace = f;
+      nextGoal = shapeOf(SHAPES[f]);
+    }
+    let same = nextFace === this.face && nextGoal.length === this.goal.length;
+    if (same) for (let i = 0; i < nextGoal.length; i++) if (nextGoal[i] !== this.goal[i]) { same = false; break; }
+    if (same) return false;
+    this.face = nextFace;
+    this.goal = nextGoal;
+    return true;
+  }
+
+  /** Apply roster fields without moving the body or resetting its springs. Returns true if changed. */
+  updateFrom(init: MateInit): boolean {
+    let changed = false;
+    const set = <K extends 'name' | 'role' | 'state' | 'line' | 'doing' | 'dozing' | 'awake' | 'stuck' | 'away'>(
+      key: K, next: this[K],
+    ) => {
+      if (this[key] !== next) { this[key] = next; changed = true; }
+    };
+    if (init.name !== undefined) set('name', init.name);
+    set('role', init.role ?? '');
+    if (init.state !== undefined) set('state', init.state);
+    set('line', init.line ?? '');
+    const nextDoing = init.doing ?? null;
+    if ((this.doing ?? null) !== nextDoing) { this.doing = nextDoing; changed = true; }
+    set('away', init.away ?? false);
+    if (init.dozing !== undefined) set('dozing', init.dozing);
+    if (init.awake !== undefined) set('awake', init.awake);
+    if (init.stuck !== undefined) set('stuck', init.stuck);
+    const nextMembers = init.members ? [...init.members] : undefined;
+    const sameMembers = nextMembers === undefined
+      ? this.members === undefined
+      : this.members !== undefined && nextMembers.length === this.members.length &&
+        nextMembers.every((id, i) => id === this.members![i]);
+    if (!sameMembers) { this.members = nextMembers; changed = true; }
+    if (this.setColors(init.color, init.darkColor)) changed = true;
+    if (this.setShape(init.face, init.outline)) changed = true;
+    return changed;
+  }
+
+  /** Bring a filtered-out / newly shown mate back near (x, y) (mock sift() reset). */
+  revive(x: number, y: number): this {
+    this.R.set(4);
+    this.r.fill(6);
+    this.rv.fill(0);
+    this.x = x;
+    this.y = y;
+    this.vx = this.vy = 0;
+    return this;
+  }
+
   /** Jump own springs/velocities to rest without touching positions or contacts. */
   snap(): this {
     this.vx = this.vy = 0;
+    this.happyUntil = 0;
+    this.happy.t = 0; this.wide.t = 0; this.mouth.t = 0;
     for (const s of [this.R, this.e, this.gx, this.gy, this.rot, this.sleep,
       this.happy, this.wide, this.worry, this.mouth, this.eyeUp, this.eyeK]) s.snap();
     this.s.set(this.goal);
@@ -146,6 +227,7 @@ export class Mate {
   }
 
   smile(sec = 1.6): void {
+    if (this.world?.reducedMotion) return;
     this.happyUntil = (this.world?.t ?? 0) + sec;
   }
 

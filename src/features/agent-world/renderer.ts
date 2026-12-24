@@ -1,0 +1,243 @@
+// Skia renderer for the shared AgentWorld (#224 Phase 3).
+// Ports Mate.draw()/drawEyes()/drawCrew()/drawPhoto() from design/mock/js/engine.js
+// to imperative Skia (PictureRecorder + Picture). Bodies are logical dp coordinates;
+// labels stay as React Native views (see TeamView).
+import {
+  ClipOp, PaintStyle, Skia, StrokeCap, StrokeJoin,
+  type SkCanvas, type SkColor, type SkImage, type SkPaint, type SkPath, type SkPicture,
+} from '@shopify/react-native-skia';
+import { clamp, lerp, TAU } from './constants';
+import { COS, RING_POINTS, SIN } from './outline';
+import type { AgentWorld } from './world';
+import type { Mate } from './mate';
+import type { RGB } from './types';
+
+const N = RING_POINTS;
+// engine.js constants (WHITE is #fafafa, NIGHT is the dark ground, INK/INKN the eye ink).
+const WHITE: RGB = [250, 250, 250];
+const NIGHT: RGB = [40, 44, 52];
+const INK: RGB = [56, 58, 66];
+const INKN: RGB = [33, 37, 43];
+const TRANSPARENT: SkColor = Float32Array.of(0, 0, 0, 0);
+
+export type WorldPhotos = ReadonlyMap<string, SkImage>;
+
+const mix = (a: RGB, b: RGB, t: number): RGB => [
+  lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t),
+];
+const skColor = (c: RGB, a = 1): SkColor => Float32Array.of(
+  clamp(c[0], 0, 255) / 255, clamp(c[1], 0, 255) / 255, clamp(c[2], 0, 255) / 255, clamp(a, 0, 1),
+);
+
+/** The 96-point quadratic outline (mock Mate.path()). */
+function outlinePath(m: Mate, dx = 0, dy = 0): SkPath {
+  const X = m.px, Y = m.py;
+  const b = Skia.PathBuilder.Make();
+  b.moveTo((X[N - 1] + X[0]) / 2 + dx, (Y[N - 1] + Y[0]) / 2 + dy);
+  for (let i = 0; i < N; i++) {
+    const j = i + 1 === N ? 0 : i + 1;
+    b.quadTo(X[i] + dx, Y[i] + dy, (X[i] + X[j]) / 2 + dx, (Y[i] + Y[j]) / 2 + dy);
+  }
+  b.close();
+  return b.detach();
+}
+
+function drawImageFit(canvas: SkCanvas, image: SkImage, left: number, top: number, size: number, alpha: number, paint: SkPaint): void {
+  paint.setAlphaf(clamp(alpha, 0, 1));
+  canvas.drawImageRect(
+    image,
+    Skia.XYWHRect(0, 0, Math.max(1, image.width()), Math.max(1, image.height())),
+    Skia.XYWHRect(left, top, size, size),
+    paint,
+  );
+  paint.setAlphaf(1);
+}
+
+/** Photo clipped to the 96-point body (e < .98) or round in the expanded face (e >= .02). */
+function drawPhotoFace(canvas: SkCanvas, m: Mate, world: AgentWorld, image: SkImage, paint: SkPaint): void {
+  const e = clamp(m.e.x, 0, 1);
+  if (e < 0.02) return;
+  const q = 32 * e, { x, y } = world.face;
+  const clip = Skia.Path.Circle(x, y, q);
+  canvas.save();
+  canvas.clipPath(clip, ClipOp.Intersect, true);
+  paint.setStyle(PaintStyle.Fill);
+  drawImageFit(canvas, image, x - q, y - q, q * 2, e, paint);
+  canvas.restore();
+}
+
+/** Group body: real members' mini outlines + eyes inside (mock Mate.drawCrew()). */
+function drawCrew(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint): void {
+  const L: Mate[] = [];
+  for (const id of m.members ?? []) {
+    const member = world.mates.find((q) => q.id === id);
+    if (member) L.push(member);
+  }
+  const n = L.length;
+  if (!n) return;
+  const e = clamp(m.e.x, 0, 1), V = m.vis;
+  const cx = m.x + m.ox, cy = m.y + m.oy - (m.crewUp ?? 0.16) * V;
+  const t = world.t;
+  for (let i = 0; i < n; i++) {
+    const member = L[i];
+    const a = (i / n) * TAU - Math.PI / 2 + Math.sin(t * 0.5 + m.ph) * 0.08;
+    const k = n < 3 ? 0.3 : 0.36;
+    const r0 = V * (n > 4 ? 0.21 : n > 3 ? 0.25 : 0.29);
+    const wob = world.reducedMotion ? 0 : Math.sin(t * 1.6 + i * 2) * V * 0.012;
+    const r = lerp(r0, n > 4 ? 19 : 23, e);
+    const x = lerp(cx + Math.cos(a) * V * k, world.face.x + (i - (n - 1) / 2) * (n > 4 ? 38 : 50), e);
+    const y = lerp(cy + Math.sin(a) * V * k + wob, world.face.y, e);
+
+    const b = Skia.PathBuilder.Make();
+    for (let j = 0; j < 32; j++) {
+      const q = j * 3, p = member.goal[q] * r;
+      const px = x + COS[q] * p, py = y + SIN[q] * p;
+      if (j) b.lineTo(px, py); else b.moveTo(px, py);
+    }
+    b.close();
+    const path = b.detach();
+    const fill = skColor(member.rgb);
+    paint.setAlphaf(1);
+    paint.setStrokeJoin(StrokeJoin.Round);
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStyle(PaintStyle.Fill);
+    paint.setColor(fill);
+    canvas.drawPath(path, paint);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeWidth(r * 0.1);
+    canvas.drawPath(path, paint);
+
+    const shut = member.state === 'sleep' || m.dozing;
+    const bl = t - member.blink < 0.14 ? 0.2 : 1;
+    const gx = m.gx.x * r * 0.1, gy = m.gy.x * r * 0.08;
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setColor(skColor(mix(INK, INKN, world.dark.x)));
+    paint.setStrokeWidth(r * (shut ? 0.12 : 0.2));
+    paint.setStrokeCap(StrokeCap.Round);
+    for (const s of [-1, 1]) {
+      const eye = Skia.PathBuilder.Make();
+      if (shut) {
+        eye.moveTo(x + s * r * 0.3 - r * 0.14, y);
+        eye.quadTo(x + s * r * 0.3, y + r * 0.14, x + s * r * 0.3 + r * 0.14, y);
+      } else {
+        eye.moveTo(x + s * r * 0.28 + gx, y - r * 0.15 * bl + gy);
+        eye.lineTo(x + s * r * 0.28 + gx, y + r * 0.15 * bl + gy);
+      }
+      canvas.drawPath(eye.detach(), paint);
+    }
+  }
+}
+
+/** Eyes and mouth (mock Mate.drawEyes()) — normal, blink, work, sleep, happy, worry, wide, mouth. */
+function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint): void {
+  const e = clamp(m.e.x, 0, 1), R = m.R.x;
+  const [cx, cy] = m.eyeAt(world);
+  const k = m.eyeK.x;
+  const h = lerp(R * 0.36 * k, world.face.h, e) * (1 + 0.16 * m.wide.x);
+  const w = lerp(R * 0.135 * k, world.face.h * 0.36, e) * (1 + 0.1 * m.wide.x);
+  const gap = lerp(R * 0.27 * k, world.face.gap, e);
+  const reach = lerp(R * 0.13, 13, e);
+  const ox = m.gx.x * reach, oy = m.gy.x * reach * 0.8;
+  const since = world.t - m.blink;
+  const bl = since < 0.16 ? Math.max(0.1, Math.abs(since - 0.08) / 0.08) : 1;
+  const hp = clamp(m.happy.x, 0, 1.1);
+  const sl = clamp(m.sleep.x, 0, 1.1) * (1 - hp);
+  const op = Math.max(0, 1 - hp - sl);
+  const ink = mix(mix(INK, INKN, world.dark.x), mix(m.tint, WHITE, 0.12), e * world.dark.x);
+  const inkColor = skColor(ink);
+
+  canvas.save();
+  canvas.translate(cx + ox, cy + oy);
+  canvas.rotate((m.rot.x * (1 - e) * 180) / Math.PI, 0, 0);
+  paint.setStyle(PaintStyle.Stroke);
+  paint.setColor(inkColor);
+  paint.setStrokeCap(StrokeCap.Round);
+  paint.setAlphaf(1);
+  for (const s of [-1, 1]) {
+    const near = 1 + m.gx.x * s * 0.07;
+    const tall = (h - w) / 2, a = h * 0.36;
+    canvas.save();
+    canvas.translate(s * gap, 0);
+    canvas.rotate((0.12 * op - s * 0.34 * m.worry.x) * 180 / Math.PI, 0, 0);
+    canvas.scale(near, (op > 0.5 ? lerp(1, bl, op) : 1) * near);
+    paint.setStrokeWidth(Math.max(1.5, w * lerp(0.74, 1, op)));
+    const p0x = -a * (hp + sl) * s, p0y = -tall * op + h * 0.12 * hp - h * 0.04 * sl;
+    const p1x = 0, p1y = -h * 0.5 * hp + h * 0.3 * sl;
+    const p2x = a * (hp + sl) * s, p2y = tall * op + h * 0.12 * hp - h * 0.04 * sl;
+    const path = Skia.PathBuilder.Make().moveTo(p0x, p0y).quadTo(p1x, p1y, p2x, p2y).detach();
+    canvas.drawPath(path, paint);
+    canvas.restore();
+  }
+  canvas.restore();
+
+  const mo = clamp(m.mouth.x, 0, 1.2);
+  if (mo > 0.02) {
+    const mw = lerp(R * 0.3, 34, e);
+    const my = cy + lerp(R * 0.5, world.face.h * 1.5, e);
+    const rx = mw * (0.35 + 0.65 * mo), ry = mw * 0.95 * mo;
+    paint.setStyle(PaintStyle.Fill);
+    paint.setColor(inkColor);
+    paint.setAlphaf(1);
+    canvas.drawOval(Skia.XYWHRect(cx - rx, my - ry, rx * 2, ry * 2), paint);
+  }
+}
+
+/** One body: crescent shadow, photo clip, group crew, eyes/mouth (mock Mate.draw()). */
+function drawMate(canvas: SkCanvas, m: Mate, world: AgentWorld, photos: WorldPhotos | null, paint: SkPaint): void {
+  const e = clamp(m.e.x, 0, 1), R = m.R.x;
+  if (R < 3 && e < 0.01) return;
+  const body = mix(m.tint, mix(mix(m.tint, WHITE, 0.7), mix(m.tint, NIGHT, 0.9), world.dark.x), e);
+  const shade = mix(body, INK, 0.16 * (1 - e));
+  const photo = photos?.get(m.id) ?? null;
+
+  const outer = outlinePath(m);
+  canvas.save();
+  paint.setAlphaf(1);
+  paint.setStyle(PaintStyle.Fill);
+  paint.setColor(skColor(shade));
+  canvas.drawPath(outer, paint);
+  if (e < 0.98) {
+    canvas.clipPath(outer, ClipOp.Intersect, true);
+    const o = R * 0.085 * (1 - e);
+    paint.setColor(skColor(body));
+    canvas.drawPath(outlinePath(m, -o, -o * 1.25), paint);
+    if (photo) {
+      const q = m.vis * 1.18;
+      paint.setStyle(PaintStyle.Fill);
+      drawImageFit(canvas, photo, m.x + m.ox - q, m.y + m.oy - q, q * 2, 1 - e, paint);
+    }
+  }
+  canvas.restore();
+
+  if (m.members) drawCrew(canvas, m, world, paint);
+  else if (photo) drawPhotoFace(canvas, m, world, photo, paint);
+  else drawEyes(canvas, m, world, paint);
+}
+
+/** One reusable paint: Skia copies its state into the recorded picture at each draw call. */
+let sharedPaint: SkPaint | null = null;
+function paintOf(): SkPaint {
+  if (!sharedPaint) {
+    sharedPaint = Skia.Paint();
+    sharedPaint.setAntiAlias(true);
+  }
+  return sharedPaint;
+}
+
+/** Record one transparent frame of every mate in z / expansion order. */
+export function renderWorldPicture(
+  world: AgentWorld,
+  photos: WorldPhotos | null,
+  width: number,
+  height: number,
+): SkPicture {
+  const recorder = Skia.PictureRecorder();
+  const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height));
+  canvas.clear(TRANSPARENT);
+  const paint = paintOf();
+  const order = world.mates.slice().sort((a, b) => (a.z - b.z) || (a.e.x - b.e.x));
+  for (const m of order) drawMate(canvas, m, world, photos, paint);
+  const picture = recorder.finishRecordingAsPicture();
+  recorder.dispose();
+  return picture;
+}

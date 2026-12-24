@@ -10,8 +10,10 @@ import type { FaceAnchor, MateWorld, Pointer, Region, ViewState } from './types'
 /** A scene supplies per-frame logic, its active region and an optional covers flag. */
 export interface WorldScene {
   tick?(dt: number, world: AgentWorld): void;
-  region?: Region | (() => Region);
+  region?: Region | (() => Region | null) | null;
   covers?: boolean;
+  /** Optional: true when the scene has settled and the host may stop its rAF. */
+  resting?(world: AgentWorld): boolean;
 }
 
 export interface AgentWorldOptions {

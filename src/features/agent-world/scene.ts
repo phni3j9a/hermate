@@ -2,7 +2,7 @@
 // Implements WorldScene so AgentWorld.frame(dt) drives it; drawing stays in the host.
 import { headline as headlineText } from './headline';
 import { labelLayout, type LabelLayout } from './labels';
-import { hitTest, jostle, type HeldMate } from './jostle';
+import { hitTest, jostle, toward, type HeldMate } from './jostle';
 import type { AgentWorld } from './world';
 import type { Mate } from './mate';
 import type { Point, Region } from './types';
@@ -12,6 +12,10 @@ export interface TeamSceneOptions {
   asking?: boolean;
   picked?: Mate | null;
 }
+
+/** A list-row centre in the same coordinates as the Team view (mock home.rows). */
+export interface RowTarget { x: number; y: number; radius?: number; }
+export type RowTargets = ReadonlyMap<string, RowTarget>;
 
 /**
  * Pure Team-screen scene helper.
@@ -26,6 +30,9 @@ export class TeamScene {
   asking = false;
   picked: Mate | null = null;
   drag: HeldMate | null = null;
+  /** When set, bodies walk to the list rows instead of jostling in the team region. */
+  rows: RowTargets | null = null;
+  rowsSettled = true;
   private ready = false;
   private wasStill = false;
   private count = -1;
@@ -38,9 +45,52 @@ export class TeamScene {
     this.picked = options.picked ?? null;
   }
 
-  /** Resolved region for the current frame. */
-  region(): Region {
+  /** Resolved region for the current frame (null while the list rows scene is active). */
+  region(): Region | null {
+    if (this.rows) return null;
     return typeof this.regionSource === 'function' ? this.regionSource() : this.regionSource;
+  }
+
+  /** Switch between the all-view and list-row handoff (null resumes the all-view). */
+  setRows(targets: RowTargets | null): void {
+    this.rows = targets;
+    this.rowsSettled = targets == null;
+  }
+
+  /** The host may stop its rAF once the row handoff has settled. */
+  resting(_world: AgentWorld): boolean {
+    return this.rows != null && this.rowsSettled;
+  }
+
+  private sourceRegion(): Region {
+    return typeof this.regionSource === 'function' ? this.regionSource() : this.regionSource;
+  }
+
+  private tickRows(dt: number, world: AgentWorld): void {
+    const still = world.reducedMotion;
+    if (still) world.press.set(0); else world.press.t = 0;
+    let settled = true;
+    for (const m of world.mates) {
+      const target = m.away ? undefined : this.rows?.get(m.id);
+      if (!target) {
+        m.R.t = 0;
+        m.vx *= 0.8; m.vy *= 0.8;
+        if (!still && m.R.x > 3) settled = false;
+        continue;
+      }
+      const R = target.radius ?? 24;
+      toward(m, target.x, target.y, R, dt, 320, 32);
+      m.eyeUp.t = 0.1; m.crewUp = 0; m.eyeK.t = 1.15; m.wide.t = 0; m.look = null;
+      if (still) {
+        m.x = target.x; m.y = target.y; m.vx = m.vy = 0;
+        m.R.set(R);
+      } else if (
+        Math.abs(m.x - target.x) > 0.5 || Math.abs(m.y - target.y) > 0.5 ||
+        Math.hypot(m.vx, m.vy) > 1.2 || Math.abs(m.R.x - R) > 0.4 || Math.abs(m.R.t - R) > 0.01
+      ) settled = false;
+    }
+    this.rowsSettled = settled;
+    this.wasStill = still;
   }
 
   labelFor(m: Mate): LabelLayout | undefined {
@@ -52,8 +102,20 @@ export class TeamScene {
   }
 
   tick(dt: number, world: AgentWorld): void {
-    const region = this.region();
     const shown = world.mates.filter((m) => !m.away);
+    for (const m of world.mates) if (m.away) { m.R.t = 0; m.vx *= 0.8; m.vy *= 0.8; }
+    if (this.rows) {
+      if (!this.ready) {
+        const r = this.sourceRegion();
+        this.ready = true;
+        this.regionSig = `${r.x0},${r.y0},${r.x1},${r.y1}`;
+        this.count = shown.length;
+      }
+      this.tickRows(dt, world);
+      return;
+    }
+
+    const region = this.sourceRegion();
     const { asking, picked } = this;
     const still = world.reducedMotion;
     const sig = `${region.x0},${region.y0},${region.x1},${region.y1}`;
@@ -108,10 +170,10 @@ export class TeamScene {
     this.wasStill = still;
   }
 
-  /** pointerdown: hit the nearest body and start a drag (pokes it). */
-  dragStart(world: AgentWorld, x: number, y: number): HeldMate | null {
-    const m = hitTest(world.mates, x, y);
-    if (!m) return null;
+  /** pointerdown: hit the nearest body (or an already hit label mate) and start a drag. */
+  dragStart(world: AgentWorld, x: number, y: number, target?: Mate | null): HeldMate | null {
+    const m = target === undefined ? hitTest(world.mates, x, y) : target;
+    if (!m || m.away) return null;
     const d: HeldMate = { m, x, y, sx: x, sy: y, moved: false };
     this.drag = d;
     m.poke(Math.atan2(y - m.y, x - m.x), 420);

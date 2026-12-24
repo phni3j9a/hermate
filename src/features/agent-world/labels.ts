@@ -7,8 +7,10 @@ import type { LabelTier, ViewState } from './types';
 import type { Mate } from './mate';
 
 export const LABEL_REPLY_TEXT = '返信する';
-const NAME_SIZE: Record<LabelTier, number> = { big: 24, mid: 18, small: 14 };
-const LINE_SIZE: Record<LabelTier, number> = { big: 15, mid: 13, small: 13 };
+export const LABEL_NAME_SIZE: Record<LabelTier, number> = { big: 24, mid: 18, small: 14 };
+export const LABEL_LINE_SIZE: Record<LabelTier, number> = { big: 15, mid: 13, small: 13 };
+const NAME_SIZE = LABEL_NAME_SIZE;
+const LINE_SIZE = LABEL_LINE_SIZE;
 
 /** Candidate tiers by visible radius: >96 big/mid/small; >68 and not group mid/small; else small. */
 export function labelTiersFor(visRadius: number, isGroup = false): LabelTier[] {
