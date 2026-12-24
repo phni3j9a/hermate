@@ -5,8 +5,9 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { CanonicalSessionListRow } from '../../hermes/vendor/gateway-contract.generated';
 import { onAccountChange } from '../../storage/account-data';
-import { createLocalStore } from '../../hermes/bots/local-state';
+import { createLocalStore, type BotsLocalState } from '../../hermes/bots/local-state';
 import { canonicalIds, liveBotStatus, type BotStatus } from '../../hermes/bots/roster';
+import { sideChatActive, type SideChatSessionLike } from './team-model';
 
 const local = createLocalStore(AsyncStorage);
 export const loadBotsLocal = local.load, updateBotsLocal = local.update;
@@ -81,20 +82,23 @@ function ownerFor(
   if (!profile) return undefined;
   return { profile, main: false, key: sessionId || MAIN_ATTENTION_KEY };
 }
+export type RosterStatus = BotStatus & { question?: boolean; attentionSessionId?: string; sideActive?: boolean };
+type RosterSnapshot = { live: BotStatus; sessions: SideChatSessionLike[] };
 /** BotStatus per Bot, plus `question`: what it waits on is a question (clarify) rather than an approval. */
-export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & { question?: boolean; attentionSessionId?: string }> {
+export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessionSeen']): Record<string, RosterStatus> {
   const client = useHermesClient();
   const { origin, username } = useAuthState();
   const owner = JSON.stringify([origin, username]);
   const prompts = useSyncExternalStore(subscribe, () => attentionOwner === owner ? attention : noPrompts);
+  const [status, setStatus] = useState<Record<string, RosterSnapshot>>({});
   useEffect(() => {
+    setStatus({});
     if (attentionOwner === owner) return;
     // Prompt text from another sign-in must not surface under a same-named bot.
     if (attentionOwner !== undefined) { attention = {}; sessionOwners.clear(); }
     attentionOwner = owner;
     for (const l of listeners) l();
   }, [owner]);
-  const [status, setStatus] = useState<Record<string, BotStatus>>({});
   const targets = useMemo(() => rows.map(r => ({ name: r.name, ids: canonicalIds(r) })), [rows]);
   useEffect(() => client.onEvent(e => {
     if (!['approval.request','clarify.request','approval.settled','clarify.settled'].includes(e.type)) return;
@@ -111,11 +115,15 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & 
       const g = ++generation;
       const results = await Promise.allSettled(targets.map(async ({ name, ids }) => {
         const { sessions } = await client.readRpc<{ sessions: CanonicalSessionListRow[] }>('session.list', { profile: name, scope: 'live', include_hidden: true, limit: 50 });
-        rememberSessions(name, ids, sessions);
-        return [name, liveBotStatus(ids, sessions)] as const;
+        if (g === generation && attentionOwner === owner) rememberSessions(name, ids, sessions);
+        // Only read counts and identifiers are needed to recompute the side-chat dot.
+        const summaries = sessions.map(({ id, resolved_id, session_id, source, running, message_count }) =>
+          ({ id, resolved_id, session_id, source, running, message_count }));
+        return [name, { live: liveBotStatus(ids, sessions), sessions: summaries }] as const;
       }));
       if (g !== generation) return;
-      setStatus(prev => Object.fromEntries(results.map((r,i) => r.status === 'fulfilled' ? r.value : [targets[i].name, prev[targets[i].name] ?? {}])));
+      setStatus(prev => Object.fromEntries(results.map((r,i) => r.status === 'fulfilled'
+        ? r.value : [targets[i].name, prev[targets[i].name] ?? { live: {}, sessions: [] }])));
     }
     void refresh();
     const off = client.onEvent(e => {
@@ -123,8 +131,9 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & 
       clearTimeout(timer); timer = setTimeout(refresh, 800);
     });
     return () => { generation++; clearTimeout(timer); off(); };
-  }, [client, targets]));
-  return useMemo(() => Object.fromEntries(rows.map(({ name }) => {
+  }, [client, targets, owner]));
+  return useMemo(() => Object.fromEntries(rows.map((row) => {
+    const { name } = row;
     const notes = prompts[name];
     const entries = notes ? Object.entries(notes) : [];
     const picked = entries.find(([, note]) => note.question)
@@ -133,8 +142,9 @@ export function useRosterStatus(rows: ProfileRow[]): Record<string, BotStatus & 
     const [key, note] = picked ?? [];
     const list = entries.map(([, value]) => value);
     return [name, {
-      ...status[name], attention: !!note, attentionText: note?.text || undefined,
+      ...status[name]?.live, attention: !!note, attentionText: note?.text || undefined,
       question: list.some(n => n.question), attentionSessionId: key && key !== MAIN_ATTENTION_KEY ? key : undefined,
+      sideActive: seen && sideChatActive(seen, name, status[name]?.sessions ?? [], canonicalIds(row)),
     }];
-  })), [rows, prompts, status]);
+  })), [rows, prompts, status, seen]);
 }

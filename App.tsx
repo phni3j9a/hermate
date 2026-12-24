@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AgentWorldProvider } from './src/features/agent-world/react';
 import { BrowserHost } from './src/features/browser/BrowserHost';
 import { AppLock } from './src/features/lock/AppLock';
 import { HermesClientProvider } from './src/hermes/client-context';
@@ -41,10 +42,12 @@ export default function App() {
       <SafeAreaProvider>
         <ThemeProvider>
           <HermesClientProvider>
-            <AppLock>
-              <AppNavigator />
-              <BrowserHost />
-            </AppLock>
+            <AgentWorldProvider>
+              <AppLock>
+                <AppNavigator />
+                <BrowserHost />
+              </AppLock>
+            </AgentWorldProvider>
             <ThemedStatusBar />
           </HermesClientProvider>
         </ThemeProvider>

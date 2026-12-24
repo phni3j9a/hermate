@@ -238,11 +238,13 @@ export interface BotMenuSheetProps {
   onChat: () => void;
   /** 編集 (the sheet is already closing). */
   onEdit: () => void;
+  /** 詳細 (the sheet is already closing). */
+  onDetail?: () => void;
   /** 画面を開く (the sheet is already closing); the row is shown only with it. */
   onComputer?: () => void;
 }
 
-export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit, onComputer }: BotMenuSheetProps) {
+export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit, onDetail, onComputer }: BotMenuSheetProps) {
   const { theme } = useTheme();
   const bot = useBot(profile);
   const local = useBotsLocal(), rows = useProfiles();
@@ -283,6 +285,7 @@ export function BotMenuSheet({ profile, visible, onClose, onChat, onEdit, onComp
               <MenuRow icon="star" label={meta.pinned ? 'お気に入りから外す' : 'お気に入りに追加'} busy={busy === 'fav'} disabled={!!busy}
                 onPress={() => run('fav', () => saveMeta(profile, { pinned: !meta.pinned }))} />
               <MenuRow icon="square-pen" label="新しい会話を始める" disabled={!!busy} onPress={leave(onChat)} />
+              {onDetail ? <MenuRow icon="user-round" label="詳細" disabled={!!busy} onPress={leave(onDetail)} /> : null}
               {onComputer ? <MenuRow icon="monitor" label="画面を開く" disabled={!!busy} onPress={leave(onComputer)} /> : null}
               <MenuRow icon="pencil" label="編集" disabled={!!busy} onPress={leave(onEdit)} />
               <MenuRow icon="copy" label="複製" busy={busy === 'copy'} disabled={!!busy}
