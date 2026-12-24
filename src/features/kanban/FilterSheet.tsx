@@ -1,13 +1,15 @@
-// The board's filter sheet: assignee (すべて / 未割当 / each Agent with AssigneeFace),
-// tenant (only when the board exposes tenants) and the show-archived toggle.
-import React, { useMemo } from 'react';
-import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import { AppSwitch, BottomSheet, TextButton } from '../../components';
+// The board's search & filter sheet (design/mock/js/board.js filterSheet):
+// 「検索と絞り込み」 with a live search field, horizontal assignee / tenant pills,
+// the include-archived switch, and 条件をクリア / N件を見る actions. Filters apply
+// immediately (chip labels and live counts on the board update as you pick).
+import React, { useEffect, useMemo, useState } from 'react';
+import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppIcon, AppSwitch, BottomSheet, PrimaryButton, SecondaryButton, Tap } from '../../components';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
 import type { KanbanAssignee, KanbanProfile } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
-import { UNASSIGNED_FILTER, hasActiveFilters } from './kanban-logic';
-import { AssigneeFace, ChoiceRow, SectionTitle, useAgentName } from './parts';
+import { UNASSIGNED_FILTER } from './kanban-logic';
+import { OptionChip, useAgentName } from './parts';
 
 export interface FilterSheetProps {
   visible: boolean;
@@ -18,12 +20,31 @@ export interface FilterSheetProps {
   tenants: string[];
   onChange: (patch: Partial<KanbanFilters>) => void;
   onClear: () => void;
+  /** Local search text (controlled when provided). */
+  query?: string;
+  onChangeQuery?: (query: string) => void;
+  /** Matching cards after search + filters; omitted falls back to a plain close button. */
+  matchCount?: number;
 }
 
-export function FilterSheet({ visible, onClose, filters, assignees, profiles, tenants, onChange, onClear }: FilterSheetProps) {
+export function FilterSheet({
+  visible, onClose, filters, assignees, profiles, tenants, onChange, onClear,
+  query, onChangeQuery, matchCount,
+}: FilterSheetProps) {
   const { theme } = useTheme();
   const height = useWindowDimensions().height;
   const nameOf = useAgentName();
+  const [fallbackQuery, setFallbackQuery] = useState(query ?? '');
+  const [focused, setFocused] = useState(false);
+  const q = query ?? fallbackQuery;
+  const setQ = (next: string) => {
+    if (query === undefined) setFallbackQuery(next);
+    onChangeQuery?.(next);
+  };
+  useEffect(() => {
+    if (visible && query !== undefined) setFallbackQuery(query);
+    if (!visible) setFocused(false);
+  }, [visible, query]);
 
   const agentNames = useMemo(() => {
     const out: string[] = [];
@@ -35,59 +56,120 @@ export function FilterSheet({ visible, onClose, filters, assignees, profiles, te
   const allAgents = filters.assignee && filters.assignee !== UNASSIGNED_FILTER && !agentNames.includes(filters.assignee)
     ? [filters.assignee, ...agentNames] : agentNames;
   const allTenants = filters.tenant && !tenants.includes(filters.tenant) ? [filters.tenant, ...tenants] : tenants;
-  const sub = { ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 } as const;
+  const scrollMax = Math.max(220, Math.min(height * 0.68, height - 180));
+  const label = {
+    paddingHorizontal: 4, marginTop: 14, marginBottom: 4,
+    ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg,
+  } as const;
+  const pillBleed = { marginHorizontal: -16 } as const;
+  const pillRow = { paddingHorizontal: 16, paddingVertical: 2, gap: 6, alignItems: 'center' as const };
+
+  const clearAll = () => {
+    if (query === undefined) setFallbackQuery('');
+    onChangeQuery?.('');
+    onClear();
+  };
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="フィルタ">
-      <ScrollView style={{ maxHeight: height * 0.66 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <View style={{ gap: 8, paddingTop: 4, paddingBottom: 8 }}>
-          <SectionTitle>担当</SectionTitle>
-          <View accessibilityRole="radiogroup" accessibilityLabel="担当で絞り込む" style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-            <ChoiceRow title="すべて" selected={filters.assignee === ''} onPress={() => onChange({ assignee: '' })} />
-            <ChoiceRow title="未割当" subtitle="担当のいないカード" selected={filters.assignee === UNASSIGNED_FILTER}
-              leading={<View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
-              </View>}
-              onPress={() => onChange({ assignee: UNASSIGNED_FILTER })} />
+    <BottomSheet visible={visible} onClose={onClose} title="検索と絞り込み" avoidKeyboard>
+      <ScrollView
+        style={{ maxHeight: scrollMax }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={{ gap: 2, paddingTop: 6, paddingBottom: 8 }}>
+          <View style={{
+            flexDirection: 'row', alignItems: 'center', gap: 9,
+            minHeight: 50, paddingLeft: 15, paddingRight: q ? 4 : 15, borderRadius: 25,
+            backgroundColor: theme.fill,
+            ...(focused ? { boxShadow: `0 0 0 2.5px ${theme.fg}` } : null),
+          }}>
+            <AppIcon name="search" size={20} strokeWidth={2.2} color={theme.fg2} />
+            <TextInput
+              value={q}
+              onChangeText={setQ}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              placeholder="カードを検索"
+              accessibilityLabel="カードを検索"
+              placeholderTextColor={theme.fg2}
+              cursorColor={theme.fg}
+              selectionColor={theme.badge}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              style={{
+                flex: 1, height: 48, padding: 0,
+                ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg,
+              }}
+            />
+            {q ? (
+              <Tap accessibilityLabel="検索を消す" onPress={() => setQ('')}
+                style={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <AppIcon name="x" size={17} strokeWidth={2.3} color={theme.fg2} />
+              </Tap>
+            ) : null}
+          </View>
+
+          <Text style={label}>担当</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            accessibilityRole="radiogroup" accessibilityLabel="担当で絞り込む"
+            style={pillBleed} contentContainerStyle={pillRow}>
+            <OptionChip label="すべて" on={filters.assignee === ''}
+              accessibilityLabel="担当: すべて" onPress={() => onChange({ assignee: '' })} />
+            <OptionChip label="未割当" on={filters.assignee === UNASSIGNED_FILTER}
+              accessibilityLabel="担当: 未割当" onPress={() => onChange({ assignee: UNASSIGNED_FILTER })} />
             {allAgents.map((name) => {
               const display = nameOf(name);
               return (
-                <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                  leading={<AssigneeFace name={name} size={24} />}
-                  selected={filters.assignee === name}
+                <OptionChip key={name} label={display} on={filters.assignee === name}
                   accessibilityLabel={`担当: ${display}`}
                   onPress={() => onChange({ assignee: name })} />
               );
             })}
-          </View>
+          </ScrollView>
 
           {allTenants.length ? (
             <>
-              <SectionTitle style={{ marginTop: 4 }}>テナント</SectionTitle>
-              <View accessibilityRole="radiogroup" accessibilityLabel="テナントで絞り込む" style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-                <ChoiceRow title="すべてのテナント" selected={filters.tenant === ''} onPress={() => onChange({ tenant: '' })} />
+              <Text style={label}>テナント</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                accessibilityRole="radiogroup" accessibilityLabel="テナントで絞り込む"
+                style={pillBleed} contentContainerStyle={pillRow}>
+                <OptionChip label="すべて" on={filters.tenant === ''}
+                  accessibilityLabel="テナント: すべて" onPress={() => onChange({ tenant: '' })} />
                 {allTenants.map((tenant) => (
-                  <ChoiceRow key={tenant} title={tenant} selected={filters.tenant === tenant}
+                  <OptionChip key={tenant} label={tenant} on={filters.tenant === tenant}
                     accessibilityLabel={`テナント: ${tenant}`}
                     onPress={() => onChange({ tenant })} />
                 ))}
-              </View>
+              </ScrollView>
             </>
           ) : null}
 
-          <SectionTitle style={{ marginTop: 4 }}>表示</SectionTitle>
-          <View style={{ minHeight: 60, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>アーカイブを表示</Text>
-              <Text style={sub}>アーカイブ済みのカードも列に表示します</Text>
+          <View style={{
+            marginTop: 14, minHeight: 58, paddingHorizontal: 14, borderRadius: 18,
+            backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 12,
+          }}>
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
+                アーカイブも含める
+              </Text>
+              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+                アーカイブ済みのカードも完了の列に表示します
+              </Text>
             </View>
-            <AppSwitch label="アーカイブを表示" value={filters.includeArchived}
+            <AppSwitch label="アーカイブも含める" value={filters.includeArchived}
               onValueChange={(includeArchived) => onChange({ includeArchived })} />
           </View>
 
-          {hasActiveFilters(filters) ? (
-            <TextButton label="フィルタを解除" icon="x" onPress={onClear} style={{ marginTop: 4 }} />
-          ) : null}
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
+            <SecondaryButton label="条件をクリア" onPress={clearAll} style={{ flex: 1, height: 50, borderRadius: 25 }} />
+            <PrimaryButton
+              label={matchCount !== undefined ? `${matchCount}件を見る` : '閉じる'}
+              onPress={onClose}
+              style={{ flex: 1, height: 50, borderRadius: 25 }}
+            />
+          </View>
         </View>
       </ScrollView>
     </BottomSheet>

@@ -1,0 +1,592 @@
+// The grouped four-column board view (design/mock/js/board.js): big count tabs,
+// removable filter chips / selection strip, peek-paging horizontal column swipe,
+// stage hints + subheadings, paper cards, and the RNGH long-press drag with a
+// following ghost + four-column drop band (enabled/disabled, hover, refusal copy).
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FlatList, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
+} from 'react-native';
+import Animated, {
+  Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withSpring, withTiming,
+} from 'react-native-reanimated';
+import {
+  AppIcon, SPRING_SNAPPY, Tap, hapticSelection,
+} from '../../components';
+import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
+import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useBot } from '../bots/use-bot';
+import { BoardCard, BoardCardSurface, type CardDragStartInfo } from './BoardCard';
+import { pillScrollX } from './kanban-logic';
+import {
+  BOARD_COLUMNS, BOARD_COLUMN_GAP, BOARD_COLUMN_SIDE_PAD, BOARD_DROP_HEIGHT, BOARD_DROP_HOVER_SLOP,
+  BOARD_PEEK_TOP, boardColumnIndexAtOffset, boardColumnOffsetFor, boardColumnSelectAllLabel,
+  boardColumnWidthFor, boardDropBandGeometry, boardDropPlans, boardDropSummary, dropColumnIndexAt,
+  type BoardCardModel, type BoardColumnId, type BoardColumnModel, type BoardDropPlan, type BoardDropPlans,
+} from './kanban-board-logic';
+
+export interface BoardChip {
+  key: string;
+  label: string;
+  remove: () => void;
+}
+
+export interface KanbanBoardProps {
+  columns: readonly BoardColumnModel[];
+  workflow: KanbanWorkflow;
+  /** Header room below the floating ScreenHeader. */
+  topPad: number;
+  /** Scroll content foot (clear of the tab bar / selection bar). */
+  bottomPad: number;
+  /** Bottom offset of the selection bar and drag drop band (above the tab bar when shown). */
+  bottomOffset: number;
+  activeIndex: number;
+  onActiveIndexChange: (index: number) => void;
+  canWrite: boolean;
+  selecting: boolean;
+  selectedIds: ReadonlySet<string>;
+  selectedCount: number;
+  columnAllSelected: boolean;
+  onToggleColumnSelect: () => void;
+  chips: readonly BoardChip[];
+  notices?: React.ReactNode;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onOpenTask: (task: KanbanTask) => void;
+  onOpenMove: (task: KanbanTask) => void;
+  onToggleSelect: (id: string) => void;
+  onDropTask: (task: KanbanTask, plan: BoardDropPlan) => void;
+  onRefuseDrop: (message: string) => void;
+  staleTaskIds?: ReadonlySet<string>;
+}
+
+interface DragState {
+  task: KanbanTask;
+  card: BoardCardModel;
+  plans: BoardDropPlans;
+  originX: number;
+  originY: number;
+  grabX: number;
+  grabY: number;
+  width: number;
+  height: number;
+}
+
+export function KanbanBoard({
+  columns, workflow, topPad, bottomPad, bottomOffset, activeIndex, onActiveIndexChange,
+  canWrite, selecting, selectedIds, selectedCount, columnAllSelected, onToggleColumnSelect,
+  chips, notices, refreshing, onRefresh, onOpenTask, onOpenMove, onToggleSelect,
+  onDropTask, onRefuseDrop, staleTaskIds,
+}: KanbanBoardProps) {
+  const { theme } = useTheme();
+  const window = useWindowDimensions();
+  const rootRef = useRef<React.ComponentRef<typeof View>>(null);
+  const rootOriginRef = useRef({ x: 0, y: 0 });
+  const rootSizeRef = useRef({ width: window.width, height: window.height });
+  const bottomOffsetRef = useRef(bottomOffset);
+  bottomOffsetRef.current = bottomOffset;
+
+  const measureRootOrigin = useCallback(() => {
+    rootRef.current?.measureInWindow((x, y) => { rootOriginRef.current = { x, y }; });
+  }, []);
+  const onRootLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width: w, height: h } = event.nativeEvent.layout;
+    if (w > 0 && h > 0) rootSizeRef.current = { width: w, height: h };
+    measureRootOrigin();
+  }, [measureRootOrigin]);
+  useEffect(() => {
+    measureRootOrigin();
+  }, [measureRootOrigin]);
+
+  const colWidth = boardColumnWidthFor(window.width);
+  const colWidthRef = useRef(colWidth);
+  colWidthRef.current = colWidth;
+
+  const [listHeight, setListHeight] = useState(0);
+  const colHeight = listHeight > 0 ? listHeight : Math.max(220, window.height - topPad - 160);
+
+  // ---------------------------------------------------------------- callbacks read through refs (stable for memo cards)
+  const openTaskRef = useRef(onOpenTask); openTaskRef.current = onOpenTask;
+  const openMoveRef = useRef(onOpenMove); openMoveRef.current = onOpenMove;
+  const toggleSelectRef = useRef(onToggleSelect); toggleSelectRef.current = onToggleSelect;
+  const dropTaskRef = useRef(onDropTask); dropTaskRef.current = onDropTask;
+  const refuseRef = useRef(onRefuseDrop); refuseRef.current = onRefuseDrop;
+  const workflowRef = useRef(workflow); workflowRef.current = workflow;
+  const activeIndexRef = useRef(activeIndex); activeIndexRef.current = activeIndex;
+  const columnCountRef = useRef(columns.length); columnCountRef.current = columns.length;
+  const onActiveIndexRef = useRef(onActiveIndexChange); onActiveIndexRef.current = onActiveIndexChange;
+  const openTask = useCallback((task: KanbanTask) => openTaskRef.current(task), []);
+  const openMove = useCallback((task: KanbanTask) => openMoveRef.current(task), []);
+  const toggleSelect = useCallback((id: string) => toggleSelectRef.current(id), []);
+
+  // ---------------------------------------------------------------- horizontal column paging + tab sync
+  const columnsRef = useRef<FlatList<BoardColumnModel>>(null);
+  const programmaticRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const swipeUpdateRef = useRef(false);
+  const prevActiveRef = useRef(activeIndex);
+  const clearProgrammatic = useCallback(() => {
+    programmaticRef.current = false;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearProgrammatic, [clearProgrammatic]);
+
+  const scrollToColumn = useCallback((index: number, animated: boolean) => {
+    columnsRef.current?.scrollToOffset({ offset: boardColumnOffsetFor(index, colWidthRef.current), animated });
+  }, []);
+
+  const goToColumn = useCallback((index: number) => {
+    if (index < 0 || index >= columnCountRef.current) return;
+    if (activeIndexRef.current === index) return;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    programmaticRef.current = true;
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticRef.current = false;
+      programmaticTimerRef.current = null;
+    }, 600);
+    onActiveIndexRef.current(index);
+    scrollToColumn(index, true);
+  }, [scrollToColumn]);
+
+  useEffect(() => {
+    const previous = prevActiveRef.current;
+    prevActiveRef.current = activeIndex;
+    if (previous === activeIndex) return;
+    if (programmaticRef.current) return;
+    if (swipeUpdateRef.current) {
+      swipeUpdateRef.current = false;
+      return;
+    }
+    // An external reset (board switch) or clamp: jump without a swipe animation.
+    scrollToColumn(Math.max(0, Math.min(columnCountRef.current - 1, activeIndex)), false);
+  }, [activeIndex, scrollToColumn]);
+
+  useEffect(() => {
+    scrollToColumn(Math.max(0, Math.min(columnCountRef.current - 1, activeIndexRef.current)), false);
+  }, [colWidth, scrollToColumn]);
+
+  const updateIndexFromOffset = useCallback((x: number) => {
+    const index = boardColumnIndexAtOffset(x, colWidthRef.current, columnCountRef.current);
+    if (index !== activeIndexRef.current) {
+      swipeUpdateRef.current = true;
+      onActiveIndexRef.current(index);
+    }
+  }, []);
+  const onColumnsScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (programmaticRef.current) return;
+    updateIndexFromOffset(event.nativeEvent.contentOffset.x);
+  }, [updateIndexFromOffset]);
+  const onColumnsSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    clearProgrammatic();
+    updateIndexFromOffset(event.nativeEvent.contentOffset.x);
+  }, [clearProgrammatic, updateIndexFromOffset]);
+
+  const tabsRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const tabLayouts = useRef(new Map<BoardColumnId, { x: number; width: number }>()).current;
+  const tabsViewport = useRef(0);
+  const activeColumnId = columns[Math.min(activeIndex, Math.max(0, columns.length - 1))]?.id;
+  useEffect(() => {
+    if (!activeColumnId) return;
+    const layout = tabLayouts.get(activeColumnId);
+    if (!layout || tabsViewport.current <= 0) return;
+    tabsRef.current?.scrollTo({
+      x: pillScrollX(layout.x, layout.width, tabsViewport.current),
+      y: 0,
+      animated: true,
+    });
+  }, [activeColumnId, tabLayouts]);
+
+  // ---------------------------------------------------------------- drag state (ghost + drop band)
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const [hoverIndex, setHoverIndex] = useState(-1);
+  const hoverIndexRef = useRef(-1);
+  const overBandRef = useRef(false);
+  const dragSeqRef = useRef(0);
+  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+  }, []);
+
+  const ghostX = useSharedValue(0);
+  const ghostY = useSharedValue(0);
+  const ghostScale = useSharedValue(1.03);
+  const ghostOpacity = useSharedValue(0);
+  const ghostStyle = useAnimatedStyle(() => ({
+    opacity: ghostOpacity.value,
+    transform: [
+      { translateX: ghostX.value },
+      { translateY: ghostY.value },
+      { scale: ghostScale.value },
+    ],
+  }));
+
+  const scheduleDragClear = useCallback((delayMs: number) => {
+    if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+    const seq = ++dragSeqRef.current;
+    clearTimerRef.current = setTimeout(() => {
+      clearTimerRef.current = null;
+      if (dragSeqRef.current !== seq) return;
+      setDrag(null);
+      setHoverIndex(-1);
+      hoverIndexRef.current = -1;
+    }, delayMs);
+  }, []);
+
+  const updateDragPosition = useCallback((fingerX: number, fingerY: number, state: DragState) => {
+    const { width, height } = rootSizeRef.current;
+    const geometry = boardDropBandGeometry(width, height, bottomOffsetRef.current);
+    const over = fingerY >= geometry.top - BOARD_DROP_HOVER_SLOP;
+    const index = over ? dropColumnIndexAt(fingerX, geometry) : -1;
+    if (index !== hoverIndexRef.current) {
+      hoverIndexRef.current = index;
+      setHoverIndex(index);
+      if (index >= 0) hapticSelection();
+    }
+    ghostX.value = fingerX - state.grabX;
+    ghostY.value = fingerY - state.grabY - (over ? 80 : 0);
+    if (over !== overBandRef.current) {
+      overBandRef.current = over;
+      ghostScale.value = withSpring(over ? 0.46 : 1.03, SPRING_SNAPPY);
+    }
+  }, [ghostScale, ghostX, ghostY]);
+
+  const startDrag = useCallback((card: BoardCardModel, info: CardDragStartInfo) => {
+    if (dragRef.current) return;
+    dragSeqRef.current += 1;
+    if (clearTimerRef.current) {
+      clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = null;
+    }
+    const origin = rootOriginRef.current;
+    const originX = info.x - origin.x;
+    const originY = info.y - origin.y;
+    const state: DragState = {
+      task: card.task,
+      card,
+      plans: boardDropPlans(card.task, workflowRef.current),
+      originX,
+      originY,
+      grabX: info.grabX,
+      grabY: info.grabY,
+      width: info.width,
+      height: info.height,
+    };
+    dragRef.current = state;
+    hoverIndexRef.current = -1;
+    overBandRef.current = false;
+    setDrag(state);
+    setHoverIndex(-1);
+    ghostX.value = originX;
+    ghostY.value = originY;
+    ghostScale.value = 1.03;
+    ghostOpacity.value = 1;
+    measureRootOrigin();
+    updateDragPosition(info.fingerX - origin.x, info.fingerY - origin.y, state);
+  }, [ghostOpacity, ghostScale, ghostX, ghostY, measureRootOrigin, updateDragPosition]);
+
+  const moveDrag = useCallback((fingerX: number, fingerY: number) => {
+    const state = dragRef.current;
+    if (!state) return;
+    const origin = rootOriginRef.current;
+    updateDragPosition(fingerX - origin.x, fingerY - origin.y, state);
+  }, [updateDragPosition]);
+
+  const returnGhost = useCallback((state: DragState) => {
+    ghostX.value = withSpring(state.originX, SPRING_SNAPPY);
+    ghostY.value = withSpring(state.originY, SPRING_SNAPPY);
+    ghostScale.value = withSpring(1, SPRING_SNAPPY);
+    ghostOpacity.value = withTiming(0, { duration: 180, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.System });
+  }, [ghostOpacity, ghostScale, ghostX, ghostY]);
+
+  const endDrag = useCallback((task: KanbanTask, fingerX: number, fingerY: number, canceled: boolean) => {
+    const state = dragRef.current;
+    if (!state || state.task.id !== task.id) return;
+    const { width, height } = rootSizeRef.current;
+    const origin = rootOriginRef.current;
+    const localX = fingerX - origin.x;
+    const localY = fingerY - origin.y;
+    const geometry = boardDropBandGeometry(width, height, bottomOffsetRef.current);
+    const over = !canceled && localY >= geometry.top - BOARD_DROP_HOVER_SLOP;
+    const index = over ? dropColumnIndexAt(localX, geometry) : -1;
+    const plan = index >= 0 ? state.plans[BOARD_COLUMNS[index]!.id] : null;
+    dragRef.current = null;
+    hoverIndexRef.current = -1;
+    overBandRef.current = false;
+    setHoverIndex(-1);
+
+    if (!canceled && plan) {
+      if (plan.enabled) {
+        ghostOpacity.value = withTiming(0, { duration: 140, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.System });
+        scheduleDragClear(160);
+        dropTaskRef.current(state.task, plan);
+        return;
+      }
+      refuseRef.current(plan.reason ?? 'この列には移動できません');
+    }
+    returnGhost(state);
+    scheduleDragClear(220);
+  }, [ghostOpacity, returnGhost, scheduleDragClear]);
+
+  // ---------------------------------------------------------------- derived render values
+  const hoveredColumn = hoverIndex >= 0 ? BOARD_COLUMNS[hoverIndex] : null;
+  const hoverPlan = drag && hoveredColumn ? drag.plans[hoveredColumn.id] : null;
+  const dropBot = useBot(drag?.task.assignee ?? '');
+  const hotColor = agentColor(dropBot.meta.color ?? AGENT_PALETTE[0].light, theme.dark);
+  const hotInk = theme.dark ? '#21252B' : '#383A42';
+
+  const cardHandlers = useMemo(() => ({
+    openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag,
+  }), [openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag]);
+
+  const renderColumn = useCallback(({ item: column }: { item: BoardColumnModel }) => (
+    <View style={{ width: colWidth, height: colHeight }}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: bottomPad }}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
+            colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
+        }
+      >
+        <Text style={{
+          paddingHorizontal: 6, paddingTop: 2, paddingBottom: 2,
+          ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2,
+        }}>
+          {column.hint}
+        </Text>
+        {column.sections.map((section, sectionIndex) => (
+          <View key={section.stage} style={{ marginTop: sectionIndex === 0 ? (column.showStageHeadings ? 8 : 6) : 22 }}>
+            {column.showStageHeadings ? (
+              <View style={{ paddingHorizontal: 6, paddingBottom: 2 }}>
+                <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
+                  {section.label}
+                </Text>
+                {section.help ? (
+                  <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
+                    {section.help}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+            <View style={{ gap: 14 }}>
+              {section.cards.map((card) => (
+                <BoardCard
+                  key={card.task.id}
+                  card={card}
+                  canWrite={canWrite}
+                  selecting={selecting}
+                  selected={selectedIds.has(card.task.id)}
+                  staleWorker={staleTaskIds?.has(card.task.id) ?? false}
+                  onOpen={cardHandlers.openTask}
+                  onOpenMove={cardHandlers.openMove}
+                  onToggleSelect={cardHandlers.toggleSelect}
+                  onDragStart={cardHandlers.startDrag}
+                  onDragMove={cardHandlers.moveDrag}
+                  onDragEnd={cardHandlers.endDrag}
+                />
+              ))}
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  ), [
+    colWidth, colHeight, bottomPad, refreshing, onRefresh, theme, canWrite, selecting,
+    selectedIds, staleTaskIds, cardHandlers,
+  ]);
+
+  return (
+    <View ref={rootRef} collapsable={false} onLayout={onRootLayout} style={{ flex: 1 }}>
+      <View style={{ paddingTop: topPad }}>
+        {notices ? (
+          <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 6 }}>{notices}</View>
+        ) : null}
+        <ScrollView
+          ref={tabsRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          accessibilityRole="tablist"
+          accessibilityLabel="タスクの列"
+          onLayout={(event: LayoutChangeEvent) => {
+            tabsViewport.current = event.nativeEvent.layout.width;
+            const layout = activeColumnId ? tabLayouts.get(activeColumnId) : undefined;
+            if (layout && tabsViewport.current > 0) {
+              tabsRef.current?.scrollTo({
+                x: pillScrollX(layout.x, layout.width, tabsViewport.current),
+                y: 0,
+                animated: false,
+              });
+            }
+          }}
+          contentContainerStyle={{ paddingHorizontal: 22, gap: 20, alignItems: 'flex-start' }}
+        >
+          {columns.map((column, index) => {
+            const on = index === Math.min(activeIndex, Math.max(0, columns.length - 1));
+            return (
+              <Tap
+                key={column.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${column.name}、${column.count}件`}
+                onPress={() => goToColumn(index)}
+                onLayout={(event) => tabLayouts.set(column.id, {
+                  x: event.nativeEvent.layout.x,
+                  width: event.nativeEvent.layout.width,
+                })}
+                style={{ height: 48, justifyContent: 'center', opacity: on ? 1 : 0.74 }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
+                  <Text style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: theme.fg }}>
+                    {column.name}
+                  </Text>
+                  <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 24, color: on ? theme.fg : theme.fg2 }}>
+                    {column.count}
+                  </Text>
+                </View>
+              </Tap>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {selecting ? (
+        <View style={{
+          minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 6,
+          paddingHorizontal: 20, paddingTop: 2, paddingBottom: 2,
+        }}>
+          <Text accessibilityLiveRegion="polite"
+            style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+            {`${selectedCount}件を選択中`}
+          </Text>
+          <Tap accessibilityRole="button" accessibilityLabel={boardColumnSelectAllLabel(columnAllSelected)}
+            onPress={onToggleColumnSelect} style={{ height: 44, justifyContent: 'center' }}>
+            <View style={{ height: 32, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.fill, justifyContent: 'center' }}>
+              <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
+                {boardColumnSelectAllLabel(columnAllSelected)}
+              </Text>
+            </View>
+          </Tap>
+        </View>
+      ) : chips.length ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ maxHeight: 48, flexGrow: 0 }}
+          contentContainerStyle={{ paddingHorizontal: 20, gap: 6, alignItems: 'center', paddingVertical: 2 }}
+        >
+          {chips.map((chip) => (
+            <Tap key={chip.key} accessibilityRole="button" accessibilityLabel={`${chip.label}の絞り込みを外す`}
+              onPress={chip.remove} style={{ height: 44, justifyContent: 'center' }}>
+              <View style={{ height: 32, paddingLeft: 12, paddingRight: 8, borderRadius: 16, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
+                  {chip.label}
+                </Text>
+                <AppIcon name="x" size={14} strokeWidth={2.6} color={theme.fg2} />
+              </View>
+            </Tap>
+          ))}
+        </ScrollView>
+      ) : null}
+
+      <FlatList
+        ref={columnsRef}
+        data={columns as BoardColumnModel[]}
+        keyExtractor={(column) => column.id}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={colWidth + BOARD_COLUMN_GAP}
+        snapToAlignment="start"
+        decelerationRate="fast"
+        disableIntervalMomentum
+        contentContainerStyle={{ paddingHorizontal: BOARD_COLUMN_SIDE_PAD, gap: BOARD_COLUMN_GAP }}
+        onScroll={onColumnsScroll}
+        scrollEventThrottle={32}
+        onScrollBeginDrag={clearProgrammatic}
+        onMomentumScrollEnd={onColumnsSettled}
+        onLayout={(event) => {
+          const next = event.nativeEvent.layout.height;
+          setListHeight((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+        }}
+        style={{ flex: 1 }}
+        getItemLayout={(_, index) => ({
+          length: colWidth + BOARD_COLUMN_GAP,
+          offset: boardColumnOffsetFor(index, colWidth),
+          index,
+        })}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        renderItem={renderColumn}
+      />
+
+      {drag ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <View style={{
+            position: 'absolute', left: drag.originX, top: drag.originY - (drag.card.peeks ? BOARD_PEEK_TOP : 0),
+            width: drag.width, height: drag.height + (drag.card.peeks ? BOARD_PEEK_TOP : 0),
+            borderRadius: 26, backgroundColor: theme.bg, opacity: 0.72, zIndex: 29,
+          }} />
+          <Animated.View
+            style={[
+              {
+                position: 'absolute', left: 0, top: 0, width: drag.width, zIndex: 30,
+              },
+              ghostStyle,
+            ]}
+          >
+            <BoardCardSurface card={drag.card} canWrite={canWrite} ghost />
+          </Animated.View>
+
+          <View style={{
+            position: 'absolute', left: 12, right: 12, bottom: bottomOffset, height: BOARD_DROP_HEIGHT,
+            borderRadius: 34, backgroundColor: theme.inv, padding: 6, flexDirection: 'row', gap: 4,
+            boxShadow: theme.elev2, zIndex: 20,
+          }}>
+            {BOARD_COLUMNS.map((column, index) => {
+              const plan = drag.plans[column.id];
+              const hot = hoverIndex === index;
+              const activeHot = hot && plan.enabled;
+              return (
+                <View key={column.id} style={{
+                  flex: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: activeHot ? hotColor : 'transparent',
+                  opacity: plan.enabled ? 1 : 0.34,
+                }}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit
+                    style={{ ...fontStyle('800'), fontSize: 14, lineHeight: 20, color: activeHot ? hotInk : theme.invfg }}>
+                    {column.name}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+
+          {hoveredColumn && hoverPlan ? (
+            <View style={{
+              position: 'absolute', left: 16, right: 16, bottom: bottomOffset + BOARD_DROP_HEIGHT + 8,
+              alignItems: 'center', zIndex: 19,
+            }}>
+              <View style={{
+                maxWidth: '100%', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8,
+                backgroundColor: hoverPlan.enabled ? theme.inv : theme.warnbg,
+              }}>
+                <Text numberOfLines={2} style={{
+                  ...fontStyle('700'), fontSize: 13, lineHeight: 18, textAlign: 'center',
+                  color: hoverPlan.enabled ? theme.invfg : theme.warnfg,
+                }}>
+                  {boardDropSummary(hoverPlan, workflow)}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}

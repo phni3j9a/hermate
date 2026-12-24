@@ -1,29 +1,24 @@
-// The Kanban board: header with board switcher (pinned-first, management
-// sheet) / filter / menu, local search, removable active-filter chips, stage
-// pills with counts, peek-paging columns (each column has a stage header + `+`
-// and a vertical card list) and the bottom-right `+` FAB. Cards open the task
-// screen; long-press (or the card's menu) opens the stage move sheet. The menu
-// also toggles multi-select mode (checkbox cards + bottom bulk bar replacing the
-// FAB). Reads are always allowed; writes hide when the connection is read-only
-// (test guard).
+// The Kanban board (Issue #233): grouped four-column view following
+// design/mock/js/board.js — board switcher pill / search dot / + / … menu, large
+// tabular tabs synced with horizontal column paging, removable filter chips,
+// refreshed search+filter sheet, selection strip + bottom cancel/action bar,
+// paper cards with stage/reason/description/beads/meta/peeking faces, and
+// long-press drag with a following ghost and four-column drop band. All writes
+// stay gated by the read-only test guard; existing sheets and flows are kept.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import {
-  FlatList, RefreshControl, ScrollView, Text, View, useWindowDimensions,
-  type NativeScrollEvent, type NativeSyntheticEvent,
-} from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, Card, ConfirmDialog, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow,
+  AppIcon, ConfirmDialog, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow,
   PrimaryButton, ScreenHeader, Spinner, Tap, hapticSelection, useDockPad, useHeaderPad,
 } from '../../components';
 import type { KanbanBulkTaskPatch } from '../../hermes/kanban/kanban-api';
-import type { KanbanBoardMeta, KanbanBulkResult, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
-import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
+import type { KanbanBoardMeta, KanbanBulkResult, KanbanTask } from '../../hermes/kanban/types';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { Notice, SearchField } from '../connectors/parts';
+import { Notice } from '../connectors/parts';
 import { useToast } from '../bots/Toast';
 import { BoardDiagnosticsSheet } from './BoardDiagnosticsSheet';
 import { BoardFormSheet } from './BoardFormSheet';
@@ -36,11 +31,12 @@ import { OrchestrationSheet } from './OrchestrationSheet';
 import { StageMoveSheet } from './StageMoveSheet';
 import { StatsSheet } from './StatsSheet';
 import {
-  KANBAN_COLUMN_GAP, KANBAN_SIDE_PAD, UNASSIGNED_FILTER, columnIndexAtOffset, columnOffsetFor,
-  columnWidthFor, conflictText, defaultCreateStage, describeKanbanFailure, filterKanbanTasks, formatScheduleShort,
-  hasActiveFilters, isValidCreateStage, pillScrollX, shortTaskId, stageMovePatch, taskBlockedReason, taskScheduledUntilMs,
+  UNASSIGNED_FILTER, conflictText, defaultCreateStage, describeKanbanFailure, filterKanbanTasks,
+  hasActiveFilters, stageMovePatch,
 } from './kanban-logic';
-import { activeWorkersSummary, dispatchResultMessage } from './kanban-phase3-logic';
+import {
+  activeWorkersSummary, dispatchResultMessage, heartbeatInfo,
+} from './kanban-phase3-logic';
 import {
   boardColor, boardTaskCount, bulkNeedsCompletionNote, bulkOpIsCurrent, bulkStatusPatch, bulkSuccessMessage,
   bulkUncertainFailureText, columnSelection, commonPriority, isBoardPinned, isUncertainBulkFailure,
@@ -48,19 +44,23 @@ import {
   setColumnSelection, summarizeBulkResult, toggleBoardPin, toggleSelectedId,
   type KanbanBulkAction, type KanbanBulkSummary,
 } from './kanban-phase4-logic';
-import { KanbanLoading, PersonLabel, useAgentName } from './parts';
+import {
+  boardColumnTasks, boardMoveResultMessage, buildBoardColumns, type BoardDropPlan,
+} from './kanban-board-logic';
+import { KanbanBoard, type BoardChip } from './KanbanBoard';
+import { KanbanLoading, useAgentName } from './parts';
 import { TaskReassignSheet, type KanbanTaskReassignTarget } from './TaskReassignSheet';
 import { useKanban } from './use-kanban';
 
 type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'BoardTab'> | HubStackScreenProps<'HubBoard'>;
 type Box = { x: number; y: number; width: number; height: number };
+type MenuAnchor = { open: boolean; anchor?: Box };
 
 export function KanbanScreen({ navigation, route }: Props) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(62);
   const dockPad = useDockPad('dockt');
-  const { width, height } = useWindowDimensions();
   const nameOf = useAgentName();
   const toast = useToast();
   const pushed = route.name === 'Kanban';
@@ -85,6 +85,8 @@ export function KanbanScreen({ navigation, route }: Props) {
   const [newStage, setNewStage] = useState('triage');
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTask, setMoveTask] = useState<KanbanTask | null>(null);
+  const [moveTargets, setMoveTargets] = useState<string[] | undefined>(undefined);
+  const [moveInitialTarget, setMoveInitialTarget] = useState<string | undefined>(undefined);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [orchestrationOpen, setOrchestrationOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
@@ -100,30 +102,17 @@ export function KanbanScreen({ navigation, route }: Props) {
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<KanbanBulkSummary | null>(null);
   const [bulkDelete, setBulkDelete] = useState<{ boardSlug: string; ids: string[] } | null>(null);
+  const [bulkMenu, setBulkMenu] = useState<MenuAnchor>({ open: false });
   const bulkBusyRef = useRef(false);
   const bulkGenRef = useRef(0);
   const bulkBoardRef = useRef(boardSlug);
   bulkBoardRef.current = boardSlug;
   const dispatchingRef = useRef(false);
-  const [boardMenu, setBoardMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
-  const [menu, setMenu] = useState<{ open: boolean; anchor?: Box }>({ open: false });
+  const [boardMenu, setBoardMenu] = useState<MenuAnchor>({ open: false });
+  const [menu, setMenu] = useState<MenuAnchor>({ open: false });
   const boardRef = useRef<React.ComponentRef<typeof View>>(null);
   const menuRef = useRef<React.ComponentRef<typeof View>>(null);
-  const columnsRef = useRef<React.ComponentRef<typeof FlatList<string>>>(null);
-  const programmaticRef = useRef(false);
-  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearProgrammatic = useCallback(() => {
-    programmaticRef.current = false;
-    if (programmaticTimerRef.current) {
-      clearTimeout(programmaticTimerRef.current);
-      programmaticTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => clearProgrammatic, [clearProgrammatic]);
-  const pillScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const pillLayouts = useRef(new Map<string, { x: number; width: number }>()).current;
-  const pillViewport = useRef(0);
-  const [listHeight, setListHeight] = useState(0);
+  const bulkButtonRef = useRef<React.ComponentRef<typeof View>>(null);
 
   // Effective board slug changed (switch or vanished-board fallback): close
   // sheets and reset search / column paging so nothing stale is acted on.
@@ -136,6 +125,8 @@ export function KanbanScreen({ navigation, route }: Props) {
     setNewOpen(false);
     setMoveOpen(false);
     setMoveTask(null);
+    setMoveTargets(undefined);
+    setMoveInitialTarget(undefined);
     setFilterOpen(false);
     setDiagnosticsOpen(false);
     setOrchestrationOpen(false);
@@ -151,27 +142,22 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBulkError(null);
     setBulkResult(null);
     setBulkDelete(null);
+    setBulkMenu({ open: false });
     bulkGenRef.current += 1;
     setBoardMenu((m) => ({ ...m, open: false }));
     setMenu((m) => ({ ...m, open: false }));
-    clearProgrammatic();
-    columnsRef.current?.scrollToOffset({ offset: 0, animated: false });
-    pillScrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
   }, [boardSlug]);
 
   const allTasks = useMemo(() => board?.columns.flatMap((c) => c.tasks) ?? [], [board]);
   const orderedBoards = useMemo(() => orderKanbanBoards(boards, boardPrefs), [boards, boardPrefs]);
-  const columnKeys = useMemo(() => {
-    const keys = workflow.columns.map((c) => c.key);
-    if (filters.includeArchived) {
-      const archived = workflow.archived || 'archived';
-      if (!keys.includes(archived)) keys.push(archived);
-    }
-    return keys;
-  }, [workflow, filters.includeArchived]);
+  const filtersActive = hasActiveFilters(filters) || query.trim().length > 0;
   const visibleTasks = useMemo(
     () => filterKanbanTasks(allTasks, { query, assignee: filters.assignee, tenant: filters.tenant, includeArchived: filters.includeArchived }),
     [allTasks, query, filters.assignee, filters.tenant, filters.includeArchived],
+  );
+  const boardColumns = useMemo(
+    () => buildBoardColumns(visibleTasks, workflow, { filtered: filtersActive }),
+    [visibleTasks, workflow, filtersActive],
   );
   const visibleIds = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks]);
   const selectedVisibleTasks = useMemo(
@@ -185,6 +171,20 @@ export function KanbanScreen({ navigation, route }: Props) {
     return map;
   }, [allTasks]);
   const bulkPriority = useMemo(() => commonPriority(selectedVisibleTasks), [selectedVisibleTasks]);
+  const activeColumn = boardColumns[Math.min(activeIndex, Math.max(0, boardColumns.length - 1))] ?? null;
+  const activeColumnTasks = useMemo(() => boardColumnTasks(activeColumn), [activeColumn]);
+  const activeColumnSelection = useMemo(
+    () => columnSelection(activeColumnTasks, selectedIds),
+    [activeColumnTasks, selectedIds],
+  );
+  const staleTaskIds = useMemo(() => {
+    const now = Date.now();
+    const set = new Set<string>();
+    for (const worker of activeWorkers) {
+      if (heartbeatInfo(worker.last_heartbeat_at, now).stale) set.add(worker.task_id);
+    }
+    return set;
+  }, [activeWorkers]);
 
   // Drop ids that left the visible task set (search, filters, reload, board
   // switch) so bulk actions can never hit hidden tasks.
@@ -203,8 +203,13 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBulkSheet(null);
     setBulkError(null);
     setBulkDelete(null);
+    setBulkMenu({ open: false });
     bulkGenRef.current += 1;
   }, [canWrite, selectMode]);
+
+  useEffect(() => {
+    if (activeIndex > 0 && activeIndex >= boardColumns.length) setActiveIndex(Math.max(0, boardColumns.length - 1));
+  }, [activeIndex, boardColumns.length]);
 
   // Leaving the screen clears the transient selection mode + board dialogs.
   useFocusEffect(useCallback(() => () => {
@@ -215,6 +220,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBulkError(null);
     setBulkDelete(null);
     setBulkResult(null);
+    setBulkMenu({ open: false });
     setBoardManageOpen(false);
     setBoardFormTarget(null);
     setArchiveTarget(null);
@@ -222,91 +228,58 @@ export function KanbanScreen({ navigation, route }: Props) {
     setOrchestrationOpen(false);
     setStatsOpen(false);
   }, []));
-  const tasksByStage = useMemo(() => {
-    const map = new Map<string, KanbanTask[]>();
-    for (const key of columnKeys) map.set(key, []);
-    for (const task of visibleTasks) map.get(task.status)?.push(task);
-    return map;
-  }, [visibleTasks, columnKeys]);
-  const colWidth = columnWidthFor(width);
-  const activeKey = columnKeys[Math.min(activeIndex, Math.max(0, columnKeys.length - 1))] ?? '';
-
-  // Keep the active stage pill scrolled into view when the column changes (swipe or tap).
-  useEffect(() => {
-    const layout = pillLayouts.get(activeKey);
-    if (!layout || pillViewport.current <= 0) return;
-    pillScrollRef.current?.scrollTo({ x: pillScrollX(layout.x, layout.width, pillViewport.current), animated: true });
-  }, [activeKey, pillLayouts]);
-
-  useEffect(() => {
-    if (columnKeys.length && activeIndex >= columnKeys.length) setActiveIndex(columnKeys.length - 1);
-  }, [columnKeys.length, activeIndex]);
-
-  const goToColumn = useCallback((index: number) => {
-    if (index < 0 || index >= columnKeys.length) return;
-    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
-    programmaticRef.current = true;
-    programmaticTimerRef.current = setTimeout(() => {
-      programmaticRef.current = false;
-      programmaticTimerRef.current = null;
-    }, 600);
-    setActiveIndex(index);
-    columnsRef.current?.scrollToOffset({ offset: columnOffsetFor(index, colWidth), animated: true });
-  }, [columnKeys.length, colWidth]);
-
-  const onColumnsScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (programmaticRef.current) return;
-    const index = columnIndexAtOffset(e.nativeEvent.contentOffset.x, colWidth, columnKeys.length);
-    if (index !== activeIndex) setActiveIndex(index);
-  };
-  const onColumnsSettled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    clearProgrammatic();
-    const index = columnIndexAtOffset(e.nativeEvent.contentOffset.x, colWidth, columnKeys.length);
-    setActiveIndex(index);
-  };
 
   const openNew = (stage?: string) => {
-    setNewStage(stage ?? defaultCreateStage(workflow, columnKeys[activeIndex] ?? ''));
+    setNewStage(stage ?? defaultCreateStage(workflow));
     setNewOpen(true);
   };
-  const openMove = (task: KanbanTask) => {
+  const openMove = useCallback((task: KanbanTask) => {
     setMoveTask(task);
+    setMoveTargets(undefined);
+    setMoveInitialTarget(undefined);
     setMoveOpen(true);
+  }, []);
+  const closeMove = () => {
+    setMoveOpen(false);
+    setMoveTargets(undefined);
+    setMoveInitialTarget(undefined);
   };
   const moveCurrent = moveTask ? allTasks.find((t) => t.id === moveTask.id) ?? moveTask : null;
 
-  const activeFilters = hasActiveFilters(filters);
-  const chips: { key: string; label: string; remove: () => void }[] = [];
+  // Removable active-filter chips (mock labels: 「query」 / assignee / tenant / アーカイブも).
+  const chips: BoardChip[] = [];
+  if (query.trim()) {
+    chips.push({ key: 'query', label: `「${query.trim()}」`, remove: () => setQuery('') });
+  }
   if (filters.assignee) {
     chips.push({
       key: 'assignee',
-      label: filters.assignee === UNASSIGNED_FILTER ? '担当: 未割当' : `担当: ${nameOf(filters.assignee)}`,
+      label: filters.assignee === UNASSIGNED_FILTER ? '未割当' : nameOf(filters.assignee),
       remove: () => kanban.setFilters({ assignee: '' }),
     });
   }
-  if (filters.tenant) chips.push({ key: 'tenant', label: `テナント: ${filters.tenant}`, remove: () => kanban.setFilters({ tenant: '' }) });
-  if (filters.includeArchived) chips.push({ key: 'archived', label: 'アーカイブを含む', remove: () => kanban.setFilters({ includeArchived: false }) });
+  if (filters.tenant) chips.push({ key: 'tenant', label: filters.tenant, remove: () => kanban.setFilters({ tenant: '' }) });
+  if (filters.includeArchived) chips.push({ key: 'archived', label: 'アーカイブも', remove: () => kanban.setFilters({ includeArchived: false }) });
 
   const inTabBar = !pushed;
-  const fabBottom = inTabBar ? dockPad + 8 : insets.bottom + 16;
-  const columnBottom = selectMode ? fabBottom + 128 : fabBottom + 56 + 20;
-  const filteredEmpty = allTasks.length === 0 && (hasActiveFilters(filters) || query.trim().length > 0);
-  const emptyHint = query.trim() || filters.assignee || filters.tenant ? '一致するタスクはありません' : 'カードはありません';
+  const barBottom = inTabBar ? dockPad + 8 : insets.bottom + 16;
+  const selectionBarHeight = 68;
+  const bottomPad = selectMode
+    ? barBottom + selectionBarHeight + 16
+    : inTabBar ? dockPad + 24 : insets.bottom + 32;
   const boardName = boardMeta?.name || boardSlug || 'Kanban';
   const boardGlyph = boardMeta?.icon?.trim() || '';
   const boardDot = boardColor(boardMeta?.color);
-  const fallbackHeight = Math.max(240, height - top - 200);
-  const colHeight = listHeight > 0 ? listHeight : fallbackHeight;
 
   const closeBoardMenu = () => setBoardMenu((m) => ({ ...m, open: false }));
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
-
+  const closeBulkMenu = () => setBulkMenu((m) => ({ ...m, open: false }));
   const openBoardMenu = () => boardRef.current?.measureInWindow((x, y, w, h) => setBoardMenu({ open: true, anchor: { x, y, width: w, height: h } }));
   const openMenu = () => menuRef.current?.measureInWindow((x, y, w, h) => setMenu({ open: true, anchor: { x, y, width: w, height: h } }));
 
   const leftButton = inHub
     ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
-    : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : null;
+    : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : undefined;
 
   const openTaskById = (taskId: string) => {
     const rootNav = navigation as RootScreenProps<'Kanban'>['navigation'];
@@ -339,7 +312,36 @@ export function KanbanScreen({ navigation, route }: Props) {
   };
 
   const handleMove = async (task: KanbanTask, move: Parameters<typeof stageMovePatch>[0]) => {
-    await kanban.patchTask(task.id, stageMovePatch(move));
+    const updated = await kanban.patchTask(task.id, stageMovePatch(move));
+    toast.show(boardMoveResultMessage(workflow, move.status, updated?.status));
+  };
+
+  const moveDirect = async (task: KanbanTask, target: string) => {
+    try {
+      await handleMove(task, { status: target });
+    } catch (e) {
+      toast.show(describeKanbanFailure(e, workflow));
+    }
+  };
+
+  const handleDropTask = (task: KanbanTask, plan: BoardDropPlan) => {
+    if (plan.immediateTarget) {
+      void moveDirect(task, plan.immediateTarget);
+      return;
+    }
+    if (plan.inputTarget) {
+      setMoveTask(task);
+      setMoveTargets([plan.inputTarget]);
+      setMoveInitialTarget(plan.inputTarget);
+      setMoveOpen(true);
+      return;
+    }
+    if (plan.pickTargets.length) {
+      setMoveTask(task);
+      setMoveTargets(plan.pickTargets);
+      setMoveInitialTarget(undefined);
+      setMoveOpen(true);
+    }
   };
 
   // ---------------------------------------------------------------- board management
@@ -380,9 +382,11 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBulkError(null);
     setBulkResult(null);
     setBulkDelete(null);
+    setBulkMenu({ open: false });
   };
   const toggleSelectMode = () => {
     closeMenu();
+    closeBulkMenu();
     if (bulkBusyRef.current) return;
     if (selectMode) {
       exitSelectMode();
@@ -397,15 +401,22 @@ export function KanbanScreen({ navigation, route }: Props) {
   };
   const toggleTaskSelected = (id: string) => {
     hapticSelection();
+    if (bulkResult) setBulkResult(null);
     setSelectedIds((prev) => toggleSelectedId(prev, id));
   };
-  const toggleColumnSelection = (tasks: KanbanTask[]) => {
+  const toggleActiveColumnSelection = () => {
+    if (!activeColumnTasks.length) return;
     hapticSelection();
     setSelectedIds((prev) => {
-      const state = columnSelection(tasks, prev);
-      return setColumnSelection(prev, tasks.map((t) => t.id), !state.allSelected);
+      const stateNow = columnSelection(activeColumnTasks, prev);
+      return setColumnSelection(prev, activeColumnTasks.map((task) => task.id), !stateNow.allSelected);
     });
   };
+  const openBulkMenu = () => {
+    if (!selectedVisibleIds.length || bulkBusyRef.current) return;
+    bulkButtonRef.current?.measureInWindow((x, y, w, h) => setBulkMenu({ open: true, anchor: { x, y, width: w, height: h } }));
+  };
+
   const finishBulk = (action: KanbanBulkAction, ids: string[], result: KanbanBulkResult) => {
     const summary = summarizeBulkResult(result, (id) => titleById.get(id));
     if (result.failedCount > 0) {
@@ -420,6 +431,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     setBulkSheet(null);
     setBulkError(null);
     setBulkDelete(null);
+    setBulkMenu({ open: false });
   };
   const runBulk = async (action: KanbanBulkAction, patch: KanbanBulkTaskPatch, fromSheet = false) => {
     if (!canWrite || bulkBusyRef.current) return;
@@ -485,6 +497,37 @@ export function KanbanScreen({ navigation, route }: Props) {
     }
   };
 
+  const workersSummary = activeWorkersSummary(activeWorkers);
+  const hasNotices = activeWorkers.length > 0 || !!conflict || !!(error && state === 'ready') || !!notice || (readOnly && connected);
+  const boardNotices = hasNotices ? (
+    <>
+      {activeWorkers.length > 0 ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View accessible
+            accessibilityLabel={workersSummary.staleCount > 0
+              ? `${workersSummary.label}。心拍が遅れているワーカーがいます`
+              : `${workersSummary.label}件のワーカーが稼働中`}
+            style={{
+              height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: 16,
+              backgroundColor: workersSummary.staleCount > 0 ? theme.warnbg : theme.fill,
+              flexDirection: 'row', alignItems: 'center', gap: 6,
+            }}>
+            {workersSummary.staleCount > 0
+              ? <AppIcon name="triangle-alert" size={14} strokeWidth={2.2} color={theme.warnfg} />
+              : <Spinner size={12} />}
+            <Text style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: workersSummary.staleCount > 0 ? theme.warnfg : theme.fg }}>
+              {workersSummary.label}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      {conflict ? <Notice tone="error" text={conflictText(conflict.conflict, workflow)} action="閉じる" onAction={kanban.clearConflict} /> : null}
+      {error && state === 'ready' ? <Notice tone="error" text={error.message || 'ボードを再読み込みできませんでした'} action="再試行" onAction={() => void kanban.reload()} /> : null}
+      {notice ? <Notice tone="info" text={notice} action="閉じる" onAction={kanban.clearNotice} /> : null}
+      {readOnly && connected ? <Notice tone="info" text="テストモード中は Kanban を変更できません。閲覧のみできます。" /> : null}
+    </>
+  ) : null;
+
   let body: React.ReactNode;
   if (!board) {
     if (!connected && state === 'loading') {
@@ -514,241 +557,143 @@ export function KanbanScreen({ navigation, route }: Props) {
     } else {
       body = <KanbanLoading />;
     }
-  } else {
-    const workersSummary = activeWorkersSummary(activeWorkers);
+  } else if (allTasks.length === 0 && !filtersActive) {
     body = (
-      <>
-        <View style={{ paddingTop: top, paddingHorizontal: 16, gap: 8 }}>
-          <SearchField value={query} onChangeText={setQuery} placeholder="カードを検索" />
-          {activeWorkers.length > 0 ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 2 }}>
-              <View accessible
-                accessibilityLabel={workersSummary.staleCount > 0
-                  ? `${workersSummary.label}。心拍が遅れているワーカーがいます`
-                  : `${workersSummary.label}件のワーカーが稼働中`}
-                style={{ height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: 16, backgroundColor: workersSummary.staleCount > 0 ? theme.warnbg : theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                {workersSummary.staleCount > 0
-                  ? <AppIcon name="triangle-alert" size={14} strokeWidth={2.2} color={theme.warnfg} />
-                  : <Spinner size={12} />}
-                <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 12.5, lineHeight: 18, color: workersSummary.staleCount > 0 ? theme.warnfg : theme.fg }}>
-                  {workersSummary.label}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-          {chips.length ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
-              {chips.map((chip) => (
-                <Tap key={chip.key} accessibilityLabel={`${chip.label}のフィルタを解除`} onPress={chip.remove}
-                  style={{ height: 44, justifyContent: 'center' }}>
-                  <View style={{ height: 32, paddingLeft: 12, paddingRight: 8, borderRadius: 16, backgroundColor: theme.fill2, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 12.5, ...fontStyle('500'), lineHeight: 18, color: theme.fg }}>{chip.label}</Text>
-                    <AppIcon name="x" size={13} strokeWidth={2.4} color={theme.fg2} />
-                  </View>
-                </Tap>
-              ))}
-            </ScrollView>
-          ) : null}
-          {conflict ? <Notice tone="error" text={conflictText(conflict.conflict, workflow)} action="閉じる" onAction={kanban.clearConflict} /> : null}
-          {error && state === 'ready' ? <Notice tone="error" text={error.message || 'ボードを再読み込みできませんでした'} action="再試行" onAction={() => void kanban.reload()} /> : null}
-          {notice ? <Notice tone="info" text={notice} action="閉じる" onAction={kanban.clearNotice} /> : null}
-          {readOnly && connected ? <Notice tone="info" text="テストモード中は Kanban を変更できません。閲覧のみできます。" /> : null}
-        </View>
-
-        <View style={{ paddingTop: 6, paddingBottom: 4 }}>
-          <ScrollView ref={pillScrollRef} horizontal showsHorizontalScrollIndicator={false}
-            accessibilityRole="tablist" accessibilityLabel="ステージ"
-            onLayout={(e) => {
-              pillViewport.current = e.nativeEvent.layout.width;
-              const layout = pillLayouts.get(activeKey);
-              if (layout) pillScrollRef.current?.scrollTo({ x: pillScrollX(layout.x, layout.width, pillViewport.current), animated: false });
-            }}
-            contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
-            {columnKeys.map((key, index) => {
-              const on = index === Math.min(activeIndex, columnKeys.length - 1);
-              const count = tasksByStage.get(key)?.length ?? 0;
-              return (
-                <Tap key={key} accessibilityRole="tab" accessibilityState={{ selected: on }}
-                  accessibilityLabel={`${stageLabel(key, workflow)}、${count} 件`}
-                  onPress={() => goToColumn(index)}
-                  onLayout={(e) => pillLayouts.set(key, { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width })}
-                  style={{ height: 44, justifyContent: 'center' }}>
-                  <View style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: on ? theme.inv : theme.surface, flexDirection: 'row', alignItems: 'center', gap: 5, boxShadow: on ? undefined : theme.elevSoft }}>
-                    <Text style={{ fontSize: 12, lineHeight: 18, color: on ? theme.invfg2 : theme.fg2 }}>{stageIcon(key, workflow)}</Text>
-                    <Text numberOfLines={1} style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 18, color: on ? theme.invfg : theme.fg }}>{stageLabel(key, workflow)}</Text>
-                    <Text style={{ ...TABULAR_NUMS, ...fontStyle('500'), fontSize: 12, lineHeight: 18, color: on ? theme.invfg2 : theme.fg2 }}>{count}</Text>
-                  </View>
-                </Tap>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {allTasks.length === 0 && !filteredEmpty ? (
-          <EmptyState icon="clipboard-list" title="このボードにタスクはありません"
-            body={canWrite && !selectMode ? '右下の + から新しいタスクを作成できます。' : undefined}
-            style={{ paddingHorizontal: 24, paddingBottom: 40, paddingTop: 20 }}>
-            {canWrite && !selectMode ? <PrimaryButton label="新しいタスク" icon="plus" onPress={() => openNew()} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} /> : null}
-          </EmptyState>
-        ) : (
-          <FlatList
-            ref={columnsRef}
-            data={columnKeys}
-            keyExtractor={(key) => key}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            snapToInterval={colWidth + KANBAN_COLUMN_GAP}
-            snapToAlignment="start"
-            decelerationRate="fast"
-            disableIntervalMomentum
-            contentContainerStyle={{ paddingHorizontal: KANBAN_SIDE_PAD, gap: KANBAN_COLUMN_GAP }}
-            onScroll={onColumnsScroll}
-            scrollEventThrottle={32}
-            onScrollBeginDrag={clearProgrammatic}
-            onMomentumScrollEnd={onColumnsSettled}
-            onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
-            style={{ flex: 1 }}
-            getItemLayout={(_, index) => ({
-              length: colWidth + KANBAN_COLUMN_GAP,
-              offset: columnOffsetFor(index, colWidth),
-              index,
-            })}
-            initialNumToRender={Math.max(columnKeys.length, 9)}
-            maxToRenderPerBatch={Math.max(columnKeys.length, 9)}
-            windowSize={11}
-            renderItem={({ item: key }) => {
-              const tasks = tasksByStage.get(key) ?? [];
-              return (
-                <View style={{ width: colWidth, height: colHeight }}>
-                  <View style={{ paddingHorizontal: 4, paddingTop: 2, paddingBottom: 6, gap: 2 }}>
-                    <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={{ width: 18, textAlign: 'center', fontSize: 15, lineHeight: 20, color: theme.fg2 }}>{stageIcon(key, workflow)}</Text>
-                      <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{stageLabel(key, workflow)}</Text>
-                      <Text style={{ ...TABULAR_NUMS, ...fontStyle('500'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{tasks.length}</Text>
-                      <View style={{ flex: 1 }} />
-                      {selectMode ? (
-                        tasks.length > 0 ? (() => {
-                          const colSelected = columnSelection(tasks, selectedIds);
-                          return (
-                            <Tap accessibilityLabel={colSelected.allSelected
-                              ? `${stageLabel(key, workflow)}の選択をすべて解除`
-                              : `${stageLabel(key, workflow)}のカードをすべて選択`}
-                              accessibilityState={{ selected: colSelected.allSelected }}
-                              onPress={() => toggleColumnSelection(tasks)}
-                              style={{ height: 36, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                              <AppIcon name={colSelected.allSelected ? 'x' : 'check-check'} size={14} strokeWidth={2.2} color={theme.fg2} />
-                              <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.fg }}>{colSelected.allSelected ? '解除' : '選択'}</Text>
-                            </Tap>
-                          );
-                        })() : null
-                      ) : canWrite && isValidCreateStage(workflow, key) ? (
-                        <Tap accessibilityLabel={`${stageLabel(key, workflow)}に新しいタスク`} onPress={() => openNew(key)}
-                          style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
-                          <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: theme.surface, boxShadow: theme.elevSoft, alignItems: 'center', justifyContent: 'center' }}>
-                            <AppIcon name="plus" size={16} strokeWidth={2.3} color={theme.fg} />
-                          </View>
-                        </Tap>
-                      ) : null}
-                    </View>
-                    {stageHelp(key) ? (
-                      <Text numberOfLines={2} style={{ paddingRight: 4, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{stageHelp(key)}</Text>
-                    ) : null}
-                  </View>
-                  <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled style={{ flex: 1 }}
-                    contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: columnBottom, gap: 10 }}
-                    refreshControl={
-                      <RefreshControl refreshing={refreshing} onRefresh={() => void kanban.refresh()} progressViewOffset={top}
-                        colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
-                    }>
-                    {tasks.length ? tasks.map((task) => (
-                      <TaskCard key={task.id} task={task} workflow={workflow} canWrite={canWrite}
-                        selecting={selectMode} selected={selectedIds.has(task.id)}
-                        onToggleSelect={() => toggleTaskSelected(task.id)}
-                        onOpen={() => openTask(task)} onMenu={() => openMove(task)} />
-                    )) : (
-                      <Text style={{ paddingTop: 8, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{emptyHint}</Text>
-                    )}
-                  </ScrollView>
-                </View>
-              );
-            }}
-          />
-        )}
-
-        {canWrite && !selectMode ? (
-          <Tap accessibilityLabel="新しいタスク" onPress={() => openNew()}
-            style={{
-              position: 'absolute', right: insets.right + 16, bottom: fabBottom, width: 56, height: 56, borderRadius: 28,
-              backgroundColor: theme.inv, boxShadow: theme.elev2, alignItems: 'center', justifyContent: 'center',
-            }}>
-            <AppIcon name="plus" size={26} strokeWidth={2.4} color={theme.invfg} />
-          </Tap>
+      <View style={{ flex: 1 }}>
+        {hasNotices ? (
+          <View style={{ paddingTop: top, paddingHorizontal: 16, gap: 8 }}>{boardNotices}</View>
         ) : null}
-
-        {canWrite && selectMode ? (
-          <View style={{ position: 'absolute', left: 12, right: 12, bottom: fabBottom, borderRadius: 24,
-            backgroundColor: theme.surface, boxShadow: theme.elev2, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6, gap: 4 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text accessibilityLiveRegion="polite" style={{ flex: 1, ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>
-                {`${selectedVisibleIds.length} 件選択中`}
-              </Text>
-              {bulkBusy ? <Spinner size={13} /> : null}
-              <Tap accessibilityLabel="複数選択を終了" disabled={bulkBusy} onPress={exitSelectMode}
-                style={{ height: 40, paddingHorizontal: 10, borderRadius: 20, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 4, opacity: bulkBusy ? 0.4 : 1 }}>
-                <AppIcon name="x" size={14} strokeWidth={2.4} color={theme.fg2} />
-                <Text style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 18, color: theme.fg }}>終了</Text>
-              </Tap>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, alignItems: 'center' }}>
-              <BulkBarAction icon="arrow-left-right" label="ステータス移動" disabled={!selectedVisibleIds.length || bulkBusy}
-                onPress={() => { setBulkError(null); setBulkSheet({ mode: 'status' }); }} />
-              <BulkBarAction icon="user-round" label="担当変更" disabled={!selectedVisibleIds.length || bulkBusy}
-                onPress={() => { setBulkError(null); setBulkSheet({ mode: 'assignee' }); }} />
-              <BulkBarAction icon="arrow-up" label="優先度変更" disabled={!selectedVisibleIds.length || bulkBusy}
-                onPress={() => { setBulkError(null); setBulkSheet({ mode: 'priority' }); }} />
-              <BulkBarAction icon="archive" label="アーカイブ" disabled={!selectedVisibleIds.length || bulkBusy}
-                onPress={() => void runBulk('archive', { archive: true })} />
-              <BulkBarAction icon="trash-2" label="削除" danger disabled={!selectedVisibleIds.length || bulkBusy}
-                onPress={() => { if (selectedVisibleIds.length) setBulkDelete({ boardSlug, ids: [...selectedVisibleIds] }); }} />
-            </ScrollView>
-          </View>
-        ) : null}
-      </>
+        <EmptyState icon="clipboard-list" title="このボードにタスクはありません"
+          body="タスクを作成すると、ここに表示されます。"
+          style={{ flex: 1, paddingHorizontal: 24, paddingBottom: 40, paddingTop: hasNotices ? 12 : top + 24 }}>
+          {canWrite && !selectMode ? (
+            <PrimaryButton label="タスクを作成" icon="plus" onPress={() => openNew()} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+          ) : null}
+        </EmptyState>
+      </View>
+    );
+  } else {
+    body = (
+      <KanbanBoard
+        key={boardSlug}
+        columns={boardColumns}
+        workflow={workflow}
+        topPad={top}
+        bottomPad={bottomPad}
+        bottomOffset={barBottom}
+        activeIndex={activeIndex}
+        onActiveIndexChange={setActiveIndex}
+        canWrite={canWrite}
+        selecting={selectMode}
+        selectedIds={selectedIds}
+        selectedCount={selectedVisibleIds.length}
+        columnAllSelected={activeColumnSelection.allSelected}
+        onToggleColumnSelect={toggleActiveColumnSelection}
+        chips={chips}
+        notices={boardNotices}
+        refreshing={refreshing}
+        onRefresh={() => void kanban.refresh()}
+        onOpenTask={openTask}
+        onOpenMove={openMove}
+        onToggleSelect={toggleTaskSelected}
+        onDropTask={handleDropTask}
+        onRefuseDrop={(message) => toast.show(message)}
+        staleTaskIds={staleTaskIds}
+      />
     );
   }
+
+  const activeFilterDot = chips.length > 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flex: 1 }}>{body}</View>
 
+      {canWrite && selectMode && board ? (
+        <View style={{
+          position: 'absolute', left: 12, right: 12, bottom: barBottom, height: 68, borderRadius: 34,
+          backgroundColor: theme.inv, boxShadow: theme.elev2, padding: 6, flexDirection: 'row',
+          gap: 6, alignItems: 'center', zIndex: 5,
+        }}>
+          <Tap accessibilityRole="button" accessibilityLabel="複数選択をキャンセル" disabled={bulkBusy}
+            onPress={exitSelectMode}
+            style={{
+              height: 56, paddingHorizontal: 20, borderRadius: 28, backgroundColor: theme.dockActive,
+              alignItems: 'center', justifyContent: 'center', opacity: bulkBusy ? 0.5 : 1,
+            }}>
+            <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.invfg }}>キャンセル</Text>
+          </Tap>
+          <View ref={bulkButtonRef} collapsable={false} style={{ flex: 1 }}>
+            <Tap
+              accessibilityRole="button"
+              accessibilityLabel={selectedVisibleIds.length ? `${selectedVisibleIds.length}件を操作する` : 'タスクを選択してください'}
+              accessibilityState={{ disabled: !selectedVisibleIds.length || bulkBusy }}
+              disabled={!selectedVisibleIds.length || bulkBusy}
+              onPress={openBulkMenu}
+              style={{
+                height: 56, borderRadius: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+                opacity: !selectedVisibleIds.length || bulkBusy ? 0.5 : 1,
+              }}
+            >
+              {bulkBusy ? <Spinner size={16} color={theme.invfg} /> : null}
+              <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.invfg }}>
+                {selectedVisibleIds.length ? `${selectedVisibleIds.length}件を操作する` : 'タスクを選択してください'}
+              </Text>
+            </Tap>
+          </View>
+        </View>
+      ) : null}
+
       <ScreenHeader
-        left={<View style={{ width: 96, alignItems: 'flex-start' }}>{leftButton}</View>}
+        left={leftButton}
         center={
-          <View style={{ flex: 1, alignItems: 'center' }}>
-            <View ref={boardRef} collapsable={false}>
+          <View style={{ flex: 1, minWidth: 0, alignItems: 'center', marginHorizontal: 4 }}>
+            <View ref={boardRef} collapsable={false} style={{ maxWidth: '100%' }}>
               <Tap accessibilityLabel={`ボード: ${boardName}、タップで切り替え`} accessibilityState={{ expanded: boardMenu.open }}
                 onPress={openBoardMenu}
-                style={{ height: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 220 }}>
+                style={{
+                  height: 44, maxWidth: '100%', paddingLeft: 8, paddingRight: 8, borderRadius: 22,
+                  backgroundColor: theme.surface, boxShadow: theme.elevSoft,
+                  flexDirection: 'row', alignItems: 'center', gap: 6,
+                }}>
                 {boardGlyph ? (
-                  <Text style={{ fontSize: 15, lineHeight: 22 }}>{boardGlyph}</Text>
+                  <View style={{
+                    width: 24, height: 24, borderRadius: 9,
+                    backgroundColor: boardDot ?? theme.fill, alignItems: 'center', justifyContent: 'center',
+                  }}>
+                    <Text style={{
+                      fontSize: 13, lineHeight: 16, ...fontStyle('800'),
+                      color: boardDot ? (theme.dark ? '#21252B' : '#383A42') : theme.fg,
+                    }}>
+                      {boardGlyph}
+                    </Text>
+                  </View>
                 ) : boardDot ? (
-                  <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: boardDot }} />
+                  <View style={{ width: 12, height: 12, borderRadius: 4, backgroundColor: boardDot }} />
                 ) : null}
-                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>{boardName}</Text>
-                <AppIcon name="chevron-down" size={16} strokeWidth={2.4} color={theme.fg2} />
+                <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
+                  {boardName}
+                </Text>
+                <AppIcon name="chevron-down" size={17} strokeWidth={2.4} color={theme.fg2} />
               </Tap>
             </View>
           </View>
         }
         right={
-          <View style={{ width: 96, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
             <View>
-              <HeaderCircleButton icon="list-filter" label={activeFilters ? 'フィルタ、適用中' : 'フィルタ'}
+              <HeaderCircleButton icon="search" label={activeFilterDot ? '検索と絞り込み、適用中' : '検索と絞り込み'}
                 accessibilityState={{ expanded: filterOpen }} onPress={() => setFilterOpen(true)} />
-              {activeFilters ? (
-                <View pointerEvents="none" style={{ position: 'absolute', top: 5, right: 5, width: 10, height: 10, borderRadius: 5, backgroundColor: theme.blue, boxShadow: `0 0 0 2px ${theme.surface}` }} />
+              {activeFilterDot ? (
+                <View pointerEvents="none" style={{
+                  position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5,
+                  backgroundColor: theme.blue, boxShadow: `0 0 0 2px ${theme.surface}`,
+                }} />
               ) : null}
             </View>
+            {canWrite && boardReady && !selectMode ? (
+              <HeaderCircleButton icon="plus" label="タスクを作成" onPress={() => openNew()} />
+            ) : null}
             <View ref={menuRef} collapsable={false}>
               <HeaderCircleButton icon="ellipsis" label="メニュー" accessibilityState={{ expanded: menu.open }} onPress={openMenu} />
             </View>
@@ -756,7 +701,7 @@ export function KanbanScreen({ navigation, route }: Props) {
         }
       />
 
-      <FloatingPopover visible={boardMenu.open} onClose={closeBoardMenu} anchor={boardMenu.anchor} align="center" width={260} accessibilityLabel="ボードを切り替え">
+      <FloatingPopover visible={boardMenu.open} onClose={closeBoardMenu} anchor={boardMenu.anchor} align="center" width={276} accessibilityLabel="ボードを切り替え">
         <View>
           <ScrollView style={{ maxHeight: 288 }} contentContainerStyle={{ padding: 6 }}>
             {orderedBoards.map((b) => {
@@ -772,11 +717,18 @@ export function KanbanScreen({ navigation, route }: Props) {
                   <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       {b.icon ? (
-                        <Text style={{ fontSize: 15, lineHeight: 22 }}>{b.icon}</Text>
+                        <View style={{
+                          width: 22, height: 22, borderRadius: 8, backgroundColor: dot ?? theme.fill,
+                          alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          <Text style={{ fontSize: 12, lineHeight: 15, ...fontStyle('800'), color: dot ? (theme.dark ? '#21252B' : '#383A42') : theme.fg }}>
+                            {b.icon}
+                          </Text>
+                        </View>
                       ) : dot ? (
-                        <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: dot }} />
+                        <View style={{ width: 10, height: 10, borderRadius: 4, backgroundColor: dot }} />
                       ) : null}
-                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle(on ? '600' : '500'), lineHeight: 22, color: theme.fg }}>{b.name}</Text>
+                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle(on ? '700' : '500'), lineHeight: 22, color: theme.fg }}>{b.name}</Text>
                       {pinned ? <AppIcon name="pin" size={13} strokeWidth={2.2} color={theme.blue} /> : null}
                     </View>
                     {b.description ? <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{b.description}</Text> : null}
@@ -792,41 +744,61 @@ export function KanbanScreen({ navigation, route }: Props) {
             <PressableRow haptic="selection" accessibilityLabel="ボードを管理"
               onPress={() => { closeBoardMenu(); setBoardManageOpen(true); }}
               style={{ minHeight: 48, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <AppIcon name="settings" size={18} strokeWidth={2} color={theme.fg2} />
-              <Text style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ボードを管理</Text>
+              <AppIcon name="layout-grid-circles" size={18} strokeWidth={2} color={theme.fg2} />
+              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ボードを管理</Text>
               <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
             </PressableRow>
           </View>
         </View>
       </FloatingPopover>
 
-      <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={248} accessibilityLabel="メニュー">
+      <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={272} accessibilityLabel="メニュー">
         <View style={{ padding: 6 }}>
-          <MenuRow icon="refresh-cw" label="再読み込み" onPress={() => { closeMenu(); void kanban.reload(); }} />
           {canWrite && boardReady ? (
-            <MenuRow icon="zap" label="ディスパッチを実行" onPress={() => { closeMenu(); void runDispatch(); }} />
+            <MenuRow icon="check-check" label={selectMode ? '複数選択を終了' : '選択して一括操作'} onPress={toggleSelectMode} />
+          ) : null}
+          {canWrite && boardReady ? (
+            <MenuRow icon="zap" label="今すぐ割り当て" onPress={() => { closeMenu(); void runDispatch(); }} />
+          ) : null}
+          {boardReady ? (
+            <MenuRow icon="activity" label="ボードの統計" onPress={() => { closeMenu(); setStatsOpen(true); }} />
           ) : null}
           {boardReady ? (
             <MenuRow icon="shield-check" label="ボード診断" onPress={() => { closeMenu(); setDiagnosticsOpen(true); }} />
-          ) : null}
-          {canWrite && boardReady ? (
-            <MenuRow icon="check-check" label={selectMode ? '複数選択を終了' : '複数選択'} onPress={toggleSelectMode} />
           ) : null}
           {boardReady ? (
             <MenuRow icon="settings" label="オーケストレーション設定"
               onPress={() => { closeMenu(); setOrchestrationOpen(true); }} />
           ) : null}
-          {boardReady ? (
-            <MenuRow icon="activity" label="統計" onPress={() => { closeMenu(); setStatsOpen(true); }} />
-          ) : null}
-          <MenuRow icon="archive" label={filters.includeArchived ? 'アーカイブを隠す' : 'アーカイブを表示'}
-            onPress={() => { closeMenu(); kanban.setFilters({ includeArchived: !filters.includeArchived }); }} />
+          <MenuRow icon="layout-grid-circles" label="ボードを管理" onPress={() => { closeMenu(); setBoardManageOpen(true); }} />
+          <View style={{ height: 1, marginHorizontal: 12, marginVertical: 4, backgroundColor: theme.line }} />
+          <MenuRow icon="refresh-cw" label="再読み込み" onPress={() => { closeMenu(); void kanban.reload(); }} />
+        </View>
+      </FloatingPopover>
+
+      <FloatingPopover visible={bulkMenu.open} onClose={closeBulkMenu} anchor={bulkMenu.anchor} align="right" width={264} accessibilityLabel="一括操作">
+        <View style={{ padding: 6 }}>
+          <MenuRow icon="arrow-left-right" label="ステータスを移動"
+            onPress={() => { closeBulkMenu(); setBulkError(null); setBulkSheet({ mode: 'status' }); }} />
+          <MenuRow icon="user-round" label="担当を変更"
+            onPress={() => { closeBulkMenu(); setBulkError(null); setBulkSheet({ mode: 'assignee' }); }} />
+          <MenuRow icon="arrow-up" label="優先度を変更"
+            onPress={() => { closeBulkMenu(); setBulkError(null); setBulkSheet({ mode: 'priority' }); }} />
+          <MenuRow icon="archive" label="アーカイブ"
+            onPress={() => { closeBulkMenu(); void runBulk('archive', { archive: true }); }} />
+          <MenuRow icon="trash-2" label="削除" danger
+            onPress={() => {
+              closeBulkMenu();
+              if (selectedVisibleIds.length) setBulkDelete({ boardSlug, ids: [...selectedVisibleIds] });
+            }} />
         </View>
       </FloatingPopover>
 
       <FilterSheet visible={filterOpen} onClose={() => setFilterOpen(false)} filters={filters}
         assignees={assignees} profiles={profiles} tenants={board?.tenants ?? []}
-        onChange={kanban.setFilters} onClear={kanban.clearFilters} />
+        query={query} onChangeQuery={setQuery} matchCount={visibleTasks.length}
+        onChange={kanban.setFilters}
+        onClear={() => { setQuery(''); kanban.clearFilters(); }} />
 
       <NewTaskSheet visible={newOpen} onClose={() => setNewOpen(false)} initialStage={newStage}
         workflow={workflow} boardMeta={boardMeta} boardTasks={allTasks} profiles={profiles} assignees={assignees}
@@ -838,7 +810,8 @@ export function KanbanScreen({ navigation, route }: Props) {
         onEstimate={(title, body) => kanban.api.estimateNewTask(title, body)} />
 
       <StageMoveSheet visible={moveOpen} task={moveCurrent} workflow={workflow}
-        onClose={() => setMoveOpen(false)} onMove={handleMove} />
+        targets={moveTargets} initialTarget={moveInitialTarget}
+        onClose={closeMove} onMove={handleMove} />
 
       <BoardDiagnosticsSheet
         visible={diagnosticsOpen}
@@ -889,9 +862,9 @@ export function KanbanScreen({ navigation, route }: Props) {
         onTogglePin={togglePin}
         onMove={moveBoard}
         onNew={() => { setBoardManageOpen(false); setBoardFormTarget({ mode: 'create', board: null }); }}
-        onEdit={(board) => { setBoardManageOpen(false); setBoardFormTarget({ mode: 'edit', board }); }}
-        onArchive={(board) => { setBoardManageOpen(false); setArchiveTarget(board); }}
-        onHardDelete={(board) => { setBoardManageOpen(false); setHardDeleteTarget(board); }} />
+        onEdit={(boardMetaTarget) => { setBoardManageOpen(false); setBoardFormTarget({ mode: 'edit', board: boardMetaTarget }); }}
+        onArchive={(boardMetaTarget) => { setBoardManageOpen(false); setArchiveTarget(boardMetaTarget); }}
+        onHardDelete={(boardMetaTarget) => { setBoardManageOpen(false); setHardDeleteTarget(boardMetaTarget); }} />
 
       <BoardFormSheet
         visible={!!boardFormTarget}
@@ -972,145 +945,15 @@ export function KanbanScreen({ navigation, route }: Props) {
   );
 }
 
-function MenuRow({ icon, label, onPress }: { icon: React.ComponentProps<typeof AppIcon>['name']; label: string; onPress: () => void }) {
+function MenuRow({ icon, label, onPress, danger = false }: {
+  icon: React.ComponentProps<typeof AppIcon>['name']; label: string; onPress: () => void; danger?: boolean;
+}) {
   const { theme } = useTheme();
   return (
     <PressableRow onPress={onPress} accessibilityLabel={label}
       style={{ minHeight: 48, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <AppIcon name={icon} size={20} color={theme.fg2} />
-      <Text style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{label}</Text>
+      <AppIcon name={icon} size={20} strokeWidth={2} color={danger ? theme.red : theme.fg2} />
+      <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: danger ? theme.red : theme.fg }}>{label}</Text>
     </PressableRow>
-  );
-}
-
-function BulkBarAction({ icon, label, onPress, disabled, danger }: {
-  icon: React.ComponentProps<typeof AppIcon>['name']; label: string; onPress: () => void; disabled?: boolean; danger?: boolean;
-}) {
-  const { theme } = useTheme();
-  return (
-    <Tap accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled} onPress={onPress}
-      style={{ height: 44, justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
-      <View style={{ height: 34, paddingHorizontal: 10, borderRadius: 17, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-        <AppIcon name={icon} size={14} strokeWidth={2.2} color={danger ? theme.red : theme.fg2} />
-        <Text style={{ fontSize: 13, ...fontStyle('600'), lineHeight: 18, color: danger ? theme.red : theme.fg }}>{label}</Text>
-      </View>
-    </Tap>
-  );
-}
-
-function TaskCard({ task, workflow, canWrite, selecting = false, selected = false, onToggleSelect, onOpen, onMenu }: {
-  task: KanbanTask; workflow: KanbanWorkflow; canWrite: boolean;
-  selecting?: boolean; selected?: boolean; onToggleSelect?: () => void;
-  onOpen: () => void; onMenu: () => void;
-}) {
-  const { theme } = useTheme();
-  const nameOf = useAgentName();
-  const body = (task.body ?? '').trim();
-  const blockedReason = task.status === 'blocked' ? taskBlockedReason(task) : null;
-  const scheduled = task.status === 'scheduled' ? taskScheduledUntilMs(task) : null;
-  const comments = task.comment_count ?? 0;
-  const attachments = task.attachment_count ?? 0;
-  const links = task.link_counts ? task.link_counts.parents + task.link_counts.children : 0;
-  const counts: { key: string; icon: React.ComponentProps<typeof AppIcon>['name']; value: number; label: string }[] = [];
-  if (comments > 0) counts.push({ key: 'comments', icon: 'message-circle', value: comments, label: `コメント ${comments}` });
-  if (attachments > 0) counts.push({ key: 'attachments', icon: 'paperclip', value: attachments, label: `添付 ${attachments}` });
-  if (links > 0) counts.push({ key: 'links', icon: 'link', value: links, label: `依存 ${links}` });
-
-  let accent: React.ReactNode = null;
-  if (task.status === 'running') {
-    accent = (
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-        <Spinner size={12} />
-        <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.blue }}>実行中</Text>
-      </View>
-    );
-  } else if (task.status === 'blocked') {
-    accent = (
-      <View style={{ gap: 2 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <AppIcon name="circle-alert" size={13} strokeWidth={2.2} color={theme.red} />
-          <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.red }}>ブロック中</Text>
-        </View>
-        {blockedReason ? <Text numberOfLines={1} style={{ fontSize: 12, ...fontStyle('400'), lineHeight: 17, color: theme.fg2 }}>{blockedReason}</Text> : null}
-      </View>
-    );
-  } else if (task.status === 'review') {
-    accent = (
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <AppIcon name="eye" size={13} strokeWidth={2.1} color={theme.magenta} />
-        <Text style={{ fontSize: 12.5, ...fontStyle('600'), lineHeight: 18, color: theme.magenta }}>レビュー待ち</Text>
-      </View>
-    );
-  } else if (task.status === 'scheduled') {
-    accent = (
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <AppIcon name="clock" size={13} strokeWidth={2.1} color={theme.fg2} />
-        <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-          {scheduled !== null ? `予定 ${formatScheduleShort(scheduled)}` : '予定'}
-        </Text>
-      </View>
-    );
-  }
-
-  const label = [
-    task.title, stageLabel(task.status, workflow),
-    task.assignee ? `担当 ${nameOf(task.assignee)}` : '未割当',
-    task.priority !== 0 ? `優先度 ${task.priority}` : '',
-  ].filter(Boolean).join('、');
-
-  return (
-    <Card style={selecting && selected ? { backgroundColor: theme.fill2 } : undefined}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-        <Tap
-          accessibilityRole={selecting ? 'checkbox' : 'button'}
-          accessibilityState={selecting ? { checked: selected } : undefined}
-          accessibilityLabel={label}
-          accessibilityHint={selecting ? 'タップで選択を切り替えます' : canWrite ? '長押しで移動先を選べます' : undefined}
-          onPress={selecting ? onToggleSelect : onOpen}
-          onLongPress={!selecting && canWrite ? () => { hapticSelection(); onMenu(); } : undefined}
-          delayLongPress={350}
-          style={{ flex: 1, padding: 12, paddingRight: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-            {selecting ? (
-              <View style={{ width: 22, height: 22, borderRadius: 11, marginTop: 0, borderWidth: selected ? 0 : 1.5,
-                borderColor: theme.fg2, backgroundColor: selected ? theme.inv : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                {selected ? <AppIcon name="check" size={13} strokeWidth={2.8} color={theme.invfg} /> : null}
-              </View>
-            ) : null}
-            <View style={{ flex: 1, minWidth: 0, gap: 7 }}>
-              <Text numberOfLines={2} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 21, color: theme.fg }}>{task.title}</Text>
-              {body ? <Text numberOfLines={2} style={{ fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>{body}</Text> : null}
-              {accent}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                {task.assignee ? <PersonLabel name={task.assignee} size={18} style={{ flexShrink: 1, maxWidth: '100%' }} /> : (
-                  <Text style={{ fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>未割当</Text>
-                )}
-                <View style={{ flex: 1, minWidth: 4 }} />
-                {task.priority !== 0 ? (
-                  <View style={{ height: 22, paddingHorizontal: 7, borderRadius: 11, backgroundColor: theme.warnbg, flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                    {task.priority > 0 ? <AppIcon name="arrow-up" size={12} strokeWidth={2.4} color={theme.warnfg} /> : null}
-                    <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 12, lineHeight: 16, color: theme.warnfg }}>{task.priority}</Text>
-                  </View>
-                ) : null}
-                {counts.map((c) => (
-                  <View key={c.key} accessible accessibilityLabel={c.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                    <AppIcon name={c.icon} size={13} strokeWidth={2} color={theme.fg2} />
-                    <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>{c.value}</Text>
-                  </View>
-                ))}
-                <Text style={{ ...fontStyle('400', true), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>{shortTaskId(task.id)}</Text>
-              </View>
-            </View>
-          </View>
-        </Tap>
-        {canWrite && !selecting ? (
-          <Tap accessibilityLabel={`${task.title}のメニュー`} onPress={() => { hapticSelection(); onMenu(); }}
-            style={{ width: 44, height: 44, marginTop: 0, marginRight: -4, alignItems: 'center', justifyContent: 'center' }}>
-            <AppIcon name="ellipsis" size={18} strokeWidth={2.2} color={theme.fg2} />
-          </Tap>
-        ) : null}
-      </View>
-    </Card>
   );
 }
