@@ -28,7 +28,7 @@ function runDesk(dt) {
 }
 function deskDone() {
   const m = by('research'), t = m.threads.find((x) => x.msgs.some((q) => q.live)); m.busy = false; const a = [{ a: '5枚の計測が完了しました。尾が最も長かったのは、**4日目の深夜1時**に撮影した写真です。\n\n長くなった理由は推測の段階のため、未確認と記載しました。' }, { chart: true }];
-  const k = TASKS.find((x) => x.id === 'k3'); if (k) setStage(k, 'review', true); m.wide.t = 0; const here = live(m) && thread(m) === t; for (const q of a) { t.msgs.push(q); if (here) addMsg(m, q); } if (here) refoot(); m.state = here ? 'idle' : 'news'; m.line = m.after = '5枚の計測が完了'; m.smile(2); if (!here) m.boing(300); if (S.scr !== 'home' && !here && S.scr !== 'live') say('リサーチの計測が完了しました'); if (S.scr === 'live') livePanel(); refresh();
+  const k = TASKS.find((x) => x.id === 'k3'); if (k) setStage(k, 'review', true); m.wide.t = 0; const here = live(m) && thread(m) === t; for (const q of a) { t.msgs.push(q); if (here) addMsg(m, q); } if (here) refoot(); m.state = here ? 'idle' : 'news'; m.line = m.after = '5枚の計測が完了'; m.smile(2); if (!here) m.boing(300); if (S.scr !== 'home' && !here && S.scr !== 'live') notify('リサーチの計測が完了しました'); if (S.scr === 'live') livePanel(); refresh();
 }
 const chartCard = (m) => el(`<article class="paper doc"><h3>尾は4日目に4.6度まで伸びた</h3><div class="bars" style="--c:${skin(m.color)}">${SHOT.map((s) => `<div><span>${s.d}</span><i class="${s.v === 4.6 ? 'top' : ''}" style="--v:${s.v / 4.6 * 100}"></i><span>${s.v.toFixed(1)}°</span></div>`).join('')}</div><p class="note">露出はすべて30秒。長さは写真の上の角度です。</p></article>`);
 

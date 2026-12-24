@@ -120,6 +120,7 @@ function paint() {
   if (s === 'self' || s === 'new') g = s === 'new' && !born ? T.home : tinted(m);
   if (s === 'page' && m) g = tinted(m);
   if (s === 'gate') { g = gate.ground(); f = g; bar = lum(g) > .5 ? '#383a42' : '#dcdfe4'; }
+  if (s === 'intro') { g = T.home; f = around(intro.face()); }
   if (s === 'mem') { f = [27, 30, 36]; bar = '#dcdfe4'; }
   if (!f && m && s !== 'board' && s !== 'tools') f = around(m);
   world.groundTo = g; app.style.setProperty('--ground', css(g)); setField(f || (S.dark ? mix(g, NIGHT, .4) : g)); app.style.setProperty('--bar', bar || 'var(--fg)');
@@ -135,7 +136,7 @@ const hist = [];
 const DOCKS = { home: 'tabs', today: 'tabs', board: 'tabs', tools: 'tabs', chat: 'chat' };
 function show(name) {
   const prev = S.scr; S.scr = name; app.dataset.scr = name; $$('.scr').forEach((s) => s.classList.toggle('on', s.id === `s-${name}`));
-  world.scene = SC[name]; world.press.t = name === 'home' && V.home === 'body' || name === 'gate' && gate.heap ? 1 : 0; closeSide(true);
+  world.scene = SC[name]; world.mates = name === 'intro' ? intro.L : mates; tipOff(); world.press.t = name === 'home' && V.home === 'body' || name === 'gate' && gate.heap ? 1 : 0; closeSide(true);
   for (const m of mates) { m.look = null; m.awake = false; m.wide.t = 0; if (name !== 'today') m.rot.t = 0; m.eyeUp.t = 1; m.eyeK.t = 1; m.stuck = false; }
   setDock(DOCKS[name] || 'none'); markTabs(); if (SC[name].enter) SC[name].enter(prev); paint(); mapMark(); refresh();
 }
@@ -202,6 +203,8 @@ const page = {
 };
 
 /* ---------- 下の帯 ---------- */
+/** 裏で進んでいた作業の知らせ。サインインするまでは出さない。 */
+const notify = (t) => { if (S.scr !== 'intro' && S.scr !== 'gate' && !(S.scr === 'page' && pg.cur.id === 'guide')) say(t); };
 let sayT; function say(t) { const b = $('#say'); b.textContent = t; b.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => b.classList.remove('on'), 2600); }
 function drawTabs() {
   const T = [...V.tabs, 'tools']; $('.tabs').dataset.n = T.length; $('.tabs').innerHTML = T.map((t) => `<button data-t="${t}">${ico(I[ROOTS[t].i], 24, 2.2)}<span>${ROOTS[t].n}</span></button>`).join('') + '<button class="askb" id="askb">依頼</button>';
@@ -209,6 +212,7 @@ function drawTabs() {
 }
 function markTabs() { $$('.tabs button[data-t]').forEach((b) => b.dataset.t === S.root ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); const n = mates.some((m) => m.state === 'wait'), h = $('.tabs [data-t=inbox]'); h?.classList.toggle('dot', n); }
 function setDock(mode) {
+  if (mode !== 'tabs') tipOff();
   if (dock.dataset.mode === mode && mode !== 'chat') return; dock.dataset.mode = mode; if (mode !== 'ask') $('#hits').hidden = true;
   $('#askL').innerHTML = ico(mode === 'ask' ? I.x : I.plus); $('#askL').setAttribute('aria-label', mode === 'ask' ? 'キャンセル' : '添付する');
   if (mode === 'chat' && S.m) dockChat(); if (mode === 'ask') { askT.placeholder = '依頼や検索したいことを入力'; }

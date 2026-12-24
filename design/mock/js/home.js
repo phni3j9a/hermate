@@ -216,9 +216,9 @@ $('.ask').addEventListener('submit', (e) => {
   } sendChat(v);
 });
 /** ことばの粒が飛んで、口に入る。 */
-async function feed(m, text, done) {
-  if (listing()) { m.boing(300); done?.(); return; }
-  const p = el(`<div class="fly">${esc(text.length > 22 ? text.slice(0, 21) + '…' : text)}</div>`); app.append(p); const w = p.offsetWidth, x0 = world.W / 2 - w / 2, y0 = world.H - 74, [x1, y1] = m.mouthAt();
+async function feed(m, text, done, from) {
+  if (S.scr === 'home' && listing()) { m.boing(300); done?.(); return; }
+  const p = el(`<div class="fly">${esc(text.length > 22 ? text.slice(0, 21) + '…' : text)}</div>`); app.append(p); const w = p.offsetWidth, x0 = from ? from[0] - w / 2 : world.W / 2 - w / 2, y0 = from ? from[1] - p.offsetHeight / 2 : world.H - 74, [x1, y1] = m.mouthAt();
   m.look = { x: x0, y: y0 }; m.mouth.t = 1;
   const a = p.animate([{ transform: `translate(${x0}px,${y0}px)` }, { transform: `translate(${lerp(x0, x1 - w / 2, .5)}px,${Math.min(y0, y1) - 40}px) rotate(-7deg)`, offset: .5 }, { transform: `translate(${x1 - w / 2}px,${y1 - 20}px) scale(.08) rotate(6deg)` }], { duration: calm.matches ? 1 : 620, easing: 'cubic-bezier(.5,0,.6,1)', fill: 'forwards' });
   await a.finished.catch(() => {}); p.remove(); m.mouth.t = 0; m.boing(420); m.smile(1.2); buzz(16); done?.();

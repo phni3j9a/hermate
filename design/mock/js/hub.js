@@ -109,8 +109,8 @@ PAGES.setup = {
     ${sect('モデル')}${rows(row('既定のモデル', { i: 'brain', rh: `<code>${V.appModel}</code>`, go: 'model', arg: 'app:' }), row('表示とお気に入り', { i: 'star', r: `${FAVM.size}件`, go: 'models' }), row('AI プロバイダー', { i: 'server', r: `${PROVIDERS.filter((p) => p.on).length}件`, go: 'providers' }), row('API キー', { i: 'key', r: `${KEYS.length}件`, go: 'keys' }))}
     ${sect('通知と安全')}${rows(row('プッシュ通知', { i: 'bell', r: V.push === 'on' ? 'この端末: オン' : 'オフ', go: 'push' }), row('アプリロック・生体認証', { i: 'lock', r: S.demo ? 'デモ中は変更不可' : V.applock ? V.lockAfter : 'オフ', go: 'locks', off: S.demo }))}
     ${sect('外観')}<label class="fl">テーマ</label>${seg('theme', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], V.theme, 'テーマ')}<div class="rows" style="margin-top:12px">${tog('autoLive', '作業の画面を自動で開く', { i: 'screen', s: 'パソコンやブラウザの操作が始まると、会話の上に小さく表示します' })}${row('タブバー', { i: 'pin', r: `${V.tabs.length}件`, go: 'tabs' })}</div>
-    ${sect('このアプリ')}${rows(row('このアプリについて', { i: 'info', r: '0.1.0', go: 'about' }), row('プライバシーポリシー', { i: 'shield', do: 'pp' }), !S.demo && row('サインアウト', { i: 'ext', danger: 1, do: 'out' }))}`,
-  on: { theme: () => themeOn(), pp: () => say('ブラウザで開きます（モックではここまで）'), out: () => S.demo ? (S.demo = false, stateMark(), openGate('welcome')) : signOut() },
+    ${sect('このアプリ')}${rows(row('使い方を見る', { i: 'play', s: '依頼と許可の基本を、練習で確認します', do: 'how' }), row('このアプリについて', { i: 'info', r: '0.1.0', go: 'about' }), row('プライバシーポリシー', { i: 'shield', do: 'pp' }), !S.demo && row('サインアウト', { i: 'ext', danger: 1, do: 'out' }))}`,
+  on: { theme: () => themeOn(), how: () => openIntro({ again: true }), pp: () => say('ブラウザで開きます（モックではここまで）'), out: () => S.demo ? (S.demo = false, stateMark(), openGate('welcome')) : signOut() },
 };
 const signOut = () => sure('サインアウトしますか？', '会話とエージェントはサーバーに残ります。もう一度サインインすると、続きから使えます。', 'サインアウト', () => openGate('welcome'));
 PAGES.server = {

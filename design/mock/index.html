@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Hermate 新デザイン</title>
-<meta name="claude:search" content="Hermate モバイルアプリの全機能を新しい UI/UX で触れる、操作できるモック。目のついた色とりどりの AI エージェントが画面で押し合い、触るとそのまま会話に広がる。サインイン、会話、承認、画面の引き継ぎ、記憶の地図、ルーティン、タスク、連携、保管庫、設定までを、現在のアプリの場所と対応づけた全機能マップからたどれる。">
+<meta name="claude:search" content="Hermate モバイルアプリの全機能を新しい UI/UX で触れる、操作できるモック。目のついた色とりどりの AI エージェントが画面で押し合い、触るとそのまま会話に広がる。はじめての起動（オンボーディング）、サインイン、会話、承認、画面の引き継ぎ、記憶の地図、ルーティン、タスク、連携、保管庫、設定までを、現在のアプリの場所と対応づけた全機能マップからたどれる。">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -126,6 +126,14 @@
       </div>
     </section>
 
+    <section class="scr" id="s-intro" aria-label="はじめに" data-k="cover">
+      <header id="introBar"><button class="round" id="b-introBack" aria-label="戻る"></button><div id="introSteps" role="img"><i></i><i></i><i></i></div><button id="b-introSkip">スキップ</button></header>
+      <button id="introTap" hidden></button>
+      <div id="introLab" aria-hidden="true"></div>
+      <div id="introTalk" aria-live="polite"></div>
+      <div id="introText"></div>
+    </section>
+
     <section class="scr" id="s-gate" aria-label="入口">
       <button class="round" id="b-gateBack" aria-label="戻る" hidden></button>
       <div id="gateText"></div>
@@ -143,6 +151,7 @@
     <div id="shade"></div>
     <aside id="side" class="paper" role="dialog" aria-modal="true" aria-label="会話の一覧" hidden></aside>
     <div id="sheet" class="paper" role="dialog" aria-modal="true" hidden></div>
+    <button id="tip" hidden></button>
     <div id="say" role="status"></div>
   </div></div>
 </main>
@@ -163,6 +172,7 @@
 <script src="js/daily.js"></script>
 <script src="js/hub.js"></script>
 <script src="js/gate.js"></script>
+<script src="js/intro.js"></script>
 <script src="js/map.js"></script>
 <script src="js/boot.js"></script>
 </body>
