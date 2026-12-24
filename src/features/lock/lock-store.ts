@@ -13,13 +13,23 @@ type State = {
   since: number | null;
   busy: boolean;
   error: string;
+  /** Short visual smile after a real unlock; also pauses screens/hosts behind the lock overlay. */
+  celebrating: boolean;
 };
-let state: State = { settings: null, locked: false, since: null, busy: false, error: '' };
+let state: State = { settings: null, locked: false, since: null, busy: false, error: '', celebrating: false };
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
 export const getLock = () => state;
 export const useLock = () => useSyncExternalStore(subscribe, getLock);
-export const useLockCovered = () => covered(useLock());
+export const useLockCovered = () => {
+  const lock = useLock();
+  return covered(lock) || lock.celebrating;
+};
+
+export function finishUnlockSmile() {
+  if (state.celebrating) update({ celebrating: false });
+}
+
 function update(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const l of listeners) l();
@@ -62,7 +72,7 @@ export function onLockAppState(status: typeof AppState.currentState, mounting = 
     if (status === 'background') promptSince ??= Date.now();
     return;
   }
-  if (status === 'background' && state.since === null) update({ since: Date.now() });
+  if (status === 'background' && state.since === null) update({ since: Date.now(), celebrating: false });
   if (status === 'active') resume(state.settings, state.since);
 }
 
@@ -130,7 +140,8 @@ export async function changeLock(next?: LockSettings) {
       await SecureStore.setItemAsync(KEY, JSON.stringify(next));
       update({ settings: next });
     }
-    if (authenticating || next?.enabled === false) update({ locked: false, since: null });
+    // Release the real lock and hold sheets, links and hosts for the smile in the same snapshot.
+    if (authenticating || next?.enabled === false) update({ locked: false, since: null, celebrating: locked && success });
     if (next?.enabled === false) await protect(false).catch(() => update({ error: '画面の保護を解除するにはアプリを再起動してください。' }));
     if (removed) Alert.alert('アプリロックをオフにしました', '端末の画面ロックが解除されています。');
   } catch {

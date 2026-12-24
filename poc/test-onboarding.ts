@@ -58,7 +58,8 @@ for (const [expected, inputs] of Object.entries({
   empty: ['', '  '],
   ok: ['my-pc.tailnet.ts.net', 'https://x.ts.net:8444', 'http://127.0.0.1:9120', 'http://localhost:9120'],
   http: ['http://192.168.1.10:9120', 'http://100.64.0.1:9120', ' HTTP://example.com/path '],
-  format: ['https://x/path', 'https://x/?q=1', 'https://x/#a', 'https://u:p@x', 'ht!tp:/bad', 'http://', 'http://localhost/path', 'ftp://x'],
+  format: ['https://host/path/..', 'https://host?', 'https://host#', 'https://@host', 'http://127.1', 'http://0x7f000001',
+    'https://x/path', 'https://x/?q=1', 'https://x/#a', 'https://u:p@x', 'ht!tp:/bad', 'http://', 'http://localhost/path', 'ftp://x'],
 })) for (const input of inputs) assert.equal(classifyServerInput(input), expected, input);
 
 console.log('onboarding: OK');

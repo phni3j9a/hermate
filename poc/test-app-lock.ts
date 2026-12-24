@@ -45,7 +45,7 @@ mock.module('react-native', () => ({
   Alert: { alert: () => notices++ }, Platform: { OS: 'android' }, AppState: appState,
   Linking: { getInitialURL: async () => 'hermate://push-open?kind=test', addEventListener: noop },
 }));
-const { getLock, loadLock, mountLock, changeLock, onLockAppState, useLockCovered } = await import('../src/features/lock/lock-store');
+const { getLock, loadLock, mountLock, changeLock, onLockAppState, useLockCovered, finishUnlockSmile } = await import('../src/features/lock/lock-store');
 const sheetVisible = () => !useLockCovered();
 assert.ok(!sheetVisible());
 await loadLock();
@@ -88,7 +88,7 @@ const { usePushLinks } = await import('../src/features/notifications/use-push');
 const routes: string[] = [];
 function render() {
   slot = effect = 0;
-  usePushLinks({ isReady: () => true, navigate: (name: string) => routes.push(name) } as never, !covered(getLock()));
+  usePushLinks({ isReady: () => true, navigate: (name: string) => routes.push(name) } as never, !useLockCovered());
   mounted = true;
 }
 render();
@@ -100,7 +100,10 @@ assert.deepEqual(routes, []);
 success = true;
 await changeLock();
 onLockAppState('active');
-assert.ok(!covered(getLock()));
+assert.ok(!covered(getLock()) && getLock().celebrating && !sheetVisible());
+render();
+assert.deepEqual(routes, [], 'the unlock smile still covers pending push navigation');
+finishUnlockSmile();
 render();
 render();
 assert.deepEqual(routes, ['Push']);
@@ -112,6 +115,13 @@ secure = false; // New Window; active event missed before the new listener subsc
 const unmount = mountLock();
 assert.ok(secure && getLock().locked && !sheetVisible());
 assert.equal(getLock().since, null);
+await changeLock();
+assert.ok(getLock().celebrating);
+onLockAppState('background');
+assert.ok(!getLock().celebrating && !sheetVisible());
+finishUnlockSmile(); // even a late timer cannot reveal the protected app
+onLockAppState('active');
+assert.ok(getLock().locked && !sheetVisible());
 unmount();
 enrolled = false;
 await changeLock();
@@ -120,7 +130,7 @@ assert.ok(!covered(getLock()) && !secure && !parseLock(stored).enabled);
 const enable = { enabled: true, grace: '5' } as const;
 await changeLock(enable);
 assert.ok(getLock().error && !parseLock(stored).enabled);
-assert.equal(prompts, 2);
+assert.equal(prompts, 3);
 enrolled = true;
 await backgroundDuringEnrollment(enable);
 assert.ok(!parseLock(stored).enabled && !secure);
@@ -140,5 +150,5 @@ await changeLock(); // Explicit retry can also reconcile a missed active event.
 assert.ok(sheetVisible());
 await changeLock({ enabled: false, grace: '5' });
 assert.ok(!parseLock(stored).enabled && !secure);
-assert.equal(prompts, 4);
+assert.equal(prompts, 5);
 console.log('App lock, PIN lifecycle, SecureStore and pending notification tests passed');

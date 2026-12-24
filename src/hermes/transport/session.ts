@@ -35,9 +35,13 @@ export interface GatewaySessionOptions {
 }
 
 export function validateGatewayOrigin(base: string): URL {
+  // URL normalizes dot segments, empty query/fragment delimiters and abbreviated IPv4 literals away.
+  const authority = /^https?:\/\/([^/?#@\\\s]+)\/?$/i.exec(base)?.[1];
+  if (!authority) throw Error('Invalid gateway origin');
   const url = new URL(base);
   // Match Android's network_security_config for adb reverse in both debug and release.
-  const localHttp = url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+  const localHttp = url.protocol === 'http:' && /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(authority)
+    && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
   if (
     (url.protocol !== 'https:' && !localHttp) ||
     url.username ||

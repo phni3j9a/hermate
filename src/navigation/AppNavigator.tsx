@@ -40,8 +40,7 @@ import { GroupScreen } from '../features/groups/GroupScreen';
 import { HubHomeScreen } from '../features/hub/HubHomeScreen';
 import { HubReorderScreen } from '../features/hub/HubReorderScreen';
 import { TabBarEditorScreen } from '../features/hub/TabBarEditorScreen';
-import { covered } from '../features/lock/lock-logic';
-import { useLock } from '../features/lock/lock-store';
+import { useLockCovered } from '../features/lock/lock-store';
 import { MemoryEntryScreen } from '../features/memory/MemoryEntryScreen';
 import { MemoryScreen } from '../features/memory/MemoryScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
@@ -65,7 +64,7 @@ import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
 import { VaultScreen } from '../features/vault/VaultScreen';
 import { useAuthState, useHermesClient } from '../hermes/client-context';
-import type { ConnectionState } from '../hermes/transport/client';
+import { TEST_PROFILE_ONLY, type ConnectionState } from '../hermes/transport/client';
 import { fontStyle, useTheme } from '../theme';
 import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, startupTabRoute } from './hub-layout';
 import { InHub } from './hub-mode';
@@ -183,7 +182,7 @@ function gateOf(state: ConnectionState, signingIn: boolean): 'auth' | 'app' {
   return signingIn || state === 'signed_out' || state === 'auth_expired' ? 'auth' : 'app';
 }
 
-const DEMO_BAR_MIN_HEIGHT = 40;
+const MODE_BAR_MIN_HEIGHT = 44;
 
 export function AppNavigator() {
   const client = useHermesClient();
@@ -193,7 +192,7 @@ export function AppNavigator() {
   const signingIn = useSignInPending();
   const nav = useNavigationContainerRef<RootStackParamList>();
   const [ready, setReady] = useState(false);
-  const [demoBarHeight, setDemoBarHeight] = useState(DEMO_BAR_MIN_HEIGHT);
+  const [modeBarHeight, setModeBarHeight] = useState(MODE_BAR_MIN_HEIGHT);
   const gate = gateOf(snap.state, signingIn);
   const expired = snap.state === 'auth_expired';
   const [prefs, setPrefs] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -241,7 +240,7 @@ export function AppNavigator() {
   }, [gate, snap.state, ready, nav]);
 
   // Listen even on a locked cold start, but don't mount the stack or drain pending taps yet.
-  const hidden = covered(useLock());
+  const hidden = useLockCovered();
   usePushLinks(nav, ready && gate === 'app' && !hidden && !snap.demo);
   if (hidden && !ready) return null;
 
@@ -312,15 +311,18 @@ export function AppNavigator() {
       </Stack.Navigator>
     </NavigationContainer>
   );
+  const showMode = snap.demo || (gate === 'app' && TEST_PROFILE_ONLY);
   // Reserve the actual banner height, including wrapped text at larger font sizes, below the system status bar.
   return <>
-    <SafeAreaInsetsContext.Provider value={snap.demo ? { ...insets, top: insets.top + demoBarHeight } : insets}>{stack}</SafeAreaInsetsContext.Provider>
-    {snap.demo && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: theme.fill, paddingTop: insets.top }}>
-      <View onLayout={e => setDemoBarHeight(e.nativeEvent.layout.height)}
-        style={{ paddingLeft: insets.left + 16, paddingRight: insets.right, flexDirection: 'row', alignItems: 'center' }}>
-        <Text style={{ flex: 1, color: theme.fg, fontSize: 13, ...fontStyle('600') }}>デモ中・架空データ</Text>
-        <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()}
-          style={{ height: 'auto', minHeight: DEMO_BAR_MIN_HEIGHT, paddingVertical: 6 }} />
+    <SafeAreaInsetsContext.Provider value={showMode ? { ...insets, top: insets.top + modeBarHeight } : insets}>{stack}</SafeAreaInsetsContext.Provider>
+    {showMode && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: theme.fill, paddingTop: insets.top }}>
+      <View onLayout={e => setModeBarHeight(e.nativeEvent.layout.height)}
+        style={{ minHeight: MODE_BAR_MIN_HEIGHT, paddingLeft: insets.left + 16, paddingRight: insets.right, flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={{ flex: 1, color: theme.fg, fontSize: 13, ...fontStyle('700') }}>
+          {snap.demo ? 'デモモード・すべて架空のデータです' : 'テストモード・書き込みを制限しています'}
+        </Text>
+        {snap.demo && <TextButton label="終了" accessibilityLabel="デモを終了" onPress={() => client.stopDemo()}
+          style={{ height: 'auto', minHeight: MODE_BAR_MIN_HEIGHT, paddingVertical: 6 }} />}
       </View>
     </View>}
   </>;

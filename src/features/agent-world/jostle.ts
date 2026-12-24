@@ -15,6 +15,8 @@ export interface JostleOptions {
   /** Place bodies on the initial mock spots first. */
   reset?: boolean;
   width?: number;
+  /** Custom body weights (gate Welcome uses its own arrangement); defaults to weight(). */
+  weightOf?: (m: Mate) => number;
 }
 
 const SPOTS: readonly (readonly [number, number])[] = [
@@ -59,7 +61,8 @@ export function jostle(
   opts: JostleOptions = {},
 ): boolean {
   const asking = !!opts.asking, picked = opts.picked ?? null;
-  for (const m of L) m.w = weight(m, asking, picked);
+  if (opts.weightOf) for (const m of L) m.w = opts.weightOf(m);
+  else for (const m of L) m.w = weight(m, asking, picked);
   const { k, cap } = scaleOf(L, g);
   if (opts.reset) homeSpots(L, g, opts.width ?? 390);
 

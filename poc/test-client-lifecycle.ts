@@ -15,12 +15,13 @@ const fresh = new Set<string>();
 let authority = '/x/profiles/hermate-test', ticketStatus = 200, logoutCookie: string | null = null;
 let closePeer = () => {}, sendEvent = () => {};
 let stallDescribe = false;
+let serverVersion: unknown = '1.2';
 const gateway = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(req, server) {
     const url = new URL(req.url), path = url.pathname + url.search;
     http.push(req.method + ' ' + path);
-    if (path === '/api/status') return Response.json({ version: '1.2', auth_required: true, auth_providers: ['basic'], auth_flows: ['password'] });
+    if (path === '/api/status') return Response.json({ version: serverVersion, auth_required: true, auth_providers: ['basic'], auth_flows: ['password'] });
     if (path === '/api/auth/providers') return Response.json({ providers: [{ name: 'basic', supports_password: true }] });
     if (path === '/auth/password-login') {
       const body = await req.json();
@@ -233,6 +234,8 @@ try {
   const restoredConnection = snap().lastConnectedAt;
   ticketStatus = 401; closePeer();
   await until(() => snap().state === 'auth_expired');
+  client.cancelReconnect(); // A stale press after the reconnect received 401 must not reopen the app gate.
+  assert.equal(snap().state, 'auth_expired');
   assert.equal(snap().lastConnectedAt, restoredConnection);
   assert.equal(snap().origin, origin); assert.equal(snap().username, auth.username);
   assert.deepEqual(saves.at(-1), { ...auth, mode: 'cookie', cookies: {} });
@@ -257,7 +260,11 @@ try {
   try {
     assert.equal(normalizeOrigin('http://localhost:9120/'), 'http://localhost:9120');
     await assert.rejects(usb.probeServer('http://gw.example.test'), /Invalid gateway origin/);
-    await usb.probeServer(local);
+    serverVersion = 42;
+    const login = await usb.getLoginOptions(local);
+    assert.equal(login.server.version, '', 'malformed versions cannot break sign-in');
+    assert.equal(login.passwordProviders[0].name, 'basic');
+    serverVersion = '1.2';
     await usb.signIn(local, auth.username, password);
     assert.equal(usb.getSnapshot().state, 'connected');
     usb.dispose();
