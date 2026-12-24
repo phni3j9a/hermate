@@ -59,7 +59,7 @@ function PushSection({ onPress }: { onPress: () => void }) {
   );
 }
 
-export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabScreenProps<'SettingsTab'> | HubStackScreenProps<'HubSettings'>) {
+export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabScreenProps<'SetupTab'> | HubStackScreenProps<'HubSetup'>) {
   const navigation = useNavigation();
   const dockPad = useDockPad('dockt');
   const { theme, mode, setMode } = useTheme();
@@ -130,6 +130,9 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           <ListRow label="ライブパネルを自動で開く" style={{ paddingRight: 12 }}
             accessory={<AppSwitch label="ライブパネルを自動で開く" value={prefs.liveAutoOpen}
               onValueChange={(on) => void updatePrefs({ liveAutoOpen: on }).catch(() => {})} />} />
+          <Separator />
+          <ListRow icon="pin" label="タブバー" value={`${prefs.pinnedTabs.length}件`}
+            accessibilityLabel={`タブバー、${prefs.pinnedTabs.length} 件`} onPress={() => navigation.navigate('TabBarEditor')} />
         </Card>
         <View style={{ marginTop: 8 }}>
           <FieldNote>Computer Use や内蔵ブラウザの操作が始まると、チャット内にライブパネルを自動で開きます。</FieldNote>
@@ -146,8 +149,8 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 
-      <ScreenHeader title="Settings" left={route.name === 'SettingsTab' ? null : <HeaderBack label={route.name === 'HubSettings' ? 'Hub に戻る' : undefined}
-        onPress={() => route.name === 'HubSettings' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />} />
+      <ScreenHeader title="Settings" left={route.name === 'SetupTab' ? null : <HeaderBack label={route.name === 'HubSetup' ? '管理に戻る' : undefined}
+        onPress={() => route.name === 'HubSetup' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />} />
 
       <ConfirmDialog
         visible={askOut}

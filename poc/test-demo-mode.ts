@@ -14,6 +14,8 @@ import { initialThread, lastAssistantText, threadReducer } from '../src/features
 import { answerApproval, fetchApprovals, fetchInbox, setInboxRead } from '../src/features/notifications/inbox-api';
 import { fetchRoutines, fetchRuns, fetchRunOutput } from '../src/hermes/routines/routines-api';
 import { normalizeRuns } from '../src/hermes/routines/routine-format';
+import { appBadge, joinApps, linkedApps } from '../src/hermes/connectors/connectors-format';
+import type { ConnectorAccountsResult, ConnectorsCatalogResult, ConnectorsListResult } from '../src/hermes/vendor/gateway-contract.generated';
 import { listVault, vaultSources } from '../src/hermes/vault/vault-api';
 import { loadProviders } from '../src/hermes/vault/providers-api';
 import { displayStatus, screenMode } from '../src/hermes/computer/display-api';
@@ -113,6 +115,18 @@ assert.throws(sweepCache, /デモモード/);
 await assert.rejects(saveLocal({ name: 'demo', uri: 'file:///demo', mime: 'text/plain' }), /デモモード/);
 await assert.rejects(client.writeRpc('connectors.connect'), /デモモード/);
 assert.deepEqual((await client.readRpc<{ servers: unknown[] }>('mcp.servers.list')).servers, []);
+// Local demo connectors: one connected app, one expired warning and one available in the catalog.
+const demoApps = joinApps(
+  (await client.readRpc<ConnectorsCatalogResult>('connectors.catalog')).connectors,
+  (await client.readRpc<ConnectorsListResult>('connectors.list')).connectors,
+  (await client.readRpc<ConnectorAccountsResult>('connectors.accounts')).accounts,
+);
+const demoLinked = linkedApps(demoApps);
+assert.deepEqual(demoLinked.map((i) => [i.slug, i.phase, i.accounts.length]), [
+  ['demo-calendar', 'connected', 1], ['demo-notes', 'expired', 1],
+]);
+assert.equal(appBadge(demoLinked[1].phase, demoLinked[1].accounts.length).attention, true);
+assert.equal(demoApps.find((i) => i.slug === 'demo-mail')?.phase, 'available');
 await assert.rejects(client.writeRpc('mcp.servers.add', { name: 'demo', config: { url: 'https://example.com' } }), /デモモード/);
 await assert.rejects(client.requestHttp('/api/env', { method: 'PUT' }), /デモモード/);
 

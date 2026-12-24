@@ -241,7 +241,7 @@ export function GroupDetailScreen({ route, navigation }: RootScreenProps<'GroupD
           run(async () => {
             await api.disband(room!);
             // popTo drops Group and GroupDetail of the disbanded room from the stack (navigate would push a new Main).
-            navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotsHome', pop: true }));
+            navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true }));
           })
         }
       />

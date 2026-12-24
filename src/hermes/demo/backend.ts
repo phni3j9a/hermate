@@ -705,9 +705,24 @@ export class DemoBackend {
       case 'vault.list': return { items: [{ id: 'demo-login', label: '月面図書館', kind: 'login', identifier: 'demo', backend: 'local' },
         { id: 'demo-address', label: '月面基地', kind: 'address', backend: 'local' }] };
       case 'vault.sources': return { sources: [{ name: 'local', display_name: 'デモ', enabled: true, installed: true, needs_unlock: false, unlocked: true }] };
-      case 'connectors.list': return { available: true, connectors: [] };
-      case 'connectors.catalog': return { connectors: [{ slug: 'demo-calendar', name: '月面カレンダー', description: '架空の予定表', category: 'Demo' }] };
-      case 'connectors.accounts': return { accounts: [] };
+      case 'connectors.list': return { available: true, connectors: [
+        { connector: 'demo-calendar', enabled: true, connected: true, connection_status: 'active', status_reason: null, gateway_disabled_tools: [] },
+        { connector: 'demo-notes', enabled: true, connected: true, connection_status: 'expired', status_reason: 'サインインの期限が切れています', gateway_disabled_tools: [] },
+      ] };
+      case 'connectors.catalog': return { connectors: [
+        { slug: 'demo-calendar', name: '月面カレンダー', description: '架空の予定表', category: '予定' },
+        { slug: 'demo-notes', name: '月面ノート', description: '架空の観測ノート', category: '書類' },
+        { slug: 'demo-mail', name: '月面メール', description: '架空の連絡先', category: '連絡' },
+      ] };
+      case 'connectors.accounts': {
+        const at = new Date(now() * 1000).toISOString();
+        return { accounts: [
+          { connection_id: 'demo-calendar-1', connector: 'demo-calendar', status: 'active', label: '月面図書館', alias: 'library', active: true,
+            created_at: at, updated_at: at },
+          { connection_id: 'demo-notes-1', connector: 'demo-notes', status: 'expired', status_reason: 'サインインの期限が切れています', label: '観測ノート', alias: 'observations', active: true,
+            created_at: at, updated_at: at },
+        ] };
+      }
       case 'connectors.tools': return { connector: p.slug, tools: [], source: 'cache', stale: false, fetched_at: now() };
       case 'connectors.policy.get': return { layers: [], effective: { version: 1, revision: 'demo', mode: 'unrestricted', issued_at_ms: Date.now() } };
       case 'mcp.servers.list': case 'mcp.servers.status': return { servers: [], checked_at: now() };

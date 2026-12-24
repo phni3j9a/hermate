@@ -69,7 +69,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
   const remember = (text = query) => void updateBotsLocal((s) => pushRecent(s, text)).catch(() => {});
   const open = (profile: string, sessionId?: string, searchQuery?: string) => {
     remember();
-    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: {
+    navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: {
       profile, ...(sessionId ? { sessionId } : {}), ...(searchQuery ? { searchQuery } : {}),
     } }));
   };
@@ -103,7 +103,7 @@ export function BotSearchScreen({ navigation }: RootScreenProps<'BotSearch'>) {
               ...found.map((b) => ({ key: `bot:${b.row.name}`, name: b.name, tag: b.tag,
                 avatar: <BotAvatar row={b.row} meta={b.meta} size={60} box={48} />, onPress: () => open(b.row.name) })),
               ...matches.map((r) => ({ key: `room:${r.room_id}`, name: r.name, tag: `${r.members.length} Agent${r.members.length === 1 ? '' : 's'}`,
-                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'Group', params: { groupId: r.room_id } })); } })),
+                avatar: <FaceCluster members={r.members} size={48} />, onPress: () => { remember(); navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'Group', params: { groupId: r.room_id } })); } })),
             ].map((b) => (
               <PressableRow key={b.key} accessibilityLabel={b.tag ? `${b.name}、${b.tag}` : b.name} onPress={b.onPress}
                 style={{ height: 64, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>

@@ -52,7 +52,7 @@ import { KanbanLoading, PersonLabel, useAgentName } from './parts';
 import { TaskReassignSheet, type KanbanTaskReassignTarget } from './TaskReassignSheet';
 import { useKanban } from './use-kanban';
 
-type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'KanbanTab'> | HubStackScreenProps<'HubKanban'>;
+type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'BoardTab'> | HubStackScreenProps<'HubBoard'>;
 type Box = { x: number; y: number; width: number; height: number };
 
 export function KanbanScreen({ navigation, route }: Props) {
@@ -64,7 +64,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   const nameOf = useAgentName();
   const toast = useToast();
   const pushed = route.name === 'Kanban';
-  const inHub = route.name === 'HubKanban';
+  const inHub = route.name === 'HubBoard';
   const params = pushed ? (route as RootScreenProps<'Kanban'>['route']).params : undefined;
   const kanban = useKanban({ profile: params?.profile, assignee: params?.assignee });
   const {
@@ -305,7 +305,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   const openMenu = () => menuRef.current?.measureInWindow((x, y, w, h) => setMenu({ open: true, anchor: { x, y, width: w, height: h } }));
 
   const leftButton = inHub
-    ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+    ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
     : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : null;
 
   const openTaskById = (taskId: string) => {

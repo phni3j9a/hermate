@@ -71,7 +71,7 @@ export function useConnectorResults(query: string): Results {
   const { set } = apiKeyGroups(keys.data ?? []);
   return {
     loading: remotes.some(r => r.connected && !r.data && !r.error),
-    warning: !apps.connected ? offline : remotes.some(r => r.error) ? '一部の Connectors を読み込めませんでした' : undefined,
+    warning: !apps.connected ? offline : remotes.some(r => r.error) ? '一部の連携を読み込めませんでした' : undefined,
     data: [
       ...filterCatalog(apps.data?.items ?? [], query).map((app): Result => ({ key: `app:${app.slug}`, title: app.name,
         logoUrl: app.logoUrl, subtitle: 'アプリ', snippet: app.description, target: { slug: app.slug } })),

@@ -165,7 +165,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
           <Separator left={48} />
-          <CardRow icon="plug" label="Connectors" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connectors'))} />
+          <CardRow icon="plug" label="Connectors" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connect'))} />
           <Separator left={48} />
           <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
           {showPush && <>

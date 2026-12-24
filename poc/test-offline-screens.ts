@@ -71,7 +71,7 @@ function bots() {
 inHub = true;
 let backs = 0;
 const hubHeader = BotsScreen({ navigation: { dispatch: (a: any) => { assert.equal(a.payload.name, 'HubHome'); backs++; } } } as any).props.children[1];
-assert.equal(hubHeader.props.left.props.label, 'Hub に戻る');
+assert.equal(hubHeader.props.left.props.label, '管理に戻る');
 assert.equal(hubHeader.props.right, undefined);
 hubHeader.props.left.props.onPress();
 assert.equal(backs, 1);

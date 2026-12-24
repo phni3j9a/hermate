@@ -9,7 +9,7 @@ import { AppState, Linking } from 'react-native';
 import { pushEnabled } from '../../config/release';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { normalizeRelayUrl, RELAY_URL } from '../../hermes/push/api';
-import { inboxOpenOf, parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
+import { parsePushOpenUrl, resolvePushTarget, type PushOpenParams } from '../../hermes/push/deep-link';
 import type { Permission, PushDeps, PushStatus } from '../../hermes/push/service';
 import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { scopeOf } from '../../storage/account-scope';
@@ -201,11 +201,8 @@ const canGo = (p: PushOpenParams, rows: ProfileRow[], state: ConnectionState) =>
 function go(nav: Nav, params: PushOpenParams, profiles: ProfileRow[]) {
   const target = resolvePushTarget(params, profiles);
   switch (target.screen) {
-    case 'Inbox': {
-      const open = inboxOpenOf(params);
-      return nav.navigate('Inbox', open ? { ...target.params, open } : target.params);
-    }
-    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'agents',
+    case 'Inbox': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox', target.params), { pop: true });
+    case 'BotChat': return nav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'home',
       { screen: 'BotChat', params: target.params }), { pop: true });
     case 'Push': return nav.navigate('Push');
   }

@@ -1,5 +1,5 @@
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { BackHandler, Keyboard, SectionList, Text, useWindowDimensions, View } from 'react-native';
 import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
@@ -21,53 +21,54 @@ import { SearchTabs } from './SearchTabs';
 import { searchSections, type Category, type Result, type Results } from './search-logic';
 import { useConnectorResults, useHubSearch } from './use-hub-search';
 
-export function HubSearch({ editing, children }: { editing: boolean; children: React.ReactNode }) {
+/**
+ * The active Hub search: opened by the inline search entry on HubHome, with the results list and the bottom dock
+ * (field, mic and dictation). Closing it (back arrow, hardware back or opening a result) returns to HubHome; the
+ * idle bottom dock is gone.
+ */
+export function HubSearch({ onClose }: { onClose: () => void }) {
   const { theme } = useTheme();
   const focused = useIsFocused();
   const connected = useAuthState().state === 'connected';
-  const [active, setActive] = useState(false);
   const [query, setQuery] = useState('');
   const { flash, note } = useFlash();
   const { dictating, startDictation, endDictation } = useComposerDraft(flash);
   const exit = useCallback(() => {
     endDictation();
     Keyboard.dismiss();
-    setQuery('');
-    setActive(false);
-  }, [endDictation]);
-  useEffect(() => { if (editing && active) exit(); }, [editing, active, exit]);
+    onClose();
+  }, [endDictation, onClose]);
   useFocusEffect(useCallback(() => {
-    if (!active || editing) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { exit(); return true; });
     return () => back.remove();
-  }, [active, editing, exit]));
+  }, [exit]));
 
   return (
     <>
-      {active && !editing ? <SearchBody query={query.trim()} focused={focused} /> : children}
-      {focused && !editing && <SearchDockFrame extended={active}>
+      <SearchBody query={query.trim()} focused={focused} onClose={onClose} />
+      <SearchDockFrame extended>
         <FlashNote note={note} />
-        {active && dictating ? (
+        {dictating ? (
           <View style={{ height: 50, paddingHorizontal: 3, borderRadius: 25, backgroundColor: theme.surface, boxShadow: composerShadow(theme.dark), flexDirection: 'row' }}>
             <DictateBar profile={chatProfile()} onText={text => setQuery(insertTranscript(query, text))} onClose={endDictation} />
           </View>
         ) : (
-          <SearchField value={query} onChangeText={setQuery} placeholder="検索" height={50} style={{ boxShadow: composerShadow(theme.dark) }} onFocus={() => setActive(true)}
-            left={active ? <Tap accessibilityLabel="検索を終了" onPress={exit} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <SearchField value={query} onChangeText={setQuery} placeholder="会話、エージェント、連携、設定を検索" height={50} style={{ boxShadow: composerShadow(theme.dark) }} autoFocus
+            left={<Tap accessibilityLabel="検索を終了" onPress={exit} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
               <AppIcon name="arrow-left" size={21} color={theme.fg} />
-            </Tap> : null}
-            right={<MicButton disabled={!connected} onPress={() => { setActive(true); Keyboard.dismiss(); startDictation(); }} />} />
+            </Tap>}
+            right={<MicButton disabled={!connected} onPress={() => { Keyboard.dismiss(); startDictation(); }} />} />
         )}
-      </SearchDockFrame>}
+      </SearchDockFrame>
     </>
   );
 }
 
-function SearchBody({ query, focused }: { query: string; focused: boolean }) {
+function SearchBody({ query, focused, onClose }: { query: string; focused: boolean; onClose: () => void }) {
   const [category, setCategory] = useState<Category>('all');
   const { agents, includeConnectors } = useHubSearch(focused, query, category);
   const bottom = useDockPad('dock') + Math.max(0, useKeyboardHeight() - TAB_ROW - useDockFoot());
-  const props = { category, query, agents, bottom };
+  const props = { category, query, agents, bottom, onClose };
   return (
     <>
       {includeConnectors ? <WithConnectors {...props} /> : <ResultList {...props} connectors={{ data: [] }} />}
@@ -76,14 +77,14 @@ function SearchBody({ query, focused }: { query: string; focused: boolean }) {
   );
 }
 
-type ListProps = { category: Category; query: string; agents: Results; bottom: number };
+type ListProps = { category: Category; query: string; agents: Results; bottom: number; onClose: () => void };
 function WithConnectors(props: ListProps) {
   const connectors = useConnectorResults(props.query);
   return <ResultList {...props} connectors={connectors} />;
 }
 
 function ResultList(props: ListProps & { connectors: Results }) {
-  const { category, query } = props;
+  const { category, query, onClose } = props;
   const navigation = useNavigation();
   const { theme } = useTheme();
   const top = useHeaderPad();
@@ -92,18 +93,17 @@ function ResultList(props: ListProps & { connectors: Results }) {
   const before = Math.max(0, Math.min(12, Math.floor((width - 32 - 44 - 12) / (14 * fontScale)) - 2));
   const open = (target: Result['target']) => {
     Keyboard.dismiss();
+    onClose();
     const { pinnedTabs } = getPrefs();
     if (typeof target === 'string') {
       switch (target) {
-        case 'agents': case 'connectors': case 'rateLimits': case 'settings':
+        case 'home': case 'today': case 'board': case 'inbox': case 'connect': case 'limits': case 'setup':
           return navigation.navigate('Main', featureLink(pinnedTabs, target));
-        case 'kanban':
-          return navigation.navigate('Kanban');
         default: return navigation.navigate(target);
       }
     }
-    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'BotChat', params: target }));
-    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'Group', params: target }));
+    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotChat', params: target }));
+    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'Group', params: target }));
     if ('slug' in target) return navigation.navigate('AppDetail', target);
     if ('id' in target) return navigation.navigate('VaultItem', target);
     navigation.navigate('McpDetail', target);
@@ -122,7 +122,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
         </View>
       ) : undefined}
       ListEmptyComponent={status === 'idle' ? (
-        <EmptyState icon="search" title="まとめて検索" body={'Agents や Connectors、\nSettings を探せます。'} />
+        <EmptyState icon="search" title="まとめて検索" body={'会話、エージェント、連携、設定を\nまとめて探せます。'} />
       ) : status === 'loading' ? (
         <View accessible accessibilityLabel="検索しています" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
       ) : <EmptyState icon="search" title="見つかりませんでした" />}

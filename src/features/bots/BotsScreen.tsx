@@ -14,8 +14,10 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
+import { featureLink } from '../../navigation/hub-layout';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import { getPrefs } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -23,7 +25,6 @@ import { BotMenuSheet } from './BotMenuSheet';
 import { newDraftId } from './conversation';
 import { QuickSendDock } from './QuickSendDock';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
-import { needsAttention } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
 
 /** A chevron that turns (.16 s) between its two angles. */
@@ -175,7 +176,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const inHub = useContext(InHub);
   const [roomAttention, setRoomAttention] = useContext(RoomAttention);
   const { width, fontScale } = useWindowDimensions();
-  const back = inHub ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
+  const back = inHub ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
   const { theme } = useTheme();
   const client = useHermesClient();
   const { state, profiles: rows } = useAuthState();
@@ -215,12 +216,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const attention = roster.counts.attention + rooms.filter((r) => previews[r.room_id]?.attention).length;
   const running = roster.counts.running + inbox.items.filter((i) => i.running).length;
 
-  // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
-  const inboxAttention = needsAttention(inbox.items, inbox.approvals);
-  // (again after each Inbox refresh: its store sets the dot from its own part alone)
+  // The global Inbox store owns unread results; the roster owns agent and room attention.
   useEffect(() => {
-    if (!inHub) setTabAttention('agents', inboxAttention || roster.counts.attention > 0 || roomAttention);
-  }, [inHub, inbox.items, inbox.approvals, inboxAttention, roster.counts.attention, roomAttention]);
+    if (!inHub) setTabAttention('home', roster.counts.attention > 0 || roomAttention);
+  }, [inHub, roster.counts.attention, roomAttention]);
   // a Bot seen for the first time starts read
   useEffect(() => { if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [inHub, rows]);
 
@@ -284,6 +283,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     </View>
   );
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
+  const openInbox = () => navigation.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox'));
   const startNew = (profile: string) => navigation.navigate('BotChat', { profile, draftId: newDraftId() });
   const row = (bot: RosterBot) => (
     <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })}
@@ -378,8 +378,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
       <ScreenHeader
         left={back ?? search}
-        center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={() => navigation.navigate('Inbox')} /> :
-          <Tap accessibilityLabel={inboxLabel} onPress={() => navigation.navigate('Inbox')}
+        center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={openInbox} /> :
+          <Tap accessibilityLabel={inboxLabel} onPress={openInbox}
             style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
               flexDirection: 'row', alignItems: 'center', gap: 14 }}>
             {([['実行中', running, theme.blue], ['要対応', attention, theme.yellow]] as const).map(([label, n, color]) => (
