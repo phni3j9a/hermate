@@ -13,9 +13,9 @@ import { useHermesClient } from '../../hermes/client-context';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { currentAccount } from '../../storage/account-data';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
-import { BotIcon, type BotIconName } from './bot-icons';
+import { BotIcon } from './bot-icons';
 import { CardRow, QuietAction } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import {
@@ -50,58 +50,6 @@ function listsOf(res: ProfilesDescribeResult): Lists {
 function paramsOf(tab: Tab, items: Item[]): Record<string, string[]> {
   const names = (on: boolean) => items.filter((i) => i.on === on).map((i) => i.name);
   return tab === 'skills' ? { disabled_skills: names(false) } : tab === 'tools' ? { enabled_toolsets: names(true) } : { enabled_mcp_servers: names(true) };
-}
-
-function FilterPill({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const { theme } = useTheme();
-  const [pressed, setPressed] = useState(false);
-  return (
-    <View
-      accessible
-      accessibilityRole="radio"
-      accessibilityState={{ checked: selected }}
-      accessibilityLabel={label}
-      accessibilityActions={[{ name: 'activate', label }]}
-      onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'activate') onPress(); }}
-      onStartShouldSetResponder={() => true}
-      onResponderGrant={() => setPressed(true)}
-      onResponderRelease={() => { setPressed(false); onPress(); }}
-      onResponderTerminate={() => setPressed(false)}
-      onResponderTerminationRequest={() => true}
-      style={{ height: 44, justifyContent: 'center' }}
-    >
-      <View pointerEvents="none" style={{
-        height: 34, paddingHorizontal: 14, borderRadius: 17, justifyContent: 'center', opacity: pressed ? 0.72 : 1,
-        backgroundColor: selected ? theme.inv : theme.fill,
-      }}>
-        <Text style={{ ...fontStyle('700'), fontSize: 13.5, lineHeight: 18, color: selected ? theme.invfg : theme.fg }}>
-          {label}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
-function EmptyBlock({ icon, title, body }: { icon: BotIconName; title: string; body?: string }) {
-  const { theme } = useTheme();
-  return (
-    <View style={{ alignItems: 'center', paddingVertical: 36, paddingHorizontal: 20, gap: 6 }}>
-      <View style={{
-        width: 60, height: 60, borderRadius: 20, backgroundColor: theme.fill,
-        alignItems: 'center', justifyContent: 'center', marginBottom: 4,
-      }}>
-        <BotIcon name={icon} size={26} strokeWidth={1.8} color={theme.fg2} />
-      </View>
-      <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 17, lineHeight: 25, color: theme.fg, textAlign: 'center' }}>
-        {title}
-      </Text>
-      {body ? (
-        <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>
-          {body}
-        </Text>
-      ) : null}
-    </View>
-  );
 }
 
 export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
@@ -185,13 +133,13 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   };
 
   const retry = () => {
+    setListsState(null);
     setFailed(false);
     load().catch(() => setFailed(true));
   };
 
   const all = lists?.[tab] ?? [];
   const shown = filterSkillItems(all, q, filter);
-  const onCount = all.filter((i) => i.on).length;
   const needle = q.trim();
   const agentTint = faceColors(faceOf(bot.face), theme, bot.meta?.color).head;
   const skillCount = lists?.skills?.length ?? 0;
@@ -208,11 +156,9 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
     }
   };
 
-  let emptyIcon: BotIconName = 'search';
   let emptyTitle = '見つかりませんでした';
   let emptyBody = '';
   if (!all.length) {
-    emptyIcon = tab === 'skills' ? 'sparkles' : tab === 'tools' ? 'tools' : 'puzzle';
     if (tab === 'skills') {
       emptyTitle = 'スキルはまだありません';
       emptyBody = '同じ作業を繰り返すと、手順がスキルとして保存されます。';
@@ -287,25 +233,18 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
               </View>
 
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-                style={{ marginTop: 2, marginHorizontal: -20 }}
+                style={{ flexGrow: 0, marginTop: 2, marginHorizontal: -20 }}
                 contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 6, gap: 8, alignItems: 'center' }}>
                 {SKILL_LIST_FILTERS.map((f) => (
-                  <FilterPill key={f.value} label={f.label} selected={filter === f.value} onPress={() => setFilter(f.value)} />
+                  <Text key={f.value} accessibilityRole="radio" accessibilityState={{ checked: filter === f.value }}
+                    accessibilityLabel={f.label} onPress={() => setFilter(f.value)}
+                    style={{ overflow: 'hidden', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 13,
+                      ...fontStyle('700'), fontSize: 14, lineHeight: 18, color: filter === f.value ? theme.invfg : theme.fg,
+                      backgroundColor: filter === f.value ? theme.inv : theme.fill }}>
+                    {f.label}
+                  </Text>
                 ))}
               </ScrollView>
-
-              <View style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Text style={{ ...fontStyle('700'), ...TABULAR_NUMS, fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                  {`${onCount} / ${all.length} 有効`}
-                </Text>
-                <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                  style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.fill, overflow: 'hidden' }}>
-                  <View style={{
-                    width: `${all.length ? Math.round((onCount / all.length) * 100) : 0}%`,
-                    height: 6, borderRadius: 3, backgroundColor: agentTint,
-                  }} />
-                </View>
-              </View>
 
               {shown.length ? (
                 <View style={{ marginTop: 6 }}>
@@ -326,7 +265,8 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
                   })}
                 </View>
               ) : (
-                <EmptyBlock icon={emptyIcon} title={emptyTitle} body={emptyBody || undefined} />
+                <EmptyState icon={all.length ? 'search' : 'info'} title={emptyTitle} body={emptyBody || undefined}
+                  style={{ paddingVertical: 36 }} />
               )}
 
               {tab === 'tools' ? (

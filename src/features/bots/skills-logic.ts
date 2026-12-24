@@ -36,15 +36,7 @@ export const SKILL_LIST_FILTERS: readonly { value: SkillListFilter; label: strin
   { value: 'off', label: 'オフ' },
 ];
 
-export type SkillFilterItem = {
-  /** The switch key. */
-  name: string;
-  /** The row title. */
-  label: string;
-  /** Secondary line (duplicate category, toolset description/count, transport). */
-  note?: string;
-  on: boolean;
-};
+export type SkillFilterItem = Pick<SkillRowItem, 'name' | 'label' | 'note' | 'on'>;
 
 /** Filter one tab's rows by name/label/note search and the on/off pills. Order and row objects stay untouched. */
 export function filterSkillItems<T extends SkillFilterItem>(
