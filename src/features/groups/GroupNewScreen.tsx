@@ -51,7 +51,7 @@ export function GroupNewScreen({ navigation }: RootScreenProps<'GroupNew'>) {
         } catch {
           Alert.alert('グループは作成しました', '目的を保存できませんでした。グループ詳細で設定してください。');
         }
-      navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'Group', params: { groupId: room.room_id } }));
+      navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'Group', params: { groupId: room.room_id } }));
     } catch (e) {
       setError(String(e));
     } finally {

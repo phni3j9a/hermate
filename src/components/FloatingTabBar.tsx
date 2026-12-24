@@ -1,32 +1,29 @@
-// The bottom tab bar: pinned icons and the Hub laid directly on the bottom surface (no outer capsule),
-// with a single soft active pill gliding between tabs on the UI thread via Reanimated springs.
-// Plus the attention flag of a tab and the room screens leave for the dock.
-import React, { useContext, useEffect, useRef, useSyncExternalStore } from 'react';
-import { Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+// The bottom tab bar: the mock's ink pill (#dock) with the pinned tabs (1–4) plus 管理 and the right-aligned
+// inverse 依頼 button. Keyboard hiding, attention dots and TalkBack roles stay on the tab bar; tab editing
+// is tap-only in the root TabBarEditor screen.
+import React, { useSyncExternalStore } from 'react';
+import { Text, View, useWindowDimensions } from 'react-native';
+import type { NavigationProp } from '@react-navigation/native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { fontStyle, useTheme } from '../theme';
-import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
-import { AttentionDot, FEATURES, moveLayout, useLayoutMenu } from '../features/hub/HubControls';
-import { ReorderCell, useReorder } from '../features/hub/ReorderCell';
-import { MAX_TAB_WIDTH, featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
-import { LayoutEdit } from '../navigation/hub-mode';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme, fontStyle } from '../theme';
+import { AttentionDot, FEATURES } from '../features/hub/feature-meta';
+import { featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
+import type { RootStackParamList } from '../navigation/types';
 import { usePrefs } from '../storage/prefs-store';
 import { AppIcon } from './AppIcon';
-import { PillButton } from './Buttons';
-import { SPRING_PILL, hapticSelection } from './motion';
+import { hapticSelection } from './motion';
 import { Tap } from './Tap';
 
 // --- the room content leaves at its foot (for a 12 px minimum foot) ---
-/** Input bar, then tabs (the roots of the Agents and Connectors tabs). */
-export const DOCK_PAD = 136;
+/** Input bar, then tabs (the roots of the home and connect tabs). */
+export const DOCK_PAD = 152;
 /** Input bar alone (a conversation one level in). */
-export const DOCK_B_PAD = 80;
+export const DOCK_B_PAD = 96;
 /** Tabs alone. */
-export const DOCK_T_PAD = 82;
-/** Height of the open tab row; the bar's foot is max(12, bottom inset). */
-export const TAB_ROW = 52;
+export const DOCK_T_PAD = 98;
+/** Height of the ink bar; the bar's foot is max(12, bottom inset). */
+export const TAB_ROW = 68;
 
 /** Minimum 12 px foot, or the system bar's inset when that is taller. */
 export function useDockFoot(): number {
@@ -40,8 +37,8 @@ export function useDockPad(kind: 'dock' | 'dockb' | 'dockt'): number {
 }
 
 // --- attention: a yellow dot on a tab or the Hub that is not open ---
-type TabKey = 'agents';
-let attention: Record<TabKey, boolean> = { agents: false };
+type TabKey = 'home';
+let attention: Record<TabKey, boolean> = { home: false };
 const listeners = new Set<() => void>();
 
 export function setTabAttention(tab: TabKey, on: boolean): void {
@@ -60,122 +57,52 @@ export function useTabAttention(): Record<TabKey, boolean> {
   );
 }
 
-// --- the bar ---
-const HUB = { label: 'Hub', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
-const onMove = (from: number, to: number) => moveLayout('pinnedTabs', from, to);
-const PILL_H = 40;
+const HUB = { label: '管理', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
 
 export interface FloatingTabBarProps extends BottomTabBarProps {
-  /** Tabs whose screen draws its own dock backing above the tabs (an input bar): the bar drops its fade there. */
+  /** Tabs whose screen draws its own dock backing above the tabs (kept for existing screen wiring). */
   dockedRoutes?: readonly string[];
+  /** Replaces the 「依頼」 action (defaults to BotSearch; Phase 4b swaps in automatic recipient selection). */
+  onRequest?: () => void;
 }
 
-export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: FloatingTabBarProps) {
+export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarProps) {
   const { theme } = useTheme();
   const foot = useDockFoot();
   const flags = useTabAttention();
   const { pinnedTabs } = usePrefs();
-  const { mode, setMode } = useContext(LayoutEdit);
-  const editing = mode === 'tabs';
-  const menu = useLayoutMenu('tabs');
-  const visible = visibleTabRoutes(pinnedTabs).map(name => state.routes.find(route => route.name === name)!);
-  const { marginHorizontal, pillWidth, cellWidth } = tabBarGeometry(visible.length, useWindowDimensions().width);
-  const drag = useReorder(editing, pinnedTabs, cellWidth, 0, onMove);
+  const routes = visibleTabRoutes(pinnedTabs).map(name => state.routes.find(route => route.name === name)).filter((route): route is NonNullable<typeof route> => !!route);
+  const { marginHorizontal, requestWidth, gap, padding } = tabBarGeometry(routes.length, useWindowDimensions().width);
   const focused = state.routes[state.index];
-  const docked = dockedRoutes.includes(focused.name === 'Hub' ? getFocusedRouteNameFromRoute(focused) ?? 'HubHome' : focused.name);
-  const active = visible.some(route => route.key === focused.key) ? focused.key : visible[visible.length - 1].key;
-  // tab cells by route key (onLayout), and the pill: its x on the UI thread, hidden until first placed
-  const cells = useRef(new Map<string, { x: number; width: number }>()).current;
-  const placed = useRef(false);
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const x = useSharedValue(0);
-  const shown = useSharedValue(0);
-  const place = () => {
-    const c = cells.get(activeRef.current);
-    if (!c) return;
-    const to = c.x + (c.width - pillWidth) / 2;
-    x.value = placed.current ? withSpring(to, SPRING_PILL) : to;
-    shown.value = 1;
-    placed.current = true;
-  };
-  // In edit mode the selected pin carries its own pill. Keep the resting pill ready for Done.
-  const selectedPin = visible.findIndex(route => route.key === active && route.name !== 'Hub');
-  const carried = editing && selectedPin >= 0;
-  useEffect(() => {
-    if (carried) x.value = selectedPin * cellWidth + (cellWidth - pillWidth) / 2;
-    else place();
-  }, [active, pillWidth, cellWidth, selectedPin]); // a cell laid out later places it from onLayout
-  const pill = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateX: x.value }] }));
-  const { held, target } = drag;
-  const placeholder = useAnimatedStyle(() => ({
-    opacity: held.value ? 1 : 0,
-    transform: [{ translateX: target.value * cellWidth + (cellWidth - pillWidth) / 2 }],
-  }));
-  const pillShape = { position: 'absolute', left: 0, top: (TAB_ROW - PILL_H) / 2, width: pillWidth, height: PILL_H, borderRadius: PILL_H / 2 } as const;
+  const active = routes.some(route => route.key === focused.key) ? focused.key : routes[routes.length - 1].key;
+
+  const openRequest = onRequest ?? (() => {
+    (navigation.getParent() as NavigationProp<RootStackParamList> | undefined)?.navigate('BotSearch');
+  });
+
   return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
-        paddingTop: editing ? 0 : docked ? 2 : 14,
-        paddingBottom: foot,
-        ...(editing ? { backgroundColor: theme.bg } : docked
-          ? { backgroundColor: 'transparent' }
-          : { backgroundImage: `linear-gradient(${theme.bg0}, ${theme.bg} 18px)` }),
-      }}
-    >
-      {editing && <View onStartShouldSetResponder={() => true} style={{ height: 56, width: '100%', maxWidth: MAX_TAB_WIDTH,
-        alignSelf: 'center', flexDirection: 'row', paddingHorizontal: 16, gap: 12, alignItems: 'center' }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: theme.fg }}>タブを並べ替え</Text>
-        <PillButton label="完了" onPress={() => setMode(null)} />
-      </View>}
+    <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: foot }}>
       <View
         accessibilityRole="tablist"
         accessibilityLabel="メイン"
         style={{
           height: TAB_ROW,
           marginHorizontal,
+          borderRadius: TAB_ROW / 2,
+          backgroundColor: theme.inv,
+          boxShadow: theme.elevSoft,
           flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: padding,
+          paddingVertical: 6,
         }}
       >
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            pillShape,
-            { backgroundColor: theme.navpill, display: carried ? 'none' : 'flex' },
-            pill,
-          ]}
-        />
-        {editing && <>
-          <Animated.View pointerEvents="none" style={[pillShape, { backgroundColor: theme.fill }, placeholder]} />
-          <View pointerEvents="none" style={{ flex: pinnedTabs.length }} />
-        </>}
-        {visible.map((route, i) => {
+        {routes.map((route) => {
           const id = featureOfRoute(route.name);
-          const tab = id ? FEATURES[id] : HUB;
+          const meta = id ? FEATURES[id] : HUB;
           const on = route.key === active;
-          const waiting = !on && (id === 'agents' ? flags.agents : !id && hubAttention(pinnedTabs, flags));
-          const label = waiting ? `${tab.label}、要対応あり` : tab.label;
-          const icon = (
-            <View style={{ top: editing && id ? -6 : 0 }}>
-              <AppIcon name={on ? tab.open : tab.rest} size={24} strokeWidth={on ? tab.open === tab.rest ? 2.4 : 2 : 1.85} color={on ? theme.fg : theme.fg2} />
-              {waiting && <AttentionDot border={theme.bg} />}
-            </View>
-          );
-          if (editing && id) return (
-            <ReorderCell key={route.key} drag={drag} index={i} width={cellWidth} height={TAB_ROW} pillWidth={pillWidth}
-              accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }}>
-              {icon}
-              <View style={{ position: 'absolute', top: 32 }}>
-                <AppIcon name="grip-horizontal" size={16} color={theme.fg2} />
-              </View>
-            </ReorderCell>
-          );
-          const longPress = () => navigation.emit({ type: 'tabLongPress', target: route.key });
+          const waiting = !on && (id === 'home' ? flags.home : !id && hubAttention(pinnedTabs, flags));
+          const label = waiting ? `${meta.label}、要対応あり` : meta.label;
           const onPress = () => {
             const e = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
             if (route.key !== focused.key && !e.defaultPrevented) {
@@ -184,28 +111,41 @@ export function FloatingTabBar({ state, navigation, dockedRoutes = [] }: Floatin
               else navigation.navigate(route.name);
             }
           };
-          const onLayout = (e: LayoutChangeEvent) => {
-            const { x: cx, width } = e.nativeEvent.layout;
-            cells.set(route.key, { x: cx, width });
-            if (route.key === activeRef.current) place();
-          };
           return (
             <Tap
               key={route.key}
               accessibilityRole="tab"
               accessibilityLabel={label}
               accessibilityState={{ selected: on }}
-              {...(mode ? {} : id ? menu.actions(id, i >= visible.length / 2, longPress) : { onLongPress: longPress })}
-              onPress={editing ? undefined : onPress}
-              onLayout={onLayout}
-              style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+              onPress={onPress}
+              style={{ flex: 1, height: TAB_ROW - 12, borderRadius: 24, alignItems: 'center', justifyContent: 'center', gap: 2 }}
             >
-              {icon}
+              <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                <AppIcon name={on ? meta.open : meta.rest} size={24} strokeWidth={on ? 2.3 : 2} color={on ? theme.invfg : theme.invfg2} />
+                {waiting && <AttentionDot border={theme.inv} />}
+              </View>
+              <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 12, lineHeight: 16, color: on ? theme.invfg : theme.invfg2 }}>
+                {meta.label}
+              </Text>
             </Tap>
           );
         })}
+        <Tap
+          accessibilityLabel="依頼"
+          onPress={openRequest}
+          style={{
+            width: requestWidth,
+            height: 52,
+            marginLeft: gap,
+            borderRadius: 26,
+            backgroundColor: theme.invfg,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.inv }}>依頼</Text>
+        </Tap>
       </View>
-      {menu.popover}
     </View>
   );
 }

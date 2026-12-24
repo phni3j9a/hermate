@@ -4,7 +4,7 @@ import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BottomSheet, EmptyState, HeaderBack, PressableRow, PrimaryButton, ScreenHeader, SecondaryButton,
-  SectionLabel, SegmentedControl, Spinner, Tap, useHeaderPad,
+  SectionLabel, SegmentedControl, Spinner, Tap, useDockPad, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { canonicalIds } from '../../hermes/bots/roster';
@@ -13,7 +13,8 @@ import { clock, dayDiff, runWhen, shortWhen } from '../../hermes/routines/routin
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
 import { getPrefs } from '../../storage/prefs-store';
 import { featureLink } from '../../navigation/hub-layout';
-import type { RootScreenProps } from '../../navigation/types';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
+import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
 import { useRosterStatus } from '../bots/bots-store';
@@ -29,10 +30,13 @@ import { heldByBotChat, useInbox } from './use-inbox';
 
 type Note = { text: string; ok: boolean };
 
-export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
+export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | MainTabScreenProps<'InboxTab'> | HubStackScreenProps<'HubInbox'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(58);
+  const dockPad = useDockPad('dockt');
+  const bottom = route.name === 'Inbox' ? 28 + insets.bottom : dockPad;
+  const rootNav = navigation as RootScreenProps<'Inbox'>['navigation'];
   const { height } = useWindowDimensions();
   const client = useHermesClient();
   const { profiles, state } = useAuthState();
@@ -110,11 +114,11 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
       : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own, prompted: true }, [roster!], heldByBotChat);
     void lookup.then(result => {
       if (!live) return;
-      if (tap) navigation.setParams({ open: undefined });
+      if (tap) rootNav.setParams({ open: undefined });
       setRoster(undefined);
       setRosterSession(undefined);
       if (result.status === 'found') showPrompt(result.card);
-      else if (!tap && roster) navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: botChatParams(roster, own) }));
+      else if (!tap && roster) rootNav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: botChatParams(roster, own) }), { pop: true });
       else if (result.status === 'other') {
         setOther(result);
         setOpen('other');
@@ -203,7 +207,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
         title="まだ届いていません"
         body={'Agent からの質問や承認の依頼、\nルーティンの結果がここに届きます。'}
       >
-        <Tap accessibilityLabel="ルーティンを作成" onPress={() => navigation.navigate('RoutineNew', { profile: route.params?.profile })}
+        <Tap accessibilityLabel="ルーティンを作成" onPress={() => rootNav.navigate('RoutineNew', { profile: route.params?.profile })}
           style={{ marginTop: 14, height: 48, paddingHorizontal: 22, borderRadius: 24, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Icon name="plus" size={18} strokeWidth={2.4} />
           <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>ルーティンを作成</Text>
@@ -316,7 +320,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 28 + insets.bottom }}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={pull} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -336,7 +340,9 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
 
       <ScreenHeader
         title="受信トレイ"
-        left={<HeaderBack label="Agent の一覧に戻る" onPress={() => navigation.goBack()} />}
+        left={route.name === 'InboxTab' ? null : route.name === 'HubInbox'
+          ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+          : <HeaderBack label="Agent の一覧に戻る" onPress={() => navigation.goBack()} />}
         right={
           unreadCount(inbox.items) > 0 ? (
             <Tap accessibilityLabel="すべて既読にする" onPress={() => void readAll()}
@@ -424,7 +430,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'>) {
               const profile = entry.bot ?? entry.profile;
               // entry.bot is a job-name tag; a foreign tagged profile must not receive this profile's session id.
               const sessionId = profile === entry.profile ? entry.session_id : undefined;
-              navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'agents', { screen: 'BotChat', params: botChatParams(profile, sessionId) }));
+              rootNav.navigate('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: botChatParams(profile, sessionId) }), { pop: true });
             }} />
         </BottomSheet>
       ) : null}

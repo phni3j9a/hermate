@@ -210,7 +210,7 @@ export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
   ['fg', 'bg'], ['fg', 'surface'], ['fg', 'fill'], ['fg', 'fill2'], ['fg', 'codebg'], ['fg', 'navpill'],
   ['fg', 'segon'], ['fg2', 'seg'], ['fg2', 'seg0'],
   ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
-  ['invfg', 'inv'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
+  ['invfg', 'inv'], ['inv', 'invfg'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
   ['fg', 'red_t'], ['fg', 'warnbg'], ['warn', 'bg'], ['warn', 'surface'], ['warn', 'fill'], ['warn', 'fill2'],
   ['warn', 'red_t'], ['warn', 'warnbg'], ['invfg', 'warn'],
 ];

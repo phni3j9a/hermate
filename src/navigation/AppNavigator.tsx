@@ -2,12 +2,12 @@
 //   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
 //   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
 // Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
-import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, useFocusEffect, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingTabBar, TextButton, SPRING_PILL, TAB_ROW, useDockFoot, useKeyboardHeight } from '../components';
 import { OfflineScreen } from '../features/auth/OfflineScreen';
@@ -37,6 +37,8 @@ import { GroupDetailScreen } from '../features/groups/GroupDetailScreen';
 import { GroupNewScreen } from '../features/groups/GroupNewScreen';
 import { GroupScreen } from '../features/groups/GroupScreen';
 import { HubHomeScreen } from '../features/hub/HubHomeScreen';
+import { HubReorderScreen } from '../features/hub/HubReorderScreen';
+import { TabBarEditorScreen } from '../features/hub/TabBarEditorScreen';
 import { covered } from '../features/lock/lock-logic';
 import { useLock } from '../features/lock/lock-store';
 import { MemoryEntryScreen } from '../features/memory/MemoryEntryScreen';
@@ -65,7 +67,7 @@ import { useAuthState, useHermesClient } from '../hermes/client-context';
 import type { ConnectionState } from '../hermes/transport/client';
 import { fontStyle, useTheme } from '../theme';
 import { FEATURE_HUB_ROUTE, FEATURE_TAB_ROUTE, startupTabRoute } from './hub-layout';
-import { InHub, LayoutEdit, type EditMode } from './hub-mode';
+import { InHub } from './hub-mode';
 import type { BotsStackParamList, HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -74,7 +76,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
 /** Agents, Connectors and the search docks supply their own backing below the dock. */
-const DOCKED = ['Agents', 'Connectors', 'HubHome', 'HubAgents', 'HubConnectors'] as const;
+const DOCKED = ['HomeTab', 'ConnectTab', 'HubHome', 'HubTeam', 'HubConnect'] as const;
 
 function BotsScreens() {
   const { theme } = useTheme();
@@ -96,11 +98,13 @@ function HubScreens() {
     <InHub.Provider value={true}>
       <HubStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
-        <HubStack.Screen name="HubAgents" component={BotsScreens} getId={hubFeatureId} />
-        <HubStack.Screen name="HubConnectors" component={ConnectorsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubKanban" component={KanbanScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubRateLimits" component={RateLimitsScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubSettings" component={SettingsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubTeam" component={BotsScreens} getId={hubFeatureId} />
+        <HubStack.Screen name="HubToday" component={RoutinesScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubBoard" component={KanbanScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubInbox" component={InboxScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubConnect" component={ConnectorsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubLimits" component={RateLimitsScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubSetup" component={SettingsScreen} getId={hubFeatureId} />
       </HubStack.Navigator>
     </InHub.Provider>
   );
@@ -135,64 +139,40 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
 
 function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   useFeatureOwnership(props);
-  const { theme } = useTheme();
   const hidden = useKeyboardHeight() > 0;
-  const { mode, setMode } = useContext(LayoutEdit);
-  const travel = TAB_ROW + useDockFoot() + (mode === 'tabs' ? 56 : 16);
-  useEffect(() => { if (hidden && mode) setMode(null); }, [hidden, mode, setMode]);
-  // A new tab or a push inside a tab ends the current edit session.
-  const route = props.state.routes[props.state.index];
-  const child = route.state?.routes[route.state.index ?? 0];
-  const leaf = child?.state?.routes[child.state.index ?? 0];
-  useEffect(() => { setMode(null); }, [route.key, child?.key, leaf?.key, setMode]);
-  useEffect(() => {
-    if (!mode) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { setMode(null); return true; });
-    return () => back.remove();
-  }, [mode, setMode]);
+  const travel = TAB_ROW + useDockFoot() + 16;
   const motion = useAnimatedStyle(() => ({
     opacity: withSpring(hidden ? 0 : 1, SPRING_PILL),
     transform: [{ translateY: withSpring(hidden ? travel : 0, SPRING_PILL) }],
   }));
   return (
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-      accessibilityElementsHidden={hidden} style={[StyleSheet.absoluteFill, mode !== 'tabs' && { top: undefined, height: travel }, motion]}>
-      {mode === 'tabs' && <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim, opacity: 0.5 }]} accessibilityRole="button"
-        accessibilityLabel="並べ替えを終了" onPress={() => setMode(null)} />}
-      <FloatingTabBar {...props} dockedRoutes={mode === 'cards' ? [] : DOCKED} />
+      accessibilityElementsHidden={hidden}
+      style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, height: travel }, motion]}>
+      <FloatingTabBar {...props} dockedRoutes={DOCKED} />
     </Animated.View>
   );
 }
 
-/** While the tab bar is being reordered, the screen behind it is out of reach for screen readers too. */
-function EditableScene({ children }: { children: React.ReactNode }) {
-  const hidden = useContext(LayoutEdit).mode === 'tabs';
-  return <View style={{ flex: 1 }} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-    accessibilityElementsHidden={hidden}>{children}</View>;
-}
-
 function MainTabs() {
   const { theme } = useTheme();
-  const [mode, setMode] = useState<EditMode>(null);
   const roomAttention = useState(false);
-  useFocusEffect(useCallback(() => () => setMode(null), []));
   return (
     <RoomAttention.Provider value={roomAttention}>
-      <LayoutEdit.Provider value={{ mode, setMode }}>
-        <Tab.Navigator initialRouteName={startupTabRoute(getPrefs().pinnedTabs)} backBehavior="none"
-          screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
-          tabBar={(props) => <KeyboardAwareTabs {...props} />}
-          screenLayout={({ children }) => <EditableScene>{children}</EditableScene>}
-        >
-          {/* Keep the inbox monitor running even when Agents isn't pinned. */}
-          <Tab.Screen name="Agents" component={BotsScreens} options={{ lazy: false }} />
-          <Tab.Screen name="Connectors" component={ConnectorsScreen} />
-          <Tab.Screen name="KanbanTab" component={KanbanScreen} />
-          <Tab.Screen name="RateLimitsTab" component={RateLimitsScreen} />
-          <Tab.Screen name="SettingsTab" component={SettingsScreen} />
-          <Tab.Screen name="Hub" component={HubScreens} />
-        </Tab.Navigator>
-      </LayoutEdit.Provider>
+      <Tab.Navigator initialRouteName={startupTabRoute(getPrefs().pinnedTabs)} backBehavior="none"
+        screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: theme.bg } }}
+        tabBar={(props) => <KeyboardAwareTabs {...props} />}
+      >
+        {/* Keep the inbox monitor running even when Home isn't pinned. */}
+        <Tab.Screen name="HomeTab" component={BotsScreens} options={{ lazy: false }} />
+        <Tab.Screen name="TodayTab" component={RoutinesScreen} />
+        <Tab.Screen name="BoardTab" component={KanbanScreen} />
+        <Tab.Screen name="InboxTab" component={InboxScreen} />
+        <Tab.Screen name="ConnectTab" component={ConnectorsScreen} />
+        <Tab.Screen name="LimitsTab" component={RateLimitsScreen} />
+        <Tab.Screen name="SetupTab" component={SettingsScreen} />
+        <Tab.Screen name="Hub" component={HubScreens} />
+      </Tab.Navigator>
     </RoomAttention.Provider>
   );
 }
@@ -290,6 +270,8 @@ export function AppNavigator() {
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
+            <Stack.Screen name="HubReorder" component={HubReorderScreen} />
+            <Stack.Screen name="TabBarEditor" component={TabBarEditorScreen} />
             {pushEnabled && !snap.demo && <Stack.Screen name="Push" component={PushSettingsScreen} />}
             <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}

@@ -6,13 +6,14 @@ import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PrimaryButton,
-  ScreenHeader, Tap, useHeaderPad,
+  ScreenHeader, Tap, useDockPad, useHeaderPad,
 } from '../../components';
 import {
   deliverLabel, deliverShort, lastResult, nextWhen, repeatLabel, runWhen, scheduleLabel, STATUS_WORD,
 } from '../../hermes/routines/routine-format';
 import { routineScope, type Routine } from '../../hermes/routines/routines-api';
-import type { RootScreenProps } from '../../navigation/types';
+import { BACK_TO_HUB } from '../../navigation/hub-mode';
+import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useAuthState, useProfiles } from '../../hermes/client-context';
 import { BotAvatar } from '../bots/BotAvatar';
@@ -20,15 +21,20 @@ import { Icon } from './icons';
 import { AlertLine, Code, Line, Loading, nextText, NoticeLine, ResultMark, ScheduleChip, TextBox, useBotName, WideButton } from './parts';
 import { useRoutines } from './use-routines';
 
-export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'>) {
+type RoutinesProps = RootScreenProps<'Routines'> | MainTabScreenProps<'TodayTab'> | HubStackScreenProps<'HubToday'>;
+
+export function RoutinesScreen({ navigation, route }: RoutinesProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(66);
-  const scope = routineScope(route.params?.profile);
+  const dockPad = useDockPad('dockt');
+  const rootNav = navigation as RootScreenProps<'Routines'>['navigation'];
+  const today = route.name === 'TodayTab' || route.name === 'HubToday';
+  const scope = today ? undefined : routineScope((route as RootScreenProps<'Routines'>['route']).params?.profile);
   const nameOf = useBotName();
   const profiles = useProfiles();
   const bot = nameOf(scope);
-  const title = scope ? `${bot}のルーティン` : 'ルーティン';
+  const title = today ? '今日' : scope ? `${bot}のルーティン` : 'ルーティン';
   const { jobs, error, refreshing, refresh, reload, toggle, remove, runNow, stopRun, isRunning, isStopping, notice, clearNotice } = useRoutines(scope);
   const http = !useAuthState().devAttach;
   // the sheet keeps the last job while it fades out (and after the job is gone)
@@ -38,7 +44,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
   const [askRun, setAskRun] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const job = sel && (jobs?.find((j) => j.id === sel.id) ?? sel);
-  const create = () => navigation.navigate('RoutineNew', { profile: scope });
+  const create = () => rootNav.navigate('RoutineNew', { profile: scope });
   const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const alert = failed ?? error;
   // the page's 16 dp padding + 24 = the mock's 40 dp around an empty state
@@ -113,7 +119,7 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, gap: 12, paddingTop: top, paddingBottom: 16 + insets.bottom }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, gap: 12, paddingTop: top, paddingBottom: today ? dockPad : 16 + insets.bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => { setFailed(null); clearNotice(); void refresh(); }} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -125,7 +131,9 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
       </ScrollView>
 
       <ScreenHeader
-        left={<HeaderBack onPress={() => navigation.goBack()} />}
+        left={route.name === 'TodayTab' ? null : route.name === 'HubToday'
+          ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+          : <HeaderBack onPress={() => navigation.goBack()} />}
         center={
           <View pointerEvents="none" accessible accessibilityRole="header" accessibilityLabel={title}
             style={{ flex: 1, height: 44, marginHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -149,13 +157,13 @@ export function RoutinesScreen({ navigation, route }: RootScreenProps<'Routines'
             notice={notice?.jobId === job.id ? notice : null}
             onEdit={() => {
               setShown(false);
-              navigation.navigate('RoutineNew', { profile: job.profile ?? scope, jobId: job.id });
+              rootNav.navigate('RoutineNew', { profile: job.profile ?? scope, jobId: job.id });
             }}
             onRun={() => setAskRun(true)}
             onStop={() => void stopRun(job)}
             onRuns={() => {
               setShown(false);
-              navigation.navigate('RoutineRuns', { jobId: job.id, profile: job.profile ?? scope });
+              rootNav.navigate('RoutineRuns', { jobId: job.id, profile: job.profile ?? scope });
             }}
             onRemove={() => setAsk(true)}
           />

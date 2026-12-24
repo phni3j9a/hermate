@@ -14,19 +14,23 @@ export type BotsStackParamList = {
 
 export type HubStackParamList = {
   HubHome: undefined;
-  HubAgents: NavigatorScreenParams<BotsStackParamList> | undefined;
-  HubConnectors: undefined;
-  HubKanban: undefined;
-  HubRateLimits: undefined;
-  HubSettings: undefined;
+  HubTeam: NavigatorScreenParams<BotsStackParamList> | undefined;
+  HubToday: undefined;
+  HubBoard: undefined;
+  HubInbox: { profile?: string; open?: InboxOpen } | undefined;
+  HubConnect: undefined;
+  HubLimits: undefined;
+  HubSetup: undefined;
 };
 
 export type MainTabParamList = {
-  Agents: NavigatorScreenParams<BotsStackParamList> | undefined;
-  Connectors: undefined;
-  KanbanTab: undefined;
-  RateLimitsTab: undefined;
-  SettingsTab: undefined;
+  HomeTab: NavigatorScreenParams<BotsStackParamList> | undefined;
+  TodayTab: undefined;
+  BoardTab: undefined;
+  InboxTab: { profile?: string; open?: InboxOpen } | undefined;
+  ConnectTab: undefined;
+  LimitsTab: undefined;
+  SetupTab: undefined;
   Hub: NavigatorScreenParams<HubStackParamList> | undefined;
 };
 
@@ -71,6 +75,9 @@ export type RootStackParamList = {
   Settings: undefined;
   Server: undefined;
   About: undefined;
+  // Navigation and tab bar editing (tab-only)
+  HubReorder: undefined;
+  TabBarEditor: undefined;
   // 2A Push (D-Push)
   Push: undefined;
   // 2C-1 Connectors & MCP
@@ -103,7 +110,7 @@ export type HubStackScreenProps<K extends keyof HubStackParamList> = CompositeSc
 >;
 
 export type BotsStackScreenProps<K extends keyof BotsStackParamList> = CompositeScreenProps<
-  NativeStackScreenProps<BotsStackParamList, K>, MainTabScreenProps<'Agents'>
+  NativeStackScreenProps<BotsStackParamList, K>, MainTabScreenProps<'HomeTab'>
 >;
 
 declare global {

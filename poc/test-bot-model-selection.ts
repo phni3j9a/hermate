@@ -86,7 +86,7 @@ mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => ({ state: 'connected' }), useHermesClient: () => client, useProfiles: () => [row],
 }));
 mock.module('../src/storage/prefs-store', () => ({
-  getPrefs: () => ({ pinnedTabs: ['agents', 'connectors'] }),
+  getPrefs: () => ({ pinnedTabs: ['home', 'today', 'board'] }),
   usePrefs: () => ({ hiddenModels: [], hiddenProviders: [] }), isFavoriteModel: noop,
 }));
 mock.module('../src/features/chat/parts', () => ({ ChatIcon: noop, joinName: noop, StarToggle: noop, useSettled: noop }));

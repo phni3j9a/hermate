@@ -5,6 +5,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import Activity from 'lucide-react-native/icons/activity';
 import AppWindow from 'lucide-react-native/icons/app-window';
 import Archive from 'lucide-react-native/icons/archive';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ArrowLeftRight from 'lucide-react-native/icons/arrow-left-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
@@ -12,6 +13,7 @@ import BellOff from 'lucide-react-native/icons/bell-off';
 import BellRing from 'lucide-react-native/icons/bell-ring';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import Bot from 'lucide-react-native/icons/bot';
+import Brain from 'lucide-react-native/icons/brain';
 import Calendar from 'lucide-react-native/icons/calendar';
 import Check from 'lucide-react-native/icons/check';
 import CheckCheck from 'lucide-react-native/icons/check-check';
@@ -30,9 +32,11 @@ import Eye from 'lucide-react-native/icons/eye';
 import EyeOff from 'lucide-react-native/icons/eye-off';
 import FlaskConical from 'lucide-react-native/icons/flask-conical';
 import Folder from 'lucide-react-native/icons/folder';
+import Gauge from 'lucide-react-native/icons/gauge';
 import Globe from 'lucide-react-native/icons/globe';
 import Hourglass from 'lucide-react-native/icons/hourglass';
 import Image from 'lucide-react-native/icons/image';
+import Inbox from 'lucide-react-native/icons/inbox';
 import Info from 'lucide-react-native/icons/info';
 import KeyRound from 'lucide-react-native/icons/key-round';
 import Link from 'lucide-react-native/icons/link';
@@ -82,6 +86,7 @@ const LUCIDE = {
   activity: Activity,
   'app-window': AppWindow,
   archive: Archive,
+  'arrow-down': ArrowDown,
   'arrow-left': ArrowLeft,
   'arrow-left-right': ArrowLeftRight,
   'arrow-up': ArrowUp,
@@ -89,6 +94,7 @@ const LUCIDE = {
   'bell-ring': BellRing,
   'book-open': BookOpen,
   bot: Bot,
+  brain: Brain,
   calendar: Calendar,
   check: Check,
   'check-check': CheckCheck,
@@ -107,9 +113,11 @@ const LUCIDE = {
   'eye-off': EyeOff,
   'flask-conical': FlaskConical,
   folder: Folder,
+  gauge: Gauge,
   globe: Globe,
   hourglass: Hourglass,
   image: Image,
+  inbox: Inbox,
   info: Info,
   'key-round': KeyRound,
   link: Link,

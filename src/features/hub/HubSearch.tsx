@@ -5,7 +5,7 @@ import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
-import { featureLink } from '../../navigation/hub-layout';
+import { FEATURE_IDS, featureLink, type FeatureId } from '../../navigation/hub-layout';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
@@ -52,7 +52,7 @@ export function HubSearch({ editing, children }: { editing: boolean; children: R
             <DictateBar profile={chatProfile()} onText={text => setQuery(insertTranscript(query, text))} onClose={endDictation} />
           </View>
         ) : (
-          <SearchField value={query} onChangeText={setQuery} placeholder="検索" height={50} style={{ boxShadow: composerShadow(theme.dark) }} onFocus={() => setActive(true)}
+          <SearchField value={query} onChangeText={setQuery} placeholder="会話、エージェント、連携、設定を検索" height={50} style={{ boxShadow: composerShadow(theme.dark) }} onFocus={() => setActive(true)}
             left={active ? <Tap accessibilityLabel="検索を終了" onPress={exit} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
               <AppIcon name="arrow-left" size={21} color={theme.fg} />
             </Tap> : null}
@@ -94,16 +94,21 @@ function ResultList(props: ListProps & { connectors: Results }) {
     Keyboard.dismiss();
     const { pinnedTabs } = getPrefs();
     if (typeof target === 'string') {
+      if ((FEATURE_IDS as readonly string[]).includes(target)) {
+        return navigation.navigate('Main', featureLink(pinnedTabs, target as FeatureId));
+      }
       switch (target) {
-        case 'agents': case 'connectors': case 'rateLimits': case 'settings':
-          return navigation.navigate('Main', featureLink(pinnedTabs, target));
-        case 'kanban':
-          return navigation.navigate('Kanban');
-        default: return navigation.navigate(target);
+        case 'Server': return navigation.navigate('Server');
+        case 'ApiKeys': return navigation.navigate('ApiKeys');
+        case 'Vault': return navigation.navigate('Vault');
+        case 'Managers': return navigation.navigate('Managers');
+        case 'Providers': return navigation.navigate('Providers');
+        case 'ModelManage': return navigation.navigate('ModelManage');
+        default: return;
       }
     }
-    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'BotChat', params: target }));
-    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'agents', { screen: 'Group', params: target }));
+    if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotChat', params: target }));
+    if ('groupId' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'Group', params: target }));
     if ('slug' in target) return navigation.navigate('AppDetail', target);
     if ('id' in target) return navigation.navigate('VaultItem', target);
     navigation.navigate('McpDetail', target);
@@ -122,7 +127,7 @@ function ResultList(props: ListProps & { connectors: Results }) {
         </View>
       ) : undefined}
       ListEmptyComponent={status === 'idle' ? (
-        <EmptyState icon="search" title="まとめて検索" body={'Agents や Connectors、\nSettings を探せます。'} />
+        <EmptyState icon="search" title="まとめて検索" body={'チームや連携、\n設定を探せます。'} />
       ) : status === 'loading' ? (
         <View accessible accessibilityLabel="検索しています" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={20} /></View>
       ) : <EmptyState icon="search" title="見つかりませんでした" />}

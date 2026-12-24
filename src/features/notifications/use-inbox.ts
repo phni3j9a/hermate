@@ -101,11 +101,11 @@ class InboxStore {
         if (this.current()) return;
         off();
         dot = null;
-        setTabAttention('agents', false);
+        setTabAttention('home', false);
       });
       dot = { owner: this, off };
     }
-    setTabAttention('agents', needsAttention(this.snap.items, this.snap.approvals));
+    setTabAttention('home', needsAttention(this.snap.items, this.snap.approvals));
     this.notify();
   }
 

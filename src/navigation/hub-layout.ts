@@ -1,25 +1,32 @@
 import type { HubStackParamList, MainTabParamList, RootStackParamList } from './types';
 
-export const FEATURE_IDS = ['agents', 'connectors', 'rateLimits', 'settings', 'kanban'] as const;
+export const FEATURE_IDS = ['home', 'today', 'board', 'inbox', 'connect', 'limits', 'setup'] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export const MIN_PINNED = 1;
 export const MAX_PINNED = 4;
-export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['agents', 'connectors'];
-export const DEFAULT_HUB_CARD_ORDER = FEATURE_IDS;
+export const DEFAULT_PINNED_TABS: readonly FeatureId[] = ['home', 'today', 'board'];
 
-export type TabRouteName = 'Agents' | 'Connectors' | 'KanbanTab' | 'RateLimitsTab' | 'SettingsTab';
+export const HUB_SECTION_IDS = ['limits', 'connect', 'vault', 'brains', 'app'] as const;
+export type HubSectionId = (typeof HUB_SECTION_IDS)[number];
+export const DEFAULT_HUB_CARD_ORDER: readonly HubSectionId[] = HUB_SECTION_IDS;
+
+export type TabRouteName = 'HomeTab' | 'TodayTab' | 'BoardTab' | 'InboxTab' | 'ConnectTab' | 'LimitsTab' | 'SetupTab';
 export const FEATURE_TAB_ROUTE = {
-  agents: 'Agents', connectors: 'Connectors', kanban: 'KanbanTab', rateLimits: 'RateLimitsTab', settings: 'SettingsTab',
+  home: 'HomeTab', today: 'TodayTab', board: 'BoardTab', inbox: 'InboxTab',
+  connect: 'ConnectTab', limits: 'LimitsTab', setup: 'SetupTab',
 } as const satisfies Record<FeatureId, TabRouteName>;
 export const FEATURE_HUB_ROUTE = {
-  agents: 'HubAgents', connectors: 'HubConnectors', kanban: 'HubKanban', rateLimits: 'HubRateLimits', settings: 'HubSettings',
+  home: 'HubTeam', today: 'HubToday', board: 'HubBoard', inbox: 'HubInbox',
+  connect: 'HubConnect', limits: 'HubLimits', setup: 'HubSetup',
 } as const satisfies Record<FeatureId, Exclude<keyof HubStackParamList, 'HubHome'>>;
 export const HUB_ROUTE = 'Hub';
 
 // Keep both HubHome and the feature's list underneath a deep link, even on cold start.
 export function featureLink<F extends FeatureId>(pinned: readonly FeatureId[], feature: F,
   child?: MainTabParamList[(typeof FEATURE_TAB_ROUTE)[F]]): NonNullable<RootStackParamList['Main']> {
-  const params = child ? { ...child, initial: false } : undefined;
+  // Nested navigators keep their root underneath the child on a cold deep link; direct screens take their params as-is.
+  const nested = !!child && typeof child === 'object' && 'screen' in child;
+  const params = child ? (nested ? { ...child, initial: false } : child) : undefined;
   return (pinned.includes(feature)
     ? { screen: FEATURE_TAB_ROUTE[feature], params }
     : { screen: HUB_ROUTE, params: { screen: FEATURE_HUB_ROUTE[feature], params, initial: false } }
@@ -30,8 +37,14 @@ export function featureOfRoute(name: string): FeatureId | undefined {
   return FEATURE_IDS.find((id) => FEATURE_TAB_ROUTE[id] === name);
 }
 
-// Saved layouts from before the Agents rename used the old `chat` and `bots` feature ids.
-const LEGACY_FEATURE_IDS: Record<string, FeatureId> = { chat: 'agents', bots: 'agents' };
+// Saved layouts from before the Phase 2 navigation rename used the old feature ids.
+const LEGACY_FEATURE_IDS: Record<string, FeatureId> = {
+  chat: 'home', bots: 'home', agents: 'home', connectors: 'connect',
+  kanban: 'board', rateLimits: 'limits', settings: 'setup',
+};
+const LEGACY_DEFAULT_PAIRS: readonly (readonly [string, string])[] = [
+  ['chat', 'bots'], ['agents', 'connectors'],
+];
 
 function featureIdOf(raw: unknown): FeatureId | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -49,9 +62,11 @@ function knownFeatures(raw: unknown): FeatureId[] {
   return ids;
 }
 
-// The old default pin was exactly ['chat', 'bots'] (in either order), which maps to both default Agents + Connectors.
+// The old defaults were exactly ['chat', 'bots'] or ['agents', 'connectors'] (in either order).
 function isLegacyDefaultPins(raw: unknown): boolean {
-  return Array.isArray(raw) && raw.length === 2 && raw.includes('chat') && raw.includes('bots');
+  if (!Array.isArray(raw) || raw.length !== 2) return false;
+  const [a, b] = raw;
+  return LEGACY_DEFAULT_PAIRS.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 }
 
 export function normalizePinnedTabs(raw: unknown): FeatureId[] {
@@ -60,8 +75,12 @@ export function normalizePinnedTabs(raw: unknown): FeatureId[] {
   return ids.length ? ids.slice(0, MAX_PINNED) : [...DEFAULT_PINNED_TABS];
 }
 
-export function normalizeHubCardOrder(raw: unknown): FeatureId[] {
-  return [...new Set([...knownFeatures(raw), ...DEFAULT_HUB_CARD_ORDER])];
+const isHubSectionId = (raw: unknown): raw is HubSectionId =>
+  typeof raw === 'string' && (HUB_SECTION_IDS as readonly string[]).includes(raw);
+
+export function normalizeHubCardOrder(raw: unknown): HubSectionId[] {
+  const ids = Array.isArray(raw) ? raw.filter(isHubSectionId) : [];
+  return [...new Set([...ids, ...DEFAULT_HUB_CARD_ORDER])];
 }
 
 export function pinFeature(pinned: readonly FeatureId[], id: FeatureId): FeatureId[] {
@@ -87,30 +106,6 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-// Coordinates are relative to the first cell's center; steps include the gap.
-export function dragSlotAt(x: number, y: number, stepX: number, stepY: number, count: number): number {
-  'worklet';
-  const column = Math.max(0, Math.round(x / stepX));
-  const slot = stepY ? 2 * Math.max(0, Math.round(y / stepY)) + Math.min(1, column) : column;
-  return Math.min(count - 1, slot);
-}
-
-type CardMenu =
-  | { kind: 'pinned'; canUnpin: boolean; canReorder: true }
-  | { kind: 'pin' }
-  | { kind: 'replace'; candidates: readonly FeatureId[] };
-
-export function cardMenu(pinned: readonly FeatureId[], id: FeatureId): CardMenu {
-  if (pinned.includes(id)) return { kind: 'pinned', canUnpin: pinned.length > MIN_PINNED, canReorder: true };
-  return pinned.length < MAX_PINNED ? { kind: 'pin' } : { kind: 'replace', candidates: pinned };
-}
-
-export function tabMenu(pinned: readonly FeatureId[], id: FeatureId) {
-  const enabled = pinned.includes(id) && pinned.length > MIN_PINNED;
-  const replacement = enabled && pinned.length === MAX_PINNED ? FEATURE_IDS.find(item => !pinned.includes(item)) : undefined;
-  return { canUnpin: enabled, canReorder: enabled, replacement };
-}
-
 export function visibleTabRoutes(pinned: readonly FeatureId[]): (TabRouteName | 'Hub')[] {
   return [...pinned.map((id) => FEATURE_TAB_ROUTE[id]), HUB_ROUTE];
 }
@@ -119,21 +114,38 @@ export function startupTabRoute(pinned: readonly FeatureId[]): TabRouteName {
   return FEATURE_TAB_ROUTE[normalizePinnedTabs(pinned)[0]];
 }
 
-export function hubAttention(pinned: readonly FeatureId[], flags: { agents: boolean }): boolean {
-  return flags.agents && !pinned.includes('agents');
+export function hubAttention(pinned: readonly FeatureId[], flags: { home: boolean }): boolean {
+  return flags.home && !pinned.includes('home');
 }
 
 export const MAX_TAB_WIDTH = 480;
-// [horizontal margin, preferred pill width] for 2–5 visible tabs, including Hub.
-const TAB_SIZES = [[72, 72], [38, 68], [24, 64], [16, 56]] as const;
 
-export function tabBarGeometry(count: number, width: number) {
+export interface TabBarGeometry {
+  marginHorizontal: number;
+  pillWidth: number;
+  cellWidth: number;
+  requestWidth: number;
+  gap: number;
+  padding: number;
+  barWidth: number;
+}
+
+// [margin, pill width] for 2–5 visible tabs including Hub; the request pill sits at the right.
+export function tabBarGeometry(count: number, width: number): TabBarGeometry {
   const tabs = Math.max(2, Math.min(5, Math.round(count) || 2));
-  const [margin, pill] = TAB_SIZES[tabs - 2];
   const available = Number.isFinite(width) ? Math.max(0, width) : 0;
-  // Preserve 44dp touch targets before spending space on margins.
-  const phoneMargin = Math.min(margin, Math.max(0, (available - tabs * 44) / 2));
-  const marginHorizontal = Math.max(phoneMargin, (available - MAX_TAB_WIDTH) / 2);
-  const cellWidth = (available - 2 * marginHorizontal) / tabs;
-  return { marginHorizontal, pillWidth: Math.max(0, Math.min(pill, cellWidth - 8)), cellWidth };
+  // Keep every tab and the request pill tappable at phone widths; tighten the surrounding space first.
+  const outer = available >= 360 ? 12 : available >= 300 ? 8 : 0;
+  const padding = available >= 360 ? 8 : 4;
+  const gap = available >= 360 ? 6 : 4;
+  const requestWidth = available >= 360
+    ? Math.min(78, Math.round(available * 0.2))
+    : Math.max(48, Math.round(available * 0.16));
+  const desired = Math.max(0, available - 2 * outer);
+  const barWidth = Math.min(desired, MAX_TAB_WIDTH);
+  const marginHorizontal = available > barWidth ? (available - barWidth) / 2 : 0;
+  const tabsArea = Math.max(0, barWidth - 2 * padding - requestWidth - gap);
+  const cellWidth = tabsArea / tabs;
+  const pillWidth = Math.max(0, Math.min(64, cellWidth - 8));
+  return { marginHorizontal, pillWidth, cellWidth, requestWidth, gap, padding, barWidth };
 }

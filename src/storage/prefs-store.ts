@@ -3,7 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import { currentAccount, onAccountChange } from './account-data';
 import {
-  DEFAULT_HUB_CARD_ORDER, DEFAULT_PINNED_TABS, normalizeHubCardOrder, normalizePinnedTabs, type FeatureId,
+  DEFAULT_HUB_CARD_ORDER, DEFAULT_PINNED_TABS, normalizeHubCardOrder, normalizePinnedTabs,
+  type FeatureId, type HubSectionId,
 } from '../navigation/hub-layout';
 import type { ThemeMode } from '../theme/tokens';
 import { sanitizeRefs, toggleRef, type ModelRef } from './model-ref';
@@ -22,7 +23,7 @@ export const coarseEffort = (l: ReasoningLevel): ReasoningEffort =>
 
 export interface Prefs {
   pinnedTabs: FeatureId[];
-  hubCardOrder: FeatureId[];
+  hubCardOrder: HubSectionId[];
   onboardingSeen: boolean;
   themeMode: ThemeMode;
   /** Hermes model id; null = the server's default. */
@@ -115,7 +116,7 @@ export function loadPrefs(): Promise<Prefs> {
 type PrefsPatch = Partial<Omit<Prefs, 'notifications' | 'pinnedTabs' | 'hubCardOrder'>> & {
   notifications?: Partial<Prefs['notifications']>;
   pinnedTabs?: readonly FeatureId[];
-  hubCardOrder?: readonly FeatureId[];
+  hubCardOrder?: readonly HubSectionId[];
 };
 
 function mergePrefs(prefs: Prefs, patch: PrefsPatch): Prefs {
@@ -167,7 +168,7 @@ export function setDefaultReasoning(level: ReasoningLevel): Promise<void> {
 }
 
 export const setPinnedTabs = (next: readonly FeatureId[]) => updatePrefs(() => ({ pinnedTabs: next }));
-export const setHubCardOrder = (next: readonly FeatureId[]) => updatePrefs(() => ({ hubCardOrder: next }));
+export const setHubCardOrder = (next: readonly HubSectionId[]) => updatePrefs(() => ({ hubCardOrder: next }));
 export const resetNavLayout = () => updatePrefs(defaultNavLayout);
 
 export const toggleFavoriteModel = (r: ModelRef) => updatePrefs((p) => ({ favoriteModels: toggleRef(p.favoriteModels, r) }));

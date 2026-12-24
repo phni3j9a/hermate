@@ -46,7 +46,7 @@ type Box = NonNullable<FloatingPopoverProps['anchor']>;
 type Mode = 'all' | 'linked' | 'warn';
 const MODES: Record<Mode, string> = { all: 'すべて', linked: '接続済み', warn: '要対応' };
 
-export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | HubStackScreenProps<'HubConnectors'>) {
+export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | HubStackScreenProps<'HubConnect'>) {
   const navigation = useNavigation();
   const { theme } = useTheme();
   const top = useHeaderPad(60);
@@ -111,7 +111,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'Connectors'> | H
     setModes({ open: true, anchor: { x: x + w / 2 - MODE_W / 2, y, width: MODE_W, height } }));
 
   const settings = <HeaderCircleButton icon="settings" label="Settings" onPress={() => navigation.navigate('Settings')} />;
-  const controls = route.name === 'HubConnectors'
+  const controls = route.name === 'HubConnect'
     ? { left: <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
     : { left: settings };
 

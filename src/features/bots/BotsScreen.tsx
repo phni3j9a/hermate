@@ -14,8 +14,10 @@ import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
 import { buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
+import { featureLink } from '../../navigation/hub-layout';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
+import { getPrefs } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
@@ -219,7 +221,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const inboxAttention = needsAttention(inbox.items, inbox.approvals);
   // (again after each Inbox refresh: its store sets the dot from its own part alone)
   useEffect(() => {
-    if (!inHub) setTabAttention('agents', inboxAttention || roster.counts.attention > 0 || roomAttention);
+    if (!inHub) setTabAttention('home', inboxAttention || roster.counts.attention > 0 || roomAttention);
   }, [inHub, inbox.items, inbox.approvals, inboxAttention, roster.counts.attention, roomAttention]);
   // a Bot seen for the first time starts read
   useEffect(() => { if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [inHub, rows]);
@@ -284,6 +286,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     </View>
   );
   const open = (profile: string) => navigation.navigate('BotChat', { profile });
+  const openInbox = () => navigation.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox'));
   const startNew = (profile: string) => navigation.navigate('BotChat', { profile, draftId: newDraftId() });
   const row = (bot: RosterBot) => (
     <BotRow key={bot.row.name} bot={bot} now={now} onPress={() => open(bot.row.name)} onMenu={() => setMenu({ profile: bot.row.name, open: true })}
@@ -378,8 +381,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
       <ScreenHeader
         left={back ?? search}
-        center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={() => navigation.navigate('Inbox')} /> :
-          <Tap accessibilityLabel={inboxLabel} onPress={() => navigation.navigate('Inbox')}
+        center={compact ? <HeaderCircleButton icon="mail" label={inboxLabel} onPress={openInbox} /> :
+          <Tap accessibilityLabel={inboxLabel} onPress={openInbox}
             style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
               flexDirection: 'row', alignItems: 'center', gap: 14 }}>
             {([['実行中', running, theme.blue], ['要対応', attention, theme.yellow]] as const).map(([label, n, color]) => (

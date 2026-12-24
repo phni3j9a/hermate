@@ -52,7 +52,7 @@ import { KanbanLoading, PersonLabel, useAgentName } from './parts';
 import { TaskReassignSheet, type KanbanTaskReassignTarget } from './TaskReassignSheet';
 import { useKanban } from './use-kanban';
 
-type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'KanbanTab'> | HubStackScreenProps<'HubKanban'>;
+type Props = RootScreenProps<'Kanban'> | MainTabScreenProps<'BoardTab'> | HubStackScreenProps<'HubBoard'>;
 type Box = { x: number; y: number; width: number; height: number };
 
 export function KanbanScreen({ navigation, route }: Props) {
@@ -64,7 +64,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   const nameOf = useAgentName();
   const toast = useToast();
   const pushed = route.name === 'Kanban';
-  const inHub = route.name === 'HubKanban';
+  const inHub = route.name === 'HubBoard';
   const params = pushed ? (route as RootScreenProps<'Kanban'>['route']).params : undefined;
   const kanban = useKanban({ profile: params?.profile, assignee: params?.assignee });
   const {

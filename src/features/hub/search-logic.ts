@@ -8,7 +8,7 @@ import { chatHitTitle, type ChatHit } from '../bots/search-logic';
 export const FILTERS = { all: 'すべて', agents: 'Agents', connectors: 'Connectors' } as const;
 export type Category = keyof typeof FILTERS;
 type Source = Exclude<Category, 'all'>;
-type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Inbox' | 'Routines' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
+type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
 export interface Result {
   key: string;
   title: string;
@@ -46,15 +46,15 @@ export function shouldLoadConnectors(active: boolean, query: string, category: C
 }
 
 const shortcuts: [Shortcut, string, IconName, string, Source?][] = [
-  ['agents', 'Agents', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups', 'agents'],
-  ['connectors', 'Connectors', 'plug', 'connectors コネクタ アプリ apps MCP', 'connectors'],
-  ['rateLimits', 'Rate Limits', 'activity', '使用状況 レート制限 rate limits usage'],
-  ['settings', 'Settings', 'settings', '設定 settings'],
+  ['home', 'チーム', 'face', 'agents エージェント ボット bot チャット chat 会話 グループ groups チーム team', 'agents'],
+  ['today', '今日', 'calendar', 'today 今日 ルーティン routines 定期実行', 'agents'],
+  ['board', 'タスク', 'clipboard-list', 'kanban カンバン タスク ボード board task'],
+  ['inbox', '受信トレイ', 'inbox', 'inbox 受信トレイ 通知 承認', 'agents'],
+  ['connect', '連携', 'link', 'connectors コネクタ アプリ apps MCP 連携', 'connectors'],
+  ['limits', '利用枠', 'gauge', '使用状況 レート制限 rate limits usage 利用枠'],
+  ['setup', '設定', 'settings', '設定 settings setup'],
   ['Server', 'サーバー', 'server', 'server 接続先'],
   ['ApiKeys', 'API キー', 'key-round', 'APIキー api keys apikey 環境変数 env', 'connectors'],
-  ['Inbox', '受信トレイ', 'mail', 'inbox 通知', 'agents'],
-  ['Routines', 'ルーティン', 'calendar', 'routines 定期実行', 'agents'],
-  ['kanban', 'Kanban', 'clipboard-list', 'kanban カンバン タスク ボード board task'],
   ['Vault', '保管庫', 'lock', 'vault パスワード ログイン passwords', 'connectors'],
   ['Managers', '外部パスワード管理', 'lock', 'password managers', 'connectors'],
   ['Providers', 'AI プロバイダー', 'plug', 'AIプロバイダー AI providers'],

@@ -28,7 +28,7 @@ assert.equal(all.warning, '一部失敗');
 assert.deepEqual(searchSections('agents', 'Agent', results).sections[0].data, data);
 assert.deepEqual(searchSections('agents', 'zzz', { agents: { data: [], loading: true }, connectors: { data: [] } }), { status: 'loading', sections: [], warning: '' });
 assert.equal(searchSections('connectors', 'APIキー', results).sections[0].data[0].target, 'ApiKeys');
-assert.equal(searchSections('agents', 'Agents', results).sections.some(s => s.title === '機能と設定' && s.data.some(r => r.target === 'agents')), true);
+assert.equal(searchSections('agents', 'Agents', results).sections.some(s => s.title === '機能と設定' && s.data.some(r => r.target === 'home')), true);
 const offline = { data: [], warning: 'オフライン' };
 const disconnected = { agents: offline, connectors: offline };
 assert.deepEqual(searchSections('all', 'xyz', disconnected), { status: 'empty', sections: [], warning: 'オフライン' });
@@ -37,13 +37,23 @@ assert.equal(local.status, 'results');
 assert.equal(local.warning, offline.warning);
 assert.deepEqual(local.sections.map(s => s.title), ['機能と設定']);
 assert.equal(searchSections('all', 'xyz', { ...disconnected, agents: { data: [], loading: true } }).status, 'loading');
-for (const [q, target] of [['使用状況', 'rateLimits'], [' Rate Limits ', 'rateLimits'], ['ＡＰＩキー', 'ApiKeys'], ['inbox', 'Inbox'], ['Agents', 'agents'], ['ボット', 'agents'], ['Kanban', 'kanban'], ['カンバン', 'kanban'], ['タスク', 'kanban']]) {
+for (const [q, target] of [
+  ['使用状況', 'limits'], [' Rate Limits ', 'limits'], ['ＡＰＩキー', 'ApiKeys'],
+  ['inbox', 'inbox'], ['受信トレイ', 'inbox'], ['Agents', 'home'], ['ボット', 'home'], ['チーム', 'home'],
+  ['Kanban', 'board'], ['カンバン', 'board'], ['タスク', 'board'], ['今日', 'today'], ['ルーティン', 'today'],
+  ['連携', 'connect'], ['設定', 'setup'], ['利用枠', 'limits'],
+]) {
   assert(searchSections('all', q, results).sections.at(-1)?.data.some(r => r.target === target), `${q} -> ${target}`);
 }
-const kanbanShortcut = searchSections('all', 'Kanban', disconnected).sections.at(-1)?.data.find(r => r.target === 'kanban');
-assert.deepEqual(kanbanShortcut, { key: 'shortcut:kanban', target: 'kanban', title: 'Kanban', icon: 'clipboard-list' });
-assert.equal(searchSections('connectors', 'Kanban', results).sections.some(s => s.data.some(r => r.target === 'kanban')), false);
-assert.equal(searchSections('agents', 'Kanban', results).sections.some(s => s.data.some(r => r.target === 'kanban')), false);
+// Every feature remains reachable from HubSearch even when it is not pinned.
+for (const [q, target] of [['チーム', 'home'], ['今日', 'today'], ['タスク', 'board'], ['受信トレイ', 'inbox'], ['連携', 'connect'], ['利用枠', 'limits'], ['設定', 'setup']]) {
+  const empty = { agents: { data: [] }, connectors: { data: [] } };
+  assert(searchSections('all', q, empty).sections.some(s => s.data.some(r => r.target === target)), `reachable ${q}`);
+}
+const kanbanShortcut = searchSections('all', 'Kanban', disconnected).sections.at(-1)?.data.find(r => r.target === 'board');
+assert.deepEqual(kanbanShortcut, { key: 'shortcut:board', target: 'board', title: 'タスク', icon: 'clipboard-list' });
+assert.equal(searchSections('connectors', 'Kanban', results).sections.some(s => s.data.some(r => r.target === 'board')), false);
+assert.equal(searchSections('agents', 'Kanban', results).sections.some(s => s.data.some(r => r.target === 'board')), false);
 assert.deepEqual(snippetParts('...a\n>>>答え<<<...', '別'), [
   { text: '…a ', hit: false }, { text: '答え', hit: true }, { text: '…', hit: false },
 ]);
