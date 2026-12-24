@@ -447,7 +447,10 @@ function CapacityMeter({ cap, tint }: { cap: MemoryCapacity; tint: string }) {
   return (
     <View style={{ gap: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Text style={{ width: 86, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
+        <Text
+          numberOfLines={1}
+          style={{ width: 104, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}
+        >
           {cap.fileName}
         </Text>
         <View
@@ -465,7 +468,7 @@ function CapacityMeter({ cap, tint }: { cap: MemoryCapacity; tint: string }) {
         </Text>
       </View>
       <Text style={{
-        marginLeft: 96, ...fontStyle('400'), ...TABULAR_NUMS, fontSize: 11.5, lineHeight: 16,
+        marginLeft: 114, ...fontStyle('400'), ...TABULAR_NUMS, fontSize: 11.5, lineHeight: 16,
         color: cap.over ? theme.warn : theme.fg2,
       }}>
         {cap.countLabel} 文字
