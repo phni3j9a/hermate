@@ -72,14 +72,16 @@ function plain(nodes: MdInline[]): string {
   return nodes.map((n) => ('text' in n ? n.text : 'children' in n ? plain(n.children) : '\n')).join('');
 }
 
-function CodeBlock({ lang, text, onSurface }: { lang: string; text: string; onSurface: boolean }) {
+function CodeBlock({ lang, text, onSurface, paper }: { lang: string; text: string; onSurface: boolean; paper: boolean }) {
   const { theme } = useTheme();
   const body = text.replace(/\n+$/, '');
   return (
-    <View style={{ borderRadius: 16, backgroundColor: onSurface ? theme.codebg : theme.codebg0, overflow: 'hidden' }}>
+    <View style={{ borderRadius: paper ? 18 : 16, overflow: 'hidden',
+      backgroundColor: paper ? theme.surface : onSurface ? theme.codebg : theme.codebg0,
+      ...(paper ? { boxShadow: theme.elevSoft } : null) }}>
       <View style={{ minHeight: 44, paddingLeft: 14, paddingRight: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', true), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>{lang || 'コード'}</Text>
-        <CopyButton value={body} onCard={onSurface} accessibilityLabel="コードをコピー" />
+        <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{lang || 'コード'}</Text>
+        <CopyButton value={body} onCard={paper || onSurface} accessibilityLabel="コードをコピー" />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled
         contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 12 }}>
@@ -96,7 +98,7 @@ function textWidth(s: string): number {
   return w;
 }
 
-function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; base: BlockBase }) {
+function Table({ block, base, paper }: { block: Extract<MdBlock, { type: 'table' }>; base: BlockBase; paper: boolean }) {
   const { theme } = useTheme();
   const window = useWindowDimensions().width;
   const [avail, setAvail] = useState(window - 32);
@@ -122,7 +124,8 @@ function Table({ block, base }: { block: Extract<MdBlock, { type: 'table' }>; ba
   );
   return (
     <View onLayout={(e) => setAvail(e.nativeEvent.layout.width)}
-      style={{ borderRadius: 16, borderWidth: 1, borderColor: theme.line, overflow: 'hidden' }}>
+      style={{ borderRadius: paper ? 20 : 16, borderWidth: paper ? 0 : 1, borderColor: theme.line, overflow: 'hidden',
+        ...(paper ? { backgroundColor: theme.surface, boxShadow: theme.elevSoft } : null) }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
         <View style={{ width }}>
           {row(block.header, true, -1)}
@@ -167,6 +170,7 @@ function Block({ block, base, depth, first, prev, onSurface, variant }: {
   onSurface: boolean; variant: MarkdownVariant;
 }) {
   const { theme } = useTheme();
+  const paper = variant === 'chat' && !onSurface;
   switch (block.type) {
     case 'heading': {
       const top = variant === 'document' && depth === 0;
@@ -189,7 +193,7 @@ function Block({ block, base, depth, first, prev, onSurface, variant }: {
         </Text>
       );
     case 'code':
-      return <CodeBlock lang={block.lang} text={block.text} onSurface={onSurface} />;
+      return <CodeBlock lang={block.lang} text={block.text} onSurface={onSurface} paper={paper} />;
     case 'list':
       return <ListBlock block={block} base={base} depth={depth} onSurface={onSurface} variant={variant} />;
     case 'blockquote': {
@@ -204,7 +208,7 @@ function Block({ block, base, depth, first, prev, onSurface, variant }: {
       );
     }
     case 'table':
-      return <Table block={block} base={base} />;
+      return <Table block={block} base={base} paper={paper} />;
     case 'hr':
       return <View style={{ height: 1, marginVertical: 6, backgroundColor: theme.line }} />;
   }

@@ -65,6 +65,44 @@ export function branchTarget(items: ThreadItem[], id: string, fresh: ChatSnapsho
   return { target };
 }
 
+/**
+ * 「この回答までで分岐」: an assistant answer is branched through the last row of its turn (everything before
+ * the next user prompt), so the branch keeps the answer and the original conversation stays untouched.
+ * `userText` is the preceding prompt, used by the caller for main-chat branch titles.
+ */
+export function answerBranchTarget(
+  fresh: ChatSnapshot,
+  anchorKey: string,
+): { target?: BranchTarget; userText?: string; reason?: string } {
+  if (fresh.running) return { reason: '実行中' };
+  const generation = fresh.execution_generation;
+  if (generation == null || !fresh.messages) return { reason: 'セッション情報を取得できません' };
+  if (!/^[1-9]\d*$/.test(anchorKey)) return { reason: '未保存の回答' };
+  const rowId = Number(anchorKey);
+  const rows = fresh.messages.filter((r) => !r.archived && r.active !== false);
+  const index = rows.findIndex((r) => r.row_id != null && String(r.row_id) === anchorKey);
+  if (index < 0) return { reason: '圧縮済み・無効な履歴です' };
+  const row = rows[index];
+  if (row.role !== 'assistant') return { reason: 'この回答は分岐できません' };
+  let through = rowId;
+  for (const r of rows.slice(index + 1)) {
+    if (r.role === 'user') break;
+    if (typeof r.row_id === 'number' && Number.isSafeInteger(r.row_id) && r.row_id > 0) through = r.row_id;
+  }
+  let userText: string | undefined;
+  for (let i = index - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.role === 'user') {
+      userText = splitAttachments(storedText(r)).text;
+      break;
+    }
+  }
+  return {
+    target: { rowId, editText: undefined, editThrough: undefined, branchThrough: through, generation },
+    ...(userText !== undefined ? { userText } : {}),
+  };
+}
+
 export function branchError(error: unknown): string {
   const reason = String((error as { data?: { reason?: string } })?.data?.reason ?? error);
   if (/session_busy|unknown_execution/i.test(reason)) return '実行中は分岐できません。応答が終わってからお試しください';

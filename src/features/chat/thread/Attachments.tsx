@@ -143,9 +143,9 @@ export function MessageAttachments({ items, at, onLongPress }: { items: Attachme
 export function FilePill({ item }: { item: Pick<Attachment, 'kind' | 'name' | 'size'> }) {
   const { theme } = useTheme();
   return (
-    <View style={{ maxWidth: 308, height: 60, paddingLeft: 10, paddingRight: 18, borderRadius: 20, backgroundColor: theme.fill,
-      flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ maxWidth: 308, minHeight: 60, paddingLeft: 10, paddingRight: 18, paddingVertical: 8, borderRadius: 20,
+      backgroundColor: theme.surface, boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name={item.kind === 'image' ? 'image' : 'file-text'} size={20} strokeWidth={1.9} color={theme.fg} />
       </View>
       <View style={{ flexShrink: 1 }}>

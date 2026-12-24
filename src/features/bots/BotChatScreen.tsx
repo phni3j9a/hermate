@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SkImage } from '@shopify/react-native-skia';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, TAB_ROW, Tap, useDockFoot, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
-import { buildChatItems, openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
+import { openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
 import { baselineSessionSeen, markSeen, markSessionSeen, otherSideChatActivity, unreadCount } from '../../hermes/bots/local-state';
 import { canonicalIds } from '../../hermes/bots/roster';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -33,7 +33,12 @@ import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
 import { branchSession, compressSession, createChat, detachChat, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, uuid } from '../chat/logic/api';
-import { branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
+import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
+import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
+import type { ToolPart } from '../chat/logic/thread';
+import { ConversationBotTurn, ConversationStepsRow, InkUserBubble } from '../chat/thread/ConversationMessages';
+import { ApprovalPromptCard, ClarifyPromptCard } from '../chat/thread/ConversationCards';
+import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController } from '../live/ChatLivePanel';
 import { liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
@@ -70,7 +75,7 @@ import { BotAvatar } from './BotAvatar';
 import { guardMessage } from './bot-actions';
 import { currentAccount } from '../../storage/account-data';
 import { MAIN_ATTENTION_KEY, reportAttention, updateBotsLocal, useBotsLocal } from './bots-store';
-import { ApprovalCard, BotTurn, ClarifyCard, DayMark, Notice, UserBubble, type Prompt, type Who } from './chat-parts';
+import { DayMark, Notice, type BotItem, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
 import { holdBotSession, liveBotSession, releaseBotSession, useBot, useBotAvatar } from './use-bot';
 import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
@@ -84,7 +89,7 @@ const HEADER_SIDE = { width: 44, height: 44, borderRadius: 22, alignItems: 'cent
 /** Our own turn: `gen` (execution_generation) arrives with the submit answer or the turn's first frame. */
 interface Own { submission: string; text: string; admission?: string; gen?: number; stopping?: boolean }
 type UserRow = Extract<ChatItem, { kind: 'user' }> & { problem?: Mine['problem']; sub?: string; wire?: string };
-type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | { kind: 'card'; key: string; card: Prompt }
+type Row = Exclude<ChatItem, { kind: 'user' }> | UserRow | StepsRow | { kind: 'card'; key: string; card: Prompt }
   | { kind: 'command'; key: string; item: CommandItem };
 /** The open long-press sheet: `token` guards the async fresh-snapshot lookup against a newer selection. */
 type Selection = {
@@ -514,6 +519,8 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const [branching, setBranching] = useState(false);
   const branchLock = useRef(false);
   const selectSeq = useRef(0);
+  const answerBranchSeq = useRef(0);
+  const [selectedTool, setSelectedTool] = useState<ToolPart | null>(null);
   const [modelChoiceOpen, setModelChoiceOpen] = useState(false);
   const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
@@ -1133,17 +1140,47 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [client, profile, setOwn, toast, writable]);
 
   const authorize = useStepUp(profile, client);
-  const respond = useCallback(async (card: Prompt, value: string) => {
+  const respond = useCallback(async (card: Prompt, value: string): Promise<boolean> => {
     const id = sid.current;
-    if (!id) return;
+    if (!id) return false;
     const approval = card.kind === 'approval';
-    if (approval && value === 'always' && !await authorize('ツールの実行を常に許可する', () =>
-      alive.current && id === sid.current && cardsRef.current.includes(card))) return;
+    const current = () => (alive.current && sid.current === id
+      ? cardsRef.current.find((c) => c.prompt_id === card.prompt_id && c.kind === card.kind
+        && c.execution_generation === card.execution_generation)
+      : undefined);
+    const stillCurrent = (choice?: string) => {
+      const live = current();
+      if (!live) return false;
+      return !approval || choice === undefined || approvalChoiceAllowed(live.choices, choice);
+    };
+    if (approval && !approvalChoiceAllowed(card.choices, value)) return false;
+    if (!stillCurrent(value)) {
+      toast('この依頼は、すでに対応済みでした');
+      return false;
+    }
+    // 常に: both the hold and the confirm dialog pass through this check, and the card must still be the same
+    // pending prompt before and after the step-up prompt.
+    if (approval && value === 'always') {
+      const ok = await authorize('ツールの実行を常に許可する', () => stillCurrent(value));
+      if (!ok) return false;
+      if (!stillCurrent(value)) {
+        toast('この依頼は、すでに対応済みでした');
+        return false;
+      }
+    }
+    if (!stillCurrent(value)) {
+      toast('この依頼は、すでに対応済みでした');
+      return false;
+    }
     try {
       await client.writeRpc(approval ? 'approval.respond' : 'clarify.respond', { session_id: id, profile,
         execution_generation: card.execution_generation, prompt_id: card.prompt_id, [approval ? 'choice' : 'answer']: value });
-      setCards((cs) => cs.filter((c) => c.prompt_id !== card.prompt_id));
-    } catch (e) { toast(sendError(e)); }
+      if (sid.current === id) setCards((cs) => cs.filter((c) => c.prompt_id !== card.prompt_id));
+      return true;
+    } catch (e) {
+      toast(sendError(e));
+      return false;
+    }
   }, [client, profile, toast, authorize]);
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
@@ -1296,8 +1333,12 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     else setText((v) => v ? `${value.text}\n${v}` : value.text);
   }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash]);
 
-  const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
-  baseRef.current = base;
+  const content = useMemo(() => buildConversationItems(rows, new Date()), [rows]);
+  const base = content.items;
+  const stepsByAnchor = content.stepsByAnchor;
+  const chatBase = useMemo(() => base.filter((x): x is ChatItem => x.kind !== 'steps'), [base]);
+  baseRef.current = chatBase;
+  const openTool = useCallback((tool: ToolPart) => setSelectedTool(tool), []);
 
   /** Open the long-press sheet for a user message; persisted rows resolve their boundary from a fresh resume
    *  snapshot with the normal chat's readChatSnapshot + branchTarget pair. */
@@ -1357,6 +1398,38 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       if (alive.current) setBranching(false);
     }
   }, [client, profile, isMain, knownTitles, switchTo, toast]);
+
+  /** 「この回答までで分岐」: branch through the answer's last turn row from a fresh snapshot, then open the child
+   *  side chat. The original conversation (and its history) stays untouched. */
+  const branchAnswer = useCallback(async (item: BotItem) => {
+    if (branchLock.current || running || item.routine || item.live !== undefined) return;
+    const runtime = sid.current, owner = storedSid.current;
+    if (!runtime || !alive.current) return void toast('セッション情報を取得できません');
+    const seq = ++answerBranchSeq.current;
+    branchLock.current = true;
+    setBranching(true);
+    try {
+      const fresh = await readChatSnapshot(client, runtime, profile);
+      if (!alive.current || sid.current !== runtime || storedSid.current !== owner || seq !== answerBranchSeq.current) return;
+      const result = answerBranchTarget(fresh, item.key);
+      if (!result.target) return void toast(result.reason ?? 'この回答は分岐できません');
+      const action = branchAction(isMain, result.userText ?? '', result.target);
+      const branchFence = { revision: fresh.revision ?? fence.current.revision, generation: action.generation };
+      const child = action.title
+        ? await branchWithUniqueTitle(action.title, knownTitles, (title) =>
+            branchSession(client, runtime, action.through, branchFence, profile, title))
+        : await branchSession(client, runtime, action.through, branchFence, profile);
+      if (!alive.current || sid.current !== runtime || storedSid.current !== owner || seq !== answerBranchSeq.current) return;
+      switchTo({ kind: 'session', profile, storedSessionId: child });
+    } catch (e) {
+      if (!alive.current) return;
+      toast(branchFailure(e));
+      if (fenceConflict(e)) void openRef.current();
+    } finally {
+      branchLock.current = false;
+      if (alive.current) setBranching(false);
+    }
+  }, [client, profile, isMain, knownTitles, switchTo, toast, running]);
 
   /** Draft `/model` 「この会話だけ」: remember the pick for the first send's session.create (no mutation yet). */
   const applyDraftModel = useCallback(async (nextModel: string, nextProvider: string) => {
@@ -1500,34 +1573,63 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const renderItem = useCallback(({ item }: { item: Row }) => {
     switch (item.kind) {
       case 'day': return <DayMark label={item.label} />;
+      case 'steps': return <ConversationStepsRow steps={item.steps} onOpenTool={openTool} />;
       case 'user': {
         const sub = item.sub, problem = item.problem;
-        const longPress = () => openSelection(item);
-        if (!sub || !problem) return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} onLongPress={longPress} />;
+        const openActions = () => openSelection(item);
+        if (!sub || !problem) {
+          return <InkUserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments}
+            onOpenActions={openActions} />;
+        }
         // an uncertain one is replayed only into the session it went to; after a switch it can only be dismissed
         const here = ledger.current.has(sub) && !!sid.current && replayable(ledger.current, sub, sid.current);
         const canRetry = canResend && (problem === 'uncertain' ? here : resendable(item.attachments).length === (item.attachments?.length ?? 0));
-        return <UserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
-          onLongPress={longPress}
+        return <InkUserBubble highlighted={item.key === highlight} text={item.text} attachments={item.attachments} problem={problem}
+          onOpenActions={openActions}
           canRetry={canRetry} onRetry={() => retryMine(sub)} onDelete={problem === 'failed' || !here ? () => dropMine(sub) : undefined} />;
       }
       case 'notice': return <Notice text={item.text} />;
       case 'command': return <CommandRow item={item.item} onDismiss={dismissCommand} />;
       case 'card': return item.card.kind === 'approval'
-        ? <ApprovalCard card={item.card} onAnswer={(v) => respond(item.card, v)} />
-        : <ClarifyCard card={item.card} who={who} onAnswer={(v) => respond(item.card, v)} />;
+        ? <ApprovalPromptCard card={item.card} accentColor={accent} onAnswer={(v) => respond(item.card, v)} />
+        : <ClarifyPromptCard card={item.card} whoName={who.name} accentColor={accent} onAnswer={(v) => respond(item.card, v)} />;
       default: {
-        const actions = item.key === lastBot;
         // A completed live turn still has live=false until its transcript row replaces it.
         const isLive = item.live !== undefined;
         const sessionId = isLive ? liveStoredId : history.sessionId;
         // History rows are inert until their session is settled; their cards must not open into a new runtime session.
         const previewSessionId = isLive || history.sessionId ? runtimeSessionId : null;
-        return <BotTurn profile={profile} sessionId={sessionId} previewSessionId={previewSessionId}
-          highlightQuery={item.key === highlight ? query : undefined} item={item} who={who} actions={actions} onRegen={actions && canRegen ? regen : undefined} onRoutine={openRoutines} />;
+        const routine = !!item.routine;
+        const persisted = !routine && !isLive && /^[1-9]\d*$/.test(item.key);
+        const branchReason = routine ? null : branchBlockReason({
+          draftWithoutSession: startedAsDraft && !promoted.current && !sid.current,
+          archived, canWrite, online, running,
+          busy: branching || sending || compacting, editing: !!edit,
+        }, persisted);
+        const latest = item.key === lastBot;
+        const regenReason = routine ? null
+          : !latest ? '最新の回答だけ再生成できます'
+            : !writable ? (archived ? 'アーカイブした会話では使えません' : !canWrite ? 'テストモードでは使えません' : '書き込みできません')
+              : !online ? '接続していません'
+                : running ? '実行中'
+                  : sending ? '送信中'
+                    : compacting ? '圧縮中'
+                      : branching ? '分岐しています…'
+                        : !regenFrom ? '再送できる発言がありません'
+                          : regenAttachments.length !== (regenFrom.attachments?.length ?? 0) ? '添付ファイルを再送できません'
+                            : !(regenFrom.text || regenAttachments.length) ? '再送できる発言がありません'
+                              : null;
+        return <ConversationBotTurn profile={profile} sessionId={sessionId} previewSessionId={previewSessionId}
+          highlightQuery={item.key === highlight ? query : undefined} item={item} who={who}
+          steps={!isLive ? stepsByAnchor.get(item.key) : undefined} onOpenTool={openTool} onRoutine={openRoutines}
+          onRegenerate={!routine && regenReason === null && canRegen ? regen : undefined} regenerateReason={routine ? null : regenReason}
+          onBranch={!routine && branchReason === null ? () => void branchAnswer(item) : undefined}
+          branchReason={routine ? null : branchReason} />;
       }
     }
-  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines, respond, highlight, query, canResend, retryMine, dropMine, openSelection]);
+  }, [who, profile, liveStoredId, history.sessionId, runtimeSessionId, dismissCommand, lastBot, canRegen, regen, openRoutines,
+    respond, highlight, query, canResend, retryMine, dropMine, openSelection, openTool, accent, stepsByAnchor, startedAsDraft,
+    archived, canWrite, online, running, branching, sending, compacting, edit, writable, regenFrom, regenAttachments, branchAnswer]);
 
   const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
@@ -1934,17 +2036,18 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         onCommand={() => { setText('/'); setFocusRequest((n) => n + 1); }} />
       <PastRequestsSheet visible={pastOpen} sessionId={pastSessionId} profile={profile} initialQuery={query}
         onClose={() => setPastOpen(false)} onJump={jumpPast} />
+      <ToolDetailSheet tool={selectedTool} onClose={() => setSelectedTool(null)} />
 
       <BottomSheet visible={!!selection} title="発言の操作" onClose={() => setSelection(null)}>
         {selection && ([{
-          title: '入力を修正して別案を試す', icon: 'square-pen', reason: editRowReason,
+          title: '修正して再送', icon: 'square-pen', reason: editRowReason,
           run: () => {
             if (!selection.target || selection.target.editText == null) return;
             setEdit({ target: selection.target, text: selection.target.editText, previous: textRef.current, revision: selection.revision ?? null });
             setSelection(null);
           },
         }, {
-          title: 'この回答までで分岐', icon: 'message-circle', reason: branchRowReason,
+          title: 'この発言で分岐', icon: 'message-circle', reason: branchRowReason,
           run: () => void branchFrom(selection),
         }, {
           title: 'コピー', icon: 'copy', reason: null as string | null,

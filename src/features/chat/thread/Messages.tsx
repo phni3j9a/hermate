@@ -59,7 +59,8 @@ export const CommandRow = memo(function CommandRow({ item, onDismiss }: { item: 
   const pending = item.tone === 'pending';
   const long = !pending && full > FOLD + 1;
   return (
-    <View style={{ borderRadius: 18, borderWidth: 1, borderColor: theme.line, paddingLeft: 14, paddingBottom: long ? 0 : 14 }}>
+    <View style={{ borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elevSoft,
+      paddingLeft: 14, paddingBottom: long ? 0 : 14, paddingRight: pending ? 0 : 2 }}>
       <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: pending ? 14 : 0 }}>
         <Icon name="terminal" size={15} strokeWidth={2.2} color={theme.fg2} />
         <Text numberOfLines={1} accessibilityLabel={`コマンド ${item.command}`}
@@ -89,7 +90,7 @@ export const CommandRow = memo(function CommandRow({ item, onDismiss }: { item: 
                 <Text selectable style={{ flex: 1, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg }}>{item.text}</Text>
               </View>
             ) : (
-              <Markdown text={keepLines(item.text)} base={OUTPUT} />
+              <Markdown text={keepLines(item.text)} base={OUTPUT} onSurface />
             )}
           </View>
           {long && !open ? (
