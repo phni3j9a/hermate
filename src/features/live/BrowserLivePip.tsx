@@ -3,7 +3,7 @@
 // no remount, no viewport change). Only this rendered card registers the surface, so hidden/covered chats never
 // leak a preview.
 import React, { useLayoutEffect, useRef } from 'react';
-import { Text, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Globe from 'lucide-react-native/icons/globe';
 import Maximize2 from 'lucide-react-native/icons/maximize-2';
@@ -79,7 +79,7 @@ export function BrowserLivePip({ sessionId, tab, state, botName, panelTop, prece
             <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: paused ? theme.invfg : theme.fg }}>{paused ? '再開' : '停止'}</Text>
           </View>
         </Tap>
-        <Tap accessibilityLabel="全画面で見る" haptic="light" onPress={() => browserStore.show(sessionId)}
+        <Tap accessibilityLabel="全画面で見る" haptic="light" onPress={() => { Keyboard.dismiss(); browserStore.show(sessionId); }}
           style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Maximize2 size={19} strokeWidth={2.1} color={theme.fg} />
         </Tap>

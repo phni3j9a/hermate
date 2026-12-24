@@ -174,10 +174,11 @@ function DockSide({ viewer, botName, onExpand, onMinimize }: {
     if (!viewer.restricted) quick = { label: '画面を起動', onPress: () => { void viewer.start(); }, busy: viewer.busy, primary: true };
   } else if (viewer.unavailable || viewer.restricted) {
     quick = null;
+  } else if (viewer.holding) {
+    // An interrupted RFB connection does not necessarily release the lease.
+    quick = { label: '戻す', onPress: () => { void viewer.handBack(); }, busy: viewer.busy };
   } else if (viewer.lost) {
     quick = { label: '再接続', onPress: () => { void viewer.reconnect(); }, busy: viewer.busy, primary: true };
-  } else if (viewer.mode === 'you') {
-    quick = { label: '戻す', onPress: () => { void viewer.handBack(); }, busy: viewer.busy, disabled: viewer.busy };
   } else if (viewer.mode === 'bot' || viewer.mode === 'other-human') {
     quick = { label: '引き継ぐ', onPress: () => { void takeOverAndExpand(); }, primary: true, busy: viewer.busy, disabled: !viewer.live || viewer.busy };
   }
@@ -231,7 +232,10 @@ function StatePanel({ viewer, botName, onOpenChat, recent }: {
   } else if (viewer.lost) {
     title = '接続が切れています';
     body = viewer.lost || 'もう一度つなぐと続きを見られます。';
-    actions = <ActionButton height={52} primary label="再接続" icon={RotateCw} busy={viewer.busy} onPress={() => { void viewer.reconnect(); }} style={{ flex: 1 }} />;
+    actions = <>
+      {viewer.holding && <ActionButton height={52} label={`${botName}に戻す`} disabled={viewer.busy} onPress={() => { void viewer.handBack(); }} style={{ flex: 1 }} />}
+      <ActionButton height={52} primary label="再接続" icon={RotateCw} busy={viewer.busy} onPress={() => { void viewer.reconnect(); }} style={{ flex: 1 }} />
+    </>;
   } else if (!viewer.live) {
     title = '接続しています…';
   } else if (viewer.mode === 'bot' || viewer.mode === 'other-human') {

@@ -169,7 +169,9 @@ export interface ChatLivePanelProps {
   onContinue: (message: string) => void;
 }
 
-export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, dockSuppressed, canContinue, onContinue }: ChatLivePanelProps) {
+export function ChatLivePanel({ live, profile, botName, panelTop, suppressed: overlay, dockSuppressed, canContinue, onContinue }: ChatLivePanelProps) {
+  // BotChatScreen drops the whole inset when the combined dock won't fit.
+  const suppressed = overlay || (dockSuppressed && live.panel?.view === 'dock');
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const auth = useAuthState();
