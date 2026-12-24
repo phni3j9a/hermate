@@ -7,12 +7,14 @@
 //   scene.setAsking(on, id)  Team weights / labels while choosing a recipient
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import { useReducedMotion as useInitialMotion } from 'react-native-reanimated';
 import { useIsFocused } from '@react-navigation/native';
+import { useLockCovered } from '../lock/lock-store';
 import { useTheme } from '../../theme';
 import { useReducedMotion } from '../../components/motion';
 import { clamp, ease } from './constants';
 import { toward } from './jostle';
-import { Mate, type MateInit } from './mate';
+import type { MateInit } from './mate';
 import type { FaceAnchor, MateState } from './types';
 import { AgentWorld, type WorldScene } from './world';
 
@@ -36,7 +38,7 @@ export interface AgentWorldApi {
   scene: AgentWorldSceneApi;
   ask: AgentWorldAsk;
   /** Merge roster items into the shared Mate set by id, preserving placement/springs. */
-  syncMates(items: readonly AgentWorldMateInput[]): boolean;
+  syncMates(items: readonly AgentWorldMateInput[]): void;
   /** Wake the active drawing host (also used after direct world mutations / gesture input). */
   invalidate(): void;
 }
@@ -51,21 +53,19 @@ interface HostBridge {
 interface ContextValue { api: AgentWorldApi; bridge: HostBridge; }
 const Ctx = createContext<ContextValue | null>(null);
 
-interface FaceTarget { x?: number; y?: number; h?: number; gap?: number; }
 interface LineupTarget { y: number; ids?: readonly string[]; }
 
 export function AgentWorldProvider({ children }: { children: React.ReactNode }) {
   const { theme } = useTheme();
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotion(useInitialMotion());
   const worldRef = useRef<AgentWorld | null>(null);
   if (!worldRef.current) {
     worldRef.current = new AgentWorld({ width: 390, height: 780, dark: theme.dark, reducedMotion: reduced });
   }
   const world = worldRef.current;
-  const matesRef = useRef(new Map<string, Mate>());
   const listenersRef = useRef(new Set<() => void>());
   const activeHostRef = useRef<{ hostId: string; scene: WorldScene | null } | null>(null);
-  const faceTargetRef = useRef<FaceTarget | null>(null);
+  const faceTargetRef = useRef<Partial<FaceAnchor> | null>(null);
   const lineupRef = useRef<LineupTarget | null>(null);
   const askRef = useRef<AgentWorldAsk>({ asking: false, pickedId: null });
   const [ask, setAskState] = useState<AgentWorldAsk>(askRef.current);
@@ -89,54 +89,23 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
     invalidate();
   }, [reduced, world, invalidate]);
 
-  const syncMates = useCallback((items: readonly AgentWorldMateInput[]): boolean => {
-    const w = worldRef.current;
-    if (!w) return false;
-    const mates = matesRef.current;
-    let changed = false;
-    const seen = new Set<string>();
-    for (const input of items) {
-      if (!input || !input.id) continue;
-      seen.add(input.id);
-      let m = mates.get(input.id);
-      if (!m) {
-        m = new Mate(input);
-        if (input.x === undefined && !input.away) {
-          // Mock join(): appear around the centre.
-          const a = w.mates.length * 2.4;
-          m.x = w.W / 2 + Math.cos(a) * 110;
-          m.y = w.H / 2 + Math.sin(a) * 190;
-        }
-        w.addMate(m);
-        mates.set(input.id, m);
-        if (input.away) {
-          m.R.set(0);
-          m.r.fill(3);
-          m.rv.fill(0);
-        }
-        changed = true;
-        continue;
+  const syncMates = useCallback((items: readonly AgentWorldMateInput[]) => {
+    const previous = new Map(world.mates.map(m => [m.id, m]));
+    for (const item of items) {
+      const old = previous.get(item.id);
+      const wasAway = old?.away;
+      const mate = old ?? world.addMate(item);
+      if (old) old.updateFrom(item);
+      if (!old && mate.away) mate.R.set(0);
+      if (!mate.away && (wasAway || !old)) {
+        const a = world.mates.indexOf(mate) * 2.4;
+        mate.revive(world.W / 2 + Math.cos(a) * 60, world.H / 2 + Math.sin(a) * 60);
       }
-      const wasAway = m.away;
-      if (m.updateFrom(input)) changed = true;
-      if (wasAway && !m.away) {
-        // Mock sift(): a filtered-out body re-enters near the middle without losing its identity.
-        m.revive(
-          w.W / 2 + Math.random() * 120 - 60,
-          w.H * 0.5 + Math.random() * 120 - 60,
-        );
-        changed = true;
-      }
+      previous.delete(item.id);
     }
-    for (const [id, m] of [...mates]) {
-      if (seen.has(id)) continue;
-      w.removeMate(m);
-      mates.delete(id);
-      changed = true;
-    }
-    if (changed) invalidate();
-    return changed;
-  }, [invalidate]);
+    for (const mate of previous.values()) world.removeMate(mate);
+    invalidate();
+  }, [world, invalidate]);
 
   const activateScene = useCallback((hostId: string, scene: WorldScene | null) => {
     activeHostRef.current = { hostId, scene };
@@ -206,16 +175,7 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
   }, [invalidate]);
 
   const setFaceAnchor = useCallback((anchor: Partial<FaceAnchor> | null) => {
-    if (anchor === null) {
-      faceTargetRef.current = null;
-    } else {
-      const next: FaceTarget = { ...(faceTargetRef.current ?? {}) };
-      if (anchor.x !== undefined) next.x = anchor.x;
-      if (anchor.y !== undefined) next.y = anchor.y;
-      if (anchor.h !== undefined) next.h = anchor.h;
-      if (anchor.gap !== undefined) next.gap = anchor.gap;
-      faceTargetRef.current = next;
-    }
+    faceTargetRef.current = anchor ? { ...faceTargetRef.current, ...anchor } : null;
     invalidate();
   }, [invalidate]);
 
@@ -269,10 +229,11 @@ export function useAgentWorldBridge(): HostBridge {
 /** Screen focus + AppState active: screens pass this to <AgentWorldHost active={...} />. */
 export function useAgentWorldFocus(): boolean {
   const focused = useIsFocused();
+  const covered = useLockCovered();
   const [active, setActive] = useState(() => AppState.currentState === 'active');
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => setActive(s === 'active'));
     return () => sub.remove();
   }, []);
-  return focused && active;
+  return focused && active && !covered;
 }

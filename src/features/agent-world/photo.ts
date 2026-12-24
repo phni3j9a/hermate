@@ -1,67 +1,38 @@
-// Loads one agent avatar URI into a Skia image and releases the previous native image
-// when the URI changes or the binding unmounts (keeps only current images alive).
-// Saved avatars arrive as data URLs (profiles.get_asset); data URLs are decoded through
-// Skia.Data.fromBase64 because Skia's Android fromURI/URLConnection does not handle them.
-import { useEffect, useState } from 'react';
+// Android's URI loader cannot open the data URLs returned by profiles.get_asset.
+import { useEffect } from 'react';
 import { Skia, type SkData, type SkImage } from '@shopify/react-native-skia';
 
-function loadData(uri: string): Promise<SkData> {
+async function loadData(uri: string): Promise<SkData> {
   if (uri.startsWith('data:')) {
     const comma = uri.indexOf(',');
-    if (comma > 5) {
-      const header = uri.slice(5, comma);
-      const payload = uri.slice(comma + 1);
-      if (/;base64/i.test(header)) {
-        return Promise.resolve().then(() => Skia.Data.fromBase64(payload.replace(/\s+/g, '')));
-      }
-      const text = decodeURIComponent(payload);
-      const bytes = new Uint8Array(text.length);
-      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
-      return Promise.resolve(Skia.Data.fromBytes(bytes));
-    }
+    if (comma < 0 || !/;base64$/i.test(uri.slice(0, comma))) throw Error('Invalid avatar data URL');
+    return Skia.Data.fromBase64(uri.slice(comma + 1).replace(/\s+/g, ''));
   }
-  // The asset contract allows bare base64 too; URIs with a scheme go through Skia's loader.
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(uri) && /^[A-Za-z0-9+/=\s]+$/.test(uri) && uri.length > 64) {
-    return Promise.resolve().then(() => Skia.Data.fromBase64(uri.replace(/\s+/g, '')));
+  if (uri.length > 64 && /^[A-Za-z0-9+/=\s]+$/.test(uri)) {
+    return Skia.Data.fromBase64(uri.replace(/\s+/g, ''));
   }
   return Skia.Data.fromURI(uri);
 }
 
-export function useSkiaPhoto(uri: string | undefined): SkImage | null {
-  const [image, setImage] = useState<SkImage | null>(null);
+export function useSkiaPhoto(id: string, uri: string | undefined, bind: (id: string, image: SkImage | null) => void) {
   useEffect(() => {
-    if (!uri) {
-      setImage(null);
-      return;
-    }
+    if (!uri) return;
     let cancelled = false;
-    let loaded: SkImage | null = null;
-    setImage(null);
-    void loadData(uri).then((data) => {
-      let next: SkImage | null = null;
+    let image: SkImage | null = null;
+    void loadData(uri).then(data => {
       try {
-        next = Skia.Image.MakeImageFromEncoded(data);
+        if (cancelled) return;
+        image = Skia.Image.MakeImageFromEncoded(data);
+        bind(id, image);
       } finally {
-        try { data.dispose(); } catch { /* already released */ }
+        data.dispose();
       }
-      if (cancelled) {
-        try { next?.dispose(); } catch { /* already released */ }
-        return;
-      }
-      loaded = next;
-      setImage(next);
-    }).catch(() => {
-      if (!cancelled) setImage(null);
-    });
+    }).catch(() => { /* Missing or invalid avatars fall back to the drawn face. */ });
     return () => {
       cancelled = true;
-      const old = loaded;
-      if (!old) return;
-      // Give the next recorded picture a moment to drop its reference before releasing the image.
-      setTimeout(() => {
-        try { old.dispose(); } catch { /* already released */ }
-      }, 120);
+      // Unbind before disposing: no later frame can record a released native image.
+      bind(id, null);
+      image?.dispose();
     };
-  }, [uri]);
-  return image;
+  }, [id, uri, bind]);
 }

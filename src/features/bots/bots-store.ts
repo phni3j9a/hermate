@@ -83,22 +83,20 @@ function ownerFor(
   return { profile, main: false, key: sessionId || MAIN_ATTENTION_KEY };
 }
 export type RosterStatus = BotStatus & { question?: boolean; attentionSessionId?: string; sideActive?: boolean };
-const NO_SESSIONS: BotsLocalState['sessionSeen'] = {};
+type RosterSnapshot = { live: BotStatus; sessions: SideChatSessionLike[] };
 /** BotStatus per Bot, plus `question`: what it waits on is a question (clarify) rather than an approval. */
 export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessionSeen']): Record<string, RosterStatus> {
   const client = useHermesClient();
   const { origin, username } = useAuthState();
   const owner = JSON.stringify([origin, username]);
   const prompts = useSyncExternalStore(subscribe, () => attentionOwner === owner ? attention : noPrompts);
-  const [status, setStatus] = useState<Record<string, BotStatus>>({});
-  const [side, setSide] = useState<Record<string, SideChatSessionLike[]>>({});
+  const [status, setStatus] = useState<Record<string, RosterSnapshot>>({});
   useEffect(() => {
+    setStatus({});
     if (attentionOwner === owner) return;
     // Prompt text from another sign-in must not surface under a same-named bot.
     if (attentionOwner !== undefined) { attention = {}; sessionOwners.clear(); }
     attentionOwner = owner;
-    setStatus({});
-    setSide({});
     for (const l of listeners) l();
   }, [owner]);
   const targets = useMemo(() => rows.map(r => ({ name: r.name, ids: canonicalIds(r) })), [rows]);
@@ -117,12 +115,15 @@ export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessi
       const g = ++generation;
       const results = await Promise.allSettled(targets.map(async ({ name, ids }) => {
         const { sessions } = await client.readRpc<{ sessions: CanonicalSessionListRow[] }>('session.list', { profile: name, scope: 'live', include_hidden: true, limit: 50 });
-        rememberSessions(name, ids, sessions);
-        return [name, { live: liveBotStatus(ids, sessions), sessions }] as const;
+        if (g === generation && attentionOwner === owner) rememberSessions(name, ids, sessions);
+        // Only read counts and identifiers are needed to recompute the side-chat dot.
+        const summaries = sessions.map(({ id, resolved_id, session_id, source, running, message_count }) =>
+          ({ id, resolved_id, session_id, source, running, message_count }));
+        return [name, { live: liveBotStatus(ids, sessions), sessions: summaries }] as const;
       }));
       if (g !== generation) return;
-      setStatus(prev => Object.fromEntries(results.map((r,i) => r.status === 'fulfilled' ? [r.value[0], r.value[1].live] : [targets[i].name, prev[targets[i].name] ?? {}])));
-      setSide(prev => Object.fromEntries(results.map((r,i) => r.status === 'fulfilled' ? [r.value[0], r.value[1].sessions] : [targets[i].name, prev[targets[i].name] ?? []])));
+      setStatus(prev => Object.fromEntries(results.map((r,i) => r.status === 'fulfilled'
+        ? r.value : [targets[i].name, prev[targets[i].name] ?? { live: {}, sessions: [] }])));
     }
     void refresh();
     const off = client.onEvent(e => {
@@ -130,7 +131,7 @@ export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessi
       clearTimeout(timer); timer = setTimeout(refresh, 800);
     });
     return () => { generation++; clearTimeout(timer); off(); };
-  }, [client, targets]));
+  }, [client, targets, owner]));
   return useMemo(() => Object.fromEntries(rows.map((row) => {
     const { name } = row;
     const notes = prompts[name];
@@ -141,9 +142,9 @@ export function useRosterStatus(rows: ProfileRow[], seen?: BotsLocalState['sessi
     const [key, note] = picked ?? [];
     const list = entries.map(([, value]) => value);
     return [name, {
-      ...status[name], attention: !!note, attentionText: note?.text || undefined,
+      ...status[name]?.live, attention: !!note, attentionText: note?.text || undefined,
       question: list.some(n => n.question), attentionSessionId: key && key !== MAIN_ATTENTION_KEY ? key : undefined,
-      sideActive: sideChatActive(seen ?? NO_SESSIONS, name, side[name] ?? [], canonicalIds(row)),
+      sideActive: seen && sideChatActive(seen, name, status[name]?.sessions ?? [], canonicalIds(row)),
     }];
-  })), [rows, prompts, status, side, seen]);
+  })), [rows, prompts, status, seen]);
 }

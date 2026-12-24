@@ -14,7 +14,7 @@ import { useBotAvatar } from '../bots/use-bot';
 import { AgentWorldHost } from './AgentWorldHost';
 import { useAgentWorld, useAgentWorldFocus, type AgentWorldMateInput } from './AgentWorldProvider';
 import {
-  LABEL_LINE_SIZE, LABEL_NAME_SIZE, LABEL_REPLY_TEXT, TeamScene, labelHeight,
+  LABEL_LINE_SIZE, LABEL_NAME_SIZE, LABEL_REPLY_TEXT, TeamScene, labelHeight, lineOf,
   type LabelLayout, type LabelTier, type Mate, type Region, type RowTarget, type ViewState,
 } from './index';
 import { useSkiaPhoto } from './photo';
@@ -52,6 +52,8 @@ export interface TeamViewProps {
    */
   rowTargets?: ReadonlyMap<string, TeamRowTarget> | null;
   onRowsSettled?: (settled: boolean) => void;
+  /** A scroll during the transition hands ownership to the moving list immediately. */
+  skipHandoff?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -78,11 +80,7 @@ function AvatarBinding({ id, row, meta, uri, onPhoto }: {
 }) {
   // Keep the hook call unconditional; passing undefined skips the RPC when an explicit uri wins.
   const resolved = useBotAvatar(uri ? undefined : row, uri ? undefined : meta);
-  const image = useSkiaPhoto(uri ?? resolved);
-  React.useEffect(() => {
-    onPhoto(id, image);
-    return () => onPhoto(id, null);
-  }, [id, image, onPhoto]);
+  useSkiaPhoto(id, uri ?? resolved, onPhoto);
   return null;
 }
 
@@ -101,21 +99,18 @@ interface TeamLabelProps {
 
 function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, syncs, onOpen, onMenu }: TeamLabelProps) {
   const id = item.id;
-  const x = useSharedValue(-999), y = useSharedValue(-999);
-  const width = useSharedValue(0), opacity = useSharedValue(0);
+  const position = useSharedValue({ x: 0, y: 0, width: 0, opacity: 0 });
   const tierRef = useRef<LabelTier>('small');
   const [tier, setTier] = useState<LabelTier>('small');
 
   const sync = useCallback((layout: LabelLayout) => {
-    x.value = layout.x;
-    y.value = layout.y;
-    width.value = layout.width;
-    opacity.value = layout.opacity;
+    const { x, y, width, opacity } = layout;
+    position.value = { x, y, width, opacity };
     if (tierRef.current !== layout.tier) {
       tierRef.current = layout.tier;
       setTier(layout.tier);
     }
-  }, [x, y, width, opacity]);
+  }, [position]);
 
   useLayoutEffect(() => {
     syncs.current.set(id, sync);
@@ -125,9 +120,9 @@ function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, sy
   }, [id, sync, syncs]);
 
   const motion = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    width: width.value,
-    transform: [{ translateX: x.value }, { translateY: y.value }],
+    opacity: position.value.opacity,
+    width: position.value.width,
+    transform: [{ translateX: position.value.x }, { translateY: position.value.y }],
   }));
 
   const showReply = tier === 'big' && item.state === 'wait' && !asking && view === 'ok';
@@ -154,7 +149,7 @@ function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, sy
       accessibilityHint="ダブルタップで開く。長押し、またはメニュー操作でメニューを開く"
       accessibilityActions={[
         { name: 'activate', label: showReply ? LABEL_REPLY_TEXT : '開く' },
-        { name: 'longpress', label: 'メニューを開く' },
+        { name: 'menu', label: 'メニューを開く' },
       ]}
       onAccessibilityAction={(event) => {
         const action = event.nativeEvent.actionName;
@@ -215,7 +210,7 @@ function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, sy
 }
 
 export function TeamView({
-  items, view = 'ok', onOpen, onMenu, region, rowTargets = null, onRowsSettled, style, testID,
+  items, view = 'ok', onOpen, onMenu, region, rowTargets = null, onRowsSettled, skipHandoff, style, testID,
 }: TeamViewProps) {
   const active = useAgentWorldFocus();
   const { world, ask, syncMates, invalidate } = useAgentWorld();
@@ -233,9 +228,7 @@ export function TeamView({
     const r = regionRef.current;
     if (r) return typeof r === 'function' ? r() : r;
     const { width, height } = sizeRef.current;
-    const y0 = Math.min(150, Math.max(48, height * 0.24));
-    const bottom = Math.min(108, Math.max(56, height * 0.16));
-    return { x0: 7, y0, x1: Math.max(24, width - 7), y1: Math.max(y0 + 60, height - bottom) };
+    return { x0: 7, y0: 6, x1: Math.max(24, width - 7), y1: Math.max(66, height - 8) };
   }, []);
   const sceneRef = useRef<TeamScene | null>(null);
   if (!sceneRef.current) sceneRef.current = new TeamScene({ region: resolveRegion });
@@ -342,6 +335,12 @@ export function TeamView({
 
   const pressRef = useRef<Mate | null>(null);
   const panActiveRef = useRef(false);
+  useLayoutEffect(() => {
+    if (interactive) return;
+    pressRef.current = null;
+    panActiveRef.current = false;
+    scene.drag = null;
+  }, [interactive, scene]);
 
   // RNGH gestures: tap (open), drag (jostle), long press (menu) are exclusive, and each starts
   // from the pointer-down target captured by the highest-priority Tap onBegin. Tap max 8 dp /
@@ -362,6 +361,7 @@ export function TeamView({
       }
     },
     onActivate: (e) => {
+      if (!interactiveRef.current) return;
       const target = pressRef.current;
       pressRef.current = null;
       if (scene.drag) scene.drag = null;
@@ -376,6 +376,7 @@ export function TeamView({
     minDistance: 9,
     maxPointers: 1,
     onActivate: (e) => {
+      if (!interactiveRef.current) return;
       panActiveRef.current = true;
       updatePtr(e.x, e.y);
       const d = scene.drag;
@@ -420,12 +421,7 @@ export function TeamView({
 
   const labelInk = theme.dark ? DARK_LABEL_INK : LIGHT_LABEL_INK;
   const visible = hideAll ? [] : items.filter((item) => !item.away);
-  const displayLine = (item: TeamItem): string => {
-    if (ask.asking) return item.role ?? '';
-    if (view === 'offline' || view === 'loading') return '';
-    if (item.state === 'work' && !item.doing) return '作業中';
-    return item.line ?? '';
-  };
+
   const hasPhoto = (item: TeamItem): boolean =>
     !!item.uri || !!(item.row?.has_avatar && (item.meta ?? readBotMeta(item.row)).imageKind !== 'shape');
 
@@ -446,7 +442,7 @@ export function TeamView({
               scene={scene}
               width={size.width}
               height={size.height}
-              hidden={rowsSnapped}
+              hidden={listing && (rowsSnapped || skipHandoff)}
               photosRef={photosRef}
               onFrame={syncLabels}
               onRest={onRest}
@@ -457,7 +453,7 @@ export function TeamView({
                   <TeamLabel
                     key={item.id}
                     item={item}
-                    line={displayLine(item)}
+                    line={ask.asking ? item.role ?? '' : lineOf(item, view)}
                     asking={ask.asking}
                     view={view}
                     labelInk={labelInk}
@@ -473,7 +469,7 @@ export function TeamView({
           </View>
         </GestureDetector>
       ) : null}
-      {items.map((item) => (item.row || item.meta || item.uri)
+      {items.map((item) => hasPhoto(item)
         ? <AvatarBinding key={item.id} id={item.id} row={item.row} meta={item.meta} uri={item.uri} onPhoto={onPhoto} />
         : null)}
     </View>
@@ -481,7 +477,7 @@ export function TeamView({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, overflow: 'hidden' },
   label: {
     position: 'absolute',
     left: 0,

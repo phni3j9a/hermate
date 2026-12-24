@@ -142,6 +142,9 @@ await Bun.sleep(0);
 tree = render();
 panel = panelOf(tree, '一覧を表示できません');
 assert.ok(panel && panel.icon === 'circle-alert');
+// Reconnect replaces profiles without going through the screen's retry handler.
+snap.profiles = [];
+assert.equal(teamOf(render()).view, 'empty');
 failProfiles = false;
 panel.action.props.onPress();
 await Bun.sleep(0);
@@ -200,7 +203,7 @@ assert.equal(item('a').darkColor, '#D9BC82');
 assert.equal(item('a').outline.length, 48);
 assert.equal(item('a').row.name, 'a');
 assert.equal(item('a').meta.title, 'アルファ');
-assert.equal(item('a').line, '最新の返信');
+assert.equal(item('a').line, '承認してよいですか？');
 assert.equal(item('a').away, false);
 assert.equal(item('b').state, 'sleep');
 assert.equal(item('b').away, true);
@@ -212,6 +215,22 @@ assert.equal(item('group:r1').darkColor, '#9AA1AF');
 assert.deepEqual(item('group:r1').members, ['a', 'c']);
 assert.equal(headlineOf(rich), 'アルファが返信を待っています');
 assert.ok(byProps(rich, (p) => p.label === '受信トレイ、3件').length === 1);
+
+// A job tag does not confer ownership of a different profile's session.
+inboxState.approvals = [
+  { profile: 'a', bot: 'd', routine: true, sessionId: 'foreign' },
+  { profile: 'c', bot: 'c', routine: false, sessionId: 'side-c' },
+  { profile: 'c', bot: 'c', routine: false, sessionId: 'side-c-2' },
+];
+const waiting = render(nav);
+teamOf(waiting).onOpen('d');
+teamOf(waiting).onOpen('c');
+assert.deepEqual(teamRoutes.splice(0), [
+  ['BotChat', { profile: 'd' }],
+  ['BotChat', { profile: 'c', sessionId: 'side-c' }],
+]);
+assert.ok(byProps(waiting, p => p.label === '受信トレイ、6件').length === 1);
+inboxState.approvals = [];
 
 // Tap/long-press navigation: main, side chat for a waiting side chat, group, and the existing menus.
 team.onOpen('a');
@@ -249,7 +268,7 @@ assert.deepEqual(listRows.map((p) => p.title), ['アルファ', 'チャーリー
 const rowA = listRows[0], rowC = listRows[1], rowG = listRows[3];
 assert.equal(rowA.tag, '案内役');
 assert.equal(rowA.state, 'wait');
-assert.equal(rowA.preview, '最新の返信');
+assert.equal(rowA.preview, '承認してよいですか？');
 assert.equal(rowA.sideActive, true);
 assert.ok(rowA.time);
 assert.equal(rowC.state, 'news');

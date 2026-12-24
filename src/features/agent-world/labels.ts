@@ -9,8 +9,6 @@ import type { Mate } from './mate';
 export const LABEL_REPLY_TEXT = '返信する';
 export const LABEL_NAME_SIZE: Record<LabelTier, number> = { big: 24, mid: 18, small: 14 };
 export const LABEL_LINE_SIZE: Record<LabelTier, number> = { big: 15, mid: 13, small: 13 };
-const NAME_SIZE = LABEL_NAME_SIZE;
-const LINE_SIZE = LABEL_LINE_SIZE;
 
 /** Candidate tiers by visible radius: >96 big/mid/small; >68 and not group mid/small; else small. */
 export function labelTiersFor(visRadius: number, isGroup = false): LabelTier[] {
@@ -30,7 +28,7 @@ export function labelHeight(tier: LabelTier, reply = false): number {
 }
 
 /** Mock lineOf(): hidden offline/loading, '作業中' while working without live detail. */
-export function lineOf(m: Pick<Mate, 'state' | 'doing' | 'line'>, view: ViewState = 'ok'): string {
+export function lineOf(m: Pick<Mate, 'state' | 'doing'> & { line?: string }, view: ViewState = 'ok'): string {
   if (view === 'offline' || view === 'loading') return '';
   if (m.state === 'work' && !m.doing) return '作業中';
   return m.line ?? '';
@@ -106,7 +104,7 @@ export function labelLayout(m: Mate, opts: LabelOptions = {}): LabelLayout {
   return {
     tier, name: m.name, line, width, height, x, y, eyeUp, crewUp, opacity,
     showLine: tier !== 'small', showReply,
-    nameSize: NAME_SIZE[tier], lineSize: LINE_SIZE[tier],
+    nameSize: LABEL_NAME_SIZE[tier], lineSize: LABEL_LINE_SIZE[tier],
     ariaLabel: `${m.name}、${status}${line}`,
   };
 }

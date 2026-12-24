@@ -1,12 +1,13 @@
 // Pure view model for the Team screen (#224): filters, list sections, mate descriptors and side-chat activity.
 // No React Native imports so Bun tests can drive it.
-import { FACES } from '../../components/faces';
-import { folderChoices, sessionUnread, type BotsLocalState, type SessionSummaryLike } from '../../hermes/bots/local-state';
+import { faceColors, faceOf } from '../../components/face-colors';
+import { folderChoices, otherSideChatActivity, type BotsLocalState, type SessionSummaryLike } from '../../hermes/bots/local-state';
 import { readBotMeta, faceKeyOf, type BotMeta } from '../../hermes/bots/bot-meta';
-import { buildRoster, type LocalFolder, type RosterBot } from '../../hermes/bots/roster';
+import type { buildRoster, LocalFolder, RosterBot } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { Room, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
-import { AGENT_PALETTE, agentColor, normalizeAgentColor } from '../../theme/tokens';
+import { THEMES, agentColor } from '../../theme/tokens';
+import { sideChatRows } from './conversation';
 import type { MateState, ShapeName } from '../agent-world';
 
 export type TeamFilter = 'all' | 'fav' | 'group' | `folder:${string}`;
@@ -65,7 +66,7 @@ export function roomMatchesFilter(filter: TeamFilter): boolean {
 export function botPreview(bot: Pick<RosterBot, 'attention' | 'attentionText' | 'preview'>): string {
   const preview = bot.preview.trim();
   const waiting = bot.attention ? (bot.attentionText ?? '').trim() : '';
-  return preview || waiting;
+  return waiting || preview;
 }
 
 export function mateStateForBot(bot: Pick<RosterBot, 'attention' | 'running' | 'unread'> & { meta?: Pick<BotMeta, 'hidden'> }): MateState {
@@ -83,13 +84,11 @@ export function mateStateForRoom(preview?: Pick<RoomPreviewInfo, 'attention' | '
 }
 
 export function agentLook(row: ProfileRow, meta: BotMeta = readBotMeta(row)): AgentLook {
-  const face = faceKeyOf(row, meta);
-  const fallback = FACES[face as keyof typeof FACES]?.color;
-  const light = normalizeAgentColor(meta.color)
-    ?? AGENT_PALETTE.find((c) => c.name === fallback)?.light
-    ?? AGENT_PALETTE[0].light;
+  const key = faceOf(faceKeyOf(row, meta));
+  const light = faceColors(key, THEMES.light, meta.color).head;
   return {
-    face: face as ShapeName,
+    // The two legacy SVG-only names use the corresponding capsule and round contour.
+    face: key === 'ren-thinking' ? 'ren' : key === 'koharu' ? 'yui' : key,
     color: light,
     darkColor: agentColor(light, true),
     ...(meta.outline ? { outline: meta.outline } : {}),
@@ -179,14 +178,5 @@ export function sideChatActive(
   sessions: readonly SideChatSessionLike[],
   canonical: readonly string[],
 ): boolean {
-  const canon = new Set(canonical.filter(Boolean));
-  for (const s of sessions) {
-    if (!s) continue;
-    if (String(s.source ?? '').trim().toLowerCase() === 'cron') continue;
-    if ([s.id, s.resolved_id, s.session_id].some((id) => typeof id === 'string' && canon.has(id))) continue;
-    if (s.running === true) return true;
-    const summary = { ...s, id: s.id ?? s.session_id ?? s.resolved_id ?? null };
-    if (sessionUnread({ sessionSeen }, profile, summary) > 0) return true;
-  }
-  return false;
+  return otherSideChatActivity({ sessionSeen }, profile, sideChatRows(sessions, canonical));
 }

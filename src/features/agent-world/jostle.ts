@@ -46,54 +46,6 @@ function scaleOf(L: readonly Mate[], g: Region): { k: number; cap: number } {
   return { k, cap: Math.min(width, height) * 0.4 };
 }
 
-/** Positional relaxation used by first paint and reduced motion. */
-function relax(L: readonly Mate[], g: Region, hold: Mate | null, pull: number): void {
-  const n = L.length;
-  if (!n) return;
-  const cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
-  const minX = g.x0 + 10, maxX = g.x1 - 10, minY = g.y0 + 10, maxY = g.y1 - 10;
-  // Two separation passes per pull keep dense crowds from collapsing into the centre.
-  for (let it = 0; it < 100; it++) {
-    if (pull) {
-      for (let i = 0; i < n; i++) {
-        const m = L[i];
-        if (m === hold) continue;
-        m.x += (cx - m.x) * pull;
-        m.y += (cy - m.y) * pull;
-      }
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = 0; i < n; i++) {
-        const a = L[i], ra = a.R.x;
-        for (let j = i + 1; j < n; j++) {
-          const b = L[j];
-          let dx = b.x - a.x, dy = b.y - a.y;
-          let d2 = dx * dx + dy * dy;
-          if (d2 < 1e-12) {
-            dx = Math.cos(i * 2.4 + j);
-            dy = Math.sin(i * 2.4 + j);
-            d2 = 1;
-          }
-          const D = Math.sqrt(d2), min = (ra + b.R.x) * 0.965;
-          if (D >= min) continue;
-          const push = min - D, ma = ra * ra, mb = b.R.x * b.R.x, denom = ma + mb || 1;
-          const nx = dx / D, ny = dy / D;
-          let wa = mb / denom, wb = ma / denom;
-          if (a === hold) { wa = 0; wb = 1; }
-          else if (b === hold) { wa = 1; wb = 0; }
-          a.x -= nx * push * wa; a.y -= ny * push * wa;
-          b.x += nx * push * wb; b.y += ny * push * wb;
-        }
-      }
-    }
-    for (let i = 0; i < n; i++) {
-      const m = L[i];
-      m.x = clamp(m.x, minX, maxX);
-      m.y = clamp(m.y, minY, maxY);
-    }
-  }
-}
-
 /**
  * Push bodies apart inside g. Normal frames follow home.js dynamics; `reducedMotion`
  * (or opts.reset) uses the same jostle function with the instant relaxation path.
@@ -138,7 +90,11 @@ export function jostle(
       // re-run relaxation, so reduced-motion frames do not repeat the settle loop.
     }
     if (!dirty) return false;
-    relax(L, g, moveHeld ? held.m : null, moveHeld ? 0.01 : 0.03);
+    // Pre-roll the same wall and neighbour forces as an animated frame. Without wall
+    // pressure the outer bodies settle with their centres on the edge and lose their faces.
+    for (let step = 0; step < (moveHeld ? 16 : 80); step++) {
+      advance(L, g, 1 / 30, held, true);
+    }
     for (const m of L) m.vx = m.vy = 0;
     return true;
   }
@@ -146,6 +102,11 @@ export function jostle(
   for (const m of L) m.R.t = Math.min(cap, m.w * k);
   if (!(dt > 0) || !Number.isFinite(dt)) return false;
 
+  advance(L, g, dt, held, false);
+  return true;
+}
+
+function advance(L: readonly Mate[], g: Region, dt: number, held: HeldMate | null, pinned: boolean) {
   const cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2, h = dt / 3;
   for (let q = 0; q < 3; q++) {
     for (let i = 0; i < L.length; i++) {
@@ -182,6 +143,7 @@ export function jostle(
       m.vx *= f;
       m.vy *= f;
       if (held && held.m === m && held.moved) {
+        if (pinned) { m.vx = m.vy = 0; continue; }
         m.vx = (held.x - m.x) * 16;
         m.vy = (held.y - m.y) * 16;
       }
@@ -189,7 +151,6 @@ export function jostle(
       m.y = clamp(m.y + m.vy * h, g.y0 + 10, g.y1 - 10);
     }
   }
-  return true;
 }
 
 /** Spring a body toward (x, y) with radius R; used by future row/list scenes. */

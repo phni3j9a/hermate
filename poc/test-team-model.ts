@@ -80,7 +80,7 @@ assert.equal(mateStateForBot({ attention: false, running: true, unread: 3 }), 'w
 assert.equal(mateStateForBot({ attention: false, running: false, unread: 3 }), 'news');
 assert.equal(mateStateForBot({ attention: false, running: false, unread: 0 }), 'idle');
 assert.equal(mateStateForBot({ attention: true, running: false, unread: 0, meta: { hidden: true } }), 'sleep');
-assert.equal(botPreview({ attention: true, attentionText: '承認待ちの内容', preview: '前の返信' }), '前の返信');
+assert.equal(botPreview({ attention: true, attentionText: '承認待ちの内容', preview: '前の返信' }), '承認待ちの内容');
 assert.equal(botPreview({ attention: true, attentionText: '承認待ちの内容', preview: '' }), '承認待ちの内容');
 assert.equal(botPreview({ attention: false, attentionText: '古い待ち', preview: '最新' }), '最新');
 assert.equal(mateStateForRoom({ attention: true, running: true }), 'wait');
@@ -102,6 +102,8 @@ const expectedFallback = AGENT_PALETTE.find((c) => c.name === FACES[fallback.fac
 assert.equal(fallback.color, expectedFallback.light);
 assert.equal(fallback.darkColor, expectedFallback.dark);
 assert.equal(agentLook(profile('x', { shape: 'hana', custom: true }), { shape: 'hana', custom: true }).face, 'hana');
+assert.equal(agentLook(profile('koharu', {})).face, 'yui');
+assert.equal(agentLook(profile('ren-thinking', {})).face, 'ren');
 const badColor = agentLook(profile('x', { color: 'not-a-colour' }), { color: 'not-a-colour' });
 assert.equal(badColor.color, AGENT_PALETTE.find((c) => c.name === FACES[badColor.face].color)!.light);
 

@@ -30,13 +30,13 @@ const skColor = (c: RGB, a = 1): SkColor => Float32Array.of(
 );
 
 /** The 96-point quadratic outline (mock Mate.path()). */
-function outlinePath(m: Mate, dx = 0, dy = 0): SkPath {
+function outlinePath(m: Mate): SkPath {
   const X = m.px, Y = m.py;
   const b = Skia.PathBuilder.Make();
-  b.moveTo((X[N - 1] + X[0]) / 2 + dx, (Y[N - 1] + Y[0]) / 2 + dy);
+  b.moveTo((X[N - 1] + X[0]) / 2, (Y[N - 1] + Y[0]) / 2);
   for (let i = 0; i < N; i++) {
     const j = i + 1 === N ? 0 : i + 1;
-    b.quadTo(X[i] + dx, Y[i] + dy, (X[i] + X[j]) / 2 + dx, (Y[i] + Y[j]) / 2 + dy);
+    b.quadTo(X[i], Y[i], (X[i] + X[j]) / 2, (Y[i] + Y[j]) / 2);
   }
   b.close();
   return b.detach();
@@ -80,7 +80,7 @@ function drawCrew(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
   const t = world.t;
   for (let i = 0; i < n; i++) {
     const member = L[i];
-    const a = (i / n) * TAU - Math.PI / 2 + Math.sin(t * 0.5 + m.ph) * 0.08;
+    const a = (i / n) * TAU - Math.PI / 2 + (world.reducedMotion ? 0 : Math.sin(t * 0.5 + m.ph) * 0.08);
     const k = n < 3 ? 0.3 : 0.36;
     const r0 = V * (n > 4 ? 0.21 : n > 3 ? 0.25 : 0.29);
     const wob = world.reducedMotion ? 0 : Math.sin(t * 1.6 + i * 2) * V * 0.012;
@@ -108,7 +108,7 @@ function drawCrew(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
     canvas.drawPath(path, paint);
 
     const shut = member.state === 'sleep' || m.dozing;
-    const bl = t - member.blink < 0.14 ? 0.2 : 1;
+    const bl = !world.reducedMotion && t - member.blink < 0.14 ? 0.2 : 1;
     const gx = m.gx.x * r * 0.1, gy = m.gy.x * r * 0.08;
     paint.setStyle(PaintStyle.Stroke);
     paint.setColor(skColor(mix(INK, INKN, world.dark.x)));
@@ -139,7 +139,7 @@ function drawEyes(canvas: SkCanvas, m: Mate, world: AgentWorld, paint: SkPaint):
   const reach = lerp(R * 0.13, 13, e);
   const ox = m.gx.x * reach, oy = m.gy.x * reach * 0.8;
   const since = world.t - m.blink;
-  const bl = since < 0.16 ? Math.max(0.1, Math.abs(since - 0.08) / 0.08) : 1;
+  const bl = !world.reducedMotion && since < 0.16 ? Math.max(0.1, Math.abs(since - 0.08) / 0.08) : 1;
   const hp = clamp(m.happy.x, 0, 1.1);
   const sl = clamp(m.sleep.x, 0, 1.1) * (1 - hp);
   const op = Math.max(0, 1 - hp - sl);
@@ -200,7 +200,10 @@ function drawMate(canvas: SkCanvas, m: Mate, world: AgentWorld, photos: WorldPho
     canvas.clipPath(outer, ClipOp.Intersect, true);
     const o = R * 0.085 * (1 - e);
     paint.setColor(skColor(body));
-    canvas.drawPath(outlinePath(m, -o, -o * 1.25), paint);
+    canvas.save();
+    canvas.translate(-o, -o * 1.25);
+    canvas.drawPath(outer, paint);
+    canvas.restore();
     if (photo) {
       const q = m.vis * 1.18;
       paint.setStyle(PaintStyle.Fill);

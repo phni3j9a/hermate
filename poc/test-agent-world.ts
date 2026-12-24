@@ -116,7 +116,7 @@ const CROWD = [
 function report(mates: readonly Mate[]): void {
   for (const m of mates) {
     assert.ok(m.R.t > 0 && m.x >= REGION.x0 + 10 - 1e-3 && m.x <= REGION.x1 - 10 + 1e-3 && m.y >= REGION.y0 + 10 - 1e-3 && m.y <= REGION.y1 - 10 + 1e-3);
-    for (let i = 0; i < RING_POINTS; i++) assert.ok(Number.isFinite(m.px[i]) && Number.isFinite(m.py[i]) && m.px[i] >= REGION.x0 - 0.75 && m.px[i] <= REGION.x1 + 0.75 && m.py[i] >= REGION.y0 - 0.75 && m.py[i] <= REGION.y1 + 0.75);
+    for (let i = 0; i < RING_POINTS; i++) assert.ok(Number.isFinite(m.px[i]) && Number.isFinite(m.py[i]) && m.px[i] >= REGION.x0 - 0.75 && m.px[i] <= REGION.x1 + 0.75 && m.py[i] >= REGION.y0 - 0.75 && m.py[i] <= REGION.y1 + 0.75, `outside ${m.id} at ${i}: ${m.px[i]},${m.py[i]} (centre=${m.x},${m.y})`);
   }
   for (let i = 0; i < mates.length; i++) for (let j = i + 1; j < mates.length; j++) {
     const a = mates[i], b = mates[j], dx = b.x - a.x, dy = b.y - a.y, D = Math.hypot(dx, dy);
@@ -172,6 +172,30 @@ function makeCrowd(reducedMotion = true): { world: AgentWorld; scene: TeamScene 
   const direct = makeTeam().world.mates; jostle(direct, REGION, 1 / 60, null, { reducedMotion: true, reset: true, width: W });
   const first = JSON.stringify(direct.map((m) => [m.x, m.y, m.R.x])); jostle(direct, REGION, 1 / 60, null, { reducedMotion: true });
   assert.equal(JSON.stringify(direct.map((m) => [m.x, m.y, m.R.x])), first, 'reduced jostle idempotent');
+}
+// List handoff keeps the same instances; changing target rows can settle on the very next frame.
+for (const reduced of [false, true]) {
+  const { world, scene } = makeCrowd(reduced);
+  const advance = () => {
+    for (let n = 0; n < (reduced ? 1 : 180); n++) world.frame(1 / 60);
+  };
+  advance();
+  report(world.mates);
+  const luna = world.mates[0];
+  scene.setRows(new Map([[luna.id, { x: 36, y: 92 }]]));
+  advance();
+  assert.ok(scene.resting(world));
+  near(luna.x, 36); near(luna.y, 92); near(luna.R.x, 24);
+  scene.setRows(new Map([[luna.id, { x: 36, y: 164 }]]));
+  assert.ok(!scene.resting(world));
+  advance();
+  assert.ok(scene.resting(world));
+  near(luna.y, 164);
+  scene.setRows(null);
+  advance();
+  assert.ok(!scene.resting(world));
+  assert.ok(world.mates[0] === luna);
+  report(world.mates);
 }
 // hit test, drag, reduced drag, toward, world drives
 {

@@ -38,7 +38,6 @@ export class AgentWorld implements MateWorld {
   scene: WorldScene | null;
   reducedMotion: boolean;
   view: ViewState = 'ok';
-  private order: Mate[] = [];
 
   constructor(options: AgentWorldOptions = {}) {
     this.W = options.width ?? 390;
@@ -120,20 +119,21 @@ export class AgentWorld implements MateWorld {
     }
     if (!region) return;
     for (const m of M) {
-      if (m.e.x > 0.02) continue;
-      // 3px inside the edge keeps lagging r-springs from pushing past the boundary.
+      if (m.e.x > 0.02 || m.away) continue;
+      // Even a 1.5× custom outline can expand to 2.1R with pressure and breathing.
+      const reach = m.R.x * 2.1;
       let d = m.x - region.x0;
-      if (d < m.R.x * 1.6) m.contacts.push({ cx: -1, cy: 0, d: Math.max(8, d - 3) });
+      if (d < reach) m.contacts.push({ cx: -1, cy: 0, d: Math.max(8, d - 3) });
       d = region.x1 - m.x;
-      if (d < m.R.x * 1.6) m.contacts.push({ cx: 1, cy: 0, d: Math.max(8, d - 3) });
+      if (d < reach) m.contacts.push({ cx: 1, cy: 0, d: Math.max(8, d - 3) });
       d = m.y - region.y0;
-      if (d < m.R.x * 1.6) m.contacts.push({ cx: 0, cy: -1, d: Math.max(8, d - 3) });
+      if (d < reach) m.contacts.push({ cx: 0, cy: -1, d: Math.max(8, d - 3) });
       d = region.y1 - m.y;
-      if (d < m.R.x * 1.6) m.contacts.push({ cx: 0, cy: 1, d: Math.max(8, d - 3) });
+      if (d < reach) m.contacts.push({ cx: 0, cy: 1, d: Math.max(8, d - 3) });
     }
   }
 
-  /** One frame: tick scene, contacts, then update bodies in z / expansion order. */
+  /** The renderer owns z order. Hidden bodies stop integrating once shrunk. */
   frame(dt: number): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     this.t += dt;
@@ -145,11 +145,9 @@ export class AgentWorld implements MateWorld {
     const r = S?.region;
     const region = typeof r === 'function' ? r.call(S) : r;
     this.contacts(region ?? null);
-    const order = this.order;
-    order.length = this.mates.length;
-    for (let i = 0; i < this.mates.length; i++) order[i] = this.mates[i];
-    order.sort((a, b) => (a.z - b.z) || (a.e.x - b.e.x));
-    for (const m of order) m.update(dt, this.t, this, still);
+    for (const m of this.mates) {
+      if (!m.away || m.R.x >= 3 || m.e.x > 0.01) m.update(dt, this.t, this, still);
+    }
   }
 
   hitTest(x: number, y: number): Mate | null {

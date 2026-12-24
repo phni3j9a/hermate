@@ -23,7 +23,7 @@ import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { getPrefs } from '../../storage/prefs-store';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
-import { headline, type HeadlineMate, type MateState, type ViewState } from '../agent-world';
+import { headline, type MateState, type ViewState } from '../agent-world';
 import { TeamView, type TeamItem, type TeamRowTarget } from '../agent-world/react';
 import { FaceCluster, GroupIcon, SheetRow, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import { unreadCount } from '../notifications/inbox-model';
@@ -144,7 +144,7 @@ function ListRow({
             {time ? <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 22, color: theme.fg2, ...TABULAR_NUMS }}>{time}</Text> : null}
             {sideActive ? (
               <View accessibilityElementsHidden importantForAccessibility="no"
-                style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.red }} />
+                style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.fg }} />
             ) : null}
           </View>
         ) : null}
@@ -169,25 +169,12 @@ function SearchRow({ onPress }: { onPress: () => void }) {
   );
 }
 
-function HiddenRow({ bot, busy, onRestore }: { bot: RosterBot; busy: boolean; onRestore: () => void }) {
-  const { theme } = useTheme();
+function HiddenRow({ bot, busy, onRestore, onMenu }: { bot: RosterBot; busy: boolean; onRestore: () => void; onMenu: () => void }) {
   return (
-    <View style={{ height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center' }}>
-      <PressableRow accessibilityLabel={`${bot.name}、非表示、タップで一覧に戻す`}
-        accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={onRestore}
-        style={{ flex: 1, height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, opacity: busy ? 0.55 : 1 }}>
-        <View style={{ width: AVATAR_SIZE, height: AVATAR_SIZE, alignItems: 'center', justifyContent: 'center' }}>
-          <BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 17, lineHeight: 24, color: theme.fg }}>{bot.name}</Text>
-          <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>
-            {busy ? '一覧に戻しています…' : 'タップで一覧に戻す'}
-          </Text>
-        </View>
-      </PressableRow>
-      <View style={{ width: 44, height: 44 }} />
-    </View>
+    <ListRow avatar={<BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} />} placeholder={false}
+      title={bot.name} preview={busy ? '一覧に戻しています…' : 'タップで一覧に戻す'} time="" state="sleep" sideActive={false}
+      accessibilityLabel={`${bot.name}、非表示、タップで一覧に戻す`} menuLabel={`${bot.name}のメニュー`}
+      disabled={busy} onPress={onRestore} onMenu={onMenu} />
   );
 }
 
@@ -282,7 +269,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [roomStatus, setRoomStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
-  const [profilesFailed, setProfilesFailed] = useState(false);
+  const [failedProfiles, setFailedProfiles] = useState<typeof rows | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [bodySize, setBodySize] = useState({ width: 0, height: 0 });
@@ -307,11 +294,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       const name = a.bot || a.profile;
       if (out[name]?.attention) continue;
       const row = rows.find((r) => r.name === name);
-      const sid = row && a.sessionId && !canonicalIds(row).includes(a.sessionId) ? a.sessionId : undefined;
+      // A routine's [bot:…] tag may name a different profile. Only a chat owner can resume its side chat.
+      const sid = row && name === a.profile && !a.routine && a.sessionId && !canonicalIds(row).includes(a.sessionId)
+        ? a.sessionId : undefined;
       out[name] = {
         ...out[name],
         attention: true,
-        attentionText: a.description || a.command,
+        attentionText: a.question || a.description || a.command,
         ...(sid ? { attentionSessionId: sid } : {}),
       };
     }
@@ -338,10 +327,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         id: row.name,
         name: bot.name,
         role: bot.tag,
-        color: look.color,
-        darkColor: look.darkColor,
-        face: look.face,
-        ...(look.outline ? { outline: look.outline } : {}),
+        ...look,
         state,
         line: preview,
         doing: state === 'work' && preview ? preview : undefined,
@@ -356,9 +342,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         id: roomMateId(room.room_id),
         name: room.name || 'グループ',
         role: 'グループ',
-        color: GROUP_LOOK.color,
-        darkColor: GROUP_LOOK.darkColor,
-        face: GROUP_LOOK.face,
+        ...GROUP_LOOK,
         members: roomMemberIds(room, rows),
         state: mateStateForRoom(preview),
         line: roomLine(room, preview),
@@ -368,24 +352,24 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     return [...agents, ...groups];
   }, [rows, botMap, rooms, previews, activeFilter]);
 
-  const headlineMates = useMemo<HeadlineMate[]>(() => teamItems.map((item) => ({
-    name: item.name, state: item.state, away: item.away,
-    ...(item.members ? { members: item.members } : {}),
-  })), [teamItems]);
-
   const hasData = rows.length > 0 || rooms.length > 0;
   const connected = state === 'connected';
-  const failed = profilesFailed || roomStatus === 'error';
-  const loading = connected && !failed && roomStatus === 'loading' && !hasData;
+  const failed = failedProfiles === rows || roomStatus === 'error';
+  const loading = !hasData && (state === 'connecting' || (connected && !failed && roomStatus === 'loading'));
   const error = connected && failed && !hasData;
   const empty = connected && !failed && roomStatus === 'ready' && !hasData;
-  const teamView: ViewState = !connected ? 'offline' : error ? 'error' : loading ? 'loading' : empty ? 'empty' : 'ok';
-  const headlineText = headline({ mates: headlineMates, view: teamView });
+  const teamView: ViewState = loading ? 'loading' : !connected ? 'offline' : error ? 'error' : empty ? 'empty' : 'ok';
+  const headlineText = headline({ mates: teamItems, view: teamView });
   const roomWaiting = rooms.reduce((n, r) => n + (previews[r.room_id]?.attention ? 1 : 0), 0);
   const unread = unreadCount(inbox.items);
-  const badge = roster.counts.attention + roomWaiting + unread;
+  // Count cards, not agents: two pending requests can belong to the same profile.
+  const liveOnly = rows.filter(({ name }) => {
+    const live = chats[name];
+    return live?.attention && (live.question || !inbox.approvals.some(a => (a.bot || a.profile) === name));
+  }).length;
+  const badge = inbox.approvals.length + liveOnly + roomWaiting + unread;
   const many = rows.length + rooms.length > 9;
-  const showPills = teamView === 'ok' && (many || listing || activeFilter !== 'all');
+  const showPills = hasData && (many || listing || activeFilter !== 'all');
   const menuRoom = groupMenu.open ? rooms.find((r) => r.room_id === groupMenu.roomId) : undefined;
   const noVisibleInTeam = hasData && (teamView === 'ok' || teamView === 'offline') && !listing
     && !teamItems.some((item) => !item.away);
@@ -394,13 +378,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     section.kind === 'hidden' ? showHidden : !collapsed[section.key], [showHidden, collapsed]);
 
   const targetRows = useMemo(() => {
-    const out: { key: string; mateId: string }[] = [];
+    const out: string[] = [];
     for (const section of listSections) {
       if (!isSectionOpen(section)) continue;
       if (section.kind === 'groups') {
-        for (const room of section.rooms) out.push({ key: roomMateId(room.room_id), mateId: roomMateId(room.room_id) });
+        for (const room of section.rooms) out.push(roomMateId(room.room_id));
       } else if (section.kind === 'agents') {
-        for (const bot of section.bots) out.push({ key: bot.row.name, mateId: bot.row.name });
+        for (const bot of section.bots) out.push(bot.row.name);
       }
     }
     return out;
@@ -419,10 +403,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     if (refreshing) return;
     setRefreshing(true);
     Promise.all([
-      client.refreshProfiles().then(() => setProfilesFailed(false), () => setProfilesFailed(true)),
+      client.refreshProfiles().then(() => setFailedProfiles(null), () => setFailedProfiles(rows)),
       loadRooms.current(),
     ]).finally(() => setRefreshing(false));
-  }, [client, refreshing, state]);
+  }, [client, refreshing, state, rows]);
 
   const openInbox = () => navigation.navigate('Main', featureLink(getPrefs().pinnedTabs, 'inbox'));
   const openBot = useCallback((profile: string) => {
@@ -477,7 +461,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       setShowHidden(!showHidden);
       return;
     }
-    void Promise.resolve(updateBotsLocal((s) => toggleCollapsed(s, section.key))).catch(() => {});
+    void updateBotsLocal((s) => toggleCollapsed(s, section.key)).catch(() => {});
   };
 
   const onRowLayout = useCallback((id: string, e: LayoutChangeEvent) => {
@@ -488,19 +472,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     if (syncScheduledRef.current) return;
     syncScheduledRef.current = true;
     const run = () => { syncScheduledRef.current = false; setLayoutTick((t) => t + 1); };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
-    else setTimeout(run, 0);
+    requestAnimationFrame(run);
   }, []);
 
   const onBodyLayout = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     bodySizeRef.current = { width, height };
     setBodySize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-  }, []);
-
-  const handleRowsSettled = useCallback((settled: boolean) => {
-    setRowsSnapped(settled);
-    if (!settled) setHandoffSkipped(false);
   }, []);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -514,7 +492,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setRooms([]);
     setPreviews({});
     setRoomStatus('loading');
-    setProfilesFailed(false);
+    setFailedProfiles(null);
     setFilter('all');
     setListing(false);
     setShowHidden(false);
@@ -589,8 +567,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const next = new Map<string, TeamRowTarget>();
     const viewport = bodySizeRef.current.height;
     if (viewport <= 0) return next;
-    for (const { key, mateId } of targetRows) {
-      const layout = rowLayoutsRef.current.get(key);
+    for (const mateId of targetRows) {
+      const layout = rowLayoutsRef.current.get(mateId);
       if (!layout || layout.height <= 0) continue;
       const y = layout.y + layout.height / 2 - scrollTopRef.current;
       if (y < -layout.height / 2 || y > viewport + layout.height / 2) continue;
@@ -651,7 +629,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         ) : null}
       </View>
       <View ref={plusRef} collapsable={false}>
-        <HeaderCircleButton icon="plus" iconSize={22} strokeWidth={2.3} label="Agent またはグループを作成"
+        <HeaderCircleButton icon="plus" variant="inv" iconSize={22} strokeWidth={2.3} label="Agent またはグループを作成"
           accessibilityState={{ expanded: create.open }} onPress={handleCreatePress} />
       </View>
     </View>
@@ -676,6 +654,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       <View style={{ flex: 1, paddingTop: top, paddingBottom: bottom }}>
         <View style={{ paddingHorizontal: 22 }}>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+            numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}
             style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 36, letterSpacing: -0.58, color: theme.fg }}>
             {headlineText}
           </Text>
@@ -708,18 +687,18 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             view={teamView}
             region={region}
             rowTargets={rowTargets}
-            onRowsSettled={handleRowsSettled}
+            onRowsSettled={setRowsSnapped}
+            skipHandoff={handoffSkipped}
             onOpen={handleTeamOpen}
             onMenu={openMenu}
-            style={{ flex: 1 }}
           />
 
           <ScrollView
             ref={listRef}
             style={[StyleSheet.absoluteFill, { opacity: listing ? 1 : 0 }]}
-            pointerEvents={listing ? 'auto' : 'none'}
-            accessibilityElementsHidden={!listing}
-            importantForAccessibility={listing ? 'auto' : 'no-hide-descendants'}
+            pointerEvents={listing && hasData ? 'auto' : 'none'}
+            accessibilityElementsHidden={!listing || !hasData}
+            importantForAccessibility={listing && hasData ? 'auto' : 'no-hide-descendants'}
             scrollEnabled={listing}
             showsVerticalScrollIndicator={false}
             onScroll={onListScroll}
@@ -742,7 +721,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                     const line = roomLine(room, preview);
                     const time = preview?.at ? timeLabel(preview.at, now) : '';
                     const stateWord = STATE_LABEL[state] ?? '';
-                    const placeholder = listing && !rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true;
+                    const placeholder = !listing || (!rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true);
                     return (
                       <ListRow
                         key={mateId}
@@ -770,11 +749,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                     const time = timeLabel(bot.lastActive, now);
                     const stateWord = STATE_LABEL[state] ?? '';
                     const sideActive = !!status[mateId]?.sideActive;
-                    const placeholder = listing && !rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true;
+                    const placeholder = !listing || (!rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true);
                     return (
                       <ListRow
                         key={mateId}
-                        avatar={<BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} running={listing && bot.running} />}
+                        avatar={<BotAvatar row={bot.row} meta={bot.meta} size={60} box={48} />}
                         placeholder={placeholder}
                         title={bot.name}
                         tag={bot.tag}
@@ -793,7 +772,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                     );
                   }) : null}
                   {open && section.kind === 'hidden' ? section.bots.map((bot) => (
-                    <HiddenRow key={bot.row.name} bot={bot} busy={restoring === bot.row.name} onRestore={() => void restoreHidden(bot)} />
+                    <HiddenRow key={bot.row.name} bot={bot} busy={restoring === bot.row.name} onRestore={() => void restoreHidden(bot)} onMenu={() => openMenu(bot.row.name)} />
                   )) : null}
                 </React.Fragment>
               );
