@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppSwitch, PrimaryButton, SecondaryButton,
+  PrimaryButton, SecondaryButton,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type {
@@ -16,7 +16,7 @@ import { Field, Notice, Note } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import { describeKanbanFailure } from './kanban-logic';
 import { assigneeProfileNames } from './kanban-phase3-logic';
-import { AssigneeFace, ChoiceRow, SectionTitle, useAgentName } from './parts';
+import { AssigneeFace, ChoiceRow, SectionTitle, ToggleRow, useAgentName } from './parts';
 
 export interface KanbanTaskReassignTarget {
   id: string;
@@ -96,28 +96,27 @@ export function TaskReassignSheet({
   };
 
   return (
-    <KeyboardSheet visible={visible && !readOnly && !!target} onClose={() => { if (!busy) onClose(); }} title="再割当">
+    <KeyboardSheet visible={visible && !readOnly && !!target} onClose={() => { if (!busy) onClose(); }} title="担当を変更">
       <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}>
           {target?.title ? (
-            <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingHorizontal: 12, paddingVertical: 10, gap: 2 }}>
-              <Text numberOfLines={2} style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{target.title}</Text>
-              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+            <View style={{ borderRadius: 18, backgroundColor: theme.fill, paddingHorizontal: 14, paddingVertical: 12, gap: 2 }}>
+              <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{target.title}</Text>
+              <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
                 {`現在の担当: ${current ? nameOf(current) : '未割当'}`}
               </Text>
             </View>
           ) : null}
           {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
 
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: 4 }}>
             <SectionTitle>担当プロファイル</SectionTitle>
-            <View accessibilityRole="radiogroup" accessibilityLabel="再割当先の担当"
-              style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-              <ChoiceRow title="未割当" subtitle="担当を外します（既定の担当が設定されている場合は自動で割り当てられることがあります）"
+            <View accessibilityRole="radiogroup" accessibilityLabel="再割当先の担当">
+              <ChoiceRow first title="未割当" subtitle="担当を外します（既定の担当が設定されている場合は自動で割り当てられることがあります）"
                 selected={selected === ''}
                 leading={(
-                  <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
+                  <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ ...fontStyle('600'), fontSize: 13, color: theme.fg2 }}>–</Text>
                   </View>
                 )}
                 onPress={() => { setSelected(''); if (error) setError(null); }} />
@@ -125,7 +124,7 @@ export function TaskReassignSheet({
                 const display = nameOf(name);
                 return (
                   <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                    leading={<AssigneeFace name={name} size={24} />} selected={selected === name}
+                    leading={<AssigneeFace name={name} size={28} />} selected={selected === name}
                     accessibilityLabel={`担当: ${display}`}
                     onPress={() => { setSelected(name); if (error) setError(null); }} />
                 );
@@ -137,15 +136,9 @@ export function TaskReassignSheet({
             placeholder="例: モデルが応答しないため別の担当へ" />
 
           {running ? (
-            <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={{ flex: 1, gap: 1 }}>
-                <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>先に実行権を回収</Text>
-                <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                  {reclaimFirst ? '実行中のワーカーを停止してから再割当します。' : 'オフにすると実行中のタスクは再割当できません。'}
-                </Text>
-              </View>
-              <AppSwitch label="先に実行権を回収" value={reclaimFirst} onValueChange={setReclaimFirst} />
-            </View>
+            <ToggleRow first title="先に実行権を回収"
+              subtitle={reclaimFirst ? '実行中のワーカーを停止してから再割当します。' : 'オフのままでは実行中のタスクは再割当できません。'}
+              value={reclaimFirst} onValueChange={setReclaimFirst} disabled={busy} />
           ) : null}
 
           <Note icon="info">
@@ -160,7 +153,7 @@ export function TaskReassignSheet({
       <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
         <SecondaryButton label="キャンセル" disabled={busy} onPress={onClose} />
         <PrimaryButton label={busy ? '再割当中…' : '再割当'} busy={busy} disabled={busy}
-          onPress={() => void submit()} style={{ flex: 1, height: 48 }} />
+          onPress={() => void submit()} style={{ flex: 1, height: 48, borderRadius: 24 }} />
       </View>
     </KeyboardSheet>
   );

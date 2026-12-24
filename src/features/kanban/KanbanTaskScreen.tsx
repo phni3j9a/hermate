@@ -1,16 +1,17 @@
-// Task detail (Phase 1): stage chip + copy id/title, Markdown description, status
-// move via StageMoveSheet, assignee / priority / model-provider-reasoning sheets,
-// read-only workspace / block reason / schedule / timestamps / link and comment
-// counts, archive / restore and permanent delete. Writes are hidden while the
-// connection is read-only (test guard); 409s show the parsed reason + blockers
-// and refetch the latest task; every write nudges the dispatcher via the API layer.
+// Task detail (#233 paper/ink redesign): the task title above a rounded paper
+// slab with a stage banner, blocked reason, live worker / stale-heartbeat reclaim,
+// editable Markdown description, meta rows, dependencies, comments + requeue,
+// attachments, seven collapsible sections (runs, log, diagnostics, estimate,
+// notifications, execution controls, activity), archive/restore/delete and the
+// bottom move / reply dock. Existing domain logic and sheets are kept; 409s show
+// the parsed reason + blockers and refetch; every write nudges the dispatcher.
 import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BottomSheet, Card, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
-  SecondaryButton, Separator, useHeaderPad, useKeyboardHeight,
+  AppIcon, BottomSheet, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
+  SecondaryButton, Spinner, Tap, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import {
@@ -20,23 +21,25 @@ import { kanbanWritable } from '../../hermes/kanban/scope';
 import type {
   KanbanActiveWorker, KanbanAssignee, KanbanModelProvider, KanbanProfile, KanbanTask, KanbanTaskDetail, KanbanWorkflow,
 } from '../../hermes/kanban/types';
-import { DEFAULT_WORKFLOW, allowedTargets, canMove, normalizeWorkflow, stageLabel } from '../../hermes/kanban/workflow';
+import { DEFAULT_WORKFLOW, allowedTargets, canCommentAndRequeue, canMove, normalizeWorkflow } from '../../hermes/kanban/workflow';
 import type { RootScreenProps } from '../../navigation/types';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { useToast } from '../bots/Toast';
-import { CardRow, HeaderAction, QuietAction } from '../bots/bot-parts';
+import { QuietAction } from '../bots/bot-parts';
 import { Markdown } from '../chat/thread/Markdown';
 import { Field, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
-import { CopyTap, MetaRow, PersonRow } from './detail-parts';
+import { boardMoveResultMessage } from './kanban-board-logic';
+import { CopyTap, PersonRow, StageBanner } from './detail-parts';
 import {
   REASONING_EFFORT_OPTIONS, conflictText, describeKanbanFailure, formatTaskTime, overrideDraftFromTask,
   overridePatch, reasoningEffortLabel, stageMovePatch, stepPriority, taskBlockedReason, taskScheduledUntilMs,
   titleBodyPatch, type KanbanOverrideDraft, type KanbanStageMove,
 } from './kanban-logic';
-import { AssigneeFace, BriefField, ChoiceRow, KanbanLoading, OptionChip, PriorityStepper, SectionTitle, StageChip, useAgentName } from './parts';
+import { AssigneeFace, BriefField, ChoiceRow, FoldSection, KanbanLoading, OptionChip, PaperRow, PriorityStepper, SectionHeading, SectionTitle, useAgentName } from './parts';
 import { StageMoveSheet } from './StageMoveSheet';
-import { findActiveWorker } from './kanban-phase3-logic';
+import { findActiveWorker, heartbeatInfo } from './kanban-phase3-logic';
+import { workspaceKindLabel } from './kanban-phase4-logic';
 import { TaskActivity } from './TaskActivity';
 import { TaskAttachments } from './TaskAttachments';
 import { TaskChildResults } from './TaskChildResults';
@@ -108,6 +111,12 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const [archiving, setArchiving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
+  const [reclaimRun, setReclaimRun] = useState<number | null>(null);
+  const [heartbeatReclaimBusy, setHeartbeatReclaimBusy] = useState(false);
+  const heartbeatReclaimBusyRef = useRef(false);
+  const offsets = useRef({ slab: 0, comments: 0, composer: 0 });
+  const replyRef = useRef<import('react-native').TextInput>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const readOnly = guardReadOnly || !kanbanWritable(snap);
   const task = detail?.task ?? null;
@@ -190,11 +199,22 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     setOverrideOpen(false);
     setOvBase(null);
     setDeleteAsk(false);
+    setReclaimRun(null);
+    setHeartbeatReclaimBusy(false);
+    heartbeatReclaimBusyRef.current = false;
     modelOptionsRef.current = null;
     setModelOptions(null);
     setModelOptionsError(null);
     invalidateWorkersPoll();
   }, [taskId, board, invalidateWorkersPoll]);
+
+  // Reclaim targets a task, not a run. Cancel if the worker recovered or was replaced.
+  const activeWorker = task?.status === 'running' ? findActiveWorker(activeWorkers, task.id) : null;
+  const reclaimCurrent = !readOnly && !!activeWorker && activeWorker.run_id === reclaimRun
+    && heartbeatInfo(activeWorker.last_heartbeat_at).stale;
+  useEffect(() => {
+    if (!reclaimCurrent) setReclaimRun(null);
+  }, [reclaimCurrent]);
 
   // One controller for the open task detail; while this screen is focused the
   // board underneath is blurred and holds no active socket/polling loop.
@@ -428,9 +448,38 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   };
 
   const handleMove = async (_task: KanbanTask, move: KanbanStageMove) => {
-    await applyPatch(stageMovePatch(move));
-    toast.show('ステータスを変更しました');
+    const updated = await applyPatch(stageMovePatch(move));
+    toast.show(boardMoveResultMessage(workflow, move.status, updated?.status));
   };
+
+  const confirmHeartbeatReclaim = async () => {
+    if (!task || !reclaimCurrent || heartbeatReclaimBusyRef.current) return;
+    setReclaimRun(null);
+    heartbeatReclaimBusyRef.current = true;
+    setHeartbeatReclaimBusy(true);
+    setActionError(null);
+    try {
+      await api.reclaimTask(task.id);
+      toast.show('実行権を回収しました');
+      await load();
+    } catch (e) {
+      handleWriteError(e);
+      setActionError(describeKanbanFailure(e, workflow));
+    } finally {
+      heartbeatReclaimBusyRef.current = false;
+      setHeartbeatReclaimBusy(false);
+    }
+  };
+
+  const focusReply = () => {
+    const { slab, comments, composer } = offsets.current;
+    scrollRef.current?.scrollTo({ y: Math.max(0, slab + comments + composer - top), animated: false });
+    replyRef.current?.focus();
+  };
+
+  const replyAvailable = !!task && canWrite && task.status === 'blocked' && canCommentAndRequeue(task.status, workflow);
+  const moveAvailable = !!task && canChangeStatus;
+  const showDock = !!task && canWrite && keyboard === 0 && (replyAvailable || moveAvailable);
 
   let body: React.ReactNode;
   if (task) {
@@ -439,208 +488,240 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     const blocked = isBlocked ? (taskBlockedReason(task, detail?.events) ?? '理由は書かれていません。') : null;
     const scheduledMs = taskScheduledUntilMs(task, detail?.events);
     const showScheduledRow = task.status === 'scheduled';
+    const scheduledText = scheduledMs !== null ? formatTaskTime(Math.floor(scheduledMs / 1000)) : '';
+    const stageNote = showScheduledRow
+      ? (scheduledText ? `${scheduledText} に始まります` : '予定日時が未設定です')
+      : undefined;
     const createdText = task.created_at ? formatTaskTime(task.created_at) : '';
     const startedText = task.started_at ? formatTaskTime(task.started_at) : '';
     const completedText = task.completed_at ? formatTaskTime(task.completed_at) : '';
-    const parentsCount = detail?.links?.parents?.length ?? task.link_counts?.parents ?? 0;
-    const childrenCount = detail?.links?.children?.length ?? task.link_counts?.children ?? 0;
-    const commentCount = detail?.comments?.length ?? task.comment_count ?? 0;
-    const stages = stageLabel(task.status, workflow);
-    const activeWorker = task.status === 'running' ? findActiveWorker(activeWorkers, task.id) : null;
+    const metaFacts = [
+      createdText ? `作成 ${createdText}` : '',
+      startedText ? `開始 ${startedText}` : '',
+      completedText ? `完了 ${completedText}` : '',
+    ].filter(Boolean).join('・');
+    const diagnosticsCount = task.diagnostics?.length ?? 0;
+    const eventCount = detail?.events?.length ?? 0;
+    const runCount = detail?.runs?.length ?? 0;
+    const modelValue = (task.model_override ?? '').trim() || '担当のまま';
+    const providerValue = (task.provider_override ?? '').trim();
+    const effortValue = reasoningEffortLabel(task.reasoning_effort);
+    const workspaceValue = workspaceKindLabel(task.workspace_kind);
+    const hasNotices = !!conflict || !!actionError || (!!error && state === 'ready') || (readOnly && connected);
 
     body = (
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom, gap: 14 }}>
-        {conflict ? (
-          <Notice tone="error" text={conflictText(conflict.conflict, workflow)} action="閉じる" onAction={() => setConflict(null)} />
-        ) : null}
-        {actionError ? (
-          <Notice tone="error" text={actionError} action="閉じる" onAction={() => setActionError(null)} />
-        ) : null}
-        {error && state === 'ready' ? (
-          <Notice tone="error" text={error.message || 'タスクを再読み込みできませんでした'} action="再試行" onAction={() => void load()} />
-        ) : null}
-        {readOnly && connected ? (
-          <Notice tone="info" text="テストモード中は Kanban を変更できません。閲覧のみできます。" />
-        ) : null}
-
-        <View style={{ gap: 6 }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            <StageChip stage={task.status} workflow={workflow} />
+      <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom + (showDock ? 88 : 0) }}>
+        <View style={{ paddingHorizontal: 22, paddingBottom: 18 }}>
+          <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 35, letterSpacing: -0.4, color: theme.fg }}>
+            {task.title}
+          </Text>
+          <View style={{ marginTop: 2, marginLeft: -8, flexDirection: 'row', alignItems: 'center' }}>
             <Text selectable style={{ flexShrink: 1, ...fontStyle('400', true), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{task.id}</Text>
             <CopyTap label="タスク ID をコピー" onPress={() => void copyText(task.id, 'タスク ID をコピーしました')} />
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
-            <Text accessibilityRole="header" style={{ flex: 1, fontSize: 22, ...fontStyle('700'), lineHeight: 30, color: theme.fg }}>{task.title}</Text>
             <CopyTap label="タイトルをコピー" onPress={() => void copyText(task.title, 'タイトルをコピーしました')} />
           </View>
         </View>
 
-        {blocked ? (
-          <Card>
-            <View style={{ padding: 12, gap: 4 }}>
-              <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.red }}>ブロック中</Text>
-              <Text selectable style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg }}>{blocked}</Text>
+        <View onLayout={(e) => { offsets.current.slab = e.nativeEvent.layout.y; }}
+          style={{ flexGrow: 1, borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 24 }}>
+          {hasNotices ? (
+            <View style={{ gap: 8, marginBottom: 12 }}>
+              {conflict ? (
+                <Notice tone="error" text={conflictText(conflict.conflict, workflow)} action="閉じる" onAction={() => setConflict(null)} />
+              ) : null}
+              {actionError ? (
+                <Notice tone="error" text={actionError} action="閉じる" onAction={() => setActionError(null)} />
+              ) : null}
+              {error && state === 'ready' ? (
+                <Notice tone="error" text={error.message || 'タスクを再読み込みできませんでした'} action="再試行" onAction={() => void load()} />
+              ) : null}
+              {readOnly && connected ? (
+                <Notice tone="info" text="テストモード中は Kanban を変更できません。閲覧のみできます。" />
+              ) : null}
             </View>
-          </Card>
-        ) : null}
-
-        <TaskDiagnostics
-          task={task}
-          workflow={workflow}
-          readOnly={readOnly}
-          api={api}
-          profiles={profiles}
-          assignees={assignees}
-          onChanged={refreshDetail}
-          onWriteError={handleWriteError}
-          onToast={toast.show}
-        />
-
-        {task.status === 'running' ? <TaskLiveWorkerCard worker={activeWorker} /> : null}
-
-        <Card>
-          <CardRow icon="arrow-left-right" label={canChangeStatus ? 'ステータスを変更' : 'ステータス'} value={stages}
-            onPress={canChangeStatus ? () => setMoveOpen(true) : undefined} />
-          <Separator left={48} />
-          <PersonRow label="担当" name={task.assignee} onPress={canEditFields ? openAssignee : undefined} />
-          <Separator left={48} />
-          <CardRow icon="arrow-up" label="優先度" value={String(task.priority)}
-            onPress={canEditFields ? openPriority : undefined} />
-        </Card>
-
-        <Card>
-          <CardRow icon="cpu" label="モデル" value={task.model_override || '継承'}
-            onPress={canEditFields ? openOverrides : undefined} />
-          <Separator left={48} />
-          <CardRow icon="plug" label="プロバイダー" value={task.provider_override || '継承'}
-            onPress={canEditFields ? openOverrides : undefined} />
-          <Separator left={48} />
-          <CardRow icon="brain" label="思考深度" value={reasoningEffortLabel(task.reasoning_effort)}
-            onPress={canEditFields ? openOverrides : undefined} />
-        </Card>
-
-        <Card>
-          <MetaRow first label="ワークスペース">
-            <Text selectable style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg }}>{task.workspace_kind}</Text>
-            {task.workspace_path ? (
-              <Text selectable style={{ ...fontStyle('400', true), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>{task.workspace_path}</Text>
-            ) : null}
-          </MetaRow>
-          {showScheduledRow ? (
-            <MetaRow label="予定日時" value={scheduledMs !== null ? formatTaskTime(Math.floor(scheduledMs / 1000)) : '未設定'} />
           ) : null}
-          {task.tenant ? <MetaRow label="テナント" value={task.tenant} /> : null}
-          {createdText ? <MetaRow label="作成" value={createdText} /> : null}
-          {startedText ? <MetaRow label="開始" value={startedText} /> : null}
-          {completedText ? <MetaRow label="完了" value={completedText} /> : null}
-          <MetaRow label="親タスク" value={`${parentsCount} 件`} />
-          <MetaRow label="子タスク" value={`${childrenCount} 件`} />
-          <MetaRow label="コメント" value={`${commentCount} 件`} />
-          <MetaRow label="添付" value={`${detail?.attachments?.length ?? task.attachment_count ?? 0} 件`} />
-        </Card>
 
-        <TaskExecutionControls
-          task={task}
-          runs={detail?.runs ?? []}
-          workflow={workflow}
-          readOnly={readOnly}
-          api={api}
-          profiles={profiles}
-          assignees={assignees}
-          onChanged={refreshDetail}
-          onWriteError={handleWriteError}
-          onToast={toast.show}
-        />
+          <StageBanner stage={task.status} workflow={workflow} assignee={task.assignee} note={stageNote} />
 
-        <TaskEstimate taskId={task.id} title={task.title} body={task.body} readOnly={readOnly} api={api} />
+          {blocked ? (
+            <Text selectable style={{ marginTop: 14, ...fontStyle('700'), fontSize: 19, lineHeight: 31, color: theme.fg }}>
+              {blocked}
+            </Text>
+          ) : null}
 
-        <TaskNotifications taskId={task.id} api={api} readOnly={readOnly} onToast={toast.show} />
+          {task.status === 'running' && (activeWorker || (!!task.progress && task.progress.total > 0)) ? (
+            <View style={{ marginTop: 12 }}>
+              <TaskLiveWorkerCard
+                worker={activeWorker}
+                assignee={task.assignee}
+                progress={task.progress ?? null}
+                readOnly={readOnly}
+                reclaimBusy={heartbeatReclaimBusy}
+                onReclaim={activeWorker ? () => setReclaimRun(activeWorker.run_id) : undefined}
+              />
+            </View>
+          ) : null}
 
-        <View style={{ gap: 8, paddingHorizontal: 2 }}>
-          <SectionTitle style={{ paddingHorizontal: 2 }}>説明</SectionTitle>
-          {text ? (
-            <Markdown text={text} variant="document" />
-          ) : (
-            <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>説明はありません。</Text>
-          )}
-        </View>
-
-        <TaskRuns
-          task={task}
-          runs={detail?.runs ?? []}
-          workflow={workflow}
-          readOnly={readOnly}
-          api={api}
-          onChanged={refreshDetail}
-          onWriteError={handleWriteError}
-          onToast={toast.show}
-        />
-
-        <TaskActivity taskId={task.id} events={detail?.events ?? []} />
-
-        <TaskWorkerLog
-          taskId={task.id}
-          taskStatus={task.status}
-          api={api}
-          workflow={workflow}
-          connected={connected}
-          onToast={toast.show}
-        />
-
-        <TaskLinks
-          task={task}
-          detail={detail!}
-          workflow={workflow}
-          readOnly={readOnly}
-          api={api}
-          onOpenTask={openTask}
-          onChanged={refreshDetail}
-          onWriteError={handleWriteError}
-          onToast={toast.show}
-        />
-
-        <TaskChildResults childResults={detail?.child_results ?? []} workflow={workflow} />
-
-        <TaskComments
-          task={task}
-          comments={detail?.comments ?? []}
-          workflow={workflow}
-          readOnly={readOnly}
-          api={api}
-          onChanged={refreshDetail}
-          onWriteError={handleWriteError}
-          onToast={toast.show}
-        />
-
-        <TaskAttachments
-          task={task}
-          attachments={detail?.attachments ?? []}
-          workflow={workflow}
-          readOnly={readOnly}
-          api={api}
-          onChanged={refreshDetail}
-          onWriteError={handleWriteError}
-          onToast={toast.show}
-        />
-
-        {canWrite ? (
-          <View style={{ marginTop: 2, gap: 4 }}>
-            {!archived && canMove(workflow, task.status, archiveStage) ? (
-              <QuietAction icon="archive" label="アーカイブ" busy={archiving} disabled={archiving || deleting}
-                onPress={() => void archiveTask()} />
-            ) : null}
-            {archived && restoreTargets.length > 0 ? (
-              <QuietAction icon="refresh-cw" label="アーカイブから戻す" disabled={archiving || deleting}
-                onPress={() => setMoveOpen(true)} />
-            ) : null}
-            {archived && restoreTargets.length === 0 ? (
-              <Note icon="info" center>このワークフローではアーカイブから戻せません。</Note>
-            ) : null}
-            <QuietAction icon="trash-2" danger label="このタスクを削除" busy={deleting} disabled={archiving || deleting}
-              onPress={() => setDeleteAsk(true)} />
+          <SectionHeading
+            title="説明"
+            action={canWrite ? '編集' : undefined}
+            actionIcon="pencil"
+            onAction={canWrite ? openEdit : undefined}
+          />
+          <View style={{ paddingTop: 4, paddingHorizontal: 2 }}>
+            {text ? (
+              <Markdown text={text} variant="document" base={{ fontSize: 16, lineHeight: 27 }} />
+            ) : (
+              <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>説明はありません。</Text>
+            )}
           </View>
-        ) : null}
+
+          <View style={{ marginTop: 18 }}>
+            <PersonRow first label="担当" name={task.assignee} onPress={canEditFields ? openAssignee : undefined} />
+            <PaperRow title="優先度" icon="arrow-up" value={String(task.priority)}
+              onPress={canEditFields ? openPriority : undefined} />
+            <PaperRow title="モデル" icon="brain" value={modelValue}
+              subtitle={providerValue ? `プロバイダー: ${providerValue}` : undefined}
+              onPress={canEditFields ? openOverrides : undefined} />
+            <PaperRow title="思考の深さ" icon="brain" value={effortValue}
+              onPress={canEditFields ? openOverrides : undefined} />
+            {task.tenant ? <PaperRow title="テナント" icon="folder" value={task.tenant} /> : null}
+            <PaperRow title="作業場所" icon="folder" value={workspaceValue}
+              subtitle={task.workspace_path ?? undefined} />
+            {showScheduledRow ? (
+              <PaperRow title="予定日時" icon="calendar" value={scheduledText || '未設定'} />
+            ) : null}
+          </View>
+          {metaFacts ? (
+            <Text style={{ paddingHorizontal: 2, marginTop: 10, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+              {metaFacts}
+            </Text>
+          ) : null}
+
+          <TaskLinks
+            task={task}
+            detail={detail!}
+            workflow={workflow}
+            readOnly={readOnly}
+            api={api}
+            onOpenTask={openTask}
+            onChanged={refreshDetail}
+            onWriteError={handleWriteError}
+            onToast={toast.show}
+          />
+
+          <TaskChildResults childResults={detail?.child_results ?? []} workflow={workflow} />
+
+          <View onLayout={(e) => { offsets.current.comments = e.nativeEvent.layout.y; }}>
+            <TaskComments
+              task={task}
+              comments={detail?.comments ?? []}
+              workflow={workflow}
+              readOnly={readOnly}
+              api={api}
+              onChanged={refreshDetail}
+              onWriteError={handleWriteError}
+              onToast={toast.show}
+              inputRef={replyRef}
+              onComposerLayout={(y) => { offsets.current.composer = y; }}
+            />
+          </View>
+
+          <TaskAttachments
+            task={task}
+            attachments={detail?.attachments ?? []}
+            workflow={workflow}
+            readOnly={readOnly}
+            api={api}
+            onChanged={refreshDetail}
+            onWriteError={handleWriteError}
+            onToast={toast.show}
+          />
+
+          <View>
+            <FoldSection first title="実行履歴" summary={`${runCount} 件`}>
+              <TaskRuns
+                task={task}
+                runs={detail?.runs ?? []}
+                workflow={workflow}
+                readOnly={readOnly}
+                api={api}
+                onChanged={refreshDetail}
+                onWriteError={handleWriteError}
+                onToast={toast.show}
+              />
+            </FoldSection>
+            <FoldSection title="ワーカーログ" summary={task.status === 'running' ? '3秒ごとに更新' : '15秒ごとに更新'}>
+              <TaskWorkerLog
+                taskId={task.id}
+                taskStatus={task.status}
+                api={api}
+                workflow={workflow}
+                connected={connected}
+                onToast={toast.show}
+              />
+            </FoldSection>
+            <FoldSection title="診断" summary={diagnosticsCount > 0 ? `${diagnosticsCount} 件` : '問題なし'}>
+              <TaskDiagnostics
+                task={task}
+                workflow={workflow}
+                readOnly={readOnly}
+                api={api}
+                profiles={profiles}
+                assignees={assignees}
+                onChanged={refreshDetail}
+                onWriteError={handleWriteError}
+                onToast={toast.show}
+              />
+            </FoldSection>
+            {!readOnly ? (
+              <FoldSection title="規模の見積もり" summary="補助モデル">
+                <TaskEstimate taskId={task.id} title={task.title} body={task.body} readOnly={readOnly} api={api} />
+              </FoldSection>
+            ) : null}
+            <FoldSection title="完了通知">
+              <TaskNotifications taskId={task.id} api={api} readOnly={readOnly} onToast={toast.show} />
+            </FoldSection>
+            {!readOnly ? (
+              <FoldSection title="実行操作">
+                <TaskExecutionControls
+                  task={task}
+                  runs={detail?.runs ?? []}
+                  workflow={workflow}
+                  readOnly={readOnly}
+                  api={api}
+                  profiles={profiles}
+                  assignees={assignees}
+                  onChanged={refreshDetail}
+                  onWriteError={handleWriteError}
+                  onToast={toast.show}
+                />
+              </FoldSection>
+            ) : null}
+            <FoldSection title="アクティビティ" summary={`${eventCount} 件`}>
+              <TaskActivity taskId={task.id} events={detail?.events ?? []} />
+            </FoldSection>
+          </View>
+
+          {canWrite ? (
+            <View style={{ marginTop: 18, paddingTop: 6, gap: 2, borderTopWidth: 1, borderTopColor: theme.line }}>
+              {!archived && canMove(workflow, task.status, archiveStage) ? (
+                <QuietAction icon="archive" label="アーカイブ" busy={archiving} disabled={archiving || deleting}
+                  onPress={() => void archiveTask()} />
+              ) : null}
+              {archived && restoreTargets.length > 0 ? (
+                <QuietAction icon="refresh-cw" label="アーカイブから戻す" disabled={archiving || deleting}
+                  onPress={() => setMoveOpen(true)} />
+              ) : null}
+              {archived && restoreTargets.length === 0 ? (
+                <Note icon="info" center>このワークフローではアーカイブから戻せません。</Note>
+              ) : null}
+              <QuietAction icon="trash-2" danger label="このタスクを削除" busy={deleting} disabled={archiving || deleting}
+                onPress={() => setDeleteAsk(true)} />
+            </View>
+          ) : null}
+        </View>
       </ScrollView>
     );
   } else if (!connected && state === 'loading') {
@@ -666,7 +747,6 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
     body = <KanbanLoading />;
   }
 
-  const headerRight = task && canWrite ? <HeaderAction label="編集" onPress={openEdit} /> : undefined;
   const editScrollMax = Math.max(180, Math.min(height * 0.58, height - keyboard - 190));
   const sheetScrollMax = Math.max(160, height * 0.6);
   const providers = modelOptions ?? [];
@@ -680,9 +760,35 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       {body}
-      <ScreenHeader title="タスク" left={<HeaderBack label="Kanban に戻る" onPress={() => navigation.goBack()} />} right={headerRight} />
+      <ScreenHeader title="タスク" left={<HeaderBack label="Kanban に戻る" onPress={() => navigation.goBack()} />} />
 
-      <StageMoveSheet visible={moveOpen} task={task} workflow={workflow}
+      {showDock && task ? (
+        <View style={{
+          position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom, height: 68, borderRadius: 34,
+          backgroundColor: theme.inv, boxShadow: theme.elev2, padding: 6, flexDirection: 'row', gap: 6,
+          alignItems: 'center', zIndex: 5,
+        }}>
+          {replyAvailable && moveAvailable ? (
+            <Tap accessibilityRole="button" accessibilityLabel={archived ? 'アーカイブから戻す' : '移動'}
+              onPress={() => setMoveOpen(true)}
+              style={{ height: 56, paddingHorizontal: 20, borderRadius: 28, backgroundColor: theme.dockActive, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.invfg }}>{archived ? '戻す' : '移動'}</Text>
+            </Tap>
+          ) : null}
+          {replyAvailable || moveAvailable ? (
+            <Tap accessibilityRole="button" accessibilityLabel={replyAvailable ? '返信' : archived ? 'アーカイブから戻す' : '移動'}
+              onPress={replyAvailable ? focusReply : () => setMoveOpen(true)}
+              style={{ flex: 1, height: 56, borderRadius: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              <AppIcon name={replyAvailable ? 'message-circle' : archived ? 'refresh-cw' : 'arrow-left-right'} size={20} strokeWidth={2.2} color={theme.invfg} />
+              <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.invfg }}>
+                {replyAvailable ? '返信' : archived ? '戻す' : '移動'}
+              </Text>
+            </Tap>
+          ) : null}
+        </View>
+      ) : null}
+
+      <StageMoveSheet visible={moveOpen && canWrite} task={task} workflow={workflow}
         onClose={() => setMoveOpen(false)} onMove={handleMove} />
 
       <KeyboardSheet visible={editOpen} onClose={closeEdit} title="タスクを編集">
@@ -699,19 +805,24 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
           <SecondaryButton label="キャンセル" disabled={editBusy} onPress={closeEdit} />
           <PrimaryButton label={editBusy ? '保存中…' : '保存'} busy={editBusy} disabled={editBusy || !editTitle.trim()}
-            onPress={() => void saveEdit()} style={{ flex: 1, height: 48 }} />
+            onPress={() => void saveEdit()} style={{ flex: 1, height: 48, borderRadius: 24 }} />
         </View>
       </KeyboardSheet>
 
-      <BottomSheet visible={assigneeOpen} onClose={() => { if (!assigneeBusy) setAssigneeOpen(false); }} title="担当">
+      <BottomSheet visible={assigneeOpen} onClose={() => { if (!assigneeBusy) setAssigneeOpen(false); }} title="担当を変更">
         <ScrollView style={{ maxHeight: sheetScrollMax }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <View style={{ gap: 8, paddingTop: 4, paddingBottom: 8 }}>
             {assigneeError ? <Notice tone="error" text={assigneeError} /> : null}
-            <View accessibilityRole="radiogroup" accessibilityLabel="担当"
-              style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-              <ChoiceRow title="未割当" subtitle="Ready では既定の担当が割り当てられる場合があります"
-                selected={(task?.assignee ?? '').trim() === ''}
-                leading={<View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
+            {assigneeBusy ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
+                <Spinner size={14} />
+                <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>変更しています…</Text>
+              </View>
+            ) : null}
+            <View accessibilityRole="radiogroup" accessibilityLabel="担当">
+              <ChoiceRow first title="未割当" subtitle="Ready では既定の担当が割り当てられる場合があります"
+                selected={(task?.assignee ?? '').trim() === ''} disabled={assigneeBusy}
+                leading={<View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
                   <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
                 </View>}
                 onPress={() => void chooseAssignee('')} />
@@ -719,8 +830,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
                 const display = nameOf(name);
                 return (
                   <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                    leading={<AssigneeFace name={name} size={24} />}
-                    selected={(task?.assignee ?? '').trim() === name}
+                    leading={<AssigneeFace name={name} size={28} />}
+                    selected={(task?.assignee ?? '').trim() === name} disabled={assigneeBusy}
                     accessibilityLabel={`担当: ${display}`} onPress={() => void chooseAssignee(name)} />
                 );
               })}
@@ -731,24 +842,22 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
 
       <BottomSheet visible={priorityOpen} onClose={() => { if (!priorityBusy) setPriorityOpen(false); }} title="優先度">
         <View style={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}>
-          <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingHorizontal: 12, paddingVertical: 8 }}>
-            <PriorityStepper value={priorityValue} onChange={setPriorityValue} />
-          </View>
+          <PriorityStepper value={priorityValue} onChange={setPriorityValue} />
           {priorityError ? <Notice tone="error" text={priorityError} /> : null}
         </View>
         <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
           <SecondaryButton label="キャンセル" disabled={priorityBusy} onPress={() => setPriorityOpen(false)} />
           <PrimaryButton label={priorityBusy ? '保存中…' : '保存'} busy={priorityBusy}
             disabled={priorityBusy || priorityValue === (task?.priority ?? 0)} onPress={() => void savePriority()}
-            style={{ flex: 1, height: 48 }} />
+            style={{ flex: 1, height: 48, borderRadius: 24 }} />
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={overrideOpen} onClose={closeOverrides} title="モデル・思考深度">
+      <BottomSheet visible={overrideOpen} onClose={closeOverrides} title="モデルと思考の深さ">
         <ScrollView style={{ maxHeight: sheetScrollMax }} showsVerticalScrollIndicator={false}>
           <View style={{ gap: 10, paddingTop: 4, paddingBottom: 8 }}>
             <SectionTitle>プロバイダー</SectionTitle>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
               <OptionChip label="継承" on={ovDraft.provider === ''}
                 onPress={() => setOvDraft((d) => ({ ...d, provider: '' }))} />
               {providers.map((p) => (
@@ -759,8 +868,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
               ))}
             </View>
             <SectionTitle>モデル</SectionTitle>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
-              <OptionChip label="継承" on={ovDraft.model === ''}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
+              <OptionChip label="担当のまま" on={ovDraft.model === ''}
                 onPress={() => setOvDraft((d) => ({ ...d, model: '', provider: '' }))} />
               {extraModel ? (
                 <OptionChip label={`${extraModel}（現在）`} on={ovDraft.model === extraModel}
@@ -783,8 +892,8 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
             {!modelOptions && !modelOptionsLoading && !modelOptionsError ? (
               <Note icon="info">モデル一覧はまだ読み込まれていません。</Note>
             ) : null}
-            <SectionTitle>思考深度（Reasoning Effort）</SectionTitle>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
+            <SectionTitle>思考の深さ</SectionTitle>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
               <OptionChip label="継承" on={ovDraft.effort === ''}
                 onPress={() => setOvDraft((d) => ({ ...d, effort: '' }))} />
               {REASONING_EFFORT_OPTIONS.map((o) => (
@@ -799,9 +908,19 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
         <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
           <SecondaryButton label="キャンセル" disabled={ovBusy} onPress={closeOverrides} />
           <PrimaryButton label={ovBusy ? '保存中…' : '保存'} busy={ovBusy} disabled={ovBusy || !ovChanged || ovInvalid}
-            onPress={() => void saveOverrides()} style={{ flex: 1, height: 48 }} />
+            onPress={() => void saveOverrides()} style={{ flex: 1, height: 48, borderRadius: 24 }} />
         </View>
       </BottomSheet>
+
+      <ConfirmDialog
+        visible={reclaimCurrent}
+        title="実行権を回収しますか？"
+        body="実行中のワーカーを停止し、タスクをキューに戻します。"
+        confirmLabel="回収する"
+        confirmIcon="refresh-cw"
+        onCancel={() => { if (!heartbeatReclaimBusyRef.current) setReclaimRun(null); }}
+        onConfirm={() => void confirmHeartbeatReclaim()}
+      />
 
       <ConfirmDialog
         visible={deleteAsk}

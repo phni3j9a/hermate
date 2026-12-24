@@ -8,7 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, PillButton, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
+  AppIcon, PillButton, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanOrchestration, KanbanProfile } from '../../hermes/kanban/types';
@@ -21,7 +21,7 @@ import {
   orchestrationDraftFrom, orchestrationProfileSummary, profileDescriptionBlockedByActiveProfile,
   profileDescriptionState, sameProfileName, type KanbanOrchestrationDraft,
 } from './kanban-phase4-logic';
-import { AssigneeFace, BriefField, KanbanLoading, OptionChip, SectionTitle, useAgentName } from './parts';
+import { AssigneeFace, BriefField, KanbanLoading, OptionChip, SectionTitle, ToggleRow, useAgentName } from './parts';
 
 export interface OrchestrationSheetProps {
   visible: boolean;
@@ -240,7 +240,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
 
   const scrollMax = Math.max(180, Math.min(height * 0.62, height - keyboard - 190));
   const sub = { ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 } as const;
-  const labelStyle = { ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
+  const labelStyle = { ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.fg } as const;
   const canSave = canSaveOrchestration(readOnly, settings, draft, saving);
   // Preview the effective profile after saving from the draft: an installed
   // pick is used as-is, an unset/unknown one falls back to the server's active
@@ -259,7 +259,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
     <View style={{ gap: 6 }}>
       <Text style={labelStyle}>{label}</Text>
       {readOnly ? (
-        <View style={{ alignSelf: 'flex-start', borderRadius: 14, backgroundColor: theme.fill2, paddingHorizontal: 12, paddingVertical: 8 }}>
+        <View style={{ alignSelf: 'flex-start', borderRadius: 14, backgroundColor: theme.fill, paddingHorizontal: 12, paddingVertical: 8 }}>
           <Text style={{ fontSize: 14, ...fontStyle('500'), lineHeight: 21, color: theme.fg }}>
             {value.trim() ? nameOf(value.trim()) : '未設定'}
           </Text>
@@ -322,22 +322,21 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                   (next) => updateDraft({ default_assignee: next }),
                 )}
 
-                <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingLeft: 14, paddingRight: 6, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={labelStyle}>トリアージタスクを自動分解</Text>
-                    <Text style={sub}>ディスパッチャが Triage のタスクを補助モデルで自動的に子タスクへ分解します。オフにすると、手動で「タスク分解」を実行するまで Triage に残ります。</Text>
-                  </View>
-                  <AppSwitch label="トリアージタスクを自動分解" value={draft.auto_decompose}
-                    disabled={readOnly || saving} onValueChange={(next) => updateDraft({ auto_decompose: next })} />
-                </View>
-                <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingLeft: 14, paddingRight: 6, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={labelStyle}>子タスクを自動で Ready に昇格</Text>
-                    <Text style={sub}>分解で作られた子タスクに親タスクの完了待ち（ブロッカー）がなければ、自動的に Ready へ移動してディスパッチャが実行できるようにします。オフにすると Todo に残り、手動で昇格させるまで実行されません。</Text>
-                  </View>
-                  <AppSwitch label="子タスクを自動で Ready に昇格" value={draft.auto_promote_children}
-                    disabled={readOnly || saving} onValueChange={(next) => updateDraft({ auto_promote_children: next })} />
-                </View>
+                <ToggleRow
+                  first
+                  title="トリアージタスクを自動分解"
+                  subtitle="ディスパッチャが Triage のタスクを補助モデルで自動的に子タスクへ分解します。オフにすると、手動で「タスク分解」を実行するまで Triage に残ります。"
+                  value={draft.auto_decompose}
+                  disabled={readOnly || saving}
+                  onValueChange={(next) => updateDraft({ auto_decompose: next })}
+                />
+                <ToggleRow
+                  title="子タスクを自動で Ready に昇格"
+                  subtitle="分解で作られた子タスクに親タスクの完了待ち（ブロッカー）がなければ、自動的に Ready へ移動してディスパッチャが実行できるようにします。オフにすると Todo に残り、手動で昇格させるまで実行されません。"
+                  value={draft.auto_promote_children}
+                  disabled={readOnly || saving}
+                  onValueChange={(next) => updateDraft({ auto_promote_children: next })}
+                />
                 <Note icon="info">
                   {'分解に使うモデルは config.yaml の auxiliary.kanban_decomposer で設定します。'}
                 </Note>
@@ -348,7 +347,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                     busy={saving}
                     disabled={!canSave}
                     onPress={() => void saveOrchestration()}
-                    style={{ height: 48 }}
+                    style={{ height: 50, borderRadius: 25 }}
                   />
                 ) : null}
               </View>
@@ -360,7 +359,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                 <Note icon="info">
                   {'説明はデコンポーザーがタスクを振り分けるときの手がかりになります。自動生成は補助モデルを使うため、完了まで最大 1 分ほどかかります。'}
                 </Note>
-                {roster.length ? roster.map((profile) => {
+                {roster.length ? roster.map((profile, profileIndex) => {
                   const display = nameOf(profile.name);
                   const busy = descBusy[profile.name];
                   const state = descStateOf(profile);
@@ -371,12 +370,12 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                   const activeName = (settings?.active_profile ?? '').trim();
                   const savedManual = savedDescription !== '' && profile.description_auto !== true;
                   return (
-                    <View key={profile.name} style={{ borderRadius: 18, backgroundColor: theme.fill2, padding: 10, gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 }}>
-                        <AssigneeFace name={profile.name} size={24} />
+                    <View key={profile.name} style={{ borderTopWidth: profileIndex > 0 ? 1 : 0, borderTopColor: theme.line, paddingVertical: 12, gap: 10 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <AssigneeFace name={profile.name} size={30} />
                         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{display}</Text>
+                            <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('700'), lineHeight: 23, color: theme.fg }}>{display}</Text>
                             {display !== profile.name ? (
                               <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{profile.name}</Text>
                             ) : null}
@@ -394,7 +393,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                       </View>
 
                       {readOnly ? (
-                        <Text selectable style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: savedDescription ? theme.fg : theme.fg2 }}>
+                        <Text selectable style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: savedDescription ? theme.fg : theme.fg2 }}>
                           {savedDescription || '説明は未設定です。'}
                         </Text>
                       ) : (

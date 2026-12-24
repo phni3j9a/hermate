@@ -117,40 +117,38 @@ export function BoardDiagnosticsSheet({
           <Notice tone="error" text={actionError} action="閉じる" onAction={() => setActionError(null)} />
         ) : null}
         {reclaimAsk ? (
-          <View style={{ borderRadius: 16, backgroundColor: theme.warnbg, padding: 12, gap: 8 }}>
-            <Text style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.warnfg }}>実行権を回収しますか？</Text>
-            <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.warnfg }}>
+          <View style={{ borderRadius: 18, backgroundColor: theme.warnbg, padding: 14, gap: 8 }}>
+            <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.warnfg }}>実行権を回収しますか？</Text>
+            <Text style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.warnfg }}>
               {`「${reclaimAsk.task_title || reclaimAsk.task_id}」の実行中のワーカーを停止し、タスクをキューに戻します。`}
             </Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <SecondaryButton label="キャンセル" disabled={reclaimBusy} onPress={() => setReclaimAsk(null)} />
               <PrimaryButton label={reclaimBusy ? '回収中…' : '回収する'} busy={reclaimBusy} disabled={reclaimBusy}
-                onPress={() => void confirmReclaim()} style={{ flex: 1, height: 48 }} />
+                onPress={() => void confirmReclaim()} style={{ flex: 1, height: 48, borderRadius: 24 }} />
             </View>
           </View>
         ) : null}
 
         <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ gap: 12, paddingBottom: 8 }}>
+          contentContainerStyle={{ gap: 16, paddingBottom: 8 }}>
           {loading ? (
             <KanbanLoading label="診断を読み込んでいます" />
           ) : error ? (
-            <View style={{ gap: 10 }}>
-              <Notice tone="error" text={error} action="再試行" onAction={() => setReloadTick((tick) => tick + 1)} />
-            </View>
+            <Notice tone="error" text={error} action="再試行" onAction={() => setReloadTick((tick) => tick + 1)} />
           ) : !rows.length ? (
             <EmptyState icon="shield-check" title="問題は見つかりませんでした"
               body="現在、対応が必要な診断はありません。"
               style={{ flex: 0, paddingVertical: 24, paddingHorizontal: 8 }} />
           ) : (
             rows.map((group) => (
-              <View key={group.task_id} style={{ gap: 6 }}>
+              <View key={group.task_id} style={{ gap: 8 }}>
                 <PressableRow
                   accessibilityLabel={`${group.task_title || group.task_id}、タスクを開く`}
                   onPress={() => onOpenTask(group.task_id)}
-                  style={{ borderRadius: 18, backgroundColor: theme.fill, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  style={{ minHeight: 56, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <Text numberOfLines={2} style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 21, color: theme.fg }}>
+                    <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>
                       {group.task_title || group.task_id}
                     </Text>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
@@ -158,7 +156,9 @@ export function BoardDiagnosticsSheet({
                       <PersonLabel name={group.task_assignee} size={16} />
                     </View>
                   </View>
-                  <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+                  <View style={{ opacity: 0.55 }}>
+                    <AppIcon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+                  </View>
                 </PressableRow>
                 <DiagnosticList
                   diagnostics={group.diagnostics}

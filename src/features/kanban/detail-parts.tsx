@@ -1,50 +1,74 @@
-// Small pieces of the task detail screen: a copy icon target, an assignee row
-// (BotFace + name like the cards / pickers) and a labelled metadata block.
+// Small pieces of the task detail screen: a copy icon target, the stage banner,
+// an assignee row (BotFace + name like the cards / pickers), a paper row and a
+// two-column metadata row used by the run inspect sheet.
 import React from 'react';
-import { Text, View } from 'react-native';
-import { AppIcon, PressableRow, Tap } from '../../components';
-import { fontStyle, useTheme } from '../../theme';
-import { PersonLabel, useAgentName } from './parts';
+import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AppIcon, Tap, faceColors, faceOf } from '../../components';
+import type { KanbanWorkflow } from '../../hermes/kanban/types';
+import { stageHelp, stageLabel } from '../../hermes/kanban/workflow';
+import { AGENT_PALETTE, agentColor, fontStyle, useTheme } from '../../theme';
+import { useBot } from '../bots/use-bot';
+import { AssigneeFace, PaperRow, useAgentName } from './parts';
 
 /** A 44 dp copy icon button used beside the task id and title. */
 export function CopyTap({ label, onPress }: { label: string; onPress: () => void }) {
   const { theme } = useTheme();
   return (
-    <Tap accessibilityLabel={label} onPress={onPress}
+    <Tap haptic="light" accessibilityLabel={label} onPress={onPress}
       style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
       <AppIcon name="copy" size={17} strokeWidth={2.1} color={theme.fg2} />
     </Tap>
   );
 }
 
-/** Assignee row matching CardRow's 52 dp layout, with the BotFace + display name as its value. */
-export function PersonRow({ label, name, onPress }: {
-  label: string; name?: string | null; onPress?: () => void;
+/** The stage banner at the top of the paper slab (mock .stg). Blocked/running use the agent colour. */
+export function StageBanner({ stage, workflow, assignee, note, style }: {
+  stage: string; workflow?: KanbanWorkflow; assignee?: string | null; note?: string | null; style?: StyleProp<ViewStyle>;
+}) {
+  const { theme } = useTheme();
+  const { face, meta } = useBot(assignee ?? '');
+  const working = stage === 'blocked' || stage === 'running';
+  const accent = working
+    ? (assignee
+      ? faceColors(faceOf(face), theme, meta.color).head
+      : agentColor(AGENT_PALETTE[0].light, theme.dark))
+    : null;
+  const textColor = accent ? (theme.dark ? '#21252B' : '#383A42') : theme.fg;
+  const help = (note ?? '').trim() || stageHelp(stage);
+  const label = stageLabel(stage, workflow);
+  return (
+    <View accessible accessibilityLabel={help ? `${label}、${help}` : label}
+      style={[{ minHeight: 48, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'baseline', gap: 12, backgroundColor: accent ?? theme.fill }, style]}>
+      <Text style={{ flexShrink: 1, ...fontStyle('800'), fontSize: 17, lineHeight: 24, color: textColor }}>{label}</Text>
+      {help ? (
+        <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 21, color: accent ? textColor : theme.fg2 }}>{help}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** Assignee row matching the paper rows: face leading, `担当` label, and the assignee's name at the right. */
+export function PersonRow({ label, name, onPress, first }: {
+  label: string; name?: string | null; onPress?: () => void; first?: boolean;
 }) {
   const { theme } = useTheme();
   const nameOf = useAgentName();
   const shown = name?.trim() ?? '';
   const display = shown ? nameOf(shown) : '未割当';
-  const body = (
-    <>
-      <AppIcon name="user-round" size={20} strokeWidth={2} color={theme.fg2} />
-      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
-      {shown ? (
-        <PersonLabel name={shown} size={20} textStyle={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}
-          style={{ flexShrink: 1, maxWidth: '55%' }} />
-      ) : (
-        <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>未割当</Text>
-      )}
-      {onPress ? <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
-    </>
+  const leading = shown ? (
+    <AssigneeFace name={shown} size={34} />
+  ) : (
+    <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+      <AppIcon name="user-round" size={17} strokeWidth={2} color={theme.fg2} />
+    </View>
   );
-  const style = { minHeight: 52, paddingLeft: 16, paddingRight: 16, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
-  const accessibilityLabel = `${label}、${display}`;
-  if (!onPress) return <View accessible accessibilityLabel={accessibilityLabel} style={style}>{body}</View>;
-  return <PressableRow accessibilityLabel={accessibilityLabel} onPress={onPress} style={style}>{body}</PressableRow>;
+  return (
+    <PaperRow first={first} title={label} leading={leading} value={display}
+      accessibilityLabel={`${label}、${display}`} onPress={onPress} />
+  );
 }
 
-/** A label / value block inside a detail card (long values wrap; optional custom children). */
+/** A two-column metadata row inside a sheet (label on the left, wrapping value on the right). */
 export function MetaRow({ label, value, mono, first, children }: {
   label: string; value?: string; mono?: boolean; first?: boolean; children?: React.ReactNode;
 }) {
@@ -52,15 +76,25 @@ export function MetaRow({ label, value, mono, first, children }: {
   const text = value ?? '';
   return (
     <View accessible={children == null} accessibilityLabel={children == null ? `${label}、${text}` : undefined}
-      style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'center', gap: 2,
-        borderTopWidth: first ? 0 : 1, borderTopColor: theme.line }}>
-      <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{label}</Text>
-      {children ?? (
-        <Text selectable={!!text}
-          style={{ ...(mono ? fontStyle('400', true) : fontStyle('400')), fontSize: mono ? 13.5 : 15, lineHeight: mono ? 20 : 21, color: theme.fg }}>
-          {text}
-        </Text>
-      )}
+      style={{
+        minHeight: 44, paddingVertical: 8, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12,
+        borderTopWidth: first ? 0 : 1, borderTopColor: theme.line,
+      }}>
+      <Text style={{ flexShrink: 0, maxWidth: '42%', ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{label}</Text>
+      <View style={{ flex: 1, alignItems: 'flex-end' }}>
+        {children ?? (
+          <Text selectable={!!text}
+            style={{
+              alignSelf: 'stretch', textAlign: 'right',
+              ...(mono
+                ? { ...fontStyle('400', true), fontSize: 13.5, lineHeight: 20 }
+                : { ...fontStyle('400'), fontSize: 14, lineHeight: 21 }),
+              color: theme.fg,
+            }}>
+            {text}
+          </Text>
+        )}
+      </View>
     </View>
   );
 }
