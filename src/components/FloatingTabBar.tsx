@@ -8,9 +8,10 @@ import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, fontStyle } from '../theme';
 import { AttentionDot, FEATURES } from '../features/hub/feature-meta';
-import { featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
+import { featureLink, featureOfRoute, hubAttention, tabBarGeometry, visibleTabRoutes } from '../navigation/hub-layout';
 import type { RootStackParamList } from '../navigation/types';
 import { usePrefs } from '../storage/prefs-store';
+import { requestAsk } from '../features/bots/ask-store';
 import { AppIcon } from './AppIcon';
 import { hapticSelection } from './motion';
 import { Tap } from './Tap';
@@ -60,7 +61,7 @@ export function useTabAttention(): Record<TabKey, boolean> {
 const HUB = { label: '管理', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
 
 export interface FloatingTabBarProps extends BottomTabBarProps {
-  /** Replaces the 「依頼」 action (defaults to BotSearch; Phase 4b swaps in automatic recipient selection). */
+  /** Replaces the 「依頼」 action (defaults to opening Team's Ask state). */
   onRequest?: () => void;
 }
 
@@ -75,8 +76,11 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
   const focused = state.routes[state.index];
   const active = routes.some(route => route.key === focused.key) ? focused.key : routes[routes.length - 1].key;
 
+  // Ask lives on Team: from any tab, open Team (HomeTab when pinned, HubTeam when the Team tab is hidden).
   const openRequest = onRequest ?? (() => {
-    (navigation.getParent() as NavigationProp<RootStackParamList> | undefined)?.navigate('BotSearch');
+    requestAsk();
+    (navigation.getParent() as NavigationProp<RootStackParamList> | undefined)
+      ?.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotsHome', pop: true }));
   });
 
   return (

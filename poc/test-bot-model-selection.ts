@@ -48,6 +48,9 @@ const client = {
     if (failList) throw Error('unavailable');
     return [row];
   },
+  onEvent: () => noop,
+  getSnapshot: () => ({ devAttach: false }),
+  async requestJson() { throw Error('No HTTP session'); },
 };
 
 const noop = () => {};
@@ -62,6 +65,7 @@ function useState(initial: any) {
 let cleanups: Function[];
 mock.module('react', () => ({
   ...react, useState, useRef: (current: any) => useState({ current })[0], useCallback: (fn: Function) => fn,
+  useMemo: (fn: Function) => fn(),
   useSyncExternalStore: (_: any, read: Function) => read(),
   useEffect: (fn: Function) => {
     const i = cursor++;
@@ -76,11 +80,12 @@ mock.module('react-native', () => ({
 }));
 mock.module('@react-navigation/native', () => ({ useFocusEffect: noop }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop }));
+mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop, agentSurface: () => 'transparent' }));
 mock.module('../src/components', () => ({
   Card: noop, ConfirmDialog: noop, HeaderBack: noop, PillButton: noop, PressableRow: noop, ScreenHeader: noop,
   Separator: noop, Spinner: noop, Tap: noop, useHeaderPad: noop, AppIcon: noop, AppSwitch: noop, FloatingPopover: noop, BotFace: noop, BottomSheet: noop,
   BrandMark: noop, hapticSelection: noop, FieldNote: noop, HeaderCircleButton: noop, TextField: noop, faceOf: noop, EmptyState: noop,
+  useKeyboardHeight: () => 0, SegmentedControl: noop, PrimaryButton: noop,
 }));
 mock.module('../src/hermes/client-context', () => ({
   useAuthState: () => ({ state: 'connected' }), useHermesClient: () => client, useProfiles: () => [row],
@@ -99,12 +104,15 @@ mock.module('../src/features/notifications/use-push', () => ({ syncBotMutes: noo
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/bot-parts', () => ({
-  AreaField: noop, CardRow: noop, EffortRow: noop, HeaderAction: noop, QuietAction: noop, randomFace: noop,
+  AreaField: noop, CardRow: noop, EffortRow: noop, EffortSlider: noop, HeaderAction: noop, QuietAction: noop,
+  PaperHeading: noop, NoticeBar: noop, randomFace: noop,
 }));
 mock.module('../src/features/bots/bot-actions', () => ({ guardMessage: noop, useBotActions: () => ({}) }));
-mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: noop, FolderSheet: noop }));
+mock.module('../src/features/bots/BotMenuSheet', () => ({ DeleteBotDialog: noop, FolderSheet: noop, BotDetailMenu: noop }));
 mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({}) }));
-mock.module('../src/features/bots/bots-store', () => ({ updateBotsLocal: noop, useBotsLocal: () => ({ notify: {} }) }));
+mock.module('../src/features/bots/bots-store', () => ({
+  updateBotsLocal: noop, useBotsLocal: () => ({ notify: {}, seen: {}, sessionSeen: {}, folders: [] }), useRosterStatus: () => ({}),
+}));
 
 const { ModelPickerScreen } = await import('../src/features/chat/ModelPickerScreen');
 const { BotDetailScreen } = await import('../src/features/bots/BotDetailScreen');
@@ -117,7 +125,8 @@ function mount(screen: Function, params: any = { scope: 'bot', profile }) {
   const state: any[] = [], effects: Function[] = [];
   function render() {
     slots = state; cleanups = effects; cursor = 0;
-    return propsOf(screen({ route: { params } }));
+    const root = screen({ route: { params } });
+    return propsOf(screen === BotEditScreen ? root.type(root.props) : root);
   }
   return {
     render, close: () => effects.forEach(f => f()),

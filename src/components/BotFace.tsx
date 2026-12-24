@@ -1,13 +1,12 @@
 // A saved photo takes precedence over a drawn contour, then the named face.
-import React from 'react';
-import { Image } from 'react-native';
+import React, { useId } from 'react';
 import Animated, { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
-import Svg, { G, Path } from 'react-native-svg';
+import Svg, { ClipPath, Defs, G, Image as SvgImage, Path } from 'react-native-svg';
 import { useTheme } from '../theme/ThemeProvider';
 import { faceColors, faceOf } from './face-colors';
-import { FACES } from './faces';
+import { FACES, type FaceName } from './faces';
 import { EYE_Y, eyeMatrix } from './face-motion';
-import { outlineToSvgPath } from './face-shapes';
+import { SHAPES, outlineToSvgPath, type ShapeName } from './face-shapes';
 
 const AnimatedG = Animated.createAnimatedComponent(G<{ matrix?: number[] }>);
 type Motion = { clock: SharedValue<number>; amplitude: SharedValue<number> };
@@ -30,16 +29,33 @@ export interface BotFaceProps {
   motion?: Motion;
 }
 
+/** The radial contour a photo is clipped to: a drawn outline, else the face's shape (mock outline()). */
+function photoClipPath(face: FaceName, custom: string | undefined): string {
+  if (custom) return custom;
+  const key: ShapeName = face === 'ren-thinking' ? 'ren' : face === 'koharu' ? 'yui' : face;
+  return outlineToSvgPath(SHAPES[key] ?? SHAPES.sora, 40);
+}
+
 export function BotFace({ name, size, uri, outline, color, motion }: BotFaceProps) {
   const { theme } = useTheme();
-  if (uri) {
-    return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} accessibilityIgnoresInvertColors />;
-  }
+  const clipId = `botface-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const face = faceOf(name);
-  const data: { dy?: number; head: string[]; eyes: string[] } = FACES[face];
-  const { head, eyes } = faceColors(face, theme, color);
   // 40 is the mock create preview radius: at the 0.55–1.5 range even the smallest outline holds every eye.
   const custom = outline && outlineToSvgPath(outline, 40);
+  if (uri) {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 100 100" accessible={false}>
+        <Defs>
+          <ClipPath id={clipId}>
+            <Path d={photoClipPath(face, custom || undefined)} />
+          </ClipPath>
+        </Defs>
+        <SvgImage href={{ uri }} width="100" height="100" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clipId})`} />
+      </Svg>
+    );
+  }
+  const data: { dy?: number; head: string[]; eyes: string[] } = FACES[face];
+  const { head, eyes } = faceColors(face, theme, color);
   const heads = custom ? [custom] : data.head;
   const paths = data.eyes.map((d) => <Path key={d} d={d} fill={eyes} />);
   return (

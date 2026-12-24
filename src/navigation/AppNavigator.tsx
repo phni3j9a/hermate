@@ -5,7 +5,7 @@
 import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, TabActions, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import { SignInScreen } from '../features/auth/SignInScreen';
 import { WelcomeScreen } from '../features/auth/WelcomeScreen';
 import { getPrefs, loadPrefs, updatePrefs, usePrefs } from '../storage/prefs-store';
 import { useSignInPending } from '../features/auth/sign-in-pending';
+import { isAskOpen, subscribeAskOpen } from '../features/bots/ask-store';
 import { AvatarScreen } from '../features/bots/AvatarScreen';
 import { BotChatScreen } from '../features/bots/BotChatScreen';
 import { BotDetailScreen } from '../features/bots/BotDetailScreen';
@@ -137,7 +138,9 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
 
 function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
   useFeatureOwnership(props);
-  const hidden = useKeyboardHeight() > 0;
+  // Ask replaces the tab bar with its ink input dock (mock dock data-mode=ask).
+  const asking = useSyncExternalStore(subscribeAskOpen, isAskOpen);
+  const hidden = useKeyboardHeight() > 0 || asking;
   const travel = TAB_ROW + useDockFoot() + 16;
   const motion = useAnimatedStyle(() => ({
     opacity: withSpring(hidden ? 0 : 1, SPRING_PILL),

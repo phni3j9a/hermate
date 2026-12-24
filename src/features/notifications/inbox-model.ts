@@ -32,7 +32,7 @@ export interface ApprovalCard {
   since: number;
 }
 
-/** Where the request holds things up, for the approval sheet. */
+/** Where the request holds things up, for its Inbox card. */
 export function approvalWhere(card: Pick<ApprovalCard, 'routine' | 'title'>, bot: string): string {
   if (card.routine) return `ルーティン「${card.title}」の途中で止まっています`;
   return card.title === 'チャット' ? `${bot}のチャットで止まっています` : `チャット「${card.title}」で止まっています`;
@@ -78,21 +78,68 @@ export const unreadCount = (items: readonly InboxEntry[]) => items.filter((i) =>
 /** What すべて既読にする marks. */
 export const unreadIds = (items: readonly InboxEntry[]) => items.filter((i) => i.unread).map((i) => i.session_id);
 
-export const needsAttention = (items: readonly InboxEntry[], approvals: readonly unknown[]) =>
-  unreadCount(items) > 0 || approvals.length > 0;
-
 /** What a filter shows: the 対応待ち section, the results, and the line when a filter has nothing. */
 export function inboxView(
   filter: InboxFilter,
   items: readonly InboxEntry[],
   approvals: readonly ApprovalCard[],
+  questions = 0,
 ): { waiting: readonly ApprovalCard[]; results: readonly InboxEntry[]; nothing: string | null } {
-  if (filter === 'waiting') return { waiting: approvals, results: [], nothing: approvals.length ? null : '対応待ちはありません。' };
+  if (filter === 'waiting') {
+    return { waiting: approvals, results: [], nothing: approvals.length + questions ? null : '対応待ちはありません' };
+  }
   if (filter === 'unread') {
     const results = items.filter((i) => i.unread);
-    return { waiting: [], results, nothing: results.length ? null : '未読はありません。' };
+    return { waiting: [], results, nothing: results.length ? null : '未読はありません' };
   }
   return { waiting: approvals, results: items, nothing: null };
+}
+
+export const needsAttention = (items: readonly InboxEntry[], approvals: readonly unknown[]) =>
+  unreadCount(items) > 0 || approvals.length > 0;
+
+/** The filter pills: すべて / 対応待ち N / 未読 N (questions wait alongside approvals). */
+export function inboxFilterOptions(
+  items: readonly InboxEntry[],
+  approvals: readonly ApprovalCard[],
+  questions = 0,
+): { value: InboxFilter; label: string; count?: number }[] {
+  const counts = { waiting: approvals.length + questions, unread: unreadCount(items) };
+  return INBOX_FILTERS.map((f) => f.value === 'all'
+    ? { value: f.value, label: f.label }
+    : { value: f.value, label: f.label, count: counts[f.value] });
+}
+
+/** The same approval card (a refresh replaces its object, so identity is by its ids). */
+export function sameApproval(
+  a: Pick<ApprovalCard, 'profile' | 'sessionId' | 'requestId' | 'generation'>,
+  b: Pick<ApprovalCard, 'profile' | 'sessionId' | 'requestId' | 'generation'>,
+): boolean {
+  return a.profile === b.profile && a.sessionId === b.sessionId && a.requestId === b.requestId
+    && (a.generation === undefined || b.generation === undefined || a.generation === b.generation);
+}
+
+export const approvalKey = (card: Pick<ApprovalCard, 'profile' | 'sessionId' | 'requestId'>) =>
+  `${card.profile}\u0000${card.sessionId}\u0000${card.requestId}`;
+
+export const findApproval = (approvals: readonly ApprovalCard[], card: ApprovalCard) =>
+  approvals.find((a) => sameApproval(a, card) && a.command === card.command && a.description === card.description);
+
+// session.active_list does not distinguish secrets from other server requests. Do not resume an
+// unidentified session to find out: the client would decline pending server requests on attach.
+type WaitingSession = { id: string; profile: string };
+export function otherWaitingSessions(
+  waiting: readonly WaitingSession[], failed: readonly WaitingSession[], approvals: readonly ApprovalCard[],
+  isQuestion: (session: WaitingSession) => boolean,
+) {
+  return waiting.filter(({ id, profile }) => !failed.some(s => s.id === id && s.profile === profile)
+    && !approvals.some(a => a.sessionId === id && a.profile === profile) && !isQuestion({ id, profile }));
+}
+
+/** Answering from the Inbox is refused while the test-mode read-only guard locks writes. */
+export function inboxAnswerBlocked(testProfileOnly: boolean, connected: boolean): string | null {
+  if (testProfileOnly) return 'テストモードでは回答できません';
+  return connected ? null : '回答できませんでした。接続を確かめてください。';
 }
 
 /** The 未読 n 件 / すべて既読 note on the results heading. */

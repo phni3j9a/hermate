@@ -85,7 +85,7 @@ function MenuRow({ icon, iconColor, label, value, chevron, busy, disabled, onPre
     <Pressable accessibilityRole={role ?? 'button'} accessibilityLabel={value ? `${label}、${value}` : label}
       accessibilityState={{ disabled: !!disabled, busy: !!busy, ...(role && { checked: !!checked }) }}
       disabled={disabled} onPress={onPress}
-      style={{ height: 52, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+      style={{ height: 52, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 14, opacity: disabled ? 0.45 : 1 }}>
       {({ pressed }) => (
         <>
           {pressed ? <View style={[StyleSheet.absoluteFill, { borderRadius: 16, backgroundColor: theme.fill }]} /> : null}
@@ -227,6 +227,41 @@ export function DeleteBotDialog({ visible, name, onCancel, onConfirm }: { visibl
         </Animated.View>
       </View>
     </Modal>
+  );
+}
+
+export interface BotDetailMenuProps {
+  profile: string;
+  visible: boolean;
+  onClose: () => void;
+  canWrite: boolean;
+  hidden: boolean;
+  onEdit: () => void;
+  onToggleHidden: () => void;
+  onDelete: () => void;
+}
+
+/** The profile screen's ... menu (mock menu with face, name and role): edit, hide, delete. */
+export function BotDetailMenu({ profile, visible, onClose, canWrite, hidden, onEdit, onToggleHidden, onDelete }: BotDetailMenuProps) {
+  const { theme } = useTheme();
+  const bot = useBot(profile);
+  const leave = (go: () => void) => () => { onClose(); go(); };
+  return (
+    <Sheet visible={visible} onClose={onClose} label={`${bot.name}の操作`} pad={12} toast={null}>
+      <View style={{ marginTop: 8, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <BotAvatar row={bot.row} meta={bot.meta} size={60} box={54} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 24, color: theme.fg }}>{bot.name}</Text>
+          {bot.tag ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{bot.tag}</Text> : null}
+        </View>
+        <CloseButton onPress={onClose} />
+      </View>
+      <View style={{ marginTop: 8 }}>
+        <MenuRow icon="pencil" label="名前と説明を編集" disabled={!canWrite} onPress={leave(onEdit)} />
+        <MenuRow icon={hidden ? 'eye' : 'eye-off'} label={hidden ? '一覧に表示する' : '一覧に表示しない'} disabled={!canWrite} onPress={leave(onToggleHidden)} />
+        <MenuRow icon="trash-2" iconColor={theme.red} label="削除" disabled={!canWrite} onPress={leave(onDelete)} />
+      </View>
+    </Sheet>
   );
 }
 
