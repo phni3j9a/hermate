@@ -17,6 +17,7 @@ import { botTag } from '../../hermes/bots/bot-meta';
 import type { Room, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
 import { BotAvatar } from '../bots/BotAvatar';
 import { BotIcon, type BotIconName } from '../bots/bot-icons';
+import { ROUTE_COPY } from './group-view';
 
 export function useGroups(profile?: string) {
   const client = useHermesClient();
@@ -50,9 +51,9 @@ export function GroupIcon({ name, size = 20, strokeWidth = 2, color }: { name: G
 
 /** The hint under each routing choice (D-GroupDetail), also the sub line of 指名しない in the recipient sheet. */
 export const ROUTE_HINT: Record<string, string> = {
-  everyone: '全メンバーが順に答えます。',
-  lead: 'リーダーが担当者を選びます。',
-  auto: '内容から宛先を選びます。',
+  everyone: ROUTE_COPY.everyone.hint,
+  lead: ROUTE_COPY.lead.hint,
+  auto: ROUTE_COPY.auto.hint,
 };
 
 function useRowOf() {
@@ -71,11 +72,12 @@ export function MemberFace({ member, size, box }: { member?: RoomMember; size: n
   const rowOf = useRowOf();
   return <BotAvatar size={size} box={box} row={rowOf(member)} />;
 }
-/** Faces overlapping in a row (the header pill). */
+/** Small member faces in a row (the header pill); up to the 6 seats of a group. */
 export function Faces({ members, size = 32 }: { members: RoomMember[]; size?: number }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-      {members.slice(0, 3).map((m, i) => (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ flexDirection: 'row', alignItems: 'center' }}>
+      {members.slice(0, 6).map((m, i) => (
         <View key={i} style={{ marginLeft: i ? -Math.round(size * 0.23) : 0 }}>
           <MemberFace member={m} size={size} />
         </View>

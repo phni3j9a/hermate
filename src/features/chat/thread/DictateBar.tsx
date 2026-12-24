@@ -47,10 +47,19 @@ export interface DictateBarProps {
   onText: (text: string) => void;
   /** The bar is done; `note` is a sentence to show (refused microphone, nothing heard, an error). */
   onClose: (note?: string) => void;
+  /** `ink`: inside the ink composer (Bot Chat); `paper`: the default paper dock (Hub search). */
+  tone?: 'paper' | 'ink';
+  /** Agent colour for the done button; when omitted the ink/paper default is used. */
+  accentColor?: string;
 }
 
-export function DictateBar({ profile, onPhase, onText, onClose }: DictateBarProps) {
+export function DictateBar({ profile, onPhase, onText, onClose, tone = 'paper', accentColor }: DictateBarProps) {
   const { theme } = useTheme();
+  const onInk = tone === 'ink';
+  const fg = onInk ? theme.invfg : theme.fg;
+  const fg2 = onInk ? theme.invfg2 : theme.fg2;
+  const okBg = accentColor ?? (onInk ? theme.invfg : theme.inv);
+  const okFg = accentColor ? (theme.dark ? theme.bg : theme.fg) : (onInk ? theme.inv : theme.invfg);
   const client = useHermesClient();
   const recorder = useAudioRecorder(OPTIONS);
   const [phase, setPhase] = useState<'start' | 'permission' | 'request' | 'rec' | 'busy' | 'unavailable' | 'checking'>('start');
@@ -154,28 +163,36 @@ export function DictateBar({ profile, onPhase, onText, onClose }: DictateBarProp
 
   const body = { ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 };
   const rec = phase === 'rec';
+  const busy = phase === 'busy';
   return (
     <View style={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center' }}>
       <Tap accessibilityLabel="音声入力をやめる" onPress={() => close.current()} style={HIT}>
-        <Icon name="x" size={22} strokeWidth={2} color={theme.fg} />
+        <Icon name="x" size={22} strokeWidth={2} color={fg} />
       </Tap>
-      <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden
-        style={{ flex: 1, minWidth: 0, height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, overflow: 'hidden' }}>
-        {levels.map((l, i) => (
-          <View key={i} style={{ width: 3, height: rec ? 3 + Math.round(l * 29) : 3, borderRadius: 2, backgroundColor: rec ? theme.fg : theme.fg2 }} />
-        ))}
-      </View>
+      {busy ? (
+        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden
+          style={{ flex: 1, minWidth: 0, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: fg }}>文字にしています…</Text>
+        </View>
+      ) : (
+        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden
+          style={{ flex: 1, minWidth: 0, height: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, overflow: 'hidden' }}>
+          {levels.map((l, i) => (
+            <View key={i} style={{ width: 4, height: rec ? 4 + Math.round(l * 30) : 4, borderRadius: 2, backgroundColor: rec ? fg : fg2 }} />
+          ))}
+        </View>
+      )}
       {!rec ? (
         <View style={HIT} />
       ) : (
         <>
           <Text accessibilityLabel={`録音の長さ ${Math.floor(ms / 1000)} 秒`}
-            style={{ paddingLeft: 8, paddingRight: 6, ...fontStyle('400', true), ...TABULAR_NUMS, fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+            style={{ paddingLeft: 8, paddingRight: 6, ...fontStyle('700'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 20, color: fg }}>
             {elapsedLabel(ms)}
           </Text>
           <Tap accessibilityLabel="話し終えて文字にする" accessibilityState={{ disabled: !rec }} disabled={!rec} onPress={() => void done()} style={HIT}>
-            <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.inv, opacity: rec ? 1 : 0.5, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="check" size={20} strokeWidth={2.6} color={theme.invfg} />
+            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: okBg, opacity: rec ? 1 : 0.5, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="check" size={23} strokeWidth={2.6} color={okFg} />
             </View>
           </Tap>
         </>

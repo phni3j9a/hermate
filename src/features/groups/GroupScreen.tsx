@@ -1,41 +1,53 @@
+// D-Group (#229 Phase 5a): a group conversation on the neutral pale ground. The header pill stacks the members'
+// small faces and opens the group detail; ink bubbles and the ink composer come from ConversationMessages / InputBar,
+// with the recipient pill (@handle / 全員 / 指名しない) parked in the composer's top row. Approval, continue, retry
+// and discard requests are white paper cards. Sending, roster guard, idempotent retry, uploads, search, reading
+// position, draft persistence, live member activity and tool details keep their existing behaviour.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { BackHandler, FlatList, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon,
-  FloatingPopover, HeaderCircleButton, hapticSelection,
   ConfirmDialog,
   FieldNote,
+  FloatingPopover,
   HeaderBack,
+  HeaderCircleButton,
   ScreenHeader,
   SecondaryButton,
   Spinner,
-  TAB_ROW, Tap,
+  TAB_ROW,
+  Tap,
+  hapticLight,
+  hapticSelection,
   useDockFoot,
   useKeyboardHeight,
 } from '../../components';
 import { memberName, isLead, pausedActions, pendingAction, timeline, type Action } from '../../hermes/groups/group-format';
 import { attachmentKind, checkGroupAttachments, type ManifestEntry, rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
+import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { uuid } from '../chat/logic/api';
 import type { BotsStackScreenProps } from '../../navigation/types';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
-import { DayMark, UserBubble } from '../bots/chat-parts';
+import { DayMark } from '../bots/chat-parts';
 import { ArtifactChips, ArtifactHost } from '../artifacts/Artifacts';
 import { safeName } from '../../hermes/artifacts/refs';
 import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { friendlyError, toolTitle } from '../chat/thread/format';
 import { Markdown } from '../chat/thread/Markdown';
-import { PlusButton, AttachmentStrip, AttachMenu, type PopoverAnchor } from '../chat/thread/Attachments';
-import { FlashNote, SpringAction, composerShadow, useFlash, useComposerDraft } from '../chat/thread/InputBar';
+import { AttachMenu, type PopoverAnchor } from '../chat/thread/Attachments';
+import { FlashNote, InputBar, useComposerDraft, useFlash } from '../chat/thread/InputBar';
+import { InkUserBubble } from '../chat/thread/ConversationMessages';
+import { FindBar } from '../chat/thread/FindBar';
+import { findCountLabel } from '../chat/logic/chat-shell';
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
 import { Fill } from '../chat/thread/Fill';
-import { Faces, GroupIcon, HeaderPill, LeadChip, MemberFace, ROUTE_HINT, SheetRow, useMemberTag } from './group-parts';
+import { Faces, GroupIcon, HeaderPill, LeadChip, MemberFace, SheetRow, useMemberTag } from './group-parts';
+import { actionCardCopy, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
 import { useRoom } from './use-room';
-
-const SEARCH_HIT = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
 
 export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
   const windowHeight = useWindowDimensions().height;
@@ -44,9 +56,9 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const room = state?.room,
     driver = state?.driver_status,
     { theme } = useTheme();
+  const chatProfile = profile || (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
   const { text, setText, entry } = useDraft(`group:${groupId}`);
-  const [focused, setFocused] = useState(false),
-    [to, setTo] = useState(''),
+  const [to, setTo] = useState(''),
     [anchor, setAnchor] = useState<PopoverAnchor>(),
     [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false),
@@ -57,9 +69,11 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
   const dockBottom = keyboard || TAB_ROW + foot;
   const [dockH, setDockH] = useState(72);
-  const { note, flash } = useFlash(), draft = useComposerDraft(flash);
-  const items = useMemo(() => timeline(events, room?.members ?? []).reverse(), [events, room?.members]);
   const [selectedTool, setSelectedTool] = useState<{ row: string; member?: string | null; toolId: string } | null>(null);
+  const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  // Search hides the composer and the picker / discard dialog / tool sheet cover it: none may leave the mic live.
+  const { note, flash } = useFlash(), draft = useComposerDraft(flash, search || picker || !!discard || !!selectedTool);
+  const items = useMemo(() => timeline(events, room?.members ?? []).reverse(), [events, room?.members]);
   const detail = useMemo(() => {
     if (!selectedTool) return null;
     // A trailing tools-only turn becomes its member's message when the reply arrives.
@@ -70,7 +84,6 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const lastDetail = useRef<ToolPart | null>(null);
   useEffect(() => { if (detail) lastDetail.current = detail; }, [detail]);
   const list = useRef<FlatList<(typeof items)[number]>>(null);
-  const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, items, loaded, search);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -86,6 +99,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const closeSearch = useCallback(() => { setSearch(false); setQuery(''); setHit(0); }, []);
   useEffect(() => {
     if (!search) return;
+    setPicker(false);
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!navigation.isFocused()) return false;
       closeSearch(); return true;
@@ -95,25 +109,31 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const blocked = room && rosterBlocked(room.members);
   const actions = (driver?.pending_actions ?? []).map(pendingAction).filter((a) => !!a);
   const pauses = useMemo(() => pausedActions(events, driver?.max_continues ?? 0), [events, driver?.max_continues]);
-  const targets = [
-    { handle: '', label: '指名しない' },
-    { handle: 'all', label: '全員' },
-    ...(room?.members ?? []).filter((m) => !!m.handle).map((m) => ({ handle: m.handle!, label: memberName(m) })),
-  ];
+  const targets = useMemo(() => recipientTargets(room?.members ?? []), [room?.members]);
+  const activeTarget = targets.find((t) => t.handle === to) ?? targets[0]!;
+  const activeHandle = activeTarget.handle;
   const tagOf = useMemberTag();
   const sendable = !!room && !blocked && !!(text.trim() || draft.items.length) && !draft.preparing && !busy;
+  const canStop = !!room && !blocked && !busy;
   /** at-sign for 指名しない, users for 全員, else the member's face. */
   function mark(handle: string, big: boolean) {
-    if (!handle) return <GroupIcon name="at-sign" size={big ? 21 : 20} strokeWidth={big ? 2 : 2.1} />;
-    if (handle === 'all') return <GroupIcon name="users" size={big ? 21 : 20} strokeWidth={big ? 2 : 2.1} />;
-    return <MemberFace member={room?.members.find((m) => m.handle === handle)} size={big ? 46 : 40} box={big ? 36 : 30} />;
+    const color = big ? theme.fg : theme.invfg;
+    if (!handle) return <GroupIcon name="at-sign" size={big ? 21 : 15} strokeWidth={big ? 2 : 2.2} color={color} />;
+    if (handle === 'all') return <GroupIcon name="users" size={big ? 21 : 15} strokeWidth={big ? 2 : 2.2} color={color} />;
+    const member = room?.members.find((m) => m.handle === handle);
+    return <MemberFace member={member} size={big ? 46 : 20} box={big ? 36 : 20} />;
   }
-  function sub(handle: string) {
-    if (!handle) return ROUTE_HINT[state?.context?.routing || 'everyone'];
-    if (handle === 'all') return `${room?.members.length ?? 0} 体の Agent すべてが答えます`;
-    const m = room?.members.find((m) => m.handle === handle);
-    return [tagOf(m), isLead(m, state?.context) && 'リーダー'].filter(Boolean).join(' · ');
+  function targetTitle(target: RecipientTarget) {
+    return target.kind === 'member' && target.member ? memberName(target.member) : target.label;
   }
+  function targetSub(target: RecipientTarget) {
+    if (target.kind === 'none') return routingSummary(state?.context?.routing, room?.members ?? [], state?.context?.lead_member_id);
+    if (target.kind === 'all') return `${room?.members.length ?? 0}人全員が回答します`;
+    const m = target.member;
+    return [`@${target.handle}`, tagOf(m), isLead(m, state?.context) && 'リーダー'].filter(Boolean).join(' · ');
+  }
+  const composerName = activeTarget.kind === 'member' && activeTarget.member ? memberName(activeTarget.member) : activeTarget.label;
+  const composerPlaceholder = `${activeTarget.kind === 'none' ? room?.name || 'グループ' : composerName}にメッセージ`;
   /** A 48 dp inv pill (the primary of a qcard); fill2 with fg2 words while it cannot act. */
   function go(label: string, disabled: boolean, onPress: () => void) {
     return (
@@ -163,7 +183,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       }
     });
     async function post(room: NonNullable<typeof state>['room']) {
-      const words = (to ? `@${to} ` : '') + text.trim();
+      const words = mentionPrefix(activeHandle) + text.trim();
       const key = JSON.stringify([words, draft.items.map((a) => a.id)]);
       // An unchanged retry reuses the event and upload ids (idempotent); an edited one gets new ids, since an upload
       // the server already bound to the first event cannot be bound to another.
@@ -183,89 +203,97 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     }
   }
   function actionCard(a: Action, index: number) {
-    const member = 'attempt' in a && room?.members.find((m) => m.member_id === a.attempt.member_id);
-    const title = a.kind === 'approval' ? '承認が必要です' : a.kind === 'continue' ? '会話を続けますか？' : '応答の処理';
+    const attempt = 'attempt' in a ? a.attempt : null;
+    const member = attempt ? room?.members.find((m) => m.member_id === attempt.member_id) : undefined;
+    const actorName = attempt ? (member ? memberName(member) : attempt.member_id) : '';
+    const copy = actionCardCopy(a.kind);
     const label = a.kind === 'continue' ? '続ける' : a.kind === 'discard' ? '破棄' : '再試行',
       off = !!(busy || blocked),
       act = () =>
         a.kind === 'discard'
           ? setDiscard(a)
           : run(() => (a.kind === 'continue' ? api.continue(room!, a.discussion) : api.retry(room!, a.attempt)));
-    // qcard: who asks (face 36 · name over the title), what it is about, then the 48 dp pills
+    // paper qcard: who asks (face · name over the title), what it is about, then the inv / fill2 pills
     return (
       <View
         key={index}
-        style={{ borderRadius: 24, padding: 16, gap: 12, backgroundColor: theme.surface, boxShadow: theme.elev }}
+        accessibilityLabel={a.kind === 'approval' ? '承認の依頼' : undefined}
+        style={{ borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: 16, backgroundColor: theme.surface, boxShadow: theme.elevSoft }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {member ? (
-            <MemberFace member={member} size={46} box={36} />
-          ) : (
-            <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-              <AppIcon name="message-circle" size={18} strokeWidth={2.2} color={theme.fg2} />
-            </View>
-          )}
-          <View style={{ flex: 1, minWidth: 0 }}>
-            {member ? <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{memberName(member)}</Text> : null}
-            <Text accessibilityRole="header" style={{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>
-              {title}
+        {attempt ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 6 }}>
+            <MemberFace member={member} size={30} box={24} />
+            <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+              {actorName}
             </Text>
+            {isLead(member, state?.context) ? <LeadChip /> : null}
           </View>
-        </View>
+        ) : null}
+        <Text accessibilityRole="header" style={{ fontSize: 19, ...fontStyle('700'), lineHeight: 27, color: theme.fg }}>
+          {copy.title}
+        </Text>
+        {copy.body ? (
+          <Text style={{ marginTop: 6, ...fontStyle(), fontSize: 15, lineHeight: 25, color: theme.fg }}>{copy.body}</Text>
+        ) : null}
         {a.kind === 'approval' ? (
-          <>
-            {a.preview ? (
-              <Text
-                selectable
-                style={{
-                  fontSize: 13.5,
-                  lineHeight: 22,
-                  ...fontStyle('400', true),
-                  color: theme.fg,
-                  backgroundColor: theme.codebg,
-                  paddingVertical: 11,
-                  paddingHorizontal: 14,
-                  borderRadius: 14,
-                  overflow: 'hidden',
-                }}
-              >
-                {a.preview}
-              </Text>
-            ) : (
-              <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>操作内容がありません</Text>
-            )}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+          a.preview ? (
+            <Text
+              selectable
+              style={{
+                marginTop: 10,
+                fontSize: 13,
+                lineHeight: 22,
+                ...fontStyle('400', true),
+                color: theme.fg,
+                backgroundColor: theme.codebg,
+                paddingVertical: 11,
+                paddingHorizontal: 14,
+                borderRadius: 14,
+                overflow: 'hidden',
+              }}
+            >
+              {a.preview}
+            </Text>
+          ) : (
+            <Text style={{ marginTop: 10, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>操作内容がありません</Text>
+          )
+        ) : null}
+        <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
+          {a.kind === 'approval' ? (
+            <>
               <SecondaryButton
                 label="拒否"
                 disabled={busy || blocked || !a.deny}
                 onPress={() => run(() => api.approve(room!, a.attempt, a.request, 'deny'))}
               />
               {go('許可', !!(busy || blocked || !a.allow), () => run(() => api.approve(room!, a.attempt, a.request, 'once')))}
+            </>
+          ) : (
+            <View style={{ flex: 1, flexDirection: 'row' }}>
+              {a.kind === 'discard' ? <SecondaryButton label={label} icon="x" disabled={off} onPress={act} /> : go(label, off, act)}
             </View>
-          </>
-        ) : (
-          <View style={{ flexDirection: 'row' }}>
-            {a.kind === 'discard' ? <SecondaryButton label={label} icon="x" disabled={off} onPress={act} /> : go(label, off, act)}
-          </View>
-        )}
+          )}
+        </View>
       </View>
     );
   }
+  const discardTarget = discard ? room?.members.find((m) => m.member_id === discard.attempt.member_id) : undefined;
+  const discardName = discard ? (discardTarget ? memberName(discardTarget) : discard.attempt.member_id) : '';
   return (
     <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         {...reading.props}
-          onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
-            if (reading.onFailed({ index: missed, averageItemLength })) return;
-            if (missed !== index || retries.current++ >= 4) return;
-            list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
-            clearTimeout(retryScroll.current);
-            retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
-          }}
+        onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
+          if (reading.onFailed({ index: missed, averageItemLength })) return;
+          if (missed !== index || retries.current++ >= 4) return;
+          list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
+          clearTimeout(retryScroll.current);
+          retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
+        }}
         data={items}
         keyExtractor={(i) => i.key}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: dockH + 8 + dockBottom, paddingBottom: top + (search ? 116 : 72), gap: 18 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: dockH + 8 + dockBottom, paddingBottom: top + 72, gap: 16 }}
         ListEmptyComponent={
           // a View: the inverted list un-flips its empty component through the element's style prop
           <View style={{ alignItems: 'center', paddingVertical: 24 }}>
@@ -308,12 +336,12 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           // a system line: its subject (who assigned) in fg 600, the rest in fg2
           const at = item.kind === 'user' || item.kind === 'bot' ? -1 : item.body.indexOf(' が ');
           return (
-            <View style={{ gap: 18 }}>
+            <View style={{ gap: 16 }}>
               {items[index + 1]?.day !== item.day && <DayMark label={item.day} />}
               {item.kind === 'user' ? (
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
                   {files}
-                  <UserBubble text={item.body} highlighted={item.key === highlight} />
+                  {item.body.trim() ? <InkUserBubble text={item.body} highlighted={item.key === highlight} /> : null}
                 </View>
               ) : item.kind === 'bot' ? (
                 <View style={{ gap: 6 }}>
@@ -321,7 +349,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
                     <View style={{ marginLeft: -2 }}>
                       <MemberFace member={item.member} size={32} box={24} />
                     </View>
-                    <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>
+                    <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.fg }}>
                       {item.label}
                     </Text>
                     {isLead(item.member, state?.context) && <LeadChip />}
@@ -358,111 +386,79 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
             {error || failure ? <FieldNote alert>{failure || error}</FieldNote> : null}
           </View>
         ) : null}
-        <View
-          style={{
-            marginTop: 6,
-            marginHorizontal: 14,
-            marginBottom: 8,
-            paddingHorizontal: 6,
-            paddingVertical: 3,
-            backgroundColor: theme.surface,
-            borderRadius: 26,
-            boxShadow: composerShadow(theme.dark),
-          }}
-        >
-          <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={(id) => {
-            const a = draft.items.find((i) => i.id === id);
-            if (!busy && a) { draft.remove(id); discardFile(a.uri); }
-          }} />
-          <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'flex-end' }}>
-            <PlusButton open={draft.menu} disabled={!!(busy || blocked)} onPress={draft.toggleMenu} />
-            <View collapsable={false} ref={recipient}>
-              <Tap
-                accessibilityLabel={`宛先: ${targets.find((t) => t.handle === to)?.label ?? '指名しない'}。タップで変更`}
-                accessibilityState={{ expanded: picker, disabled: busy }}
-                disabled={busy} onPress={() => recipient.current?.measureInWindow((x, y, width, height) => { setAnchor({ x, y, width, height }); setPicker(true); })}
-                style={{ height: 44, paddingLeft: 7, paddingRight: 1, marginRight: 4, flexDirection: 'row', alignItems: 'center' }}
-              >
-                <View style={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}>{mark(to, false)}</View>
-                <AppIcon name="chevron-down" size={12} strokeWidth={2.8} color={theme.fg2} />
-              </Tap>
-            </View>
-            <View style={{ flex: 1, justifyContent: 'center' }}>
-              <TextInput
-                multiline
-                editable={!busy && !blocked}
-                value={text}
-                onChangeText={setText}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                accessibilityLabel="メッセージ"
-                placeholder={focused ? `${to ? targets.find((t) => t.handle === to)?.label : room?.name || 'グループ'}にメッセージ` : ''}
-                placeholderTextColor={theme.fg2}
-                cursorColor={theme.fg}
-                selectionColor={theme.badge}
-                style={{
-                  minHeight: 44,
-                  maxHeight: 120,
-                  paddingVertical: 11,
-                  paddingHorizontal: 4,
-                  color: theme.fg,
-                  ...fontStyle(), fontSize: 16,
-                  textAlignVertical: 'top',
-                }}
-              />
-              {!text && !focused ? (
-                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center', paddingHorizontal: 6 }]}>
-                  <Text numberOfLines={1} style={{ textAlign: 'center', ...fontStyle(), fontSize: 15.5, lineHeight: 22, color: theme.fg2, opacity: 0.8 }}>
-                    {`${to ? targets.find((t) => t.handle === to)?.label : room?.name || 'グループ'}にメッセージ`}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-            {driver?.working ? (
-              <SpringAction>
-                <Tap
-                  accessibilityLabel="停止"
-                  accessibilityState={{ disabled: !!(busy || blocked) }}
-                  disabled={!!(busy || blocked)}
-                  onPress={() => room && run(() => api.stop(room))}
-                  style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <View
+        {search ? (
+          <View style={{ marginHorizontal: 12, marginTop: 6, marginBottom: 8 }}>
+            <FindBar
+              value={query}
+              onChangeText={(v) => { setQuery(v); setHit(0); }}
+              onClose={closeSearch}
+              countLabel={findCountLabel(query, pos + 1, hits.length)}
+              countAccessibilityLabel={!query.trim() ? '検索語を入力' : hits.length ? `一致 ${pos + 1}件目、全${hits.length}件` : '一致なし'}
+              onPrev={() => { if (hits.length) setHit((pos - 1 + hits.length) % hits.length); }}
+              onNext={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
+              onSubmit={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
+              disabled={!hits.length}
+              autoFocus
+              placeholder="この会話を検索"
+              accessibilityLabel="この会話を検索"
+            />
+          </View>
+        ) : null}
+        <View style={search ? { display: 'none' } : undefined}>
+          <View style={{ marginHorizontal: 12, marginTop: 6, marginBottom: 8, borderRadius: 34, backgroundColor: theme.inv }}>
+            {room ? (
+              <View style={{ paddingTop: 10, paddingBottom: 2, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
+                <View collapsable={false} ref={recipient}>
+                  <Tap
+                    accessibilityLabel={`宛先: ${activeTarget.label}。タップで変更`}
+                    accessibilityState={{ expanded: picker, disabled: busy }}
+                    disabled={busy}
+                    onPress={() => recipient.current?.measureInWindow((x, y, width, height) => { setAnchor({ x, y, width, height }); setPicker(true); })}
                     style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 18,
-                      backgroundColor: theme.inv,
-                      opacity: busy ? 0.5 : 1,
+                      height: 30,
+                      paddingLeft: 10,
+                      paddingRight: 9,
+                      borderRadius: 15,
+                      backgroundColor: theme.dockActive,
+                      flexDirection: 'row',
                       alignItems: 'center',
-                      justifyContent: 'center',
+                      gap: 5,
+                      opacity: busy ? 0.5 : 1,
                     }}
                   >
-                    <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: theme.invfg }} />
-                  </View>
-                </Tap>
-              </SpringAction>
-            ) : text.trim() !== '' || draft.items.length > 0 ? (
-              <SpringAction>
-                <Tap
-                  accessibilityLabel="送信"
-                  accessibilityState={{ disabled: !sendable }}
-                  disabled={!sendable}
-                  onPress={send}
-                  style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                    {sendable ? <Fill radius={18} color={theme.inv} /> : null}
-                    <AppIcon name="arrow-up" size={20} strokeWidth={2.4} color={sendable ? theme.invfg : theme.fg2} />
-                  </View>
-                </Tap>
-              </SpringAction>
+                    <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>{mark(activeTarget.handle, false)}</View>
+                    <Text style={{ fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.invfg }}>{activeTarget.label}</Text>
+                    <AppIcon name="chevron-down" size={14} strokeWidth={2.8} color={theme.invfg} />
+                  </Tap>
+                </View>
+              </View>
             ) : null}
+            <View style={{ marginHorizontal: -12, marginTop: -6, marginBottom: -8 }}>
+              <InputBar
+                draft={draft}
+                profile={chatProfile}
+                value={text}
+                onChangeText={setText}
+                placeholder={composerPlaceholder}
+                inputLabel="メッセージ"
+                onSend={() => { hapticLight(); send(); }}
+                canSend={sendable}
+                running={!!driver?.working}
+                busySend={false}
+                canStop={canStop}
+                onStop={() => { if (canStop) void run(() => api.stop(room!)); }}
+                locked={!!(busy || blocked)}
+                onRemoveAttachment={(id) => {
+                  const a = draft.items.find((i) => i.id === id);
+                  if (!busy && a) { draft.remove(id); discardFile(a.uri); }
+                }}
+              />
+            </View>
           </View>
         </View>
       </View>
       <ScreenHeader
-        right={<HeaderCircleButton icon="search" iconSize={21} label="この会話を検索" onPress={() => search ? closeSearch() : setSearch(true)} />}
+        right={<HeaderCircleButton icon="search" iconSize={21} label={search ? '検索を閉じる' : 'この会話を検索'} onPress={() => search ? closeSearch() : setSearch(true)} />}
         left={<HeaderBack onPress={search ? closeSearch : navigation.goBack} />}
         center={
           <HeaderPill
@@ -476,18 +472,6 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           />
         }
       />
-      {search && <View style={{ position: 'absolute', top: top + 60, left: 12, right: 12, zIndex: 5, height: 44, borderRadius: 22,
-        backgroundColor: theme.surface, boxShadow: theme.elev, flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
-        <AppIcon name="search" size={17} color={theme.fg2} />
-        <TextInput autoFocus accessibilityLabel="この会話を検索" placeholder="この会話を検索" placeholderTextColor={theme.fg2} value={query}
-          onChangeText={(v) => { setQuery(v); setHit(0); }} style={{ ...fontStyle(), flex: 1, minWidth: 0, paddingHorizontal: 7, fontSize: 15, color: theme.fg }} />
-        <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>{pos + 1} / {hits.length}</Text>
-        {[-1, 1].map((step) => <Tap key={step} disabled={hits.length < 2} accessibilityLabel={step < 0 ? '前の一致' : '次の一致'}
-          onPress={() => setHit((pos + step + hits.length) % hits.length)} style={SEARCH_HIT}>
-          <View style={{ transform: [{ rotate: step < 0 ? '0deg' : '180deg' }] }}><AppIcon name="chevron-down" size={16} color={theme.fg2} /></View>
-        </Tap>)}
-        <Tap accessibilityLabel="検索を閉じる" onPress={closeSearch} style={SEARCH_HIT}><AppIcon name="x" size={17} color={theme.fg2} /></Tap>
-      </View>}
       <ToolDetailSheet tool={selectedTool ? detail ?? lastDetail.current : null} onClose={() => setSelectedTool(null)} />
       <AttachMenu visible={draft.menu} anchor={draft.anchor} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={draft.pick} />
       <FloatingPopover visible={picker} onClose={() => setPicker(false)} width={272} accessibilityLabel="宛先"
@@ -497,11 +481,11 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup" style={{ maxHeight: Math.min(windowHeight * 0.6, Math.max(52, (anchor?.y ?? windowHeight) - top - 56)) }}>
             {targets.map((t) => (
               <SheetRow
-                key={t.handle}
+                key={`${t.kind}:${t.handle}`}
                 lead={mark(t.handle, true)}
-                title={t.label}
-                sub={sub(t.handle)}
-                checked={to === t.handle}
+                title={targetTitle(t)}
+                sub={targetSub(t)}
+                checked={activeHandle === t.handle}
                 onPress={() => {
                   hapticSelection();
                   setTo(t.handle);
@@ -514,8 +498,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       </FloatingPopover>
       <ConfirmDialog
         visible={!!discard}
-        title="応答を破棄しますか？"
-        body="この試行は元に戻せません。"
+        title={discardName ? `${discardName}の応答を破棄しますか？` : '応答を破棄しますか？'}
+        body={discardName ? `${discardName}のこの試行は元に戻せません。` : 'この試行は元に戻せません。'}
         confirmLabel="破棄する"
         confirmIcon="trash-2"
         onCancel={() => setDiscard(null)}

@@ -6,6 +6,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import Brain from 'lucide-react-native/icons/brain';
 import Camera from 'lucide-react-native/icons/camera';
 import CircleX from 'lucide-react-native/icons/circle-x';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import Copy from 'lucide-react-native/icons/copy';
 import FilePenLine from 'lucide-react-native/icons/file-pen-line';
 import FileText from 'lucide-react-native/icons/file-text';
@@ -27,6 +28,7 @@ const EXTRA = {
   brain: Brain,
   camera: Camera,
   'circle-x': CircleX,
+  'chevron-up': ChevronUp,
   copy: Copy,
   'file-pen-line': FilePenLine,
   'file-text': FileText,

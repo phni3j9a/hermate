@@ -1,12 +1,12 @@
-// The two-row Fast / Approve card at the top of a chat's ModelPicker. Shown only with chat context (main or
-// side /model; never Settings' app default or BotDetail / BotEdit). Fast is session-scoped; Approve is the
-// Agent's profile-wide approvals.mode and changing to Off always asks first. Card reads are independent of
-// the model list: their loading/failure never blocks the list, and a failure offers its own retry.
+// The two-row Fast / コマンドの承認 card at the top of a chat's ModelPicker. Shown only with chat context (main or
+// side /model; never Settings' app default or BotDetail / BotEdit). Fast is session-scoped; コマンドの承認 is the
+// Agent's profile-wide approvals.mode and changing to Off always asks first (then the existing useStepUp check and
+// a target revalidation). Card reads are independent of the model list: their loading/failure never blocks the list,
+// and a failure offers its own retry.
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, View, useWindowDimensions } from 'react-native';
+import { Text, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, Card, ConfirmDialog, FloatingPopover, PillButton, PressableRow, Separator, Spinner,
-  type FloatingPopoverProps,
+  AppIcon, AppSwitch, BottomSheet, Card, ConfirmDialog, PillButton, PressableRow, Separator, Spinner,
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ModelPickerChatContext } from '../../navigation/types';
@@ -39,8 +39,6 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   const client = useHermesClient();
   const authorize = useStepUp(client, chat.profile, connected);
   const { theme } = useTheme();
-  const { width: screenW } = useWindowDimensions();
-  const menuWidth = Math.min(370, Math.max(260, screenW - 32));
 
   // ---- Fast: session-scoped service tier ----
   const canLoadFast = connected && !chat.draft && !!chat.sessionId;
@@ -50,7 +48,7 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   const [fastPending, setFastPending] = useState(false);
   const fastSeq = useRef(0);
 
-  // ---- Approve: profile-wide approvals.mode ----
+  // ---- コマンドの承認: profile-wide approvals.mode ----
   const [approveStatus, setApproveStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(connected ? 'loading' : 'idle');
   const [approvalMode, setApprovalMode] = useState<ApprovalMode | null>(null);
   const [approveError, setApproveError] = useState<unknown>(null);
@@ -58,11 +56,12 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   const approveSeq = useRef(0);
 
   const [notice, setNotice] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [anchor, setAnchor] = useState<FloatingPopoverProps['anchor']>();
+  const [approveOpen, setApproveOpen] = useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
-  const approveRowRef = useRef<React.ComponentRef<typeof View>>(null);
   const alive = useRef(true);
+  // The Agent this card's write is for, re-read after step-up so a target change cannot inherit the authorization.
+  const target = useRef({ profile: chat.profile, agentName, connected });
+  target.current = { profile: chat.profile, agentName, connected };
 
   useEffect(() => {
     alive.current = true;
@@ -119,7 +118,7 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   useEffect(() => {
     if (!connected) {
       setConfirmOff(false);
-      setMenuOpen(false);
+      setApproveOpen(false);
       setApproveStatus('idle');
       setApprovalMode(null);
       setApproveError(null);
@@ -170,15 +169,24 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
 
   const applyApproval = async (next: ApprovalMode) => {
     if (approvePending || approvalState.kind !== 'ready') return;
-    setMenuOpen(false);
+    setApproveOpen(false);
     setNotice(null);
     setApprovePending(true);
+    const profile = chat.profile;
+    const stillTarget = () => alive.current && target.current.profile === profile
+      && target.current.agentName === agentName && target.current.connected;
     // Disabling prompts for the entire profile is at least as sensitive as “always allow”.
-    if (next === 'off' && !await authorize(`${agentName}のコマンド承認をオフにする`)) {
+    if (next === 'off' && !await authorize(`${agentName}のコマンド承認をオフにする`, stillTarget)) {
       if (alive.current) setApprovePending(false);
       return;
     }
-    const outcome = await changeApprovalMode(client, chat.profile, next);
+    // Revalidate after the device check: account/focus changes are handled by useStepUp's token; also refuse a
+    // changed Agent/target or a disconnect before writing.
+    if (!stillTarget()) {
+      if (alive.current) setApprovePending(false);
+      return;
+    }
+    const outcome = await changeApprovalMode(client, profile, next);
     if (!alive.current) return;
     if (outcome.ok) {
       setApprovalMode(outcome.value);
@@ -197,7 +205,7 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
 
   const chooseApproval = (mode: ApprovalMode) => {
     if (approvalState.kind !== 'ready' || approvePending) return;
-    setMenuOpen(false);
+    setApproveOpen(false);
     if (needsOffConfirmation(approvalState.mode, mode)) {
       setConfirmOff(true);
       return;
@@ -206,12 +214,9 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
     void applyApproval(mode);
   };
 
-  const openApproveMenu = () => {
+  const openApproveSheet = () => {
     if (approvalState.kind !== 'ready' || approvePending) return;
-    approveRowRef.current?.measureInWindow((x, y, width, height) => {
-      setAnchor({ x, y, width, height });
-      setMenuOpen(true);
-    });
+    setApproveOpen(true);
   };
 
   const retryCards = () => {
@@ -242,37 +247,35 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
             onValueChange={(on) => void toggleFast(on)} />
         </View>
         <Separator left={48} />
-        <View ref={approveRowRef} collapsable={false}>
-          <PressableRow
-            accessibilityRole="button"
-            accessibilityLabel={`Approve、${approvalRowSub(agentName)}${approveLabel ? `、${approveLabel}` : ''}`}
-            accessibilityState={{ expanded: menuOpen, disabled: !approveReady || approvePending }}
-            disabled={!approveReady || approvePending}
-            onPress={openApproveMenu}
-            style={[
-              { minHeight: 64, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-              menuOpen ? { backgroundColor: theme.codebg } : null,
-            ]}
-          >
-            <AppIcon name="shield-check" size={20} strokeWidth={2} color={theme.fg2} />
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>Approve</Text>
-              <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>
-                {approvalState.kind === 'disabled' ? approvalState.sub : approvalRowSub(agentName)}
-              </Text>
-            </View>
-            {approvalState.kind === 'loading' || approvePending ? (
-              <View style={{ width: 52, height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={16} /></View>
-            ) : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={{ fontSize: 15, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>{approveLabel}</Text>
-                <View style={{ transform: [{ rotate: menuOpen ? '180deg' : '0deg' }] }}>
-                  <AppIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
-                </View>
+        <PressableRow
+          accessibilityRole="button"
+          accessibilityLabel={`コマンドの承認、${approvalRowSub(agentName)}${approveLabel ? `、${approveLabel}` : ''}`}
+          accessibilityState={{ expanded: approveOpen, disabled: !approveReady || approvePending }}
+          disabled={!approveReady || approvePending}
+          onPress={openApproveSheet}
+          style={[
+            { minHeight: 64, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+            approveOpen ? { backgroundColor: theme.codebg } : null,
+          ]}
+        >
+          <AppIcon name="shield-check" size={20} strokeWidth={2} color={theme.fg2} />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>コマンドの承認</Text>
+            <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>
+              {approvalState.kind === 'disabled' ? approvalState.sub : approvalRowSub(agentName)}
+            </Text>
+          </View>
+          {approvalState.kind === 'loading' || approvePending ? (
+            <View style={{ width: 52, height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={16} /></View>
+          ) : (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={{ fontSize: 15, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>{approveLabel}</Text>
+              <View style={{ transform: [{ rotate: approveOpen ? '180deg' : '0deg' }] }}>
+                <AppIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
               </View>
-            )}
-          </PressableRow>
-        </View>
+            </View>
+          )}
+        </PressableRow>
         {showRetry ? (
           <>
             <Separator left={16} />
@@ -280,7 +283,7 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
               <AppIcon name="circle-alert" size={16} strokeWidth={2.2} color={theme.red} />
               <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>設定を読み込めませんでした</Text>
               <PillButton label="再読み込み" icon="refresh-cw" onCard onPress={retryCards}
-                accessibilityLabel="Fast と Approve の設定を再読み込み" />
+                accessibilityLabel="Fast と コマンドの承認の設定を再読み込み" />
             </View>
           </>
         ) : null}
@@ -292,44 +295,36 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
         </View>
       ) : null}
 
-      <FloatingPopover visible={menuOpen && approveReady} onClose={() => setMenuOpen(false)} anchor={anchor} align="right"
-        width={menuWidth} accessibilityLabel="コマンドの承認">
-        <View style={{ padding: 6 }}>
-          <Text accessibilityRole="header"
-            style={{ fontSize: 15, lineHeight: 22, ...fontStyle('600'), color: theme.fg, paddingTop: 10, paddingHorizontal: 12, paddingBottom: 1 }}>
-            コマンドの承認
-          </Text>
-          <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2, paddingHorizontal: 12, paddingBottom: 12 }}>
-            {approvalScope(agentName)}
-          </Text>
-          <View style={{ height: 1, marginHorizontal: 12, marginBottom: 4, backgroundColor: theme.line }} />
-          <View accessibilityRole="radiogroup" accessibilityLabel="コマンドの承認">
-            {APPROVAL_OPTIONS.map(({ mode, label, description }) => {
-              const selected = approvalState.kind === 'ready' && approvalState.mode === mode;
-              return (
-                <PressableRow key={mode} accessibilityRole="radio" accessibilityLabel={`${label}、${description}`}
-                  accessibilityState={{ checked: selected, disabled: approvePending }} haptic="selection"
-                  disabled={approvePending} onPress={() => chooseApproval(mode)}
-                  style={{ minHeight: 56, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 15, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  {selected ? <Fill radius={15} color={theme.fill} /> : null}
-                  <AppIcon name={APPROVAL_ICON[mode]} size={20} strokeWidth={2} color={theme.fg} />
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text style={{ fontSize: 15, lineHeight: 22, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
-                    <Text style={{ fontSize: 13, lineHeight: 19, ...fontStyle(), color: theme.fg2 }}>{description}</Text>
-                  </View>
-                  <View style={{ width: 18, opacity: selected ? 1 : 0 }}>
-                    <AppIcon name="check" size={18} strokeWidth={2.5} color={theme.fg} />
-                  </View>
-                </PressableRow>
-              );
-            })}
-          </View>
+      <BottomSheet visible={approveOpen && approveReady} onClose={() => setApproveOpen(false)} title="コマンドの承認">
+        <Text style={{ paddingHorizontal: 4, paddingBottom: 10, fontSize: 14, lineHeight: 21, ...fontStyle('600'), color: theme.fg2 }}>
+          {approvalScope(agentName)}
+        </Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="コマンドの承認">
+          {APPROVAL_OPTIONS.map(({ mode, label, description }) => {
+            const selected = approvalState.kind === 'ready' && approvalState.mode === mode;
+            return (
+              <PressableRow key={mode} accessibilityRole="radio" accessibilityLabel={`${label}、${description}`}
+                accessibilityState={{ checked: selected, disabled: approvePending }} haptic="selection"
+                disabled={approvePending} onPress={() => chooseApproval(mode)}
+                style={{ minHeight: 56, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 15, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {selected ? <Fill radius={15} color={theme.fill} /> : null}
+                <AppIcon name={APPROVAL_ICON[mode]} size={20} strokeWidth={2} color={theme.fg} />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text style={{ fontSize: 15, lineHeight: 22, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
+                  <Text style={{ fontSize: 13, lineHeight: 19, ...fontStyle(), color: theme.fg2 }}>{description}</Text>
+                </View>
+                <View style={{ width: 18, opacity: selected ? 1 : 0 }}>
+                  <AppIcon name="check" size={18} strokeWidth={2.5} color={theme.fg} />
+                </View>
+              </PressableRow>
+            );
+          })}
         </View>
-      </FloatingPopover>
+      </BottomSheet>
 
       <ConfirmDialog visible={confirmOff && approveReady} title={approvalOffTitle()} body={approvalOffBody(agentName)}
         confirmLabel="オフにする" confirmIcon="shield-ban"
-        onCancel={() => { setConfirmOff(false); setMenuOpen(true); }}
+        onCancel={() => { setConfirmOff(false); setApproveOpen(true); }}
         onConfirm={() => { setConfirmOff(false); void applyApproval('off'); }} />
     </View>
   );
