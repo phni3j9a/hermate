@@ -1,35 +1,48 @@
-// D-Skills: turn a Bot's skills, toolsets and MCP servers on and off. Each switch shows its new state at once; the writes
-// go out one at a time as whole lists (profiles.configure) and a refused one puts its switch back.
+// Skills & tools (#235): one Agent's skills, toolsets and MCP servers from design/mock/js/agent.js. The page sits on
+// the Agent's pale colour above a rounded paper sheet: a segmented tab control (スキル N / ツール / MCP), name search,
+// すべて / オン / オフ pills and paper rows. Skill rows open SKILL.md and keep a separate switch; MCP rows lead to the
+// existing detail screen and keep the add action. Switches still show their new state at once; whole-list writes go
+// out one at a time (profiles.configure) and a refused one puts its switch back.
 import React, { useCallback, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card, EmptyState, HeaderBack, PrimaryButton, ScreenHeader, SegmentedControl, Separator, Spinner, useHeaderPad } from '../../components';
+import { EmptyState, HeaderBack, PrimaryButton, SegmentedControl, Spinner } from '../../components';
+import { faceColors, faceOf } from '../../components/face-colors';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
 import { currentAccount } from '../../storage/account-data';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
-import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { CardRow, QuietAction } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
-import { loadSkillRows } from './skills-logic';
+import {
+  filterSkillItems, loadSkillRows, mcpTransportNote, SKILL_LIST_FILTERS, toolsetNote, type SkillListFilter,
+} from './skills-logic';
 import { useToast } from './Toast';
 import { useBot } from './use-bot';
 
-const TABS = [{ value: 'skills', label: 'スキル' }, { value: 'tools', label: 'ツール' }, { value: 'mcp', label: 'MCP' }] as const;
+const TABS = [
+  { value: 'skills', label: 'スキル' },
+  { value: 'tools', label: 'ツール' },
+  { value: 'mcp', label: 'MCP' },
+] as const;
 type Tab = (typeof TABS)[number]['value'];
-const HINT: Record<Tab, string> = { skills: 'スキルを絞り込み', tools: 'ツールを絞り込み', mcp: 'サーバーを絞り込み' };
+
 interface Item { name: string; label: string; note?: string; on: boolean; openName?: string; expectedPath?: string; blocked?: string }
 type Lists = Record<Tab, Item[]>;
 
 function listsOf(res: ProfilesDescribeResult): Lists {
   return {
     skills: (res.skills ?? []).map((s) => ({ name: s.name, label: s.name, on: s.enabled !== false })),
-    tools: (res.toolsets ?? []).map((t) => ({ name: t.name, label: t.label || t.name, note: t.description || undefined, on: t.enabled !== false })),
-    mcp: (res.mcp_servers ?? []).map((m) => ({ name: m.name, label: m.name, note: m.transport ? (m.transport === 'stdio' ? 'stdio' : 'HTTP') : undefined, on: m.enabled !== false })),
+    tools: (res.toolsets ?? []).map((t) => ({
+      name: t.name, label: t.label || t.name, note: toolsetNote(t), on: t.enabled !== false,
+    })),
+    mcp: (res.mcp_servers ?? []).map((m) => ({
+      name: m.name, label: m.name, note: mcpTransportNote(m.transport), on: m.enabled !== false,
+    })),
   };
 }
 
@@ -43,7 +56,6 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const { profile } = route.params;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad(58);
   const client = useHermesClient();
   const bot = useBot(profile);
   const { configure } = useBotActions();
@@ -51,6 +63,7 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   const [tab, setTab] = useState<Tab>('skills');
   const authorize = useStepUp(client, profile, tab);
   const [q, setQ] = useState('');
+  const [filter, setFilter] = useState<SkillListFilter>('all');
   const [lists, setListsState] = useState<Lists | null>(null);
   const [failed, setFailed] = useState(false);
   const latest = useRef<Lists | null>(null); // what the switches show
@@ -120,81 +133,162 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
   };
 
   const retry = () => {
+    setListsState(null);
     setFailed(false);
     load().catch(() => setFailed(true));
   };
+
   const all = lists?.[tab] ?? [];
-  const needle = q.trim().toLowerCase();
-  const shown = needle ? all.filter((i) => [i.label, i.name, i.note ?? ''].join(' ').toLowerCase().includes(needle)) : all;
-  const onCount = all.filter((i) => i.on).length;
-  const quiet = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
+  const shown = filterSkillItems(all, q, filter);
+  const needle = q.trim();
+  const agentTint = faceColors(faceOf(bot.face), theme, bot.meta?.color).head;
+  const skillCount = lists?.skills?.length ?? 0;
+  const tabOptions = TABS.map((t) => ({ value: t.value, label: t.value === 'skills' && lists ? `スキル ${skillCount}` : t.label }));
+  const openItem = (item: Item) => {
+    if (tab === 'skills') {
+      if (item.blocked) navigation.navigate('BotSkill', { profile, name: item.name, error: item.blocked });
+      else navigation.navigate('BotSkill', {
+        profile, name: item.openName ?? item.name,
+        ...(item.expectedPath ? { expectedPath: item.expectedPath } : {}),
+      });
+    } else if (tab === 'mcp') {
+      navigation.navigate('McpDetail', { profile, name: item.name });
+    }
+  };
+
+  let emptyTitle = '見つかりませんでした';
+  let emptyBody = '';
+  if (!all.length) {
+    if (tab === 'skills') {
+      emptyTitle = 'スキルはまだありません';
+      emptyBody = '同じ作業を繰り返すと、手順がスキルとして保存されます。';
+    } else if (tab === 'tools') {
+      emptyTitle = 'ツールはまだありません';
+    } else {
+      emptyTitle = 'MCP サーバーはまだありません';
+      emptyBody = '「MCP サーバーを追加」から追加できます。';
+    }
+  } else if (needle) {
+    emptyBody = `「${needle}」に一致する項目はありません。`;
+  } else if (filter === 'on') {
+    emptyBody = 'オンの項目はありません。';
+  } else if (filter === 'off') {
+    emptyBody = 'オフの項目はありません。';
+  }
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <SegmentedControl label="機能の種類" options={TABS} value={tab} onChange={(t) => { setTab(t); setQ(''); }} stretch />
+      <View pointerEvents="none" style={{
+        position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: agentTint, opacity: theme.dark ? 0.16 : 0.3,
+      }} />
+      <View style={{ paddingTop: (insets.top ?? 0) + 6, paddingHorizontal: 12 }}>
+        <HeaderBack label={`${bot.name}の詳細に戻る`} onPress={() => navigation.goBack()} />
+      </View>
+      <View style={{ paddingHorizontal: 22, paddingTop: 6, paddingBottom: 20 }}>
+        <Text accessibilityRole="header" numberOfLines={2}
+          style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 37, letterSpacing: -0.6, color: theme.fg }}>
+          スキルとツール
+        </Text>
+        <Text numberOfLines={1}
+          style={{ marginTop: 5, ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>
+          {`${bot.name}のスキルとツール`}
+        </Text>
+      </View>
 
-        <View style={{ marginTop: 12, height: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-          flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <BotIcon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
-          <TextInput value={q} onChangeText={setQ} placeholder={HINT[tab]} accessibilityLabel={HINT[tab]} returnKeyType="search"
-            placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
-            style={{ flex: 1, height: 44, padding: 0, ...fontStyle(), fontSize: 15, color: theme.fg }} />
-        </View>
-
-        {failed ? (
-          <EmptyState icon="circle-alert" title="読み込めませんでした" style={{ paddingBottom: 40 }}>
-            <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
-          </EmptyState>
-        ) : !lists ? (
-          <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, paddingBottom: 40, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
-        ) : (
-          <>
-            <View style={{ marginTop: 12, paddingHorizontal: 4, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-              <Text style={[quiet, { ...TABULAR_NUMS, ...fontStyle('600') }]}>{`${onCount} / ${all.length} 有効`}</Text>
-              <Text style={[quiet, { flexShrink: 1, textAlign: 'right' }]}>変更はすぐに反映されます</Text>
+      <View style={{
+        flex: 1, overflow: 'hidden', borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface,
+      }}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={{
+            flexGrow: 1, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 26 + (insets.bottom ?? 0),
+          }}
+        >
+          {failed ? (
+            <EmptyState icon="circle-alert" title="読み込めませんでした" body={'接続を確認して、\nもう一度お試しください。'} style={{ paddingBottom: 40 }}>
+              <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
+            </EmptyState>
+          ) : !lists ? (
+            <View accessible accessibilityLabel="読み込んでいます" accessibilityState={{ busy: true }}
+              style={{ flex: 1, minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 12, paddingBottom: 40 }}>
+              <Spinner size={24} />
+              <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>読み込んでいます</Text>
             </View>
-            {shown.length ? (
-              <Card style={{ marginTop: 6 }}>
-                {shown.map((i, n) => (
-                  <React.Fragment key={i.name}>
-                    {n ? <Separator /> : null}
-                    <CardRow strong label={i.label} note={i.note}
-                      onPress={tab === 'skills' ? () => {
-                        if (i.blocked) navigation.navigate('BotSkill', { profile, name: i.name, error: i.blocked });
-                        else navigation.navigate('BotSkill', {
-                          profile, name: i.openName ?? i.name,
-                          ...(i.expectedPath ? { expectedPath: i.expectedPath } : {}),
-                        });
-                      } : undefined}
-                      accessibilityLabel={tab === 'skills' ? `${i.label}${i.note ? `、${i.note}` : ''} の SKILL.md` : undefined}
-                      hint={tab === 'skills' ? 'SKILL.md を開いて閲覧・編集します' : undefined}
-                      toggle={{ value: i.on, onChange: (on) => flip(tab, i.name, on) }} />
-                  </React.Fragment>
-                ))}
-              </Card>
-            ) : (
-              <Text style={{ marginTop: 40, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>
-                {needle ? `「${q.trim()}」に一致するものはありません。` : 'まだありません。'}
-              </Text>
-            )}
-            {tab === 'mcp' ? <View style={{ marginTop: 8 }}><QuietAction icon="plus" label="MCP サーバーを追加" onPress={() => navigation.navigate('McpAdd', { profile })} /></View> : null}
-            {tab === 'tools' ? <Text style={[quiet, { marginTop: 10, paddingHorizontal: 4 }]}>すべてオフにすると、既定のツールに戻ります。</Text> : null}
-          </>
-        )}
-      </ScrollView>
+          ) : (
+            <>
+              <SegmentedControl label="機能の種類" options={tabOptions} value={tab}
+                onChange={(t) => { setTab(t); setQ(''); }} track="seg" stretch />
 
-      <ScreenHeader
-        left={<HeaderBack label={`${bot.name}の詳細に戻る`} onPress={() => navigation.goBack()} />}
-        center={
-          <View accessible accessibilityRole="header" accessibilityLabel={`${bot.name}の機能`} pointerEvents="none"
-            style={{ flex: 1, height: 44, marginHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-            <BotAvatar row={bot.row} meta={bot.meta} size={34} box={26} />
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, ...fontStyle('600'), lineHeight: 24, color: theme.fg }}>{`${bot.name}の機能`}</Text>
-          </View>
-        }
-      />
+              <View style={{
+                marginTop: 10, height: 48, paddingHorizontal: 14, borderRadius: 24,
+                backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 8,
+              }}>
+                <BotIcon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />
+                <TextInput value={q} onChangeText={setQ} placeholder="名前で検索" accessibilityLabel="名前で検索" returnKeyType="search"
+                  autoCapitalize="none" autoCorrect={false} placeholderTextColor={theme.fg2} cursorColor={theme.fg} selectionColor={theme.badge}
+                  style={{ flex: 1, height: 46, padding: 0, ...fontStyle('400'), fontSize: 15, color: theme.fg }} />
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+                style={{ flexGrow: 0, marginTop: 2, marginHorizontal: -20 }}
+                contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 6, gap: 8, alignItems: 'center' }}>
+                {SKILL_LIST_FILTERS.map((f) => (
+                  <Text key={f.value} accessibilityRole="radio" accessibilityState={{ checked: filter === f.value }}
+                    accessibilityLabel={f.label} onPress={() => setFilter(f.value)}
+                    style={{ overflow: 'hidden', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 13,
+                      ...fontStyle('700'), fontSize: 14, lineHeight: 18, color: filter === f.value ? theme.invfg : theme.fg,
+                      backgroundColor: filter === f.value ? theme.inv : theme.fill }}>
+                    {f.label}
+                  </Text>
+                ))}
+              </ScrollView>
+
+              {shown.length ? (
+                <View style={{ marginTop: 6 }}>
+                  {shown.map((i, n) => {
+                    const openable = tab !== 'tools';
+                    const label = tab === 'skills'
+                      ? `${i.label}${i.note ? `、${i.note}` : ''} の SKILL.md`
+                      : `${i.label}${i.note ? `、${i.note}` : ''}`;
+                    return (
+                      <CardRow key={`${tab}:${i.name}:${n}`} paper first={n === 0}
+                        label={i.label} note={i.note}
+                        onPress={openable ? () => openItem(i) : undefined}
+                        accessibilityLabel={openable ? label : undefined}
+                        hint={tab === 'skills' ? 'SKILL.md を開いて閲覧・編集します'
+                          : tab === 'mcp' ? 'MCP サーバーの詳細を開きます' : undefined}
+                        toggle={{ value: i.on, onChange: (on) => flip(tab, i.name, on) }} />
+                    );
+                  })}
+                </View>
+              ) : (
+                <EmptyState icon={all.length ? 'search' : 'info'} title={emptyTitle} body={emptyBody || undefined}
+                  style={{ paddingVertical: 36 }} />
+              )}
+
+              {tab === 'tools' ? (
+                <Text style={{ marginTop: 10, paddingHorizontal: 2, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+                  すべてオフにすると、既定のツールに戻ります。
+                </Text>
+              ) : null}
+
+              {tab === 'mcp' ? (
+                <View style={{ marginTop: 10 }}>
+                  <QuietAction icon="plus" label="MCP サーバーを追加" onPress={() => navigation.navigate('McpAdd', { profile })} />
+                </View>
+              ) : null}
+            </>
+          )}
+
+          {!failed && !!lists ? <View style={{ flexGrow: 1 }} /> : null}
+          <Text style={{ marginTop: 16, paddingHorizontal: 2, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>
+            変更は、次の会話から反映されます。
+          </Text>
+        </ScrollView>
+      </View>
       {toast.node}
     </KeyboardAvoidingView>
   );
