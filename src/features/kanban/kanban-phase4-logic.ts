@@ -15,6 +15,7 @@ import type {
   KanbanBoardMeta, KanbanBoardStats, KanbanHomeChannel, KanbanOrchestration, KanbanProfile,
   KanbanProject, KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
+import { AGENT_PALETTE, agentColor, mix, type Theme } from '../../theme/tokens';
 import { DEFAULT_WORKFLOW, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 
 // ---------------------------------------------------------------- board layout / pins
@@ -140,20 +141,15 @@ export function boardTaskCount(meta: Pick<KanbanBoardMeta, 'total' | 'counts'> |
   return sum;
 }
 
-/** A board icon/color glyph for the switcher and management list. */
-export function boardColor(value: string | null | undefined): string | null {
-  const raw = (value ?? '').trim();
-  return /^#[0-9a-fA-F]{3,8}$/.test(raw) ? raw : null;
+/** Composite custom colours on paper before choosing the glyph ink. Keep the server value on save. */
+export function boardColor(value: string | null | undefined, theme: Theme): string | null {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!/^#(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i.test(raw)) return null;
+  const hex = raw.length <= 5 ? raw.replace(/[a-f\d]/gi, '$&$&') : raw;
+  return hex.length === 9 ? mix(hex.slice(0, 7), theme.surface, parseInt(hex.slice(7), 16) / 255) : agentColor(hex, theme.dark);
 }
 
-export const BOARD_COLOR_PRESETS = [
-  { value: '#60a5fa', label: '青' },
-  { value: '#34d399', label: '緑' },
-  { value: '#fbbf24', label: '琥珀' },
-  { value: '#f87171', label: '赤' },
-  { value: '#a78bfa', label: '紫' },
-  { value: '#f472b6', label: '桃' },
-] as const;
+export const BOARD_COLOR_PRESETS = AGENT_PALETTE.map(({ light, name }) => ({ value: light, label: name }));
 
 export function workspaceKindLabel(kind: string | null | undefined): string {
   const key = (kind ?? '').trim();

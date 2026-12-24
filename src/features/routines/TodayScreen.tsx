@@ -273,7 +273,7 @@ export function TodayScreen({
   const insertAt = listedShown ? events.findIndex((e) => e.at > nowMs) : -1;
   const divider = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, paddingHorizontal: 12 }}>
-      <Text style={{ ...fontStyle('800'), fontSize: 13, lineHeight: 18, color: theme.fg }}>現在</Text>
+      <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>現在</Text>
       <View style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: theme.fg }} />
     </View>
   );

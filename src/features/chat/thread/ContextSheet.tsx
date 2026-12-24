@@ -9,7 +9,6 @@ import { UsageLimitsSection, type UsageLimitsData } from '../../rate-limits/Usag
 import {
   contextTier, formatTokens, formatUsd, percentLabel, type ContextBreakdown, type ContextUsage, type ContextTier,
 } from '../logic/context';
-import { tierColor } from './ContextIndicator';
 
 /** The category colours of Desktop's context meter (styles.css `--context-usage-*`) in this app's palette. */
 function categoryColor(theme: Theme, id: string): string {
@@ -18,7 +17,7 @@ function categoryColor(theme: Theme, id: string): string {
     case 'tool_definitions': return theme.magenta;
     case 'rules': return theme.green;
     case 'skills': return theme.yellow;
-    case 'mcp': return theme.warn;
+    case 'mcp': return theme.fg;
     case 'subagent_definitions': return theme.blue;
     case 'memory': return theme.yellow;
     case 'conversation': return theme.cyan;

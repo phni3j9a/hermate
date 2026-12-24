@@ -345,7 +345,7 @@ export function KanbanBoard({
   const hoverPlan = drag && hoveredColumn ? drag.plans[hoveredColumn.id] : null;
   const dropBot = useBot(drag?.task.assignee ?? '');
   const hotColor = agentColor(dropBot.meta.color ?? AGENT_PALETTE[0].light, theme.dark);
-  const hotInk = theme.dark ? '#21252B' : '#383A42';
+  const hotInk = theme.dark ? theme.bg : theme.fg;
 
   const renderColumn = useCallback(({ item: column }: { item: BoardColumnModel }) => (
     <View style={{ width: colWidth, height: colHeight }}>
@@ -482,10 +482,10 @@ export function KanbanBoard({
                   x: event.nativeEvent.layout.x,
                   width: event.nativeEvent.layout.width,
                 })}
-                style={{ height: 48, justifyContent: 'center', opacity: on ? 1 : 0.74 }}
+                style={{ height: 48, justifyContent: 'center' }}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
-                  <Text style={{ ...fontStyle('800'), fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: theme.fg }}>
+                  <Text style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: on ? theme.fg : theme.fg2 }}>
                     {column.name}
                   </Text>
                   <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 24, color: on ? theme.fg : theme.fg2 }}>
@@ -563,7 +563,7 @@ export function KanbanBoard({
                   opacity: plan.enabled ? 1 : 0.34,
                 }}>
                   <Text numberOfLines={1} adjustsFontSizeToFit
-                    style={{ ...fontStyle('800'), fontSize: 14, lineHeight: 20, color: activeHot ? hotInk : theme.invfg }}>
+                    style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: activeHot ? hotInk : theme.invfg }}>
                     {column.name}
                   </Text>
                 </View>

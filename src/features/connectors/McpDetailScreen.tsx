@@ -334,7 +334,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
                 {relay.error ? <Notice tone="error" text={relay.error} /> : null}
                 {relay.sent ? <Note icon="check">受け付けました。サインインを確かめています…</Note> : null}
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <MainButton label="やめる" tone="secondary" height={48} onPress={stopSignIn} style={{ flex: 1 }} />
+                  <MainButton label="キャンセル" tone="secondary" height={48} onPress={stopSignIn} style={{ flex: 1 }} />
                   <MainButton label="送る" height={48} busy={relay.busy} disabled={!pasted.trim() || !signIn.sessionId}
                     onPress={() => void sendRedirect()} style={{ flex: 1 }} />
                 </View>

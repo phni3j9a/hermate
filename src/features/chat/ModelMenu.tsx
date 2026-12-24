@@ -114,7 +114,7 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
       {o.error ? <PopRow icon="refresh-cw" label="モデルを再読み込み" onPress={() => void o.refresh()} /> : null}
       {onMore ? (
         <PopRow
-          label="ほかのモデル"
+          label="他のモデル"
           onPress={() => {
             onClose();
             onMore();

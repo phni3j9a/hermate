@@ -17,7 +17,7 @@ import type { KanbanBulkTaskPatch } from '../../hermes/kanban/kanban-api';
 import type { KanbanBoardMeta, KanbanBulkResult, KanbanTask } from '../../hermes/kanban/types';
 import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { fontStyle, readableInk, TABULAR_NUMS, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
 import { useToast } from '../bots/Toast';
 import { BoardDiagnosticsSheet } from './BoardDiagnosticsSheet';
@@ -257,7 +257,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     : inTabBar ? dockPad + 24 : insets.bottom + 32;
   const boardName = boardMeta?.name || boardSlug || 'Kanban';
   const boardGlyph = boardMeta?.icon?.trim() || '';
-  const boardDot = boardColor(boardMeta?.color);
+  const boardDot = boardColor(boardMeta?.color, theme);
 
   const closeBoardMenu = () => setBoardMenu((m) => ({ ...m, open: false }));
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
@@ -650,8 +650,8 @@ export function KanbanScreen({ navigation, route }: Props) {
                     backgroundColor: boardDot ?? theme.fill, alignItems: 'center', justifyContent: 'center',
                   }}>
                     <Text style={{
-                      fontSize: 13, lineHeight: 16, ...fontStyle('800'),
-                      color: boardDot ? (theme.dark ? '#21252B' : '#383A42') : theme.fg,
+                      fontSize: 13, lineHeight: 16, ...fontStyle('700'),
+                      color: boardDot ? readableInk(boardDot) : theme.fg,
                     }}>
                       {boardGlyph}
                     </Text>
@@ -675,7 +675,7 @@ export function KanbanScreen({ navigation, route }: Props) {
               {activeFilterDot ? (
                 <View pointerEvents="none" style={{
                   position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5,
-                  backgroundColor: theme.blue, boxShadow: `0 0 0 2px ${theme.surface}`,
+                  backgroundColor: theme.fg, boxShadow: `0 0 0 2px ${theme.surface}`,
                 }} />
               ) : null}
             </View>
@@ -696,7 +696,7 @@ export function KanbanScreen({ navigation, route }: Props) {
               const on = b.slug === boardSlug;
               const pinned = isBoardPinned(boardPrefs, b.slug);
               const count = boardTaskCount(b);
-              const dot = boardColor(b.color);
+              const dot = boardColor(b.color, theme);
               return (
                 <PressableRow key={b.slug} haptic="selection" accessibilityRole="radio" accessibilityState={{ checked: on }}
                   accessibilityLabel={`${b.name}、${count} 件${pinned ? '、固定中' : ''}${on ? '、表示中' : ''}`}
@@ -709,7 +709,7 @@ export function KanbanScreen({ navigation, route }: Props) {
                           width: 22, height: 22, borderRadius: 8, backgroundColor: dot ?? theme.fill,
                           alignItems: 'center', justifyContent: 'center',
                         }}>
-                          <Text style={{ fontSize: 12, lineHeight: 15, ...fontStyle('800'), color: dot ? (theme.dark ? '#21252B' : '#383A42') : theme.fg }}>
+                          <Text style={{ fontSize: 12, lineHeight: 15, ...fontStyle('700'), color: dot ? readableInk(dot) : theme.fg }}>
                             {b.icon}
                           </Text>
                         </View>
@@ -717,7 +717,7 @@ export function KanbanScreen({ navigation, route }: Props) {
                         <View style={{ width: 10, height: 10, borderRadius: 4, backgroundColor: dot }} />
                       ) : null}
                       <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle(on ? '700' : '500'), lineHeight: 22, color: theme.fg }}>{b.name}</Text>
-                      {pinned ? <AppIcon name="pin" size={13} strokeWidth={2.2} color={theme.blue} /> : null}
+                      {pinned ? <AppIcon name="pin" size={13} strokeWidth={2.2} color={theme.fg} /> : null}
                     </View>
                     {b.description ? <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{b.description}</Text> : null}
                   </View>
@@ -755,7 +755,7 @@ export function KanbanScreen({ navigation, route }: Props) {
             <MenuRow icon="shield-check" label="ボード診断" onPress={() => { closeMenu(); setDiagnosticsOpen(true); }} />
           ) : null}
           {boardReady ? (
-            <MenuRow icon="settings" label="オーケストレーション設定"
+            <MenuRow icon="settings" label="割り当てルール"
               onPress={() => { closeMenu(); setOrchestrationOpen(true); }} />
           ) : null}
           <MenuRow icon="layout-grid-circles" label="ボードを管理" onPress={() => { closeMenu(); setBoardManageOpen(true); }} />

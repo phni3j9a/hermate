@@ -52,7 +52,7 @@ function StatusMark({ state, color }: { state: MateState; color: string }) {
   if (state === 'sleep') {
     return <View style={{ width: 11, height: 11, borderRadius: 5.5, borderWidth: 2.5, borderColor: theme.fg2 }} />;
   }
-  const background = state === 'work' ? color : state === 'idle' ? theme.green : theme.warn;
+  const background = state === 'work' ? color : state === 'idle' ? theme.fg2 : theme.fg;
   return (
     <View style={{
       width: 11, height: 11, borderRadius: 5.5, backgroundColor: background,
@@ -252,7 +252,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text accessibilityRole="header" numberOfLines={2}
-                style={{ ...fontStyle('800'), fontSize: 27, lineHeight: 35, letterSpacing: -0.5, color: theme.fg }}>{bot.name}</Text>
+                style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 35, letterSpacing: -0.5, color: theme.fg }}>{bot.name}</Text>
               {bot.tag ? <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{bot.tag}</Text> : null}
             </View>
             {canWrite ? (

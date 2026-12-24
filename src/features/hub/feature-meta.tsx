@@ -32,5 +32,5 @@ export const HUB_SECTIONS: Record<HubSectionId, { label: string; icon: IconName 
 export function AttentionDot({ border }: { border: string }) {
   const { theme } = useTheme();
   return <View style={{ position: 'absolute', top: -1, right: -3, width: 8, height: 8, borderRadius: 4,
-    backgroundColor: theme.yellow, boxShadow: `0 0 0 2px ${border}` }} />;
+    backgroundColor: theme.invfg, boxShadow: `0 0 0 2px ${border}` }} />;
 }

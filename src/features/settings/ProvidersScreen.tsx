@@ -381,7 +381,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
           <MainButton label="ブラウザを開く" icon="external-link" tone="secondary" height={48} onPress={() => void copyOrOpen(null, true)} />
         ) : null}
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <MainButton label="やめる" tone="secondary" height={48} onPress={() => { forget(); oauth.cancel(); }} style={{ flex: 1 }} />
+          <MainButton label="キャンセル" tone="secondary" height={48} onPress={() => { forget(); oauth.cancel(); }} style={{ flex: 1 }} />
           {pkce ? (
             <MainButton label="送る" icon="send" height={48} busy={sending} disabled={!code.trim()} onPress={() => void sendCode()} style={{ flex: 1 }} />
           ) : null}

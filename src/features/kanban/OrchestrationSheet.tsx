@@ -128,7 +128,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
       if (seq !== seqRef.current) return;
       setSettings(fresh);
       setDraft(orchestrationDraftFrom(fresh));
-      setSavedNotice('オーケストレーション設定を保存しました');
+      setSavedNotice('割り当てルールを保存しました');
       onChanged?.();
     } catch (e) {
       if (seq !== seqRef.current) return;
@@ -284,20 +284,20 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
   );
 
   return (
-    <KeyboardSheet visible={visible} onClose={onClose} title="オーケストレーション設定">
+    <KeyboardSheet visible={visible} onClose={onClose} title="割り当てルール">
       <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 14, paddingTop: 4, paddingBottom: 8 }}>
           {readOnly ? (
-            <Note icon="info">テストモード中はオーケストレーション設定と Agent の説明を変更できません。閲覧のみできます。</Note>
+            <Note icon="info">テストモード中は割り当てルールとエージェントの説明を変更できません。閲覧のみできます。</Note>
           ) : null}
           {loading ? (
-            <KanbanLoading label="オーケストレーション設定を読み込んでいます" />
+            <KanbanLoading label="割り当てルールを読み込んでいます" />
           ) : loadError ? (
             <Notice tone="error" text={loadError} action="再試行" onAction={() => setReloadTick((tick) => tick + 1)} />
           ) : settings ? (
             <>
               <View style={{ gap: 14 }}>
-                <SectionTitle style={{ paddingHorizontal: 2 }}>オーケストレーション</SectionTitle>
+                <SectionTitle style={{ paddingHorizontal: 2 }}>担当と自動化</SectionTitle>
                 {saveError ? (
                   <Notice tone="error" text={saveError} action="閉じる" onAction={() => setSaveError(null)} />
                 ) : null}
@@ -306,33 +306,33 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                 ) : null}
 
                 {renderProfilePicker(
-                  'オーケストレータープロフィール',
+                  '統括',
                   draft.orchestrator_profile,
                   settings ? effectiveResolved(draft.orchestrator_profile, settings.resolved_orchestrator_profile, settings.active_profile) : undefined,
                   settings?.active_profile,
-                  '分解後のルートタスクを担当し、子タスクが完了したら結果を判定します。未設定ならルートタスクの担当、なければアクティブなプロフィールを使います。',
+                  '分解後の親タスクを担当し、子タスクが完了したら結果を判定します。未設定なら親タスクの担当、なければ使用中のプロフィールを使います。',
                   (next) => updateDraft({ orchestrator_profile: next }),
                 )}
                 {renderProfilePicker(
-                  'デフォルトの担当',
+                  '既定の担当',
                   draft.default_assignee,
                   settings ? effectiveResolved(draft.default_assignee, settings.resolved_default_assignee, settings.active_profile) : undefined,
                   settings?.active_profile,
-                  '分解で LLM が担当を決められなかった子タスクの割り当て先です。未設定ならルートタスクの担当、なければアクティブなプロフィールを使います。',
+                  '分解時に担当が決まらなかった子タスクの割り当て先です。未設定なら親タスクの担当、なければ使用中のプロフィールを使います。',
                   (next) => updateDraft({ default_assignee: next }),
                 )}
 
                 <ToggleRow
                   first
-                  title="トリアージタスクを自動分解"
-                  subtitle="ディスパッチャが Triage のタスクを補助モデルで自動的に子タスクへ分解します。オフにすると、手動で「タスク分解」を実行するまで Triage に残ります。"
+                  title="トリアージを自動で分解"
+                  subtitle="補助モデルがタスクを分解します。オフにすると、手動で分解するまでトリアージに残ります。"
                   value={draft.auto_decompose}
                   disabled={readOnly || saving}
                   onValueChange={(next) => updateDraft({ auto_decompose: next })}
                 />
                 <ToggleRow
-                  title="子タスクを自動で Ready に昇格"
-                  subtitle="分解で作られた子タスクに親タスクの完了待ち（ブロッカー）がなければ、自動的に Ready へ移動してディスパッチャが実行できるようにします。オフにすると Todo に残り、手動で昇格させるまで実行されません。"
+                  title="子タスクを自動で Ready に"
+                  subtitle="先に完了を待つタスクがなければ、実行待ちにします。オフにすると、手動で移動するまで Todo に残ります。"
                   value={draft.auto_promote_children}
                   disabled={readOnly || saving}
                   onValueChange={(next) => updateDraft({ auto_promote_children: next })}
@@ -355,7 +355,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
               <View style={{ height: 1, backgroundColor: theme.line }} />
 
               <View style={{ gap: 10 }}>
-                <SectionTitle style={{ paddingHorizontal: 2 }}>Agent の説明</SectionTitle>
+                <SectionTitle style={{ paddingHorizontal: 2 }}>エージェントの説明</SectionTitle>
                 <Note icon="info">
                   {'説明はデコンポーザーがタスクを振り分けるときの手がかりになります。自動生成は補助モデルを使うため、完了まで最大 1 分ほどかかります。'}
                 </Note>
@@ -401,7 +401,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                           <BriefField label="Kanban の説明" value={draftValue}
                             onChangeText={(value) => updateDescDraft(profile.name, value)}
                             editable={!busy && overwriteAsk !== profile.name && !blockedDefault}
-                            placeholder="この Agent の得意分野や任せたい仕事" minHeight={76}
+                            placeholder="このエージェントの得意分野や任せたい仕事" minHeight={76}
                             accessibilityLabel={`${display} の Kanban の説明`} />
                           <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 4 }}>
                             <PillButton
@@ -460,7 +460,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                     </View>
                   );
                 }) : (
-                  <Note icon="info">利用できる Agent がありません。</Note>
+                  <Note icon="info">利用できるエージェントがありません。</Note>
                 )}
               </View>
             </>

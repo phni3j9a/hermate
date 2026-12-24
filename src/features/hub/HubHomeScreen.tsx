@@ -1,16 +1,15 @@
-// Hub summary (#222), following design/mock/js/hub.js: one scroll page with 管理 + connection status, the roster
-// peeking over a rounded paper sheet, the inline search entry (opens HubSearch), the five sections in
+// Hub summary (#222), following design/mock/js/hub.js: one scroll page with 管理 + connection status, a rounded
+// paper sheet, the inline search entry (opens HubSearch), the five sections in
 // hubCardOrder (利用枠 / 連携中 / 保管庫 / モデル / アプリ) and 並べ替える → HubReorder. Every value comes from the
 // cached project hooks; nothing is invented when a source is loading, offline or empty.
 import React, { useCallback, useMemo, useState } from 'react';
-import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Star from 'lucide-react-native/icons/star';
 import {
-  AppIcon, BotFace, PressableRow, Spinner, Tap, useDockPad,
+  AppIcon, PressableRow, Spinner, Tap, useDockPad,
 } from '../../components';
-import { faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
-import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
+import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { routineScope } from '../../hermes/routines/routines-api';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { apiKeyGroups } from '../../hermes/vault/providers-api';
@@ -36,11 +35,9 @@ const ROW_ICON = { width: 24, alignItems: 'center', justifyContent: 'center' } a
 export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const { hubCardOrder, pinnedTabs } = usePrefs();
   const snap = useAuthState();
   const client = useHermesClient();
-  const profiles = useProfiles();
   const limits = useRateLimits();
   const apps = useApps();
   const mcp = useMcpServers();
@@ -56,15 +53,6 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
 
   const connections = useMemo(() => hubConnectionSummary(apps.data, mcp.data), [apps.data, mcp.data]);
   const limitMeters = hubLimitMeters(limits.providers, limits.now);
-  const faces = useMemo(() => {
-    const rows = profiles.flatMap((row) => {
-      const meta = readBotMeta(row);
-      if (meta.hidden) return [];
-      return [{ key: row.name, face: faceKeyOf(row, meta), color: meta.color, outline: meta.outline }];
-    });
-    const max = width < 340 ? 5 : width < 720 ? 7 : 9;
-    return rows.slice(0, max);
-  }, [profiles, width]);
 
   const errors = connected ? [
     limits.error, apps.error, mcp.error, vault.error, sources.error, envKeys.error, providers.error, routines.error,
@@ -214,18 +202,8 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
             <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{subtitle}</Text>
           </View>
 
-          <View style={{ marginTop: faces.length ? 48 : 22 }}>
-            {faces.length ? (
-              <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                style={{ position: 'absolute', left: insets.left + 24, right: insets.right + 24, top: -30, height: 38, zIndex: 0,
-                  flexDirection: 'row', alignItems: 'flex-end', justifyContent: faces.length === 1 ? 'center' : 'space-between' }}>
-                {faces.map((f, i) => (
-                  <BotFace key={f.key} name={f.face} size={32 + (i % 3) * 3} color={f.color} outline={f.outline} />
-                ))}
-              </View>
-            ) : null}
-
-            <View style={{ zIndex: 1, backgroundColor: theme.surface, borderTopLeftRadius: 34, borderTopRightRadius: 34,
+          <View style={{ marginTop: 22 }}>
+            <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 34, borderTopRightRadius: 34,
               paddingTop: 26, paddingLeft: insets.left + 20, paddingRight: insets.right + 20, paddingBottom: bottom }}>
               <Tap accessibilityRole="button" accessibilityLabel="会話、エージェント、連携、設定を検索" onPress={() => setSearching(true)}
                 style={{ minHeight: 50, paddingHorizontal: 15, borderRadius: 25, backgroundColor: theme.fill,

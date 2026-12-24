@@ -24,7 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { faceOf } from '../../../components/face-colors';
 import { useReducedMotion } from '../../../components/motion';
-import { agentColor, fontStyle } from '../../../theme';
+import { agentColor, fontStyle, THEMES } from '../../../theme';
 import { agentFaceColor } from '../../bots/avatar-draft';
 import { buildAdjacency } from './graph';
 import { resolveRgb } from './color';
@@ -552,25 +552,25 @@ export function StarMap({
               <View style={{ width: 11, height: 11, alignItems: 'center', justifyContent: 'center' }}>
                 <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: accentCss }} />
               </View>
-              <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: '#BFC5D0' }}>習得したスキル</Text>
+              <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: THEMES.dark.fg2 }}>習得したスキル</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <View style={{ width: 11, height: 11, alignItems: 'center', justifyContent: 'center' }}>
                 <View style={{
-                  width: 8.5, height: 8.5, borderRadius: 2, backgroundColor: '#FFFFFF',
+                  width: 8.5, height: 8.5, borderRadius: 2, backgroundColor: THEMES.light.surface,
                   transform: [{ rotate: '45deg' }],
                 }} />
               </View>
-              <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: '#BFC5D0' }}>仕事の記憶</Text>
+              <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: THEMES.dark.fg2 }}>仕事の記憶</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <View style={{ width: 11, height: 11, alignItems: 'center', justifyContent: 'center' }}>
                 <View style={{
-                  width: 8.5, height: 8.5, borderRadius: 2, borderWidth: 2, borderColor: '#FFFFFF',
+                  width: 8.5, height: 8.5, borderRadius: 2, borderWidth: 2, borderColor: THEMES.light.surface,
                   transform: [{ rotate: '45deg' }],
                 }} />
               </View>
-              <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: '#BFC5D0' }}>ユーザー情報</Text>
+              <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: THEMES.dark.fg2 }}>ユーザー情報</Text>
             </View>
           </View> : null}
           <Timeline

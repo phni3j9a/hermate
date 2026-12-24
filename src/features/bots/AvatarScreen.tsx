@@ -265,7 +265,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 26, paddingBottom: 32 + (insets.bottom ?? 0) }}>
           {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} style={{ marginBottom: 12 }} /> : null}
-          <Text accessibilityRole="header" style={{ ...fontStyle('800'), fontSize: 27, lineHeight: 35, letterSpacing: -0.5, color: theme.fg }}>外見</Text>
+          <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 35, letterSpacing: -0.5, color: theme.fg }}>外見</Text>
           <View style={{ marginTop: 12 }}>
             <SegmentedControl label="外見の設定方法" options={TABS} value={tab} onChange={setTab} stretch />
           </View>

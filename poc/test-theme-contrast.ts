@@ -72,6 +72,9 @@ for (const [name, theme] of Object.entries(THEMES)) {
     assert.equal(surface, ref.surface[dark ? 1 : 0], `${name}: agentSurface ${entry.name}`);
     assert.equal(backdrop, ref.backdrop[dark ? 1 : 0], `${name}: agentBackdrop ${entry.name}`);
 
+    for (const ink of [theme.fg2, theme.warn]) {
+      assert.ok(contrast(ink, surface) >= 4.5, `${name}: ${ink} on agent surface ${entry.name}`);
+    }
     const onColor = contrast(dark ? theme.bg : theme.fg, dark ? entry.dark : entry.light);
     assert.ok(onColor >= 4.5, `${name}: text on agent colour ${entry.name} is ${onColor.toFixed(2)}:1`);
     for (const [label, bg] of [['surface', surface], ['backdrop', backdrop]] as const) {

@@ -527,7 +527,7 @@ function ThreadRow({
           {meta.draft || meta.preview || meta.time ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
               {meta.draft ? (
-                <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, ...fontStyle('800'), color: theme.warn }}>下書き</Text>
+                <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, ...fontStyle('700'), color: theme.fg2 }}>下書き</Text>
               ) : null}
               {meta.preview ? (
                 <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: 14, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>
@@ -540,7 +540,7 @@ function ThreadRow({
         {meta.running ? (
           <View accessible accessibilityLabel="実行中"><Spinner size={17} /></View>
         ) : meta.unread ? (
-          <View accessible accessibilityLabel="未読" style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: theme.warn, flexShrink: 0 }} />
+          <View accessible accessibilityLabel="未読" style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: theme.fg, flexShrink: 0 }} />
         ) : meta.time ? (
           <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 13, lineHeight: 20, ...fontStyle(), ...TABULAR_NUMS, color: theme.fg2 }}>{meta.time}</Text>
         ) : null}
@@ -638,7 +638,7 @@ function SearchResults({ query, hits, loading, error, connected, profile, mainCu
           <Text style={{ flex: 1, ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>{note}</Text>
           {connected && error ? (
             <Tap accessibilityLabel="検索を再試行" onPress={onRetry} style={{ height: 36, paddingHorizontal: 10, justifyContent: 'center' }}>
-              <Text style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 18, color: theme.blue }}>再試行</Text>
+              <Text style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 18, color: theme.fg }}>再試行</Text>
             </Tap>
           ) : null}
         </View>

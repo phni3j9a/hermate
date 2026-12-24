@@ -25,6 +25,7 @@ import { currentAccount } from '../../storage/account-data';
 import { drafts } from '../../storage/drafts-store';
 import { getPrefs } from '../../storage/prefs-store';
 import { draftKey } from '../../storage/drafts-logic';
+import { THEMES } from '../../theme/tokens';
 import { agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { agentFaceColor } from '../bots/avatar-draft';
 import { BotIcon } from '../bots/bot-icons';
@@ -51,18 +52,14 @@ import { encodeShareCode } from './starmap/share-code';
 import type { StarmapGraph, StarmapNode } from './starmap/types';
 
 const NIGHT_BG = '#1B1E24';
-const NIGHT_FG = '#DCDFE4';
-const NIGHT_SOFT = '#BFC5D0';
-const NIGHT_WARN = '#F0A0A5';
-const PAPER = '#FFFFFF';
-const INK = '#383A42';
-const INK_SOFT = '#5D606B';
+const { fg: NIGHT_FG, fg2: NIGHT_SOFT, warn: NIGHT_WARN } = THEMES.dark;
+const { surface: PAPER, fg: INK, fg2: INK_SOFT } = THEMES.light;
 const PAPER_WASH = 'rgba(56, 58, 66, 0.065)';
 const STALE_TARGET_ERROR = '項目が古くなっています。一覧を更新してからもう一度お試しください。';
 
 const actionMismatchError = (kind: 'archive' | 'delete'): string => (kind === 'archive'
   ? 'この項目はスキルとしてアーカイブできません。一覧を更新してからもう一度お試しください。'
-  : 'この項目はメモリーとして削除できません。一覧を更新してからもう一度お試しください。');
+  : 'この項目は記憶として削除できません。一覧を更新してからもう一度お試しください。');
 
 type ScreenState =
   | { kind: 'loading' }
@@ -215,7 +212,7 @@ function MapNotice({ tone, icon, text, actionLabel, onAction, actionDisabled, bu
       style={{
         flexDirection: 'row', alignItems: 'center', gap: 8,
         paddingLeft: 12, paddingRight: 6, paddingVertical: 7, borderRadius: 18,
-        backgroundColor: tone === 'warn' ? 'rgba(240,160,165,0.12)' : 'rgba(49,54,64,0.92)',
+        backgroundColor: tone === 'warn' ? THEMES.dark.warnbg : THEMES.dark.surface,
         boxShadow: '0 2px 12px rgba(0, 0, 0, 0.22)',
       }}
     >
@@ -234,7 +231,7 @@ function MapNotice({ tone, icon, text, actionLabel, onAction, actionDisabled, bu
           onPress={onAction}
           style={{
             minHeight: 36, paddingHorizontal: 12, borderRadius: 18,
-            backgroundColor: tone === 'warn' ? 'rgba(240,160,165,0.2)' : 'rgba(220,223,228,0.16)',
+            backgroundColor: THEMES.dark.fill2,
             alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
             opacity: actionDisabled || busy ? 0.55 : 1,
           }}
@@ -357,7 +354,7 @@ function CardAction({ label, onPress, primary, disabled, accessibilityLabel }: {
     >
       <Text
         numberOfLines={1}
-        style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: primary ? '#FAFAFA' : INK }}
+        style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: primary ? THEMES.light.invfg : INK }}
       >
         {label}
       </Text>
@@ -770,7 +767,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         : e instanceof MemoryDeleteError
           ? e.message
           : formatMemoryDeleteError(raw, deleteKind)
-            || (deleteKind === 'skill' ? 'スキルをアーカイブできませんでした。' : 'メモリーを削除できませんでした。');
+            || (deleteKind === 'skill' ? 'スキルをアーカイブできませんでした。' : '記憶を削除できませんでした。');
       setActionError(message);
     } finally {
       busyRef.current = false;
@@ -941,7 +938,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const actionsBlocked = busy || refreshing || staleGraph;
   let subtitle: string;
   if (state.kind === 'loading') subtitle = '読み込み中';
-  else if (state.kind === 'unsupported') subtitle = 'Gateway が未対応です';
+  else if (state.kind === 'unsupported') subtitle = 'サーバーが未対応です';
   else if (state.kind === 'failed') subtitle = '読み込めませんでした';
   else if (imported) subtitle = mode === 'map' ? '共有コードで読み込んだ地図・読み取り専用' : '共有コードで読み込んだ一覧・読み取り専用';
   else if (mode === 'map') subtitle = mapNodeCount > 0 ? `${mapNodeCount}件の記憶` : '記憶はまだありません';
@@ -1223,7 +1220,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
             <AppIcon name={state.kind === 'unsupported' ? 'info' : 'circle-alert'} size={32} strokeWidth={1.8} color={NIGHT_FG} />
           </View>
           <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 20, lineHeight: 28, color: NIGHT_FG, textAlign: 'center' }}>
-            {state.kind === 'unsupported' ? 'Gateway が未対応です' : '読み込めませんでした'}
+            {state.kind === 'unsupported' ? 'サーバーが未対応です' : '読み込めませんでした'}
           </Text>
           <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: NIGHT_SOFT, textAlign: 'center' }}>
             {state.kind === 'unsupported'
@@ -1397,7 +1394,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         visible={confirmAction?.kind === 'archive'}
         title={confirmAction ? `${confirmAction.target.label}をアーカイブしますか？` : ''}
         body={confirmAction
-          ? `このスキルは Agent のスキルから外れ、一覧や星図に表示されなくなります。\n\`hermes curator restore ${confirmAction.target.label}\` で復元できます。`
+          ? `このスキルはエージェントのスキルから外れ、一覧や星図に表示されなくなります。\n\`hermes curator restore ${confirmAction.target.label}\` で復元できます。`
           : ''}
         confirmLabel="アーカイブ"
         confirmIcon="archive"
@@ -1409,7 +1406,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
       <ConfirmDialog
         visible={confirmAction?.kind === 'delete'}
-        title="このメモリーを削除しますか？"
+        title="この記憶を削除しますか？"
         body={confirmAction
           ? `${deleteFile} からこの項目を削除します。\nこの操作は取り消せません。`
           : ''}

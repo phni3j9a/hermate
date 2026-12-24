@@ -9,7 +9,7 @@ import {
 } from '../../components';
 import type { KanbanApi, KanbanBoardPatch, NewKanbanBoardInput } from '../../hermes/kanban/kanban-api';
 import type { KanbanBoardMeta, KanbanProject } from '../../hermes/kanban/types';
-import { fontStyle, luminance, useTheme } from '../../theme';
+import { agentColor, fontStyle, readableInk, useTheme } from '../../theme';
 import { Field, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import { describeKanbanFailure } from './kanban-logic';
@@ -35,16 +35,6 @@ export interface BoardFormSheetProps {
   onCreate: (input: NewKanbanBoardInput) => Promise<void> | void;
   onUpdate: (slug: string, patch: KanbanBoardPatch) => Promise<void> | void;
 }
-
-const swatchCheckColor = (value: string): string => {
-  const hex = boardColor(value);
-  if (!hex) return '#ffffff';
-  const full = hex.length === 4
-    ? `#${hex.slice(1).split('').map((c) => `${c}${c}`).join('')}`
-    : hex;
-  if (!/^#[0-9a-fA-F]{6}$/.test(full)) return full.toLowerCase() === '#ffffff' ? '#1f2937' : '#ffffff';
-  return luminance(full) > 0.55 ? '#1f2937' : '#ffffff';
-};
 
 export function BoardFormSheet({
   visible, mode, board, api, readOnly, existingBoards, onClose, onCreate, onUpdate,
@@ -215,7 +205,7 @@ export function BoardFormSheet({
   const currentColor = form.color.trim();
   const extraColor = currentColor && !BOARD_COLOR_PRESETS.some((preset) => preset.value.toLowerCase() === currentColor.toLowerCase())
     ? currentColor : '';
-  const extraValid = !!boardColor(extraColor);
+  const extraSwatch = boardColor(extraColor, theme);
   const workspaceKind = activeMode === 'edit' && activeBoard
     ? workspaceKindLabel(activeBoard.default_workspace_kind)
     : '保存後にサーバーが決定';
@@ -273,22 +263,23 @@ export function BoardFormSheet({
               </Tap>
               {BOARD_COLOR_PRESETS.map((preset) => {
                 const on = currentColor.toLowerCase() === preset.value.toLowerCase();
+                const swatch = agentColor(preset.value, theme.dark);
                 return (
                   <Tap key={preset.value} haptic="selection" accessibilityRole="radio"
                     accessibilityState={{ checked: on }} accessibilityLabel={`色: ${preset.label}`}
                     onPress={() => { setForm((prev) => ({ ...prev, color: preset.value })); if (serverError) setServerError(null); }}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                     <View style={{
-                      width: 32, height: 32, borderRadius: 16, backgroundColor: preset.value,
+                      width: 32, height: 32, borderRadius: 16, backgroundColor: swatch,
                       alignItems: 'center', justifyContent: 'center',
                       ...(on ? { boxShadow: `0 0 0 2px ${theme.surface}, 0 0 0 4px ${theme.fg}` } : null),
                     }}>
-                      {on ? <AppIcon name="check" size={15} strokeWidth={2.8} color={swatchCheckColor(preset.value)} /> : null}
+                      {on ? <AppIcon name="check" size={15} strokeWidth={2.8} color={readableInk(swatch)} /> : null}
                     </View>
                   </Tap>
                 );
               })}
-              {extraValid ? (() => {
+              {extraSwatch ? (() => {
                 const on = currentColor.toLowerCase() === extraColor.toLowerCase();
                 return (
                   <Tap haptic="selection" accessibilityRole="radio" accessibilityState={{ checked: on }}
@@ -296,11 +287,11 @@ export function BoardFormSheet({
                     onPress={() => { if (serverError) setServerError(null); }}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                     <View style={{
-                      width: 32, height: 32, borderRadius: 16, backgroundColor: extraColor,
+                      width: 32, height: 32, borderRadius: 16, backgroundColor: extraSwatch,
                       alignItems: 'center', justifyContent: 'center',
                       ...(on ? { boxShadow: `0 0 0 2px ${theme.surface}, 0 0 0 4px ${theme.fg}` } : null),
                     }}>
-                      {on ? <AppIcon name="check" size={15} strokeWidth={2.8} color={swatchCheckColor(extraColor)} /> : null}
+                      {on ? <AppIcon name="check" size={15} strokeWidth={2.8} color={readableInk(extraSwatch)} /> : null}
                     </View>
                   </Tap>
                 );

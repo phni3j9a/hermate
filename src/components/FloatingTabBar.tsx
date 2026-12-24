@@ -37,7 +37,7 @@ export function useDockPad(kind: 'dock' | 'dockb' | 'dockt'): number {
   return { dock: DOCK_PAD, dockb: DOCK_B_PAD, dockt: DOCK_T_PAD }[kind] + extra;
 }
 
-// --- attention: a yellow dot on a tab or the Hub that is not open ---
+// --- attention: an ink dot on a tab or the Hub that is not open ---
 type TabKey = 'home' | 'inbox';
 let attention: Record<TabKey, boolean> = { home: false, inbox: false };
 const listeners = new Set<() => void>();

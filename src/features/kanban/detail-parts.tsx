@@ -33,13 +33,13 @@ export function StageBanner({ stage, workflow, assignee, note, style }: {
       ? faceColors(faceOf(face), theme, meta.color).head
       : agentColor(AGENT_PALETTE[0].light, theme.dark))
     : null;
-  const textColor = accent ? (theme.dark ? '#21252B' : '#383A42') : theme.fg;
+  const textColor = accent && theme.dark ? theme.bg : theme.fg;
   const help = (note ?? '').trim() || stageHelp(stage);
   const label = stageLabel(stage, workflow);
   return (
     <View accessible accessibilityLabel={help ? `${label}、${help}` : label}
       style={[{ minHeight: 48, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'baseline', gap: 12, backgroundColor: accent ?? theme.fill }, style]}>
-      <Text style={{ flexShrink: 1, ...fontStyle('800'), fontSize: 17, lineHeight: 24, color: textColor }}>{label}</Text>
+      <Text style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 17, lineHeight: 24, color: textColor }}>{label}</Text>
       {help ? (
         <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 21, color: accent ? textColor : theme.fg2 }}>{help}</Text>
       ) : null}

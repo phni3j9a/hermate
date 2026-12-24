@@ -844,7 +844,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       if (g === openSeq.current) setPhase('ready');
     } catch {
       if (g !== openSeq.current || !alive.current) return;
-      if (phaseRef.current === 'ready') toast('Agent Chat を開けませんでした'); else setPhase('error');
+      if (phaseRef.current === 'ready') toast('会話を開けませんでした'); else setPhase('error');
     }
   }, [initialKind, initialStored, writable, client, profile, detach, holdSession, load, setOwn, setBusy, finish, toast, publishPending]);
   const openRef = useRef(open);
@@ -1869,7 +1869,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
             mark={<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginBottom: 4 }}><BotAvatar row={bot.row} meta={bot.meta} size={96} /></View>}
             title={emptyTitle} body={emptyBody} style={{ paddingTop: emptyTop, paddingBottom: room }} />
         ) : phase === 'error' ? (
-          <EmptyState icon="circle-alert" title="Agent Chat を開けませんでした" style={{ paddingTop: emptyTop, paddingBottom: room }}>
+          <EmptyState icon="circle-alert" title="会話を開けませんでした" style={{ paddingTop: emptyTop, paddingBottom: room }}>
             <PrimaryButton label="再試行" icon="refresh-cw" onPress={retry} style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
           </EmptyState>
         ) : (
@@ -2010,7 +2010,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
 
       <GestureDetector gesture={headerPan}>
         <View collapsable={false} style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: headerBottom }}>
-          <Tap accessibilityRole="button" accessibilityLabel={search ? '検索を閉じる' : 'Agent の一覧に戻る'}
+          <Tap accessibilityRole="button" accessibilityLabel={search ? '検索を閉じる' : 'チームに戻る'}
             onPress={search ? closeSearch : () => navigation.goBack()}
             style={{ position: 'absolute', left: 8, top: top + 4, ...HEADER_SIDE }}>
             <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
@@ -2106,7 +2106,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           title: 'この会話だけ', icon: 'message-circle', hint: 'この会話のモデルを変更します',
           run: () => { setModelChoiceOpen(false); openSessionModelPicker(); },
         }, {
-          title: 'Agent の既定モデル', icon: 'bot', hint: '新しい会話から使われます',
+          title: 'エージェントの既定モデル', icon: 'bot', hint: '新しい会話から使われます',
           run: () => { setModelChoiceOpen(false); navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams().chat }); },
         }] as const).map(({ title, icon, hint, run }) => (
           <PressableRow key={title} accessibilityLabel={title} accessibilityHint={hint} onPress={run}

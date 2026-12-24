@@ -1,7 +1,7 @@
 // The Today screen's pure logic: a routine's occurrences on the device's calendar day, the moon ring's sky
 // palette, and the words around a selected occurrence. Pure TS (Intl only, no React Native), so
 // `bun poc/test-today-timeline.ts` checks it without a simulator.
-import { contrast } from '../../theme/tokens';
+import { readableInk } from '../../theme/tokens';
 import type { Routine } from './routines-api';
 
 export type TodayEventSource = 'cron' | 'interval' | 'once' | 'fallback';
@@ -356,7 +356,7 @@ export function skyColor(hour: number): string {
 
 /** Prefer the two paper inks. In the short twilight band where neither passes WCAG AA, use black or white. */
 export function skyInkColor(bg: string): string {
-  return ['#383a42', '#dcdfe4', '#000000', '#ffffff'].find(ink => contrast(bg, ink) >= 4.5) ?? '#000000';
+  return readableInk(bg).toLowerCase();
 }
 
 // ---------------------------------------------------------------- ring interactions and words

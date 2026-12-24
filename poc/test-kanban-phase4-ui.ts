@@ -3,6 +3,7 @@
 // detection, multi-select pruning/column state, bulk result summaries incl.
 // per-id delete folding, and board form validation / create+update body building.
 import assert from 'node:assert/strict';
+import { AGENT_PALETTE, THEMES, contrast, readableInk } from '../src/theme/tokens';
 import { KanbanRequestError } from '../src/hermes/kanban/kanban-api';
 import {
   emptyKanbanBoardPrefs, kanbanBoardPrefsStorageKey, loadKanbanBoardPrefs, normalizeKanbanBoardPrefs,
@@ -134,12 +135,17 @@ const snap: KanbanScopeSnapshot = {
   assert.equal(boardTaskCount({ total: 5, counts: { ready: 2 } }), 5);
   assert.equal(boardTaskCount({ counts: { ready: 2, archived: 4, done: 1 } }), 3);
   assert.equal(boardTaskCount(null), 0);
-  assert.equal(boardColor('#60a5fa'), '#60a5fa');
-  assert.equal(boardColor(' #ABC '), '#ABC');
-  assert.equal(boardColor('red'), null);
-  assert.equal(boardColor(''), null);
-  assert.equal(boardColor(null), null);
-  assert.ok(BOARD_COLOR_PRESETS.length >= 4);
+  assert.equal(boardColor('#60a5fa', THEMES.light), '#60a5fa');
+  assert.equal(boardColor(' #ABC ', THEMES.light), '#AABBCC');
+  for (const theme of Object.values(THEMES)) {
+    for (const bad of ['red', '', null, '#12345', '#1234567']) assert.equal(boardColor(bad, theme), null);
+    assert.equal(boardColor('#fff0', theme), theme.surface);
+    assert.deepEqual(BOARD_COLOR_PRESETS.map(p => boardColor(p.value, theme)), AGENT_PALETTE.map(p => p[theme.scheme]));
+    for (const value of ['#000', '#fff', '#6060607F', '#777', '#60a5fa', '#f87171', '#a78bfa', '#f472b6']) {
+      const bg = boardColor(value, theme)!;
+      assert.ok(contrast(readableInk(bg), bg) >= 4.5, value);
+    }
+  }
   assert.equal(workspaceKindLabel('scratch'), 'スクラッチ（一時領域）');
   assert.equal(workspaceKindLabel('worktree'), 'ワークツリー');
   assert.equal(workspaceKindLabel('dir'), 'ディレクトリ');

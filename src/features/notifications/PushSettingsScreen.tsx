@@ -227,7 +227,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
                 <Text style={{ fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.fg }}>Hermate</Text>
-                <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>いま</Text>
+                <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>今</Text>
               </View>
               <Text style={{ fontSize: 14, ...fontStyle('700'), lineHeight: 20, color: theme.fg }}>{sample.title}</Text>
               <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{sample.body}</Text>
