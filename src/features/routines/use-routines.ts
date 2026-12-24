@@ -3,7 +3,8 @@
 // switch's new value until the gateway confirms it, and runs a job now / stops its live run (one request per job at
 // a time, never retried: a lost answer does not say whether the run started).
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { routineKey } from '../../hermes/routines/routine-format';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import {
   accountKey, cancelRoutineRun, fetchRoutines, removeRoutine, runFailureNotice, runNowNotice, setRoutineEnabled, singleFlight,
@@ -36,7 +37,7 @@ export function useRoutines(scope?: string) {
   // `run\n<id>` / `stop\n<id>` while that request is out
   const [pending, setPending] = useState<Record<string, true>>({});
   // the last run-now / stop result, with the job it is about
-  const [notice, setNotice] = useState<(RunNotice & { jobId: string }) | null>(null);
+  const [notice, setNotice] = useState<(RunNotice & { jobKey: string }) | null>(null);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -67,14 +68,15 @@ export function useRoutines(scope?: string) {
 
   const toggle = useCallback(
     async (job: Routine, on: boolean) => {
-      setSwitching((s) => ({ ...s, [job.id]: on }));
+      const id = routineKey(job);
+      setSwitching((s) => ({ ...s, [id]: on }));
       try {
         await setRoutineEnabled(client, job, on);
         await load();
       } catch {
         setError(on ? '再開できませんでした' : '一時停止できませんでした');
       } finally {
-        setSwitching(({ [job.id]: _, ...rest }) => rest);
+        setSwitching(({ [id]: _, ...rest }) => rest);
       }
     },
     [client, load],
@@ -84,7 +86,7 @@ export function useRoutines(scope?: string) {
   const remove = useCallback(
     async (job: Routine) => {
       await removeRoutine(client, job);
-      setJobs((list) => list?.filter((j) => j.id !== job.id) ?? list);
+      setJobs((list) => list?.filter((j) => routineKey(j) !== routineKey(job)) ?? list);
       void load();
     },
     [client, load],
@@ -92,14 +94,14 @@ export function useRoutines(scope?: string) {
 
   const flight = useRef(singleFlight()).current;
   const once = useCallback((job: Routine, kind: 'run' | 'stop', act: () => Promise<RunNotice>) => {
-    const key = `${kind}\n${job.id}`;
+    const key = `${kind}\n${routineKey(job)}`;
     return flight(key, async () => {
       setPending((p) => ({ ...p, [key]: true }));
       setNotice(null);
       try {
-        setNotice({ ...(await act()), jobId: job.id });
+        setNotice({ ...(await act()), jobKey: routineKey(job) });
       } catch (e) {
-        setNotice({ ...runFailureNotice(e, job, kind), jobId: job.id });
+        setNotice({ ...runFailureNotice(e, job, kind), jobKey: routineKey(job) });
       } finally {
         setPending(({ [key]: _, ...rest }) => rest);
         void load();
@@ -122,11 +124,14 @@ export function useRoutines(scope?: string) {
   const stopRun = useCallback((job: Routine) => once(job, 'stop', async () => stopNotice(job, await cancelRoutineRun(client, job))),
     [client, once]);
 
-  const shown = jobs?.map((j) => (j.id in switching ? { ...j, enabled: switching[j.id] } : j)) ?? null;
+  const shown = useMemo(() => jobs?.map((j) => {
+    const enabled = switching[routineKey(j)];
+    return enabled === undefined ? j : { ...j, enabled };
+  }) ?? null, [jobs, switching]);
   return {
     jobs: shown, error, refreshing, refresh, reload: load, toggle, remove, connected, runNow, stopRun, notice,
-    isRunning: (id: string) => !!pending[`run\n${id}`],
-    isStopping: (id: string) => !!pending[`stop\n${id}`],
+    isRunning: (job: Routine) => !!pending[`run\n${routineKey(job)}`],
+    isStopping: (job: Routine) => !!pending[`stop\n${routineKey(job)}`],
     clearNotice: useCallback(() => setNotice(null), []),
   };
 }

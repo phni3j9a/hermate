@@ -6,7 +6,7 @@ import { scopeOf } from '../../storage/account-scope';
 import type { HermesClient, HermesSnapshot } from '../transport/client';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../transport/client';
 import type { CronJobRow, CronManageResult, StoredTranscriptResult } from '../vendor/gateway-contract.generated';
-import { lastResult, parseRepeat, parseRoutineName, routineName, sameSchedule, STATUS_WORD, type RepeatInfo } from './routine-format';
+import { lastResult, parseRepeat, parseRoutineName, routineName, sameSchedule, STATUS_WORD, type Freq, type RepeatInfo } from './routine-format';
 
 export type RoutineClient = Pick<HermesClient, 'getSnapshot' | 'readRpc' | 'writeRpc' | 'requestJson'>;
 
@@ -48,6 +48,10 @@ export interface Routine {
   graceMinutes: number | null;
   model: string | null;
   provider: string | null;
+  /** Per-job toolset allowlist; `[]` allows no tools, null is the unrestricted default. */
+  enabledToolsets: string[] | null;
+  /** Never silently drop a restriction the create form cannot reproduce. */
+  copyBlocked: string | null;
   /** A run is in flight under a live owner (`live_execution` of the HTTP list): it can be stopped. */
   live: boolean;
 }
@@ -71,6 +75,23 @@ const ms = (v: unknown) => {
   return Number.isFinite(t) ? t : null;
 };
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const toolsetList = (v: unknown): string[] | null =>
+  Array.isArray(v) ? v.flatMap((p) => (typeof p === 'string' && p.trim() ? [p.trim()] : [])) : null;
+const toolsetKey = (v: readonly string[] | null | undefined) =>
+  v == null ? null : v.map((p) => p.trim()).filter(Boolean).sort();
+const sameToolsets = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined) =>
+  JSON.stringify(toolsetKey(a)) === JSON.stringify(toolsetKey(b));
+function unsupportedSetting(job: Record<string, unknown>): string | null {
+  if (job.enabled_toolsets != null && !Array.isArray(job.enabled_toolsets)) return 'ツールの制限';
+  if (job.no_agent || job.script) return 'スクリプト実行';
+  if (job.monitor_script || job.monitor_url) return '監視スクリプト';
+  if (job.skill || (Array.isArray(job.skills) ? job.skills.length : job.skills)) return 'スキル指定';
+  if (job.workdir) return '作業ディレクトリ';
+  if (job.base_url) return 'カスタム接続先';
+  if (job.origin) return '作成元の会話への配信';
+  if (job.interpreter || job.reasoning_effort || job.attach_to_session != null || job.wrap_response != null) return '詳細な実行設定';
+  return null;
+}
 // Hermes also keeps a list form of deliver (`_normalize_deliver_value`); read it as its comma form
 const targetsText = (v: unknown) =>
   Array.isArray(v) ? v.flatMap((p) => (typeof p === 'string' && p.trim() ? [p.trim()] : [])).join(',') || null : text(v);
@@ -120,6 +141,8 @@ export function toRoutine(job: Record<string, unknown>, scope?: string): Routine
     graceMinutes: typeof job.grace_minutes === 'number' ? job.grace_minutes : null,
     model: text(job.model),
     provider: text(job.provider),
+    enabledToolsets: toolsetList(job.enabled_toolsets),
+    copyBlocked: unsupportedSetting(job),
     live: !!job.live_execution,
   };
 }
@@ -185,6 +208,51 @@ export function createRoutine(client: RoutineClient, r: NewRoutine): Promise<Cro
   });
 }
 
+/** Everything the create form can set. `createRoutine` (cron.manage add) carries the basic subset. */
+export interface NewRoutineAdvanced extends NewRoutine {
+  failureDeliver: string | null;
+  timezone: string;
+  catchUp: boolean | null;
+  graceMinutes: number | null;
+  model: string;
+  provider: string;
+  /** Other jobs whose output the new routine reads (copied from a source routine; "self" is continuity). */
+  contextFrom?: string[];
+  /** A source routine's toolset allowlist (`[]` = no tools); null/undefined leaves it unrestricted. */
+  enabledToolsets?: string[] | null;
+}
+
+/** Whether a new routine needs HTTP create: anything `cron.manage add` cannot carry (continuity can). */
+export function needsHttpCreate(r: NewRoutineAdvanced): boolean {
+  return !!r.failureDeliver?.trim() || !!r.timezone.trim() || r.catchUp !== null
+    || r.graceMinutes !== null || !!r.model.trim() || !!r.provider.trim() || r.enabledToolsets != null
+    || (r.contextFrom ?? []).some((ref) => ref.trim() && ref.trim().toLowerCase() !== 'self');
+}
+
+/** The CronJobCreate JSON body (failure_deliver is not part of it; it goes through PUT afterwards). */
+export function newRoutinePayload(r: NewRoutineAdvanced): Record<string, unknown> {
+  const others = (r.contextFrom ?? []).map((ref) => ref.trim()).filter((ref) => ref && ref.toLowerCase() !== 'self');
+  const refs = [...new Set([...others, ...(r.continuity ? ['self'] : [])])];
+  const body: Record<string, unknown> = {
+    name: routineName(r.profile, r.title),
+    prompt: r.prompt.trim(),
+    schedule: r.schedule.trim(),
+    deliver: r.deliver.trim() || 'local',
+  };
+  if (r.repeat != null) body.repeat = r.repeat;
+  if (refs.length) body.context_from = refs;
+  const timezone = r.timezone.trim();
+  if (timezone) body.timezone = timezone;
+  if (r.catchUp !== null) body.catch_up = r.catchUp;
+  if (r.graceMinutes !== null) body.grace_minutes = r.graceMinutes;
+  const model = r.model.trim();
+  if (model) body.model = model;
+  const provider = r.provider.trim();
+  if (provider) body.provider = provider;
+  if (r.enabledToolsets != null) body.enabled_toolsets = r.enabledToolsets.map((p) => p.trim()).filter(Boolean);
+  return body;
+}
+
 // pause / resume / remove name the job in `name` (tui_gateway methods_tools.py: `jid = params.get("name")`)
 const target = (r: Routine) => ({ name: r.id, ...(r.profile ? { profile: r.profile } : {}) });
 
@@ -211,16 +279,47 @@ export class RoutineChanged extends Error {}
 export class RoutinePartlySaved extends Error {}
 /** 409: a run is in flight or another scheduler claimed it, the provider cannot force a paused job, or the profile runs elsewhere. */
 export class RoutineBusy extends Error {}
+/** The server predates paused creation (`GET /api/cron/jobs/paused/{draft}`): never fall back to an armed create. */
+export class PausedCreateUnsupported extends Error {}
+/** The server has no POST /api/cron/jobs create route for advanced settings. */
+export class CreateUnsupported extends Error {}
+/** A copy cannot carry the source's mode or constraint without widening what the routine may do. */
+export class CopyUnsupported extends Error {
+  constructor(public readonly reason: string) {
+    super(reason);
+  }
+}
+/** A create request may have written the routine (or its follow-up failed): do not create another one. */
+export class RoutineCreatePartial extends Error {
+  constructor(
+    public readonly stage: 'failure_deliver' | 'enabled_toolsets' | 'resume' | 'scheduler' | 'pause' | 'unconfirmed' | 'unknown',
+    public readonly job: { id?: string; profile?: string } = {},
+  ) {
+    super(stage);
+  }
+}
+/** 409 on paused creation: this draft may already be saved, or the profile runs elsewhere. */
+export class RoutinePausedConflict extends Error {}
 
 const statusOf = (e: unknown) => (e as { status?: number } | null)?.status;
 
-/** An HTTP call with the gateway's answers as the errors above; a transport failure (no status) is rethrown as is. */
-async function http<T>(client: RoutineClient, path: string, init?: RequestInit): Promise<T> {
+/** HTTP with only no-session mapped to HttpRequired; the caller decides what each status means. */
+async function httpRaw<T>(client: RoutineClient, path: string, init?: RequestInit): Promise<T> {
   if (client.getSnapshot().devAttach) throw new HttpRequired();
   try {
     return await client.requestJson<T>(path, init);
   } catch (e) {
     if (noHttp(e)) throw new HttpRequired();
+    throw e;
+  }
+}
+
+/** An HTTP call with the gateway's answers as the errors above; a transport failure (no status) is rethrown as is. */
+async function http<T>(client: RoutineClient, path: string, init?: RequestInit): Promise<T> {
+  try {
+    return await httpRaw<T>(client, path, init);
+  } catch (e) {
+    if (e instanceof HttpRequired) throw e;
     const status = statusOf(e);
     if (status === 404) throw new RoutineGone();
     if (status === 409) throw new RoutineBusy();
@@ -246,7 +345,7 @@ const rows = (raw: unknown, profile: string) =>
 async function owned(client: RoutineClient, r: Routine): Promise<Routine> {
   const profile = ownerOf(r);
   const fresh = rows(await http<unknown>(client, `/api/cron/jobs${q(profile)}`), profile).find((x) => x?.id === r.id);
-  if (!fresh) throw new RoutineGone();
+  if (!fresh || fresh.profile !== profile) throw new RoutineGone();
   return fresh;
 }
 
@@ -294,6 +393,18 @@ const opt = (v: string) => v.trim() || null;
 export function isCronSchedule(s: string): boolean {
   const f = s.trim().split(/\s+/);
   return f.length >= 5 && !/^(every|in|once)$/i.test(f[0]) && f.slice(0, 5).every((x) => /^[A-Za-z\d*\-,/]+$/.test(x));
+}
+
+/** Whether the form offers a run limit: recurring schedules and advanced cron expressions (not one-offs / free text). */
+export function repeatableSchedule(freq: Freq, schedule: string): boolean {
+  return freq !== 'once' && (freq !== 'advanced' || isCronSchedule(schedule));
+}
+
+/** Keep only chat / inbox / local targets when the assignee changes: external platforms must be picked again. */
+export function keepInternalDelivery(v: string | null, fallback: string | null = null): string | null {
+  const parts = (v ?? '').split(',').map((p) => p.trim())
+    .filter((p) => p && (p === 'inbox' || p === 'local' || p.startsWith('bot-chat')));
+  return parts.length ? parts.join(',') : fallback;
 }
 
 /**
@@ -354,7 +465,7 @@ function derivedLimit(base: Routine, kind: string | null): number | null | undef
 /** The settings an edit could overwrite (not run bookkeeping such as next / last run or the completed count). */
 const editKey = (r: Routine) =>
   JSON.stringify([r.bot, r.title, r.prompt, r.schedule, r.runAt, parts(r.deliver), failParts(r.failureDeliver), r.repeat?.times ?? null,
-    r.contextFrom, r.timezone, r.catchUp, r.graceMinutes, r.model, r.provider]);
+    r.contextFrom, r.timezone, r.catchUp, r.graceMinutes, r.model, r.provider, toolsetKey(r.enabledToolsets)]);
 
 /** Whether two reads of a job have the same settings (an edit form's base is still current). */
 export const sameSettings = (a: Routine, b: Routine) => editKey(a) === editKey(b);
@@ -380,6 +491,185 @@ export async function updateRoutine(client: RoutineClient, base: Routine, edit: 
   let job = await put(split ? rest : updates);
   if (split) job = await put({ repeat }).catch(() => { throw new RoutinePartlySaved(); });
   return rows([job], profile)[0] ?? fresh;
+}
+
+// ---------------------------------------------------------------- creating advanced options and paused copies
+
+export interface CreatedRoutine {
+  id: string;
+  profile: string;
+}
+
+const isStopped = (r: Routine) => r.enabled === false && r.state === 'paused' && r.nextRunAt === null && !r.live;
+
+/** `GET /api/cron/jobs/paused/{draft}`: the target the server will write, before any armed fallback could happen. */
+async function pausedTargetOf(client: RoutineClient, draftId: string, profile: string): Promise<{ install: string; profile: string }> {
+  let raw: unknown;
+  try {
+    raw = await httpRaw(client, `/api/cron/jobs/paused/${encodeURIComponent(draftId)}${q(profile)}`);
+  } catch (e) {
+    if (e instanceof HttpRequired) throw e;
+    const status = statusOf(e);
+    if (status === 404 || status === 405) throw new PausedCreateUnsupported();
+    throw e;
+  }
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  const install = text(o?.install_id);
+  const targetProfile = text(o?.profile);
+  if (!install || targetProfile !== profile) throw new PausedCreateUnsupported();
+  return { install, profile: targetProfile };
+}
+
+/** The paused-create response must prove the routine is saved paused, in the target profile, with no armed slot. */
+function confirmedPaused(raw: unknown, profile: string): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const j = raw as Record<string, unknown>;
+  return !!text(j.id) && text(j.profile) === profile && j.state === 'paused' && j.enabled === false
+    && j.next_run_at === null && !j.live_execution;
+}
+
+/**
+ * The one safe way to create a new routine paused: preflight the target, POST with expected_install/profile and
+ * `paused: true`, prove the answer is paused in that profile and that `enabled_toolsets` survived. A server without
+ * the route never falls back to ordinary creation, which could arm the job before its follow-up settings exist.
+ */
+async function createPaused(client: RoutineClient, r: NewRoutineAdvanced, draftId: string): Promise<Routine> {
+  const target = await pausedTargetOf(client, draftId, r.profile);
+  const path = `/api/cron/jobs/paused/${encodeURIComponent(draftId)}${q(r.profile)}`
+    + `&expected_install=${encodeURIComponent(target.install)}&expected_profile=${encodeURIComponent(target.profile)}`;
+  let raw: unknown;
+  try {
+    raw = await httpRaw(client, path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...newRoutinePayload(r), paused: true }),
+    });
+  } catch (e) {
+    if (e instanceof HttpRequired) throw e;
+    const status = statusOf(e);
+    if (status === 404 || status === 405) throw new PausedCreateUnsupported();
+    if (status === 400 || status === 422) throw new CronRefused('');
+    if (status === 409) throw new RoutinePausedConflict();
+    if (status === 424) throw new RoutineCreatePartial('scheduler', { profile: target.profile });
+    if (status === undefined || status >= 500) throw new RoutineCreatePartial('unknown', { profile: target.profile });
+    throw e;
+  }
+  if (!confirmedPaused(raw, target.profile)) {
+    const id = text((raw as Record<string, unknown> | null)?.id) ?? undefined;
+    throw new RoutineCreatePartial('unconfirmed', { id, profile: target.profile });
+  }
+  const created = rows([raw], target.profile)[0];
+  if (!created) throw new RoutineCreatePartial('unconfirmed', { profile: target.profile });
+  if (!sameToolsets(created.enabledToolsets, r.enabledToolsets)) {
+    throw new RoutineCreatePartial('enabled_toolsets', { id: created.id, profile: target.profile });
+  }
+  return created;
+}
+
+/** The failure target is not in CronJobCreate: set it only after proving the paused job in its owner's list. */
+async function applyFailureDeliver(client: RoutineClient, created: Routine, failureDeliver: string | null): Promise<Routine> {
+  const target = (failureDeliver ?? '').trim();
+  if (!target) return created;
+  const profile = ownerOf(created);
+  try {
+    const fresh = await owned(client, created);
+    if (!isStopped(fresh) || !sameSettings(created, fresh)) throw new Error('paused draft changed');
+    const job = await http<unknown>(client, jobPath(created.id, profile), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: { failure_deliver: target } }),
+    });
+    const updated = rows([job], profile)[0];
+    if (!updated || updated.id !== created.id || !confirmedPaused(job, profile) || !sameToolsets(updated.enabledToolsets, created.enabledToolsets)
+      || failParts(updated.failureDeliver) !== failParts(target)) throw new Error('unverified');
+    return updated;
+  } catch {
+    throw new RoutineCreatePartial('failure_deliver', { id: created.id, profile });
+  }
+}
+
+/** Only after failure_deliver is proven saved does a new routine resume, through the existing toggle path. */
+async function resumeCreated(client: RoutineClient, created: Routine, profile: string): Promise<Routine> {
+  let res: CronManageResult;
+  try {
+    res = await setRoutineEnabled(client, created, true);
+  } catch {
+    throw new RoutineCreatePartial('resume', { id: created.id, profile });
+  }
+  const row = res.job && typeof res.job === 'object' ? rows([res.job], profile)[0] : null;
+  if (row && (row.id !== created.id || row.profile !== profile || !row.enabled)) {
+    throw new RoutineCreatePartial('resume', { id: created.id, profile });
+  }
+  return { ...created, enabled: true, state: row?.state ?? 'scheduled', nextRunAt: row?.nextRunAt ?? created.nextRunAt };
+}
+
+/** Create with advanced settings through POST /api/cron/jobs (cron.manage add cannot carry them). */
+export async function createRoutineAdvanced(client: RoutineClient, r: NewRoutineAdvanced, draftId?: string): Promise<Routine> {
+  if ((r.failureDeliver ?? '').trim()) {
+    // failure_deliver is not part of CronJobCreate: never arm a job whose failure target is not saved yet
+    const created = await createPaused(client, r, draftId ?? globalThis.crypto.randomUUID());
+    const updated = await applyFailureDeliver(client, created, r.failureDeliver);
+    return resumeCreated(client, updated, updated.profile ?? r.profile);
+  }
+  const profile = r.profile;
+  let raw: unknown;
+  try {
+    raw = await httpRaw(client, `/api/cron/jobs${q(profile)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newRoutinePayload(r)),
+    });
+  } catch (e) {
+    if (e instanceof HttpRequired) throw e;
+    const status = statusOf(e);
+    if (status === 400 || status === 422) throw new CronRefused('');
+    if (status === 404 || status === 405) throw new CreateUnsupported();
+    if (status === 409) throw new RoutineBusy();
+    if (status === 424) throw new RoutineCreatePartial('scheduler', { profile });
+    if (status === undefined || status >= 500) throw new RoutineCreatePartial('unknown', { profile });
+    throw e;
+  }
+  const created = rows([raw], profile)[0];
+  if (!created) {
+    const id = text((raw as Record<string, unknown> | null)?.id) ?? undefined;
+    throw new RoutineCreatePartial('unknown', { id, profile });
+  }
+  return created;
+}
+
+/** Demo has no HTTP create: the existing RPC creates the copy, then pause (never a scheduled duplicate). */
+async function duplicateViaRpc(client: RoutineClient, r: NewRoutineAdvanced): Promise<CreatedRoutine> {
+  const made = await createRoutine(client, {
+    profile: r.profile, title: r.title, prompt: r.prompt, schedule: r.schedule.trim(), repeat: r.repeat,
+    deliver: r.deliver.trim() || 'local', continuity: r.continuity,
+  });
+  const id = text(made.job_id) ?? text(made.job?.job_id);
+  if (!id) throw new RoutineCreatePartial('unconfirmed', { profile: r.profile });
+  let paused: CronManageResult;
+  try {
+    paused = await manage(client, { action: 'pause', name: id, profile: r.profile });
+  } catch {
+    throw new RoutineCreatePartial('pause', { id, profile: r.profile });
+  }
+  if (paused.job?.enabled !== false || paused.job.state !== 'paused' || paused.job.job_id !== id) {
+    throw new RoutineCreatePartial('unconfirmed', { id, profile: r.profile });
+  }
+  return { id, profile: r.profile };
+}
+
+/**
+ * Duplicate as a new routine that is guaranteed paused. On a real server that is the separate paused-create route:
+ * preflight the target, POST with expected_install/profile and `paused: true`, and confirm the paused answer and
+ * preserved allowlist. A server without the route never falls back to ordinary creation, which could arm it.
+ */
+export async function duplicateRoutine(
+  client: RoutineClient, r: NewRoutineAdvanced, draftId: string, source?: Routine,
+): Promise<CreatedRoutine> {
+  const blocked = source?.copyBlocked;
+  if (blocked) throw new CopyUnsupported(blocked);
+  const spec: NewRoutineAdvanced = source ? { ...r, enabledToolsets: source.enabledToolsets } : r;
+  if (client.getSnapshot().demo) {
+    if (spec.enabledToolsets != null) throw new CopyUnsupported('ツールの制限');
+    return duplicateViaRpc(client, spec);
+  }
+  const created = await createPaused(client, spec, draftId);
+  await applyFailureDeliver(client, created, spec.failureDeliver);
+  return { id: created.id, profile: created.profile ?? spec.profile };
 }
 
 /**

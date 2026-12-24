@@ -2,6 +2,7 @@
 import React from 'react';
 import type { LucideIcon } from 'lucide-react-native';
 import CalendarClock from 'lucide-react-native/icons/calendar-clock';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import History from 'lucide-react-native/icons/history';
 import Inbox from 'lucide-react-native/icons/inbox';
 import MessageCircleQuestion from 'lucide-react-native/icons/message-circle-question';
@@ -13,6 +14,7 @@ import { useTheme } from '../../theme';
 
 const EXTRA = {
   'calendar-clock': CalendarClock,
+  'chevron-left': ChevronLeft,
   history: History,
   inbox: Inbox,
   'message-circle-question': MessageCircleQuestion,

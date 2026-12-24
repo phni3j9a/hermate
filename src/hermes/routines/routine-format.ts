@@ -8,6 +8,9 @@
 export const BOT_TAG_RE = /^\[bot:([a-z0-9][a-z0-9_-]*)\]\s*/i;
 export const UNTITLED = '名前のないルーティン';
 
+/** A cron id is unique within its owning profile, not across the Today tab. */
+export const routineKey = (r: { id: string; profile: string | null }) => `${r.profile ?? ''}\n${r.id}`;
+
 export function routineName(profile: string, title: string): string {
   return `[bot:${profile}] ${title.trim()}`;
 }
@@ -85,6 +88,8 @@ export interface ScheduleDraft {
   freq: Freq;
   hour: number;
   minute: number;
+  /** hourly: the minute of a `m * * * *` schedule; null keeps the legacy `every 1h` shape. */
+  hourlyMinute: number | null;
   /** cron day numbers, 0 = Sunday … 6 = Saturday */
   weekdays: number[];
   monthday: number;
@@ -97,8 +102,11 @@ export interface ScheduleDraft {
 }
 
 export function defaultDraft(): ScheduleDraft {
-  return { freq: 'daily', hour: 9, minute: 0, weekdays: [1], monthday: 1, onceN: 30, onceUnit: 'm', intervalN: 2, intervalUnit: 'h', raw: '' };
+  return { freq: 'daily', hour: 9, minute: 0, hourlyMinute: null, weekdays: [1], monthday: 1, onceN: 30, onceUnit: 'm', intervalN: 2, intervalUnit: 'h', raw: '' };
 }
+
+/** The minutes a new hourly routine can pick (the hour stays `*` in its cron expression). */
+export const HOURLY_MINUTES = [0, 15, 30, 45] as const;
 
 const clampInt = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number.isFinite(n) ? n : lo)));
 const daysOf = (list: number[]) => [...new Set(list.map((d) => clampInt(d, 0, 6)))];
@@ -120,7 +128,8 @@ export function composeSchedule(d: ScheduleDraft): string {
     case 'once':
       return `in ${clampInt(d.onceN, 1, 9999)}${d.onceUnit}`;
     case 'hourly':
-      return 'every 1h';
+      // existing `every 1h` drafts keep their shape; a new pick is a minute cron expression
+      return d.hourlyMinute === null ? 'every 1h' : `${clampInt(d.hourlyMinute, 0, 59)} * * * *`;
     case 'daily':
       return `${m} ${h} * * *`;
     case 'weekdays':
@@ -142,7 +151,7 @@ export function draftSummary(d: ScheduleDraft, repeat: number | null = null): st
   const days = daysOf(d.weekdays);
   const base = {
     once: `${clampInt(d.onceN, 1, 9999)} ${UNIT_WORD[d.onceUnit]}後に 1 回だけ実行します`,
-    hourly: '1 時間ごとに実行します',
+    hourly: d.hourlyMinute === null ? '1 時間ごとに実行します' : `毎時 ${clampInt(d.hourlyMinute, 0, 59)} 分に実行します`,
     daily: `毎日 ${t} に実行します`,
     weekdays: `月曜〜金曜の ${t} に実行します`,
     weekly: `毎週${dayWords(days.length ? days : [1])}曜の ${t} に実行します`,
@@ -174,7 +183,12 @@ export function draftFromSchedule(schedule: string): ScheduleDraft {
   const s = schedule.trim();
   const base = defaultDraft();
   const tries: ScheduleDraft[] = [];
-  const [m, h, dom, , dow] = s.split(/\s+/);
+  const [m, h, dom, mon, dow] = s.split(/\s+/);
+  // `m * * * *` is the picker's hourly form (new routines); `every 1h` stays the legacy hourly form
+  if (INT.test(m ?? '') && h === '*' && dom === '*' && mon === '*' && dow === '*') {
+    const minute = Number(m);
+    if (minute >= 0 && minute <= 59) tries.push({ ...base, freq: 'hourly', hourlyMinute: minute });
+  }
   if (INT.test(m ?? '') && INT.test(h ?? '')) {
     const t = { ...base, minute: Number(m), hour: Number(h) };
     tries.push({ ...t, freq: 'daily' }, { ...t, freq: 'weekdays' });
@@ -310,7 +324,7 @@ export type LastResult = RunStatus | 'none';
 
 export const STATUS_WORD: Record<RunStatus, string> = {
   ok: '成功',
-  half: '実行済み · 配信に失敗',
+  half: '送信できなかった実行',
   error: '失敗',
   running: '実行中',
 };
@@ -319,7 +333,7 @@ export const STATUS_WORD: Record<RunStatus, string> = {
 export function lastResult(lastStatus: string | null | undefined, lastRunAt: number | null): LastResult {
   const s = (lastStatus ?? '').trim();
   if (!s) return lastRunAt ? 'ok' : 'none';
-  return s === 'ok' ? 'ok' : s === 'delivery_failed' ? 'half' : 'error';
+  return s === 'ok' || s === 'delivery_queued' ? 'ok' : s === 'delivery_failed' ? 'half' : 'error';
 }
 
 export interface RunRow {
@@ -336,44 +350,60 @@ export interface RunRow {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
-const FAILED_TITLE = /^(FAILED|MISSED|CANCELLED)\b(?:\s*·\s*(.*))?/;
+const FAILED_TITLE = /^(FAILED|ERROR|MISSED|CANCELLED|DELIVERY FAILED)\b(?:\s*·\s*(.*))?/;
+
+/** A failed delivery is different from a failed execution, even if its failure notice also failed. */
+function outcomeOf(raw: unknown): RunStatus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { status, delivery_outcome } = raw as { status?: unknown; delivery_outcome?: unknown };
+  if (status === 'completed') return delivery_outcome === 'failed' ? 'half' : 'ok';
+  if (status === 'failed' || status === 'cancelled' || status === 'missed') return 'error';
+  return null;
+}
 
 /**
- * `GET /api/cron/jobs/{id}/runs` rows (sessions in /api/sessions shape, newest first) as run rows. The rows carry
- * no delivery result, so the job's own `last_status` marks the newest finished run (delivery_failed → half).
+ * `GET /api/cron/jobs/{id}/runs` rows (sessions in /api/sessions shape, newest first) as run rows. A row's
+ * `execution_outcome` (newer servers) decides its result and is never overridden by the job's `last_status`;
+ * older rows keep the title / `end_reason` / scheduler heuristics, with `last_status` marking the newest finished
+ * run (delivery_failed → half).
  */
 export function normalizeRuns(raw: unknown, job?: { lastStatus?: string | null }): RunRow[] {
   const list = Array.isArray(raw) ? raw : Array.isArray((raw as { runs?: unknown })?.runs) ? (raw as { runs: unknown[] }).runs : [];
-  const rows = list
+  const resolved = list
     .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string')
-    .map((r): RunRow => {
+    .map((r): { row: RunRow; fromOutcome: boolean } => {
       const id = r.id as string;
       const started = num(r.started_at) ?? num(r.last_active) ?? 0;
       const ended = num(r.ended_at);
       const failed = FAILED_TITLE.exec(str(r.title).trim());
       // `is_active` is only activity within 300 s; the scheduler still holding the run is the real answer
       const owned = typeof r.scheduler_owned === 'boolean' ? r.scheduler_owned : r.is_active === true;
-      const status: RunStatus = failed
-        ? 'error'
-        : ended === null
-          ? owned ? 'running' : 'error' // never closed and nobody runs it: the run died
-          : /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok';
+      const fromOutcome = outcomeOf(r.execution_outcome);
+      let status = fromOutcome;
+      if (!status) {
+        if (failed) status = failed[1] === 'DELIVERY FAILED' ? 'half' : 'error';
+        else if (ended === null) status = owned ? 'running' : 'error';
+        else status = /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok';
+      }
       const script = str(r.source) === 'cron_output' || id.startsWith('cron_output:');
       return {
-        id,
-        sessionId: script ? null : id,
-        startedAt: started * 1000,
-        endedAt: ended === null ? null : ended * 1000,
-        status,
-        reason: failed?.[2]?.trim() || null,
-        preview: str(r.preview).trim(),
+        row: {
+          id,
+          sessionId: script ? null : id,
+          startedAt: started * 1000,
+          endedAt: ended === null ? null : ended * 1000,
+          status,
+          reason: (status === 'error' || status === 'half') ? failed?.[2]?.trim() || null : null,
+          preview: str(r.preview).trim(),
+        },
+        fromOutcome: fromOutcome !== null,
       };
     })
-    .sort((a, b) => b.startedAt - a.startedAt);
-  const newest = rows.find((r) => r.status !== 'running');
+    .sort((a, b) => b.row.startedAt - a.row.startedAt);
+  const newest = resolved.find((r) => r.row.status !== 'running');
   const last = lastResult(job?.lastStatus, null);
-  if (newest && newest.status === 'ok' && (last === 'half' || last === 'error')) newest.status = last;
-  return rows;
+  if (newest && !newest.fromOutcome && newest.row.status === 'ok' && (last === 'half' || last === 'error')) newest.row.status = last;
+  return resolved.map((r) => r.row);
 }
 
 /** 42 秒 / 3 分 12 秒 / 1 時間 5 分; — when the run has no length (still running, or a script-only output). */
@@ -385,23 +415,44 @@ export function durationLabel(run: Pick<RunRow, 'startedAt' | 'endedAt'>): strin
   return `${Math.floor(s / 3600)} 時間 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
+/** Scheduled slots have minute precision, not an execution id. Never guess between runs or open a neighbour. */
+export function findRunForFocus(runs: readonly RunRow[], focusAt: number, previous = false): RunRow | null {
+  const minute = Math.floor(focusAt / 60_000);
+  const matches = runs.filter((run) => {
+    const at = previous ? run.endedAt ?? run.startedAt : run.startedAt;
+    return Math.floor(at / 60_000) === minute;
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export type RunGroupName = '今週' | '先週' | 'それ以前';
+export type TodayRunGroupName = '今日' | '今週' | 'それ以前';
 
 /** Monday 0:00 of `now`'s week, `weeksBack` weeks earlier (local time; Date arithmetic keeps midnight across DST). */
 export function startOfWeek(now: Date, weeksBack = 0): number {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) - 7 * weeksBack).getTime();
 }
 
-/** 今週 / 先週 / それ以前 (weeks start on Monday), newest first; empty groups are left out. */
-export function groupRuns<T extends { startedAt: number }>(rows: T[], now = new Date()): { name: RunGroupName; runs: T[] }[] {
-  const week = startOfWeek(now);
-  const prev = startOfWeek(now, 1);
-  const name = (t: number): RunGroupName => (t >= week ? '今週' : t >= prev ? '先週' : 'それ以前');
-  const groups: { name: RunGroupName; runs: T[] }[] = [];
+function groupBy<T extends { startedAt: number }, N extends string>(rows: T[], name: (t: number) => N): { name: N; runs: T[] }[] {
+  const groups: { name: N; runs: T[] }[] = [];
   for (const row of [...rows].sort((a, b) => b.startedAt - a.startedAt)) {
     const n = name(row.startedAt);
     const g = groups.find((x) => x.name === n) ?? groups[groups.push({ name: n, runs: [] }) - 1];
     g.runs.push(row);
   }
   return groups;
+}
+
+/** 今週 / 先週 / それ以前 (weeks start on Monday), newest first; empty groups are left out. */
+export function groupRuns<T extends { startedAt: number }>(rows: T[], now = new Date()): { name: RunGroupName; runs: T[] }[] {
+  const week = startOfWeek(now);
+  const prev = startOfWeek(now, 1);
+  return groupBy(rows, (t): RunGroupName => (t >= week ? '今週' : t >= prev ? '先週' : 'それ以前'));
+}
+
+/** 今日 / 今週 / それ以前 (today = the device's calendar day, weeks start on Monday), newest first; empty groups are left out. */
+export function groupRunsToday<T extends { startedAt: number }>(rows: T[], now = new Date()): { name: TodayRunGroupName; runs: T[] }[] {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const week = startOfWeek(now);
+  return groupBy(rows, (t): TodayRunGroupName => (t >= today ? '今日' : t >= week ? '今週' : 'それ以前'));
 }
