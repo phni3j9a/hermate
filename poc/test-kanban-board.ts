@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { DEFAULT_WORKFLOW, allowedTargets, canMove, normalizeWorkflow } from '../src/hermes/kanban/workflow';
 import {
-  BOARD_COLUMNS, BOARD_DROP_HEIGHT, boardColumnForStage, boardColumnIndexAtOffset, boardColumnOffsetFor,
+  BOARD_COLUMNS, BOARD_DROP_HEIGHT, boardColumnForStage,
   boardColumnSelectAllLabel, boardColumnTasks, boardColumnWidthFor, boardDropBandGeometry, boardDropPlan,
   boardDropPlans, boardDropSummary, boardMoveResultMessage, boardStageNeedsInput, boardStagesForColumn,
   buildBoardColumns, dropColumnIndexAt, moveDestinationNote,
@@ -78,10 +78,10 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(columns[2]!.sections.find((s) => s.stage === 'mystery')!.help, '');
 
   // Hints: run counts only visible running cards; subtitles keep stage help.
-  assert.equal(columns[0]!.hint, '返信すると再開します');
+  assert.equal(columns[0]!.hint, '確認や返信を待っています');
   assert.equal(columns[1]!.hint, '1件のワーカーが動いています');
   assert.equal(columns[2]!.hint, '順番待ちです');
-  assert.equal(columns[3]!.hint, '直近1週間に完了');
+  assert.equal(columns[3]!.hint, '終了したタスクです');
   assert.match(columns[1]!.sections[1]!.help, /レビュー/);
   assert.equal(columns[1]!.sections[1]!.label, 'レビュー');
 
@@ -92,7 +92,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
 
   // Only review (no running) falls back to the base run hint.
   const reviewOnly = buildBoardColumns([task({ id: 'r', title: 'R', status: 'review' })], DEFAULT_WORKFLOW);
-  assert.equal(reviewOnly[1]!.hint, '実行中です');
+  assert.equal(reviewOnly[1]!.hint, 'レビュー担当が確認中です');
   assert.equal(reviewOnly[1]!.count, 1);
 
   // Empty hints differ for search/filter vs a genuinely empty board.
@@ -320,7 +320,7 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(review.done.inputTarget, 'done');
   assert.equal(review.run.enabled, false);
   assert.equal(review.wait.enabled, false);
-  assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'review', 'todo'), '先行タスクがなければ Ready に戻ります');
+  assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'review', 'todo'), '未完了の先行タスクがなければ Ready に戻ります');
   assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'review', 'ready'), null);
   assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'todo', 'todo'), null);
   assert.equal(moveDestinationNote(DEFAULT_WORKFLOW, 'ready', 'todo'), null);
@@ -395,6 +395,11 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(customDone.wait.enabled, false);
   assert.equal(customDone.done.enabled, false);
   assert.deepEqual(customDone.todo.pickTargets, ['triage', 'custom']);
+  assert.deepEqual(allowedTargets(custom, 'triage'), ['custom'], 'tap never offers the current stage');
+  assert.match(customPlans.run.reason!, /順番に自動で開始/);
+  const inherited = normalizeWorkflow({columns: [{ key: 'constructor' }, { key: 'ready' }], manual: {}});
+  assert.deepEqual(allowedTargets(inherited, 'constructor'), []);
+  assert.equal(canMove(inherited, 'constructor', 'ready'), false);
   // Same-stage is never a move even if manual lists it.
   assert.deepEqual(boardDropPlans(task({ id: 't', title: 'T', status: 'triage' }), custom).todo.targets, []);
 
@@ -448,15 +453,6 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(boardColumnWidthFor(NaN), 359);
   assert.equal(boardColumnWidthFor(768), 640);
   assert.equal(boardColumnWidthFor(100), 220);
-  assert.equal(boardColumnOffsetFor(0, 359), 0);
-  assert.equal(boardColumnOffsetFor(2, 359), 742);
-  assert.equal(boardColumnOffsetFor(2, 359, 10), 738);
-  assert.equal(boardColumnIndexAtOffset(0, 359, 4), 0);
-  assert.equal(boardColumnIndexAtOffset(371 * 2, 359, 4), 2);
-  assert.equal(boardColumnIndexAtOffset(99999, 359, 4), 3);
-  assert.equal(boardColumnIndexAtOffset(-30, 359, 4), 0);
-  assert.equal(boardColumnIndexAtOffset(300, 359, 0), 0);
-
   const geo = boardDropBandGeometry(393, 800, 106);
   assert.equal(geo.left, 18);
   assert.equal(geo.cellWidth, (393 - 48) / 4);
@@ -465,15 +461,13 @@ for (const stage of ['ready', 'todo', 'triage', 'running', 'review', 'archive'])
   assert.equal(geo.top, 800 - 106 - BOARD_DROP_HEIGHT);
   const stride = geo.cellWidth + geo.gap;
   for (let i = 0; i < 4; i++) {
-    assert.equal(dropColumnIndexAt(geo.left + i * stride + geo.cellWidth / 2, geo), i);
+    assert.equal(dropColumnIndexAt(geo.left + i * stride + geo.cellWidth / 2, geo.top + 20, geo), i);
   }
-  assert.equal(dropColumnIndexAt(-100, geo), 0);
-  assert.equal(dropColumnIndexAt(0, geo), 0);
-  assert.equal(dropColumnIndexAt(9999, geo), 3);
-  assert.equal(dropColumnIndexAt(geo.left + geo.cellWidth + geo.gap / 2, geo), 0, 'the gap stays with the preceding cell');
-  assert.equal(dropColumnIndexAt(geo.left + stride + 0.01, geo), 1);
-  assert.equal(dropColumnIndexAt(100, { left: 0, cellWidth: 0, gap: 0 }), 0);
-  assert.equal(dropColumnIndexAt(100, geo, 0), 0);
+  assert.equal(dropColumnIndexAt(0, geo.top, geo), -1);
+  assert.equal(dropColumnIndexAt(394, geo.top, geo), -1);
+  assert.equal(dropColumnIndexAt(100, geo.top - 1, geo), -1);
+  assert.equal(dropColumnIndexAt(100, geo.top + geo.height, geo), -1, 'the tab dock is outside the drop strip');
+  assert.equal(dropColumnIndexAt(NaN, geo.top, geo), -1);
 }
 
 console.log('kanban board logic OK');

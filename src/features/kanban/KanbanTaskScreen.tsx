@@ -7,7 +7,7 @@
 // the parsed reason + blockers and refetch; every write nudges the dispatcher.
 import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, Text, type TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, BottomSheet, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
@@ -115,7 +115,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
   const [heartbeatReclaimBusy, setHeartbeatReclaimBusy] = useState(false);
   const heartbeatReclaimBusyRef = useRef(false);
   const offsets = useRef({ slab: 0, comments: 0, composer: 0 });
-  const replyRef = useRef<import('react-native').TextInput>(null);
+  const replyRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const readOnly = guardReadOnly || !kanbanWritable(snap);

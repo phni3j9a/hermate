@@ -2,9 +2,9 @@
 // removable filter chips / selection strip, peek-paging horizontal column swipe,
 // stage hints + subheadings, paper cards, and the RNGH long-press drag with a
 // following ghost + four-column drop band (enabled/disabled, hover, refusal copy).
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FlatList, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  FlatList, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View, useWindowDimensions,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, {
@@ -17,10 +17,10 @@ import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useBot } from '../bots/use-bot';
 import { BoardCard, BoardCardSurface, type CardDragStartInfo } from './BoardCard';
-import { pillScrollX } from './kanban-logic';
+import { KANBAN_COLUMN_GAP, columnIndexAtOffset, columnOffsetFor, pillScrollX } from './kanban-logic';
 import {
-  BOARD_COLUMNS, BOARD_COLUMN_GAP, BOARD_COLUMN_SIDE_PAD, BOARD_DROP_HEIGHT, BOARD_DROP_HOVER_SLOP,
-  BOARD_PEEK_TOP, boardColumnIndexAtOffset, boardColumnOffsetFor, boardColumnSelectAllLabel,
+  BOARD_COLUMNS, BOARD_DROP_GAP, BOARD_DROP_HEIGHT, BOARD_DROP_MARGIN, BOARD_DROP_PADDING,
+  BOARD_PEEK_TOP, boardColumnSelectAllLabel,
   boardColumnWidthFor, boardDropBandGeometry, boardDropPlans, boardDropSummary, dropColumnIndexAt,
   type BoardCardModel, type BoardColumnId, type BoardColumnModel, type BoardDropPlan, type BoardDropPlans,
 } from './kanban-board-logic';
@@ -135,7 +135,7 @@ export function KanbanBoard({
   useEffect(() => clearProgrammatic, [clearProgrammatic]);
 
   const scrollToColumn = useCallback((index: number, animated: boolean) => {
-    columnsRef.current?.scrollToOffset({ offset: boardColumnOffsetFor(index, colWidthRef.current), animated });
+    columnsRef.current?.scrollToOffset({ offset: columnOffsetFor(index, colWidthRef.current), animated });
   }, []);
 
   const goToColumn = useCallback((index: number) => {
@@ -169,7 +169,7 @@ export function KanbanBoard({
   }, [colWidth, scrollToColumn]);
 
   const updateIndexFromOffset = useCallback((x: number) => {
-    const index = boardColumnIndexAtOffset(x, colWidthRef.current, columnCountRef.current);
+    const index = columnIndexAtOffset(x, colWidthRef.current, columnCountRef.current);
     if (index !== activeIndexRef.current) {
       swipeUpdateRef.current = true;
       onActiveIndexRef.current(index);
@@ -239,8 +239,8 @@ export function KanbanBoard({
   const updateDragPosition = useCallback((fingerX: number, fingerY: number, state: DragState) => {
     const { width, height } = rootSizeRef.current;
     const geometry = boardDropBandGeometry(width, height, bottomOffsetRef.current);
-    const over = fingerY >= geometry.top - BOARD_DROP_HOVER_SLOP;
-    const index = over ? dropColumnIndexAt(fingerX, geometry) : -1;
+    const index = dropColumnIndexAt(fingerX, fingerY, geometry);
+    const over = index >= 0;
     if (index !== hoverIndexRef.current) {
       hoverIndexRef.current = index;
       setHoverIndex(index);
@@ -310,8 +310,7 @@ export function KanbanBoard({
     const localX = fingerX - origin.x;
     const localY = fingerY - origin.y;
     const geometry = boardDropBandGeometry(width, height, bottomOffsetRef.current);
-    const over = !canceled && localY >= geometry.top - BOARD_DROP_HOVER_SLOP;
-    const index = over ? dropColumnIndexAt(localX, geometry) : -1;
+    const index = canceled ? -1 : dropColumnIndexAt(localX, localY, geometry);
     const plan = index >= 0 ? state.plans[BOARD_COLUMNS[index]!.id] : null;
     dragRef.current = null;
     hoverIndexRef.current = -1;
@@ -331,6 +330,16 @@ export function KanbanBoard({
     scheduleDragClear(220);
   }, [ghostOpacity, returnGhost, scheduleDragClear]);
 
+  // Removing a card during live sync also removes its gesture handler.
+  useEffect(() => {
+    const current = dragRef.current;
+    if (!current) return;
+    const { id, status } = current.task;
+    const present = columns.some((column) => column.sections.some((section) =>
+      section.stage === status && section.cards.some((card) => card.task.id === id)));
+    if (!canWrite || selecting || !present) endDrag(current.task, 0, 0, true);
+  }, [columns, canWrite, selecting, endDrag]);
+
   // ---------------------------------------------------------------- derived render values
   const hoveredColumn = hoverIndex >= 0 ? BOARD_COLUMNS[hoverIndex] : null;
   const hoverPlan = drag && hoveredColumn ? drag.plans[hoveredColumn.id] : null;
@@ -338,13 +347,12 @@ export function KanbanBoard({
   const hotColor = agentColor(dropBot.meta.color ?? AGENT_PALETTE[0].light, theme.dark);
   const hotInk = theme.dark ? '#21252B' : '#383A42';
 
-  const cardHandlers = useMemo(() => ({
-    openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag,
-  }), [openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag]);
-
   const renderColumn = useCallback(({ item: column }: { item: BoardColumnModel }) => (
     <View style={{ width: colWidth, height: colHeight }}>
-      <ScrollView
+      <SectionList
+        sections={column.sections.map((section) => ({ ...section, key: section.stage, data: section.cards }))}
+        keyExtractor={(card) => card.task.id}
+        stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled
         style={{ flex: 1 }}
@@ -353,52 +361,48 @@ export function KanbanBoard({
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
         }
-      >
-        <Text style={{
-          paddingHorizontal: 6, paddingTop: 2, paddingBottom: 2,
-          ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2,
-        }}>
-          {column.hint}
-        </Text>
-        {column.sections.map((section, sectionIndex) => (
-          <View key={section.stage} style={{ marginTop: sectionIndex === 0 ? (column.showStageHeadings ? 8 : 6) : 22 }}>
-            {column.showStageHeadings ? (
-              <View style={{ paddingHorizontal: 6, paddingBottom: 2 }}>
-                <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
-                  {section.label}
-                </Text>
-                {section.help ? (
-                  <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
-                    {section.help}
-                  </Text>
-                ) : null}
-              </View>
+        ListHeaderComponent={
+          <Text style={{
+            paddingHorizontal: 6, paddingVertical: 2,
+            ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2,
+          }}>
+            {column.hint}
+          </Text>
+        }
+        renderSectionHeader={({ section }) => column.showStageHeadings ? (
+          <View style={{ paddingHorizontal: 6, paddingTop: 12, paddingBottom: 8 }}>
+            <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
+              {section.label}
+            </Text>
+            {section.help ? (
+              <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
+                {section.help}
+              </Text>
             ) : null}
-            <View style={{ gap: 14 }}>
-              {section.cards.map((card) => (
-                <BoardCard
-                  key={card.task.id}
-                  card={card}
-                  canWrite={canWrite}
-                  selecting={selecting}
-                  selected={selectedIds.has(card.task.id)}
-                  staleWorker={staleTaskIds?.has(card.task.id) ?? false}
-                  onOpen={cardHandlers.openTask}
-                  onOpenMove={cardHandlers.openMove}
-                  onToggleSelect={cardHandlers.toggleSelect}
-                  onDragStart={cardHandlers.startDrag}
-                  onDragMove={cardHandlers.moveDrag}
-                  onDragEnd={cardHandlers.endDrag}
-                />
-              ))}
-            </View>
           </View>
-        ))}
-      </ScrollView>
+        ) : null}
+        renderItem={({ item: card }) => (
+          <View style={{ paddingBottom: 14 }}>
+            <BoardCard
+              card={card}
+              canWrite={canWrite}
+              selecting={selecting}
+              selected={selectedIds.has(card.task.id)}
+              staleWorker={staleTaskIds?.has(card.task.id) ?? false}
+              onOpen={openTask}
+              onOpenMove={openMove}
+              onToggleSelect={toggleSelect}
+              onDragStart={startDrag}
+              onDragMove={moveDrag}
+              onDragEnd={endDrag}
+            />
+          </View>
+        )}
+      />
     </View>
   ), [
     colWidth, colHeight, bottomPad, refreshing, onRefresh, theme, canWrite, selecting,
-    selectedIds, staleTaskIds, cardHandlers,
+    selectedIds, staleTaskIds, openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag,
   ]);
 
   return (
@@ -407,6 +411,45 @@ export function KanbanBoard({
         {notices ? (
           <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 6 }}>{notices}</View>
         ) : null}
+        {selecting ? (
+          <View style={{
+            minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 6,
+            paddingHorizontal: 20, paddingTop: 2, paddingBottom: 2,
+          }}>
+            <Text accessibilityLiveRegion="polite"
+              style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+              {`${selectedCount}件を選択中`}
+            </Text>
+            <Tap accessibilityRole="button" accessibilityLabel={boardColumnSelectAllLabel(columnAllSelected)}
+              onPress={onToggleColumnSelect} style={{ height: 44, justifyContent: 'center' }}>
+              <View style={{ height: 32, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.fill, justifyContent: 'center' }}>
+                <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
+                  {boardColumnSelectAllLabel(columnAllSelected)}
+                </Text>
+              </View>
+            </Tap>
+          </View>
+        ) : chips.length ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ maxHeight: 48, flexGrow: 0 }}
+            contentContainerStyle={{ paddingHorizontal: 20, gap: 6, alignItems: 'center', paddingVertical: 2 }}
+          >
+            {chips.map((chip) => (
+              <Tap key={chip.key} accessibilityRole="button" accessibilityLabel={`${chip.label}の絞り込みを外す`}
+                onPress={chip.remove} style={{ height: 44, justifyContent: 'center' }}>
+                <View style={{ height: 32, paddingLeft: 12, paddingRight: 8, borderRadius: 16, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
+                    {chip.label}
+                  </Text>
+                  <AppIcon name="x" size={14} strokeWidth={2.6} color={theme.fg2} />
+                </View>
+              </Tap>
+            ))}
+          </ScrollView>
+        ) : null}
+
         <ScrollView
           ref={tabsRef}
           horizontal
@@ -442,7 +485,7 @@ export function KanbanBoard({
                 style={{ height: 48, justifyContent: 'center', opacity: on ? 1 : 0.74 }}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
-                  <Text style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: theme.fg }}>
+                  <Text style={{ ...fontStyle('800'), fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: theme.fg }}>
                     {column.name}
                   </Text>
                   <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 24, color: on ? theme.fg : theme.fg2 }}>
@@ -455,56 +498,17 @@ export function KanbanBoard({
         </ScrollView>
       </View>
 
-      {selecting ? (
-        <View style={{
-          minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 6,
-          paddingHorizontal: 20, paddingTop: 2, paddingBottom: 2,
-        }}>
-          <Text accessibilityLiveRegion="polite"
-            style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
-            {`${selectedCount}件を選択中`}
-          </Text>
-          <Tap accessibilityRole="button" accessibilityLabel={boardColumnSelectAllLabel(columnAllSelected)}
-            onPress={onToggleColumnSelect} style={{ height: 44, justifyContent: 'center' }}>
-            <View style={{ height: 32, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.fill, justifyContent: 'center' }}>
-              <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
-                {boardColumnSelectAllLabel(columnAllSelected)}
-              </Text>
-            </View>
-          </Tap>
-        </View>
-      ) : chips.length ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ maxHeight: 48, flexGrow: 0 }}
-          contentContainerStyle={{ paddingHorizontal: 20, gap: 6, alignItems: 'center', paddingVertical: 2 }}
-        >
-          {chips.map((chip) => (
-            <Tap key={chip.key} accessibilityRole="button" accessibilityLabel={`${chip.label}の絞り込みを外す`}
-              onPress={chip.remove} style={{ height: 44, justifyContent: 'center' }}>
-              <View style={{ height: 32, paddingLeft: 12, paddingRight: 8, borderRadius: 16, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
-                  {chip.label}
-                </Text>
-                <AppIcon name="x" size={14} strokeWidth={2.6} color={theme.fg2} />
-              </View>
-            </Tap>
-          ))}
-        </ScrollView>
-      ) : null}
-
       <FlatList
         ref={columnsRef}
-        data={columns as BoardColumnModel[]}
+        data={columns}
         keyExtractor={(column) => column.id}
         horizontal
         showsHorizontalScrollIndicator={false}
-        snapToInterval={colWidth + BOARD_COLUMN_GAP}
+        snapToInterval={colWidth + KANBAN_COLUMN_GAP}
         snapToAlignment="start"
         decelerationRate="fast"
         disableIntervalMomentum
-        contentContainerStyle={{ paddingHorizontal: BOARD_COLUMN_SIDE_PAD, gap: BOARD_COLUMN_GAP }}
+        contentContainerStyle={{ paddingHorizontal: Math.max(0, (window.width - colWidth) / 2), gap: KANBAN_COLUMN_GAP }}
         onScroll={onColumnsScroll}
         scrollEventThrottle={32}
         onScrollBeginDrag={clearProgrammatic}
@@ -515,8 +519,8 @@ export function KanbanBoard({
         }}
         style={{ flex: 1 }}
         getItemLayout={(_, index) => ({
-          length: colWidth + BOARD_COLUMN_GAP,
-          offset: boardColumnOffsetFor(index, colWidth),
+          length: colWidth + KANBAN_COLUMN_GAP,
+          offset: columnOffsetFor(index, colWidth),
           index,
         })}
         initialNumToRender={4}
@@ -544,9 +548,9 @@ export function KanbanBoard({
           </Animated.View>
 
           <View style={{
-            position: 'absolute', left: 12, right: 12, bottom: bottomOffset, height: BOARD_DROP_HEIGHT,
-            borderRadius: 34, backgroundColor: theme.inv, padding: 6, flexDirection: 'row', gap: 4,
-            boxShadow: theme.elev2, zIndex: 20,
+            position: 'absolute', left: BOARD_DROP_MARGIN, right: BOARD_DROP_MARGIN, bottom: bottomOffset, height: BOARD_DROP_HEIGHT,
+            borderRadius: 34, backgroundColor: theme.inv, padding: BOARD_DROP_PADDING, flexDirection: 'row', gap: BOARD_DROP_GAP,
+            boxShadow: theme.elev2, zIndex: 32,
           }}>
             {BOARD_COLUMNS.map((column, index) => {
               const plan = drag.plans[column.id];
@@ -570,7 +574,7 @@ export function KanbanBoard({
           {hoveredColumn && hoverPlan ? (
             <View style={{
               position: 'absolute', left: 16, right: 16, bottom: bottomOffset + BOARD_DROP_HEIGHT + 8,
-              alignItems: 'center', zIndex: 19,
+              alignItems: 'center', zIndex: 31,
             }}>
               <View style={{
                 maxWidth: '100%', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8,

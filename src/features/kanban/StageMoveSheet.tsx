@@ -89,6 +89,12 @@ export function StageMoveSheet({
 
   const run = async (target: string, move: KanbanStageMove) => {
     if (busyRef.current) return;
+    // A live refresh can revoke the transition while an input sheet is open.
+    if (!candidates.includes(target)) {
+      setChosen(null);
+      setError('この移動先は選べなくなりました。現在の段階を確認してください。');
+      return;
+    }
     busyRef.current = target;
     setBusy(target);
     setError(null);
@@ -165,7 +171,7 @@ export function StageMoveSheet({
       >
         <View style={{ gap: 12, paddingTop: 6, paddingBottom: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
-            <View style={{ height: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: theme.fill, justifyContent: 'center' }}>
+            <View style={{ flexShrink: 1, minHeight: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: theme.fill, justifyContent: 'center' }}>
               <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: theme.fg }}>
                 {`現在: ${stageLabel(task.status, workflow)}`}
               </Text>
@@ -225,7 +231,7 @@ export function StageMoveSheet({
                 <View style={{ marginTop: 8 }}>
                   <Note icon="info">
                     {fromReview && candidates.includes('todo')
-                      ? 'レビューから Todo に戻すと、先行タスクがなければ Ready になります。'
+                      ? 'レビューから Todo に戻すと、未完了の先行タスクがなければ Ready になります。'
                       : '移動先は、このタスクで許可されたステージだけです。'}
                   </Note>
                 </View>
@@ -252,7 +258,7 @@ export function StageMoveSheet({
                     <AppIcon name="info" size={17} strokeWidth={2} color={theme.fg2} />
                   </View>
                   <Text style={{ flex: 1, ...noteStyle }}>
-                    {`${chosenNote ?? '先行タスクがなければ Ready に戻ります'}。先行タスクが未完了なら Todo のままです。`}
+                    {`${chosenNote ?? '未完了の先行タスクがなければ Ready に戻ります'}。先行タスクが未完了なら Todo のままです。`}
                   </Text>
                 </View>
               ) : null}

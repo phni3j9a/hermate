@@ -27,7 +27,7 @@ export interface TaskCommentsProps {
   onChanged: () => Promise<void>;
   onWriteError: (error: unknown) => unknown;
   onToast: (message: string) => void;
-  inputRef: React.RefObject<TextInput | null>;
+  inputRef: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
   onComposerLayout: (y: number) => void;
 }
 

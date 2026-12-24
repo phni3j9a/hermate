@@ -9,6 +9,7 @@ import type { KanbanFilters } from '../../hermes/kanban/scope';
 import type { KanbanAssignee, KanbanProfile } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
 import { UNASSIGNED_FILTER } from './kanban-logic';
+import { assigneeProfileNames } from './kanban-phase3-logic';
 import { OptionChip, useAgentName } from './parts';
 
 export interface FilterSheetProps {
@@ -20,11 +21,9 @@ export interface FilterSheetProps {
   tenants: string[];
   onChange: (patch: Partial<KanbanFilters>) => void;
   onClear: () => void;
-  /** Local search text (controlled when provided). */
-  query?: string;
-  onChangeQuery?: (query: string) => void;
-  /** Matching cards after search + filters; omitted falls back to a plain close button. */
-  matchCount?: number;
+  query: string;
+  onChangeQuery: (query: string) => void;
+  matchCount: number;
 }
 
 export function FilterSheet({
@@ -34,25 +33,11 @@ export function FilterSheet({
   const { theme } = useTheme();
   const height = useWindowDimensions().height;
   const nameOf = useAgentName();
-  const [fallbackQuery, setFallbackQuery] = useState(query ?? '');
   const [focused, setFocused] = useState(false);
-  const q = query ?? fallbackQuery;
-  const setQ = (next: string) => {
-    if (query === undefined) setFallbackQuery(next);
-    onChangeQuery?.(next);
-  };
   useEffect(() => {
-    if (visible && query !== undefined) setFallbackQuery(query);
     if (!visible) setFocused(false);
-  }, [visible, query]);
-
-  const agentNames = useMemo(() => {
-    const out: string[] = [];
-    const add = (name: string) => { if (name && !out.includes(name)) out.push(name); };
-    for (const p of profiles) add(p.name);
-    for (const a of assignees) add(a.name);
-    return out;
-  }, [profiles, assignees]);
+  }, [visible]);
+  const agentNames = useMemo(() => assigneeProfileNames(profiles, assignees), [profiles, assignees]);
   const allAgents = filters.assignee && filters.assignee !== UNASSIGNED_FILTER && !agentNames.includes(filters.assignee)
     ? [filters.assignee, ...agentNames] : agentNames;
   const allTenants = filters.tenant && !tenants.includes(filters.tenant) ? [filters.tenant, ...tenants] : tenants;
@@ -64,12 +49,6 @@ export function FilterSheet({
   const pillBleed = { marginHorizontal: -16 } as const;
   const pillRow = { paddingHorizontal: 16, paddingVertical: 2, gap: 6, alignItems: 'center' as const };
 
-  const clearAll = () => {
-    if (query === undefined) setFallbackQuery('');
-    onChangeQuery?.('');
-    onClear();
-  };
-
   return (
     <BottomSheet visible={visible} onClose={onClose} title="検索と絞り込み" avoidKeyboard>
       <ScrollView
@@ -80,14 +59,14 @@ export function FilterSheet({
         <View style={{ gap: 2, paddingTop: 6, paddingBottom: 8 }}>
           <View style={{
             flexDirection: 'row', alignItems: 'center', gap: 9,
-            minHeight: 50, paddingLeft: 15, paddingRight: q ? 4 : 15, borderRadius: 25,
+            minHeight: 50, paddingLeft: 15, paddingRight: query ? 4 : 15, borderRadius: 25,
             backgroundColor: theme.fill,
             ...(focused ? { boxShadow: `0 0 0 2.5px ${theme.fg}` } : null),
           }}>
             <AppIcon name="search" size={20} strokeWidth={2.2} color={theme.fg2} />
             <TextInput
-              value={q}
-              onChangeText={setQ}
+              value={query}
+              onChangeText={onChangeQuery}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               placeholder="カードを検索"
@@ -103,8 +82,8 @@ export function FilterSheet({
                 ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg,
               }}
             />
-            {q ? (
-              <Tap accessibilityLabel="検索を消す" onPress={() => setQ('')}
+            {query ? (
+              <Tap accessibilityLabel="検索を消す" onPress={() => onChangeQuery('')}
                 style={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <AppIcon name="x" size={17} strokeWidth={2.3} color={theme.fg2} />
               </Tap>
@@ -163,9 +142,9 @@ export function FilterSheet({
           </View>
 
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
-            <SecondaryButton label="条件をクリア" onPress={clearAll} style={{ flex: 1, height: 50, borderRadius: 25 }} />
+            <SecondaryButton label="条件をクリア" onPress={onClear} style={{ flex: 1, height: 50, borderRadius: 25 }} />
             <PrimaryButton
-              label={matchCount !== undefined ? `${matchCount}件を見る` : '閉じる'}
+              label={`${matchCount}件を見る`}
               onPress={onClose}
               style={{ flex: 1, height: 50, borderRadius: 25 }}
             />

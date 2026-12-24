@@ -22,21 +22,18 @@ export interface BoardColumnDef {
 }
 
 export const BOARD_COLUMNS: readonly BoardColumnDef[] = [
-  { id: 'wait', name: '確認待ち', hint: '返信すると再開します', stages: ['blocked'], showStageHeadings: false },
-  { id: 'run', name: '進行中', hint: '実行中です', stages: ['running', 'review'], showStageHeadings: true },
+  { id: 'wait', name: '確認待ち', hint: '確認や返信を待っています', stages: ['blocked'], showStageHeadings: false },
+  { id: 'run', name: '進行中', hint: 'レビュー担当が確認中です', stages: ['running', 'review'], showStageHeadings: true },
   { id: 'todo', name: '未着手', hint: '順番待ちです', stages: ['ready', 'scheduled', 'todo', 'triage'], showStageHeadings: true },
-  { id: 'done', name: '完了', hint: '直近1週間に完了', stages: ['done', 'archived'], showStageHeadings: true },
+  { id: 'done', name: '完了', hint: '終了したタスクです', stages: ['done', 'archived'], showStageHeadings: true },
 ] as const;
 
 export const BOARD_COLUMN_WIDTH_MAX = 640;
-export const BOARD_COLUMN_GAP = 12;
-export const BOARD_COLUMN_SIDE_PAD = 16;
 export const BOARD_DROP_MARGIN = 12;
 export const BOARD_DROP_PADDING = 6;
 export const BOARD_DROP_GAP = 4;
 export const BOARD_DROP_HEIGHT = 68;
-export const BOARD_DROP_HOVER_SLOP = 16;
-export const BOARD_PEEK_TOP = 32;
+export const BOARD_PEEK_TOP = 40;
 export const BOARD_PEEK_FACE_SIZE = 60;
 
 export const BOARD_MOVE_INPUT_STAGES: readonly string[] = ['scheduled', 'blocked', 'done'];
@@ -50,13 +47,8 @@ export function boardStageNeedsInput(stage: string): boolean {
 
 export function boardColumnForStage(stage: string | null | undefined, workflow?: KanbanWorkflow | null): BoardColumnId {
   const key = (stage ?? '').trim();
-  if (key === 'blocked') return 'wait';
-  if (key === 'running' || key === 'review') return 'run';
-  if (key === 'done' || key === 'archived') return 'done';
-  const archived = (workflow?.archived ?? '').trim();
-  if (archived && key === archived) return 'done';
-  // ready / scheduled / todo / triage and every unknown stage stay visible in 未着手.
-  return 'todo';
+  if (key && key === workflow?.archived) return 'done';
+  return BOARD_COLUMNS.find((column) => column.stages.includes(key))?.id ?? 'todo';
 }
 
 export function boardColumnDef(column: BoardColumnId): BoardColumnDef {
@@ -133,7 +125,7 @@ function cardModel(
   peeks: boolean,
   miniFace: boolean,
 ): BoardCardModel {
-  const blocked = (task.status ?? '').trim() === 'blocked' || stage === 'blocked';
+  const blocked = stage === 'blocked';
   const blockedReason = blocked
     ? (taskBlockedReason(task) || '理由は書かれていません。')
     : null;
@@ -144,13 +136,8 @@ function cardModel(
     ? (scheduledMs !== null ? (formatScheduleShort(scheduledMs) || '予定') : '予定')
     : '';
 
-  const rawProgress = task.progress ?? null;
-  let progress: BoardCardProgress | null = null;
-  if (rawProgress && typeof rawProgress.total === 'number' && Number.isFinite(rawProgress.total) && rawProgress.total > 0) {
-    const total = Math.trunc(rawProgress.total);
-    const rawDone = typeof rawProgress.done === 'number' && Number.isFinite(rawProgress.done) ? Math.trunc(rawProgress.done) : 0;
-    progress = { done: Math.max(0, Math.min(total, rawDone)), total };
-  }
+  const total = positiveInt(task.progress?.total);
+  const progress = total ? { done: Math.min(total, positiveInt(task.progress?.done)), total } : null;
   const progressText = progress ? `${progress.done}/${progress.total}` : '';
 
   const comments = positiveInt(task.comment_count);
@@ -192,11 +179,7 @@ export function buildBoardColumns(
 ): BoardColumnModel[] {
   const filtered = options.filtered === true;
   const buckets = new Map<BoardColumnId, Map<string, KanbanTask[]>>();
-  const seenOrder = new Map<BoardColumnId, string[]>();
-  for (const column of BOARD_COLUMNS) {
-    buckets.set(column.id, new Map());
-    seenOrder.set(column.id, []);
-  }
+  for (const column of BOARD_COLUMNS) buckets.set(column.id, new Map());
 
   for (const task of tasks ?? []) {
     if (!task) continue;
@@ -208,7 +191,6 @@ export function buildBoardColumns(
     if (!list) {
       list = [];
       byStage.set(stage, list);
-      seenOrder.get(columnId)!.push(stage);
     }
     list.push(task);
   }
@@ -218,7 +200,7 @@ export function buildBoardColumns(
     const known = boardStagesForColumn(def.id, workflow);
     const orderedStages = [
       ...known.filter((stage) => byStage.has(stage)),
-      ...seenOrder.get(def.id)!.filter((stage) => !known.includes(stage)),
+      ...[...byStage.keys()].filter((stage) => !known.includes(stage)),
     ];
     const seenOwners = new Set<string>();
     let count = 0;
@@ -261,11 +243,7 @@ export function buildBoardColumns(
 /** Flat task list of one grouped column (for select-all in the active column). */
 export function boardColumnTasks(column: BoardColumnModel | null | undefined): KanbanTask[] {
   if (!column) return [];
-  const out: KanbanTask[] = [];
-  for (const section of column.sections) {
-    for (const card of section.cards) out.push(card.task);
-  }
-  return out;
+  return column.sections.flatMap((section) => section.cards.map((card) => card.task));
 }
 
 /** Label for the active column's select-all toggle. */
@@ -306,62 +284,24 @@ export function boardDropPlan(
 ): BoardDropPlan {
   const def = boardColumnDef(column);
   const from = typeof task?.status === 'string' ? task.status.trim() : '';
-  if (from && boardColumnForStage(from, workflow) === column) {
-    return {
-      column,
-      fromStage: from,
-      targets: [],
-      enabled: false,
-      reason: `「${def.name}」は現在の列です`,
-      immediateTarget: null,
-      inputTarget: null,
-      pickTargets: [],
-    };
-  }
-  const allowed = from ? allowedTargets(workflow, from) : [];
-  const archived = (workflow.archived ?? '').trim();
-  const targets = allowed.filter((target) =>
-    target !== 'archived' && target !== archived
-    && boardColumnForStage(target, workflow) === column
+  const sameColumn = from && boardColumnForStage(from, workflow) === column;
+  const targets = sameColumn ? [] : allowedTargets(workflow, from).filter((target) =>
+    target !== 'archived' && boardColumnForStage(target, workflow) === column
     && canMove(workflow, from, target));
-
-  if (targets.length === 0) {
-    const fromLabel = from ? stageLabel(from, workflow) : '不明';
-    return {
-      column,
-      fromStage: from,
-      targets: [],
-      enabled: false,
-      reason: `「${fromLabel}」から「${def.name}」へは移動できません`,
-      immediateTarget: null,
-      inputTarget: null,
-      pickTargets: [],
-    };
+  const single = targets.length === 1 ? targets[0]! : null;
+  const needsInput = single && boardStageNeedsInput(single);
+  let reason: string | null = null;
+  if (sameColumn) reason = `「${def.name}」は現在の列です`;
+  else if (!targets.length) {
+    reason = column === 'run'
+      ? '進行中には移動できません。実行待ちのタスクは、順番に自動で開始されます。'
+      : `「${from ? stageLabel(from, workflow) : '不明'}」から「${def.name}」へは移動できません`;
   }
-
-  if (targets.length === 1) {
-    const target = targets[0]!;
-    return {
-      column,
-      fromStage: from,
-      targets,
-      enabled: true,
-      reason: null,
-      immediateTarget: boardStageNeedsInput(target) ? null : target,
-      inputTarget: boardStageNeedsInput(target) ? target : null,
-      pickTargets: [],
-    };
-  }
-
   return {
-    column,
-    fromStage: from,
-    targets,
-    enabled: true,
-    reason: null,
-    immediateTarget: null,
-    inputTarget: null,
-    pickTargets: targets,
+    column, fromStage: from, targets, reason, enabled: targets.length > 0,
+    immediateTarget: needsInput ? null : single,
+    inputTarget: needsInput ? single : null,
+    pickTargets: targets.length > 1 ? targets : [],
   };
 }
 
@@ -383,7 +323,7 @@ export function moveDestinationNote(
 ): string | null {
   if ((from ?? '').trim() !== 'review' || to !== 'todo') return null;
   const hasReady = workflow.columns.some((column) => column.key === 'ready');
-  return hasReady ? '先行タスクがなければ Ready に戻ります' : null;
+  return hasReady ? '未完了の先行タスクがなければ Ready に戻ります' : null;
 }
 
 /** Toast after a move, using the server's actual settled status when available. */
@@ -422,30 +362,12 @@ export function boardDropSummary(plan: BoardDropPlan, workflow: KanbanWorkflow):
   return `候補: ${labels.join('・')}${note}`;
 }
 
-/** + button stage for the active grouped column (falls back to the workflow default). */
 // ---------------------------------------------------------------- column geometry
 
 /** Peek-paging grouped column width: almost the full window, leaving the next column's edge. */
 export function boardColumnWidthFor(windowWidth: number): number {
   const width = typeof windowWidth === 'number' && Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : 393;
   return Math.max(220, Math.min(BOARD_COLUMN_WIDTH_MAX, Math.round(width - 34)));
-}
-
-export function boardColumnOffsetFor(index: number, columnWidth: number, gap = BOARD_COLUMN_GAP): number {
-  const w = Math.max(1, finiteOr(columnWidth, 1));
-  return Math.max(0, Math.trunc(finiteOr(index, 0))) * (w + gap);
-}
-
-export function boardColumnIndexAtOffset(
-  offsetX: number,
-  columnWidth: number,
-  count: number,
-  gap = BOARD_COLUMN_GAP,
-): number {
-  if (!(count > 0)) return 0;
-  const stride = Math.max(1, finiteOr(columnWidth, 1) + gap);
-  const raw = Math.round(finiteOr(offsetX, 0) / stride);
-  return Math.max(0, Math.min(count - 1, raw));
 }
 
 export interface BoardDropBandGeometry {
@@ -455,7 +377,6 @@ export interface BoardDropBandGeometry {
   gap: number;
   top: number;
   height: number;
-  bottomOffset: number;
 }
 
 export function boardDropBandGeometry(
@@ -473,20 +394,13 @@ export function boardDropBandGeometry(
     gap: BOARD_DROP_GAP,
     top: height - bottom - BOARD_DROP_HEIGHT,
     height: BOARD_DROP_HEIGHT,
-    bottomOffset: bottom,
   };
 }
 
-/** Which of the four drop cells an x coordinate falls in (0–3, clamped). */
-export function dropColumnIndexAt(
-  x: number,
-  geometry: Pick<BoardDropBandGeometry, 'left' | 'cellWidth' | 'gap'>,
-  count = 4,
-): number {
-  if (!(count > 0)) return 0;
-  const stride = finiteOr(geometry.cellWidth, 0) + finiteOr(geometry.gap, 0);
-  if (!(stride > 0)) return 0;
-  const local = finiteOr(x, geometry.left) - finiteOr(geometry.left, 0);
-  const raw = Math.floor(local / stride);
-  return Math.max(0, Math.min(count - 1, raw));
+/** The tab dock below the strip must never count as a drop. */
+export function dropColumnIndexAt(x: number, y: number, band: BoardDropBandGeometry): number {
+  const stride = band.cellWidth + band.gap;
+  const right = band.left + stride * BOARD_COLUMNS.length - band.gap;
+  if (!(x >= band.left && x < right && y >= band.top && y < band.top + band.height)) return -1;
+  return Math.floor((x - band.left) / stride);
 }

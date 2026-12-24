@@ -13,7 +13,7 @@ import { useBot } from '../bots/use-bot';
 import {
   BOARD_PEEK_FACE_SIZE, BOARD_PEEK_TOP, type BoardCardModel,
 } from './kanban-board-logic';
-import { useAgentName } from './parts';
+import { AssigneeFace, ProgressBeads, useAgentName } from './parts';
 
 export interface CardDragStartInfo {
   x: number;
@@ -47,11 +47,6 @@ interface PendingDrag {
   fingerY: number;
   startFingerX: number;
   startFingerY: number;
-}
-
-function PeekFace({ name }: { name: string }) {
-  const { face, meta } = useBot(name);
-  return <BotFace name={face} size={BOARD_PEEK_FACE_SIZE} color={meta.color} outline={meta.outline} />;
 }
 
 export interface BoardCardSurfaceProps {
@@ -90,23 +85,6 @@ export function BoardCardSurface({
         : theme.elevSoft,
     ...(ghost ? { transform: [{ rotate: '-2deg' }] } : {}),
   } as const;
-
-  let progressBars: React.ReactNode = null;
-  if (card.progress) {
-    const shownTotal = Math.min(card.progress.total, 12);
-    const filledRaw = Math.round((card.progress.done / card.progress.total) * shownTotal);
-    const filled = card.progress.done > 0 ? Math.max(1, filledRaw) : 0;
-    progressBars = (
-      <View accessible accessibilityLabel={`進捗 ${card.progress.done}/${card.progress.total}`}
-        style={{ flexDirection: 'row', gap: 5, marginTop: 12 }}>
-        {Array.from({ length: shownTotal }, (_, index) => (
-          <View key={index} style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: theme.fill, overflow: 'hidden' }}>
-            {index < filled ? <View style={{ flex: 1, borderRadius: 5, backgroundColor: beadColor }} /> : null}
-          </View>
-        ))}
-      </View>
-    );
-  }
 
   const metaIcon = (icon: React.ComponentProps<typeof AppIcon>['name'], value: number, label: string) => (
     <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
@@ -159,10 +137,14 @@ export function BoardCardSurface({
         </Text>
       ) : null}
 
-      {progressBars}
+      {card.progress ? (
+        <View style={{ marginTop: 12 }}>
+          <ProgressBeads progress={card.progress} color={beadColor} />
+        </View>
+      ) : null}
 
-      <View style={{ marginTop: 10, minHeight: 26, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View style={{ marginTop: 10, minHeight: 26, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '60%' }}>
           {card.miniFace && assignee ? (
             <View style={{ marginLeft: -3 }}>
               <BotFace name={bot.face} size={24} color={bot.meta.color} outline={bot.meta.outline} />
@@ -172,25 +154,25 @@ export function BoardCardSurface({
             style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
             {name}
           </Text>
-          {warn ? (
-            <View accessible accessibilityLabel="警告あり" style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
-              <AppIcon name="triangle-alert" size={16} strokeWidth={2.2} color={theme.warn} />
-            </View>
-          ) : null}
-          {priority !== 0 ? (
-            <View accessible accessibilityLabel={`優先度 ${priority}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
-              <AppIcon name={priority > 0 ? 'arrow-up' : 'arrow-down'} size={13} strokeWidth={2.4} color={theme.fg2} />
-              <Text style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                {priority}
-              </Text>
-            </View>
-          ) : null}
-          {card.counts.comments > 0 ? metaIcon('message-circle', card.counts.comments, 'コメント') : null}
-          {card.counts.attachments > 0 ? metaIcon('paperclip', card.counts.attachments, '添付') : null}
-          {card.counts.links > 0 ? metaIcon('link', card.counts.links, '依存') : null}
         </View>
+        {warn ? (
+          <View accessible accessibilityLabel="警告あり" style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
+            <AppIcon name="triangle-alert" size={16} strokeWidth={2.2} color={theme.warn} />
+          </View>
+        ) : null}
+        {priority !== 0 ? (
+          <View accessible accessibilityLabel={`優先度 ${priority}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+            <AppIcon name={priority > 0 ? 'arrow-up' : 'arrow-down'} size={13} strokeWidth={2.4} color={theme.fg2} />
+            <Text style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+              {priority}
+            </Text>
+          </View>
+        ) : null}
+        {card.counts.comments > 0 ? metaIcon('message-circle', card.counts.comments, 'コメント') : null}
+        {card.counts.attachments > 0 ? metaIcon('paperclip', card.counts.attachments, '添付') : null}
+        {card.counts.links > 0 ? metaIcon('link', card.counts.links, '依存') : null}
         {rightText ? (
-          <Text numberOfLines={1} style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+          <Text numberOfLines={1} style={{ marginLeft: 'auto', ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
             {rightText}
           </Text>
         ) : null}
@@ -324,7 +306,7 @@ function BoardCardView({
     <View style={{ position: 'relative', paddingTop: card.peeks ? BOARD_PEEK_TOP : 0 }}>
       {card.peeks && assignee ? (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 28, zIndex: 0, width: BOARD_PEEK_FACE_SIZE, height: BOARD_PEEK_FACE_SIZE }}>
-          <PeekFace name={assignee} />
+          <AssigneeFace name={assignee} size={BOARD_PEEK_FACE_SIZE} />
         </View>
       ) : null}
       <View style={{ zIndex: 1 }}>

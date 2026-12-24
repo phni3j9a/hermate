@@ -9,7 +9,7 @@ import { fontStyle, useTheme } from '../../theme';
 import { useBot } from '../bots/use-bot';
 import { formatTaskTime } from './kanban-logic';
 import { heartbeatInfo } from './kanban-phase3-logic';
-import { ActionBanner, useAgentName } from './parts';
+import { ActionBanner, ProgressBeads, useAgentName } from './parts';
 
 export interface TaskLiveWorkerCardProps {
   worker: KanbanActiveWorker | null;
@@ -48,11 +48,6 @@ export function TaskLiveWorkerCard({
   const pid = worker?.worker_pid != null ? String(worker.worker_pid) : '不明';
   const hbLabel = heartbeat ? heartbeat.label.replace(/^Heartbeat\s*/, '最後の心拍 ') : '';
 
-  const shownTotal = progress && progress.total > 0 ? Math.min(progress.total, 12) : 0;
-  const filled = progress && shownTotal > 0
-    ? (progress.done > 0 ? Math.max(1, Math.round((progress.done / progress.total) * shownTotal)) : 0)
-    : 0;
-
   return (
     <View style={{ gap: 10 }}>
       {worker && heartbeat?.stale ? (
@@ -63,16 +58,7 @@ export function TaskLiveWorkerCard({
           onAction={onReclaim}
         />
       ) : null}
-      {progress && shownTotal > 0 ? (
-        <View accessible accessibilityLabel={`進捗 ${progress.done}/${progress.total}`}
-          style={{ flexDirection: 'row', gap: 5 }}>
-          {Array.from({ length: shownTotal }, (_, index) => (
-            <View key={index} style={{ flex: 1, height: 12, borderRadius: 6, backgroundColor: theme.fill, overflow: 'hidden' }}>
-              {index < filled ? <View style={{ flex: 1, borderRadius: 6, backgroundColor: beadColor }} /> : null}
-            </View>
-          ))}
-        </View>
-      ) : null}
+      {progress ? <ProgressBeads progress={progress} color={beadColor} /> : null}
       {worker ? (
         <Text selectable
           style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 23, color: theme.fg2 }}>

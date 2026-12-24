@@ -60,6 +60,22 @@ export function SectionTitle({ children, style }: { children: string; style?: St
   );
 }
 
+/** Up to twelve beads; the last one stays empty until every child has finished. */
+export function ProgressBeads({ progress, color }: { progress: { done: number; total: number }; color: string }) {
+  const { theme } = useTheme();
+  const { done, total } = progress;
+  if (!(total > 0)) return null;
+  const count = Math.min(total, 12);
+  const filled = done >= total ? count : Math.min(count - 1, Math.ceil(done * count / total));
+  return (
+    <View accessible accessibilityLabel={`進捗 ${done}/${total}`} style={{ flexDirection: 'row', gap: 5 }}>
+      {Array.from({ length: count }, (_, i) => (
+        <View key={i} style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: i < filled ? color : theme.fill }} />
+      ))}
+    </View>
+  );
+}
+
 /** A section heading on a paper slab (mock .sh): 18 / 700 with an optional summary and mini action. */
 export function SectionHeading({ title, summary, action, actionIcon, onAction, first, style }: {
   title: string; summary?: string; action?: string; actionIcon?: IconName; onAction?: () => void;

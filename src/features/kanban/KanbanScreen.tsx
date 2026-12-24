@@ -45,7 +45,7 @@ import {
   type KanbanBulkAction, type KanbanBulkSummary,
 } from './kanban-phase4-logic';
 import {
-  boardColumnTasks, boardMoveResultMessage, buildBoardColumns, type BoardDropPlan,
+  BOARD_COLUMNS, boardColumnForStage, boardColumnTasks, boardDropPlan, boardMoveResultMessage, buildBoardColumns, type BoardDropPlan,
 } from './kanban-board-logic';
 import { KanbanBoard, type BoardChip } from './KanbanBoard';
 import { KanbanLoading, useAgentName } from './parts';
@@ -83,10 +83,8 @@ export function KanbanScreen({ navigation, route }: Props) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [newStage, setNewStage] = useState('triage');
-  const [moveOpen, setMoveOpen] = useState(false);
-  const [moveTask, setMoveTask] = useState<KanbanTask | null>(null);
-  const [moveTargets, setMoveTargets] = useState<string[] | undefined>(undefined);
-  const [moveInitialTarget, setMoveInitialTarget] = useState<string | undefined>(undefined);
+  const [moveSheet, setMoveSheet] = useState<{ id: string; targets?: string[]; initialTarget?: string } | null>(null);
+  const movingRef = useRef(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [orchestrationOpen, setOrchestrationOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
@@ -123,10 +121,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     setQuery('');
     setActiveIndex(0);
     setNewOpen(false);
-    setMoveOpen(false);
-    setMoveTask(null);
-    setMoveTargets(undefined);
-    setMoveInitialTarget(undefined);
+    setMoveSheet(null);
     setFilterOpen(false);
     setDiagnosticsOpen(false);
     setOrchestrationOpen(false);
@@ -233,18 +228,11 @@ export function KanbanScreen({ navigation, route }: Props) {
     setNewStage(stage ?? defaultCreateStage(workflow));
     setNewOpen(true);
   };
-  const openMove = useCallback((task: KanbanTask) => {
-    setMoveTask(task);
-    setMoveTargets(undefined);
-    setMoveInitialTarget(undefined);
-    setMoveOpen(true);
-  }, []);
-  const closeMove = () => {
-    setMoveOpen(false);
-    setMoveTargets(undefined);
-    setMoveInitialTarget(undefined);
-  };
-  const moveCurrent = moveTask ? allTasks.find((t) => t.id === moveTask.id) ?? moveTask : null;
+  const openMove = useCallback((task: KanbanTask) => setMoveSheet({ id: task.id }), []);
+  const moveCurrent = moveSheet ? allTasks.find((t) => t.id === moveSheet.id) ?? null : null;
+  useEffect(() => {
+    if (moveSheet && (!canWrite || !moveCurrent)) setMoveSheet(null);
+  }, [moveSheet, moveCurrent, canWrite]);
 
   // Removable active-filter chips (mock labels: 「query」 / assignee / tenant / アーカイブも).
   const chips: BoardChip[] = [];
@@ -312,35 +300,35 @@ export function KanbanScreen({ navigation, route }: Props) {
   };
 
   const handleMove = async (task: KanbanTask, move: Parameters<typeof stageMovePatch>[0]) => {
-    const updated = await kanban.patchTask(task.id, stageMovePatch(move));
-    toast.show(boardMoveResultMessage(workflow, move.status, updated?.status));
-  };
-
-  const moveDirect = async (task: KanbanTask, target: string) => {
+    if (movingRef.current) throw new Error('タスクを移動中です。');
+    if (!canWrite || !boardReady || kanban.api.board() !== boardSlug) throw new Error('ボードを確認してください。');
+    movingRef.current = true;
     try {
-      await handleMove(task, { status: target });
-    } catch (e) {
-      toast.show(describeKanbanFailure(e, workflow));
+      const updated = await kanban.patchTask(task.id, stageMovePatch(move));
+      if (kanban.api.board() !== boardSlug) return;
+      const actual = updated.status || move.status;
+      const pile = boardColumnForStage(actual, workflow);
+      setActiveIndex(BOARD_COLUMNS.findIndex((column) => column.id === pile));
+      toast.show(boardMoveResultMessage(workflow, move.status, actual));
+    } finally {
+      movingRef.current = false;
     }
   };
 
   const handleDropTask = (task: KanbanTask, plan: BoardDropPlan) => {
-    if (plan.immediateTarget) {
-      void moveDirect(task, plan.immediateTarget);
+    // A live refresh may change the workflow or the card between lift and drop.
+    const current = visibleTasks.find((t) => t.id === task.id);
+    const latest = boardDropPlan(current, plan.column, workflow);
+    if (!canWrite || !current || current.status !== task.status || !latest.enabled
+      || latest.targets.length !== plan.targets.length || latest.targets.some((target) => !plan.targets.includes(target))) {
+      toast.show('タスクの状態が変わりました。移動先を選び直してください。');
       return;
     }
-    if (plan.inputTarget) {
-      setMoveTask(task);
-      setMoveTargets([plan.inputTarget]);
-      setMoveInitialTarget(plan.inputTarget);
-      setMoveOpen(true);
-      return;
-    }
-    if (plan.pickTargets.length) {
-      setMoveTask(task);
-      setMoveTargets(plan.pickTargets);
-      setMoveInitialTarget(undefined);
-      setMoveOpen(true);
+    if (latest.immediateTarget) {
+      void handleMove(current, { status: latest.immediateTarget })
+        .catch((e) => toast.show(describeKanbanFailure(e, workflow)));
+    } else {
+      setMoveSheet({ id: task.id, targets: latest.targets, initialTarget: latest.inputTarget ?? undefined });
     }
   };
 
@@ -645,9 +633,9 @@ export function KanbanScreen({ navigation, route }: Props) {
       ) : null}
 
       <ScreenHeader
-        left={leftButton}
+        left={leftButton ?? <View />}
         center={
-          <View style={{ flex: 1, minWidth: 0, alignItems: 'center', marginHorizontal: 4 }}>
+          <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', marginHorizontal: 4 }}>
             <View ref={boardRef} collapsable={false} style={{ maxWidth: '100%' }}>
               <Tap accessibilityLabel={`ボード: ${boardName}、タップで切り替え`} accessibilityState={{ expanded: boardMenu.open }}
                 onPress={openBoardMenu}
@@ -668,9 +656,9 @@ export function KanbanScreen({ navigation, route }: Props) {
                       {boardGlyph}
                     </Text>
                   </View>
-                ) : boardDot ? (
-                  <View style={{ width: 12, height: 12, borderRadius: 4, backgroundColor: boardDot }} />
-                ) : null}
+                ) : (
+                  <View style={{ width: 12, height: 12, borderRadius: 4, backgroundColor: boardDot ?? theme.fg2 }} />
+                )}
                 <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
                   {boardName}
                 </Text>
@@ -692,7 +680,7 @@ export function KanbanScreen({ navigation, route }: Props) {
               ) : null}
             </View>
             {canWrite && boardReady && !selectMode ? (
-              <HeaderCircleButton icon="plus" label="タスクを作成" onPress={() => openNew()} />
+              <HeaderCircleButton icon="plus" variant="inv" label="タスクを作成" onPress={() => openNew()} />
             ) : null}
             <View ref={menuRef} collapsable={false}>
               <HeaderCircleButton icon="ellipsis" label="メニュー" accessibilityState={{ expanded: menu.open }} onPress={openMenu} />
@@ -809,9 +797,9 @@ export function KanbanScreen({ navigation, route }: Props) {
         readOnly={readOnly}
         onEstimate={(title, body) => kanban.api.estimateNewTask(title, body)} />
 
-      <StageMoveSheet visible={moveOpen} task={moveCurrent} workflow={workflow}
-        targets={moveTargets} initialTarget={moveInitialTarget}
-        onClose={closeMove} onMove={handleMove} />
+      <StageMoveSheet visible={!!moveSheet && canWrite} task={moveCurrent} workflow={workflow}
+        targets={moveSheet?.targets} initialTarget={moveSheet?.initialTarget}
+        onClose={() => setMoveSheet(null)} onMove={handleMove} />
 
       <BoardDiagnosticsSheet
         visible={diagnosticsOpen}
