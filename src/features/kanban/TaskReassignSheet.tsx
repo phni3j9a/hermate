@@ -54,6 +54,7 @@ export function TaskReassignSheet({
   const busyRef = useRef(false);
 
   const targetId = target?.id ?? '';
+  const archived = target?.status === workflow.archived || target?.status === 'archived';
   useEffect(() => {
     if (!visible) return;
     setSelected((target?.assignee ?? '').trim());
@@ -65,8 +66,8 @@ export function TaskReassignSheet({
   }, [visible, targetId]);
 
   useEffect(() => {
-    if (readOnly && visible) onClose();
-  }, [readOnly, visible, onClose]);
+    if ((readOnly || archived) && visible) onClose();
+  }, [readOnly, archived, visible, onClose]);
 
   const agentNames = assigneeProfileNames(profiles, assignees);
   const current = (target?.assignee ?? '').trim();
@@ -74,7 +75,7 @@ export function TaskReassignSheet({
   const scrollMax = Math.max(170, Math.min(height * 0.56, height - 190));
 
   const submit = async () => {
-    if (!target || busyRef.current || readOnly) return;
+    if (!visible || !target || busyRef.current || readOnly || archived) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -96,7 +97,7 @@ export function TaskReassignSheet({
   };
 
   return (
-    <KeyboardSheet visible={visible && !readOnly && !!target} onClose={() => { if (!busy) onClose(); }} title="担当を変更">
+    <KeyboardSheet visible={visible && !readOnly && !archived && !!target} onClose={() => { if (!busy) onClose(); }} title="担当を変更">
       <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}>
           {target?.title ? (

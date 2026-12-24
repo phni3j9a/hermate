@@ -1,5 +1,5 @@
 // Task detail comments: oldest-first Markdown bubbles (agent comments on paper
-// with their face, your comments as an ink bubble) plus the composer and the
+// with their face, other authors aligned right) plus the composer and the
 // "comment & requeue" action (only when `canCommentAndRequeue`). A requeue that
 // fails after the comment was posted keeps a retry action. Writes are hidden
 // when the connection is read-only; reading stays available.
@@ -169,36 +169,19 @@ export function TaskComments({
             const profile = agentProfile(comment.author);
             const display = profile ? nameOf(profile.name) : (comment.author ?? '').trim();
             const time = formatTaskTime(comment.created_at);
-            if (!profile) {
-              return (
-                <View key={comment.id} style={{ alignItems: 'flex-end', gap: 3 }}>
-                  <View style={{
-                    maxWidth: '86%', paddingHorizontal: 14, paddingVertical: 10,
-                    borderRadius: 20, borderBottomRightRadius: 6, backgroundColor: theme.inv,
-                  }}>
-                    <Markdown text={comment.body} variant="document"
-                      base={{ fontSize: 15, lineHeight: 24, color: theme.invfg, linkColor: theme.invfg }} />
-                  </View>
-                  <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>
-                    {[display || '投稿者不明', time].filter(Boolean).join('・')}
-                  </Text>
-                </View>
-              );
-            }
             return (
               <View key={comment.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ marginTop: 2 }}>
-                  <AssigneeFace name={profile.name} size={32} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 3 }}>
+                {profile ? <AssigneeFace name={profile.name} size={32} /> : null}
+                <View style={{ flex: 1, minWidth: 0, alignItems: profile ? 'flex-start' : 'flex-end', gap: 3 }}>
                   <View style={{
-                    maxWidth: '94%', paddingHorizontal: 14, paddingVertical: 10,
-                    borderRadius: 20, borderTopLeftRadius: 6, backgroundColor: theme.fill,
+                    maxWidth: profile ? '94%' : '86%', paddingHorizontal: 14, paddingVertical: 10,
+                    borderRadius: 20, backgroundColor: theme.fill,
+                    ...(profile ? { borderTopLeftRadius: 6 } : { borderBottomRightRadius: 6 }),
                   }}>
                     <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2, marginBottom: 2 }}>
-                      {display}
+                      {display || '投稿者不明'}
                     </Text>
-                    <Markdown text={comment.body} variant="document" base={{ fontSize: 15, lineHeight: 24, color: theme.fg }} />
+                    <Markdown text={comment.body} variant="document" base={{ fontSize: 15, lineHeight: 24 }} />
                   </View>
                   {time ? (
                     <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{time}</Text>

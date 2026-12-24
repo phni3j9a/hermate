@@ -49,7 +49,7 @@ export function TaskExecutionControls({
 }: TaskExecutionControlsProps) {
   const { theme } = useTheme();
   const nameOf = useAgentName();
-  const actions = readOnly ? [] : taskExecutionActions(task, runs);
+  const actions = readOnly || task.status === workflow.archived ? [] : taskExecutionActions(task, runs);
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
   const [terminateRunId, setTerminateRunId] = useState<number | null>(null);
   const [busyAction, setBusyAction] = useState<KanbanExecutionAction | null>(null);
@@ -78,16 +78,19 @@ export function TaskExecutionControls({
     busyRef.current = false;
   }, [task.id]);
 
+  // Sync may revoke the action while its confirm dialog is on screen.
+  const confirmAllowed = confirm !== null && actions.includes(confirm);
+  const reassignAllowed = actions.includes('reassign');
   useEffect(() => {
-    if (readOnly) {
+    if (!confirmAllowed) {
       setConfirm(null);
       setTerminateRunId(null);
-      setReassignOpen(false);
     }
-  }, [readOnly]);
+    if (!reassignAllowed) setReassignOpen(false);
+  }, [confirmAllowed, reassignAllowed]);
 
   const execute = async (action: ConfirmAction) => {
-    if (readOnly || busyRef.current) return;
+    if (!actions.includes(action) || busyRef.current) return;
     const pinnedRunId = terminateRunId;
     setConfirm(null);
     setTerminateRunId(null);
@@ -134,7 +137,6 @@ export function TaskExecutionControls({
   };
 
   if (readOnly) return null;
-  const allowed = new Set(actions);
 
   const confirmCopy = confirm === 'terminate'
     ? {
@@ -173,7 +175,7 @@ export function TaskExecutionControls({
   ];
 
   const press = (action: KanbanExecutionAction) => {
-    if (!allowed.has(action) || busyAction !== null) return;
+    if (!actions.includes(action) || busyAction !== null) return;
     if (action === 'reassign') {
       setError(null);
       setReassignOpen(true);
@@ -201,7 +203,7 @@ export function TaskExecutionControls({
       ) : null}
       <View style={{ paddingTop: 2 }}>
         {rows.map((row, index) => {
-          const enabled = allowed.has(row.action);
+          const enabled = actions.includes(row.action);
           const busy = busyAction === row.action;
           return (
             <PaperRow
@@ -232,7 +234,7 @@ export function TaskExecutionControls({
       ) : null}
 
       <ConfirmDialog
-        visible={confirm !== null}
+        visible={confirmAllowed}
         title={confirmCopy.title}
         body={confirmCopy.body}
         confirmLabel={confirmCopy.confirmLabel}
@@ -242,7 +244,7 @@ export function TaskExecutionControls({
       />
 
       <TaskReassignSheet
-        visible={reassignOpen}
+        visible={reassignOpen && reassignAllowed}
         target={{ id: task.id, title: task.title, assignee: task.assignee, status: task.status }}
         profiles={profiles}
         assignees={assignees}
