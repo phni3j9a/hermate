@@ -7,7 +7,7 @@ import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Star from 'lucide-react-native/icons/star';
 import {
-  AppIcon, BotFace, BrandMark, PressableRow, Spinner, Tap, useDockPad,
+  AppIcon, BotFace, PressableRow, Spinner, Tap, useDockPad,
 } from '../../components';
 import { faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
@@ -20,7 +20,7 @@ import { usePrefs } from '../../storage/prefs-store';
 import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { connectionStatus } from '../connection';
 import { Icon as ConnectorIcon } from '../connectors/icons';
-import { Notice } from '../connectors/parts';
+import { Logo, Notice } from '../connectors/parts';
 import { useApps, useMcpServers } from '../connectors/use-connectors';
 import { useRateLimits } from '../rate-limits/useRateLimits';
 import { useRoutines } from '../routines/use-routines';
@@ -55,8 +55,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const closeSearch = useCallback(() => setSearching(false), []);
 
   const connections = useMemo(() => hubConnectionSummary(apps.data, mcp.data), [apps.data, mcp.data]);
-  const limitMeters = useMemo(() => hubLimitMeters(limits.providers, limits.now),
-    [limits.providers, limits.now]);
+  const limitMeters = hubLimitMeters(limits.providers, limits.now);
   const faces = useMemo(() => {
     const rows = profiles.flatMap((row) => {
       const meta = readBotMeta(row);
@@ -89,7 +88,6 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
     else if (link.route === 'Vault') navigation.navigate('Vault');
     else navigation.navigate('Providers');
   };
-  const openSettings = () => navigation.navigate('Main', featureLink(pinnedTabs, 'setup'));
 
   // ---------------------------------------------------------------- values (never invent a 0 while loading)
   const countValue = (count: number | null | undefined, error?: string | null) =>
@@ -107,7 +105,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
   const providerValue = providerCount != null
     ? `${providerCount}件接続中`
     : providers.error && connected ? '取得できません' : connected ? '…' : '—';
-  const serverValue = snap.demo ? 'デモ' : snap.state === 'connected' ? '接続中' : 'オフライン';
+  const serverValue = snap.demo ? 'デモ' : connected ? '接続中' : snap.state === 'offline' ? 'オフライン' : subtitle;
 
   // ---------------------------------------------------------------- section bodies
   const renderLimits = () => (
@@ -141,7 +139,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
           ) : undefined} />
         {connections.apps.length ? (
           <AppGrid apps={connections.apps} onPress={(slug) => navigation.navigate('AppDetail', { slug })} />
-        ) : pending && connected ? (
+        ) : pending ? (
           <LoadingLine label="連携を読み込んでいます" />
         ) : failed ? (
           <EmptyLine>連携を表示できません</EmptyLine>
@@ -158,7 +156,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
     <>
       <SectionHead title={HUB_SECTIONS.vault.label} onAll={() => openSection('vault')} />
       <HubRow first icon={<AppIcon name="lock" size={21} strokeWidth={1.9} color={theme.fg2} />}
-        label="パスワード・カード・住所" value={countValue(vault.data ? vault.data.length : null, vault.error)}
+        label="パスワード・カード・住所" value={countValue(vault.data?.length, vault.error)}
         onPress={() => navigation.navigate('Vault')} />
       <HubRow icon={<AppIcon name="key-round" size={21} strokeWidth={1.9} color={theme.fg2} />}
         label="外部パスワード管理" value={managerValue} onPress={() => navigation.navigate('Managers')} />
@@ -184,7 +182,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
     <>
       <SectionHead title={HUB_SECTIONS.app.label} onAll={() => openSection('app')} />
       <HubRow first icon={<AppIcon name="settings" size={21} strokeWidth={1.9} color={theme.fg2} />}
-        label="設定" onPress={openSettings} />
+        label="設定" onPress={() => openSection('app')} />
       <HubRow icon={<AppIcon name="calendar" size={21} strokeWidth={1.9} color={theme.fg2} />}
         label="ルーティン" value={countValue(routineCount, routines.error)}
         onPress={() => navigation.navigate('Routines')} />
@@ -233,7 +231,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
                 style={{ minHeight: 50, paddingHorizontal: 15, borderRadius: 25, backgroundColor: theme.fill,
                   flexDirection: 'row', alignItems: 'center', gap: 9 }}>
                 <AppIcon name="search" size={20} strokeWidth={2.2} color={theme.fg2} />
-                <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>
+                <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>
                   会話、エージェント、連携、設定を検索
                 </Text>
               </Tap>
@@ -241,7 +239,7 @@ export function HubHomeScreen({ navigation }: HubStackScreenProps<'HubHome'>) {
               {TEST_PROFILE_ONLY || !connected || (connected && errors.length > 0) ? (
                 <View style={{ gap: 8, marginTop: 8 }}>
                   {TEST_PROFILE_ONLY ? (
-                    <Notice tone="info" text={`テスト中: ${TEST_PROFILE} の設定を表示しています`} />
+                    <Notice tone="info" text={`テストモードです。書き込みは ${TEST_PROFILE} に制限されています。`} />
                   ) : null}
                   {!connected ? (
                     <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。"
@@ -329,9 +327,9 @@ function AppGrid({ apps, onPress }: { apps: readonly HubAppTile[]; onPress: (slu
           <Tap accessibilityRole="button" accessibilityLabel={`${app.name}、${app.status}`} onPress={() => onPress(app.slug)}
             style={{ minHeight: 100, borderRadius: 22, paddingHorizontal: 14, paddingTop: 13, paddingBottom: 11,
               backgroundColor: theme.fill, gap: 9,
-              ...(app.attention ? { boxShadow: `inset 0 0 0 2.5px ${theme.red}` } : null) }}>
-            <View style={{ height: 26, flexDirection: 'row', alignItems: 'center' }}>
-              <BrandMark slug={app.slug} name={app.name} size={24} />
+              borderWidth: 2, borderColor: app.attention ? theme.red : 'transparent' }}>
+            <View style={{ height: 26, marginLeft: -10, justifyContent: 'center' }}>
+              <Logo bare slug={app.slug} name={app.name} url={app.logoUrl} />
             </View>
             <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 19, color: theme.fg }}>
               {app.name}

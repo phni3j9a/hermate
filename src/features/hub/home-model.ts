@@ -23,7 +23,6 @@ export const HUB_SECTION_LINK: Record<HubSectionId, HubSectionLink> = {
 export interface HubLimitMeter {
   key: string;
   provider: string;
-  providerSlug: string;
   label: string;
   percent: number;
   reset: string;
@@ -39,30 +38,25 @@ export function hubResetLabel(resetsAtMs: number, now: number): string {
   return reset.endsWith('後') ? `${reset}にリセット` : reset;
 }
 
-/** The first two focus windows of the current (or first) provider that has usage, like LIMITS.slice(0, 2). */
-export function hubLimitMeters(providers: readonly RateProvider[], now: number, limit = 2): HubLimitMeter[] {
-  let provider: RateProvider | null = null;
-  let focused: ReturnType<typeof focusWindows> | null = null;
-  for (const candidate of providers) {
-    const windows = focusWindows(candidate);
-    if (windows.windows.length) {
-      provider = candidate;
-      focused = windows;
-      break;
+/** normalizeProviders sorts the current provider first. Fill any second slot from the next provider. */
+export function hubLimitMeters(providers: readonly RateProvider[], now: number): HubLimitMeter[] {
+  const meters: HubLimitMeter[] = [];
+  for (const provider of providers) {
+    const { account, windows } = focusWindows(provider);
+    for (const w of windows) {
+      meters.push({
+        key: `${provider.slug}:${account?.id ?? 'all'}:${w.scope}:${w.label}:${meters.length}`,
+        provider: provider.name,
+        label: w.label,
+        percent: w.remainingPercent,
+        reset: w.resetsAtMs === null ? 'リセット時刻は不明' : hubResetLabel(w.resetsAtMs, now),
+        low: w.remainingPercent < 20,
+        colorIndex: meters.length,
+      });
+      if (meters.length === 2) return meters;
     }
   }
-  if (!provider || !focused) return [];
-  const { account, windows } = focused;
-  return windows.slice(0, Math.max(0, limit)).map((w, i) => ({
-    key: `${provider.slug}:${account?.id ?? 'all'}:${w.scope}:${w.label}:${i}`,
-    provider: provider.name,
-    providerSlug: provider.slug,
-    label: w.label,
-    percent: w.remainingPercent,
-    reset: w.resetsAtMs === null ? 'リセット時刻は不明' : hubResetLabel(w.resetsAtMs, now),
-    low: w.remainingPercent < 20,
-    colorIndex: i,
-  }));
+  return meters;
 }
 
 export type HubAppsData = { available: boolean; items: readonly AppItem[] };
@@ -75,7 +69,6 @@ export interface HubAppTile {
   attention: boolean;
   status: string;
   caption: string | null;
-  accounts: number;
 }
 
 export interface HubConnections {
@@ -87,12 +80,12 @@ export interface HubConnections {
 /** The connected app grid and the 対応待ち count from the real connectors lists. No ownership faces are invented:
  *  the Connector rows carry no profile ownership, so the tiles only show the app mark, name and warning. */
 export function hubConnectionSummary(apps: HubAppsData | null | undefined, mcp: HubMcpData | null | undefined): HubConnections {
-  const items = apps?.available ? linkedApps(apps.items) : [];
+  const items = apps?.available ? linkedApps(apps.items).filter(app => app.phase !== 'off') : [];
   const tiles = items.map((item): HubAppTile => {
     const badge = appBadge(item.phase, item.accounts.length);
     return {
       slug: item.slug, name: item.name, logoUrl: item.logoUrl, attention: badge.attention,
-      status: badge.label, caption: badge.attention ? badge.label : null, accounts: item.accounts.length,
+      status: badge.label, caption: badge.attention ? badge.label : null,
     };
   });
   let attention = tiles.filter((t) => t.attention).length;

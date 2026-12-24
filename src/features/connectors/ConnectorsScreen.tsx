@@ -112,7 +112,7 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
 
   const settings = <HeaderCircleButton icon="settings" label="Settings" onPress={() => navigation.navigate('Settings')} />;
   const controls = route.name === 'HubConnect'
-    ? { left: <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
+    ? { left: <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />, right: settings }
     : { left: settings };
 
   const refresh = (

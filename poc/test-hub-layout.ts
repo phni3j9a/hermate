@@ -27,7 +27,7 @@ for (const [feature, tab, hub] of [
 const bot = { screen: 'BotChat', params: { profile: 'profile' } } as const;
 const home = { screen: 'BotsHome', pop: true } as const;
 assert.deepEqual(featureLink(defaults, 'home', bot), { screen: 'HomeTab', params: { ...bot, initial: false } });
-assert.deepEqual(featureLink(['connectors'], 'home', bot), {
+assert.deepEqual(featureLink(['connect'], 'home', bot), {
   screen: 'Hub', params: { screen: 'HubTeam', initial: false, params: { ...bot, initial: false } },
 });
 assert.deepEqual(featureLink(['connect'], 'home', home), {
@@ -59,7 +59,6 @@ assert.deepEqual(normalizePinnedTabs(['rateLimits']), ['limits']);
 assert.deepEqual(normalizePinnedTabs(['settings']), ['setup']);
 assert.deepEqual(normalizePinnedTabs(['settings', 'bots', 'chat', 'rateLimits']), ['setup', 'home', 'limits']);
 assert.deepEqual(normalizePinnedTabs(['chat', 'unknown', 'chat']), ['home']);
-assert.deepEqual(normalizePinnedTabs(['kanban']), ['board']);
 assert.deepEqual(normalizePinnedTabs(['chat', 'kanban']), ['home', 'board']);
 const full = ['home', 'today', 'board', 'inbox'] as const;
 assert.deepEqual(normalizePinnedTabs(['chat', 'chat', 7, 'unknown', ...full, 'connectors']), full);
@@ -93,9 +92,11 @@ assert.equal(startupTabRoute([]), 'HomeTab');
 assert.equal(startupTabRoute(['connect']), 'ConnectTab');
 assert.equal(startupTabRoute(['board', 'home', 'today']), 'BoardTab');
 assert.equal(startupTabRoute(full), 'HomeTab');
-assert.equal(hubAttention(defaults, { home: true }), false);
-assert.equal(hubAttention(['today'], { home: false }), false);
-assert.equal(hubAttention(['today'], { home: true }), true);
+assert.equal(hubAttention(defaults, { home: true, inbox: false }), false);
+assert.equal(hubAttention(['today'], { home: false, inbox: false }), false);
+assert.equal(hubAttention(['today'], { home: true, inbox: false }), true);
+assert.equal(hubAttention(['today'], { home: false, inbox: true }), true);
+assert.equal(hubAttention(['inbox'], { home: false, inbox: true }), false);
 
 // --- tab bar geometry: 2–5 tabs + the right-aligned request pill, 44 dp touch targets at phone widths ---
 for (const width of [768, 800, 1024]) {
@@ -115,7 +116,7 @@ for (const width of [280, 320, 360, 393]) {
     assert.equal(2 * g.padding + n * g.cellWidth + g.gap + g.requestWidth, g.barWidth);
     assert.ok(g.cellWidth >= 44, `${width}px × ${n} tabs cell=${g.cellWidth}`);
     assert.ok(g.requestWidth >= 44 && g.requestWidth <= 78);
-    assert.ok(g.pillWidth >= 0 && g.pillWidth <= Math.max(0, g.cellWidth - 8));
+    assert.ok(g.pillWidth >= 44 && g.pillWidth <= g.cellWidth);
   }
 }
 const narrow5 = tabBarGeometry(5, 393);

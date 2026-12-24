@@ -25,7 +25,6 @@ import { BotMenuSheet } from './BotMenuSheet';
 import { newDraftId } from './conversation';
 import { QuickSendDock } from './QuickSendDock';
 import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
-import { needsAttention } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
 
 /** A chevron that turns (.16 s) between its two angles. */
@@ -177,7 +176,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const inHub = useContext(InHub);
   const [roomAttention, setRoomAttention] = useContext(RoomAttention);
   const { width, fontScale } = useWindowDimensions();
-  const back = inHub ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
+  const back = inHub ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} /> : null;
   const { theme } = useTheme();
   const client = useHermesClient();
   const { state, profiles: rows } = useAuthState();
@@ -217,12 +216,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const attention = roster.counts.attention + rooms.filter((r) => previews[r.room_id]?.attention).length;
   const running = roster.counts.running + inbox.items.filter((i) => i.running).length;
 
-  // the Inbox store sets the same dot from unread results + approvals; add what only the roster knows (clarify)
-  const inboxAttention = needsAttention(inbox.items, inbox.approvals);
-  // (again after each Inbox refresh: its store sets the dot from its own part alone)
+  // The global Inbox store owns unread results; the roster owns agent and room attention.
   useEffect(() => {
-    if (!inHub) setTabAttention('home', inboxAttention || roster.counts.attention > 0 || roomAttention);
-  }, [inHub, inbox.items, inbox.approvals, inboxAttention, roster.counts.attention, roomAttention]);
+    if (!inHub) setTabAttention('home', roster.counts.attention > 0 || roomAttention);
+  }, [inHub, roster.counts.attention, roomAttention]);
   // a Bot seen for the first time starts read
   useEffect(() => { if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {}); }, [inHub, rows]);
 

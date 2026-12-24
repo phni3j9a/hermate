@@ -12,12 +12,14 @@ export type BotsStackParamList = {
   Group: { groupId: string; profile?: string };
 };
 
+type InboxParams = { profile?: string; open?: InboxOpen } | undefined;
+
 export type HubStackParamList = {
   HubHome: undefined;
   HubTeam: NavigatorScreenParams<BotsStackParamList> | undefined;
   HubToday: undefined;
   HubBoard: undefined;
-  HubInbox: { profile?: string; open?: InboxOpen } | undefined;
+  HubInbox: InboxParams;
   HubConnect: undefined;
   HubLimits: undefined;
   HubSetup: undefined;
@@ -27,7 +29,7 @@ export type MainTabParamList = {
   HomeTab: NavigatorScreenParams<BotsStackParamList> | undefined;
   TodayTab: undefined;
   BoardTab: undefined;
-  InboxTab: { profile?: string; open?: InboxOpen } | undefined;
+  InboxTab: InboxParams;
   ConnectTab: undefined;
   LimitsTab: undefined;
   SetupTab: undefined;
@@ -66,7 +68,7 @@ export type RootStackParamList = {
   Routines: { profile?: string } | undefined;
   RoutineNew: { profile?: string; jobId?: string } | undefined;
   RoutineRuns: { jobId: string; profile?: string };
-  Inbox: { profile?: string; open?: InboxOpen } | undefined;
+  Inbox: InboxParams;
   // Kanban (Phase 1). Kanban without params lists every board; a profile/assignee
   // opens the board filtered to that Agent (`assignee` wins over `profile`).
   Kanban: { profile?: string; assignee?: string } | undefined;

@@ -10,6 +10,7 @@ import { enterDemoAccount } from '../src/storage/account-data';
 import {
   decryptSealedPreview, encryptSealedPreview, fromBase64, toBase64, utf8Decode, utf8Encode,
 } from '../src/hermes/push/crypto';
+import { featureLink } from '../src/navigation/hub-layout';
 import { buildPushOpenUrl, parsePushOpenUrl, resolvePushTarget } from '../src/hermes/push/deep-link';
 import {
   getPairStatus, getPluginSetup, pairGateway, PushApiError, registerRelayDevice, relayPrefsOf, RELAY_URL,
@@ -91,8 +92,14 @@ const profiles = [
   { name: 'default', canonical_session: { id: 'default-chat-1', resolved_id: 'default-chat-2' } },
   { name: 'hermate-test' },
 ] as unknown as ProfileRow[];
-assert.deepEqual(resolvePushTarget({ kind: 'approval', profile: 'tsumugi', session_id: 's1' }), { screen: 'Inbox', params: { profile: 'tsumugi' } });
-assert.deepEqual(resolvePushTarget({ kind: 'clarify' }), { screen: 'Inbox', params: undefined });
+const approval = resolvePushTarget(parsePushOpenUrl('hermate://push-open?kind=approval&profile=tsumugi&session_id=s1&request_id=req1')!);
+const inboxParams = { profile: 'tsumugi', open: { kind: 'approval', session_id: 's1', request_id: 'req1' } };
+assert.equal(approval.screen, 'Inbox');
+assert.deepEqual(approval.params, inboxParams);
+assert.deepEqual(featureLink(['inbox'], 'inbox', approval.params), { screen: 'InboxTab', params: inboxParams });
+assert.deepEqual(featureLink(['home'], 'inbox', approval.params),
+  { screen: 'Hub', params: { screen: 'HubInbox', initial: false, params: inboxParams } });
+assert.deepEqual(resolvePushTarget({ kind: 'clarify', request_id: '../bad' }), { screen: 'Inbox', params: { open: { kind: 'clarify' } } });
 assert.deepEqual(resolvePushTarget({ kind: 'test', profile: 'hermate-test' }), { screen: 'Push' });
 assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'tsumugi', session_id: 'cron_1' }), { screen: 'BotChat', params: { profile: 'tsumugi' } });
 assert.deepEqual(resolvePushTarget({ kind: 'delivery', profile: 'default' }), { screen: 'BotChat', params: { profile: 'default' } });

@@ -14,7 +14,7 @@ export interface PushOpenParams {
 }
 
 export type PushTarget =
-  | { screen: 'Inbox'; params?: { profile?: string } }
+  | { screen: 'Inbox'; params?: { profile?: string; open?: InboxOpen } }
   | { screen: 'BotChat'; params: { profile: string; sessionId?: string } }
   | { screen: 'Push' };
 
@@ -80,7 +80,8 @@ export function parsePushOpenUrl(url: string | null | undefined): PushOpenParams
  */
 export function resolvePushTarget(params: PushOpenParams, profiles: ProfileRow[] = []): PushTarget {
   const { kind, profile, session_id } = clean(params);
-  if (kind && (ASK_KINDS as readonly string[]).includes(kind)) return { screen: 'Inbox', params: profile ? { profile } : undefined };
+  const open = inboxOpenOf(params);
+  if (open) return { screen: 'Inbox', params: { ...(profile && { profile }), open } };
   if (kind === 'test') return { screen: 'Push' };
   const targetProfile = profile ?? (session_id ? 'default' : undefined);
   if (!targetProfile) return { screen: 'Inbox' };

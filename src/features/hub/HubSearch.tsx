@@ -5,7 +5,7 @@ import {
   AppIcon, EmptyState, PressableRow, ScreenHeader, Spinner, TAB_ROW, Tap, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
-import { FEATURE_IDS, featureLink, type FeatureId } from '../../navigation/hub-layout';
+import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs } from '../../storage/prefs-store';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
@@ -96,17 +96,10 @@ function ResultList(props: ListProps & { connectors: Results }) {
     onClose();
     const { pinnedTabs } = getPrefs();
     if (typeof target === 'string') {
-      if ((FEATURE_IDS as readonly string[]).includes(target)) {
-        return navigation.navigate('Main', featureLink(pinnedTabs, target as FeatureId));
-      }
       switch (target) {
-        case 'Server': return navigation.navigate('Server');
-        case 'ApiKeys': return navigation.navigate('ApiKeys');
-        case 'Vault': return navigation.navigate('Vault');
-        case 'Managers': return navigation.navigate('Managers');
-        case 'Providers': return navigation.navigate('Providers');
-        case 'ModelManage': return navigation.navigate('ModelManage');
-        default: return;
+        case 'home': case 'today': case 'board': case 'inbox': case 'connect': case 'limits': case 'setup':
+          return navigation.navigate('Main', featureLink(pinnedTabs, target));
+        default: return navigation.navigate(target);
       }
     }
     if ('profile' in target) return navigation.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotChat', params: target }));

@@ -1,5 +1,4 @@
-// The Connectors tab's search bar: a pill floating over the tab bar (the tab bar drops its fade here, AppNavigator
-// DOCKED), riding on the keyboard while typing, like the Bots tab's quick-send dock.
+// Search floats over the tab bar and rides on the keyboard while typing, like the team's quick-send dock.
 import { View } from 'react-native';
 import { TAB_ROW, useDockFoot, useKeyboardHeight } from '../../components';
 import { useTheme } from '../../theme';

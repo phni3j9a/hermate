@@ -37,8 +37,8 @@ export function useDockPad(kind: 'dock' | 'dockb' | 'dockt'): number {
 }
 
 // --- attention: a yellow dot on a tab or the Hub that is not open ---
-type TabKey = 'home';
-let attention: Record<TabKey, boolean> = { home: false };
+type TabKey = 'home' | 'inbox';
+let attention: Record<TabKey, boolean> = { home: false, inbox: false };
 const listeners = new Set<() => void>();
 
 export function setTabAttention(tab: TabKey, on: boolean): void {
@@ -60,8 +60,6 @@ export function useTabAttention(): Record<TabKey, boolean> {
 const HUB = { label: '管理', rest: 'layout-grid-circles', open: 'layout-grid-circles-fill' } as const;
 
 export interface FloatingTabBarProps extends BottomTabBarProps {
-  /** Tabs whose screen draws its own dock backing above the tabs (kept for existing screen wiring). */
-  dockedRoutes?: readonly string[];
   /** Replaces the 「依頼」 action (defaults to BotSearch; Phase 4b swaps in automatic recipient selection). */
   onRequest?: () => void;
 }
@@ -72,7 +70,8 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
   const flags = useTabAttention();
   const { pinnedTabs } = usePrefs();
   const routes = visibleTabRoutes(pinnedTabs).map(name => state.routes.find(route => route.name === name)).filter((route): route is NonNullable<typeof route> => !!route);
-  const { marginHorizontal, requestWidth, gap, padding } = tabBarGeometry(routes.length, useWindowDimensions().width);
+  const { left, right } = useSafeAreaInsets();
+  const { marginHorizontal, requestWidth, gap, padding, pillWidth } = tabBarGeometry(routes.length, useWindowDimensions().width - left - right);
   const focused = state.routes[state.index];
   const active = routes.some(route => route.key === focused.key) ? focused.key : routes[routes.length - 1].key;
 
@@ -81,7 +80,7 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
   });
 
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: foot }}>
+    <View pointerEvents="box-none" style={{ position: 'absolute', left, right, bottom: 0, paddingBottom: foot }}>
       <View
         accessibilityRole="tablist"
         accessibilityLabel="メイン"
@@ -101,7 +100,9 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
           const id = featureOfRoute(route.name);
           const meta = id ? FEATURES[id] : HUB;
           const on = route.key === active;
-          const waiting = !on && (id === 'home' ? flags.home : !id && hubAttention(pinnedTabs, flags));
+          const waiting = !on && (id === 'inbox' ? flags.inbox : id === 'home'
+            ? flags.home || (!pinnedTabs.includes('inbox') && flags.inbox)
+            : !id && hubAttention(pinnedTabs, flags));
           const label = waiting ? `${meta.label}、要対応あり` : meta.label;
           const onPress = () => {
             const e = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -120,11 +121,12 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
               onPress={onPress}
               style={{ flex: 1, height: TAB_ROW - 12, borderRadius: 24, alignItems: 'center', justifyContent: 'center', gap: 2 }}
             >
+              {on && <View pointerEvents="none" style={{ position: 'absolute', width: pillWidth, height: 52, borderRadius: 26, backgroundColor: theme.dockActive }} />}
               <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
-                <AppIcon name={on ? meta.open : meta.rest} size={24} strokeWidth={on ? 2.3 : 2} color={on ? theme.invfg : theme.invfg2} />
+                <AppIcon name={on ? meta.open : meta.rest} size={on ? 26 : 24} strokeWidth={on ? 2.3 : 2} color={on ? theme.invfg : theme.invfg2} />
                 {waiting && <AttentionDot border={theme.inv} />}
               </View>
-              <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 12, lineHeight: 16, color: on ? theme.invfg : theme.invfg2 }}>
+              <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={{ ...fontStyle('700'), fontSize: 12, lineHeight: 16, color: on ? theme.invfg : theme.invfg2 }}>
                 {meta.label}
               </Text>
             </Tap>
@@ -143,7 +145,7 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
             justifyContent: 'center',
           }}
         >
-          <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.inv }}>依頼</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.inv }}>依頼</Text>
         </Tap>
       </View>
     </View>

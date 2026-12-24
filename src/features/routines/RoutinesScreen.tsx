@@ -30,7 +30,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
   const dockPad = useDockPad('dockt');
   const rootNav = navigation as RootScreenProps<'Routines'>['navigation'];
   const today = route.name === 'TodayTab' || route.name === 'HubToday';
-  const scope = today ? undefined : routineScope((route as RootScreenProps<'Routines'>['route']).params?.profile);
+  const scope = routineScope(route.params?.profile);
   const nameOf = useBotName();
   const profiles = useProfiles();
   const bot = nameOf(scope);
@@ -132,7 +132,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
 
       <ScreenHeader
         left={route.name === 'TodayTab' ? null : route.name === 'HubToday'
-          ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+          ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
           : <HeaderBack onPress={() => navigation.goBack()} />}
         center={
           <View pointerEvents="none" accessible accessibilityRole="header" accessibilityLabel={title}

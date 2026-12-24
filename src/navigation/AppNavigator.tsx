@@ -75,9 +75,6 @@ const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
-/** Agents, Connectors and the search docks supply their own backing below the dock. */
-const DOCKED = ['HomeTab', 'ConnectTab', 'HubHome', 'HubTeam', 'HubConnect'] as const;
-
 function BotsScreens() {
   const { theme } = useTheme();
   return (
@@ -149,7 +146,7 @@ function KeyboardAwareTabs(props: React.ComponentProps<typeof FloatingTabBar>) {
     <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={hidden}
       style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, height: travel }, motion]}>
-      <FloatingTabBar {...props} dockedRoutes={DOCKED} />
+      <FloatingTabBar {...props} />
     </Animated.View>
   );
 }

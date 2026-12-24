@@ -97,7 +97,6 @@ export function replacePinned(pinned: readonly FeatureId[], target: FeatureId, i
 }
 
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
-  'worklet';
   const next = [...list];
   if (!next.length) return next;
   const clamp = (i: number) => Math.max(0, Math.min(list.length - 1, i));
@@ -114,8 +113,8 @@ export function startupTabRoute(pinned: readonly FeatureId[]): TabRouteName {
   return FEATURE_TAB_ROUTE[normalizePinnedTabs(pinned)[0]];
 }
 
-export function hubAttention(pinned: readonly FeatureId[], flags: { home: boolean }): boolean {
-  return flags.home && !pinned.includes('home');
+export function hubAttention(pinned: readonly FeatureId[], flags: { home: boolean; inbox: boolean }): boolean {
+  return !pinned.includes('home') && (flags.home || (flags.inbox && !pinned.includes('inbox')));
 }
 
 export const MAX_TAB_WIDTH = 480;
@@ -130,7 +129,7 @@ export interface TabBarGeometry {
   barWidth: number;
 }
 
-// [margin, pill width] for 2–5 visible tabs including Hub; the request pill sits at the right.
+// 2–5 visible tabs including 管理; reserve the right end for 依頼.
 export function tabBarGeometry(count: number, width: number): TabBarGeometry {
   const tabs = Math.max(2, Math.min(5, Math.round(count) || 2));
   const available = Number.isFinite(width) ? Math.max(0, width) : 0;
@@ -146,6 +145,6 @@ export function tabBarGeometry(count: number, width: number): TabBarGeometry {
   const marginHorizontal = available > barWidth ? (available - barWidth) / 2 : 0;
   const tabsArea = Math.max(0, barWidth - 2 * padding - requestWidth - gap);
   const cellWidth = tabsArea / tabs;
-  const pillWidth = Math.max(0, Math.min(64, cellWidth - 8));
+  const pillWidth = Math.max(0, Math.min(68, cellWidth));
   return { marginHorizontal, pillWidth, cellWidth, requestWidth, gap, padding, barWidth };
 }

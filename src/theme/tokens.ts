@@ -73,6 +73,7 @@ export type ThemeMode = 'system' | ColorScheme;
 
 export type Theme = { [K in keyof (typeof BASE)['light']]: string } & { [K in `${Accent}_t`]: string } & {
   red: string;
+  dockActive: string;
   warnfg: string;
   warnbg: string;
   bg0: string;
@@ -117,6 +118,7 @@ export function contrast(a: string, b: string): number {
 function build(scheme: ColorScheme): Theme {
   const t = { ...BASE[scheme] } as Record<string, string>;
   t.red = t.warnfg = t.warn;
+  t.dockActive = mix(t.invfg, t.inv, 0.12);
   // A shallower warning tint keeps small text at 4.5:1 in both themes.
   for (const a of ACCENTS) t[a + '_t'] = mix(t[a], t.bg, a === 'red' ? 0.12 : TINT[scheme]);
   t.warnbg = t.red_t;
@@ -210,7 +212,7 @@ export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
   ['fg', 'bg'], ['fg', 'surface'], ['fg', 'fill'], ['fg', 'fill2'], ['fg', 'codebg'], ['fg', 'navpill'],
   ['fg', 'segon'], ['fg2', 'seg'], ['fg2', 'seg0'],
   ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
-  ['invfg', 'inv'], ['inv', 'invfg'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
+  ['invfg', 'inv'], ['inv', 'invfg'], ['invfg', 'dockActive'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
   ['fg', 'red_t'], ['fg', 'warnbg'], ['warn', 'bg'], ['warn', 'surface'], ['warn', 'fill'], ['warn', 'fill2'],
   ['warn', 'red_t'], ['warn', 'warnbg'], ['invfg', 'warn'],
 ];

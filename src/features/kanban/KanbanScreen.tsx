@@ -305,7 +305,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   const openMenu = () => menuRef.current?.measureInWindow((x, y, w, h) => setMenu({ open: true, anchor: { x, y, width: w, height: h } }));
 
   const leftButton = inHub
-    ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+    ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
     : pushed ? <HeaderBack onPress={() => navigation.goBack()} /> : null;
 
   const openTaskById = (taskId: string) => {

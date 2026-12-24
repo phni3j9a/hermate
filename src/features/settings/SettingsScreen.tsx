@@ -149,7 +149,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
           onPress={() => snap.demo ? client.stopDemo() : setAskOut(true)} style={{ marginTop: 8 }} />
       </ScrollView>
 
-      <ScreenHeader title="Settings" left={route.name === 'SetupTab' ? null : <HeaderBack label={route.name === 'HubSetup' ? 'Hub に戻る' : undefined}
+      <ScreenHeader title="Settings" left={route.name === 'SetupTab' ? null : <HeaderBack label={route.name === 'HubSetup' ? '管理に戻る' : undefined}
         onPress={() => route.name === 'HubSetup' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />} />
 
       <ConfirmDialog

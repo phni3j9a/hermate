@@ -55,8 +55,7 @@ assert.equal(lowMeter.reset, 'リセット時刻は不明');
 const firstEmpty = [{ ...providers[1], slug: 'empty', windows: [], accounts: [] }, providers[1]];
 assert.deepEqual(hubLimitMeters(firstEmpty, now).map((m) => m.provider), ['Other']);
 assert.deepEqual(hubLimitMeters([], now), []);
-assert.deepEqual(hubLimitMeters(providers, now, 0), []);
-assert.equal(hubLimitMeters(providers, now, 1).length, 1);
+assert.deepEqual(hubLimitMeters([...low, ...providers], now).map(m => m.provider), ['Low', 'Moon Demo']);
 // reset wording
 assert.equal(hubResetLabel(now + 30_000, now), 'まもなく更新');
 assert.equal(hubResetLabel(now - 1_000, now), '更新待ち');
@@ -96,6 +95,8 @@ assert.deepEqual(summary.apps.map((a) => [a.slug, a.attention, a.status, a.capti
 ]);
 // notion (expired) + shop (auth) + broken (failed); connected apps and pending do not count
 assert.equal(summary.attention, 3);
+// A disabled app can still have accounts on file but is not an active connection.
+assert.deepEqual(hubConnectionSummary({ available: true, items: [{ ...items[0], phase: 'off' }] }, null).apps, []);
 // hosted connectors unavailable: no app tiles, MCP attention still counted
 assert.deepEqual(hubConnectionSummary({ available: false, items }, mcp), { apps: [], attention: 2 });
 assert.deepEqual(hubConnectionSummary({ available: true, items: [] }, null), { apps: [], attention: 0 });

@@ -341,7 +341,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
       <ScreenHeader
         title="受信トレイ"
         left={route.name === 'InboxTab' ? null : route.name === 'HubInbox'
-          ? <HeaderBack label="Hub に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
+          ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
           : <HeaderBack label="Agent の一覧に戻る" onPress={() => navigation.goBack()} />}
         right={
           unreadCount(inbox.items) > 0 ? (
