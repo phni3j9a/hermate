@@ -53,7 +53,7 @@ export function QuickSendDock({ bots, onSent }: { bots: RosterBot[]; onSent: (pr
   const send = () => {
     const words = text.trim();
     if (!words || !bot) return;
-    queueQuickSend(bot.row.name, words);
+    queueQuickSend({ kind: 'main', profile: bot.row.name }, words);
     setText('');
     Keyboard.dismiss();
     hapticLight();

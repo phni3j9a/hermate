@@ -24,7 +24,7 @@ mock.module('react', () => ({
 }));
 mock.module('react-native', () => ({
   useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: { absoluteFill: {} }, AccessibilityInfo: {},
-  View: noop, ScrollView: noop, RefreshControl: noop, Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop,
+  View: noop, ScrollView: noop, RefreshControl: noop, Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop, Keyboard: { dismiss: noop }, BackHandler: { addEventListener: () => ({ remove: noop }) },
 }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), TABULAR_NUMS: {}, fontStyle: noop }));
@@ -46,7 +46,7 @@ const client = {
     snap.profiles = [];
   },
 };
-mock.module('../src/hermes/client-context', () => ({ useAuthState: () => snap, useHermesClient: () => client }));
+mock.module('../src/hermes/client-context', () => ({ useAuthState: () => snap, useHermesClient: () => client, useProfiles: () => snap.profiles }));
 mock.module('../src/features/agent-world/react', () => ({ TeamView: noop }));
 mock.module('../src/features/groups/group-parts', () => ({
   FaceCluster: noop, GroupIcon: noop, SheetRow: noop, RoomRow: noop, useGroups: () => ({
@@ -56,6 +56,7 @@ mock.module('../src/features/groups/group-parts', () => ({
   }),
 }));
 mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: noop }));
+mock.module('../src/config/release', () => ({ pushEnabled: false }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/BotMenuSheet', () => ({ BotMenuSheet: noop }));
 mock.module('../src/features/bots/bot-actions', () => ({ guardMessage: (e: unknown) => String(e), useBotActions: () => ({ saveMeta: async () => ({}) }) }));

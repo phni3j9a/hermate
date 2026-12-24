@@ -4,20 +4,22 @@
 import { useFocusEffect } from '@react-navigation/native';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  RefreshControl, ScrollView, StyleSheet, Text, View,
+  BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import {
   AppIcon, BottomSheet, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
-  PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention, useDockPad, useHeaderPad,
+  PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
   type FloatingPopoverProps, type IconName,
 } from '../../components';
-import { baselineSeen, toggleCollapsed } from '../../hermes/bots/local-state';
+import { readBotMeta, displayName, botTag } from '../../hermes/bots/bot-meta';
+import { baselineSeen, pushRecent, toggleCollapsed } from '../../hermes/bots/local-state';
 import { canonicalIds, buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { timeline } from '../../hermes/groups/group-format';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../../hermes/vendor/json-rpc-channel';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { featureLink } from '../../navigation/hub-layout';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
 import type { BotsStackScreenProps } from '../../navigation/types';
@@ -32,6 +34,14 @@ import { BotAvatar } from './BotAvatar';
 import { BotMenuSheet } from './BotMenuSheet';
 import { guardMessage, useBotActions } from './bot-actions';
 import { newDraftId } from './conversation';
+import { askFallbackId, resolveAskPick, type AskCandidate } from './ask-logic';
+import { askRequestVersion, setAskOpen, subscribeAskRequest, takeAskRequest } from './ask-store';
+import { queueQuickSend } from './quick-send';
+import { AskDock } from './AskDock';
+import { AskResults } from './AskResults';
+import { useAskExtras } from './use-ask';
+import { openSearchTarget } from './search-open';
+import type { UnifiedItem } from './search-unified';
 import { updateBotsLocal, useBotsLocal, useRosterStatus, type RosterStatus } from './bots-store';
 import {
   GROUP_LOOK, agentLook, botMatchesFilter, botPreview, buildListSections, dateLabel, filterOptions, mateStateForBot,
@@ -160,11 +170,11 @@ function ListRow({
 function SearchRow({ onPress }: { onPress: () => void }) {
   const { theme } = useTheme();
   return (
-    <PressableRow accessibilityLabel="Agent とメッセージを検索" onPress={onPress}
+    <PressableRow accessibilityLabel="会話、エージェント、連携、設定を検索" onPress={onPress}
       style={{ height: 50, marginTop: 2, marginBottom: 2, paddingHorizontal: 14, borderRadius: 25, backgroundColor: theme.fill,
         flexDirection: 'row', alignItems: 'center', gap: 9 }}>
       <AppIcon name="search" size={20} strokeWidth={2.2} color={theme.fg2} />
-      <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>Agent とメッセージを検索</Text>
+      <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>会話、エージェント、連携、設定を検索</Text>
     </PressableRow>
   );
 }
@@ -257,6 +267,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const toast = useToast();
   const top = useHeaderPad();
   const bottom = useDockPad('dockt');
+  const foot = useDockFoot();
+  const keyboard = useKeyboardHeight();
   const now = new Date();
   const account = JSON.stringify([origin, username]);
 
@@ -278,6 +290,23 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [rowsSnapped, setRowsSnapped] = useState(false);
   const [handoffSkipped, setHandoffSkipped] = useState(false);
 
+  // Ask mode (mock 依頼): the ink dock replaces the tab bar; typing searches and auto-picks a recipient.
+  const [asking, setAsking] = useState(false);
+  const [askText, setAskText] = useState('');
+  const [askPickId, setAskPickId] = useState<string | null>(null);
+  const [askPickedByHand, setAskPickedByHand] = useState(false);
+  const [askSide, setAskSide] = useState(false);
+  const [askBusy, setAskBusy] = useState(false);
+  const [askDockH, setAskDockH] = useState(68);
+  const [askBounds, setAskBounds] = useState({ top: 0, height: 0 });
+  const [askBodyTop, setAskBodyTop] = useState(0);
+  const [askReq, setAskReq] = useState(askRequestVersion);
+  const groupSendRef = useRef<{ key: string; id: string } | null>(null);
+  const askSubmitLock = useRef(false);
+  const askRunRef = useRef(0);
+  const endAskRef = useRef<() => void>(() => {});
+  const bodyRef = useRef<React.ComponentRef<typeof View>>(null);
+
   const plusRef = useRef<React.ComponentRef<typeof View>>(null);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   const bodySizeRef = useRef({ width: 0, height: 0 });
@@ -287,6 +316,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const rowsSnappedRef = useRef(false);
   rowsSnappedRef.current = rowsSnapped;
   const syncScheduledRef = useRef(false);
+
+  const askExtras = useAskExtras(rows, asking);
+  useEffect(() => subscribeAskRequest(() => setAskReq(askRequestVersion())), []);
 
   const status = useMemo(() => {
     const out: Record<string, RosterStatus> = { ...chats };
@@ -331,7 +363,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         state,
         line: preview,
         doing: state === 'work' && preview ? preview : undefined,
-        away: !botMatchesFilter(bot.meta, activeFilter),
+        away: bot.meta.hidden ? true : asking ? false : !botMatchesFilter(bot.meta, activeFilter),
         row: bot.row,
         meta: bot.meta,
       });
@@ -346,11 +378,52 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         members: roomMemberIds(room, rows),
         state: mateStateForRoom(preview),
         line: roomLine(room, preview),
-        away: !roomMatchesFilter(activeFilter),
+        away: asking ? false : !roomMatchesFilter(activeFilter),
       };
     });
     return [...agents, ...groups];
-  }, [rows, botMap, rooms, previews, activeFilter]);
+  }, [rows, botMap, rooms, previews, activeFilter, asking]);
+
+  const askCandidates = useMemo<AskCandidate[]>(() => {
+    const out: AskCandidate[] = [];
+    for (const row of rows) {
+      const bot = botMap.get(row.name);
+      const meta = bot?.meta ?? readBotMeta(row);
+      if (meta.hidden) continue;
+      const extra = askExtras[row.name];
+      const role = bot?.tag || botTag(row, meta) || row.description || '';
+      const description = meta.description && meta.description !== row.description
+        ? meta.description
+        : row.description && row.description !== role ? row.description : '';
+      out.push({
+        id: row.name,
+        name: bot?.name || displayName(row, meta),
+        role,
+        ...(description ? { description } : {}),
+        ...(extra?.soul !== undefined ? { soul: extra.soul } : {}),
+        ...(extra?.skills !== undefined ? { skills: extra.skills } : {}),
+      });
+    }
+    for (const room of rooms) {
+      out.push({ id: roomMateId(room.room_id), name: room.name || 'グループ', role: 'グループ', group: true });
+    }
+    return out;
+  }, [rows, botMap, rooms, askExtras]);
+
+  const pickedAskId = useMemo(
+    () => resolveAskPick(askText, askCandidates, { pickedByHand: askPickedByHand, pickId: askPickId }),
+    [askText, askCandidates, askPickedByHand, askPickId],
+  );
+  const pickedAsk = useMemo(
+    () => pickedAskId ? askCandidates.find((c) => c.id === pickedAskId) ?? null : null,
+    [askCandidates, pickedAskId],
+  );
+  const fallbackAsk = useMemo(() => {
+    const id = askFallbackId(askCandidates);
+    return id ? askCandidates.find((c) => c.id === id) ?? null : null;
+  }, [askCandidates]);
+  const askRecipient = pickedAsk ?? fallbackAsk;
+  const askSideActive = askSide && !!askRecipient && !askRecipient.group;
 
   const hasData = rows.length > 0 || rooms.length > 0;
   const connected = state === 'connected';
@@ -359,7 +432,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const error = connected && failed && !hasData;
   const empty = connected && !failed && roomStatus === 'ready' && !hasData;
   const teamView: ViewState = loading ? 'loading' : !connected ? 'offline' : error ? 'error' : empty ? 'empty' : 'ok';
-  const headlineText = headline({ mates: teamItems, view: teamView });
+  const headlineText = headline({
+    mates: teamItems, view: teamView, asking, pick: pickedAsk ? { name: pickedAsk.name } : null,
+  });
   const roomWaiting = rooms.reduce((n, r) => n + (previews[r.room_id]?.attention ? 1 : 0), 0);
   const unread = unreadCount(inbox.items);
   // Count cards, not agents: two pending requests can belong to the same profile.
@@ -369,7 +444,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }).length;
   const badge = inbox.approvals.length + liveOnly + roomWaiting + unread;
   const many = rows.length + rooms.length > 9;
-  const showPills = hasData && (many || listing || activeFilter !== 'all');
+  const showPills = hasData && !asking && (many || listing || activeFilter !== 'all');
   const menuRoom = groupMenu.open ? rooms.find((r) => r.room_id === groupMenu.roomId) : undefined;
   const noVisibleInTeam = hasData && (teamView === 'ok' || teamView === 'offline') && !listing
     && !teamItems.some((item) => !item.away);
@@ -392,8 +467,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const region = useMemo(() => {
     const width = bodySize.width || 390, height = bodySize.height || 780;
-    return { x0: 7, y0: 6, x1: Math.max(24, width - 7), y1: Math.max(66, height - 8) };
-  }, [bodySize.width, bodySize.height]);
+    let y1 = height - 8;
+    if (asking && askBounds.height > 0 && askBodyTop > 0) {
+      const relTop = askBounds.top - askBodyTop;
+      if (Number.isFinite(relTop)) y1 = Math.min(y1, relTop - 8);
+    }
+    return { x0: 7, y0: 6, x1: Math.max(24, width - 7), y1: Math.max(66, y1) };
+  }, [bodySize.width, bodySize.height, asking, askBounds, askBodyTop]);
 
   const refresh = useCallback(() => {
     if (state !== 'connected') {
@@ -426,14 +506,22 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const openDetail = useCallback((profile: string) => navigation.navigate('BotDetail', { profile }), [navigation]);
   const openGroupDetail = useCallback((roomId: string) => navigation.navigate('GroupDetail', { groupId: roomId }), [navigation]);
 
+  const pickAskByHand = useCallback((id: string) => {
+    setAskPickedByHand(true);
+    setAskPickId(id);
+  }, []);
   const handleTeamOpen = useCallback((id: string) => {
+    if (asking) {
+      pickAskByHand(id);
+      return;
+    }
     const roomId = roomIdOfMate(id);
     if (roomId !== null) {
       openRoom(roomId);
       return;
     }
     openBot(id);
-  }, [openBot, openRoom]);
+  }, [asking, pickAskByHand, openBot, openRoom]);
 
   const handleCreatePress = () => {
     plusRef.current?.measureInWindow((x, y, width, height) => setCreate({ open: true, anchor: { x, y, width, height } }));
@@ -442,6 +530,137 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const createAnd = (go: () => void) => () => { closeCreate(); go(); };
   const openSearch = () => navigation.navigate('BotSearch');
   const startNew = (profile: string) => navigation.navigate('BotChat', { profile, draftId: newDraftId() });
+
+  const rememberSearch = useCallback((text: string) => {
+    const q = text.trim();
+    if (q) void updateBotsLocal((s) => pushRecent(s, q)).catch(() => {});
+  }, []);
+
+  const startAsk = useCallback(() => {
+    askRunRef.current += 1;
+    setListing(false);
+    setRowTargets(null);
+    setHandoffSkipped(false);
+    setMenu({ profile: '', open: false });
+    setCreate((c) => ({ ...c, open: false }));
+    setGroupMenu({ roomId: '', open: false });
+    setAskText('');
+    setAskPickId(null);
+    setAskPickedByHand(false);
+    setAskSide(false);
+    setAskBusy(false);
+    setAskBounds({ top: 0, height: 0 });
+    setAskDockH(68);
+    askSubmitLock.current = false;
+    setAsking(true);
+    setAskOpen(true);
+  }, []);
+
+  const endAsk = useCallback(() => {
+    askRunRef.current += 1;
+    setAsking(false);
+    setAskText('');
+    setAskPickId(null);
+    setAskPickedByHand(false);
+    setAskSide(false);
+    setAskBusy(false);
+    setAskBounds({ top: 0, height: 0 });
+    setAskDockH(68);
+    groupSendRef.current = null;
+    askSubmitLock.current = false;
+    setAskOpen(false);
+  }, []);
+  endAskRef.current = endAsk;
+
+  const submitAsk = useCallback(() => {
+    if (!asking || askBusy || askSubmitLock.current) return;
+    const text = askText.trim();
+    if (!text) return;
+    const recipient = askRecipient;
+    if (!recipient) {
+      toast.show('依頼先のエージェントがいません');
+      return;
+    }
+    if (state !== 'connected') {
+      toast.show('接続が戻ると送れます');
+      return;
+    }
+    askSubmitLock.current = true;
+    if (recipient.group) {
+      const roomId = roomIdOfMate(recipient.id);
+      const room = rooms.find((r) => r.room_id === roomId);
+      if (!room) {
+        askSubmitLock.current = false;
+        toast.show('グループが見つかりません');
+        return;
+      }
+      setAskBusy(true);
+      if (groupSendRef.current?.key !== text) groupSendRef.current = { key: text, id: newDraftId() };
+      const eventId = groupSendRef.current.id;
+      const run = askRunRef.current;
+      void api.send(room, text, eventId, []).then(() => {
+        if (askRunRef.current !== run) return;
+        groupSendRef.current = null;
+        setAskBusy(false);
+        endAsk();
+        navigation.navigate('Group', { groupId: room.room_id });
+      }, (e: unknown) => {
+        if (askRunRef.current !== run) return;
+        askSubmitLock.current = false;
+        setAskBusy(false);
+        toast.show(guardMessage(e));
+      });
+      return;
+    }
+    if (TEST_PROFILE_ONLY && recipient.id !== TEST_PROFILE) {
+      askSubmitLock.current = false;
+      toast.show(guardMessage(new Error('Test authority required')));
+      return;
+    }
+    const profile = recipient.id;
+    if (askSideActive) {
+      const draftId = newDraftId();
+      queueQuickSend({ kind: 'draft', profile, draftId }, text, { literal: true });
+      endAsk();
+      navigation.navigate('BotChat', { profile, draftId, sessionId: undefined });
+    } else {
+      queueQuickSend({ kind: 'main', profile }, text, { literal: true });
+      endAsk();
+      navigation.navigate('BotChat', { profile, sessionId: undefined, draftId: undefined });
+    }
+  }, [asking, askBusy, askText, askRecipient, askSideActive, state, rooms, api, endAsk, toast, navigation]);
+
+  const openAskResult = useCallback((item: UnifiedItem) => {
+    rememberSearch(askText);
+    const query = askText.trim();
+    endAsk();
+    openSearchTarget(navigation, item.target, { query, pinnedTabs: getPrefs().pinnedTabs, inBotsStack: true });
+  }, [askText, endAsk, navigation, rememberSearch]);
+
+  const showAllAskResults = useCallback(() => {
+    rememberSearch(askText);
+    const query = askText.trim();
+    endAsk();
+    navigation.navigate('BotSearch', { query });
+  }, [askText, endAsk, navigation, rememberSearch]);
+
+  const onAskBounds = useCallback((top: number, height: number) => {
+    const next = { top: Math.round(top * 2) / 2, height: Math.round(height * 2) / 2 };
+    setAskBounds((prev) => (Math.abs(prev.top - next.top) < 0.75 && Math.abs(prev.height - next.height) < 0.75 ? prev : next));
+  }, []);
+  const askQuery = askText.trim();
+  const showAskResults = asking && askQuery.length > 0;
+  useEffect(() => {
+    if (!showAskResults) setAskBounds((prev) => (prev.top || prev.height ? { top: 0, height: 0 } : prev));
+  }, [showAskResults]);
+  useEffect(() => {
+    if (!asking) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      endAskRef.current?.();
+      return true;
+    });
+    return () => sub.remove();
+  }, [asking]);
 
   const restoreHidden = async (bot: RosterBot) => {
     if (restoring) return;
@@ -479,6 +698,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const { width, height } = e.nativeEvent.layout;
     bodySizeRef.current = { width, height };
     setBodySize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    bodyRef.current?.measureInWindow?.((_x, y) => {
+      if (Number.isFinite(y)) setAskBodyTop((prev) => (Math.abs(prev - y) > 0.5 ? y : prev));
+    });
   }, []);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -505,6 +727,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     scrollTopRef.current = 0;
     setRoomAttention(false);
     listRef.current?.scrollTo({ y: 0, animated: false });
+    endAskRef.current?.();
   }, [account, setRoomAttention]);
 
   useEffect(() => {
@@ -514,6 +737,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   useEffect(() => {
     if (!inHub && rows.length) void updateBotsLocal((s) => baselineSeen(s, rows, Date.now())).catch(() => {});
   }, [inHub, rows]);
+
+  // Open Team's Ask state when the tab bar's 依頼 is pressed from any tab; close it when this screen blurs.
+  // Registered before the room-loading focus effect: test harnesses keep the last focus callback.
+  useFocusEffect(useCallback(() => {
+    if (takeAskRequest()) startAsk();
+    return () => { endAsk(); };
+  }, [askReq, startAsk, endAsk]));
 
   useFocusEffect(useCallback(() => {
     if (state !== 'connected') {
@@ -587,6 +817,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }, [listing, computeTargets, layoutTick, bodySize.height]);
 
   const toggleList = () => {
+    if (asking) return;
     setHandoffSkipped(false);
     if (listing) {
       setListing(false);
@@ -614,8 +845,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     <View style={{ flexDirection: 'row', gap: 2 }}>
       <HeaderCircleButton icon={listing ? 'layout-grid-circles' : 'list-filter'}
         iconSize={listing ? 22 : 21} label={listing ? '全体表示に戻す' : 'リスト表示'}
-        accessibilityState={{ selected: listing }}
-        onPress={toggleList} />
+        accessibilityState={{ selected: listing, disabled: asking }}
+        onPress={asking ? () => {} : toggleList} />
       <View>
         <HeaderCircleButton icon="inbox" iconSize={22} label={inboxLabel} onPress={openInbox} />
         {badge > 0 ? (
@@ -646,12 +877,27 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     <RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[theme.fg]}
       progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
   );
+  let askFace: React.ReactNode = null;
+  if (askRecipient) {
+    if (askRecipient.group) {
+      const room = rooms.find((r) => roomMateId(r.room_id) === askRecipient.id);
+      askFace = room
+        ? <FaceCluster members={room.members ?? []} size={36} />
+        : <AppIcon name="bot" size={22} strokeWidth={2} color={theme.inv} />;
+    } else {
+      const row = rows.find((r) => r.name === askRecipient.id);
+      askFace = row
+        ? <BotAvatar row={row} meta={readBotMeta(row)} size={40} box={34} />
+        : <AppIcon name="face" size={22} color={theme.inv} />;
+    }
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScreenHeader left={headerLeft} right={headerRight} />
 
-      <View style={{ flex: 1, paddingTop: top, paddingBottom: bottom }}>
+      <View style={{ flex: 1, paddingTop: top, paddingBottom: asking
+        ? (keyboard ? keyboard + askDockH + 12 : Math.max(bottom, askDockH + foot + 12)) : bottom }}>
         <View style={{ paddingHorizontal: 22 }}>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite"
             numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}
@@ -681,7 +927,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           </ScrollView>
         ) : null}
 
-        <View style={{ flex: 1, marginTop: 4 }} onLayout={onBodyLayout}>
+        <View ref={bodyRef} style={{ flex: 1, marginTop: 4 }} onLayout={onBodyLayout}>
           <TeamView
             items={teamItems}
             view={teamView}
@@ -689,6 +935,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             rowTargets={rowTargets}
             onRowsSettled={setRowsSnapped}
             skipHandoff={handoffSkipped}
+            asking={asking}
+            pickedId={asking ? pickedAskId : null}
             onOpen={handleTeamOpen}
             onMenu={openMenu}
           />
@@ -839,6 +1087,34 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           ) : null}
         </View>
       </View>
+
+      {asking ? (
+        <>
+          {showAskResults ? (
+            <AskResults
+              query={askQuery}
+              side={askSideActive}
+              showSideChoice={!!askRecipient && !askRecipient.group}
+              onSideChange={setAskSide}
+              onOpen={openAskResult}
+              onShowAll={showAllAskResults}
+              dockHeight={askDockH}
+              onBounds={onAskBounds}
+            />
+          ) : null}
+          <AskDock
+            value={askText}
+            onChangeText={setAskText}
+            onClose={endAsk}
+            onSubmit={submitAsk}
+            recipientName={askRecipient?.name}
+            face={askFace}
+            busy={askBusy}
+            canSend={!!askQuery && !!askRecipient}
+            onHeight={setAskDockH}
+          />
+        </>
+      ) : null}
 
       {createMenu}
       <BotMenuSheet

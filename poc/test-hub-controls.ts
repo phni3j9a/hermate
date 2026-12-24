@@ -60,7 +60,7 @@ tap(dock, '今日');
 tap(dock, '管理');
 tap(dock, '依頼');
 tap(reorder, 'タブバーを編集、3 件');
-assert.deepEqual(visits, ['TodayTab', 'Hub', 'BotSearch', 'TabBarEditor']);
+assert.deepEqual(visits, ['TodayTab', 'Hub', 'Main', 'TabBarEditor']);
 assert.equal(find(editor, 'チームを上へ').disabled, true);
 tap(editor, 'チームを下へ');
 tap(editor, '受信を追加');

@@ -53,7 +53,7 @@ import { clearSessionModelSwitch, setSessionModelSwitch } from '../chat/session-
 import { claimPending, queueCompletion, type CommandItem } from '../chat/logic/thread';
 import { ArtifactHost } from '../artifacts/Artifacts';
 import { completeTail, frameTail, liveItem, markFrame, pendingTail, resumeState, resumeTail, settleTail, tailKey, type Mine, type ResumeMark, type Tail } from './chat-tail';
-import { takeQuickSend } from './quick-send';
+import { takeQuickSend, type QuickSend } from './quick-send';
 import { BotAvatar } from './BotAvatar';
 import { BotIcon } from './bot-icons';
 import { guardMessage } from './bot-actions';
@@ -1004,6 +1004,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       if (alive.current) setSending(false);
     }
   }, [writable, startedAsDraft, client, profile, holdSession, onPromoted, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refreshOnQuota]);
+
   /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
    *  attachments staged again). */
   const retryMine = useCallback((key: string) => {
@@ -1163,24 +1164,26 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     }
   }, [writable, client, profile, navigation, compact, stop, send, dismissCommand, switchTo, isMain, startedAsDraft]);
 
-  // initialPrompt (branch / edit-resend / Quick Send → main) is held once and sent when this conversation is ready.
-  // Edit-resend text is literal: a line like `/new` is the user's message, never a slash command.
-  const literal = useRef(!!initialPromptLiteral).current;
-  const held = useRef<string | undefined>(initialPrompt);
+  // initialPrompt (branch / edit-resend) and quick send (Bots dock / Ask → main or a new side draft) are held once
+  // and sent when this conversation is ready. Ask prompts are literal; a restored draft is kept instead of sent.
+  const held = useRef<QuickSend | undefined>(
+    initialPrompt !== undefined ? { text: initialPrompt, literal: !!initialPromptLiteral } : undefined,
+  );
   useEffect(() => {
-    if (!isMain || held.current !== undefined) return;
-    held.current = takeQuickSend(profile);
-  }, [isMain, profile]);
+    if (held.current !== undefined) return;
+    const pending = takeQuickSend(initial);
+    if (pending) held.current = pending;
+  }, [initial]);
   useEffect(() => {
     const value = held.current;
     if (!value || (canWrite && phase === 'loading')) return;
     held.current = undefined;
     const ready = phase === 'ready' && (!!sid.current || startedAsDraft) && writable && online;
     // A restored draft counts as typed words: the quick send goes in front of it instead of clearing it.
-    if (ready && !literal && routeSlash(value.trimStart())) void runSlash(value.trim());
-    else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value, true, []);
-    else setText((v) => v ? `${value}\n${v}` : value);
-  }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash, literal]);
+    if (ready && !value.literal && routeSlash(value.text.trimStart())) void runSlash(value.text.trim());
+    else if (ready && !ownRef.current && !busyRef.current && !textRef.current && !draftItems.current.length && !draftPicking.current) void send(value.text, true, []);
+    else setText((v) => v ? `${value.text}\n${v}` : value.text);
+  }, [phase, canWrite, startedAsDraft, writable, online, send, runSlash]);
 
   const base = useMemo(() => buildChatItems(rows, new Date()), [rows]);
   baseRef.current = base;

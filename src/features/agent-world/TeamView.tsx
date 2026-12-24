@@ -54,6 +54,9 @@ export interface TeamViewProps {
   onRowsSettled?: (settled: boolean) => void;
   /** A scroll during the transition hands ownership to the moving list immediately. */
   skipHandoff?: boolean;
+  /** Ask mode: the picked Mate grows (1.7 vs .84) and labels show roles; a hand pick always wins. */
+  asking?: boolean;
+  pickedId?: string | null;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -210,10 +213,14 @@ function TeamLabel({ item, line, asking, view, labelInk, themeDark, hasPhoto, sy
 }
 
 export function TeamView({
-  items, view = 'ok', onOpen, onMenu, region, rowTargets = null, onRowsSettled, skipHandoff, style, testID,
+  items, view = 'ok', onOpen, onMenu, region, rowTargets = null, onRowsSettled, skipHandoff,
+  asking: askingProp, pickedId: pickedIdProp, style, testID,
 }: TeamViewProps) {
   const active = useAgentWorldFocus();
-  const { world, ask, syncMates, invalidate } = useAgentWorld();
+  const { world, ask, scene: worldScene, syncMates, invalidate } = useAgentWorld();
+  const asking = askingProp ?? ask.asking;
+  const askedId = pickedIdProp !== undefined ? pickedIdProp : ask.pickedId;
+  const pickedId = asking ? askedId ?? null : null;
   const { theme } = useTheme();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [rowsSnapped, setRowsSnapped] = useState(false);
@@ -266,14 +273,28 @@ export function TeamView({
   useLayoutEffect(() => { if (active) invalidate(); }, [region, scene, active, invalidate]);
   useLayoutEffect(() => {
     if (!active) return;
-    const picked = ask.asking && ask.pickedId
-      ? world.mates.find((m) => m.id === ask.pickedId) ?? null : null;
-    if (scene.asking !== ask.asking || scene.picked !== picked) {
-      scene.asking = ask.asking;
+    if (ask.asking !== asking || ask.pickedId !== pickedId) worldScene.setAsking(asking, pickedId);
+  }, [active, asking, pickedId, ask.asking, ask.pickedId, worldScene]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const picked = pickedId ? world.mates.find((m) => m.id === pickedId) ?? null : null;
+    if (scene.asking !== asking || scene.picked !== picked) {
+      scene.asking = asking;
       scene.picked = picked;
       invalidate();
     }
-  }, [ask.asking, ask.pickedId, items, active, world, scene, invalidate]);
+  }, [asking, pickedId, items, active, world, scene, invalidate]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    return () => {
+      worldScene.setAsking(false, null);
+      if (scene.asking || scene.picked) {
+        scene.asking = false;
+        scene.picked = null;
+        invalidate();
+      }
+    };
+  }, [active, worldScene, scene, invalidate]);
 
   // List-row handoff (mock home.rows): labels/gestures pause, bodies walk via toward(),
   // then the host reports resting and the list shows its own BotAvatars with rAF stopped.
@@ -453,8 +474,8 @@ export function TeamView({
                   <TeamLabel
                     key={item.id}
                     item={item}
-                    line={ask.asking ? item.role ?? '' : lineOf(item, view)}
-                    asking={ask.asking}
+                    line={asking ? item.role ?? '' : lineOf(item, view)}
+                    asking={asking}
                     view={view}
                     labelInk={labelInk}
                     themeDark={theme.dark}
