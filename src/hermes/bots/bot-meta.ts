@@ -2,24 +2,37 @@ import type { ProfileRow } from '../transport/client';
 import type { ProfilesConfigureResult } from '../vendor/gateway-contract.generated';
 import { faceOf } from '../../components/face-colors';
 import { FACES } from '../../components/faces';
+import { normalizeOutline } from '../../components/face-shapes';
+import { normalizeAgentColor } from '../../theme/tokens';
 
 export const BOT_META_KEY = 'hermes-bots';
 export interface BotMeta {
-  title?: string; description?: string; shape?: string; color?: string; custom?: boolean;
+  title?: string; description?: string; shape?: string; color?: string; outline?: number[]; custom?: boolean;
   imageKind?: 'photo' | 'shape'; pinned?: boolean; hidden?: boolean; sectionId?: string | null;
   sectionName?: string | null; created?: number; [k: string]: unknown;
 }
-export function readBotMeta(row: ProfileRow | undefined): BotMeta {
+function mergedBotMeta(row: ProfileRow | undefined, patch?: Partial<BotMeta>): BotMeta {
   const raw = row?.ui_meta?.[BOT_META_KEY];
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const m: BotMeta = { ...raw };
-  for (const key of ['title', 'description', 'shape', 'color', 'sectionId', 'sectionName']) {
+  const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const m: BotMeta = { ...base, ...patch };
+  for (const key of ['title', 'description', 'shape', 'sectionId', 'sectionName']) {
     if (typeof m[key] !== 'string' && !(key.startsWith('section') && m[key] === null)) delete m[key];
+  }
+  if ('color' in m) {
+    const color = normalizeAgentColor(m.color);
+    if (color) m.color = color; else delete m.color;
+  }
+  if ('outline' in m) {
+    const outline = normalizeOutline(m.outline);
+    if (outline) m.outline = outline; else delete m.outline;
   }
   for (const key of ['custom', 'pinned', 'hidden']) if (typeof m[key] !== 'boolean') delete m[key];
   if (m.imageKind !== 'photo' && m.imageKind !== 'shape') delete m.imageKind;
   if (!Number.isFinite(m.created)) delete m.created;
   return m;
+}
+export function readBotMeta(row: ProfileRow | undefined): BotMeta {
+  return mergedBotMeta(row);
 }
 export function metaRevision(row: ProfileRow | undefined) {
   const rev = row?.ui_meta_revisions?.[BOT_META_KEY];
@@ -73,7 +86,7 @@ export async function saveBotMeta(deps: BotMetaDeps, name: string, patch: Partia
   for (let attempt = 0; attempt < 2; attempt++) {
     const row = (await deps.listProfiles()).find(r => r.name === name);
     if (!row) throw new BotMetaError('missing');
-    const next = { ...readBotMeta(row), ...patch };
+    const next = mergedBotMeta(row, patch);
     delete next.image;
     delete next.chat;
     for (const key of Object.keys(patch)) if (patch[key] === undefined) delete next[key];

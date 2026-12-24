@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BotFace, BottomSheet, Card, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
+  AppIcon, BottomSheet, Card, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
   SecondaryButton, Separator, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -34,7 +34,7 @@ import {
   overridePatch, reasoningEffortLabel, stageMovePatch, stepPriority, taskBlockedReason, taskScheduledUntilMs,
   titleBodyPatch, type KanbanOverrideDraft, type KanbanStageMove,
 } from './kanban-logic';
-import { BriefField, ChoiceRow, KanbanLoading, OptionChip, PriorityStepper, SectionTitle, StageChip, useAgentName } from './parts';
+import { AssigneeFace, BriefField, ChoiceRow, KanbanLoading, OptionChip, PriorityStepper, SectionTitle, StageChip, useAgentName } from './parts';
 import { StageMoveSheet } from './StageMoveSheet';
 import { findActiveWorker } from './kanban-phase3-logic';
 import { TaskActivity } from './TaskActivity';
@@ -719,7 +719,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
                 const display = nameOf(name);
                 return (
                   <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                    leading={<BotFace name={name} size={24} />}
+                    leading={<AssigneeFace name={name} size={24} />}
                     selected={(task?.assignee ?? '').trim() === name}
                     accessibilityLabel={`担当: ${display}`} onPress={() => void chooseAssignee(name)} />
                 );

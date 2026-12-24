@@ -114,17 +114,6 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** Hue in degrees (HLS). */
-export function hue(value: string): number {
-  const [r, g, b] = rgb(value).map((c) => c / 255);
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  if (max === min) return 0;
-  const d = max - min;
-  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return ((h * 60) + 360) % 360;
-}
-
 function build(scheme: ColorScheme): Theme {
   const t = { ...BASE[scheme] } as Record<string, string>;
   t.red = t.warnfg = t.warn;

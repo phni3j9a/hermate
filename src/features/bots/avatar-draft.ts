@@ -13,6 +13,8 @@ export interface AvatarDraft {
   auto?: string;
   /** `<name — description>` for the default image prompt. */
   who?: string;
+  /** Picking a named face replaces a saved freehand contour, even if their base face keys match. */
+  clearOutline?: boolean;
 }
 
 const drafts = new Map<string, AvatarDraft>();

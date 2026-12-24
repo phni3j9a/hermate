@@ -1,13 +1,13 @@
-// The board's filter sheet: assignee (すべて / 未割当 / each Agent with BotFace),
+// The board's filter sheet: assignee (すべて / 未割当 / each Agent with AssigneeFace),
 // tenant (only when the board exposes tenants) and the show-archived toggle.
 import React, { useMemo } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import { AppSwitch, BottomSheet, BotFace, TextButton } from '../../components';
+import { AppSwitch, BottomSheet, TextButton } from '../../components';
 import type { KanbanFilters } from '../../hermes/kanban/scope';
 import type { KanbanAssignee, KanbanProfile } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
 import { UNASSIGNED_FILTER, hasActiveFilters } from './kanban-logic';
-import { ChoiceRow, SectionTitle, useAgentName } from './parts';
+import { AssigneeFace, ChoiceRow, SectionTitle, useAgentName } from './parts';
 
 export interface FilterSheetProps {
   visible: boolean;
@@ -53,7 +53,7 @@ export function FilterSheet({ visible, onClose, filters, assignees, profiles, te
               const display = nameOf(name);
               return (
                 <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                  leading={<BotFace name={name} size={24} />}
+                  leading={<AssigneeFace name={name} size={24} />}
                   selected={filters.assignee === name}
                   accessibilityLabel={`担当: ${display}`}
                   onPress={() => onChange({ assignee: name })} />

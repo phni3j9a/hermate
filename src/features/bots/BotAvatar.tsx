@@ -6,15 +6,19 @@ import { useReducedMotion as useLiveReducedMotion } from '../../components/motio
 import { bodyMotion, LOOP_MS } from '../../components/face-motion';
 import { BotFace, type BotFaceProps } from '../../components/BotFace';
 import type { ProfileRow } from '../../hermes/transport/client';
-import { faceKeyOf, type BotMeta } from '../../hermes/bots/bot-meta';
+import { faceKeyOf, readBotMeta, type BotMeta } from '../../hermes/bots/bot-meta';
 import { useBotAvatar } from './use-bot';
 
 /** `box`: the mock's face box (bface) — the face is drawn at `size` centred in it, a picture fills it round. */
 export function BotAvatar({ row, meta, size, box, running }: { row?: ProfileRow; meta?: BotMeta; size: number; box?: number; running?: boolean }) {
-  const uri = useBotAvatar(row, meta);
-  const face = faceKeyOf(row ?? { name: '', path: '' }, meta);
+  const data = meta ?? readBotMeta(row);
+  const uri = useBotAvatar(row, data);
+  const face = faceKeyOf(row ?? { name: '', path: '' }, data);
   const [moving, setMoving] = useState(false);
-  const props = { name: running && face === 'ren' ? 'ren-thinking' : face, size: uri && box ? box : size, uri };
+  const props = {
+    name: running && face === 'ren' ? 'ren-thinking' : face, size: uri && box ? box : size, uri,
+    color: data.color, outline: data.outline,
+  };
   const img = running || moving
     ? <MovingFace {...props} running={!!running} setMoving={setMoving} />
     : <BotFace {...props} />;

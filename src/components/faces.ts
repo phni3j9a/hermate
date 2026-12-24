@@ -1,19 +1,27 @@
 // Bot faces: blobatar renders (MIT), the generator Hermes uses for its default Bot faces.
 // Self-contained SVG paths (100×100 viewBox), with circles converted to arcs.
-// BotFace uses the original head fill's HLS hue to recolour each face per theme.
+// The five shapes added from the mock (masu, mitsu, kumo, hana, mebae) use smooth outline paths.
+import type { AGENT_PALETTE } from '../theme/tokens';
+import { SHAPES, outlineToSvgPath } from './face-shapes';
 
 export interface FaceData {
-  /** Hue (deg) of the original head fill; the head takes the nearest One Half accent. */
-  hue: number;
+  /** Palette fallback when no colour was saved. */
+  color: (typeof AGENT_PALETTE)[number]['name'];
   /** translateY of the whole face (ren-thinking). */
   dy?: number;
   head: string[];
   eyes: string[];
 }
 
+// The two round-ended, slightly tilted strokes of the mock's faceSVG, as filled cubic paths.
+const outlineEyes = [
+  'M35.3 43.4C36.2 37.4 45.1 38.6 44.3 44.6C44.3 44.6 42.7 55.6 42.7 55.6C41.8 61.6 32.9 60.4 33.7 54.4Z',
+  'M57.3 43.4C58.2 37.4 67.1 38.6 66.3 44.6C66.3 44.6 64.7 55.6 64.7 55.6C63.8 61.6 54.9 60.4 55.7 54.4Z',
+];
+
 export const FACES = {
   haru: {
-    hue: 175.17,
+    color: '青磁',
     head: [
       'M85.6 50.1C85.8 58.74 81.99 70.11 75.92 76.64C69.86 83.17 57.86 89.52 49.18 89.29C40.5 89.06 29.56 81.78 23.84 75.25C18.11 68.72 14.49 58.15 14.83 50.1C15.17 42.05 20.13 33.88 25.86 26.96C31.58 20.04 41.04 8.95 49.18 8.59C57.32 8.23 68.63 17.87 74.69 24.78C80.76 31.7 85.39 41.46 85.6 50.1Z'
     ],
@@ -23,7 +31,7 @@ export const FACES = {
     ],
   },
   ren: {
-    hue: 120.61,
+    color: '若葉',
     head: [
       'M14.87 48.98a19.89 19.89 0 1 0 39.78 0a19.89 19.89 0 1 0 -39.78 0Z',
       'M48.24 48.98a19.89 19.89 0 1 0 39.78 0a19.89 19.89 0 1 0 -39.78 0Z',
@@ -35,7 +43,7 @@ export const FACES = {
     ],
   },
   yui: {
-    hue: 341.5,
+    color: '珊瑚',
     head: [
       'M83.01 51.08C83.01 70.89 68.65 85.36 48.98 85.36C29.3 85.36 14.95 70.89 14.95 51.08C14.95 31.26 29.3 16.8 48.98 16.8C68.65 16.8 83.01 31.26 83.01 51.08Z'
     ],
@@ -45,7 +53,7 @@ export const FACES = {
     ],
   },
   tomo: {
-    hue: 48.75,
+    color: '砂',
     head: [
       'M50.24 16.77Q57.13 14.58 62.56 19.21L78.97 33.24Q84.39 37.87 82.92 44.69L78.47 65.34Q77 72.16 70.11 74.35L49.24 80.97Q42.35 83.16 36.93 78.53L20.52 64.51Q15.1 59.88 16.57 53.06L21.02 32.41Q22.49 25.59 29.38 23.4L50.24 16.77Z'
     ],
@@ -55,7 +63,7 @@ export const FACES = {
     ],
   },
   tsumugi: {
-    hue: 266.74,
+    color: '藤',
     head: [
       'M30.2 38.38L47.02 15.08Q49.76 11.29 52.5 15.08L69.32 38.38Z',
       'M74.41 54.33C74.41 68.79 63.37 80.52 49.76 80.52C36.15 80.52 25.11 68.79 25.11 54.33C25.11 39.86 36.15 28.13 49.76 28.13C63.37 28.13 74.41 39.86 74.41 54.33Z'
@@ -66,7 +74,7 @@ export const FACES = {
     ],
   },
   sora: {
-    hue: 219.69,
+    color: '青',
     head: [
       'M91.31 49.62C90.25 59.43 78.07 68.15 69.49 75.06C60.91 81.96 48.8 92.57 39.83 91.03C30.86 89.5 19.38 75.3 15.66 65.85C11.94 56.39 13.18 42.57 17.51 34.3C21.84 26.02 31.93 19.24 41.66 16.22C51.38 13.2 67.58 10.63 75.85 16.2C84.13 21.76 92.37 39.81 91.31 49.62Z'
     ],
@@ -76,7 +84,7 @@ export const FACES = {
     ],
   },
   test: {
-    hue: 276.14,
+    color: '藤',
     head: [
       'M85.46 50.16C85.86 57.81 78.76 69.41 71.83 74.53C64.89 79.64 51.84 82.86 43.86 80.87C35.88 78.88 27.62 69.96 23.95 62.6C20.27 55.25 18.3 43.14 21.81 36.75C25.32 30.35 37.07 25.58 45.01 24.23C52.95 22.88 62.69 24.31 69.44 28.63C76.18 32.96 85.06 42.51 85.46 50.16Z'
     ],
@@ -85,8 +93,13 @@ export const FACES = {
       'M62.56 49.4C63.29 54.04 63.11 54.82 61.23 55.12C59.34 55.42 58.93 54.73 58.2 50.09C57.46 45.45 57.64 44.67 59.53 44.37C61.41 44.08 61.83 44.76 62.56 49.4Z'
     ],
   },
+  masu: { color: '青', head: [outlineToSvgPath(SHAPES.masu)], eyes: outlineEyes },
+  mitsu: { color: '砂', head: [outlineToSvgPath(SHAPES.mitsu)], eyes: outlineEyes },
+  kumo: { color: 'すみれ', head: [outlineToSvgPath(SHAPES.kumo)], eyes: outlineEyes },
+  hana: { color: '珊瑚', head: [outlineToSvgPath(SHAPES.hana)], eyes: outlineEyes },
+  mebae: { color: '若葉', head: [outlineToSvgPath(SHAPES.mebae)], eyes: outlineEyes },
   koharu: {
-    hue: 183.08,
+    color: '青磁',
     head: [
       'M85.82 49.46C85.82 69.88 71.54 84.1 51.06 84.1C30.58 84.1 16.31 69.88 16.31 49.46C16.31 29.05 30.58 14.83 51.06 14.83C71.54 14.83 85.82 29.05 85.82 49.46Z'
     ],
@@ -96,7 +109,7 @@ export const FACES = {
     ],
   },
   minato: {
-    hue: 28.1,
+    color: 'グレージュ',
     head: [
       'M12.13 50.84a22.19 22.19 0 1 0 44.38 0a22.19 22.19 0 1 0 -44.38 0Z',
       'M44.49 50.84a22.19 22.19 0 1 0 44.38 0a22.19 22.19 0 1 0 -44.38 0Z',
@@ -108,7 +121,7 @@ export const FACES = {
     ],
   },
   'ren-thinking': {
-    hue: 120.61,
+    color: '若葉',
     dy: -0.4,
     head: [
       'M14.87 48.98a19.89 19.89 0 1 0 39.78 0a19.89 19.89 0 1 0 -39.78 0Z',

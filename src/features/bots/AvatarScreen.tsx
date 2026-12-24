@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { BotFace, Card, HeaderBack, ScreenHeader, SegmentedControl, Separator, Spinner, Tap, faceOf, useHeaderPad } from '../../components';
+import { FORM_NAMES, type ShapeName } from '../../components/face-shapes';
 import { DEMO_UNAVAILABLE } from '../../hermes/demo/backend';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ImageGenerateParams, ImageGenerateResult } from '../../hermes/vendor/gateway-contract.generated';
@@ -20,7 +21,7 @@ import { useBot, useBotAvatar } from './use-bot';
 
 const TABS = [{ value: 'face', label: '顔' }, { value: 'gen', label: '生成' }, { value: 'up', label: 'アップロード' }] as const;
 type Tab = (typeof TABS)[number]['value'];
-const TILES = ['haru', 'tomo', 'sora', 'yui', 'ren', 'tsumugi', 'test'];
+const TILES: ShapeName[] = ['haru', 'tomo', 'sora', 'yui', 'ren', 'tsumugi', 'test', 'masu', 'mitsu', 'kumo', 'hana', 'mebae'];
 const MAX_UPLOAD = 15 * 1024 * 1024, MAX_PNG = 2_000_000;
 const guarded = (e: unknown) => e instanceof Error && e.message === 'Test authority required';
 
@@ -60,10 +61,11 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
 
   const image = look.image === undefined ? picture : look.image ?? undefined;
   const face = shownFace(look);
+  const outline = look.clearOutline ? undefined : bot.meta.outline;
   /** What dropping the picture writes: remove the saved one, or just forget a new one. */
   const noPicture = picture ? null : undefined;
   const update = (patch: Partial<AvatarDraft>) => setLook((l) => ({ ...l, ...patch }));
-  const pickFace = (id: string) => update({ face: id, custom: true, ...(image ? { image: noPicture } : {}) });
+  const pickFace = (id: string) => update({ face: id, custom: true, clearOutline: true, ...(image ? { image: noPicture } : {}) });
 
   async function use(uri: string) {
     try {
@@ -118,7 +120,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
           {image ? (
             <Image source={{ uri: image }} accessibilityIgnoresInvertColors
               style={{ width: 112, height: 112, borderRadius: 36, backgroundColor: theme.fill }} />
-          ) : <BotFace name={face} size={124} />}
+          ) : <BotFace name={face} size={124} color={bot.meta.color} outline={outline} />}
         </View>
 
         <View style={{ marginTop: 4 }}>
@@ -128,13 +130,13 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
         {tab === 'face' ? (
           <>
             <View accessibilityRole="radiogroup" accessibilityLabel="顔" style={{ marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {TILES.map((id, i) => {
-                const on = !image && face === id;
+              {TILES.map((id) => {
+                const on = !image && !outline && face === id;
                 return (
-                  <Tap key={id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`顔 ${i + 1}`} onPress={() => pickFace(id)}
+                  <Tap key={id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={FORM_NAMES[id]} onPress={() => pickFace(id)}
                     style={{ width: tile, height: 82, borderRadius: 22, backgroundColor: theme.surface,
                       boxShadow: on ? `inset 0 0 0 2px ${theme.inv}` : theme.elev, alignItems: 'center', justifyContent: 'center' }}>
-                    <BotFace name={id} size={60} />
+                    <BotFace name={id} size={60} color={bot.meta.color} />
                     {on ? (
                       <View style={{ position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: theme.inv,
                         alignItems: 'center', justifyContent: 'center' }}>

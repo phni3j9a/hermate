@@ -8,6 +8,7 @@ import { useProfiles } from '../../hermes/client-context';
 import type { KanbanWorkflow } from '../../hermes/kanban/types';
 import { stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useBot } from '../bots/use-bot';
 import { Field, Note } from '../connectors/parts';
 import {
   formatDateTimeInput, parseDateTimeInput, schedulePresets, stepPriority,
@@ -23,6 +24,12 @@ export function useAgentName() {
   };
 }
 
+/** Kanban supplies profile names, not the saved look. Keep these small marks local (no photo RPC). */
+export function AssigneeFace({ name, size }: { name: string; size: number }) {
+  const { face, meta } = useBot(name);
+  return <BotFace name={face} size={size} color={meta.color} outline={meta.outline} />;
+}
+
 export function PersonLabel({ name, size = 18, textStyle, unassigned = '未割当', style }: {
   name?: string | null; size?: number; textStyle?: StyleProp<TextStyle>; unassigned?: string; style?: StyleProp<ViewStyle>;
 }) {
@@ -33,7 +40,7 @@ export function PersonLabel({ name, size = 18, textStyle, unassigned = '未割�
   }
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }, style]}>
-      <BotFace name={name} size={size} />
+      <AssigneeFace name={name} size={size} />
       <Text numberOfLines={1} style={[{ flexShrink: 1, fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }, textStyle]}>
         {nameOf(name)}
       </Text>

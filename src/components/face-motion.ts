@@ -4,6 +4,7 @@ import type { FaceName } from './faces';
 export const EYE_Y = {
   haru: 48.46, ren: 49.49, yui: 51.18, tomo: 44.975, tsumugi: 57.075,
   sora: 48.385, test: 50.025, koharu: 45.145, minato: 46.83, 'ren-thinking': 49.615,
+  masu: 49.5, mitsu: 49.5, kumo: 49.5, hana: 49.5, mebae: 49.5,
 } satisfies Record<FaceName, number>;
 
 export const LOOP_MS = 12000;
