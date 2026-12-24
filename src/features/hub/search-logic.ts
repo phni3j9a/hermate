@@ -5,7 +5,7 @@ import type { FeatureId } from '../../navigation/hub-layout';
 import { dayLabel, sessionTitle, snippetParts } from '../chat/logic/history';
 import { chatHitTitle, type ChatHit } from '../bots/search-logic';
 
-export const FILTERS = { all: 'すべて', agents: 'Agents', connectors: 'Connectors' } as const;
+export const FILTERS = { all: 'すべて', agents: 'エージェント', connectors: '連携' } as const;
 export type Category = keyof typeof FILTERS;
 type Source = Exclude<Category, 'all'>;
 type Shortcut = FeatureId | 'Server' | 'ApiKeys' | 'Vault' | 'Managers' | 'Providers' | 'ModelManage';
@@ -70,7 +70,7 @@ export function searchSections(category: Category, query: string, results: Recor
     const group = results[source];
     if (group.warning) warnings.add(group.warning);
     if (!group.data.length && !group.loading) continue;
-    sections.push({ ...group, title: source === 'agents' ? 'Agents とグループ' : FILTERS[source],
+    sections.push({ ...group, title: source === 'agents' ? 'エージェントとグループ' : FILTERS[source],
       data: category === 'all' ? group.data.slice(0, 5) : group.data });
   }
   const data = shortcuts.filter(([, title, , aliases, source]) => (category === 'all' || category === source) && matchesQuery(query, title, aliases))

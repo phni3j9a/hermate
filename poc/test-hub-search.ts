@@ -7,7 +7,7 @@ import { limitedSearch, searchAgents, type ChatHit } from '../src/features/bots/
 import type { ProfileRow } from '../src/hermes/transport/client';
 import type { SessionSummary } from '../src/features/chat/logic/history';
 
-assert.deepEqual(FILTERS, { all: 'すべて', agents: 'Agents', connectors: 'Connectors' });
+assert.deepEqual(FILTERS, { all: 'すべて', agents: 'エージェント', connectors: '連携' });
 assert.deepEqual(Object.keys(FILTERS), ['all', 'agents', 'connectors']);
 
 assert(matchesQuery('　ｂＯｔ  ', 'My Bot'));
@@ -22,7 +22,7 @@ const results = { agents: { data, warning: '一部失敗' }, connectors: { data:
 assert.deepEqual(searchSections('all', '　', results), { status: 'idle', sections: [], warning: '' });
 const all = searchSections('all', 'Agent', results);
 assert.equal(all.status, 'results');
-assert.deepEqual(all.sections.map(s => s.title), ['Agents とグループ', '機能と設定']);
+assert.deepEqual(all.sections.map(s => s.title), ['エージェントとグループ', '機能と設定']);
 assert.deepEqual(all.sections[0].data, data.slice(0, 5));
 assert.equal(all.warning, '一部失敗');
 assert.deepEqual(searchSections('agents', 'Agent', results).sections[0].data, data);
