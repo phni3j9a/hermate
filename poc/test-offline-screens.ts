@@ -325,21 +325,21 @@ Object.assign(client, {
   },
 });
 mock.module('../src/features/connectors/icons', () => ({ Icon: noop }));
-mock.module('../src/features/connectors/parts', () => ({ Field: noop, HeaderAction: noop, Note: noop, Notice: noop, Radio: noop }));
+mock.module('../src/features/connectors/parts', () => ({ Field: noop, HeaderAction: noop, Note: noop, Notice: noop, PageHead: noop, PageSlab: noop, Radio: noop }));
 mock.module('../src/features/lock/use-step-up', () => ({ useStepUp: () => async () => authorized }));
 const { McpAddScreen } = await import('../src/features/connectors/McpAddScreen');
 function mcpAdd() {
   cursor = 0;
   const navigation = { replace: (...args: unknown[]) => routes.push(args) };
   const [scroll, header] = McpAddScreen({ navigation, route: { params: { profile: 'research' } } } as any).props.children;
-  const [notices, name, , , form] = scroll.props.children;
+  const [notices, name, , , form] = scroll.props.children[1].props.children;
   return { notices: notices?.props.children, name: name.props, url: form.props.children[0].props.children.props, add: header.props.right.props };
 }
 const setup = mcpAdd();
 assert.equal(setup.notices[0].props.tone, 'offline');
 assert.equal(setup.add.label, '追加');
 assert.equal(setup.name.label, '名前');
-assert.equal(setup.url.label, 'URL');
+assert.equal(setup.url.label, 'アドレス');
 setup.name.onChangeText('tools');
 setup.url.onChangeText('https://example.com/mcp');
 assert.equal(mcpAdd().add.disabled, true);
