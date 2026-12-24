@@ -11,10 +11,11 @@ export interface BotMeta {
   imageKind?: 'photo' | 'shape'; pinned?: boolean; hidden?: boolean; sectionId?: string | null;
   sectionName?: string | null; created?: number; [k: string]: unknown;
 }
-function mergedBotMeta(row: ProfileRow | undefined, patch?: Partial<BotMeta>): BotMeta {
+function rawBotMeta(row: ProfileRow | undefined): Record<string, unknown> {
   const raw = row?.ui_meta?.[BOT_META_KEY];
-  const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const m: BotMeta = { ...base, ...patch };
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+}
+function cleanBotMeta(m: BotMeta): BotMeta {
   for (const key of ['title', 'description', 'shape', 'sectionId', 'sectionName']) {
     if (typeof m[key] !== 'string' && !(key.startsWith('section') && m[key] === null)) delete m[key];
   }
@@ -32,7 +33,7 @@ function mergedBotMeta(row: ProfileRow | undefined, patch?: Partial<BotMeta>): B
   return m;
 }
 export function readBotMeta(row: ProfileRow | undefined): BotMeta {
-  return mergedBotMeta(row);
+  return cleanBotMeta({ ...rawBotMeta(row) });
 }
 export function metaRevision(row: ProfileRow | undefined) {
   const rev = row?.ui_meta_revisions?.[BOT_META_KEY];
@@ -86,12 +87,16 @@ export async function saveBotMeta(deps: BotMetaDeps, name: string, patch: Partia
   for (let attempt = 0; attempt < 2; attempt++) {
     const row = (await deps.listProfiles()).find(r => r.name === name);
     if (!row) throw new BotMetaError('missing');
-    const next = mergedBotMeta(row, patch);
+    const raw = rawBotMeta(row);
+    const next = cleanBotMeta({ ...raw, ...patch });
     delete next.image;
     delete next.chat;
     for (const key of Object.keys(patch)) if (patch[key] === undefined) delete next[key];
+    // This RPC replaces the namespace. Don't erase a look from another client just because we can't draw it.
+    const stored: Record<string, unknown> = { ...next };
+    for (const key of ['color', 'outline']) if (!(key in patch) && key in raw) stored[key] = raw[key];
     const rev = metaRevision(row);
-    const result = await deps.configure({ name, ui_meta: { [BOT_META_KEY]: next },
+    const result = await deps.configure({ name, ui_meta: { [BOT_META_KEY]: stored },
       ...(rev !== null && { ui_meta_expected_revisions: { [BOT_META_KEY]: rev } }) });
     if (result.applied?.ui_meta_conflicts) continue;
     if (result.applied?.ui_meta !== true) throw new BotMetaError('not_applied');

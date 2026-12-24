@@ -62,6 +62,7 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
   const image = look.image === undefined ? picture : look.image ?? undefined;
   const face = shownFace(look);
   const outline = look.clearOutline ? undefined : bot.meta.outline;
+  const fixed = look.custom || !!outline;
   /** What dropping the picture writes: remove the saved one, or just forget a new one. */
   const noPicture = picture ? null : undefined;
   const update = (patch: Partial<AvatarDraft>) => setLook((l) => ({ ...l, ...patch }));
@@ -153,8 +154,9 @@ export function AvatarScreen({ navigation, route }: RootScreenProps<'Avatar'>) {
               </Tap>
             </View>
             <Card style={{ marginTop: 16 }}>
-              <CardRow label="顔を固定" note={look.custom ? '名前を変えても、この顔のままです。' : '顔は名前に合わせて変わります。'}
-                toggle={{ value: look.custom, onChange: (on) => update(on ? { custom: true, face } : { custom: false }) }} />
+              <CardRow label="顔を固定" note={outline ? '固定を解除して保存すると、手描きの輪郭は削除されます。'
+                : fixed ? '名前を変えても、この顔のままです。' : '顔は名前に合わせて変わります。'}
+                toggle={{ value: fixed, onChange: (on) => update(on ? { custom: true, face } : { custom: false, clearOutline: true }) }} />
             </Card>
           </>
         ) : null}

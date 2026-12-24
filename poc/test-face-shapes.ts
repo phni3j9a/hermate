@@ -86,4 +86,12 @@ assert.equal(stored.color, '#BAC4EE');
 await saveBotMeta(deps, 'luna', { color: '#123456', outline: [1] });
 assert.ok(!('color' in stored) && !('outline' in stored));
 assert.equal(stored.extra, 'keep');
+
+// An unsupported look is invisible here, but an unrelated update must not delete another client's data.
+stored = { color: '#123456', outline: [1, 2], custom: true, extra: 'keep' };
+const pinned = await saveBotMeta(deps, 'luna', { pinned: true });
+assert.deepEqual(pinned, { pinned: true, custom: true, extra: 'keep' });
+assert.deepEqual(stored, { color: '#123456', outline: [1, 2], pinned: true, custom: true, extra: 'keep' });
+await saveBotMeta(deps, 'luna', { custom: false, outline: undefined });
+assert.deepEqual(stored, { color: '#123456', pinned: true, custom: false, extra: 'keep' });
 console.log('test-face-shapes: 13 shapes, paths, validation, colours and BotMeta passed');
