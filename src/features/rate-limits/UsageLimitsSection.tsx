@@ -24,7 +24,7 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {name && <BrandMark slug={current?.slug ?? routeParams.provider} name={name} size={16} />}
         <View style={{ flex: 1 }}>
-          {name && <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 15, color: theme.fg }}>{name}</Text>}
+          {name && <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 15, color: theme.fg }}>{name}</Text>}
           {shown && !mixed && <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 12, color: theme.fg2 }}>
             {shown.label}
           </Text>}
@@ -33,13 +33,14 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
           onClose();
           navigation.navigate('RateLimits', routeParams);
         }} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 2 }}>
-          <Text style={{ ...fontStyle('500'), fontSize: 13, color: theme.fg }}>すべて見る</Text>
+          <Text style={{ ...fontStyle('700'), fontSize: 13, color: theme.fg }}>すべて見る</Text>
           <AppIcon name="chevron-right" size={15} color={theme.fg2} />
         </Tap>
       </View>
       <View style={{ backgroundColor: theme.fill2, borderRadius: 16, padding: 14, gap: 10 }}>
         {windows.map((w, i) => {
-          const remaining = `残り ${w.remainingPercent}%`, label = mixed && mine(w) ? `${w.label} · ${shown?.label}` : w.label;
+          const label = mixed && mine(w) ? `${w.label} · ${shown?.label}` : w.label;
+          const remaining = `残り ${w.remainingPercent}%`;
           const reset = w.resetsAtMs === null ? null : resetCountdown(w.resetsAtMs, now);
           return (
             <View key={i} accessible accessibilityLabel={[label, remaining, reset && `リセット: ${reset}`].filter(Boolean).join('、')}
@@ -47,7 +48,9 @@ export function UsageLimitsSection({ limits, onClose }: { limits: UsageLimitsDat
               <Text numberOfLines={1} style={{ width: '30%', ...fontStyle(), fontSize: 13, color: theme.fg2 }}>{label}</Text>
               <View style={{ flex: 1 }}><CompactBar percent={w.remainingPercent} pace={w.pace} /></View>
               <View style={{ alignItems: 'flex-end', minWidth: 84 }}>
-                <Text style={{ ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 13, color: stateText(theme, severity(w.remainingPercent), theme.fill2) }}>{remaining}</Text>
+                <Text style={{ ...fontStyle('700'), ...TABULAR_NUMS, fontSize: 13, color: stateText(theme, severity(w.remainingPercent), theme.fill2) }}>
+                  残り <Text style={{ ...fontStyle('800') }}>{w.remainingPercent}%</Text>
+                </Text>
                 {reset && <Text style={{ ...fontStyle(), ...TABULAR_NUMS, fontSize: 12, color: theme.fg2 }}>{reset}</Text>}
               </View>
             </View>

@@ -25,7 +25,7 @@ for (const [label, minutes] of Object.entries({ 'Current session': 150, 'Current
 assert.equal(windows(window('unknown', 10))[0].pace, null);
 assert.equal(windows({ label: 'Session', used_percent: 10 })[0].pace, null);
 assert.deepEqual(windows(window('Session', 10, -1), window('week', 20, 12000)).map(w => w.pace?.expectedRemainingPercent), [0, 100]);
-assert.deepEqual([0, 10, 11, 20, 21].map(R.severity), ['danger', 'danger', 'warning', 'warning', 'normal']);
+assert.deepEqual([0, 10, 11, 19, 20, 21].map(R.severity), ['danger', 'danger', 'warning', 'warning', 'normal', 'normal']);
 assert.deepEqual([R.paceLabel('ahead'), R.paceLabel('on_pace'), R.paceLabel('under')], ['ペース速め', '標準ペース', '余裕あり']);
 
 const opus = { ...window('Opus week', 100), scope: 'model' };
@@ -59,6 +59,9 @@ assert.equal(R.formatAbsoluteReset(now), '5月3日(土) 14:30');
 
 assert.deepEqual([130, 4740, 42, 60, 1440, 0.9, 0, -1].map(n => R.formatShortReset(now + n * min, now)),
   ['2時間10分', '3日7時間', '42分', '1時間', '1日', 'まもなく', '更新待ち', '更新待ち']);
+assert.equal(R.resetSummary(null, now), 'リセット時刻は不明');
+assert.deepEqual([130, 42, 0.9, 0].map(n => R.resetSummary(now + n * min, now)),
+  ['2時間10分後にリセット', '42分後にリセット', 'まもなく更新', '更新待ち']);
 assert.deepEqual([R.paceShort('ahead'), R.paceShort('on_pace'), R.paceShort('under')], ['早め', '標準', '余裕']);
 const drained = { id: 'x', state: 'ready', windows: [session, window('Weekly', 95)] };
 const usable = { id: 'y', state: 'ready', windows: [window('Session', 82, 130), weekly] };
@@ -86,27 +89,29 @@ assert.equal(R.resolveDetail(target, [provider({ usage: { windows: [session] } }
 assert.equal(R.resolveDetail({ ...target, scope: 'model' }, [monthly]), null);
 assert.equal(R.resolveDetail({ ...target, accountId: null, label: 'Monthly' }, [monthly])?.window, monthly.windows[0]);
 assert.deepEqual(R.windowDetails({ ...nous, plan: 'Pro' }, windows(window('Session', 28, 130))[0], now), [
-  ['プラン', 'Pro'], ['時間枠・対象', 'Session · アカウント全体'], ['残量', '残り 72%（使用済み 28%）'],
-  ['リセット', '16:40 · 2時間10分後'], ['均等ペース', '現時点の目安 43% · 余裕あり'],
+  ['プラン', 'Pro'], ['時間枠・対象', 'Session · アカウント全体'], ['残り', '72%'], ['使用済み', '28%'],
+  ['次にリセット', '16:40（2時間10分後）'], ['現在のペース', '余裕あり'],
 ]);
 assert.deepEqual(R.windowDetails(nous, nous.windows[1], now), [
-  ['時間枠・対象', 'top_tier · モデル別'], ['残量', '残り 0%（使用済み 100%）'], ['リセット', '不明'],
+  ['時間枠・対象', 'top_tier · モデル別'], ['残り', '0%'], ['使用済み', '100%'], ['次にリセット', '不明'],
 ]);
 
 for (const t of Object.values(THEMES)) {
   let fillMin = Infinity, stateMin = Infinity;
   assert(contrast(t.fg, t.fill2) >= 4.5 && contrast(t.fg2, t.fill2) >= 4.5);
-  for (const remaining of [72, 20, 10]) {
+  for (const remaining of [72, 20, 19, 10]) {
     const compact = compactBarColors(t, remaining);
-    if (remaining > 20) assert.notEqual(compact.fill, t.blue);
-    else assert.equal(compact.fill, remaining <= 10 ? t.red : t.yellow);
+    if (remaining >= 20) assert.notEqual(compact.fill, t.blue);
+    else assert.equal(compact.fill, t.warn);
     for (const slug of [...Object.keys(BRANDS), 'unknown']) {
       const { fill, edge, track } = richBarColors(t, remaining, slug, '');
       assert(contrast(t.fg, track) >= 4.5, `${t.scheme} reset chip`);
       fillMin = Math.min(fillMin, contrast(t.fg, fill));
       assert(fillMin >= 4.5, `${t.scheme} ${slug} ${remaining}: ${fillMin}`);
-      if (remaining > 20) assert.notEqual(fill, t.blue);
-      else assert.equal(edge, compact.fill);
+      if (remaining >= 20) assert.notEqual(fill, t.blue);
+      else assert.equal(edge, t.warn);
+      const pct = stateText(t, R.severity(remaining), fill, track);
+      assert(contrast(pct, fill) >= 4.5 && contrast(pct, track) >= 4.5, `${t.scheme} ${slug} ${remaining} percent`);
     }
     for (const [first, ...rest] of [[t.fill2], [t.surface, t.fill], [t.warnbg], [t.red_t]]) {
       const fg = stateText(t, R.severity(remaining), first, ...rest);

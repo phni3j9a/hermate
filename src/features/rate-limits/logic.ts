@@ -116,7 +116,7 @@ export function mergePickerUsage(base: ModelOptionsResult, extra: unknown): Mode
   }) };
 }
 
-export const severity = (remaining: number) => remaining <= 10 ? 'danger' : remaining <= 20 ? 'warning' : 'normal';
+export const severity = (remaining: number) => remaining < 20 ? (remaining <= 10 ? 'danger' : 'warning') : 'normal';
 export const paceLabel = (state: Pace['state']) => ({ ahead: 'ペース速め', on_pace: '標準ペース', under: '余裕あり' })[state];
 export const paceShort = (state: Pace['state']) => ({ ahead: '早め', on_pace: '標準', under: '余裕' })[state];
 export function formatShortReset(ms: number, now: number) {
@@ -128,6 +128,12 @@ export function formatShortReset(ms: number, now: number) {
 }
 export function resetCountdown(ms: number, now: number) {
   return formatShortReset(ms, now) + (ms - now >= 60000 ? '後' : '');
+}
+/** The line under a meter: 3時間12分後にリセット / まもなく更新 / 更新待ち. */
+export function resetSummary(resetsAtMs: number | null, now: number) {
+  if (resetsAtMs === null) return 'リセット時刻は不明';
+  const reset = resetCountdown(resetsAtMs, now);
+  return reset === '更新待ち' ? reset : reset === 'まもなく' ? 'まもなく更新' : `${reset}にリセット`;
 }
 export function formatAbsoluteReset(ms: number) {
   const d = new Date(ms), pad = (n: number) => String(n).padStart(2, '0');
@@ -187,9 +193,9 @@ export function windowDetails(p: RateProvider, w: RateWindow, now: number) {
   const details: [string, string][] = [];
   if (p.plan) details.push(['プラン', p.plan]);
   details.push(['時間枠・対象', `${w.label} · ${w.scope === 'model' ? 'モデル別' : 'アカウント全体'}`],
-    ['残量', `残り ${w.remainingPercent}%（使用済み ${100 - w.remainingPercent}%）`],
-    ['リセット', w.resetsAtMs === null ? '不明' : `${resetTime(w.resetsAtMs, now)} · ${resetCountdown(w.resetsAtMs, now)}`]);
-  if (w.pace) details.push(['均等ペース', `現時点の目安 ${Math.round(w.pace.expectedRemainingPercent)}% · ${paceLabel(w.pace.state)}`]);
+    ['残り', `${w.remainingPercent}%`], ['使用済み', `${100 - w.remainingPercent}%`],
+    ['次にリセット', w.resetsAtMs === null ? '不明' : `${resetTime(w.resetsAtMs, now)}（${resetCountdown(w.resetsAtMs, now)}）`]);
+  if (w.pace) details.push(['現在のペース', paceLabel(w.pace.state)]);
   return details;
 }
 

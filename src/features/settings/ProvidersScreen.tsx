@@ -1,22 +1,23 @@
 // D-Providers: the AI providers the gateway can use (model.options with the unconfigured ones, ~50), connected first,
-// with a search; each row shows the brand's mark, and つなぐ only when it can be connected here. A row opens a sheet:
-// what is connected (key preview / account, models) with swap / disconnect / sign-out (confirmed inside the sheet), a
-// key to paste (checked, then saved by model.save_key), or the browser sign-in. Under TEST_PROFILE_ONLY the
-// key writes go to the test profile only and the HTTP writes (sign-in / sign-out) are held back with a note.
-// Typed keys and pasted codes live only in this screen's state and are cleared on submit and close.
+// with a search; each row shows the brand's mark. A row opens a sheet: what is connected (key preview / account,
+// models) with swap / refresh / disconnect / sign-out (confirmed inside the sheet), a key to paste (checked, then
+// saved by model.save_key), or the browser sign-in. Under TEST_PROFILE_ONLY the key writes go to the test profile only
+// and the HTTP writes (sign-in / sign-out) are held back with a note. Typed keys and pasted codes live only in this
+// screen's state and are cleared on submit and close. Following design/mock PAGES.providers and PAGES.provider.
 import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BrandTile, DangerButton, HeaderBack, KeyValue, PressableRow, ScreenHeader, SecondaryButton, StatusDot, useHeaderPad, useKeyboardHeight,
+  BrandTile, HeaderBack, PressableRow, ScreenHeader, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { matchesQuery } from '../../hermes/connectors/connectors-format';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import {
-  checkKey, connectsHere, deviceCodeForClipboard, disconnectProvider, HTTP_WRITES_GUARDED, providerActions, providerCliCommand,
-  providerSub, saveProviderKey, secretValueProblem, signOutProvider, type ProviderActions, type ProviderEntry,
+  checkKey, deviceCodeForClipboard, disconnectProvider, HTTP_WRITES_GUARDED, providerActions, providerBadge,
+  providerCliCommand, providerSub, saveProviderKey, secretValueProblem, signOutProvider, type ProviderActions,
+  type ProviderEntry,
 } from '../../hermes/vault/providers-api';
 import { describeError } from '../../hermes/vault/secrets';
 import type { RootScreenProps } from '../../navigation/types';
@@ -24,9 +25,9 @@ import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { currentAccount } from '../../storage/account-data';
 import { invalidateRateLimits } from '../rate-limits/useRateLimits';
 import { useStepUp } from '../lock/use-step-up';
-import { Icon } from '../connectors/icons';
+import { Icon, type ConnectorIconName } from '../connectors/icons';
 import {
-  Loading, MainButton, Note, Notice, PlusCircleButton, SearchField, Section, spaced, StatusLine, TwoLine, Waiting,
+  Blank, Loading, MainButton, Note, Notice, PageHead, PageSection, PageSlab, SearchField, Section, TwoLine, Waiting, spaced,
 } from '../connectors/parts';
 import { openInBrowser } from '../connectors/use-connectors';
 import { KeyboardSheet, SecretField, SheetConfirm, TestModeBanner } from '../vault/parts';
@@ -50,10 +51,24 @@ export function OutcomeLine({ value, onClose }: { value: Outcome; onClose: () =>
   );
 }
 
+function SheetRow({ icon, label, onPress, danger, disabled }: {
+  icon: ConnectorIconName; label: string; onPress: () => void; danger?: boolean; disabled?: boolean;
+}) {
+  const { theme } = useTheme();
+  const color = danger ? theme.warn : theme.fg;
+  return (
+    <PressableRow accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+      style={{ minHeight: 56, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: disabled ? 0.5 : 1 }}>
+      <Icon name={icon} size={21} strokeWidth={2} color={color} />
+      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color }}>{label}</Text>
+    </PressableRow>
+  );
+}
+
 export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad();
+  const top = useHeaderPad(60);
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const client = useHermesClient();
@@ -229,20 +244,16 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   const copyFeedback = copyNote ? <OutcomeLine value={copyNote} onClose={() => setCopyNote(null)} /> : null;
 
   // ---------------------------------------------------------------- rows
-  const row = (e: ProviderEntry) => {
-    const sub = providerSub(e) + (e.current ? ' · 使用中' : '');
-    // the others (set up on the server, sign-in held back) open their note behind a chevron
-    const canConnect = connectsHere(e, writable);
+  const rowBase = { minHeight: 64, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const row = (e: ProviderEntry, i: number) => {
+    const sub = [providerSub(e), e.models != null ? `モデル ${e.models}件` : null,
+      e.current ? '使用中' : null].filter(Boolean).join('・');
     return (
       <PressableRow key={e.slug} onPress={() => openSheet(e)} accessibilityLabel={`${e.name}、${e.connected ? '接続済み' : '未接続'}、${sub}`}
-        style={{ height: 68, paddingLeft: 16, paddingRight: canConnect ? 12 : 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        style={[rowBase, i ? { borderTopWidth: 1, borderTopColor: theme.line } : null]}>
         <BrandTile slug={e.slug} name={e.name} />
-        <TwoLine title={e.name}>{e.connected ? <StatusLine badge={{ tone: 'ok', label: sub, attention: false }} /> : sub}</TwoLine>
-        {canConnect ? (
-          <PlusCircleButton accessibilityLabel={`${e.name} をつなぐ`} onPress={() => openSheet(e)} />
-        ) : (
-          <Icon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        )}
+        <TwoLine title={e.name}>{sub}</TwoLine>
+        <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
       </PressableRow>
     );
   };
@@ -253,7 +264,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
       : entry.connected && !swap ? 'info'
         : actions.saveKey ? 'key'
           : actions.signIn ? 'oauth' : 'note';
-  const title = !entry ? '' : mode === 'info' ? entry.name : swap ? keyAction : `${spaced(entry.name)}をつなぐ`;
+  const title = entry?.name ?? '';
 
   const infoBody = (p: ProviderEntry, act: ProviderActions) => {
     const source = cli && p.oauth?.loggedIn ? p.oauth.sourceLabel || p.oauth.source || p.oauth.account : null;
@@ -265,44 +276,40 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
     const state = p.kind === 'api_key' ? '設定済み' : p.kind === 'oauth' ? 'サインイン済み' : '接続済み';
     const swapKey = act.saveKey && p.connected;
     const off = act.signOut ? 'サインアウト' : '接続を解除';
+    const details: { label: string; value: string; mono?: boolean }[] = [
+      { label: '状態', value: state },
+      { label: '接続方法', value: providerBadge(p) },
+      ...(id ? [{ label: id[0], value: id[1], mono: id[2] }] : []),
+      ...(source ? [{ label: '認証元', value: source }] : []),
+      { label: '使えるモデル', value: p.models == null ? '—' : `${p.models}件` },
+    ];
     return (
       <>
-        <View style={{ marginTop: 6, paddingHorizontal: 4 }}>
-          <KeyValue label="状態" first>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <StatusDot tone="ok" />
-              <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{state}</Text>
+        <View style={{ marginTop: 2 }}>
+          {details.map((d, i) => (
+            <View key={d.label} accessible accessibilityLabel={`${d.label}、${d.value}`}
+              style={{ minHeight: 44, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
+              <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{d.label}</Text>
+              <Text numberOfLines={1} style={{ flexShrink: 1, textAlign: 'right', ...fontStyle('400', d.mono), fontSize: d.mono ? 13 : 15, lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{d.value}</Text>
             </View>
-          </KeyValue>
-          {id ? (
-            <KeyValue label={id[0]}>
-              <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400', id[2]), fontSize: id[2] ? 13 : 15, lineHeight: 22, color: theme.fg }}>{id[1]}</Text>
-            </KeyValue>
-          ) : null}
-          {source ? (
-            <KeyValue label="認証元">
-              <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{source}</Text>
-            </KeyValue>
-          ) : null}
-          <KeyValue label="使えるモデル">
-            <Text style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{p.models == null ? '—' : String(p.models)}</Text>
-          </KeyValue>
+          ))}
         </View>
-        {swapKey || act.disconnect || act.signOut ? (
-          <SheetConfirm sure={sure} label={off} icon="unplug" onCancel={() => setSure(false)} onConfirm={() => void turnOff(p, act.signOut)}
-            body={cli ? `${spaced(p.name)}のモデルを選べなくなります。API キーのほか、接続中のプロファイルでサーバーに保存したこのプロバイダーの認証情報（OAuth など）も削除される場合があります。`
-              : `${spaced(p.name)}のモデルを選べなくなります。\nもう一度つなぐには、\nキーやサインインが必要です。`}>
-            <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-              {swapKey ? (
-                <SecondaryButton label={keyAction} icon="refresh-cw" disabled={!connected}
-                  onPress={() => { forget(); setSwap(true); }} />
-              ) : null}
-              {act.disconnect || act.signOut ? (
-                <DangerButton label={off} icon="unplug" disabled={!connected} onPress={() => setSure(true)} />
-              ) : null}
-            </View>
-          </SheetConfirm>
-        ) : null}
+        <SheetConfirm sure={sure} label={off} icon="unplug" onCancel={() => setSure(false)} onConfirm={() => void turnOff(p, act.signOut)}
+          body={cli ? `${spaced(p.name)}のモデルを選べなくなります。API キーのほか、接続中のプロファイルでサーバーに保存したこのプロバイダーの認証情報（OAuth など）も削除される場合があります。`
+            : `${spaced(p.name)}のモデルを選べなくなります。\nもう一度つなぐには、\nキーやサインインが必要です。`}>
+          <View style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: theme.line }}>
+            {swapKey ? (
+              <SheetRow icon="key-round" label={keyAction} disabled={!connected}
+                onPress={() => { forget(); setSwap(true); }} />
+            ) : null}
+            <SheetRow icon="refresh-cw" label={providers.refreshing ? '更新しています…' : 'モデルの一覧を更新'} disabled={!connected || providers.refreshing}
+              onPress={() => void providers.refresh()} />
+            {act.disconnect || act.signOut ? (
+              <SheetRow danger icon="unplug" label={off} disabled={!connected} onPress={() => setSure(true)} />
+            ) : null}
+          </View>
+        </SheetConfirm>
         {act.note ? <Note icon="info" style={{ marginTop: 12 }}>{act.note}</Note> : null}
       </>
     );
@@ -348,7 +355,7 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
             <View style={{ padding: 12, borderRadius: 16, backgroundColor: theme.fill2, gap: 2 }}>
               <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>ブラウザでこのコードを入れます</Text>
               <Text selectable accessibilityLabel={`コード ${userCode.split('').join(' ')}`}
-                style={{ ...fontStyle('600', true), fontSize: 24, lineHeight: 32, letterSpacing: 2, color: theme.fg }}>
+                style={{ ...fontStyle('500', true), fontSize: 24, lineHeight: 32, letterSpacing: 2, color: theme.fg }}>
                 {userCode}
               </Text>
             </View>
@@ -402,37 +409,38 @@ export function ProvidersScreen({ navigation }: RootScreenProps<'Providers'>) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
-          {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: hermate-test">{TEST_BODY}</TestModeBanner> : null}
-          {!connected ? <Notice tone="offline" text={data ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると表示します。'} /> : null}
-          {error ? <Notice tone="error" text={error} action="再試行" onAction={() => void providers.reload()} /> : null}
-          {data && !data.httpRead ? (
-            <Notice tone="info" text="この接続では、サインインの状態と保存したキーの表示を読み込めませんでした。" />
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
+        <PageHead title="AI プロバイダー" subtitle="モデルの提供元" />
+        <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
+          <View style={{ gap: 8, marginBottom: 12 }}>
+            {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: hermate-test">{TEST_BODY}</TestModeBanner> : null}
+            {!connected ? <Notice tone="offline" text={data ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると表示します。'} /> : null}
+            {error ? <Notice tone="error" text={error} action="再試行" onAction={() => void providers.reload()} /> : null}
+            {data && !data.httpRead ? <Notice tone="info" text="この接続では、サインインの状態と保存したキーの表示を読み込めませんでした。" /> : null}
+            <OutcomeLine value={outcome} onClose={() => setOutcome(null)} />
+          </View>
+          {data ? <SearchField flat height={50} value={q} onChangeText={setQ} placeholder="プロバイダーを検索" /> : null}
+
+          {!data ? (connected && !error ? <Loading /> : null) : null}
+          {groups.map((g) => (
+            <React.Fragment key={g.title}>
+              <PageSection title={g.title} />
+              {g.rows.map((e, i) => row(e, i))}
+            </React.Fragment>
+          ))}
+          {data && !groups.length ? (
+            <Blank title="見つかりませんでした">
+              {q.trim() ? `「${q.trim()}」に一致するプロバイダーはありません。` : 'プロバイダーが見つかりませんでした。'}
+            </Blank>
           ) : null}
-          <OutcomeLine value={outcome} onClose={() => setOutcome(null)} />
-          {data ? <SearchField value={q} onChangeText={setQ} placeholder="プロバイダーを検索" style={{ marginTop: 4 }} /> : null}
-        </View>
 
-        {!data ? (connected && !error ? <Loading style={{ flex: 1 }} /> : null) : null}
-        {groups.map((g) => (
-          <React.Fragment key={g.title}>
-            <Section title={g.title} />
-            {g.rows.map(row)}
-          </React.Fragment>
-        ))}
-        {data && !groups.length ? (
-          <Text style={{ marginTop: 40, paddingHorizontal: 40, textAlign: 'center', ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-            {q.trim() ? `「${q.trim()}」に一致するプロバイダーはありません。` : 'プロバイダーが見つかりませんでした。'}
-          </Text>
-        ) : null}
-
-        <Note icon="info" style={{ marginTop: 10, paddingHorizontal: 20 }}>
-          {'ここでつないだプロバイダーのモデルを、\nチャットと Agent で選べます。\nキーはサーバーに保存され、端末には残りません。'}
-        </Note>
+          <Note icon="lock" style={{ marginTop: 16 }}>
+            {'ここでつないだプロバイダーのモデルを、\nチャットと Agent で選べます。\nキーはサーバーに保存され、端末には残りません。'}
+          </Note>
+        </PageSlab>
       </ScrollView>
 
-      <ScreenHeader title="AI プロバイダー" left={<HeaderBack label="設定に戻る" onPress={() => navigation.goBack()} />} />
+      <ScreenHeader left={<HeaderBack onPress={() => navigation.goBack()} />} />
 
       <KeyboardSheet visible={open} onClose={closeSheet} title={title}
         icon={entry ? <BrandTile slug={entry.slug} name={entry.name} size={32} onCard /> : null}>
