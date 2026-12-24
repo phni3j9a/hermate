@@ -1,57 +1,101 @@
-// D-BotDetail: a Bot's face and name, what it can do (routines, skills, connectors, notifications) and where it sits
-// in the list (favourite, folder, hidden). The mock’s library remains out of scope.
+// D-BotDetail (#227): the profile screen from design/mock/js/agent.js — the Bot's face above a rounded paper
+// sheet on its pale colour, with its name/role/state, four quick actions, thinking and memory, tasks, and display
+// and notification switches, plus the ... menu.
 import React, { useCallback, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card, EmptyState, HeaderBack, ScreenHeader, Separator, Spinner, Tap, useHeaderPad } from '../../components';
-import { useHermesClient, useProfiles } from '../../hermes/client-context';
+import { EmptyState, HeaderBack, HeaderCircleButton, Spinner, Tap, useHeaderPad } from '../../components';
+import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { displayStatus } from '../../hermes/computer/display-api';
 import { listConnectors, listMcpServers } from '../../hermes/connectors/connectors-api';
 import { appPhase } from '../../hermes/connectors/connectors-format';
-import { folderChoices, notifyOn, setNotify } from '../../hermes/bots/local-state';
+import { folderChoices, notifyOn, setNotify, unreadCount } from '../../hermes/bots/local-state';
+import { fetchMemoryGraph } from '../../hermes/bots/memory-api';
 import { createKanbanApi } from '../../hermes/kanban/kanban-api';
 import { fetchRoutines, routineScope } from '../../hermes/routines/routines-api';
+import { listVault } from '../../hermes/vault/vault-api';
 import type { RootScreenProps } from '../../navigation/types';
 import { featureLink } from '../../navigation/hub-layout';
 import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
-import { fontStyle, useTheme } from '../../theme';
+import { currentAccount } from '../../storage/account-data';
+import { pushEnabled } from '../../config/release';
+import { agentSurface, fontStyle, useTheme } from '../../theme';
+import type { MateState } from '../agent-world';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { modelEfforts } from '../chat/logic/effort';
-import { currentAccount } from '../../storage/account-data';
-import { pushEnabled } from '../../config/release';
 import { syncBotMutes } from '../notifications/use-push';
+import { buildMemoryEntries } from '../memory/memory-logic';
 import { BotAvatar } from './BotAvatar';
-import { BotIcon } from './bot-icons';
-import { CardRow, EffortRow } from './bot-parts';
+import { BotIcon, type BotIconName } from './bot-icons';
+import { CardRow, EffortSlider, NoticeBar, PaperHeading } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
+import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
+import { BotDetailMenu, DeleteBotDialog, FolderSheet } from './BotMenuSheet';
 import { openTaskCount } from '../kanban/kanban-logic';
-import { FolderSheet } from './BotMenuSheet';
-import { updateBotsLocal, useBotsLocal } from './bots-store';
+import { updateBotsLocal, useBotsLocal, useRosterStatus } from './bots-store';
 import { useToast } from './Toast';
+import { agentFaceColor } from './avatar-draft';
+import { mateStateForBot } from './team-model';
 import { liveBotSession, useBot } from './use-bot';
 
 type Flag = 'pinned' | 'hidden';
+
+const STATE_TEXT: Record<MateState, string> = {
+  wait: '返信待ち', work: '作業中', news: '新着の返信あり', idle: '待機中', sleep: '休止中',
+};
+
+function StatusMark({ state, color }: { state: MateState; color: string }) {
+  const { theme } = useTheme();
+  if (state === 'sleep') {
+    return <View style={{ width: 11, height: 11, borderRadius: 5.5, borderWidth: 2.5, borderColor: theme.fg2 }} />;
+  }
+  const background = state === 'work' ? color : state === 'idle' ? theme.green : theme.warn;
+  return (
+    <View style={{
+      width: 11, height: 11, borderRadius: 5.5, backgroundColor: background,
+      ...(state === 'work' ? { boxShadow: `0 0 0 2px ${theme.fg}` } : null),
+    }} />
+  );
+}
+
+function QuickAction({ icon, label, onPress }: { icon: BotIconName; label: string; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityLabel={label} onPress={onPress}
+      style={{ flex: 1, minHeight: 72, borderRadius: 22, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+      <BotIcon name={icon} size={24} strokeWidth={2} color={theme.fg} />
+      <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{label}</Text>
+    </Tap>
+  );
+}
 
 export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetail'>) {
   const { profile } = route.params;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad(40);
+  const top = useHeaderPad(64);
   const client = useHermesClient();
-  const showPush = pushEnabled && !currentAccount().demo;
+  const auth = useAuthState();
   const rows = useProfiles();
   const bot = useBot(profile);
   const local = useBotsLocal();
-  const { saveMeta } = useBotActions();
+  const chats = useRosterStatus(rows, local.sessionSeen);
+  const { saveMeta, deleteBot } = useBotActions();
   const toast = useToast();
+  const canWrite = canWriteProfile(profile);
+  const showPush = pushEnabled && !currentAccount().demo;
   const [routines, setRoutines] = useState<number | null>(null);
   const [kanbanCount, setKanbanCount] = useState<number | null>(null);
   const [connectors, setConnectors] = useState<number>();
+  const [memoryCount, setMemoryCount] = useState<number | null>(null);
+  const [vaultCount, setVaultCount] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // switches show the new value at once; it is dropped (back to the server's) when the write settles
   const [pending, setPending] = useState<Partial<Record<Flag, boolean>>>({});
   const options = useModelOptions(undefined, profile);
@@ -62,6 +106,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     let live = true;
     setConnectors(undefined);
     setKanbanCount(null);
+    setMemoryCount(null);
+    setVaultCount(null);
     setRunning(false);
     Promise.all([listConnectors(client, profile), listMcpServers(client, profile)])
       .then(([apps, mcp]) => {
@@ -71,6 +117,10 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     const n = effortSeq.current;
     getProfileReasoning(client, profile, liveBotSession.get(profile)).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
     displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
+    fetchMemoryGraph(client, profile).then((graph) => {
+      if (live) setMemoryCount(buildMemoryEntries(graph).length);
+    }, () => {});
+    listVault(client, profile).then((items) => { if (live) setVaultCount(items.filter(item => item.kind === 'login').length); }, () => {});
     // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
     if (routineScope(profile) !== profile) {
       setRoutines(null);
@@ -89,25 +139,15 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     return () => { live = false; };
   }, [client, profile]));
 
-  const back = <HeaderBack label="会話に戻る" onPress={() => navigation.goBack()} />;
-  if (!bot.row) {
-    return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        {rows.length ? (
-          <EmptyState icon="circle-alert" title="Agent が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
-        ) : (
-          <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
-        )}
-        <ScreenHeader left={back} />
-      </View>
-    );
-  }
-
-  const { row, meta } = bot;
-  const flag = (key: Flag) => pending[key] ?? !!meta[key];
+  const flag = (key: Flag) => pending[key] ?? !!bot.meta[key];
   const flip = (key: Flag) => (on: boolean) => {
+    if (!canWrite) {
+      toast.show(TEST_MODE_NOTICE);
+      return;
+    }
     setPending((p) => ({ ...p, [key]: on }));
     saveMeta(profile, { [key]: on })
+      .then(() => { if (key === 'hidden') toast.show(on ? '一覧で非表示にしました' : '一覧に戻しました'); })
       .catch((e: unknown) => toast.show(guardMessage(e)))
       .finally(() => setPending((p) => {
         if (p[key] !== on) return p; // a later flip is still on its way
@@ -115,10 +155,22 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         return rest;
       }));
   };
-  const current = resolveBotModel(options, row);
+  const setNotification = (on: boolean) => {
+    if (!canWrite) {
+      toast.show(TEST_MODE_NOTICE);
+      return;
+    }
+    void updateBotsLocal((s) => setNotify(s, profile, on))
+      .then(() => { if (showPush) syncBotMutes(client); }, () => toast.show('保存できませんでした'));
+  };
+  const current = resolveBotModel(options, bot.row);
   const model = current.choice?.model;
   const allowed = modelEfforts(options, model, current.choice?.provider);
   const pickEffort = (level: ReasoningLevel) => {
+    if (!canWrite) {
+      toast.show(TEST_MODE_NOTICE);
+      return;
+    }
     const n = ++effortSeq.current, before = effort;
     setEffort(level);
     // the open BotChat's session takes it at once; config.yaml carries it to the next one
@@ -127,78 +179,135 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       toast.show(guardMessage(e));
     });
   };
-  const folder = meta.sectionId
-    ? folderChoices(local, rows).find((f) => f.id === meta.sectionId)?.name ?? meta.sectionName ?? 'なし'
+  const folder = bot.meta.sectionId
+    ? folderChoices({ folders: local.folders ?? [] }, rows).find((f) => f.id === bot.meta.sectionId)?.name ?? bot.meta.sectionName ?? 'なし'
     : 'なし';
+  const notifyValue = notifyOn(local, profile);
+  const offline = auth.state !== 'connected' && !auth.demo;
+
+  const remove = () => {
+    setDeleting(false);
+    if (!canWrite) {
+      toast.show(TEST_MODE_NOTICE);
+      return;
+    }
+    deleteBot(profile).then(
+      () => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotsHome', pop: true })),
+      (e: unknown) => toast.show(guardMessage(e)),
+    );
+  };
+
+  const header = (
+    <View pointerEvents="box-none" style={{
+      position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
+      paddingTop: (insets.top ?? 0) + 6, paddingHorizontal: 12,
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    }}>
+      <HeaderBack label="戻る" onPress={() => navigation.goBack()} />
+      {bot.row ? (
+        <HeaderCircleButton icon="ellipsis" label="このエージェントの操作" accessibilityState={{ expanded: menuOpen }}
+          onPress={() => setMenuOpen(true)} />
+      ) : <View style={{ width: 44, height: 44 }} />}
+    </View>
+  );
+
+  if (!bot.row) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        {rows.length ? (
+          <EmptyState icon="circle-alert" title="Agent が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
+        ) : (
+          <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Spinner size={24} /></View>
+        )}
+        {header}
+      </View>
+    );
+  }
+
+  const { row, meta } = bot;
+  const chat = chats[profile];
+  const unread = unreadCount({ seen: local.seen ?? {} }, row);
+  const state: MateState = mateStateForBot({ attention: !!chat?.attention, running: !!(chat?.running || running), unread, meta });
+  const color = agentFaceColor(meta.color, bot.face);
+  const pageBg = agentSurface(color, theme);
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
-        <View style={{ alignItems: 'center' }}>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <BotAvatar row={row} meta={meta} size={112} />
-          </View>
-          <Text accessibilityRole="header" style={{ marginTop: 2, fontSize: 24, ...fontStyle('700'), lineHeight: 32, color: theme.fg, textAlign: 'center' }}>
-            {bot.name}
-          </Text>
-          {bot.tag ? <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2, textAlign: 'center' }}>{bot.tag}</Text> : null}
+    <View style={{ flex: 1, backgroundColor: pageBg }}>
+      {header}
+      <View style={{ alignItems: 'center', paddingTop: top, paddingBottom: 10 }}>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <BotAvatar row={row} meta={meta} size={132} />
         </View>
+      </View>
 
-        <Card style={{ marginTop: 20 }}>
-          <CardRow icon="cpu" label="モデル" value={botModelLabel(current)} note={current.choice?.provider}
+      <View style={{ flex: 1, borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface, overflow: 'hidden' }}>
+        <ScrollView showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 26, paddingBottom: 40 + (insets.bottom ?? 0) }}>
+          {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} style={{ marginBottom: 12 }} /> : null}
+          {offline ? (
+            <NoticeBar icon="triangle-alert" tone="warn" text="接続していません。前回の内容を表示しています。" action="再接続"
+              onAction={() => void client.reconnect().catch(() => {})} style={{ marginBottom: 12 }} />
+          ) : null}
+
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text accessibilityRole="header" numberOfLines={2}
+                style={{ ...fontStyle('800'), fontSize: 27, lineHeight: 35, letterSpacing: -0.5, color: theme.fg }}>{bot.name}</Text>
+              {bot.tag ? <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{bot.tag}</Text> : null}
+            </View>
+            {canWrite ? (
+              <Tap accessibilityLabel="名前と説明を編集" onPress={() => navigation.navigate('BotEdit', { profile })}
+                style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+                <BotIcon name="pencil" size={20} strokeWidth={2.2} color={theme.fg} />
+              </Tap>
+            ) : null}
+          </View>
+          <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <StatusMark state={state} color={color} />
+            <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{STATE_TEXT[state]}</Text>
+          </View>
+
+          <View style={{ marginTop: 16, flexDirection: 'row', gap: 6 }}>
+            <QuickAction icon="message-circle" label="会話"
+              onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'home', { screen: 'BotChat', params: { profile } }))} />
+            <QuickAction icon="face" label="外見" onPress={() => navigation.navigate('Avatar', { profile })} />
+            <QuickAction icon="star" label="記憶" onPress={() => navigation.navigate('Memory', { profile })} />
+            <QuickAction icon="monitor" label="画面" onPress={() => navigation.navigate('Computer', { profile })} />
+          </View>
+
+          <PaperHeading>思考と記憶</PaperHeading>
+          <EffortSlider model={model} allowed={allowed} value={effort} onChange={pickEffort} disabled={!canWrite} />
+          <CardRow paper first icon="brain" label="モデル" value={botModelLabel(current)} valueMono note={current.choice?.provider}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
-          <Separator left={48} />
-          <EffortRow model={model} allowed={allowed} value={effort} onChange={pickEffort} />
-          <Separator left={48} />
-          <CardRow icon="book-open" label="SOUL.md" onPress={() => navigation.navigate('BotSoul', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="clipboard-list" label="メモリー" onPress={() => navigation.navigate('Memory', { profile })} />
-        </Card>
-
-        <Card style={{ marginTop: 16 }}>
-          <CardRow icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines} 件` : undefined}
-            onPress={() => navigation.navigate('Routines', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="clipboard-list" label="Kanban" value={kanbanCount != null ? `${kanbanCount} 件` : undefined}
-            onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} />
-          <Separator left={48} />
-          <CardRow icon="puzzle" label="スキル" value={typeof row.skill_count === 'number' ? `${row.skill_count} 個` : undefined}
+          <CardRow paper icon="heart" label="性格とルール" value="SOUL.md" onPress={() => navigation.navigate('BotSoul', { profile })} />
+          <CardRow paper icon="list" label="記憶の一覧" value={memoryCount != null ? `${memoryCount}個` : undefined}
+            onPress={() => navigation.navigate('Memory', { profile })} />
+          <CardRow paper icon="tools" label="スキルとツール" value={typeof row.skill_count === 'number' ? `${row.skill_count}個` : undefined}
             onPress={() => navigation.navigate('Skills', { profile })} />
-          <Separator left={48} />
-          <CardRow icon="plug" label="Connectors" value={connectors == null ? undefined : `${connectors} 個`} onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connect'))} />
-          <Separator left={48} />
-          <CardRow icon="monitor" label="コンピューター" value={running ? '操作中' : undefined} onPress={() => navigation.navigate('Computer', { profile })} />
-          {showPush && <>
-            <Separator left={48} />
-            <CardRow icon="bell" label="通知" toggle={{ value: notifyOn(local, profile),
-              onChange: (on) => void updateBotsLocal((s) => setNotify(s, profile, on))
-                .then(() => syncBotMutes(client), () => toast.show('保存できませんでした')) }} />
-          </>}
-        </Card>
-        {showPush && <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-          オフにすると、この Agent の返信とルーティンの結果をこの端末に表示しません。承認と質問の通知は届きます。
-        </Text>}
 
-        <Card style={{ marginTop: 16 }}>
-          <CardRow icon="star" label="お気に入り" toggle={{ value: flag('pinned'), onChange: flip('pinned') }} />
-          <Separator left={48} />
-          <CardRow icon="folder" label="フォルダ" value={folder} onPress={() => setFolderOpen(true)} />
-          <Separator left={48} />
-          <CardRow icon="eye-off" label="一覧に表示しない" toggle={{ value: flag('hidden'), onChange: flip('hidden') }} />
-        </Card>
-      </ScrollView>
+          <PaperHeading>タスク</PaperHeading>
+          <CardRow paper first icon="calendar-clock" label="ルーティン" value={routines != null ? `${routines}件` : undefined}
+            onPress={() => navigation.navigate('Routines', { profile })} />
+          <CardRow paper icon="board" label="担当タスク" value={kanbanCount != null ? `${kanbanCount}件` : undefined}
+            onPress={() => navigation.navigate('Kanban', { profile, assignee: profile })} />
+          <CardRow paper icon="link" label="利用できる連携" value={connectors != null ? `${connectors}個` : undefined}
+            onPress={() => navigation.popTo('Main', featureLink(getPrefs().pinnedTabs, 'connect'))} />
+          <CardRow paper icon="key-round" label="保管中のログイン" value={vaultCount != null ? `${vaultCount}件` : undefined}
+            onPress={() => navigation.navigate('Vault', { profile })} />
 
-      <ScreenHeader
-        left={back}
-        right={
-          <Tap accessibilityLabel="編集" onPress={() => navigation.navigate('BotEdit', { profile })}
-            style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-              flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-            <BotIcon name="pencil" size={17} strokeWidth={2.2} />
-            <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>編集</Text>
-          </Tap>
-        }
-      />
+          <PaperHeading>表示と通知</PaperHeading>
+          <CardRow paper first icon="bell" label="返信や承認を通知" toggle={{ value: notifyValue, onChange: setNotification }} disabled={!canWrite} />
+          <CardRow paper icon="star" label="お気に入り" toggle={{ value: flag('pinned'), onChange: flip('pinned') }} disabled={!canWrite} />
+          <CardRow paper icon="folder" label="フォルダ" value={folder} onPress={() => setFolderOpen(true)} disabled={!canWrite} />
+          <CardRow paper icon="eye-off" label="一覧に表示しない" toggle={{ value: flag('hidden'), onChange: flip('hidden') }} disabled={!canWrite} />
+        </ScrollView>
+      </View>
+
+      <BotDetailMenu profile={profile} visible={menuOpen} onClose={() => setMenuOpen(false)} canWrite={canWrite}
+        hidden={flag('hidden')} onEdit={() => navigation.navigate('BotEdit', { profile })}
+        onToggleHidden={() => flip('hidden')(!flag('hidden'))}
+        onDelete={() => setDeleting(true)} />
+      <DeleteBotDialog visible={deleting} name={bot.name} onCancel={() => setDeleting(false)} onConfirm={remove} />
       <FolderSheet profile={profile} visible={folderOpen} onClose={() => setFolderOpen(false)} />
       {toast.node}
     </View>

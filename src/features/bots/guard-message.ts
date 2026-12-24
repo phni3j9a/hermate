@@ -1,6 +1,13 @@
 // Bot save errors as the user reads them. Kept free of React Native so the poc tests can run it.
 import { BotMetaError, PROFILE_NAME_PROBLEMS } from '../../hermes/bots/bot-meta';
-import { TEST_PROFILE } from '../../hermes/transport/client';
+import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
+
+export const TEST_MODE_NOTICE = 'テストモードです。表示だけで、書き込みは止めています。';
+
+/** True when this profile may be written under the test-mode guard (only the test profile there). */
+export function canWriteProfile(profile: string, testOnly = TEST_PROFILE_ONLY): boolean {
+  return !testOnly || profile === TEST_PROFILE;
+}
 
 export class GuardError extends Error {}
 const META = {

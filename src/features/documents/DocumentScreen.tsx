@@ -22,6 +22,12 @@ export type DocumentScreenProps = {
   frontmatter?: boolean;
   /** Optional caller-rendered line directly under the edit input, above any save error. Nothing is rendered when omitted. */
   renderEditFooter?: (draft: string) => React.ReactNode;
+  /** Paper layout on the Agent colour (BotSoul): title head above a rounded paper sheet. */
+  paper?: boolean;
+  /** Page ground colour for paper mode. */
+  surface?: string;
+  /** Optional notice at the top of the paper (e.g. the test-mode banner). */
+  notice?: React.ReactNode;
 };
 
 type LoadState = { kind: 'loading' } | { kind: 'failed'; unsupported: boolean; message?: string } | { kind: 'ready' };
@@ -70,10 +76,11 @@ function FrontmatterFields({ view }: { view: FrontmatterView }) {
   );
 }
 
-export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter, renderEditFooter }: DocumentScreenProps) {
+export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter, renderEditFooter, paper, surface, notice }: DocumentScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad(72);
+  const headerPad = useHeaderPad(72);
+  const top = paper ? 22 : headerPad;
   const keyboard = useKeyboardHeight();
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
   const [saved, setSaved] = useState<DocumentValue>({ exists: false, text: '' });
@@ -313,7 +320,6 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
     paddingLeft: insets.left,
     paddingRight: insets.right,
   };
-
   let body: React.ReactNode;
   if (loadState.kind === 'loading') {
     body = (
@@ -370,7 +376,8 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
             underlineColorAndroid={theme.bg0}
             textAlignVertical="top"
             accessibilityLabel={`${title} の本文`}
-            style={{ flex: 1, minHeight: 0, padding: 0, ...fontStyle('400'), fontSize: 16, lineHeight: 26, color: theme.fg }}
+            style={{ flex: 1, minHeight: 0, padding: 0, ...fontStyle('400', !!paper), fontSize: 16, lineHeight: 26, color: theme.fg,
+              ...(paper && { padding: 16, borderRadius: 20, backgroundColor: theme.fill }) }}
           />
           {renderEditFooter ? renderEditFooter(draft) : null}
           {saveFailure ? (
@@ -420,22 +427,42 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
       >
         <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center' }}>
           {front ? <FrontmatterFields view={front} /> : null}
-          {!front || front.body.trim() ? <Markdown text={front ? front.body : saved.text} variant="document" onSurface={false} /> : null}
+          {!front || front.body.trim() ? <Markdown text={front ? front.body : saved.text} variant="document" onSurface={!!paper} /> : null}
         </View>
       </ScrollView>
     );
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      {body}
-      <ScreenHeader
-        // the two-line title reaches T + 50: text scrolled under it stays hidden until then
-        fade={14}
-        left={headerLeft}
-        center={<HeaderCenter title={title} subtitle={subtitle} />}
-        right={headerRight}
-      />
+    <View style={{ flex: 1, backgroundColor: surface ?? theme.bg }}>
+      {paper ? (
+        <>
+          <View style={{ paddingTop: headerPad, paddingHorizontal: 22, paddingBottom: 16 }}>
+            <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 37, color: theme.fg }}>{title}</Text>
+            {subtitle ? <Text numberOfLines={1} style={{ marginTop: 4, ...fontStyle('700'), fontSize: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
+          </View>
+          <View style={{ flex: 1, overflow: 'hidden', borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface }}>
+            {notice ? <View style={{ marginTop: 18, marginHorizontal: 20 }}>{notice}</View> : null}
+            {body}
+          </View>
+        </>
+      ) : body}
+      {paper ? (
+        <View pointerEvents="box-none" style={{
+          position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
+          paddingTop: insets.top + 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between',
+        }}>
+          {headerLeft}{headerRight}
+        </View>
+      ) : (
+        <ScreenHeader
+          // the two-line title reaches T + 50: text scrolled under it stays hidden until then
+          fade={14}
+          left={headerLeft}
+          center={<HeaderCenter title={title} subtitle={subtitle} />}
+          right={headerRight}
+        />
+      )}
       <ConfirmDialog
         visible={confirming}
         title="変更を破棄しますか？"
