@@ -1,7 +1,7 @@
 // bun poc/test-today-editor.ts — routine create/duplicate/focus logic against fake gateways; no network.
 import assert from 'node:assert/strict';
 import {
-  composeSchedule, defaultDraft, draftFromSchedule, draftSummary, findRunForFocus, FREQS, RUN_FOCUS_TOLERANCE_MS, sameSchedule,
+  composeSchedule, defaultDraft, draftFromSchedule, draftSummary, findRunForFocus, FREQS, routineKey, sameSchedule,
   type RunRow,
 } from '../src/hermes/routines/routine-format';
 import {
@@ -523,18 +523,14 @@ const copySpec: NewRoutineAdvanced = {
   const rows = [b, a];
   assert.equal(findRunForFocus(rows, base)?.id, 'a', 'exact start');
   assert.equal(findRunForFocus(rows, base + 25 * 1000)?.id, 'a', 'completion inside the run span');
-  assert.equal(findRunForFocus(rows, base + (RUN_FOCUS_TOLERANCE_MS + 39 * 1000))?.id, 'a', 'just inside the tolerance');
-  assert.equal(findRunForFocus(rows, base + RUN_FOCUS_TOLERANCE_MS + 41 * 1000), null, 'far from every run');
-  assert.equal(findRunForFocus(rows, b.startedAt + 30 * min), null, 'a far future focus is no run');
-  assert.equal(findRunForFocus([run('live', base, null)], base + 5 * min)?.id, 'live', 'a running run uses its start');
-  assert.equal(findRunForFocus([run('live', base, null)], base + 30 * min), null);
+  assert.equal(findRunForFocus(rows, base + 15 * min), null, 'a skipped 10:15 must not open the 10:00 run');
+  assert.equal(findRunForFocus([a], base - min), null, 'do not open the following slot either');
+  assert.equal(findRunForFocus([a, run('again', base + 5000)], base), null, 'ambiguous: stay in history');
+  const long = run('long', base, base + 15 * min);
+  assert.equal(findRunForFocus([long], base + 15 * min), null);
+  assert.equal(findRunForFocus([long], base + 15 * min, true)?.id, 'long', 'previous uses completion');
   assert.equal(findRunForFocus([], base), null);
-  assert.equal(findRunForFocus([a], base - 10 * min)?.id, 'a', 'slightly early (scheduler rounding)');
-  // nearest wins when two spans are inside the window
-  const early = run('early', base, base + 1000);
-  const late = run('late', base + 14 * min, base + 15 * min);
-  assert.equal(findRunForFocus([late, early], base + 13 * min)?.id, 'late');
-  assert.equal(findRunForFocus([late, early], base + 2 * min)?.id, 'early');
+  assert.notEqual(routineKey(planned), routineKey({ ...planned, profile: 'other' }));
 }
 
 console.log('today editor: hourly cron/legacy, advanced payload, paused create/failure_deliver, toolsets copy guard, paused duplicate, demo RPC, focusAt: ok');

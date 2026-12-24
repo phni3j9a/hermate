@@ -5,32 +5,31 @@
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppState, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  AppState, FlatList, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, Card, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, PrimaryButton, Spinner, Tap,
   TextButton, useDockPad,
 } from '../../components';
-import { useProfiles } from '../../hermes/client-context';
+import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ConnectionState, ProfileRow } from '../../hermes/transport/client';
-import { clock, lastResult } from '../../hermes/routines/routine-format';
-import type { Routine, RunNotice } from '../../hermes/routines/routines-api';
+import { clock, findRunForFocus, normalizeRuns, routineKey, WEEK } from '../../hermes/routines/routine-format';
+import { fetchRunOutput, fetchRuns, type Routine } from '../../hermes/routines/routines-api';
 import {
   expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, type TodayEvent,
 } from '../../hermes/routines/today-timeline';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
-import { Notice } from '../connectors/parts';
 import { Icon, type FeatureIconName } from './icons';
 import { MoonRing } from './MoonRing';
-import { ActionPill, AlertLine, NoticeLine, useBotName } from './parts';
+import { ActionPill, useBotName } from './parts';
 
 export interface TodayScreenProps {
   jobs: Routine[] | null;
   error: string | null;
-  notice: (RunNotice & { jobId: string }) | null;
-  failed: string | null;
+  banners: React.ReactNode;
   connected: boolean;
   connectionState: ConnectionState;
   testMode: boolean;
@@ -38,7 +37,7 @@ export interface TodayScreenProps {
   refreshing: boolean;
   sheetOpen: boolean;
   toggle: (job: Routine, on: boolean) => Promise<void>;
-  isRunning: (id: string) => boolean;
+  isRunning: (job: Routine) => boolean;
   onRefresh: () => void;
   onRetry: () => void;
   onReconnect: () => void;
@@ -50,52 +49,40 @@ export interface TodayScreenProps {
   onBackToHub?: () => void;
 }
 
-const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const mod24 = (h: number) => ((h % 24) + 24) % 24;
 const hourOf = (d: Date) => d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
-const eventKey = (ev: TodayEvent) => `${ev.routine.id}\u0000${ev.at}`;
-const profileOf = (ev: TodayEvent) => ev.profile ?? ev.routine.profile ?? ev.routine.bot ?? '';
-const eventClock = (ev: TodayEvent) => {
-  const d = new Date(ev.at);
-  return `${d.getHours()}:${pad2(d.getMinutes())}`;
-};
+const eventKey = (ev: TodayEvent) => `${routineKey(ev.routine)}\u0000${ev.at}`;
+const profileOf = (ev: TodayEvent) => ev.routine.bot ?? ev.profile ?? '';
 /** The mock's hm(Math.round(rot * 12) / 12): five-minute steps, wrapping at midnight. */
 function formatClockHour(hour: number): string {
   const bucket = Math.round(mod24(hour) * 12);
   const mins = (bucket * 5) % 1440;
-  return `${Math.floor(mins / 60)}:${pad2(mins % 60)}`;
-}
-function spanWords(minutes: number): string {
-  if (minutes < 60) return `${minutes}分`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m ? `${h}時間${m}分` : `${h}時間`;
+  return `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
 }
 
-/**
- * "N分前に完了" only when the job's last successful run belongs to this occurrence. A past slot with no matching
- * success stays a planned time ("30分前") — never asserted as done.
- */
-function completionLabel(event: TodayEvent, events: readonly TodayEvent[], now: Date): string | null {
-  const job = event.routine;
-  if (!job.enabled && job.state !== 'completed') return null;
-  if (event.at > now.getTime()) return null;
-  if (!job.lastRunAt || lastResult(job.lastStatus, job.lastRunAt) !== 'ok') return null;
-  const runAt = job.lastRunAt;
-  // A run may start a few seconds before its slot due to clock rounding, but not much earlier.
-  if (runAt < event.at - 60_000) return null;
-  const next = events.find((e) => e.routine.id === job.id && e.at > event.at);
-  if (next ? runAt >= next.at : runAt > event.at + 3_600_000) return null;
-  const mins = Math.max(0, Math.round((now.getTime() - runAt) / 60_000));
-  if (mins < 2) return 'ついさっき完了';
-  return `${spanWords(mins)}前に完了`;
-}
-
-function eventStatus(event: TodayEvent, events: readonly TodayEvent[], now: Date): string {
-  const job = event.routine;
-  if (!job.enabled && job.state !== 'completed') return '停止中';
-  return completionLabel(event, events, now) ?? relativeLabel(event, now);
+// Wait for the ring to settle before reading one result; never fetch a transcript for every flag passed.
+function useSlotOutput(event: TodayEvent | null) {
+  const client = useHermesClient();
+  const [output, setOutput] = useState<{ key: string; text: string } | null>(null);
+  const key = event ? eventKey(event) : null;
+  const { id, profile, lastRunAt, lastStatus } = event?.routine ?? {};
+  const at = event?.at;
+  useEffect(() => {
+    if (!id || !profile || !key || !lastRunAt || !at || lastRunAt < at) return;
+    let active = true;
+    const load = async () => {
+      const runs = normalizeRuns(await fetchRuns(client, id, profile), { lastStatus });
+      const run = findRunForFocus(runs, at);
+      if (!active || !run || run.status === 'running') return;
+      const text = run.sessionId ? await fetchRunOutput(client, run.sessionId, profile) : run.preview;
+      if (active && text) setOutput({ key, text });
+    };
+    // Preview is optional: keep the prompt and the link to the full history if the fetch fails.
+    const timer = setTimeout(() => void load().catch(() => {}), 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [client, id, key, profile, at, lastRunAt, lastStatus]);
+  return key && output?.key === key ? output.text : null;
 }
 
 function StepButton({ icon, label, onPress }: { icon: FeatureIconName; label: string; onPress: () => void }) {
@@ -109,13 +96,13 @@ function StepButton({ icon, label, onPress }: { icon: FeatureIconName; label: st
 }
 
 export function TodayScreen({
-  jobs, error, notice, failed, connected, connectionState, testMode, http, refreshing, sheetOpen,
+  jobs, error, banners, connected, connectionState, testMode, http, refreshing, sheetOpen,
   toggle, isRunning, onRefresh, onRetry, onReconnect, onCreate, onOpenAll, onOpenDetail, onOpenRuns, onRun, onBackToHub,
 }: TodayScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const dockPad = useDockPad('dockt');
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const profiles = useProfiles();
   const nameOf = useBotName();
   const focused = useIsFocused();
@@ -126,9 +113,8 @@ export function TodayScreen({
   const [listed, setListed] = useState(false);
   const [selKey, setSelKey] = useState<string | null>(null);
   const [clockHour, setClockHour] = useState(() => hourOf(new Date()));
-  const [focusReq, setFocusReq] = useState<{ hour: number; seq: number } | null>(null);
+  const [focusReq, setFocusReq] = useState<{ hour: number } | null>(null);
   const [topH, setTopH] = useState(0);
-  const seqRef = useRef(0);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => setAppActive(s === 'active'));
@@ -148,90 +134,54 @@ export function TodayScreen({
   eventsRef.current = events;
 
   const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
-  const dayRef = useRef(dateKey);
-  useEffect(() => {
-    if (dayRef.current === dateKey) return;
-    dayRef.current = dateKey;
-    setSelKey(null);
-    setFocusReq(null);
-    setClockHour(hourOf(new Date()));
-  }, [dateKey]);
-  useEffect(() => {
-    if (events.length) return;
-    if (listed) setListed(false);
-    if (focusReq) setFocusReq(null);
-  }, [events.length, listed, focusReq]);
-
   const ready = !!jobs && events.length > 0;
   const empty = !!jobs && events.length === 0;
   const offlineNoData = !jobs && !connected;
   const failedLoad = !jobs && connected && !!error;
   const loading = !jobs && connected && !error;
-  const alert = jobs ? failed ?? error : null;
 
-  const nearestNowIdx = events.length ? nearestEventIndex(events, nowHour) : -1;
-  const selectedIdx = selKey ? events.findIndex((e) => eventKey(e) === selKey) : -1;
+  const nearestNowIdx = useMemo(() => nearestEventIndex(events, nowHour), [events, nowHour]);
+  const eventIndices = useMemo(() => new Map(events.map((event, i) => [eventKey(event), i])), [events]);
+  const selectedIdx = selKey ? eventIndices.get(selKey) ?? -1 : -1;
   const activeIdx = selectedIdx >= 0 ? selectedIdx : nearestNowIdx;
   const active = activeIdx >= 0 ? events[activeIdx] : null;
   const listedShown = listed && ready;
+  const output = useSlotOutput(http && connected && focused && appActive && !listedShown && !sheetOpen
+    && active?.routine.enabled && active.at <= nowMs ? active : null);
 
-  const sky = skyColor(clockHour);
+  const displayHour = selectedIdx < 0 && active ? active.hour : clockHour;
+  const sky = skyColor(displayHour);
   const skyInk = skyInkColor(sky);
-  const dateLabel = (() => {
-    const m = now.getMonth() + 1;
-    const d = now.getDate();
-    const w = WEEK[now.getDay()];
-    return width < 360 ? `${m}/${d} ${w}曜` : `${m}月${d}日 ${w}曜日`;
-  })();
+  const dateLabel = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEK[now.getDay()]}曜日`;
 
   const selectIndex = useCallback((idx: number) => {
     const ev = eventsRef.current[idx];
     if (ev) setSelKey(eventKey(ev));
   }, []);
-  const requestHour = (hour: number) => {
-    seqRef.current += 1;
-    setFocusReq({ hour, seq: seqRef.current });
-  };
-  const step = (dir: 1 | -1) => {
-    if (!events.length) return;
-    const base = activeIdx >= 0 ? activeIdx : 0;
-    const idx = (base + dir + events.length) % events.length;
-    setSelKey(eventKey(events[idx]));
-    requestHour(events[idx].hour);
-    if (listed) setListed(false);
-  };
-  const goNow = () => {
-    if (nearestNowIdx < 0) return;
-    setSelKey(eventKey(events[nearestNowIdx]));
-    requestHour(events[nearestNowIdx].hour);
-  };
-  const pickEvent = (idx: number) => {
-    const ev = events[idx];
-    if (!ev) return;
+  // Also covers midnight and editing/deleting the selected schedule while Today is in the background.
+  useEffect(() => {
+    if (!active) {
+      setListed(false);
+      setSelKey(null);
+      setFocusReq(null);
+    } else if (selectedIdx < 0) {
+      setSelKey(eventKey(active));
+      setClockHour(active.hour);
+      setFocusReq({ hour: active.hour });
+    }
+  }, [active, selectedIdx]);
+
+  const pickEvent = (idx: number, hour = events[idx].hour) => {
+    selectIndex(idx);
     setListed(false);
-    setSelKey(eventKey(ev));
-    requestHour(ev.hour);
+    setFocusReq({ hour });
   };
-  const away = active && nearestNowIdx >= 0
-    ? Math.abs(hourGap(events[nearestNowIdx].hour, clockHour)) >= 0.3
-    : false;
+  const step = (dir: 1 | -1) => pickEvent((activeIdx + dir + events.length) % events.length);
+  const goNow = () => pickEvent(nearestNowIdx, nowHour);
+  const away = Math.abs(hourGap(nowHour, displayHour)) >= 0.3;
 
   const rowOf = (profile: string): ProfileRow =>
     profiles.find((p) => p.name === profile) ?? { name: profile, path: '' };
-
-  const bannerNodes: React.ReactNode[] = [];
-  if (jobs && !connected) {
-    bannerNodes.push(
-      <Notice key="offline" tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。"
-        action={connectionState === 'offline' ? '再接続' : undefined} onAction={onReconnect} />,
-    );
-  }
-  if (testMode) {
-    bannerNodes.push(<Notice key="test" tone="info" text="テストモードでは書き込みできません" />);
-  }
-  if (notice) bannerNodes.push(<NoticeLine key="notice" notice={notice} />);
-  if (alert) bannerNodes.push(<AlertLine key="alert">{alert}</AlertLine>);
-  const banners = bannerNodes.length ? <View style={{ gap: 8 }}>{bannerNodes}</View> : null;
 
   const header = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -247,21 +197,21 @@ export function TodayScreen({
               <Tap accessibilityLabel="現在に戻る" disabled={!away} onPress={goNow}
                 style={{ height: 44, justifyContent: 'center' }}>
                 <View style={{ height: 36, paddingHorizontal: 11, borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elevSoft, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>{width < 360 ? '現在' : '現在に戻る'}</Text>
+                  <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>現在</Text>
                 </View>
               </Tap>
             </View>
           ) : null}
           <HeaderCircleButton icon={listedShown ? 'calendar' : 'clipboard-list'} label={listedShown ? 'タイムラインに戻す' : 'リスト表示'}
             accessibilityState={{ selected: listedShown }} onPress={() => setListed((v) => !v)} />
-          {testMode ? null : <HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="ルーティンを作成" onPress={onCreate} />}
+          {testMode || !connected ? null : <HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="ルーティンを作成" onPress={onCreate} />}
         </>
       ) : null}
     </View>
   );
 
   // ---------------------------------------------------------------- loading / error / offline / empty
-  if (!ready) {
+  if (!ready || !active) {
     let body: React.ReactNode;
     if (offlineNoData) {
       body = (
@@ -287,7 +237,7 @@ export function TodayScreen({
     } else if (empty) {
       body = (
         <EmptyState icon="calendar" title="今日の予定はありません" body={'毎朝の要約や、週次の点検などを自動化できます。'}>
-          <PrimaryButton label="ルーティンを作成" icon="plus" disabled={testMode} onPress={onCreate}
+          <PrimaryButton label="ルーティンを作成" icon="plus" disabled={testMode || !connected} onPress={onCreate}
             style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
           <TextButton label={`すべてのルーティン（${jobs?.length ?? 0}件）`} onPress={onOpenAll} style={{ marginTop: 6 }} />
         </EmptyState>
@@ -307,55 +257,56 @@ export function TodayScreen({
   }
 
   // ---------------------------------------------------------------- ready: ring / card / clock
-  const job = active!.routine;
-  const profile = profileOf(active!);
-  const botName = nameOf(job.bot ?? job.profile ?? active!.profile);
-  const status = eventStatus(active!, events, now);
+  const job = active.routine;
+  const botName = nameOf(job.bot ?? job.profile ?? active.profile);
+  const status = relativeLabel(active, now);
   const paused = !job.enabled && job.state !== 'completed';
-  const isPast = active!.at <= nowMs;
-  const running = isRunning(job.id);
+  const isPast = active.at <= nowMs;
+  const running = isRunning(job) || job.live;
   const cardLabel = running ? '実行中…' : isPast ? '結果を見る' : '今実行';
-  const cardDisabled = running || (!isPast && (!http || testMode || !connected));
-  const clockText = Math.abs(hourGap(active!.hour, clockHour)) < 0.06 ? eventClock(active!) : formatClockHour(clockHour);
-  const moonTop = Math.min(Math.max(topH + 44, height * 0.5), Math.max(120, height - 150));
+  const cardDisabled = running || !connected || (!isPast && (!http || testMode || job.state === 'completed'));
+  const clockText = Math.abs(hourGap(active.hour, displayHour)) < 0.001
+    ? clock(active.at).padStart(5, '0') : Math.abs(hourGap(nowHour, displayHour)) < 0.001
+      ? clock(nowMs).padStart(5, '0') : formatClockHour(displayHour);
+  const moonTop = Math.min(Math.max(topH + (compact ? 72 : 106), height * 0.68), height - dockPad - 82);
 
-  const listItems: React.ReactNode[] = [];
-  const insertAt = events.findIndex((e) => e.at > nowMs);
-  const divider = (key: string) => (
-    <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, paddingHorizontal: 12 }}>
+  const insertAt = listedShown ? events.findIndex((e) => e.at > nowMs) : -1;
+  const divider = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, paddingHorizontal: 12 }}>
       <Text style={{ ...fontStyle('800'), fontSize: 13, lineHeight: 18, color: theme.fg }}>現在</Text>
       <View style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: theme.fg }} />
     </View>
   );
-  events.forEach((ev, idx) => {
-    if (idx === insertAt) listItems.push(divider('now'));
+  const renderSlot = ({ item: ev, index: idx }: { item: TodayEvent; index: number }) => {
     const evJob = ev.routine;
     const evProfile = profileOf(ev);
     const evBot = nameOf(evJob.bot ?? evJob.profile ?? ev.profile);
-    const evStatus = eventStatus(ev, events, now);
-    listItems.push(
-      <PressableRow key={eventKey(ev)} accessibilityLabel={`${clock(ev.at)}、${evJob.title}、${evBot}、${evStatus}`}
-        onPress={() => pickEvent(idx)}
-        style={{ minHeight: 64, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Text style={{ width: 54, ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 20, color: theme.fg }}>{clock(ev.at)}</Text>
-        <BotAvatar row={rowOf(evProfile)} size={40} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 21, color: evJob.enabled || evJob.state === 'completed' ? theme.fg : theme.fg2 }}>
-            {evJob.title}
-          </Text>
-          <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{`${evBot}・${evStatus}`}</Text>
-        </View>
-      </PressableRow>,
+    const evStatus = relativeLabel(ev, now);
+    return (
+      <View>
+        {idx === insertAt ? divider : null}
+        <PressableRow accessibilityLabel={`${clock(ev.at)}、${evJob.title}、${evBot}、${evStatus}`}
+          onPress={() => pickEvent(idx)}
+          style={{ minHeight: 64, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={{ width: 54, ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 20, color: theme.fg }}>{clock(ev.at)}</Text>
+          <BotAvatar row={rowOf(evProfile)} size={40} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 21, color: evJob.enabled || evJob.state === 'completed' ? theme.fg : theme.fg2 }}>
+              {evJob.title}
+            </Text>
+            <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{`${evBot}・${evStatus}`}</Text>
+          </View>
+        </PressableRow>
+      </View>
     );
-  });
-  if (insertAt === -1) listItems.push(divider('now-end'));
-  listItems.push(
-    <PressableRow key="all" accessibilityLabel={`すべてのルーティン、${jobs?.length ?? 0}件`} onPress={onOpenAll}
+  };
+  const allRoutines = (
+    <PressableRow accessibilityLabel={`すべてのルーティン、${jobs?.length ?? 0}件`} onPress={onOpenAll}
       style={{ minHeight: 56, marginTop: 6, paddingHorizontal: 12, borderRadius: 18, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 21, color: theme.fg }}>すべてのルーティン</Text>
       <Text style={{ ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{`${jobs?.length ?? 0}件`}</Text>
       <Icon name="chevron-right" size={18} strokeWidth={2.2} color={theme.fg2} />
-    </PressableRow>,
+    </PressableRow>
   );
 
   return (
@@ -363,12 +314,12 @@ export function TodayScreen({
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { display: listedShown ? 'none' : 'flex' }]}>
         <MoonRing
           events={events}
-          initialHour={nowHour}
+          key={dateKey}
+          initialHour={active.hour}
           nowHour={nowHour}
           nowMs={nowMs}
           selectedIndex={activeIdx}
           moonTop={moonTop}
-          resetKey={dateKey}
           active={focused && appActive && !listedShown && !sheetOpen}
           profiles={profiles}
           focusRequest={focusReq}
@@ -380,21 +331,21 @@ export function TodayScreen({
         {listedShown ? (
           <>
             <View pointerEvents="box-none" style={{ paddingTop: insets.top + 8, paddingHorizontal: 16 }}>{header}</View>
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}
-              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: dockPad, gap: 8 }}
-              refreshControl={
-                <RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={insets.top + 48}
-                  colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
-              }>
+            <Animated.View entering={FadeIn.duration(150)} style={{ flex: 1, marginHorizontal: 12, marginTop: 8, marginBottom: dockPad, gap: 8 }}>
               {banners}
-              <Card><View style={{ paddingVertical: 8, paddingHorizontal: 8 }}>{listItems}</View></Card>
-            </ScrollView>
+              <FlatList data={events} renderItem={renderSlot} keyExtractor={eventKey}
+                showsVerticalScrollIndicator={false} style={{ backgroundColor: theme.surface, borderRadius: 26 }}
+                contentContainerStyle={{ padding: 8 }}
+                ListFooterComponent={<>{insertAt < 0 ? divider : null}{allRoutines}</>}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh}
+                  colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />} />
+            </Animated.View>
           </>
         ) : (
-          <View pointerEvents="box-none" onLayout={(e) => {
-            const h = e.nativeEvent.layout.height;
-            setTopH((prev) => (Math.abs(prev - h) < 0.5 ? prev : h));
-          }} style={{ paddingTop: insets.top + 8, paddingHorizontal: 16, gap: compact ? 6 : 8 }}>
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false}
+            style={{ flexGrow: 0, maxHeight: Math.max(200, moonTop - 66) }}
+            onContentSizeChange={(_, h) => setTopH(h)}
+            contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: 16, paddingBottom: 4, gap: compact ? 6 : 8 }}>
             {header}
             {banners}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -413,22 +364,22 @@ export function TodayScreen({
                 </View>
                 <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 19, lineHeight: 26, color: theme.fg }}>{job.title}</Text>
                 <Text numberOfLines={compact ? 2 : 3} style={{ marginTop: 7, minHeight: compact ? 44 : 48, ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg }}>
-                  {job.prompt?.trim() || '指示はありません'}
+                  {output || job.prompt.trim() || '指示はありません'}
                 </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
-                  <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={(on) => { void toggle(job, on); }} disabled={testMode} />
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }}>
+                  <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={(on) => { void toggle(job, on); }} disabled={testMode || !connected} />
                   <View style={{ flex: 1 }} />
                   <ActionPill label="詳細" accessibilityLabel={`${job.title}の詳細`} onPress={() => onOpenDetail(job)} />
                   <ActionPill label={cardLabel} primary disabled={cardDisabled}
                     accessibilityLabel={isPast ? `${job.title}の結果を見る` : `${job.title}を今実行`}
                     onPress={() => {
-                      if (isPast) onOpenRuns(job, active!.at);
+                      if (isPast) onOpenRuns(job, active.at);
                       else onRun(job);
                     }} />
                 </View>
               </View>
             </Card>
-          </View>
+          </ScrollView>
         )}
       </View>
     </View>

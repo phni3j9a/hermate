@@ -1,6 +1,7 @@
 // The Today screen's pure logic: a routine's occurrences on the device's calendar day, the moon ring's sky
 // palette, and the words around a selected occurrence. Pure TS (Intl only, no React Native), so
 // `bun poc/test-today-timeline.ts` checks it without a simulator.
+import { contrast } from '../../theme/tokens';
 import type { Routine } from './routines-api';
 
 export type TodayEventSource = 'cron' | 'interval' | 'once' | 'fallback';
@@ -142,139 +143,66 @@ function cronDayMatches(spec: CronSpec, year: number, month: number, day: number
 
 // ---------------------------------------------------------------- wall clock ↔ epoch (IANA zones via Intl)
 
-interface WallParts {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-}
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
-const deviceZone = (() => {
+/** Convert an instant to the job's wall time encoded as UTC fields. Only formatted at the day's boundaries
+ * (plus a binary search on an offset change), not once for every minute and every routine. */
+function wallClock(zone: string) {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    return (ms: number) => {
+      const p: Record<string, number> = {};
+      for (const part of fmt.formatToParts(ms)) p[part.type] = Number(part.value);
+      return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute);
+    };
   } catch {
     return null;
   }
-})();
+}
 
-const formatterCache = new Map<string, Intl.DateTimeFormat | null>();
-function formatterFor(tz: string): Intl.DateTimeFormat | null {
-  if (formatterCache.has(tz)) return formatterCache.get(tz) ?? null;
-  let fmt: Intl.DateTimeFormat | null = null;
-  try {
-    fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    });
-    fmt.formatToParts(new Date(0));
-  } catch {
-    fmt = null;
+interface WallRange { start: number; end: number; offset: number }
+
+/** Segments of the device day with constant zone offset. An overlap produces one cron flag (the first fold). */
+function wallRanges(zone: string, start: number, end: number): WallRange[] {
+  const wall = zone ? wallClock(zone) : null;
+  const offsetAt = (ms: number) => wall ? wall(ms) - ms : -new Date(ms).getTimezoneOffset() * 60_000;
+  const offset = offsetAt(start);
+  const final = offsetAt(end - 60_000);
+  if (offset === final) return [{ start, end, offset }];
+  let lo = start, hi = end - 60_000;
+  while (hi - lo > 60_000) {
+    const mid = lo + Math.floor((hi - lo) / 120_000) * 60_000;
+    if (offsetAt(mid) === offset) lo = mid;
+    else hi = mid;
   }
-  if (formatterCache.size > 64) formatterCache.clear();
-  formatterCache.set(tz, fmt);
-  return fmt;
+  return [{ start, end: hi, offset }, { start: hi, end, offset: final }];
 }
 
-function localParts(ms: number): WallParts {
-  const d = new Date(ms);
-  return {
-    year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
-    hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds(),
-  };
-}
-
-function wallPartsAt(ms: number, tz: string | null): WallParts {
-  if (!tz) return localParts(ms);
-  const fmt = formatterFor(tz);
-  if (!fmt) return localParts(ms);
-  const parts = fmt.formatToParts(new Date(ms));
-  const read = (type: Intl.DateTimeFormatPartTypes) => {
-    const p = parts.find((x) => x.type === type);
-    return p ? Number(p.value) : 0;
-  };
-  return {
-    year: read('year'), month: read('month'), day: read('day'),
-    hour: read('hour'), minute: read('minute'), second: read('second'),
-  };
-}
-
-function validDate(year: number, month: number, day: number): boolean {
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const d = new Date(Date.UTC(year, month - 1, day));
-  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
-}
-
-function zoneOffsetMsAt(tz: string, ms: number): number {
-  const p = wallPartsAt(ms, tz);
-  const wallAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, 0);
-  return wallAsUtc - Math.floor(ms / 1000) * 1000;
-}
-
-/**
- * The wall time in `tz` as epoch ms; null when it does not exist (spring-forward gap). At a fall-back fold the
- * earlier instant wins: probe the offsets two days either side (both sides of any transition) and keep the earliest
- * candidate whose wall clock really matches.
- */
-function zonedWallToEpoch(year: number, month: number, day: number, hour: number, minute: number, tz: string): number | null {
-  if (!validDate(year, month, day)) return null;
-  const target = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const offsets = new Set([
-    zoneOffsetMsAt(tz, target - 48 * 3_600_000),
-    zoneOffsetMsAt(tz, target + 48 * 3_600_000),
-  ]);
-  let best: number | null = null;
-  for (const offset of offsets) {
-    const candidate = target - offset;
-    const p = wallPartsAt(candidate, tz);
-    if (p.year === year && p.month === month && p.day === day && p.hour === hour && p.minute === minute && p.second === 0) {
-      if (best === null || candidate < best) best = candidate;
+function expandCron(spec: CronSpec, ranges: WallRange[]): number[] {
+  const out: number[] = [];
+  let previousEnd = -Infinity;
+  for (const { start, end, offset } of ranges) {
+    const from = Math.max(start + offset, previousEnd);
+    const until = end + offset;
+    previousEnd = until;
+    for (let day = Math.floor(from / DAY) * DAY; day < until; day += DAY) {
+      const d = new Date(day);
+      const month = d.getUTCMonth() + 1;
+      if (!spec.months.has(month) || !cronDayMatches(spec, d.getUTCFullYear(), month, d.getUTCDate())) continue;
+      for (const h of spec.hours) for (const m of spec.minutes) {
+        const at = day + h * HOUR + m * 60_000;
+        if (at >= from && at < until) out.push(at - offset);
+      }
     }
   }
-  return best;
-}
-
-function localWallToEpoch(year: number, month: number, day: number, hour: number, minute: number): number | null {
-  if (!validDate(year, month, day)) return null;
-  const d = new Date(year, month - 1, day, hour, minute, 0, 0);
-  // A nonexistent local time is normalised forward by Date, so its fields no longer match
-  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day || d.getHours() !== hour || d.getMinutes() !== minute) {
-    return null;
-  }
-  return d.getTime();
-}
-
-const epochCache = new Map<string, number | null>();
-function wallToEpoch(tz: string | null, year: number, month: number, day: number, hour: number, minute: number): number | null {
-  if (!tz) return localWallToEpoch(year, month, day, hour, minute);
-  const key = `${tz}\0${year}-${month}-${day} ${hour}:${minute}`;
-  if (epochCache.has(key)) return epochCache.get(key) ?? null;
-  const at = zonedWallToEpoch(year, month, day, hour, minute, tz);
-  if (epochCache.size > 4096) epochCache.clear();
-  epochCache.set(key, at);
-  return at;
-}
-
-/** The job's IANA zone, or null for the device's own clock (no zone, invalid zone, or same zone). */
-function zoneOf(routine: Routine): string | null {
-  const raw = typeof routine.timezone === 'string' ? routine.timezone.trim() : '';
-  if (!raw || !formatterFor(raw)) return null;
-  if (deviceZone && raw.toLowerCase() === deviceZone.toLowerCase()) return null;
-  return raw;
+  return out;
 }
 
 // ---------------------------------------------------------------- schedule expansion
-
-/** Upper bound of occurrences per routine per day (a 25 h DST day has at most 1500 minute slots). */
-const MAX_EVENTS = 3000;
 
 function parseIntervalMinutes(schedule: string): number | null {
   const s = schedule.trim();
@@ -290,129 +218,31 @@ function parseIntervalMinutes(schedule: string): number | null {
   return n * factor;
 }
 
-function parseOnceAt(schedule: string): { year: number; month: number; day: number; hour: number; minute: number } | null {
-  const s = schedule.trim();
-  const m = /^(?:once\s+)?at\s+(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/i.exec(s)
-    ?? /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s);
-  if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  const hour = m[4] === undefined ? 0 : Number(m[4]);
-  const minute = m[5] === undefined ? 0 : Number(m[5]);
-  if (!validDate(year, month, day) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-  return { year, month, day, hour, minute };
-}
-
-function scheduleKind(routine: Routine): TodayEventSource | null {
-  const kind = typeof routine.kind === 'string' ? routine.kind.trim().toLowerCase() : '';
-  if (kind === 'cron' || kind === 'interval' || kind === 'once') return kind;
-  const s = typeof routine.schedule === 'string' ? routine.schedule.trim() : '';
-  if (s && parseCron(s)) return 'cron';
-  if (/^(once|in)\b/i.test(s) || /^\d{4}-\d{1,2}-\d{1,2}/.test(s)) return 'once';
-  if (s && parseIntervalMinutes(s) !== null) return 'interval';
-  if (routine.runAt !== null && routine.runAt !== undefined) return 'once';
+function onceAt(schedule: string, ranges: WallRange[]): number | null {
+  const match = /^(?:(?:once )?at )?(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d\d)(?::(\d\d))?$/.exec(schedule);
+  if (!match) {
+    const iso = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(schedule) ? Date.parse(schedule) : NaN;
+    return Number.isFinite(iso) ? iso : null;
+  }
+  const [, year, month, day, hour, minute, second] = match.map(value => Number(value ?? 0));
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
+  if (new Date(wall).getUTCDate() !== day || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+  for (const { start, end, offset } of ranges) {
+    if (wall >= start + offset && wall < end + offset) return wall - offset;
+  }
   return null;
 }
 
-/** A run limit is reached: only occurrences at or before the last actual run can belong to today. */
-function repeatAllows(routine: Routine, at: number, onceLike: boolean): boolean {
-  const times = routine.repeat?.times;
-  const completed = routine.repeat?.completed ?? 0;
-  if (times == null || times < 1 || completed < times) return true;
-  const last = routine.lastRunAt;
-  if (last != null && Number.isFinite(last)) return at <= last;
-  // A completed one-off with no last_run_at still happened at its run_at (today's slot is history, not future)
-  return onceLike && routine.state === 'completed';
-}
-
-function expandCron(spec: CronSpec, tz: string | null, start: number, end: number): number[] {
-  const first = wallPartsAt(start, tz);
-  const last = wallPartsAt(end - 1, tz);
-  const firstDay = Date.UTC(first.year, first.month - 1, first.day);
-  const lastDay = Date.UTC(last.year, last.month - 1, last.day);
+function expandInterval(r: Routine, minutes: number, start: number, end: number): number[] {
+  const step = minutes * 60_000;
+  const anchor = r.nextRunAt ?? r.lastRunAt;
+  if (anchor === null || Math.abs(anchor) > 8.64e15 || !Number.isSafeInteger(step) || step < 60_000) return [];
+  const first = Math.ceil((start - anchor) / step);
   const out: number[] = [];
-  for (let dayMs = firstDay; dayMs <= lastDay && out.length < MAX_EVENTS; dayMs += 86_400_000) {
-    const d = new Date(dayMs);
-    const year = d.getUTCFullYear();
-    const month = d.getUTCMonth() + 1;
-    const day = d.getUTCDate();
-    if (!spec.months.has(month) || !cronDayMatches(spec, year, month, day)) continue;
-    for (const hour of spec.hours) {
-      for (const minute of spec.minutes) {
-        const at = wallToEpoch(tz, year, month, day, hour, minute);
-        if (at !== null && at >= start && at < end) {
-          out.push(at);
-          if (out.length >= MAX_EVENTS) break;
-        }
-      }
-      if (out.length >= MAX_EVENTS) break;
-    }
-  }
-  out.sort((a, b) => a - b);
-  return out;
-}
-
-function expandInterval(routine: Routine, minutes: number, start: number, end: number): number[] {
-  const interval = minutes * 60_000;
-  if (!Number.isFinite(interval) || interval <= 0) return [];
-  const hasNext = routine.nextRunAt != null && Number.isFinite(routine.nextRunAt);
-  const anchor = hasNext ? routine.nextRunAt : routine.lastRunAt != null && Number.isFinite(routine.lastRunAt) ? routine.lastRunAt : null;
-  if (anchor === null) return [];
-  let k = Math.ceil((start - anchor) / interval);
-  // With only last_run_at, only move forward from that known run (its past phase is not known)
-  if (!hasNext && k < 0) k = 0;
-  const out: number[] = [];
-  for (let n = 0; n < MAX_EVENTS; n++, k++) {
-    const at = Math.round(anchor + k * interval);
-    if (at >= end) break;
-    if (at >= start && (!out.length || at > out[out.length - 1])) out.push(at);
+  for (let k = r.nextRunAt === null ? Math.max(0, first) : first; anchor + k * step < end; k++) {
+    out.push(anchor + k * step);
   }
   return out;
-}
-
-function fallbackEvents(routine: Routine, start: number, end: number, onceLike: boolean): { at: number; source: TodayEventSource }[] {
-  const at = routine.nextRunAt;
-  if (at == null || !Number.isFinite(at) || at < start || at >= end) return [];
-  if (!repeatAllows(routine, at, onceLike)) return [];
-  return [{ at, source: 'fallback' }];
-}
-
-function expandRoutine(routine: Routine, tz: string | null, start: number, end: number): { at: number; source: TodayEventSource }[] {
-  const kind = scheduleKind(routine);
-  const rawSchedule = typeof routine.schedule === 'string' ? routine.schedule.trim() : '';
-  if (kind === 'cron') {
-    const spec = parseCron(rawSchedule);
-    if (!spec) return fallbackEvents(routine, start, end, false);
-    return expandCron(spec, tz, start, end)
-      .filter((at) => repeatAllows(routine, at, false))
-      .map((at) => ({ at, source: 'cron' as const }));
-  }
-  if (kind === 'interval') {
-    const minutes = parseIntervalMinutes(rawSchedule);
-    if (minutes === null) return fallbackEvents(routine, start, end, false);
-    return expandInterval(routine, minutes, start, end)
-      .filter((at) => repeatAllows(routine, at, false))
-      .map((at) => ({ at, source: 'interval' as const }));
-  }
-  if (kind === 'once') {
-    let at: number | null = null;
-    if (routine.runAt != null && Number.isFinite(routine.runAt)) {
-      at = routine.runAt;
-    } else {
-      const parsed = parseOnceAt(rawSchedule);
-      if (parsed) at = wallToEpoch(tz, parsed.year, parsed.month, parsed.day, parsed.hour, parsed.minute);
-      if (at == null) {
-        // ISO with an explicit offset (Date.parse handles the zone itself)
-        const iso = /^\d{4}-\d{2}-\d{2}T/.test(rawSchedule) ? Date.parse(rawSchedule) : NaN;
-        if (Number.isFinite(iso)) at = iso;
-      }
-    }
-    if (at === null) return fallbackEvents(routine, start, end, true);
-    if (at < start || at >= end || !repeatAllows(routine, at, true)) return [];
-    return [{ at, source: 'once' }];
-  }
-  return fallbackEvents(routine, start, end, false);
 }
 
 function localHour(ms: number): number {
@@ -431,24 +261,43 @@ export function expandToday(jobs: readonly Routine[], now: Date): TodayEvent[] {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
   if (!(end > start)) return [];
-  const zones = new Map<string, string | null>();
+  const zones = new Map<string, WallRange[]>();
   const events: TodayEvent[] = [];
   for (const routine of jobs) {
-    if (!routine || typeof routine !== 'object' || !routine.id) continue;
-    const zoneKey = typeof routine.timezone === 'string' ? routine.timezone : '';
-    let tz = zones.get(zoneKey);
-    if (tz === undefined) {
-      tz = zoneOf(routine);
-      zones.set(zoneKey, tz);
+    const zone = routine.timezone ?? '';
+    let ranges = zones.get(zone);
+    if (!ranges) {
+      ranges = wallRanges(zone, start, end);
+      zones.set(zone, ranges);
     }
-    for (const occ of expandRoutine(routine, tz, start, end)) {
-      events.push({
-        hour: localHour(occ.at),
-        at: occ.at,
-        routine,
-        profile: routine.profile ?? null,
-        source: occ.source,
-      });
+    const schedule = routine.schedule.trim();
+    const spec = parseCron(schedule);
+    const interval = parseIntervalMinutes(schedule);
+    const { nextRunAt, lastRunAt, repeat } = routine;
+    let source: TodayEventSource;
+    let slots: number[];
+    if (routine.runAt !== null) {
+      source = 'once';
+      slots = [routine.runAt];
+    } else if (spec) {
+      source = 'cron';
+      slots = expandCron(spec, ranges);
+    } else if (interval !== null) {
+      source = 'interval';
+      slots = expandInterval(routine, interval, start, end);
+    } else {
+      // RPC relative one-offs ("once in 30m") are anchored at creation, never at viewing time.
+      const once = onceAt(schedule, ranges);
+      source = once === null ? 'fallback' : 'once';
+      const at = once ?? nextRunAt;
+      slots = at === null ? [] : [at];
+    }
+    let remaining = repeat?.times ? Math.max(0, repeat.times - repeat.completed) : Infinity;
+    for (const at of slots) {
+      if (at < start || at >= end || !Number.isFinite(at)) continue;
+      if (remaining === 0 && at > (lastRunAt ?? -Infinity) && !(source === 'once' && routine.state === 'completed')) break;
+      if (at > now.getTime()) remaining--;
+      events.push({ at, hour: localHour(at), routine, profile: routine.profile, source });
     }
   }
   // Stable sort: occurrences at the same minute stay in job-list order
@@ -505,45 +354,9 @@ export function skyColor(hour: number): string {
   return toHex(SKY[0][1]);
 }
 
-function parseHex(bg: string): RGB | null {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(bg.trim());
-  if (!m) return null;
-  const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
-  return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
-}
-
-function relativeLuminance([r, g, b]: RGB): number {
-  const lin = (v: number) => {
-    const s = v / 255;
-    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-}
-
-function contrastRatio(a: RGB, b: RGB): number {
-  const la = relativeLuminance(a);
-  const lb = relativeLuminance(b);
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-
-const INK_DARK: RGB = [56, 58, 66]; // #383a42 (paper theme's ink)
-const INK_LIGHT: RGB = [220, 223, 228]; // #dcdfe4 (night theme's ink)
-const INK_BLACK: RGB = [0, 0, 0];
-const INK_WHITE: RGB = [255, 255, 255];
-
-/**
- * Text / icon ink over `bg` as #rrggbb. The mock's two inks are kept wherever they reach WCAG 4.5:1; over the
- * mid-tone dawn/dusk skies where neither does, pure black or white takes over so every hour passes 4.5:1.
- */
+/** Prefer the two paper inks. In the short twilight band where neither passes WCAG AA, use black or white. */
 export function skyInkColor(bg: string): string {
-  const parsed = parseHex(bg);
-  if (!parsed) return toHex(INK_BLACK);
-  const darkRatio = contrastRatio(parsed, INK_DARK);
-  const lightRatio = contrastRatio(parsed, INK_LIGHT);
-  if (Math.max(darkRatio, lightRatio) >= 4.5) return toHex(darkRatio >= lightRatio ? INK_DARK : INK_LIGHT);
-  const blackRatio = contrastRatio(parsed, INK_BLACK);
-  const whiteRatio = contrastRatio(parsed, INK_WHITE);
-  return toHex(blackRatio >= whiteRatio ? INK_BLACK : INK_WHITE);
+  return ['#383a42', '#dcdfe4', '#000000', '#ffffff'].find(ink => contrast(bg, ink) >= 4.5) ?? '#000000';
 }
 
 // ---------------------------------------------------------------- ring interactions and words
@@ -578,14 +391,16 @@ function spanWords(minutes: number): string {
   return m ? `${h}時間${m}分` : `${h}時間`;
 }
 
-/**
- * Words beside a selected occurrence: 停止中 for a paused job, `30分後` / `1時間30分後` ahead,
- * `ついさっき` around now, and `25分前` / `2時間前` after its planned time. A past slot is only a scheduled
- * time (runs are not joined here), so it does not claim the routine finished.
- */
+/** A past slot is not proof of success. Only mark a completion in the matching minute. */
 export function relativeLabel(event: Pick<TodayEvent, 'at' | 'routine'>, now: Date): string {
   const routine = event.routine;
   if (!routine.enabled && routine.state !== 'completed') return '停止中';
+  const finished = routine.lastRunAt;
+  if (routine.lastStatus === 'ok' && finished && finished <= now.getTime()
+    && Math.floor(finished / 60_000) === Math.floor(event.at / 60_000)) {
+    const minutes = Math.round((now.getTime() - finished) / 60_000);
+    return minutes < 2 ? 'ついさっき完了' : `${spanWords(minutes)}前に完了`;
+  }
   const delta = Math.round((event.at - now.getTime()) / 60_000);
   const a = Math.abs(delta);
   if (delta > 0) return `${spanWords(a)}後`;

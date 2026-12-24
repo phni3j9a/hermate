@@ -7,11 +7,11 @@ import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppSwitch, BottomSheet, Card, ConfirmDialog, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, PrimaryButton,
-  ScreenHeader, SectionLabel, Separator, useDockPad, useHeaderPad,
+  ScreenHeader, SectionLabel, Separator, TextButton, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import {
-  deliverLabel, lastResult, nextWhen, repeatLabel, runWhen, scheduleLabel, STATUS_WORD,
+  deliverLabel, lastResult, nextWhen, repeatLabel, routineKey, runWhen, scheduleLabel, STATUS_WORD,
 } from '../../hermes/routines/routine-format';
 import { routineScope, type Routine, type RunNotice } from '../../hermes/routines/routines-api';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -19,7 +19,6 @@ import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
-import { Notice } from '../connectors/parts';
 import { Icon } from './icons';
 import {
   AlertLine, Code, Line, Loading, nextText, NoticeLine, ResultMark, SheetSection, TextBox, useBotName, WideButton,
@@ -33,7 +32,6 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(66);
-  const dockPad = useDockPad('dockt');
   const rootNav = navigation as RootScreenProps<'Routines'>['navigation'];
   const today = route.name === 'TodayTab' || route.name === 'HubToday';
   const scope = routineScope(route.params?.profile);
@@ -47,7 +45,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
     jobs, error, refreshing, refresh, reload, toggle, remove, runNow, stopRun, isRunning, isStopping, notice, clearNotice, connected,
   } = useRoutines(scope);
   const http = !snap.devAttach;
-  const testMode = TEST_PROFILE_ONLY;
+  const testMode = TEST_PROFILE_ONLY && !snap.demo;
   // The sheet keeps the last job while it fades out (and after the job is gone).
   const [sel, setSel] = useState<Routine | null>(null);
   const [shown, setShown] = useState(false);
@@ -55,7 +53,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
   const [confirmStop, setConfirmStop] = useState<Routine | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Routine | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const job = sel && (jobs?.find((j) => j.id === sel.id) ?? sel);
+  const job = sel && (jobs?.find((j) => routineKey(j) === routineKey(sel)) ?? sel);
   const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const alert = failed ?? error;
   const emptyStyle = { paddingHorizontal: 24, paddingBottom: 40 };
@@ -68,11 +66,9 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
     setSel(target);
     setShown(true);
   };
-  const openRuns = (target: Routine, focusAt?: number) => {
+  const openRuns = (target: Routine, focusAt?: number, previous = false) => {
     setShown(false);
-    const params = focusAt === undefined
-      ? { jobId: target.id, profile: target.profile ?? scope }
-      : { jobId: target.id, profile: target.profile ?? scope, focusAt };
+    const params = { jobId: target.id, profile: target.profile ?? scope, focusAt, previous };
     rootNav.navigate('RoutineRuns', params);
   };
   const duplicate = (target: Routine) => {
@@ -96,20 +92,21 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
       <BottomSheet visible={shown && !!job} onClose={() => setShown(false)} title={job?.title ?? ''}>
         {job ? (
           <RoutineDetail
-            key={job.id}
+            key={routineKey(job)}
             job={job}
             bot={nameOf(job.bot ?? job.profile ?? scope)}
-            http={http}
+            http={http && connected}
             testMode={testMode}
-            running={isRunning(job.id)}
-            stopping={isStopping(job.id)}
-            notice={notice?.jobId === job.id ? notice : null}
+            connected={connected}
+            running={isRunning(job)}
+            stopping={isStopping(job)}
+            notice={notice?.jobKey === routineKey(job) ? notice : null}
             onToggle={(on) => { void toggle(job, on); }}
             onEdit={() => edit(job)}
             onRun={() => setConfirmRun(job)}
             onStop={() => setConfirmStop(job)}
             onDuplicate={() => duplicate(job)}
-            onRuns={(focusAt) => openRuns(job, focusAt)}
+            onRuns={(focusAt) => openRuns(job, focusAt, true)}
             onRemove={() => setConfirmDelete(job)}
           />
         ) : null}
@@ -154,11 +151,23 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
           const target = confirmDelete;
           setConfirmDelete(null);
           setShown(false);
-          if (target) target && remove(target).then(() => setFailed(null), () => setFailed('削除できませんでした。接続を確かめてください'));
+          if (target) void remove(target).then(() => setFailed(null), () => setFailed('削除できませんでした。接続を確かめてください'));
         }}
       />
     </>
   );
+
+  const bannerNodes: React.ReactNode[] = [];
+  if (jobs && !connected) {
+    bannerNodes.push(<View key="offline">
+      <AlertLine>サーバーにつながっていません。前回の内容を表示しています。</AlertLine>
+      {snap.state === 'offline' ? <TextButton label="再接続" onPress={reconnect} /> : null}
+    </View>);
+  }
+  if (testMode) bannerNodes.push(<Text key="test" style={note}>テストモードでは書き込みできません</Text>);
+  if (notice) bannerNodes.push(<NoticeLine key="notice" notice={notice} />);
+  if (jobs && alert) bannerNodes.push(<AlertLine key="alert">{alert}</AlertLine>);
+  const banners = bannerNodes.length ? <View style={{ gap: 8, backgroundColor: theme.surface, borderRadius: 18, padding: 12 }}>{bannerNodes}</View> : null;
 
   if (today) {
     return (
@@ -166,8 +175,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
         <TodayScreen
           jobs={jobs}
           error={error}
-          notice={notice}
-          failed={failed}
+          banners={banners}
           connected={connected}
           connectionState={snap.state}
           testMode={testMode}
@@ -193,12 +201,12 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
 
   const rowOf = (profile: string) => profiles.find((p) => p.name === profile) ?? { name: profile, path: '' };
   const routineRow = (j: Routine) => {
-    const running = isRunning(j.id) || j.live;
+    const running = isRunning(j) || j.live;
     const second = running ? '実行中' : !j.enabled ? '停止中' : nextText(j);
     const sub = [scheduleLabel(j.schedule, j.runAt), second].filter(Boolean).join('・');
-    const profile = j.profile ?? j.bot ?? '';
+    const profile = j.bot ?? j.profile ?? '';
     return (
-      <View key={j.id} style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
+      <View key={routineKey(j)} style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
         <PressableRow accessibilityLabel={`${j.title}の詳細`} onPress={() => openDetail(j)}
           style={{ flex: 1, minHeight: 64, paddingVertical: 10, paddingLeft: 16, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16 }}>
           <BotAvatar row={rowOf(profile)} size={40} />
@@ -210,32 +218,20 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
           </View>
         </PressableRow>
         <View style={{ paddingRight: 8 }}>
-          <AppSwitch label={`${j.title}、有効`} value={j.enabled} onValueChange={(on) => { void toggle(j, on); }} disabled={testMode} />
+          <AppSwitch label={`${j.title}、有効`} value={j.enabled} onValueChange={(on) => { void toggle(j, on); }} disabled={testMode || !connected} />
         </View>
       </View>
     );
   };
 
   const group = (list: Routine[]) => list.flatMap((j, i) => [
-    i ? <Separator key={`sep-${j.id}`} left={68} /> : null,
+    i ? <Separator key={`sep-${routineKey(j)}`} left={68} /> : null,
     routineRow(j),
   ]);
 
   const enabledJobs = jobs?.filter((j) => j.enabled) ?? [];
   const pausedJobs = jobs?.filter((j) => !j.enabled) ?? [];
   const subtitle = scope ? `${bot}が決まった時刻に実行します` : '決まった時刻に自動で実行します';
-
-  const bannerNodes: React.ReactNode[] = [];
-  if (jobs && !connected) {
-    bannerNodes.push(
-      <Notice key="offline" tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。"
-        action={snap.state === 'offline' ? '再接続' : undefined} onAction={reconnect} />,
-    );
-  }
-  if (testMode) bannerNodes.push(<Notice key="test" tone="info" text="テストモードでは書き込みできません" />);
-  if (notice) bannerNodes.push(<NoticeLine key="notice" notice={notice} />);
-  if (jobs && alert) bannerNodes.push(<AlertLine key="alert">{alert}</AlertLine>);
-  const banners = bannerNodes.length ? <View style={{ gap: 8 }}>{bannerNodes}</View> : null;
 
   let body: React.ReactNode;
   if (!jobs) {
@@ -269,7 +265,7 @@ export function RoutinesScreen({ navigation, route }: RoutinesProps) {
         title="ルーティンはまだありません"
         body={`決まった時刻に、${bot}が自動で動きます。\n結果はチャットに届きます。`}
       >
-        <PrimaryButton label="ルーティンを作成" icon="plus" disabled={testMode} onPress={create}
+        <PrimaryButton label="ルーティンを作成" icon="plus" disabled={testMode || !connected} onPress={create}
           style={{ marginTop: 16, paddingLeft: 22, paddingRight: 28 }} />
       </EmptyState>
     );
@@ -334,8 +330,8 @@ function runNowBody(job: Routine, to: string): string {
   return lines.join('\n');
 }
 
-function RoutineDetail({ job, bot, http, testMode, running, stopping, notice, onToggle, onEdit, onRun, onStop, onDuplicate, onRuns, onRemove }: {
-  job: Routine; bot: string; http: boolean; testMode: boolean; running: boolean; stopping: boolean;
+function RoutineDetail({ job, bot, http, testMode, connected, running, stopping, notice, onToggle, onEdit, onRun, onStop, onDuplicate, onRuns, onRemove }: {
+  job: Routine; bot: string; http: boolean; testMode: boolean; connected: boolean; running: boolean; stopping: boolean;
   notice: RunNotice | null;
   onToggle: (on: boolean) => void; onEdit: () => void; onRun: () => void; onStop: () => void;
   onDuplicate: () => void; onRuns: (focusAt?: number) => void; onRemove: () => void;
@@ -351,15 +347,15 @@ function RoutineDetail({ job, bot, http, testMode, running, stopping, notice, on
   const bigWhen = scheduleLabel(job.schedule, job.runAt);
   const catchUp = job.catchUp === true ? '1 回だけ実行' : job.catchUp === false ? '実行しない' : '既定';
   const grace = job.graceMinutes != null ? `・${job.graceMinutes} 分まで` : '';
-  const statusTitle = live ? '実行中' : job.enabled ? '有効' : '一時停止中';
-  const statusSub = job.enabled
+  const statusTitle = job.state === 'completed' ? '完了' : live ? '実行中' : job.enabled ? '有効' : '一時停止中';
+  const statusSub = job.state === 'completed' ? '予定していた実行はすべて終わりました' : job.enabled
     ? job.nextRunAt ? `次回 ${nextWhen(job.nextRunAt)}` : '次の実行は未定です'
     : 'オンにすると、次の時刻から動きます';
 
   return (
     <ScrollView style={{ maxHeight: height * 0.72 }} showsVerticalScrollIndicator={false}>
       {notice ? <View style={{ marginTop: 4 }}><NoticeLine notice={notice} /></View> : null}
-      {testMode ? <Notice tone="info" text="テストモードでは書き込みできません" style={{ marginTop: 8 }} /> : null}
+      {testMode ? <AlertLine>テストモードでは書き込みできません</AlertLine> : null}
       <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle('800'), fontSize: 27, lineHeight: 36, letterSpacing: -0.2, color: theme.fg }}>
         {bigWhen}
       </Text>
@@ -375,7 +371,7 @@ function RoutineDetail({ job, bot, http, testMode, running, stopping, notice, on
             <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{statusTitle}</Text>
             <Text numberOfLines={2} style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{statusSub}</Text>
           </View>
-          <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={onToggle} disabled={testMode} />
+          <AppSwitch label={`${job.title}、有効`} value={job.enabled} onValueChange={onToggle} disabled={testMode || !connected} />
         </View>
       </View>
 
@@ -434,14 +430,14 @@ function RoutineDetail({ job, bot, http, testMode, running, stopping, notice, on
       {canHttp ? (
         <>
           <WideButton label="編集" icon="square-pen" onPress={onEdit} style={{ marginTop: 16 }} />
-          <WideButton label={running ? '実行中…' : job.enabled ? '今すぐ実行' : '再開して今すぐ実行'} icon="play" busy={running}
+          <WideButton label={live ? '実行中…' : job.enabled ? '今すぐ実行' : '再開して今すぐ実行'} icon="play" busy={live}
             onPress={onRun} style={{ marginTop: 8 }} />
           {live ? <WideButton label="今回の実行を中止" icon="square" busy={stopping} onPress={onStop} style={{ marginTop: 8 }} /> : null}
         </>
       ) : null}
-      {!testMode ? <WideButton label="複製" icon="copy" onPress={onDuplicate} style={{ marginTop: canHttp ? 8 : 16 }} /> : null}
+      {http && !testMode ? <WideButton label="複製" icon="copy" onPress={onDuplicate} style={{ marginTop: canHttp ? 8 : 16 }} /> : null}
       <WideButton label="実行履歴" icon="history" onPress={() => onRuns()} style={{ marginTop: canHttp || !testMode ? 8 : 16 }} />
-      {!testMode ? <WideButton label="このルーティンを削除" icon="trash-2" danger onPress={onRemove} style={{ marginTop: 8 }} /> : null}
+      {connected && !testMode ? <WideButton label="このルーティンを削除" icon="trash-2" danger onPress={onRemove} style={{ marginTop: 8 }} /> : null}
       {!http && !testMode ? (
         <Text style={{ marginTop: 10, textAlign: 'center', ...fontStyle(), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
           この接続では編集と今すぐ実行はできません。

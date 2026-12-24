@@ -8,6 +8,9 @@
 export const BOT_TAG_RE = /^\[bot:([a-z0-9][a-z0-9_-]*)\]\s*/i;
 export const UNTITLED = '名前のないルーティン';
 
+/** A cron id is unique within its owning profile, not across the Today tab. */
+export const routineKey = (r: { id: string; profile: string | null }) => `${r.profile ?? ''}\n${r.id}`;
+
 export function routineName(profile: string, title: string): string {
   return `[bot:${profile}] ${title.trim()}`;
 }
@@ -321,7 +324,7 @@ export type LastResult = RunStatus | 'none';
 
 export const STATUS_WORD: Record<RunStatus, string> = {
   ok: '成功',
-  half: '実行済み · 配信に失敗',
+  half: '送信できなかった実行',
   error: '失敗',
   running: '実行中',
 };
@@ -330,7 +333,7 @@ export const STATUS_WORD: Record<RunStatus, string> = {
 export function lastResult(lastStatus: string | null | undefined, lastRunAt: number | null): LastResult {
   const s = (lastStatus ?? '').trim();
   if (!s) return lastRunAt ? 'ok' : 'none';
-  return s === 'ok' ? 'ok' : s === 'delivery_failed' ? 'half' : 'error';
+  return s === 'ok' || s === 'delivery_queued' ? 'ok' : s === 'delivery_failed' ? 'half' : 'error';
 }
 
 export interface RunRow {
@@ -347,23 +350,14 @@ export interface RunRow {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
-const TITLE_STATUS = /^(FAILED|ERROR|MISSED|CANCELLED|DELIVERY FAILED|COMPLETED)\b(?:\s*·\s*(.*))?/i;
-const EXEC_FAILED = new Set(['failed', 'error', 'cancelled', 'canceled', 'missed']);
-const EXEC_DONE = new Set(['completed', 'success', 'succeeded']);
-const EXEC_RUNNING = new Set(['running', 'started', 'in_progress']);
+const FAILED_TITLE = /^(FAILED|ERROR|MISSED|CANCELLED|DELIVERY FAILED)\b(?:\s*·\s*(.*))?/;
 
-/** Newer servers attach `execution_outcome` to terminal ledger rows: execution result first, delivery failure as half. */
+/** A failed delivery is different from a failed execution, even if its failure notice also failed. */
 function outcomeOf(raw: unknown): RunStatus | null {
   if (!raw || typeof raw !== 'object') return null;
-  const o = raw as { status?: unknown; delivery_outcome?: unknown };
-  const exec = typeof o.status === 'string' ? o.status.trim().toLowerCase() : '';
-  if (!exec) return null;
-  if (EXEC_DONE.has(exec)) {
-    const delivery = typeof o.delivery_outcome === 'string' ? o.delivery_outcome.trim().toLowerCase() : '';
-    return delivery === 'failed' ? 'half' : 'ok';
-  }
-  if (EXEC_FAILED.has(exec)) return 'error';
-  if (EXEC_RUNNING.has(exec)) return 'running';
+  const { status, delivery_outcome } = raw as { status?: unknown; delivery_outcome?: unknown };
+  if (status === 'completed') return delivery_outcome === 'failed' ? 'half' : 'ok';
+  if (status === 'failed' || status === 'cancelled' || status === 'missed') return 'error';
   return null;
 }
 
@@ -381,24 +375,16 @@ export function normalizeRuns(raw: unknown, job?: { lastStatus?: string | null }
       const id = r.id as string;
       const started = num(r.started_at) ?? num(r.last_active) ?? 0;
       const ended = num(r.ended_at);
-      const title = str(r.title).trim();
-      const tm = TITLE_STATUS.exec(title);
-      const titleKind = tm?.[1] ? tm[1].toUpperCase().replace(/\s+/g, ' ') : '';
-      const titleReason = tm?.[2]?.trim() || null;
-      const failedTitle = titleKind === 'FAILED' || titleKind === 'ERROR' || titleKind === 'MISSED' || titleKind === 'CANCELLED';
-      const deliveryFailedTitle = titleKind === 'DELIVERY FAILED';
+      const failed = FAILED_TITLE.exec(str(r.title).trim());
       // `is_active` is only activity within 300 s; the scheduler still holding the run is the real answer
       const owned = typeof r.scheduler_owned === 'boolean' ? r.scheduler_owned : r.is_active === true;
       const fromOutcome = outcomeOf(r.execution_outcome);
-      const status: RunStatus = fromOutcome ?? (
-        failedTitle
-          ? 'error'
-          : deliveryFailedTitle
-            ? 'half'
-            : ended === null
-              ? owned ? 'running' : 'error' // never closed and nobody runs it: the run died
-              : /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok'
-      );
+      let status = fromOutcome;
+      if (!status) {
+        if (failed) status = failed[1] === 'DELIVERY FAILED' ? 'half' : 'error';
+        else if (ended === null) status = owned ? 'running' : 'error';
+        else status = /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok';
+      }
       const script = str(r.source) === 'cron_output' || id.startsWith('cron_output:');
       return {
         row: {
@@ -407,7 +393,7 @@ export function normalizeRuns(raw: unknown, job?: { lastStatus?: string | null }
           startedAt: started * 1000,
           endedAt: ended === null ? null : ended * 1000,
           status,
-          reason: (status === 'error' || status === 'half') && (failedTitle || deliveryFailedTitle) ? titleReason : null,
+          reason: (status === 'error' || status === 'half') ? failed?.[2]?.trim() || null : null,
           preview: str(r.preview).trim(),
         },
         fromOutcome: fromOutcome !== null,
@@ -429,28 +415,14 @@ export function durationLabel(run: Pick<RunRow, 'startedAt' | 'endedAt'>): strin
   return `${Math.floor(s / 3600)} 時間 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
-/** How far a focus time may be from a run's start/end to still count as that run. */
-export const RUN_FOCUS_TOLERANCE_MS = 15 * 60_000;
-
-/**
- * The run a focus time points at: the nearest row whose span (or start, while running) is within `toleranceMs`.
- * Today passes an occurrence time; the routine detail passes the last run's completion time, so a focus inside a
- * run's span matches too. A far-away focus returns null: the caller shows the history without opening a sheet.
- */
-export function findRunForFocus<T extends Pick<RunRow, 'startedAt' | 'endedAt'>>(
-  runs: readonly T[], focusAt: number, toleranceMs = RUN_FOCUS_TOLERANCE_MS,
-): T | null {
-  let best: T | null = null;
-  let bestDistance = Infinity;
-  for (const run of runs) {
-    const end = run.endedAt !== null && run.endedAt >= run.startedAt ? run.endedAt : run.startedAt;
-    const distance = focusAt < run.startedAt ? run.startedAt - focusAt : focusAt > end ? focusAt - end : 0;
-    if (distance <= toleranceMs && distance < bestDistance) {
-      best = run;
-      bestDistance = distance;
-    }
-  }
-  return best;
+/** Scheduled slots have minute precision, not an execution id. Never guess between runs or open a neighbour. */
+export function findRunForFocus(runs: readonly RunRow[], focusAt: number, previous = false): RunRow | null {
+  const minute = Math.floor(focusAt / 60_000);
+  const matches = runs.filter((run) => {
+    const at = previous ? run.endedAt ?? run.startedAt : run.startedAt;
+    return Math.floor(at / 60_000) === minute;
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export type RunGroupName = '今週' | '先週' | 'それ以前';

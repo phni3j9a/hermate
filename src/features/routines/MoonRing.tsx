@@ -37,9 +37,7 @@ interface RingState {
   dragging: boolean;
   /** True while a prev/next / list tap animates: suppress nearest-event selection reports. */
   programmatic: boolean;
-  time: number;
   lastFrame: number;
-  focus: number;
   bucket: number;
 }
 
@@ -50,10 +48,9 @@ export interface MoonRingProps {
   nowMs: number;
   selectedIndex: number;
   moonTop: number;
-  resetKey: string;
   active: boolean;
   profiles: readonly ProfileRow[];
-  focusRequest: { hour: number; seq: number } | null;
+  focusRequest: { hour: number } | null;
   onSelect: (index: number) => void;
   onHourChange: (hour: number) => void;
 }
@@ -66,12 +63,12 @@ const SPRING_K = 52;
 const SPRING_C = 14;
 const TWINKLE_MS = 70;
 
-const STARS = Array.from({ length: 70 }, (_, i) => {
+const STARS = Array.from({ length: 135 }, (_, i) => {
   const rnd = (k: number) => {
     const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
     return x - Math.floor(x);
   };
-  return { a: rnd(1) * TAU, r: 1.02 + rnd(2) * 1.6, size: 0.5 + rnd(3) * 0.85 };
+  return { a: rnd(1) * TAU, r: 1.02 + rnd(2) * 1.6, size: 0.65 + rnd(3) * 1.05 };
 });
 const CRATERS = Array.from({ length: 26 }, (_, i) => ({
   a: i * 2.4,
@@ -82,7 +79,7 @@ const CRATERS = Array.from({ length: 26 }, (_, i) => ({
 const mod24 = (h: number) => ((h % 24) + 24) % 24;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const ringRadius = (w: number) => Math.min(Math.max(w * 0.72, 240), 460);
-const profileOf = (ev: TodayEvent) => ev.profile ?? ev.routine.profile ?? ev.routine.bot ?? '';
+const profileOf = (ev: TodayEvent) => ev.routine.bot ?? ev.profile ?? '';
 
 function hexToRgb(hex: string): RGB {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -127,7 +124,7 @@ function recordPicture(scene: MoonScene): SkPicture {
       const x = cx + Math.cos(q) * R * st.r;
       const y = cy + Math.sin(q) * R * st.r;
       if (x < -4 || x > w + 4 || y < -4 || y > h + 4) continue;
-      paint.setAlphaf(night * (0.45 + 0.35 * Math.sin(time + st.a * 9)));
+      paint.setAlphaf(night * (0.56 + 0.34 * Math.sin(time + st.a * 9)));
       canvas.drawCircle(x, y, st.size, paint);
     }
     paint.setAlphaf(1);
@@ -177,8 +174,14 @@ function recordPicture(scene: MoonScene): SkPicture {
   }
 
   // Flags: past (or paused) filled, future outlined in the agent's colour; the selected one a little larger.
-  for (let i = 0; i < events.length; i++) {
+  // Minute schedules can put hundreds of flags in the same pixels. Always draw the selected flag last.
+  let previous = -Infinity;
+  for (let n = 0; n <= events.length; n++) {
+    if (n === selectedIndex) continue;
+    const i = n === events.length ? selectedIndex : n;
     const ev = events[i];
+    if (i !== selectedIndex && ev.hour - previous < 0.08) continue;
+    previous = ev.hour;
     const a = (hourGap(ev.hour, rot) / 24) * TAU;
     if (Math.abs(a) > 1.6) continue;
     const job = ev.routine;
@@ -192,7 +195,7 @@ function recordPicture(scene: MoonScene): SkPicture {
     paint.setStyle(PaintStyle.Stroke);
     paint.setStrokeCap(StrokeCap.Round);
     paint.setStrokeWidth(selected ? 3.2 : 2.6);
-    paint.setColor(sk(INK, 0.85));
+    paint.setColor(sk(night > 0.65 ? WHITE : INK, 0.85));
     canvas.drawLine(0, -R + 3, 0, -R - 24, paint);
     const tip = selected ? 19 : 15;
     const flag = Skia.PathBuilder.Make().moveTo(1, -R - 24).lineTo(tip, -R - 19).lineTo(1, -R - 13).close().detach();
@@ -219,7 +222,7 @@ function recordPicture(scene: MoonScene): SkPicture {
     canvas.save();
     canvas.translate(cx, cy);
     canvas.rotate((nowA * 180) / Math.PI, 0, 0);
-    const y = -R + Math.min(52, R * 0.18);
+    const y = -R + 54;
     paint.setStyle(PaintStyle.Fill);
     paint.setAlphaf(1);
     paint.setColor(inkSolid);
@@ -238,7 +241,7 @@ function recordPicture(scene: MoonScene): SkPicture {
 const Avatar = React.memo(BotAvatar);
 
 export function MoonRing({
-  events, initialHour, nowHour, nowMs, selectedIndex, moonTop, resetKey, active, profiles, focusRequest,
+  events, initialHour, nowHour, nowMs, selectedIndex, moonTop, active, profiles, focusRequest,
   onSelect, onHourChange,
 }: MoonRingProps) {
   const { theme } = useTheme();
@@ -249,17 +252,14 @@ export function MoonRing({
 
   const state = useRef<RingState>({
     rot: initialHour, v: 0, goal: null, dragging: false, programmatic: false,
-    time: 0, lastFrame: 0, focus: -1, bucket: -1,
+    lastFrame: 0, bucket: -1,
   });
-  const activeRef = useRef(active);
-  const reducedRef = useRef(reduced);
   const dragStart = useRef<{ rot: number } | null>(null);
   const invalidateRef = useRef<() => void>(() => {});
 
   const looks = useMemo(() => {
     const map = new Map<string, Look>();
     const used = new Set<string>(events.map(profileOf));
-    if (selectedIndex >= 0 && events[selectedIndex]) used.add(profileOf(events[selectedIndex]));
     for (const profile of used) {
       const row: ProfileRow = profiles.find((p) => p.name === profile) ?? { name: profile, path: '' };
       const meta = readBotMeta(row);
@@ -268,242 +268,94 @@ export function MoonRing({
       map.set(profile, { row, head });
     }
     return map;
-  }, [events, profiles, selectedIndex, theme]);
+  }, [events, profiles, theme]);
 
-  const propsRef = useRef({
-    events, nowHour, nowMs, selectedIndex, moonTop, looks, w: size.w, h: size.h,
-    onSelect, onHourChange,
-  });
-  propsRef.current = { events, nowHour, nowMs, selectedIndex, moonTop, looks, w: size.w, h: size.h, onSelect, onHourChange };
-  activeRef.current = active;
-  reducedRef.current = reduced;
+  const { w, h } = size;
+  const R = ringRadius(w);
+  const cx = w / 2;
+  const cy = moonTop + R;
+  const arc = R * TAU / 24;
 
-  const report = useCallback(() => {
+  // Buttons and list picks retain their exact selection, including ties at the same time.
+  useEffect(() => {
+    if (!focusRequest) return;
     const s = state.current;
-    const p = propsRef.current;
-    if (!p.events.length) {
-      s.focus = -1;
-      return;
-    }
-    const modRot = mod24(s.rot);
-    const bucket = Math.round(modRot * 12);
-    if (bucket !== s.bucket) {
-      s.bucket = bucket;
-      p.onHourChange(modRot);
-    }
-    const idx = nearestEventIndex(p.events, modRot);
-    if (s.programmatic) {
-      s.focus = idx;
-      return;
-    }
-    if (idx !== s.focus) {
-      s.focus = idx;
-      if (idx >= 0) p.onSelect(idx);
-    }
-  }, []);
-
-  // One rAF loop for the lifetime of the component; it runs only while active and either moving or at night.
-  useEffect(() => {
-    let raf = 0;
-    let pending = true;
-    let lastDraw = 0;
-    let disposed = false;
-
-    function draw() {
-      const p = propsRef.current;
-      if (!(p.w > 0 && p.h > 0)) return;
-      const R = ringRadius(p.w);
-      const cx = p.w / 2;
-      const cy = p.moonTop + R;
-      const next = recordPicture({
-        w: p.w, h: p.h, cx, cy, R,
-        rot: mod24(state.current.rot), time: state.current.time,
-        events: p.events, selectedIndex: p.selectedIndex, nowMs: p.nowMs, nowHour: p.nowHour, looks: p.looks,
-      });
-      if (!disposed) setPicture(next);
-    }
-
-    function frame(ts: number) {
-      raf = 0;
-      if (disposed || !activeRef.current) return;
-      const s = state.current;
-      const interacting = s.dragging || s.goal !== null;
-      if (!interacting && !pending && ts - lastDraw < TWINKLE_MS) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
-      pending = false;
-      const dt = s.lastFrame ? Math.min(0.034, Math.max(0.001, (ts - s.lastFrame) / 1000)) : 1 / 60;
-      s.lastFrame = ts;
-      if (!s.dragging && s.goal !== null) {
-        if (reducedRef.current) {
-          s.rot = s.goal;
-          s.v = 0;
-          s.goal = null;
-          s.programmatic = false;
-        } else {
-          const gap = s.goal - s.rot;
-          s.v += (gap * SPRING_K - s.v * SPRING_C) * dt;
-          s.rot += s.v * dt;
-          if (Math.abs(s.goal - s.rot) < 0.0025 && Math.abs(s.v) < 0.02) {
-            s.rot = s.goal;
-            s.v = 0;
-            s.goal = null;
-            s.programmatic = false;
-          }
-        }
-      }
-      if (!reducedRef.current) s.time += dt;
-      report();
-      draw();
-      lastDraw = ts;
-      const night = clamp((0.52 - luminance(skyColor(mod24(s.rot)))) / 0.25, 0, 1);
-      const twinkle = activeRef.current && !reducedRef.current && night > 0.02;
-      if (s.dragging || s.goal !== null || twinkle) raf = requestAnimationFrame(frame);
-      else s.lastFrame = 0;
-    }
-
-    function schedule(force = false) {
-      if (force) pending = true;
-      if (!activeRef.current || raf) return;
-      raf = requestAnimationFrame(frame);
-    }
-
-    invalidateRef.current = () => schedule(true);
-    report();
-    if (activeRef.current) schedule(true);
-    return () => {
-      disposed = true;
-      if (raf) cancelAnimationFrame(raf);
-      invalidateRef.current = () => {};
-    };
-  }, [report]);
-
-  // Resume / stop with focus/app visibility.
-  useEffect(() => {
-    if (active) {
-      invalidateRef.current();
-    } else {
-      const s = state.current;
-      if (s.dragging) {
-        s.dragging = false;
-        s.v = 0;
-      }
-    }
-  }, [active]);
-
-  // Reduced motion: finish any animation at once and stop the twinkle loop on the next frame.
-  useEffect(() => {
-    const s = state.current;
-    if (reduced && s.goal !== null) {
-      s.rot = s.goal;
-      s.goal = null;
-      s.programmatic = false;
-      s.v = 0;
-    }
-    invalidateRef.current();
-  }, [reduced]);
-
-  // Another day: go back to now.
-  const resetRef = useRef(resetKey);
-  useEffect(() => {
-    if (resetRef.current === resetKey) return;
-    resetRef.current = resetKey;
-    const s = state.current;
-    const p = propsRef.current;
-    s.rot = p.nowHour;
-    s.v = 0;
-    s.goal = null;
-    s.programmatic = false;
-    s.focus = -1;
-    s.bucket = -1;
-    s.lastFrame = 0;
-    s.time = 0;
-    invalidateRef.current();
-  }, [resetKey]);
-
-  // A prev/next, "now" or day-list pick: turn to that event's hour.
-  const focusSeq = useRef(0);
-  useEffect(() => {
-    if (!focusRequest || focusRequest.seq === focusSeq.current) return;
-    focusSeq.current = focusRequest.seq;
-    const s = state.current;
-    const p = propsRef.current;
-    if (!p.events.length) return;
-    const delta = hourGap(focusRequest.hour, mod24(s.rot));
-    const target = s.rot + delta;
-    const targetIdx = nearestEventIndex(p.events, focusRequest.hour);
-    if (Math.abs(delta) < 0.0005) {
-      s.v = 0;
-      s.goal = null;
-      s.programmatic = false;
-      s.focus = targetIdx;
-      invalidateRef.current();
-      return;
-    }
-    if (reducedRef.current) {
-      s.rot = target;
-      s.v = 0;
-      s.goal = null;
-      s.programmatic = false;
-      s.focus = targetIdx;
-      s.bucket = -1;
-      s.lastFrame = 0;
-      invalidateRef.current();
-      return;
-    }
+    s.goal = s.rot + hourGap(focusRequest.hour, s.rot);
     s.programmatic = true;
-    s.goal = target;
+    s.dragging = false;
     s.v = 0;
-    s.lastFrame = 0;
     invalidateRef.current();
   }, [focusRequest]);
 
-  // Redraw on prop/size changes.
+  // Draw only while moving. At rest the night sky alone wakes at a lower rate for twinkling.
   useEffect(() => {
-    invalidateRef.current();
-  }, [events, selectedIndex, nowMs, nowHour, moonTop, size.w, size.h, profiles, theme]);
+    const s = state.current;
+    if (!active || !w || !h) {
+      s.dragging = false;
+      dragStart.current = null;
+      return;
+    }
+    let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function schedule() {
+      clearTimeout(timer);
+      if (!raf) raf = requestAnimationFrame(frame);
+    }
+    function frame(ts: number) {
+      raf = 0;
+      const dt = s.lastFrame ? Math.min(0.034, (ts - s.lastFrame) / 1000) : 1 / 60;
+      s.lastFrame = ts;
+      const moving = s.dragging || s.goal !== null;
+      if (s.goal !== null) {
+        s.v += ((s.goal - s.rot) * SPRING_K - s.v * SPRING_C) * dt;
+        s.rot += s.v * dt;
+        if (reduced || (Math.abs(s.goal - s.rot) < 0.0025 && Math.abs(s.v) < 0.02)) {
+          s.rot = s.goal;
+          s.goal = null;
+          s.v = 0;
+        }
+      }
+      const rot = mod24(s.rot);
+      const bucket = Math.round(rot * 12);
+      if (bucket !== s.bucket || (moving && s.goal === null && !s.dragging)) {
+        s.bucket = bucket;
+        onHourChange(rot);
+      }
+      const index = moving && !s.programmatic ? nearestEventIndex(events, rot) : selectedIndex;
+      if (index !== selectedIndex) onSelect(index);
+      setPicture(recordPicture({
+        w, h, cx, cy, R, rot, time: reduced ? 0 : ts / 1000,
+        events, selectedIndex: index, nowMs, nowHour, looks,
+      }));
+      if (s.goal !== null) schedule();
+      else {
+        s.lastFrame = 0;
+        if (!reduced && luminance(skyColor(rot)) < 0.52) timer = setTimeout(schedule, TWINKLE_MS);
+      }
+    }
+    invalidateRef.current = schedule;
+    schedule();
+    return () => {
+      invalidateRef.current = () => {};
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [active, reduced, w, h, cx, cy, R, events, looks, selectedIndex, nowMs, nowHour, onSelect, onHourChange]);
 
-  const finishDrag = useCallback((velocityX: number, cancelled: boolean) => {
+  const finishDrag = (velocityX: number) => {
     const s = state.current;
     if (!s.dragging) return;
     s.dragging = false;
     dragStart.current = null;
-    const eventsNow = propsRef.current.events;
-    if (!eventsNow.length) {
-      s.v = 0;
-      s.goal = null;
-      s.programmatic = false;
-      invalidateRef.current();
-      return;
-    }
-    const arc = (ringRadius(propsRef.current.w) * TAU) / 24;
-    const v = cancelled || !Number.isFinite(velocityX) ? 0 : -(velocityX / arc);
-    if (reducedRef.current) {
-      const idx = nearestEventIndex(eventsNow, mod24(s.rot));
-      s.rot = s.rot + hourGap(eventsNow[idx].hour, mod24(s.rot));
-      s.v = 0;
-      s.goal = null;
-      s.programmatic = false;
-      s.lastFrame = 0;
-      invalidateRef.current();
-      return;
-    }
-    s.v = clamp(v, -30, 30);
+    s.v = reduced || !Number.isFinite(velocityX) ? 0 : clamp(-velocityX / arc, -30, 30);
     const projection = s.rot + s.v / 3.2;
-    const projMod = mod24(projection);
-    const idx = nearestEventIndex(eventsNow, projMod);
-    s.goal = projection + hourGap(eventsNow[idx].hour, projMod);
-    s.programmatic = false;
+    const idx = nearestEventIndex(events, projection);
+    s.goal = projection + hourGap(events[idx].hour, projection);
     invalidateRef.current();
-  }, []);
+  };
 
   const pan = usePanGesture({
-    runOnJS: true,
-    enabled: active,
-    activeOffsetX: [-6, 6],
-    failOffsetY: [-24, 24],
-    maxPointers: 1,
+    runOnJS: true, enabled: active, activeOffsetX: [-6, 6], failOffsetY: [-24, 24], maxPointers: 1,
     onActivate: () => {
       const s = state.current;
       s.dragging = true;
@@ -511,22 +363,14 @@ export function MoonRing({
       s.goal = null;
       s.programmatic = false;
       dragStart.current = { rot: s.rot };
-      invalidateRef.current();
     },
     onUpdate: (e) => {
-      const s = state.current;
-      const start = dragStart.current;
-      if (!start) return;
-      const arc = (ringRadius(propsRef.current.w) * TAU) / 24;
-      const dx = Number.isFinite(e.translationX) ? e.translationX : 0;
-      s.rot = start.rot - dx / arc;
-      s.v = Number.isFinite(e.velocityX) ? -(e.velocityX / arc) : 0;
+      if (!dragStart.current || !Number.isFinite(e.translationX)) return;
+      state.current.rot = dragStart.current.rot - e.translationX / arc;
       invalidateRef.current();
     },
-    onDeactivate: (e) => finishDrag(Number.isFinite(e.velocityX) ? e.velocityX : 0, false),
-    onFinalize: () => {
-      if (state.current.dragging) finishDrag(0, true);
-    },
+    onDeactivate: (e) => finishDrag(e.canceled ? 0 : e.velocityX),
+    onFinalize: () => finishDrag(0),
   });
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
@@ -539,9 +383,6 @@ export function MoonRing({
   const faces: React.ReactNode[] = [];
   if (size.w > 0 && size.h > 0 && events.length) {
     const rot = mod24(state.current.rot);
-    const R = ringRadius(size.w);
-    const cx = size.w / 2;
-    const cy = moonTop + R;
     const selectedProfile = selectedIndex >= 0 && events[selectedIndex] ? profileOf(events[selectedIndex]) : null;
     const nearestByAgent = new Map<string, number>();
     events.forEach((ev, i) => {
@@ -551,36 +392,25 @@ export function MoonRing({
         nearestByAgent.set(profile, i);
       }
     });
-    const groups = new Map<number, string[]>();
-    for (const [profile, idx] of nearestByAgent) {
-      const list = groups.get(idx) ?? [];
-      list.push(profile);
-      groups.set(idx, list);
-    }
-    const placed: { profile: string; x: number; y: number; faceSize: number; selected: boolean }[] = [];
-    for (const [idx, list] of groups) {
-      const angle = (hourGap(events[idx].hour, rot) / 24) * TAU;
+    const slots = [...nearestByAgent].sort(([a], [b]) => Number(b === selectedProfile) - Number(a === selectedProfile));
+    const offsets = new Map<number, number>();
+    for (const [profile, idx] of slots) {
+      const hour = events[idx].hour;
+      const angle = hourGap(hour, rot) / 24 * TAU;
       if (Math.abs(angle) > 1.55) continue;
-      list.sort((a, b) => Number(a === selectedProfile) - Number(b === selectedProfile));
-      let cursor = 6;
-      for (const profile of list) {
-        const selected = profile === selectedProfile;
-        const faceSize = selected ? 52 : 30;
-        const localX = -(cursor + faceSize / 2);
-        cursor += faceSize + 4;
-        const x = cx + Math.sin(angle) * R + Math.cos(angle) * localX;
-        const y = cy - Math.cos(angle) * R + Math.sin(angle) * localX;
-        placed.push({ profile, x, y, faceSize, selected });
-      }
-    }
-    placed.sort((a, b) => Number(a.selected) - Number(b.selected));
-    for (const face of placed) {
-      const look = looks.get(face.profile);
-      if (!look) continue;
+      const look = looks.get(profile)!;
+      const selected = profile === selectedProfile;
+      const faceSize = selected ? 78 : 46;
+      const offset = offsets.get(hour) ?? 0;
+      offsets.set(hour, offset + faceSize);
+      const a = angle - (faceSize * 0.38 + offset) / R;
+      const d = R + faceSize * 0.37;
+      const x = cx + Math.sin(a) * d;
+      const y = cy - Math.cos(a) * d;
       faces.push(
-        <View key={face.profile} pointerEvents="none"
-          style={{ position: 'absolute', left: face.x - face.faceSize / 2, top: face.y - face.faceSize / 2, width: face.faceSize, height: face.faceSize }}>
-          <Avatar row={look.row} size={face.faceSize} />
+        <View key={profile} pointerEvents="none" style={{ position: 'absolute', zIndex: selected ? 1 : 0, left: x - faceSize / 2,
+          top: y - faceSize / 2, transform: [{ rotate: `${a}rad` }] }}>
+          <Avatar row={look.row} size={faceSize} />
         </View>,
       );
     }

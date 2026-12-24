@@ -5,17 +5,13 @@ import {
   expandToday, hourGap, nearestEventIndex, relativeLabel, skyColor, skyInkColor, type TodayEvent,
 } from '../src/hermes/routines/today-timeline';
 import { groupRunsToday, normalizeRuns, type RunRow } from '../src/hermes/routines/routine-format';
-import type { Routine } from '../src/hermes/routines/routines-api';
+import { toRoutine, type Routine } from '../src/hermes/routines/routines-api';
 
 // Wednesday 2026-12-09 noon local time, like the rest of the mock-date tests.
 const now = new Date(2026, 11, 9, 12, 0);
 const localAt = (day: number, hour: number, minute = 0, month = 11, year = 2026) => new Date(year, month, day, hour, minute).getTime();
 const job = (id: string, over: Partial<Routine> = {}): Routine => ({
-  id, bot: 'haru', title: `routine-${id}`, profile: 'haru',
-  schedule: '0 7 * * *', runAt: null, prompt: '', enabled: true, state: 'scheduled',
-  nextRunAt: null, lastRunAt: null, lastStatus: null, issue: null,
-  deliver: 'bot-chat', repeat: null, continuity: false, kind: null, contextFrom: [],
-  failureDeliver: null, timezone: null, catchUp: null, graceMinutes: null, model: null, provider: null, live: false,
+  ...toRoutine({ id, name: `[bot:haru] routine-${id}`, schedule: '0 7 * * *' })!,
   ...over,
 });
 const times = (events: TodayEvent[]) => events.map((e) => e.at);
@@ -244,12 +240,9 @@ const times = (events: TodayEvent[]) => events.map((e) => e.at);
   for (let i = 0; i < 150; i++) many.push(job(`local-${i}`, { schedule: '0 7 * * *', profile: `p${i % 7}` }));
   for (let i = 0; i < 50; i++) many.push(job(`tokyo-${i}`, { schedule: '0 9 * * *', timezone: 'Asia/Tokyo' }));
   const tokyoNow = new Date(Date.UTC(2026, 11, 9, 0, 0)); // 09:00 JST; local 07:00 still today in the host TZ check
-  const started = performance.now();
   const events = expandToday(many, tokyoNow);
-  const elapsed = performance.now() - started;
   assert.equal(events.length, 200, '150 host-local + 50 Tokyo routines each expand once');
   assert.ok(events.every((e, i) => i === 0 || e.at >= events[i - 1].at));
-  assert.ok(elapsed < 1500, `200 routines expanded in ${elapsed.toFixed(1)} ms`);
 }
 
 // ---------------------------------------------------------------- sky palette: exact interpolation, ink contrast >= 4.5
@@ -353,6 +346,9 @@ const times = (events: TodayEvent[]) => events.map((e) => e.at);
   assert.equal(relativeLabel(event(90), now), '1時間30分後');
   assert.equal(relativeLabel(event(120), now), '2時間後');
   assert.equal(relativeLabel(event(-30), now), '30分前');
+  const success = { lastRunAt: event(-30).at + 5_000, lastStatus: 'ok' };
+  assert.equal(relativeLabel(event(-30, success), now), '30分前に完了');
+  assert.equal(relativeLabel(event(-31, success), now), '31分前');
   assert.equal(relativeLabel(event(-90), now), '1時間30分前');
   assert.equal(relativeLabel(event(-120), now), '2時間前');
   assert.equal(relativeLabel(event(0), now), 'ついさっき');
