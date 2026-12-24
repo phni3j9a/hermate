@@ -1,9 +1,10 @@
 // The unlock sheet of a password manager (D-Managers' sheet, also opened from D-Connectors' manager row). The master
 // password lives only in this component's state: it is cleared when the call settles (either way), on close and on
-// unmount, and goes to the server once through unlockSource (which scrubs it from any error).
+// unmount, and goes to the server once through unlockSource (which scrubs it from any error). Layout follows
+// design/mock PAGES.managers: the brand tile and title, a mono masked field with its explanation, error, キャンセル / 解除.
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Spinner, Tap } from '../../components';
+import { BrandTile, SecondaryButton, Spinner, Tap } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { describeError } from '../../hermes/vault/secrets';
 import { unlockSource, type VaultSourceRow } from '../../hermes/vault/vault-api';
@@ -65,21 +66,27 @@ export function UnlockSheet({ source, profile, onClose, onDone }: {
   const name = shown?.displayName ?? '';
   const ready = !!password && !busy;
   const label = busy ? '解除しています…' : '解除';
+  const fg = ready ? theme.invfg : theme.fg2;
   return (
-    <KeyboardSheet visible={!!source} onClose={close} title={`${name} のロックを解除`}>
-      <View style={{ marginTop: 6, gap: 8 }}>
-        <SecretField flat label="マスターパスワード" placeholder="マスターパスワード" value={password} autoFocus
-          onChangeText={(v) => { setPassword(v); if (error) setError(null); }} onSubmitEditing={unlock} />
-        <Note icon="lock">{`解除のためにサーバーへ送り、${name} に渡します。\n保存はされず、Agent にも見えません。`}</Note>
-        {error ? <Notice tone="error" text={error} /> : null}
+    <KeyboardSheet visible={!!source} onClose={close} title={`${name} のロックを解除`}
+      icon={shown ? <BrandTile slug={shown.name} name={name} size={32} onCard /> : null}>
+      <View style={{ marginTop: 6 }}>
+        <SecretField flat mono label="マスターパスワード" placeholder="マスターパスワード" value={password} autoFocus
+          onChangeText={(v) => { setPassword(v); if (error) setError(null); }} onSubmitEditing={unlock}>
+          <Note icon="lock">{`解除のためにサーバーへ送り、${name} に渡します。\n保存はされず、エージェントにも見えません。`}</Note>
+        </SecretField>
+        {error ? <Notice tone="error" text={error} style={{ marginTop: 10 }} /> : null}
       </View>
-      {/* the primary button (MainButton cannot draw lock-open): an inv layer keyed by state, fill while it cannot act */}
-      <Tap accessibilityLabel={label} accessibilityState={{ disabled: !ready, busy }} disabled={!ready} onPress={unlock}
-        style={{ marginTop: 14, height: 52, borderRadius: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-        <Layer key={password ? 'inv' : 'fill'} radius={26} color={password ? theme.inv : theme.fill2} />
-        {busy ? <Spinner size={16} /> : <VaultIcon name="lock-open" size={18} strokeWidth={2.2} color={password ? theme.invfg : theme.fg2} />}
-        <Text style={{ ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: password ? theme.invfg : theme.fg2 }}>{label}</Text>
-      </Tap>
+      <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
+        <SecondaryButton label="キャンセル" onPress={close} style={{ flex: 1 }} />
+        {/* the primary button (MainButton cannot draw lock-open): an inv layer keyed by state, fill while it cannot act */}
+        <Tap accessibilityLabel={label} accessibilityState={{ disabled: !ready, busy }} disabled={!ready} onPress={unlock}
+          style={{ flex: 1, height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          <Layer key={ready ? 'inv' : 'fill'} radius={24} color={ready ? theme.inv : theme.fill2} />
+          {busy ? <Spinner size={16} color={fg} /> : <VaultIcon name="lock-open" size={18} strokeWidth={2.2} color={fg} />}
+          <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 20, color: fg }}>{label}</Text>
+        </Tap>
+      </View>
     </KeyboardSheet>
   );
 }
