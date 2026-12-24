@@ -85,6 +85,8 @@ export interface ScheduleDraft {
   freq: Freq;
   hour: number;
   minute: number;
+  /** hourly: the minute of a `m * * * *` schedule; null keeps the legacy `every 1h` shape. */
+  hourlyMinute: number | null;
   /** cron day numbers, 0 = Sunday … 6 = Saturday */
   weekdays: number[];
   monthday: number;
@@ -97,8 +99,11 @@ export interface ScheduleDraft {
 }
 
 export function defaultDraft(): ScheduleDraft {
-  return { freq: 'daily', hour: 9, minute: 0, weekdays: [1], monthday: 1, onceN: 30, onceUnit: 'm', intervalN: 2, intervalUnit: 'h', raw: '' };
+  return { freq: 'daily', hour: 9, minute: 0, hourlyMinute: null, weekdays: [1], monthday: 1, onceN: 30, onceUnit: 'm', intervalN: 2, intervalUnit: 'h', raw: '' };
 }
+
+/** The minutes a new hourly routine can pick (the hour stays `*` in its cron expression). */
+export const HOURLY_MINUTES = [0, 15, 30, 45] as const;
 
 const clampInt = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number.isFinite(n) ? n : lo)));
 const daysOf = (list: number[]) => [...new Set(list.map((d) => clampInt(d, 0, 6)))];
@@ -120,7 +125,8 @@ export function composeSchedule(d: ScheduleDraft): string {
     case 'once':
       return `in ${clampInt(d.onceN, 1, 9999)}${d.onceUnit}`;
     case 'hourly':
-      return 'every 1h';
+      // existing `every 1h` drafts keep their shape; a new pick is a minute cron expression
+      return d.hourlyMinute === null ? 'every 1h' : `${clampInt(d.hourlyMinute, 0, 59)} * * * *`;
     case 'daily':
       return `${m} ${h} * * *`;
     case 'weekdays':
@@ -142,7 +148,7 @@ export function draftSummary(d: ScheduleDraft, repeat: number | null = null): st
   const days = daysOf(d.weekdays);
   const base = {
     once: `${clampInt(d.onceN, 1, 9999)} ${UNIT_WORD[d.onceUnit]}後に 1 回だけ実行します`,
-    hourly: '1 時間ごとに実行します',
+    hourly: d.hourlyMinute === null ? '1 時間ごとに実行します' : `毎時 ${clampInt(d.hourlyMinute, 0, 59)} 分に実行します`,
     daily: `毎日 ${t} に実行します`,
     weekdays: `月曜〜金曜の ${t} に実行します`,
     weekly: `毎週${dayWords(days.length ? days : [1])}曜の ${t} に実行します`,
@@ -174,7 +180,12 @@ export function draftFromSchedule(schedule: string): ScheduleDraft {
   const s = schedule.trim();
   const base = defaultDraft();
   const tries: ScheduleDraft[] = [];
-  const [m, h, dom, , dow] = s.split(/\s+/);
+  const [m, h, dom, mon, dow] = s.split(/\s+/);
+  // `m * * * *` is the picker's hourly form (new routines); `every 1h` stays the legacy hourly form
+  if (INT.test(m ?? '') && h === '*' && dom === '*' && mon === '*' && dow === '*') {
+    const minute = Number(m);
+    if (minute >= 0 && minute <= 59) tries.push({ ...base, freq: 'hourly', hourlyMinute: minute });
+  }
   if (INT.test(m ?? '') && INT.test(h ?? '')) {
     const t = { ...base, minute: Number(m), hour: Number(h) };
     tries.push({ ...t, freq: 'daily' }, { ...t, freq: 'weekdays' });
@@ -416,6 +427,30 @@ export function durationLabel(run: Pick<RunRow, 'startedAt' | 'endedAt'>): strin
   if (s < 60) return `${s} 秒`;
   if (s < 3600) return s % 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s / 60} 分`;
   return `${Math.floor(s / 3600)} 時間 ${Math.floor((s % 3600) / 60)} 分`;
+}
+
+/** How far a focus time may be from a run's start/end to still count as that run. */
+export const RUN_FOCUS_TOLERANCE_MS = 15 * 60_000;
+
+/**
+ * The run a focus time points at: the nearest row whose span (or start, while running) is within `toleranceMs`.
+ * Today passes an occurrence time; the routine detail passes the last run's completion time, so a focus inside a
+ * run's span matches too. A far-away focus returns null: the caller shows the history without opening a sheet.
+ */
+export function findRunForFocus<T extends Pick<RunRow, 'startedAt' | 'endedAt'>>(
+  runs: readonly T[], focusAt: number, toleranceMs = RUN_FOCUS_TOLERANCE_MS,
+): T | null {
+  let best: T | null = null;
+  let bestDistance = Infinity;
+  for (const run of runs) {
+    const end = run.endedAt !== null && run.endedAt >= run.startedAt ? run.endedAt : run.startedAt;
+    const distance = focusAt < run.startedAt ? run.startedAt - focusAt : focusAt > end ? focusAt - end : 0;
+    if (distance <= toleranceMs && distance < bestDistance) {
+      best = run;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 export type RunGroupName = '今週' | '先週' | 'それ以前';

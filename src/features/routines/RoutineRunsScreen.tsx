@@ -1,5 +1,7 @@
-// D-RoutineRuns: one routine's runs by week, newest first; a run's sheet shows its result and what it said. While a
-// run is in flight, 今回の実行を中止 stops only that run (the schedule stays).
+// D-RoutineRuns: one routine's runs grouped 今日 / 今週 / それ以前, newest first; a run's sheet shows its result and what
+// it said, naming execution failures apart from delivery failures. While a run is in flight, 今回の実行を中止 stops
+// only that run (the schedule stays). A focusAt from Today / the routine detail opens the matching run's sheet once;
+// a focus far from the loaded runs just shows the history.
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -10,9 +12,11 @@ import {
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import {
-  deliverLabel, durationLabel, groupRuns, normalizeRuns, parseDeliver, runWhen, scheduleLabel, STATUS_WORD, type RunRow,
+  deliverLabel, durationLabel, findRunForFocus, groupRunsToday, normalizeRuns, parseDeliver, runWhen, scheduleLabel, STATUS_WORD,
+  type RunRow,
 } from '../../hermes/routines/routine-format';
 import { fetchRunOutput, fetchRuns, routineScope, RunsUnavailable } from '../../hermes/routines/routines-api';
+import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { getPrefs } from '../../storage/prefs-store';
 import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
@@ -25,9 +29,13 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const insets = useSafeAreaInsets();
   const top = useHeaderPad();
   const client = useHermesClient();
-  const { jobId } = route.params;
+  const testMode = TEST_PROFILE_ONLY;
+  // local params (the navigation contract is shared with other screens): focusAt opens one run once
+  const params = route.params as { jobId: string; profile?: string; focusAt?: number };
+  const { jobId } = params;
+  const focusAt = typeof params.focusAt === 'number' && Number.isFinite(params.focusAt) ? params.focusAt : undefined;
   // the owner's list: an id copied into two profiles would otherwise resolve to the default profile's copy
-  const scope = routineScope(route.params.profile);
+  const scope = routineScope(params.profile);
   const { jobs, connected, reload, stopRun, isStopping, notice } = useRoutines(scope);
   const job = jobs?.find((j) => j.id === jobId);
   const profile = job?.profile ?? scope;
@@ -42,6 +50,18 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
   const [shown, setShown] = useState(false);
   const [out, setOut] = useState<{ id: string; text: string | null; loading: boolean } | null>(null);
   const seq = useRef(0);
+  const focusSeen = useRef<number | null>(null);
+  const openRunRef = useRef<(r: RunRow) => void>(() => {});
+
+  const openRun = (r: RunRow) => {
+    setSel(r);
+    setShown(true);
+    if (!r.sessionId) return setOut(null);
+    setOut({ id: r.id, text: null, loading: true });
+    const done = (text: string | null) => setOut((o) => (o?.id === r.id ? { id: r.id, text, loading: false } : o));
+    fetchRunOutput(client, r.sessionId, profile).then(done, () => done(null));
+  };
+  openRunRef.current = openRun;
 
   const load = useCallback(async () => {
     if (!connected) return;
@@ -51,10 +71,15 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
       if (n !== seq.current) return;
       setRaw({ data });
       setFailure(null);
+      if (focusAt !== undefined && focusSeen.current !== focusAt) {
+        focusSeen.current = focusAt;
+        const match = findRunForFocus(normalizeRuns(data), focusAt);
+        if (match) openRunRef.current(match);
+      }
     } catch (e) {
       if (n === seq.current) setFailure(e instanceof RunsUnavailable ? 'unavailable' : 'error');
     }
-  }, [client, connected, jobId, profile]);
+  }, [client, connected, jobId, profile, focusAt]);
 
   useFocusEffect(useCallback(() => {
     if (!connected) return;
@@ -68,15 +93,6 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
 
   const lastStatus = job?.lastStatus;
   const rows = useMemo(() => (raw ? normalizeRuns(raw.data, { lastStatus }) : null), [raw, lastStatus]);
-
-  const openRun = (r: RunRow) => {
-    setSel(r);
-    setShown(true);
-    if (!r.sessionId) return setOut(null);
-    setOut({ id: r.id, text: null, loading: true });
-    const done = (text: string | null) => setOut((o) => (o?.id === r.id ? { id: r.id, text, loading: false } : o));
-    fetchRunOutput(client, r.sessionId, profile).then(done, () => done(null));
-  };
 
   const note = { ...TABULAR_NUMS, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const next = job ? nextText(job) : '';
@@ -98,18 +114,19 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
       <>
         {failure ? <View style={{ marginTop: 12, paddingHorizontal: 16 }}><AlertLine>実行履歴を更新できませんでした</AlertLine></View> : null}
         {rows.length ? null : <Text style={[note, { marginTop: 16, paddingHorizontal: 20 }]}>まだ実行していません。</Text>}
-        {groupRuns(rows).map((g) => (
+        {groupRunsToday(rows).map((g) => (
           <View key={g.name}>
             <SectionLabel inset={20} style={{ marginTop: 8 }}>{g.name}</SectionLabel>
             {g.runs.map((r) => {
               const when = runWhen(r.startedAt);
+              const result = `${STATUS_WORD[r.status]}${r.reason ? `・${r.reason}` : ''}`;
               return (
-                <PressableRow key={r.id} accessibilityLabel={`${when}、${STATUS_WORD[r.status]}`} onPress={() => openRun(r)}
+                <PressableRow key={r.id} accessibilityLabel={`${when}、${result}`} onPress={() => openRun(r)}
                   style={{ height: 60, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                   <View style={{ width: 20, alignItems: 'center' }}><ResultMark kind={r.status} size={18} /></View>
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: theme.fg, ...TABULAR_NUMS }}>{when}</Text>
-                    <Text numberOfLines={1} style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`${STATUS_WORD[r.status]} · ${durationLabel(r)}`}</Text>
+                    <Text numberOfLines={1} style={{ ...TABULAR_NUMS, ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`${result} · ${durationLabel(r)}`}</Text>
                   </View>
                   <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
                 </PressableRow>
@@ -124,9 +141,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
 
   const loadingOut = !!sel && out?.id === sel.id && out.loading;
   const fetched = sel && out?.id === sel.id ? out.text : null;
-  const hint = sel?.status === 'half'
-    ? '実行は終わりましたが、届けられませんでした。\nサーバーの接続を確認してください。'
-    : sel?.status === 'error' && job?.enabled ? '次回は予定どおり実行されます。' : null;
+  const hint = sel?.status === 'error' && job?.enabled ? '次回は予定どおり実行されます。' : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -153,7 +168,7 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
           </Card>
         ) : null}
         {notice ? <View style={{ marginTop: 12, paddingHorizontal: 16 }}><NoticeLine notice={notice} /></View> : null}
-        {live && job ? (
+        {live && job && !testMode ? (
           <WideButton label="今回の実行を中止" icon="square" busy={isStopping(job.id)} style={{ marginTop: 12, marginHorizontal: 16 }}
             onPress={() => void stopRun(job).then(load)} />
         ) : null}
@@ -175,15 +190,27 @@ export function RoutineRunsScreen({ navigation, route }: RootScreenProps<'Routin
               <Line label="所要時間">{durationLabel(sel)}</Line>
               <Line label="結果の送信先">{deliverLabel(job?.deliver, bot, nameOf)}</Line>
             </View>
+            {sel.status === 'half' ? (
+              <View style={{ marginTop: 10, paddingHorizontal: 4, gap: 6 }}>
+                <AlertLine>{'実行は完了しましたが、送信できませんでした。\nサーバーの接続を確認してください。'}</AlertLine>
+                {sel.reason ? <Text selectable style={note}>{`送信できなかった理由: ${sel.reason}`}</Text> : null}
+              </View>
+            ) : null}
+            {sel.status === 'error' ? (
+              <View style={{ marginTop: 10, paddingHorizontal: 4 }}>
+                <Text style={{ paddingHorizontal: 4, marginBottom: 2, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>エラー</Text>
+                <TextBox>{sel.reason || '原因はサーバーに記録されていません。'}</TextBox>
+              </View>
+            ) : null}
             <Text style={{ marginTop: 8, paddingHorizontal: 4, fontSize: 13, ...fontStyle('600'), lineHeight: 20, color: theme.fg2 }}>
-              {sel.status === 'error' ? 'エラー' : '出力'}
+              出力
             </Text>
             <TextBox maxHeight={240}>
               {loadingOut ? (
                 <View accessible accessibilityLabel="出力を読み込んでいます" style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}>
                   <Spinner size={18} />
                 </View>
-              ) : fetched || sel.preview || sel.reason || '出力はありません。'}
+              ) : fetched || sel.preview || '出力はありません。'}
             </TextBox>
             {hint ? <Text style={[note, { marginTop: 10, paddingHorizontal: 4 }]}>{hint}</Text> : null}
             {chatProfile ? (
