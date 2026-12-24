@@ -115,3 +115,30 @@ export function Loading() {
     </View>
   );
 }
+
+/** A compact pill action on a routine card / sheet (48 dp target, 44 dp pill). */
+export function ActionPill({ label, onPress, primary, disabled, icon, accessibilityLabel, style }: {
+  label: string; onPress: () => void; primary?: boolean; disabled?: boolean; icon?: FeatureIconName;
+  accessibilityLabel?: string; style?: StyleProp<ViewStyle>;
+}) {
+  const { theme } = useTheme();
+  const fg = primary ? theme.invfg : theme.fg;
+  return (
+    <Tap accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+      style={[{ height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: primary ? theme.inv : theme.fill2,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: disabled ? 0.5 : 1 }, style]}>
+      {icon ? <Icon name={icon} size={16} strokeWidth={2.2} color={fg} /> : null}
+      <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: fg }}>{label}</Text>
+    </Tap>
+  );
+}
+
+/** A section heading inside a sheet (13 / 20, fg2). */
+export function SheetSection({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
+  const { theme } = useTheme();
+  return (
+    <Text accessibilityRole="header" style={[{ marginTop: 14, paddingHorizontal: 4, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }, style]}>
+      {children}
+    </Text>
+  );
+}
