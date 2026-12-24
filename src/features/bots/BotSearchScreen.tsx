@@ -1,10 +1,10 @@
 // D-BotSearch: unified search over Agents and groups, past conversations (main/side/archived chats across every
-// non-hidden profile via server FTS), connectors (apps / MCP / vault / API keys) and settings shortcuts. The ask
+// non-hidden profile via server FTS), connectors (apps / MCP) and settings shortcuts. The ask
 // panel's 「ほかN件をすべて見る」 opens this screen with the query prefilled; opening a result goes straight to it.
 import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, PressableRow, Spinner, Tap, useHeaderPad } from '../../components';
+import { EmptyState, PressableRow, Spinner, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
 import { pushRecent } from '../../hermes/bots/local-state';
 import { getPrefs } from '../../storage/prefs-store';
 import type { RootScreenProps } from '../../navigation/types';
@@ -49,6 +49,7 @@ export function BotSearchScreen({ navigation, route }: RootScreenProps<'BotSearc
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const top = useHeaderPad();
+  const keyboard = useKeyboardHeight();
   const initial = route.params?.query ?? '';
   const [q, setQ] = useState(initial);
   const [category, setCategory] = useState<SearchCategory>('all');
@@ -107,7 +108,7 @@ export function BotSearchScreen({ navigation, route }: RootScreenProps<'BotSearc
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top + 46, paddingBottom: 24 + insets.bottom }}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top + 46, paddingBottom: 24 + (keyboard || insets.bottom) }}
       >
         {!query ? (
           recent.length ? (

@@ -2,7 +2,7 @@
 // is the recipient/send control. It replaces the tab bar while Ask is open and rides above the keyboard.
 import React, { useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { Spinner, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import { Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { BotIcon } from './bot-icons';
 
@@ -15,24 +15,17 @@ export interface AskDockProps {
   face?: React.ReactNode;
   busy?: boolean;
   canSend?: boolean;
-  onHeight?: (height: number) => void;
 }
 
 export function AskDock({
-  value, onChangeText, onClose, onSubmit, recipientName, face, busy, canSend, onHeight,
+  value, onChangeText, onClose, onSubmit, recipientName, face, busy, canSend,
 }: AskDockProps) {
   const { theme } = useTheme();
-  const foot = useDockFoot();
-  const keyboard = useKeyboardHeight();
   const [fieldHeight, setFieldHeight] = useState(44);
   const disabled = !!busy || !canSend;
 
   return (
-    <View
-      pointerEvents="box-none"
-      onLayout={(e) => onHeight?.(e.nativeEvent.layout.height)}
-      style={{ position: 'absolute', zIndex: 9, left: 12, right: 12, bottom: keyboard || foot }}
-    >
+    <View style={{ marginHorizontal: 12, marginTop: 4 }}>
       <View
         style={{
           minHeight: 68,
@@ -69,7 +62,7 @@ export function AskDock({
             returnKeyType="send"
             onSubmitEditing={onSubmit}
             onContentSizeChange={(e) => {
-              const next = Math.min(104, Math.max(44, Math.ceil(e.nativeEvent.contentSize.height) + 16));
+              const next = Math.min(104, Math.max(44, Math.ceil(e.nativeEvent.contentSize.height)));
               setFieldHeight((prev) => (prev === next ? prev : next));
             }}
             style={{

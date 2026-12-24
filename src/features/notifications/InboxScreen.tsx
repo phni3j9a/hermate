@@ -8,6 +8,7 @@ import {
   SecondaryButton, Spinner, Tap, useDockPad, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { displayName } from '../../hermes/bots/bot-meta';
 import { isCanonical } from '../bots/conversation';
 import { runWhen, shortWhen } from '../../hermes/routines/routine-format';
 import { fetchRunOutput } from '../../hermes/routines/routines-api';
@@ -23,7 +24,7 @@ import { Markdown } from '../chat/thread/Markdown';
 import { useStepUp } from '../lock/use-step-up';
 import { inboxProfiles, locatePrompt, resolvedElsewhere } from './inbox-api';
 import {
-  approvalKey, approvalWhere, findApproval, inboxAnswerBlocked, inboxFilterOptions, inboxView, unreadCount,
+  approvalKey, approvalWhere, findApproval, inboxAnswerBlocked, inboxFilterOptions, inboxView, otherWaitingSessions, unreadCount,
   type ApprovalCard, type InboxEntry, type InboxFilter,
 } from './inbox-model';
 import { heldByBotChat, useInbox } from './use-inbox';
@@ -107,7 +108,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   const rowOf = (name: string) => profiles.find(p => p.name === name) ?? { name, path: '' };
   const botOf = (x: { bot: string | null; profile: string }) => {
     const id = x.bot ?? x.profile;
-    return rowOf(id).display_name || id;
+    return displayName(rowOf(id));
   };
   const botChatParams = (profile: string, sessionId?: string) =>
     sessionId && !isCanonical(profiles.find(p => p.name === profile), sessionId)
@@ -162,7 +163,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   const openResult = (e: InboxEntry) => {
     setEntry(e);
     setOpen('result');
-    inbox.markRead(e).catch(() => say('既読にできませんでした', false));
+    if (!TEST_PROFILE_ONLY) inbox.markRead(e).catch(() => say('既読にできませんでした', false));
   };
 
   const authorize = useStepUp(scope, tap, connected, client);
@@ -173,16 +174,12 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
       say(blocked, false);
       return;
     }
-    if (choice === 'once' && target.choices.length && !target.choices.includes('once')) return;
+    if (!target.choices.includes(choice)) return;
     const key = approvalKey(target);
     const clickedAt = Date.now();
     const currentCard = () => {
       const live = inboxRef.current;
-      const found = findApproval(live.approvals, target);
-      if (found) return found;
-      // A failed pending read cannot prove the request is gone; the server still checks the prompt on answer.
-      const failed = live.failed.some((s) => s.profile === target.profile && s.id === target.sessionId);
-      return failed ? target : null;
+      return findApproval(live.approvals, target);
     };
     if (!currentCard()) {
       say('この依頼は、すでに対応済みでした');
@@ -202,7 +199,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
         say('この依頼は、すでに対応済みでした');
         return;
       }
-      if (choice === 'once' && latest.choices.length && !latest.choices.includes('once')) {
+      if (!latest.choices.includes(choice)) {
         say('この依頼は、すでに対応済みでした');
         return;
       }
@@ -221,9 +218,14 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   const eyebrow = { ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 };
   const cardTitle = { ...fontStyle('700'), fontSize: 17, lineHeight: 25, color: theme.fg };
   const metaText = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 };
-  const nothingYet = !inbox.items.length && !inbox.approvals.length && !questions.length;
-  const view = inboxView(filter, inbox.items, inbox.approvals, questions.length);
-  const filterOptions = inboxFilterOptions(inbox.items, inbox.approvals, questions.length);
+  const serverRequests = otherWaitingSessions(inbox.waiting, inbox.failed, inbox.approvals, ({ profile, id }) => {
+    const st = status[profile];
+    return !!st?.question && (st.attentionSessionId ? st.attentionSessionId === id : isCanonical(rowOf(profile), id));
+  });
+  const pendingInputs = questions.length + serverRequests.length;
+  const nothingYet = !inbox.items.length && !inbox.approvals.length && !pendingInputs;
+  const view = inboxView(filter, inbox.items, inbox.approvals, pendingInputs);
+  const filterOptions = inboxFilterOptions(inbox.items, inbox.approvals, pendingInputs);
   const visibleQuestions = filter === 'unread' ? [] : questions;
   const busy = !!answering;
   let body: React.ReactNode;
@@ -285,19 +287,20 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
         </ScrollView>
 
         <View style={{ paddingHorizontal: 16 }}>
+          {TEST_PROFILE_ONLY && view.waiting.length > 0 ? <Text style={metaText}>テストモードでは回答できません。</Text> : null}
           {visibleQuestions.map((p) => {
             const st = status[p.name] ?? {};
-            const bot = p.display_name || p.name;
+            const bot = displayName(p);
             const question = st.attentionText || 'チャットで質問を確認してください。';
             const where = st.attentionSessionId ? 'サイドチャットで止まっています' : 'メインチャットで止まっています';
             const openChat = () => openChatFor(p.name, st.attentionSessionId);
             return (
               <View key={`q:${p.name}`} style={{ marginTop: 10, borderRadius: 26, backgroundColor: theme.fill }}>
-                <Tap accessibilityLabel={`${bot}、からの質問、${question}、${where}`} onPress={openChat}
+                <Tap accessibilityLabel={`${bot}からの質問、${question}、${where}`} onPress={openChat}
                   style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingTop: 14, paddingHorizontal: 16 }}>
                   <BotAvatar row={p} size={52} box={52} />
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text numberOfLines={1} style={eyebrow}>{`${bot}・からの質問`}</Text>
+                    <Text numberOfLines={1} style={eyebrow}>{`${bot}からの質問`}</Text>
                     <Text style={cardTitle}>{question}</Text>
                     <Text style={metaText}>{where}</Text>
                   </View>
@@ -309,13 +312,23 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
             );
           })}
 
+          {filter !== 'unread' && serverRequests.map(({ profile, id }) => (
+            <View key={`input:${profile}:${id}`} style={{ marginTop: 10, padding: 16, borderRadius: 26, backgroundColor: theme.fill, flexDirection: 'row', gap: 12 }}>
+              <BotAvatar row={rowOf(profile)} size={52} box={52} />
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={eyebrow}>{displayName(rowOf(profile))}・入力を待っています</Text>
+                <Text style={metaText}>サーバーのターミナルで確認してください。パスワードや秘密の値はチャット欄に入力しないでください。</Text>
+              </View>
+            </View>
+          ))}
+
           {view.waiting.map((c) => {
             const bot = botOf(c);
             const what = c.description || c.command || '操作の確認';
             const meta = `${approvalWhere(c, bot)}・${shortWhen(c.since)}`;
             const key = approvalKey(c);
             const thisBusy = answering?.key === key;
-            const canOnce = !c.choices.length || c.choices.includes('once');
+            const readOnly = busy || TEST_PROFILE_ONLY || !connected;
             const openChat = () => {
               if (!busy) openChatFor(c.profile, c.sessionId);
             };
@@ -327,13 +340,16 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text numberOfLines={1} style={eyebrow}>{`${bot}・許可を待っています`}</Text>
                     <Text style={cardTitle}>{what}</Text>
+                    {c.command && c.command !== what ? (
+                      <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg }}>{c.command}</Text>
+                    ) : null}
                     <Text style={metaText}>{meta}</Text>
                   </View>
                 </Tap>
                 <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, flexDirection: 'row', gap: 8 }}>
-                  <CardAction label="拒否" disabled={busy} busy={thisBusy && answering?.choice === 'deny'}
+                  <CardAction label="拒否" disabled={readOnly || !c.choices.includes('deny')} busy={thisBusy && answering?.choice === 'deny'}
                     onPress={() => void answerCard(c, 'deny')} />
-                  <CardAction label="今回だけ許可" grow disabled={busy || !canOnce} busy={thisBusy && answering?.choice === 'once'}
+                  <CardAction label="今回だけ許可" grow disabled={readOnly || !c.choices.includes('once')} busy={thisBusy && answering?.choice === 'once'}
                     onPress={() => void answerCard(c, 'once')} />
                   <CardAction label="開く" primary disabled={busy} onPress={openChat} />
                 </View>
@@ -418,7 +434,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
           ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
           : <HeaderBack label="Agent の一覧に戻る" onPress={() => navigation.goBack()} />}
         right={
-          unreadCount(inbox.items) > 0 ? (
+          !TEST_PROFILE_ONLY && unreadCount(inbox.items) > 0 ? (
             <HeaderCircleButton icon="check-check" iconSize={22} label="すべて既読にする" onPress={() => void readAll()} />
           ) : undefined
         }

@@ -14,11 +14,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import Svg, { G, Path } from 'react-native-svg';
-import { outlineToSvgPath } from '../../components/face-shapes';
 import { agentColor } from '../../theme/tokens';
 import { useTheme } from '../../theme';
 import {
-  LOOK_SHAPE_SVG_RADIUS, lookBroad, lookOutline, lookStageMetrics, type LookEntry,
+  goToLookTarget, lookBroad, lookPath, lookReleaseTarget, lookStageMetrics, stepLookTarget, type LookEntry,
 } from './look-logic';
 
 const AnimatedG = Animated.createAnimatedComponent(G<{ opacity?: number }>);
@@ -58,8 +57,6 @@ interface CandidateProps {
   index: number;
   count: SharedValue<number>;
   pos: SharedValue<number>;
-  stageW: SharedValue<number>;
-  stageH: SharedValue<number>;
   stageR: SharedValue<number>;
   gap: SharedValue<number>;
   baseSize: number;
@@ -71,9 +68,9 @@ interface CandidateProps {
 
 /** One face on the ring: position, tilt, size and eye state are all driven by the shared `pos`. */
 const LookCandidate = React.memo(function LookCandidate({
-  entry, index, count, pos, stageW, stageH, stageR, gap, baseSize, cx, cy, dark,
+  entry, index, count, pos, stageR, gap, baseSize, cx, cy, dark,
 }: CandidateProps) {
-  const path = useMemo(() => outlineToSvgPath(lookOutline(entry), LOOK_SHAPE_SVG_RADIUS), [entry]);
+  const path = useMemo(() => lookPath(entry), [entry]);
   const broad = useMemo(() => lookBroad(entry), [entry]);
   const fill = agentColor(entry.color, dark);
   const ink = dark ? EYE_INK.dark : EYE_INK.light;
@@ -101,7 +98,7 @@ const LookCandidate = React.memo(function LookCandidate({
     const t = Math.max(0, Math.min(1, 1 - k));
     const q = t * t * (3 - 2 * t);
     const scale = broad * (0.5 + 0.5 * q);
-    const w = stageW.value, h = stageH.value, R = stageR.value;
+    const R = stageR.value;
     const x = d * gap.value;
     const y = Math.min(k, 1.6) ** 2 * R * 0.3;
     const opacity = k > 2.35 ? 0 : 1;
@@ -153,8 +150,6 @@ export const LookCarousel = React.forwardRef<LookCarouselHandle, LookCarouselPro
   const targetRef = useRef(start);
   const dragStart = useSharedValue(start);
   const count = useSharedValue(countRef.current);
-  const stageW = useSharedValue(0);
-  const stageH = useSharedValue(0);
   const stageR = useSharedValue(80);
   const gap = useSharedValue(0);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -195,16 +190,14 @@ export const LookCarousel = React.forwardRef<LookCarouselHandle, LookCarouselPro
     const { width, height } = event.nativeEvent.layout;
     if (!(width > 0) || !(height > 0)) return;
     const metrics = lookStageMetrics(width, height);
-    stageW.value = width;
-    stageH.value = height;
     stageR.value = metrics.radius;
     gap.value = metrics.gap;
     setSize((prev) => (prev.w === width && prev.h === height ? prev : { w: width, h: height }));
-  }, [stageW, stageH, stageR, gap]);
+  }, [stageR, gap]);
 
   const step = useCallback((direction: number) => {
     if (disabledRef.current || !Number.isFinite(direction) || direction === 0) return;
-    const next = Math.round(targetRef.current) + (direction < 0 ? -1 : 1);
+    const next = stepLookTarget(targetRef.current, direction);
     targetRef.current = next;
     pos.value = withSpring(next, SPRING_LOOK);
     onInteractionRef.current?.();
@@ -213,10 +206,7 @@ export const LookCarousel = React.forwardRef<LookCarouselHandle, LookCarouselPro
   const goTo = useCallback((index: number) => {
     if (disabledRef.current) return;
     const n = Math.max(1, countRef.current);
-    const base = Math.round(targetRef.current);
-    let delta = (((index - base) % n) + n) % n;
-    if (delta > n / 2) delta -= n;
-    const next = base + delta;
+    const next = goToLookTarget(targetRef.current, index, n);
     targetRef.current = next;
     pos.value = withSpring(next, SPRING_LOOK);
     onInteractionRef.current?.();
@@ -246,10 +236,7 @@ export const LookCarousel = React.forwardRef<LookCarouselHandle, LookCarouselPro
       const g = gap.value || 1;
       const rawVelocity = Number.isFinite(event.velocityX) ? event.velocityX : 0;
       const velocity = -rawVelocity / g;
-      const moved = pos.value - dragStart.value;
-      const carry = Math.max(-2.4, Math.min(2.4, velocity * 0.16));
-      let to = Math.round(pos.value + carry);
-      if (to === Math.round(dragStart.value) && Math.abs(moved) > 0.16) to += Math.sign(moved);
+      const to = lookReleaseTarget(dragStart.value, pos.value, velocity);
       scheduleOnRN(syncTarget, to);
       pos.value = withSpring(to, {
         ...SPRING_LOOK,
@@ -280,8 +267,6 @@ export const LookCarousel = React.forwardRef<LookCarouselHandle, LookCarouselPro
             index={index}
             count={count}
             pos={pos}
-            stageW={stageW}
-            stageH={stageH}
             stageR={stageR}
             gap={gap}
             baseSize={metrics.baseSize}
@@ -298,7 +283,7 @@ export const LookCarousel = React.forwardRef<LookCarouselHandle, LookCarouselPro
 /** The small monochrome outline used by the radio thumbnails under the stage. */
 export function LookGlyph({ entry, size = 20, color }: { entry: LookEntry; size?: number; color?: string }) {
   const { theme } = useTheme();
-  const path = useMemo(() => outlineToSvgPath(lookOutline(entry), 38), [entry]);
+  const path = useMemo(() => lookPath(entry, 38), [entry]);
   return (
     <Svg width={size} height={size} viewBox="0 0 100 100" accessible={false}>
       <Path d={path} fill={color ?? theme.fg} />

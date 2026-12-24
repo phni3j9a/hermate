@@ -297,15 +297,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [askPickedByHand, setAskPickedByHand] = useState(false);
   const [askSide, setAskSide] = useState(false);
   const [askBusy, setAskBusy] = useState(false);
-  const [askDockH, setAskDockH] = useState(68);
-  const [askBounds, setAskBounds] = useState({ top: 0, height: 0 });
-  const [askBodyTop, setAskBodyTop] = useState(0);
   const [askReq, setAskReq] = useState(askRequestVersion);
   const groupSendRef = useRef<{ key: string; id: string } | null>(null);
   const askSubmitLock = useRef(false);
   const askRunRef = useRef(0);
-  const endAskRef = useRef<() => void>(() => {});
-  const bodyRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const plusRef = useRef<React.ComponentRef<typeof View>>(null);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
@@ -422,7 +417,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const id = askFallbackId(askCandidates);
     return id ? askCandidates.find((c) => c.id === id) ?? null : null;
   }, [askCandidates]);
-  const askRecipient = pickedAsk ?? fallbackAsk;
+  const askRecipient = askPickedByHand ? pickedAsk : pickedAsk ?? fallbackAsk;
   const askSideActive = askSide && !!askRecipient && !askRecipient.group;
 
   const hasData = rows.length > 0 || rooms.length > 0;
@@ -467,13 +462,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const region = useMemo(() => {
     const width = bodySize.width || 390, height = bodySize.height || 780;
-    let y1 = height - 8;
-    if (asking && askBounds.height > 0 && askBodyTop > 0) {
-      const relTop = askBounds.top - askBodyTop;
-      if (Number.isFinite(relTop)) y1 = Math.min(y1, relTop - 8);
-    }
-    return { x0: 7, y0: 6, x1: Math.max(24, width - 7), y1: Math.max(66, y1) };
-  }, [bodySize.width, bodySize.height, asking, askBounds, askBodyTop]);
+    return { x0: 7, y0: 6, x1: Math.max(24, width - 7), y1: Math.max(66, height - 8) };
+  }, [bodySize.width, bodySize.height]);
 
   const refresh = useCallback(() => {
     if (state !== 'connected') {
@@ -549,8 +539,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setAskPickedByHand(false);
     setAskSide(false);
     setAskBusy(false);
-    setAskBounds({ top: 0, height: 0 });
-    setAskDockH(68);
     askSubmitLock.current = false;
     setAsking(true);
     setAskOpen(true);
@@ -564,13 +552,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     setAskPickedByHand(false);
     setAskSide(false);
     setAskBusy(false);
-    setAskBounds({ top: 0, height: 0 });
-    setAskDockH(68);
     groupSendRef.current = null;
     askSubmitLock.current = false;
     setAskOpen(false);
   }, []);
-  endAskRef.current = endAsk;
 
   const submitAsk = useCallback(() => {
     if (!asking || askBusy || askSubmitLock.current) return;
@@ -595,7 +580,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         return;
       }
       setAskBusy(true);
-      if (groupSendRef.current?.key !== text) groupSendRef.current = { key: text, id: newDraftId() };
+      const key = `${room.room_id}\0${text}`;
+      if (groupSendRef.current?.key !== key) groupSendRef.current = { key, id: newDraftId() };
       const eventId = groupSendRef.current.id;
       const run = askRunRef.current;
       void api.send(room, text, eventId, []).then(() => {
@@ -644,23 +630,15 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     navigation.navigate('BotSearch', { query });
   }, [askText, endAsk, navigation, rememberSearch]);
 
-  const onAskBounds = useCallback((top: number, height: number) => {
-    const next = { top: Math.round(top * 2) / 2, height: Math.round(height * 2) / 2 };
-    setAskBounds((prev) => (Math.abs(prev.top - next.top) < 0.75 && Math.abs(prev.height - next.height) < 0.75 ? prev : next));
-  }, []);
   const askQuery = askText.trim();
-  const showAskResults = asking && askQuery.length > 0;
-  useEffect(() => {
-    if (!showAskResults) setAskBounds((prev) => (prev.top || prev.height ? { top: 0, height: 0 } : prev));
-  }, [showAskResults]);
   useEffect(() => {
     if (!asking) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      endAskRef.current?.();
+      endAsk();
       return true;
     });
     return () => sub.remove();
-  }, [asking]);
+  }, [asking, endAsk]);
 
   const restoreHidden = async (bot: RosterBot) => {
     if (restoring) return;
@@ -698,9 +676,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const { width, height } = e.nativeEvent.layout;
     bodySizeRef.current = { width, height };
     setBodySize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-    bodyRef.current?.measureInWindow?.((_x, y) => {
-      if (Number.isFinite(y)) setAskBodyTop((prev) => (Math.abs(prev - y) > 0.5 ? y : prev));
-    });
   }, []);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -727,8 +702,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     scrollTopRef.current = 0;
     setRoomAttention(false);
     listRef.current?.scrollTo({ y: 0, animated: false });
-    endAskRef.current?.();
-  }, [account, setRoomAttention]);
+    endAsk();
+  }, [account, setRoomAttention, endAsk]);
 
   useEffect(() => {
     if (!inHub) setTabAttention('home', roster.counts.attention > 0 || roomAttention);
@@ -896,8 +871,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScreenHeader left={headerLeft} right={headerRight} />
 
-      <View style={{ flex: 1, paddingTop: top, paddingBottom: asking
-        ? (keyboard ? keyboard + askDockH + 12 : Math.max(bottom, askDockH + foot + 12)) : bottom }}>
+      <View style={{ flex: 1, paddingTop: top, paddingBottom: asking ? keyboard || foot : bottom }}>
         <View style={{ paddingHorizontal: 22 }}>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite"
             numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}
@@ -927,7 +901,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           </ScrollView>
         ) : null}
 
-        <View ref={bodyRef} style={{ flex: 1, marginTop: 4 }} onLayout={onBodyLayout}>
+        <View style={{ flex: 1, marginTop: 4, minHeight: asking ? 76 : 0 }} onLayout={onBodyLayout}>
           <TeamView
             items={teamItems}
             view={teamView}
@@ -1086,22 +1060,18 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
               }} />
           ) : null}
         </View>
-      </View>
 
-      {asking ? (
-        <>
-          {showAskResults ? (
-            <AskResults
-              query={askQuery}
-              side={askSideActive}
-              showSideChoice={!!askRecipient && !askRecipient.group}
-              onSideChange={setAskSide}
-              onOpen={openAskResult}
-              onShowAll={showAllAskResults}
-              dockHeight={askDockH}
-              onBounds={onAskBounds}
-            />
-          ) : null}
+        {asking && askQuery ? (
+          <AskResults
+            query={askQuery}
+            side={askSideActive}
+            showSideChoice={!!askRecipient && !askRecipient.group}
+            onSideChange={setAskSide}
+            onOpen={openAskResult}
+            onShowAll={showAllAskResults}
+          />
+        ) : null}
+        {asking ? (
           <AskDock
             value={askText}
             onChangeText={setAskText}
@@ -1111,10 +1081,9 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             face={askFace}
             busy={askBusy}
             canSend={!!askQuery && !!askRecipient}
-            onHeight={setAskDockH}
           />
-        </>
-      ) : null}
+        ) : null}
+      </View>
 
       {createMenu}
       <BotMenuSheet

@@ -13,7 +13,7 @@ import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../src/hermes/transport/client'
 import { answerApproval, fetchApprovals, fetchInbox, inboxProfiles, setInboxRead } from '../src/features/notifications/inbox-api';
 import {
   approvalKey, approvalWhere, findApproval, inboxAnswerBlocked, inboxFilterOptions, inboxView, needsAttention,
-  overlayWrites, sameApproval, setReadLocal, toEntries, unreadCount, unreadIds, unreadText,
+  otherWaitingSessions, overlayWrites, sameApproval, setReadLocal, toEntries, unreadCount, unreadIds, unreadText,
 } from '../src/features/notifications/inbox-model';
 
 // The mocks' "today": Wednesday 2026-12-09, noon local time.
@@ -338,6 +338,9 @@ assert.equal(sameApproval({ ...card, generation: 1 }, { ...card, generation: 1 }
 assert.equal(sameApproval({ ...card, generation: 1 }, { ...card, generation: 2 }), false, 'a refreshed generation is another prompt');
 assert.equal(findApproval([{ ...card, requestId: 'r2' }, card], { ...card }), card);
 assert.equal(findApproval([card], { ...card, sessionId: 'other' }), undefined);
+assert.equal(findApproval([card], { ...card, command: 'different command' }), undefined);
+const waiting = ['s1', 's2', 's3', 's4'].map(id => ({ id, profile: TEST_PROFILE }));
+assert.deepEqual(otherWaitingSessions(waiting, [waiting[0]], [card], s => s.id === 's3'), [waiting[3]]);
 // Answers are refused in test mode (the read-only guard) and when the connection is gone.
 assert.equal(inboxAnswerBlocked(true, true), 'テストモードでは回答できません');
 assert.equal(inboxAnswerBlocked(true, false), 'テストモードでは回答できません');

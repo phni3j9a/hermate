@@ -1,9 +1,9 @@
 // Ask inline results panel (#227): the send-target switch for non-groups plus the top past conversations,
 // connectors and settings, and 「ほかN件をすべて見る」 to the full BotSearchScreen. It sits above the ink dock
 // and shrinks on small screens / above the keyboard with its own scroll area.
-import React, { useCallback, useRef } from 'react';
-import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { PressableRow, Spinner, Tap, useDockFoot, useKeyboardHeight } from '../../components';
+import React from 'react';
+import { ScrollView, Text, View } from 'react-native';
+import { PressableRow, Spinner, Tap } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { ConversationRow, LinkRow } from './SearchRows';
 import { inlineResults, type UnifiedItem } from './search-unified';
@@ -17,45 +17,20 @@ export interface AskResultsProps {
   onSideChange: (side: boolean) => void;
   onOpen: (item: UnifiedItem) => void;
   onShowAll: () => void;
-  dockHeight: number;
-  onBounds?: (top: number, height: number) => void;
 }
 
 export function AskResults({
-  query, side, showSideChoice, onSideChange, onOpen, onShowAll, dockHeight, onBounds,
+  query, side, showSideChoice, onSideChange, onOpen, onShowAll,
 }: AskResultsProps) {
   const { theme } = useTheme();
-  const foot = useDockFoot();
-  const keyboard = useKeyboardHeight();
-  const { height: windowHeight } = useWindowDimensions();
   const { results, loading, warning } = useUnifiedSearch(true, query);
   const inline = inlineResults(results);
   const now = new Date();
-  const bottom = keyboard || foot;
-  const maxList = Math.max(144, Math.min(Math.round(windowHeight * 0.52), windowHeight - bottom - dockHeight - 20));
-  const panelRef = useRef<React.ComponentRef<typeof View>>(null);
-  const report = useCallback(() => {
-    panelRef.current?.measureInWindow?.((_x, y, _w, h) => {
-      if (Number.isFinite(y) && Number.isFinite(h)) onBounds?.(y, h);
-    });
-  }, [onBounds]);
 
   return (
-    <View
-      ref={panelRef}
-      onLayout={report}
-      pointerEvents="box-none"
-      style={{
-        position: 'absolute', zIndex: 8, left: 12, right: 12, bottom: bottom + dockHeight + 8,
-        maxHeight: maxList, padding: 8, borderRadius: 24, backgroundColor: theme.surface,
-        boxShadow: theme.elev2,
-      }}
-    >
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        style={{ maxHeight: maxList - 16 }}
-      >
+    <View style={{ marginHorizontal: 12, marginBottom: 8, maxHeight: '44%', flexShrink: 1,
+      padding: 8, borderRadius: 24, backgroundColor: theme.surface, boxShadow: theme.elev2 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flexGrow: 0 }}>
         {showSideChoice ? (
           <View
             accessibilityRole="radiogroup"

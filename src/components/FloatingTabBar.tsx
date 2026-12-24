@@ -80,7 +80,7 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
   const openRequest = onRequest ?? (() => {
     requestAsk();
     (navigation.getParent() as NavigationProp<RootStackParamList> | undefined)
-      ?.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotsHome' }));
+      ?.navigate('Main', featureLink(pinnedTabs, 'home', { screen: 'BotsHome', pop: true }));
   });
 
   return (

@@ -38,11 +38,6 @@ export interface LookStageMetrics {
 }
 
 export const LOOK_SHAPE_SVG_RADIUS = 30;
-export const LOOK_FACES_SVG_RADIUS = 38;
-
-export function normalizeLookColor(color: unknown): string | undefined {
-  return normalizeAgentColor(color);
-}
 
 /** Palette entry for a stored light/dark hex, or the first colour when unknown. */
 export function lookColorEntry(color: string): LookColor {
@@ -185,11 +180,10 @@ export function goToLookTarget(target: number, index: number, count: number): nu
  * ±2.4 positions, and if it would land back on the starting shape after a real drag, advance one.
  */
 export function lookReleaseTarget(startPosition: number, position: number, velocityPerSecond: number): number {
+  'worklet';
   const carry = Math.max(-2.4, Math.min(2.4, velocityPerSecond * 0.16));
   let target = Math.round(position + carry);
   const moved = position - startPosition;
   if (target === Math.round(startPosition) && Math.abs(moved) > 0.16) target += Math.sign(moved);
   return target;
 }
-
-export { isValidOutline, normalizeOutline, outlineToSvgPath } from '../../components/face-shapes';
