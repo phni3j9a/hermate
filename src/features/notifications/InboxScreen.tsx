@@ -1,4 +1,5 @@
 // D-Inbox / D-InboxEmpty: routine results with the shared read state, approvals and Bot questions.
+import { useIsFocused } from '@react-navigation/native';
 import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,6 +42,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   const client = useHermesClient();
   const { profiles, state } = useAuthState();
   const connected = state === 'connected';
+  const focused = useIsFocused();
   const tap = route.params?.open;
   const scope = route.params?.profile;
   const inbox = useInbox(scope);
@@ -100,6 +102,13 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   };
 
   useEffect(() => {
+    // Tabs stay mounted on blur. A pending roster lookup must not redirect a later visit.
+    if (!focused) {
+      setRoster(undefined);
+      setRosterSession(undefined);
+      setOpen(null);
+      return;
+    }
     if ((!tap && !roster) || answering || (tap && !connected)) return;
     let live = true;
     setOpen(null);
@@ -113,7 +122,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
     const lookup = tap ? locatePrompt(client, { ...tap, profile: scope }, rows.map(p => p.name), heldByBotChat)
       : locatePrompt(client, { kind: 'clarify', profile: roster, session_id: own, prompted: true }, [roster!], heldByBotChat);
     void lookup.then(result => {
-      if (!live) return;
+      if (!live || !navigation.isFocused()) return;
       if (tap) rootNav.setParams({ open: undefined });
       setRoster(undefined);
       setRosterSession(undefined);
@@ -125,7 +134,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
       } else if (result.status === 'gone') say('この依頼は、すでに対応済みでした');
     });
     return () => { live = false; };
-  }, [client, connected, tap, scope, roster, rosterSession, answering, navigation]);
+  }, [client, connected, focused, tap, scope, roster, rosterSession, answering, navigation]);
 
   useEffect(() => {
     if (open !== 'ask' || !card || answering || !resolvedElsewhere(card, openedAt, inbox)) return;

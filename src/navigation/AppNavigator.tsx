@@ -2,7 +2,7 @@
 //   signed out / sign-in expired (or a sign-in in flight) → the sign-in screens
 //   connecting / connected / reconnecting / offline       → the app (tabs, settings, the Wave 2 routes)
 // Each gate is a group with its own navigationKey, so crossing gates starts that group from its first screen.
-import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
+import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, StackActions, TabActions, useNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -122,7 +122,8 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
       const stack = state.routes.find(route => route.name === tab)?.state;
       // A fresh root too, so the old Home / quick-send state can't mix with what the Hub copy saved since.
       if (stack?.key) navigation.dispatch({ ...CommonActions.reset({ index: 0, routes: [{ name: stack.routes[0].name }] }), target: stack.key });
-      if (focused === tab) navigation.navigate('Hub', { screen: 'HubHome', pop: true });
+      // NAVIGATE also focuses Main in its parent, which would pop the open tab editor.
+      if (focused === tab) navigation.dispatch(TabActions.jumpTo('Hub', { screen: 'HubHome', pop: true }));
     }
     const hub = state.routes.find(route => route.name === 'Hub')?.state;
     if (!hub?.key || hub.routes.length < 2) return;
@@ -130,7 +131,7 @@ function useFeatureOwnership({ state, navigation }: React.ComponentProps<typeof 
     if (!added.some(id => hub.routes.some(route => route.name === FEATURE_HUB_ROUTE[id]))) return;
     navigation.dispatch({ ...StackActions.popToTop(), target: hub.key });
     const active = added.find(id => FEATURE_HUB_ROUTE[id] === hub.routes[hub.index ?? 0].name);
-    if (focused === 'Hub' && active) navigation.navigate(FEATURE_TAB_ROUTE[active]);
+    if (focused === 'Hub' && active) navigation.dispatch(TabActions.jumpTo(FEATURE_TAB_ROUTE[active]));
   }, [navigation, pinnedTabs, state]);
 }
 
