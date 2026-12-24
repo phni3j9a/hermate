@@ -3,14 +3,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { StatusDot, Tap } from '../../components';
+import { Tap } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import { getPrefs } from '../../storage/prefs-store';
-import { fontStyle, useTheme } from '../../theme';
+import { agentColor, fontStyle, useTheme } from '../../theme';
 import { useFlash } from '../chat/thread/InputBar';
 import { BrowserNotice } from '../browser/BrowserChrome';
 import { usePreviewPresence } from '../browser/use-preview-presence';
 import type { BrowserSnapshot } from '../browser/store';
+import { agentFaceColor } from '../bots/avatar-draft';
+import { useBot } from '../bots/use-bot';
 import { displayMountKey, displayOrigin } from '../computer/display-logic';
 import { Pulse } from '../computer/display-ui';
 import { BotLivePanel, EMPTY_BOT_SUMMARY, sameBotSummary, type BotLiveSummary } from './BotLivePanel';
@@ -19,6 +21,7 @@ import {
   reconcilePanel, rememberMinimize, samePanel,
   type AutoOpenInput, type LivePanelState,
 } from './live-panel';
+import { takeMainContinue } from './live-continue';
 
 export interface ChatLivePanelOptions {
   /** The chat's runtime session id (the same id preview.open uses). */
@@ -33,6 +36,8 @@ export type ChatLivePanelAutoInput =
 
 export interface ChatLivePanelController {
   sessionId: string | null;
+  /** Stable conversation identity (conversationKey) used to scope queued continuations. */
+  conversationId: string;
   panel: LivePanelState | null;
   botSummary: BotLiveSummary;
   onBotSummary: (summary: BotLiveSummary) => void;
@@ -134,7 +139,7 @@ export function useChatLivePanel({ sessionId, online, conversationId }: ChatLive
   }, [conversationId]);
 
   return {
-    sessionId, panel, botSummary, onBotSummary, engaged, covered, snapshot, botAvailable,
+    sessionId, conversationId, panel, botSummary, onBotSummary, engaged, covered, snapshot, botAvailable,
     open, expand, collapse, minimize, maybeAutoOpen,
   };
 }
@@ -161,6 +166,8 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
   const botKey = displayMountKey(profile, origin, auth.username, auth.state);
   const { panel, botSummary, snapshot, sessionId } = live;
   const shown = live.engaged && !live.covered;
+  const bot = useBot(profile);
+  const liveColor = agentColor(agentFaceColor(bot.meta.color, bot.face), theme.dark);
 
   // ---- browser notice flash: preview.open errors etc. surface here while the fullscreen browser is closed ----
   const message = sessionId ? snapshot.notice.get(sessionId) : undefined;
@@ -175,19 +182,24 @@ export function ChatLivePanel({ live, profile, botName, panelTop, suppressed, do
     ? <BrowserNotice message={note} live={false} /> : null;
 
   // ---- pill row (Bot Screen only; at most one row) ----
+  // Collapsed pill: 「画面」 + live dot; tapping opens the paper PIP card with status, quick hand-off/full/minimize.
   const pillsVisible = shown && !suppressed && panel?.view === 'pill' && live.botAvailable && !!botSummary.pillText;
   const pillsNode = pillsVisible ? (
     <Tap accessibilityLabel={`${botName}の画面を開く、${botSummary.pillText}`} haptic="light"
       onPress={() => { Keyboard.dismiss(); live.open(); }}
       style={{ maxWidth: '100%', height: 44, justifyContent: 'center' }}>
-      <View style={{ height: 36, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 12, paddingRight: 12,
-        borderRadius: 18, backgroundColor: theme.surface, boxShadow: theme.elev }}>
-        <Pulse><StatusDot tone={botSummary.attention ? 'attention' : 'busy'} /></Pulse>
-        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg }}>画面</Text>
-        <Text numberOfLines={1} style={{ ...fontStyle('500'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{botSummary.pillText}</Text>
+      <View style={{ height: 40, flexDirection: 'row', gap: 8, alignItems: 'center', paddingLeft: 14, paddingRight: 14,
+        borderRadius: 20, backgroundColor: theme.inv }}>
+        <Pulse><View accessibilityElementsHidden importantForAccessibility="no" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: liveColor }} /></Pulse>
+        <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.invfg }}>画面</Text>
       </View>
     </Tap>
   ) : null;
+
+  // A standalone Computer screen finish leaves one main-chat continuation; send it once this conversation is ready.
+  useEffect(() => {
+    if (shown && canContinue && takeMainContinue(live.conversationId)) onContinue(BOT_CONTINUE_MESSAGE);
+  }, [shown, canContinue, live.conversationId, onContinue]);
 
   const fullBot = shown && !suppressed && panel?.view === 'full';
   const hidden = !shown || suppressed;

@@ -11,7 +11,8 @@ import { useTheme } from '../../theme';
 import { nativeBrowser } from '../browser/native';
 import { useBot } from '../bots/use-bot';
 import { useStepUp } from '../lock/use-step-up';
-import { closeDecision, displayTexts, mergeStatus, parseRfbEvent, streamPlan, takeOverOutcome, type DisplaySource } from './display-logic';
+import { closeDecision, displayTexts, displayZoomScript, mergeStatus, parseRfbEvent, streamPlan, takeOverOutcome, type DisplaySource } from './display-logic';
+import { displayOperation, pushRecentOperation, toolOperation, type RecentOperation } from './live-operations';
 
 export interface DisplayViewerOptions {
   profile: string;
@@ -39,17 +40,19 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   const [confirm, setConfirm] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [mods, setMods] = useState({ ctrl: false, alt: false });
-  const [expanded, setExpanded] = useState(false);
+  const [recent, setRecent] = useState<RecentOperation[]>([]);
   const web = useRef<WebView<object>>(null), alive = useRef(true), retries = useRef(0), lock = useRef(false);
   const engagedRef = useRef(engaged);
   engagedRef.current = engaged;
+  const liveRef = useRef(false), pendingKeyboard = useRef(false);
   const viewer = useRef({ id: '', digest: '' }), current = useRef<DisplayStatus | undefined>(undefined);
   const session = useRef('');
   const running = !!status?.running, human = status?.lease.holder === 'human';
   const mode = status && api.screenMode(status, status.lease, viewer.current.digest);
   const holding = api.holdsLease(status?.lease, viewer.current.digest);
   const unavailable = mode === 'unavailable', off = mode === 'off';
-  const color = expanded ? theme.bg : theme.fill2, colorRef = useRef(color);
+  // The framed viewport (dock PIP and full screen) letterboxes on fill2 in both themes.
+  const color = theme.fill2, colorRef = useRef(color);
   colorRef.current = color;
   const source = useMemo<DisplaySource>(() => url && origin ? { html: rfbHtml(url, colorRef.current), baseUrl: origin + '/' } : null, [url, origin]);
   const authorize = useStepUp(profile, mode, url, live, lost);
@@ -62,7 +65,10 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   }
   function lease(l: DisplayLease) { if (current.current) apply({ ...current.current, lease: l }); }
   async function refresh() { apply(await api.displayStatus(client, profile)); }
-  function drop() { setZoom(1); setMods({ ctrl: false, alt: false }); setExpanded(false); session.current = ''; setUrl(''); setLive(false); }
+  function updateLive(value: boolean) { liveRef.current = value; setLive(value); }
+  function drop() { setZoom(1); setMods({ ctrl: false, alt: false }); pendingKeyboard.current = false; session.current = ''; setUrl(''); updateLive(false); }
+  // Keep the last RFB frame on screen after a disconnect (same WebView/source); retry drops it explicitly.
+  function disconnect() { inject('screenControl?.(true,false)'); setMods({ ctrl: false, alt: false }); session.current = ''; updateLive(false); }
   function restart() { drop(); setLost(''); retry(n => n + 1); }
   function control(keyboard?: boolean) {
     // A trackpad click need not have focused the native WebView.
@@ -70,6 +76,7 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     web.current?.injectJavaScript(`window.screenControl?.(${mode !== 'you'},${keyboard});true;`);
   }
   function inject(call: string) { web.current?.injectJavaScript(`window.${call};true;`); }
+  function toggleZoom() { inject(displayZoomScript(!(zoom > 1))); }
   function sendKey(key: string) { inject(`screenKey?.(${JSON.stringify(key)})`); }
   function toggleModifier(name: 'ctrl' | 'alt') {
     const next = !mods[name];
@@ -87,16 +94,22 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     }
     if (event.kind === 'zoom') { setZoom(event.scale); return; }
     if (event.kind === 'modifiers') { setMods({ ctrl: event.ctrl, alt: event.alt }); return; }
-    if (event.kind === 'connected') { retries.current = 0; setLive(true); return; }
-    drop();
+    if (event.kind === 'connected') { retries.current = 0; updateLive(true); return; }
+    const wasLive = liveRef.current;
+    const leaseNow = current.current?.lease;
+    // A frame we actually rendered can stay as the disconnected last frame in bot mode or while we hold the lease.
+    // Another human's screen is dropped (thumbnails are server-suppressed for human leases too).
+    const keepFrame = wasLive && !(event.kind === 'closed' && event.code === 4403) && (!leaseNow || leaseNow.holder !== 'human' || api.holdsLease(leaseNow, viewer.current.digest));
     const decision = closeDecision(event, retries.current, !!current.current);
     if (decision.kind === 'stopped') {
+      drop();
       if (current.current) { apply({ ...current.current, running: false }); void refresh().catch(() => {}); }
     } else if (decision.kind === 'retry') {
       retries.current = decision.retries;
       restart();
     } else {
       if (decision.retries !== undefined) retries.current = decision.retries;
+      if (keepFrame) disconnect(); else drop();
       setLost(decision.text);
     }
   }
@@ -133,7 +146,7 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     if (plan === 'pause') {
       // Hidden while this viewer holds the human lease: close RFB non-cleanly (server keeps the lease) and
       // keep the WebView/source until the next show re-observes with the same viewer id.
-      session.current = ''; setLive(false); inject('screenPause?.()');
+      session.current = ''; updateLive(false); inject('screenPause?.()');
       return;
     }
     let active = true; drop();
@@ -152,12 +165,39 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   }, [client, profile, origin, running, restricted, attempt, engaged, visible]);
 
   useEffect(() => {
-    if (!url || live || !visible || !engaged) return;
+    if (!url || live || lost || !visible || !engaged) return;
     const id = setTimeout(() => { drop(); setLost('画面が応答しませんでした。'); }, 20000);
     return () => clearTimeout(id);
-  }, [url, live, visible, engaged]);
+  }, [url, live, lost, visible, engaged]);
   useEffect(() => { if (live) control(); }, [live, mode]);
   useEffect(() => { if (mode !== 'you') setMods({ ctrl: false, alt: false }); }, [mode]);
+  // A pending keyboard request (menu / strip) focuses the RFB input once the lease is ours and the stream is live.
+  useEffect(() => {
+    if (!pendingKeyboard.current || busy) return;
+    pendingKeyboard.current = false;
+    if (live && visible && engaged && mode === 'you') control(true);
+  }, [live, visible, engaged, mode, busy]);
+
+  // Display lifecycle transitions are real operations; the first observed status seeds the baseline without a line.
+  const previousStatus = useRef<{ running: boolean; holder: 'agent' | 'human'; ours: boolean } | null>(null);
+  useEffect(() => {
+    const next = status ? { running: status.running, holder: status.lease.holder, ours: holding } : null;
+    if (!engaged) { previousStatus.current = null; setRecent([]); return; }
+    const prev = previousStatus.current;
+    previousStatus.current = next;
+    if (!next) return;
+    const op = displayOperation(prev, next, bot.name);
+    if (op) setRecent(list => pushRecentOperation(list, op.text, op.key, Date.now()));
+  }, [engaged, status, holding, bot.name]);
+  useEffect(() => {
+    if (!engaged) return;
+    return client.onEvent((e) => {
+      if (e.profile && e.profile !== profile) return;
+      const payload = (e.payload ?? {}) as { name?: unknown };
+      const op = toolOperation({ type: e.type, name: payload.name, replayed: e.replayed === true });
+      if (op) setRecent(list => pushRecentOperation(list, op.text, op.key, Date.now()));
+    });
+  }, [client, profile, engaged]);
 
   async function run<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
     if (lock.current) return fallback;
@@ -168,7 +208,7 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     } finally { lock.current = false; if (alive.current) setBusy(false); }
   }
   async function runStart() {
-    if (!off) return false;
+    if (!off || restricted) return false;
     if (!await authorize('Computer Use を開始する')) return false;
     apply(await api.displayStart(client, profile));
     return alive.current;
@@ -184,11 +224,12 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     const id = viewer.current.id;
     if (!id || !api.holdsLease(current.current?.lease, viewer.current.digest)) return false;
     const result = await api.displayRelease(client, profile, id);
-    if (alive.current && viewer.current.id === id) lease(result.lease);
-    return result.lease.holder === 'agent';
+    if (!alive.current || !engagedRef.current || viewer.current.id !== id) return false;
+    lease(result.lease);
+    return current.current?.lease.holder === 'agent';
   }
   async function runTakeOver() {
-    if (!status?.running || restricted || lost || (mode !== 'bot' && mode !== 'other-human')) return false;
+    if (!status?.running || !live || restricted || lost || (mode !== 'bot' && mode !== 'other-human')) return false;
     const id = viewer.current.id;
     const keep = () => takeOverOutcome({ alive: alive.current, engaged: engagedRef.current,
       viewerId: viewer.current.id, acquiredViewerId: id }) === 'keep';
@@ -198,7 +239,19 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
     lease(result.lease);
     return true;
   }
+  async function runKeyboard() {
+    if (!live || restricted || lost) return false;
+    if (mode === 'you') {
+      control(true);
+      return true;
+    }
+    // A display.lease event can beat the acquire response. Recheck once run() clears busy.
+    if (!await runTakeOver()) return false;
+    pendingKeyboard.current = true;
+    return true;
+  }
   async function runStop() {
+    if (!current.current?.running || current.current.lease.holder === 'human' || restricted) return false;
     apply(await api.displayStop(client, profile));
     return alive.current;
   }
@@ -207,21 +260,16 @@ export function useDisplayViewer({ profile, origin, engaged, visible }: DisplayV
   const handBack = () => run(runHandBack, false);
   const reconnect = () => run(runRetry, false);
   const stop = () => run(runStop, false);
-  const primaryAction = () => void run(async () => {
-    if (off) await runStart();
-    else if (lost) await runRetry();
-    else if (mode === 'you') await runHandBack();
-    else await runTakeOver();
-  }, undefined);
+  const openKeyboard = () => run(runKeyboard, false);
   const { label, title, detail } = displayTexts({ botName: bot.name, status, mode, live, lost, restricted });
 
   return {
     profile, botName: bot.name, client, status, statusKnown: status !== undefined, statusFailed, mode,
     running, human, holding, restricted, unavailable, off,
-    live, lost, busy, notice, confirm, setConfirm, thumb, zoom, mods, expanded, setExpanded,
-    label, title, detail, url, source, web, onMessage,
-    primaryAction, takeOver, handBack, start, stop, reconnect,
-    control, inject, sendKey, toggleModifier,
+    live, lost, busy, notice, confirm, setConfirm, thumb, zoom, mods,
+    recent, label, title, detail, url, source, web, onMessage,
+    takeOver, handBack, start, stop, reconnect, openKeyboard,
+    control, inject, sendKey, toggleModifier, toggleZoom,
   };
 }
 export type DisplayViewer = ReturnType<typeof useDisplayViewer>;
