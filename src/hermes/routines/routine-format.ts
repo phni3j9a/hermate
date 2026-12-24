@@ -336,44 +336,77 @@ export interface RunRow {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
-const FAILED_TITLE = /^(FAILED|MISSED|CANCELLED)\b(?:\s*·\s*(.*))?/;
+const TITLE_STATUS = /^(FAILED|ERROR|MISSED|CANCELLED|DELIVERY FAILED|COMPLETED)\b(?:\s*·\s*(.*))?/i;
+const EXEC_FAILED = new Set(['failed', 'error', 'cancelled', 'canceled', 'missed']);
+const EXEC_DONE = new Set(['completed', 'success', 'succeeded']);
+const EXEC_RUNNING = new Set(['running', 'started', 'in_progress']);
+
+/** Newer servers attach `execution_outcome` to terminal ledger rows: execution result first, delivery failure as half. */
+function outcomeOf(raw: unknown): RunStatus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as { status?: unknown; delivery_outcome?: unknown };
+  const exec = typeof o.status === 'string' ? o.status.trim().toLowerCase() : '';
+  if (!exec) return null;
+  if (EXEC_DONE.has(exec)) {
+    const delivery = typeof o.delivery_outcome === 'string' ? o.delivery_outcome.trim().toLowerCase() : '';
+    return delivery === 'failed' ? 'half' : 'ok';
+  }
+  if (EXEC_FAILED.has(exec)) return 'error';
+  if (EXEC_RUNNING.has(exec)) return 'running';
+  return null;
+}
 
 /**
- * `GET /api/cron/jobs/{id}/runs` rows (sessions in /api/sessions shape, newest first) as run rows. The rows carry
- * no delivery result, so the job's own `last_status` marks the newest finished run (delivery_failed → half).
+ * `GET /api/cron/jobs/{id}/runs` rows (sessions in /api/sessions shape, newest first) as run rows. A row's
+ * `execution_outcome` (newer servers) decides its result and is never overridden by the job's `last_status`;
+ * older rows keep the title / `end_reason` / scheduler heuristics, with `last_status` marking the newest finished
+ * run (delivery_failed → half).
  */
 export function normalizeRuns(raw: unknown, job?: { lastStatus?: string | null }): RunRow[] {
   const list = Array.isArray(raw) ? raw : Array.isArray((raw as { runs?: unknown })?.runs) ? (raw as { runs: unknown[] }).runs : [];
-  const rows = list
+  const resolved = list
     .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string')
-    .map((r): RunRow => {
+    .map((r): { row: RunRow; fromOutcome: boolean } => {
       const id = r.id as string;
       const started = num(r.started_at) ?? num(r.last_active) ?? 0;
       const ended = num(r.ended_at);
-      const failed = FAILED_TITLE.exec(str(r.title).trim());
+      const title = str(r.title).trim();
+      const tm = TITLE_STATUS.exec(title);
+      const titleKind = tm?.[1] ? tm[1].toUpperCase().replace(/\s+/g, ' ') : '';
+      const titleReason = tm?.[2]?.trim() || null;
+      const failedTitle = titleKind === 'FAILED' || titleKind === 'ERROR' || titleKind === 'MISSED' || titleKind === 'CANCELLED';
+      const deliveryFailedTitle = titleKind === 'DELIVERY FAILED';
       // `is_active` is only activity within 300 s; the scheduler still holding the run is the real answer
       const owned = typeof r.scheduler_owned === 'boolean' ? r.scheduler_owned : r.is_active === true;
-      const status: RunStatus = failed
-        ? 'error'
-        : ended === null
-          ? owned ? 'running' : 'error' // never closed and nobody runs it: the run died
-          : /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok';
+      const fromOutcome = outcomeOf(r.execution_outcome);
+      const status: RunStatus = fromOutcome ?? (
+        failedTitle
+          ? 'error'
+          : deliveryFailedTitle
+            ? 'half'
+            : ended === null
+              ? owned ? 'running' : 'error' // never closed and nobody runs it: the run died
+              : /error|fail/i.test(str(r.end_reason)) ? 'error' : 'ok'
+      );
       const script = str(r.source) === 'cron_output' || id.startsWith('cron_output:');
       return {
-        id,
-        sessionId: script ? null : id,
-        startedAt: started * 1000,
-        endedAt: ended === null ? null : ended * 1000,
-        status,
-        reason: failed?.[2]?.trim() || null,
-        preview: str(r.preview).trim(),
+        row: {
+          id,
+          sessionId: script ? null : id,
+          startedAt: started * 1000,
+          endedAt: ended === null ? null : ended * 1000,
+          status,
+          reason: (status === 'error' || status === 'half') && (failedTitle || deliveryFailedTitle) ? titleReason : null,
+          preview: str(r.preview).trim(),
+        },
+        fromOutcome: fromOutcome !== null,
       };
     })
-    .sort((a, b) => b.startedAt - a.startedAt);
-  const newest = rows.find((r) => r.status !== 'running');
+    .sort((a, b) => b.row.startedAt - a.row.startedAt);
+  const newest = resolved.find((r) => r.row.status !== 'running');
   const last = lastResult(job?.lastStatus, null);
-  if (newest && newest.status === 'ok' && (last === 'half' || last === 'error')) newest.status = last;
-  return rows;
+  if (newest && !newest.fromOutcome && newest.row.status === 'ok' && (last === 'half' || last === 'error')) newest.row.status = last;
+  return resolved.map((r) => r.row);
 }
 
 /** 42 秒 / 3 分 12 秒 / 1 時間 5 分; — when the run has no length (still running, or a script-only output). */
@@ -386,22 +419,33 @@ export function durationLabel(run: Pick<RunRow, 'startedAt' | 'endedAt'>): strin
 }
 
 export type RunGroupName = '今週' | '先週' | 'それ以前';
+export type TodayRunGroupName = '今日' | '今週' | 'それ以前';
 
 /** Monday 0:00 of `now`'s week, `weeksBack` weeks earlier (local time; Date arithmetic keeps midnight across DST). */
 export function startOfWeek(now: Date, weeksBack = 0): number {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) - 7 * weeksBack).getTime();
 }
 
-/** 今週 / 先週 / それ以前 (weeks start on Monday), newest first; empty groups are left out. */
-export function groupRuns<T extends { startedAt: number }>(rows: T[], now = new Date()): { name: RunGroupName; runs: T[] }[] {
-  const week = startOfWeek(now);
-  const prev = startOfWeek(now, 1);
-  const name = (t: number): RunGroupName => (t >= week ? '今週' : t >= prev ? '先週' : 'それ以前');
-  const groups: { name: RunGroupName; runs: T[] }[] = [];
+function groupBy<T extends { startedAt: number }, N extends string>(rows: T[], name: (t: number) => N): { name: N; runs: T[] }[] {
+  const groups: { name: N; runs: T[] }[] = [];
   for (const row of [...rows].sort((a, b) => b.startedAt - a.startedAt)) {
     const n = name(row.startedAt);
     const g = groups.find((x) => x.name === n) ?? groups[groups.push({ name: n, runs: [] }) - 1];
     g.runs.push(row);
   }
   return groups;
+}
+
+/** 今週 / 先週 / それ以前 (weeks start on Monday), newest first; empty groups are left out. */
+export function groupRuns<T extends { startedAt: number }>(rows: T[], now = new Date()): { name: RunGroupName; runs: T[] }[] {
+  const week = startOfWeek(now);
+  const prev = startOfWeek(now, 1);
+  return groupBy(rows, (t): RunGroupName => (t >= week ? '今週' : t >= prev ? '先週' : 'それ以前'));
+}
+
+/** 今日 / 今週 / それ以前 (today = the device's calendar day, weeks start on Monday), newest first; empty groups are left out. */
+export function groupRunsToday<T extends { startedAt: number }>(rows: T[], now = new Date()): { name: TodayRunGroupName; runs: T[] }[] {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const week = startOfWeek(now);
+  return groupBy(rows, (t): TodayRunGroupName => (t >= today ? '今日' : t >= week ? '今週' : 'それ以前'));
 }
