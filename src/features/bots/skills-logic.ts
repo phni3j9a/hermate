@@ -28,6 +28,54 @@ export type SkillRowItem = {
   blocked?: string;
 };
 
+export type SkillListFilter = 'all' | 'on' | 'off';
+
+export const SKILL_LIST_FILTERS: readonly { value: SkillListFilter; label: string }[] = [
+  { value: 'all', label: 'すべて' },
+  { value: 'on', label: 'オン' },
+  { value: 'off', label: 'オフ' },
+];
+
+export type SkillFilterItem = {
+  /** The switch key. */
+  name: string;
+  /** The row title. */
+  label: string;
+  /** Secondary line (duplicate category, toolset description/count, transport). */
+  note?: string;
+  on: boolean;
+};
+
+/** Filter one tab's rows by name/label/note search and the on/off pills. Order and row objects stay untouched. */
+export function filterSkillItems<T extends SkillFilterItem>(
+  items: readonly T[], query: string, filter: SkillListFilter,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (filter === 'on' && !item.on) return false;
+    if (filter === 'off' && item.on) return false;
+    if (!needle) return true;
+    return [item.label, item.name, item.note ?? ''].join(' ').toLowerCase().includes(needle);
+  });
+}
+
+/** Toolset rows show only what `profiles.describe` actually returned: its tool count and description. */
+export function toolsetNote(tool: { tool_count?: number; description?: string }): string | undefined {
+  const parts: string[] = [];
+  if (typeof tool.tool_count === 'number' && Number.isFinite(tool.tool_count) && tool.tool_count >= 0) {
+    parts.push(`${tool.tool_count}個のツール`);
+  }
+  const description = tool.description?.trim();
+  if (description) parts.push(description);
+  return parts.length ? parts.join('・') : undefined;
+}
+
+/** MCP rows only know their transport from `profiles.describe`; the detail screen shows the rest. */
+export function mcpTransportNote(transport?: string): string | undefined {
+  if (!transport) return undefined;
+  return transport === 'stdio' ? 'stdio' : 'HTTP';
+}
+
 export const SKILL_DUPLICATE_NOTE = '同名のスキルを区別できません';
 export const SKILL_TARGET_AMBIGUOUS_TEXT =
   '同名のスキルがあるため、このスキルを特定できません。スキル一覧から操作してください。';
