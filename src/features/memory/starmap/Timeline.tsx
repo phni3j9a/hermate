@@ -1,60 +1,44 @@
-// Ported from hermes-agent/apps/desktop/src/app/starmap/timeline.tsx
-// Copyright (c) 2025 Nous Research
-// MIT License — see ./LICENSE for the full permission notice.
-//
-// RN adaptation: the DOM/CSS constellation becomes RN Views with a clipped
-// bright layer (width = reveal × track), scrubbing uses gesture-handler raw
-// touches, and the CSS twinkle loop is omitted so an idle map stays still.
-// Labels are Japanese. The play/pause control is the Space-bar playback
-// toggle's mobile counterpart.
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { View } from 'react-native'
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
+// Bottom playback + scrub control for the memory tree map (#235):
+// 再生/一時停止, a 90日前 → 今日 track with ring ticks, and the 今日 / N日前 readout.
+import { memo, useEffect, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
-import { AppIcon, Tap } from '../../../components'
-import { useTheme } from '../../../theme'
-import type { RevealSignal } from './reveal-signal'
-import type { TimeAxis } from './time-axis'
-import { buildTimelineStars, type TimelineStar } from './timeline-stars'
+import { AppIcon, Tap } from '../../../components';
+import { fontStyle, TABULAR_NUMS } from '../../../theme';
+import { cutoffLabelForReveal, revealForAgeDays } from './treering';
+import type { RevealSignal } from './reveal-signal';
 
-interface TimelineProps {
-  axis: TimeAxis
-  // Colour for memory stars — matches the map's memory glyph.
-  memoryColor?: string
-  skillColor?: string
-  onScrub: (reveal: number) => void
-  onTogglePlay: () => void
-  playing: boolean
-  revealSignal: RevealSignal
-  // Reveal positions (0–1) where rings spawn — drawn as anchor ticks.
-  ringStops?: number[]
+export interface TimelineProps {
+  revealSignal: RevealSignal;
+  onScrub: (reveal: number) => void;
+  onTogglePlay: () => void;
+  playing: boolean;
 }
 
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+const NIGHT_FG = '#DCDFE4';
+const NIGHT_SOFT = 'rgba(220,223,228,0.58)';
+const TRACK = 'rgba(220,223,228,0.16)';
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const TICKS = [revealForAgeDays(30), revealForAgeDays(7)] as const;
 
 export const Timeline = memo(function Timeline({
-  axis,
-  memoryColor = '#8A661B',
-  skillColor = '#0184BC',
+  revealSignal,
   onScrub,
   onTogglePlay,
   playing,
-  revealSignal,
-  ringStops = [],
 }: TimelineProps) {
-  const { theme } = useTheme()
-  const stars = useMemo(() => buildTimelineStars(axis), [axis])
-  const [reveal, setReveal] = useState(() => revealSignal.get())
-  const [trackW, setTrackW] = useState(0)
-  const trackWRef = useRef(0)
+  const [reveal, setReveal] = useState(() => revealSignal.get());
+  const [trackW, setTrackW] = useState(0);
+  const trackWRef = useRef(0);
 
-  useEffect(() => revealSignal.subscribe(setReveal), [revealSignal])
+  useEffect(() => revealSignal.subscribe(setReveal), [revealSignal]);
 
   const scrubAt = (x: number | undefined) => {
-    const w = trackWRef.current
-    if (x == null || w <= 0) return
-    onScrub(clamp01(x / w))
-  }
+    const w = trackWRef.current;
+    if (x == null || w <= 0) return;
+    onScrub(clamp01(x / w));
+  };
 
   const scrub = usePanGesture({
     runOnJS: true,
@@ -62,37 +46,24 @@ export const Timeline = memo(function Timeline({
     shouldCancelWhenOutside: false,
     onTouchesDown: (e) => scrubAt(e.allTouches[0]?.x),
     onTouchesMove: (e) => scrubAt(e.allTouches[0]?.x),
-  })
+  });
 
-  const colorFor = (kind: TimelineStar['kind']) => (kind === 'skill' ? skillColor : memoryColor)
-  const starStyle = (star: TimelineStar, opacity: number) => ({
-    position: 'absolute' as const,
-    left: `${star.leftPct}%` as const,
-    top: `${star.topPct}%` as const,
-    width: star.size,
-    height: star.size,
-    marginLeft: -star.size / 2,
-    marginTop: -star.size / 2,
-    borderRadius: star.size / 2,
-    backgroundColor: colorFor(star.kind),
-    opacity,
-  })
-
-  const shown = clamp01(reveal)
+  const shown = clamp01(reveal);
+  const thumbLeft = Math.max(0, Math.min(Math.max(0, trackW - 20), shown * trackW - 10));
 
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48 }}>
       <Tap
         accessibilityRole="button"
-        accessibilityLabel={playing ? 'タイムラインの再生を一時停止' : 'タイムラインを再生'}
+        accessibilityLabel={playing ? '記憶の推移を一時停止' : '記憶の推移を再生'}
         onPress={onTogglePlay}
         style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
       >
         <View style={{
-          width: 34, height: 34, borderRadius: 17, backgroundColor: theme.fill,
+          width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(220,223,228,0.14)',
           alignItems: 'center', justifyContent: 'center',
         }}>
-          <AppIcon name={playing ? 'pause' : 'play'} size={16} strokeWidth={2.2} color={theme.fg} />
+          <AppIcon name={playing ? 'pause' : 'play'} size={18} strokeWidth={2.2} color={NIGHT_FG} />
         </View>
       </Tap>
 
@@ -100,52 +71,56 @@ export const Timeline = memo(function Timeline({
         <View
           accessible
           accessibilityRole="adjustable"
-          accessibilityLabel="タイムライン"
-          accessibilityValue={{ min: 0, max: 100, now: Math.round(shown * 100) }}
+          accessibilityLabel="記憶の推移"
+          accessibilityValue={{ min: 0, max: 100, now: Math.round(shown * 100), text: cutoffLabelForReveal(shown) }}
+          accessibilityActions={[{ name: 'increment', label: '新しい記憶を表示' }, { name: 'decrement', label: '古い記憶だけを表示' }]}
+          onAccessibilityAction={(e) => {
+            const name = e.nativeEvent.actionName;
+            if (name === 'increment') onScrub(clamp01(shown + 0.05));
+            else if (name === 'decrement') onScrub(clamp01(shown - 0.05));
+          }}
           onLayout={(e) => {
-            const next = e.nativeEvent.layout.width
-            trackWRef.current = next
-            setTrackW((prev) => (Math.abs(prev - next) < 0.5 ? prev : next))
+            const next = e.nativeEvent.layout.width;
+            trackWRef.current = next;
+            setTrackW((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
           }}
           style={{ flex: 1, height: 44, justifyContent: 'center' }}
         >
-          <View style={{ height: 34 }} pointerEvents="none">
-            {/* Dashed midline — a faint horizontal axis the stars ride over. */}
-            <View style={{
-              position: 'absolute', left: 0, right: 0, top: 17, height: 1,
-              backgroundColor: theme.line, opacity: 0.6,
-            }} />
-
-            {/* Dim constellation — the unrevealed future. */}
-            {stars.map((star, i) => <View key={`d${i}`} style={starStyle(star, 0.22)} />)}
-
-            {/* Ignited constellation — bright, clipped to the reveal. */}
-            <View style={{
-              position: 'absolute', left: 0, top: 0, bottom: 0,
-              width: shown * trackW, overflow: 'hidden',
-            }}>
-              <View style={{ width: trackW, height: 34 }}>
-                {stars.map((star, i) => <View key={`b${i}`} style={starStyle(star, star.opacity)} />)}
-              </View>
+          <View pointerEvents="none" style={{ height: 44, justifyContent: 'center' }}>
+            <View style={{ height: 8, borderRadius: 4, backgroundColor: TRACK, overflow: 'hidden' }}>
+              <View style={{ width: `${shown * 100}%`, height: 8, borderRadius: 4, backgroundColor: NIGHT_FG }} />
             </View>
-
-            {/* Ring-spawn anchor ticks — small bright stars that light up on pass. */}
-            {ringStops.map((stop, i) => (
-              <View key={`s${i}`} style={{
-                position: 'absolute', left: `${stop * 100}%`, top: 17,
-                width: 4, height: 4, marginLeft: -2, marginTop: -2, borderRadius: 2,
-                backgroundColor: skillColor, opacity: stop <= shown ? 1 : 0.3,
+            {TICKS.map((tick) => (
+              <View key={tick} style={{
+                position: 'absolute', left: `${tick * 100}%`, top: 11, width: 1.5, height: 22,
+                marginLeft: -0.75, borderRadius: 1, backgroundColor: NIGHT_SOFT, opacity: 0.55,
               }} />
             ))}
-
-            {/* Playhead — a thin sweep line. */}
-            <View style={{
-              position: 'absolute', top: 0, bottom: 0, left: shown * trackW - 1,
-              width: 2, backgroundColor: theme.fg, opacity: 0.9,
-            }} />
+            {trackW > 0 ? (
+              <View style={{
+                position: 'absolute', top: 12, left: thumbLeft, width: 20, height: 20, borderRadius: 10,
+                backgroundColor: NIGHT_FG, borderWidth: 4, borderColor: '#1B1E24',
+                boxShadow: '0 1px 4px rgba(0, 0, 0, 0.45)',
+              }} />
+            ) : null}
           </View>
         </View>
       </GestureDetector>
+
+      <View style={{ width: 72, alignItems: 'flex-end', justifyContent: 'center' }}>
+        <View style={{
+          minWidth: 68, minHeight: 32, paddingHorizontal: 8, borderRadius: 12,
+          backgroundColor: 'rgba(220,223,228,0.12)', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <Text
+            accessibilityLiveRegion="polite"
+            numberOfLines={1}
+            style={{ fontSize: 13, lineHeight: 18, ...fontStyle('700'), ...TABULAR_NUMS, color: NIGHT_FG }}
+          >
+            {cutoffLabelForReveal(shown)}
+          </Text>
+        </View>
+      </View>
     </View>
-  )
-})
+  );
+});

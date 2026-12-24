@@ -2,7 +2,7 @@
 // The entry id embeds a content hash, so after a save the refreshed graph yields the new id and
 // subsequent loads/saves on this screen use it. If that resolution fails the entry stays
 // unresolved: the next save/load retries reconciliation and never writes with the stale id.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import {
   loadMemoryGraph, loadMemoryDocument, resolveMemorySaveOrThrow, saveMemoryDocument,
@@ -10,7 +10,9 @@ import {
 } from '../../hermes/bots/memory-api';
 import { useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { agentSurface, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { agentFaceColor } from '../bots/avatar-draft';
+import { useBot } from '../bots/use-bot';
 import { DocumentScreen } from '../documents/DocumentScreen';
 import {
   DEFAULT_MEMORY_LIMITS, MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryEditFooter,
@@ -18,7 +20,10 @@ import {
   type MemoryGraph, type MemoryLimits, type MemorySource,
 } from './memory-logic';
 
-const EMPTY = { title: 'まだ内容がありません' };
+const EMPTY = {
+  title: 'まだ内容がありません',
+  body: 'この項目を編集して\n内容を書き直せます。',
+};
 
 export function MemoryEntryScreen({ navigation, route }: RootScreenProps<'MemoryEntry'>) {
   const { profile } = route.params;
@@ -30,6 +35,8 @@ export function MemoryEntryScreen({ navigation, route }: RootScreenProps<'Memory
 
   const { theme } = useTheme();
   const client = useHermesClient();
+  const bot = useBot(profile);
+  const surface = agentSurface(agentFaceColor(bot.meta.color, bot.face), theme);
   const idRef = useRef(initialId);
   const [id, setId] = useState(initialId);
   const [entryKey, setEntryKey] = useState<string | null>(initialEntryKey);
@@ -153,6 +160,8 @@ export function MemoryEntryScreen({ navigation, route }: RootScreenProps<'Memory
   return (
     <DocumentScreen
       key={`${profile}\0${initialId}`}
+      paper
+      surface={surface}
       title={fileName}
       subtitle={subtitle}
       onBack={() => navigation.goBack()}

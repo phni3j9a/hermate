@@ -4,7 +4,7 @@
 // `bun poc/test-memory-treering.ts` can drive it directly.
 import {
   MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryFileCount,
-  type MemoryEntry, type MemoryGraph, type MemoryLimits, type MemorySource,
+  type MemoryEntry, type MemoryGraph, type MemoryLimits, type MemoryNode, type MemorySource,
 } from './memory-logic';
 import { ageDaysForTimestamp, formatTreeAgeLabel } from './starmap/treering';
 import type { StarmapGraph, StarmapNode } from './starmap/types';
@@ -44,7 +44,7 @@ export interface MemoryListEntry {
   /** Present for live MEMORY.md / USER.md entries (opens the entry editor). */
   memoryEntry?: MemoryEntry;
   /** Present for live skills and every imported node. */
-  node?: StarmapNode;
+  node?: MemoryNode | StarmapNode;
 }
 
 function finiteTimestamp(value: unknown): number | null {
