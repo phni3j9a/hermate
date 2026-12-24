@@ -1,4 +1,4 @@
-// A connected service's mark (brand-icons.ts) on a fill tile in both themes, or a Geist monogram when it has none.
+// A connected service's mark (brand-icons.ts) on a fill tile in both themes, or a monogram when it has none.
 import React from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';

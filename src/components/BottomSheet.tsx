@@ -174,8 +174,8 @@ export function BottomSheet({ visible, onClose, title, avoidKeyboard, children }
             paddingTop: 10,
             paddingHorizontal: 16,
             paddingBottom: 20 + (lift > 0 ? 0 : bottom),
-            borderTopLeftRadius: 28,
-            borderTopRightRadius: 28,
+            borderTopLeftRadius: 34,
+            borderTopRightRadius: 34,
             backgroundColor: theme.surface,
             boxShadow: theme.elev2,
           },
@@ -186,10 +186,10 @@ export function BottomSheet({ visible, onClose, title, avoidKeyboard, children }
         <View pointerEvents="none" style={{ position: 'absolute', top: '100%', left: 0, right: 0, height: 64, backgroundColor: theme.surface }} />
         <GestureDetector gesture={pan}>
           <View>
-            <View style={{ alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: theme.fill2 }} />
+            <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 2.5, backgroundColor: theme.fg, opacity: 0.22 }} />
             <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text accessibilityRole="header"
-                style={{ flex: 1, paddingLeft: 4, ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
+                style={{ flex: 1, paddingLeft: 4, ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
                 {title}
               </Text>
               <Tap accessibilityLabel="閉じる" onPress={onClose}
@@ -238,7 +238,7 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
               paddingTop: 22,
               paddingHorizontal: 20,
               paddingBottom: 16,
-              borderRadius: 28,
+              borderRadius: 26,
               backgroundColor: theme.surface,
               boxShadow: theme.elev2,
               gap: 8,
@@ -246,7 +246,7 @@ export function ConfirmDialog({ visible, title, body, confirmLabel, confirmIcon,
             pop,
           ]}
         >
-          <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
+          <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{title}</Text>
           <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{body}</Text>
           <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
             <SecondaryButton label="キャンセル" onPress={onCancel} />

@@ -43,7 +43,7 @@ export function HeaderCircleButton({ icon, label, onPress, variant = 'surface', 
         height: 44,
         borderRadius: 22,
         backgroundColor: inv ? theme.inv : theme.surface,
-        boxShadow: theme.elev,
+        boxShadow: theme.elevSoft,
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -95,7 +95,7 @@ export function ScreenHeader({ title, left, center, right, fade }: ScreenHeaderP
       {title ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 68, right: 68, top: top + 6, height: 44, justifyContent: 'center' }}>
           <Text accessibilityRole="header" numberOfLines={1}
-            style={{ textAlign: 'center', ...fontStyle('600'), fontSize: 17, lineHeight: 24, color: theme.fg }}>
+            style={{ textAlign: 'center', ...fontStyle('700'), fontSize: 17, lineHeight: 24, color: theme.fg }}>
             {title}
           </Text>
         </View>

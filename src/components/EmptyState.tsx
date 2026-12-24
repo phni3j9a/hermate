@@ -31,7 +31,7 @@ export function EmptyState({ icon, mark, title, body, children, style }: EmptySt
             <AppIcon name={icon} size={32} strokeWidth={1.8} color={theme.fg2} />
           </View>
         ) : null)}
-      <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 18, lineHeight: 26, color: theme.fg, textAlign: 'center' }}>
+      <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg, textAlign: 'center' }}>
         {title}
       </Text>
       {body ? <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2, textAlign: 'center' }}>{body}</Text> : null}

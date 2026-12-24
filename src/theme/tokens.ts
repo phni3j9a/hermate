@@ -1,6 +1,8 @@
 // One Half Light / Dark and Hermate's derived colours.
 // Pure TS (no React Native imports) so `bun poc/test-theme-contrast.ts` can check it.
 // Palette: One Half by Son A. Pham (MIT).
+// The three materials (design/mock/README.md): 色 = agent, 紙 = surface, 墨 = fg / inv.
+// Warning red (#B5352A / #F0A0A5) is the warning/destructive colour; `red` / `red_t` stay as compatibility aliases.
 
 const BASE = {
   light: {
@@ -16,19 +18,17 @@ const BASE = {
     navpill: '#EBEBEC',
     line: 'rgba(56, 58, 66, 0.09)',
     fg: '#383A42',
-    fg2: '#666974',
+    fg2: '#5D606B',
     inv: '#383A42',
     invfg: '#FAFAFA',
     invfg2: '#C5C8D0',
     blue: '#0184BC',
     yellow: '#C18401',
     green: '#50A14F',
-    red: '#E45649',
     magenta: '#A626A4',
     cyan: '#0997B3',
+    warn: '#B5352A',
     badge: '#BFCEFF',
-    warnbg: '#F3EAD7',
-    warnfg: '#383A42',
     elevSoft: '0 0 0 1px rgba(56,58,66,0.07), 0 2px 8px rgba(56,58,66,0.05)',
     elev: '0 0 0 1px rgba(56, 58, 66, 0.07), 0 1px 2px rgba(56, 58, 66, 0.05), 0 6px 20px rgba(56, 58, 66, 0.09)',
     elev2: '0 0 0 1px rgba(56, 58, 66, 0.07), 0 2px 6px rgba(56, 58, 66, 0.06), 0 18px 44px rgba(56, 58, 66, 0.18)',
@@ -47,19 +47,17 @@ const BASE = {
     navpill: '#3A404B',
     line: '#3E4451',
     fg: '#DCDFE4',
-    fg2: '#ABB2BF',
+    fg2: '#BFC5D0',
     inv: '#DCDFE4',
     invfg: '#282C34',
     invfg2: '#4B5263',
     blue: '#61AFEF',
     yellow: '#E5C07B',
     green: '#98C379',
-    red: '#E06C75',
     magenta: '#C678DD',
     cyan: '#56B6C2',
+    warn: '#F0A0A5',
     badge: '#3A5670',
-    warnbg: '#4E4A42',
-    warnfg: '#E5C07B',
     elevSoft: '0 0 0 1px #3E4451, 0 2px 8px rgba(0,0,0,0.16)',
     elev: '0 0 0 1px #3E4451, 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.28)',
     elev2: '0 0 0 1px #474E5D, 0 2px 6px rgba(0, 0, 0, 0.30), 0 18px 44px rgba(0, 0, 0, 0.48)',
@@ -74,6 +72,9 @@ export type ColorScheme = keyof typeof BASE;
 export type ThemeMode = 'system' | ColorScheme;
 
 export type Theme = { [K in keyof (typeof BASE)['light']]: string } & { [K in `${Accent}_t`]: string } & {
+  red: string;
+  warnfg: string;
+  warnbg: string;
   bg0: string;
   scheme: ColorScheme;
   dark: boolean;
@@ -126,7 +127,10 @@ export function hue(value: string): number {
 
 function build(scheme: ColorScheme): Theme {
   const t = { ...BASE[scheme] } as Record<string, string>;
-  for (const a of ACCENTS) t[a + '_t'] = mix(t[a], t.bg, TINT[scheme]);
+  t.red = t.warnfg = t.warn;
+  // A shallower warning tint keeps small text at 4.5:1 in both themes.
+  for (const a of ACCENTS) t[a + '_t'] = mix(t[a], t.bg, a === 'red' ? 0.12 : TINT[scheme]);
+  t.warnbg = t.red_t;
   const [r, g, b] = rgb(t.bg);
   t.bg0 = `rgba(${r}, ${g}, ${b}, 0)`;
   return { ...(t as Omit<Theme, 'scheme' | 'dark'>), scheme, dark: scheme === 'dark' };
@@ -134,30 +138,79 @@ function build(scheme: ColorScheme): Theme {
 
 export const THEMES: Record<ColorScheme, Theme> = { light: build('light'), dark: build('dark') };
 
-// ---- Type: Geist / Geist Mono (SIL OFL 1.1, assets/fonts) ----
+// ---- Agent colours: 8 colours from design/mock (js/data.js PALETTE / NIGHTLY, README.md) ----
+/** The 8 selectable agent colours, in mock order, with their Japanese names and light/dark values. */
+export const AGENT_PALETTE = [
+  { name: '青', light: '#7ABADC', dark: '#6AA8DA' },
+  { name: '砂', light: '#E5C98B', dark: '#D9BC82' },
+  { name: '若葉', light: '#B3D6A9', dark: '#9CC384' },
+  { name: '藤', light: '#C59CD4', dark: '#B28EC8' },
+  { name: '青磁', light: '#8CD0C5', dark: '#5BB5AA' },
+  { name: '珊瑚', light: '#EFA29B', dark: '#DB8086' },
+  { name: 'すみれ', light: '#BAC4EE', dark: '#98A5DE' },
+  { name: 'グレージュ', light: '#D5CAC0', dark: '#ADA49B' },
+] as const;
+
+const AGENT_BY_HEX = new Map<string, (typeof AGENT_PALETTE)[number]>();
+for (const entry of AGENT_PALETTE) {
+  AGENT_BY_HEX.set(entry.light, entry);
+  AGENT_BY_HEX.set(entry.dark, entry);
+}
+
+/** Metadata stores the day colour, regardless of the active theme. */
+export function normalizeAgentColor(raw: unknown): string | undefined {
+  return typeof raw === 'string' ? AGENT_BY_HEX.get(raw.toUpperCase())?.light : undefined;
+}
+
+/** The light or dark colour for an agent colour. Unknown colours are returned unchanged. */
+export function agentColor(lightHex: string, dark: boolean): string {
+  const entry = AGENT_BY_HEX.get(lightHex.toUpperCase());
+  if (!entry) return lightHex;
+  return dark ? entry.dark : entry.light;
+}
+
+/**
+ * The pale agent colour for conversation/settings backgrounds: 70% paper (#FFFFFF) in light,
+ * 16% of the night colour in #282C34 in dark (design/mock `tinted()` / README).
+ */
+export function agentSurface(lightHex: string, theme: Theme): string {
+  const color = agentColor(lightHex, theme.dark);
+  return theme.dark ? mix(color, theme.bg, 0.16) : mix(theme.surface, color, 0.7);
+}
+
+/**
+ * The surrounding colour (`around()` in design/mock): 50% agent colour in #FAFAFA in light,
+ * 18% of the night colour in #282C34 in dark.
+ */
+export function agentBackdrop(lightHex: string, theme: Theme): string {
+  return mix(agentColor(lightHex, theme.dark), theme.bg, theme.dark ? 0.18 : 0.5);
+}
+
+// ---- Type: LINE Seed JP / Geist Mono (SIL OFL 1.1, assets/fonts) ----
 /** Family names = the keys App.tsx loads the files under, one static file per weight. Use fontStyle() rather than
  * setting fontFamily or fontWeight alone, so the two always name the same weight. */
 export const FONT = {
-  regular: 'Geist-Regular',
-  medium: 'Geist-Medium',
-  semibold: 'Geist-SemiBold',
-  bold: 'Geist-Bold',
+  regular: 'LINESeedJP-Regular',
+  bold: 'LINESeedJP-Bold',
+  extraBold: 'LINESeedJP-ExtraBold',
   mono: 'GeistMono-Regular',
   monoMedium: 'GeistMono-Medium',
 } as const;
 export const MONO = FONT.mono;
 
-export type FontWeight = '400' | '500' | '600' | '700';
-const BY_WEIGHT: Record<FontWeight, string> = { 400: FONT.regular, 500: FONT.medium, 600: FONT.semibold, 700: FONT.bold };
+export type FontWeight = '400' | '500' | '600' | '700' | '800';
+const JP_WEIGHT = { 400: '400', 500: '400', 600: '700', 700: '700', 800: '800' } as const;
+const BY_WEIGHT = { 400: FONT.regular, 700: FONT.bold, 800: FONT.extraBold } as const;
 
-/** Spread into a Text style in place of fontWeight: the Geist file of that weight, the same weight as fontWeight, and
- * no extra Android font padding. Geist has no Japanese, so Android draws it with a system font picked by fontWeight:
- * without it Japanese stays Regular. fontWeight must match the file, or Android fakes bold on the Latin too.
- * Geist Mono has 400 and 500 only, so mono 600/700 use 500. */
-export function fontStyle(weight: FontWeight = '400', mono = false): { fontFamily: string; fontWeight: FontWeight; includeFontPadding: false } {
-  const fontWeight: FontWeight = mono && weight !== '400' ? '500' : weight;
-  const fontFamily = mono ? (fontWeight === '400' ? FONT.mono : FONT.monoMedium) : BY_WEIGHT[fontWeight];
-  return { fontFamily, fontWeight, includeFontPadding: false };
+/** Match the static file's OS/2 weight so Android never synthesizes bold. Use 700 for headings,
+ * 800 only for names on colour, times and numbers. Geist Mono has just 400 and 500. */
+export function fontStyle(weight: FontWeight = '400', mono = false) {
+  if (mono) {
+    const fontWeight = weight === '400' ? '400' : '500';
+    return { fontFamily: fontWeight === '400' ? FONT.mono : FONT.monoMedium, fontWeight, includeFontPadding: false } as const;
+  }
+  const fontWeight = JP_WEIGHT[weight];
+  return { fontFamily: BY_WEIGHT[fontWeight], fontWeight, includeFontPadding: false } as const;
 }
 
 /** Figures of equal width (counts, times, versions that update in place). */
@@ -169,4 +222,6 @@ export const TEXT_PAIRS: [keyof Theme, keyof Theme][] = [
   ['fg', 'segon'], ['fg2', 'seg'], ['fg2', 'seg0'],
   ['fg2', 'bg'], ['fg2', 'surface'], ['fg2', 'fill'], ['fg2', 'codebg'], ['fg', 'codebg0'], ['fg2', 'codebg0'],
   ['invfg', 'inv'], ['invfg2', 'inv'], ['fg', 'badge'], ['warnfg', 'warnbg'], ['fg', 'blue_t'],
+  ['fg', 'red_t'], ['fg', 'warnbg'], ['warn', 'bg'], ['warn', 'surface'], ['warn', 'fill'], ['warn', 'fill2'],
+  ['warn', 'red_t'], ['warn', 'warnbg'], ['invfg', 'warn'],
 ];

@@ -53,10 +53,10 @@ export function SegmentedControl<T extends string>({
   const pill = useAnimatedStyle(() => ({ opacity: shown.value, width: w.value, transform: [{ translateX: x.value }] }));
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={label}
-      style={{ flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: theme[track] }}>
+      style={{ flexDirection: 'row', padding: 3, borderRadius: 17, backgroundColor: theme[track] }}>
       {/* 6 dp down: the 44 dp target starts 1 dp above the track's content (3 padding − 4 margin), the pill 7 dp into it */}
       <Animated.View pointerEvents="none"
-        style={[{ position: 'absolute', left: 0, top: 6, height: 30, borderRadius: 15, backgroundColor: theme.segon, boxShadow: theme.elev }, pill]} />
+        style={[{ position: 'absolute', left: 0, top: 6, height: 30, borderRadius: 14, backgroundColor: theme.segon, boxShadow: theme.elevSoft }, pill]} />
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -71,7 +71,7 @@ export function SegmentedControl<T extends string>({
             }}
             style={{ height: 44, marginVertical: -4, justifyContent: 'center', flex: stretch ? 1 : undefined }}>
             <View style={{ minWidth, height: 30, paddingHorizontal: compact ? 2 : 10, alignItems: 'center', justifyContent: 'center' }}>
-              <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
+              <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: on ? theme.fg : theme.fg2 }}>{o.label}</Text>
             </View>
           </Tap>
         );
