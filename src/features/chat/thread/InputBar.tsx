@@ -68,7 +68,7 @@ export function FlashNote({ note }: { note: string | null }) {
   );
 }
 
-export function useComposerDraft(onNote: (msg: string) => void) {
+export function useComposerDraft(onNote: (msg: string) => void, hidden = false) {
   const client = useHermesClient();
   const [items, setItems] = useState<Attachment[]>([]);
   const [preparing, setPreparing] = useState(0);
@@ -84,11 +84,13 @@ export function useComposerDraft(onNote: (msg: string) => void) {
   }, []);
   const note = useRef(onNote);
   note.current = onNote;
-  // a tab screen stays mounted when it is left: the microphone must not keep listening behind another screen
+  // A tab screen stays mounted when it is left, and a screen's search / drawer / sheet can hide the composer: the
+  // microphone must not keep listening anywhere the voice bar is no longer shown.
   const focused = useIsFocused();
+  const active = focused && !hidden;
   useEffect(() => {
-    if (!focused) setDictating(false);
-  }, [focused]);
+    if (!active) setDictating(false);
+  }, [active]);
 
   const pick = useCallback(async (source: PickSource) => {
     if (client.getSnapshot().demo) return note.current(DEMO_UNAVAILABLE);
@@ -108,18 +110,20 @@ export function useComposerDraft(onNote: (msg: string) => void) {
     }
   }, [client, commit]);
   const startDictation = useCallback(() => {
+    if (!active) return;
     // the transcription route is HTTP; dev-attach has only the socket
     if (client.getSnapshot().demo) return note.current(DEMO_UNAVAILABLE);
     if (client.getSnapshot().devAttach) return note.current(NEED_SIGN_IN);
     setMenu(false);
     setDictating(true);
-  }, [client]);
+  }, [active, client]);
 
   return {
     items,
     preparing,
     menu,
-    dictating,
+    // Hidden screens must unmount DictateBar (stopping the recorder) on the same render they cover the composer.
+    dictating: dictating && active,
     /** The + button's box (measureInWindow) the menu hangs from; undefined until measured. */
     anchor,
     /** Hero status for the screen (DictationStatus); null while not dictating. */
@@ -168,6 +172,8 @@ export interface InputBarProps {
   accentColor?: string;
   /** Increment to focus the field (e.g. after choosing コマンドを使う in the + menu). */
   focusRequest?: number;
+  /** Override the default draft.remove when removing an attachment (e.g. to also discard its cache copy). */
+  onRemoveAttachment?: (id: string) => void;
 }
 
 const ACTION_HIT = { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' } as const;
@@ -192,7 +198,7 @@ function InkPlusButton({ open, disabled, onPress }: { open: boolean; disabled?: 
 
 export function InputBar({
   draft, profile, value, onChangeText, placeholder, inputLabel, textOnly, locked, onSend, canSend, running,
-  busySend, canStop, onStop, onFocusChange, accentColor, focusRequest,
+  busySend, canStop, onStop, onFocusChange, accentColor, focusRequest, onRemoveAttachment,
 }: InputBarProps) {
   const { theme } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -238,7 +244,7 @@ export function InputBar({
         boxShadow: theme.dark ? undefined : '0 0 0 1.5px rgba(255, 255, 255, 0.14)',
       }}
     >
-      {!textOnly && <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={draft.remove} />}
+      {!textOnly && <AttachmentStrip items={draft.items} preparing={draft.preparing} onRemove={onRemoveAttachment ?? draft.remove} />}
       <View style={{ minHeight: 56, flexDirection: 'row', alignItems: draft.dictating ? 'center' : 'flex-end' }}>
         {draft.dictating ? (
           <DictateBar tone="ink" accentColor={accentColor ? accent : undefined} onPhase={draft.setDictation} profile={profile}

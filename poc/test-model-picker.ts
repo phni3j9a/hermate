@@ -43,6 +43,12 @@ assert.deepEqual(locateModelChoice(providers, 'comet-long'), { model: 'comet-lon
 assert.deepEqual(locateModelChoice(providers, '  luna-mini  ', 'moon'), { model: 'luna-mini', provider: 'moon' });
 assert.deepEqual(locateModelChoice(providers, 'elsewhere', 'other'), { model: 'elsewhere', provider: 'other' });
 assert.equal(locateModelChoice(providers, '  ', 'moon'), null);
+const sharedProviders: ModelOptionProvider[] = [
+  { slug: 'alpha', name: 'Alpha', models: ['shared-model'] },
+  { slug: 'beta', name: 'Beta', models: ['shared-model'] },
+];
+assert.deepEqual(locateModelChoice(sharedProviders, 'shared-model'), { model: 'shared-model', provider: '' });
+assert.deepEqual(locateModelChoice(sharedProviders, 'shared-model', 'beta'), { model: 'shared-model', provider: 'beta' });
 assert.equal(sameModelChoice({ model: 'a', provider: 'p' }, { model: 'a', provider: 'p' }), true);
 assert.equal(sameModelChoice({ model: 'a', provider: 'p' }, { model: 'a', provider: 'q' }), false);
 assert.equal(sameModelChoice({ model: 'a', provider: 'p' }, { model: 'b', provider: 'p' }), false);
@@ -146,6 +152,10 @@ assert.deepEqual(checkResetTarget('app-default', current, current),
   { kind: 'blocked', reason: 'same', message: 'アプリの既定と同じです' });
 assert.deepEqual(checkResetTarget('session-default', current, { model: 'luna-mini', provider: 'moon' }),
   { kind: 'ready', target: { model: 'luna-mini', provider: 'moon' } });
+assert.deepEqual(checkResetTarget('session-default', current, { model: 'luna-mini', provider: '' }),
+  { kind: 'blocked', reason: 'unknown-provider', message: 'エージェントの既定のプロバイダーを確認できません' });
+assert.deepEqual(checkResetTarget('app-default', current, { model: 'luna-mini', provider: '  ' }),
+  { kind: 'blocked', reason: 'unknown-provider', message: 'アプリの既定のプロバイダーを確認できません' });
 assert.deepEqual(checkResetTarget('app-default', { model: 'a', provider: 'p' }, { model: 'a', provider: 'q' }),
   { kind: 'ready', target: { model: 'a', provider: 'q' } });
 

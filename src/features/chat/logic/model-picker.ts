@@ -63,8 +63,11 @@ export function locateModelChoice(
 ): ModelChoice | null {
   const m = model?.trim();
   if (!m) return null;
-  const p = provider?.trim() || providers.find((row) => row.models?.includes(m))?.slug || '';
-  return { model: m, provider: p };
+  const named = provider?.trim();
+  if (named) return { model: m, provider: named };
+  // A model id can exist under more than one provider; only fill the provider when it is unambiguous.
+  const matches = providers.filter((row) => row.models?.includes(m));
+  return { model: m, provider: matches.length === 1 ? matches[0].slug : '' };
 }
 
 export function sameModelChoice(a: ModelChoice | null, b: ModelChoice | null): boolean {
@@ -208,7 +211,7 @@ export function resolveEffortState(input: ResolveEffortInput): EffortState {
 
 export type ResetCheck =
   | { kind: 'ready'; target: ModelChoice }
-  | { kind: 'blocked'; reason: 'unset' | 'same' | 'missing'; message: string };
+  | { kind: 'blocked'; reason: 'unset' | 'same' | 'missing' | 'unknown-provider'; message: string };
 
 export function checkResetTarget(
   kind: 'session-default' | 'app-default',
@@ -221,6 +224,12 @@ export function checkResetTarget(
   }
   if (!target) {
     return { kind: 'blocked', reason: 'missing', message: session ? 'エージェントの既定を確認できません' : 'アプリの既定を確認できません' };
+  }
+  if (!target.provider?.trim()) {
+    return {
+      kind: 'blocked', reason: 'unknown-provider',
+      message: session ? 'エージェントの既定のプロバイダーを確認できません' : 'アプリの既定のプロバイダーを確認できません',
+    };
   }
   if (sameModelChoice(current, target)) {
     return { kind: 'blocked', reason: 'same', message: session ? 'エージェントの既定と同じです' : 'アプリの既定と同じです' };

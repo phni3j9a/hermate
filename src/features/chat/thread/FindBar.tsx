@@ -1,6 +1,6 @@
 // The in-conversation find bar and its action card (design/mock chat.js `.find` / `.ov`): an ink pill with the
 // search field, match count, previous/next and close; above it, a paper card of find-mode actions.
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { PressableRow, Spinner, Tap } from '../../../components';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../../theme';
@@ -88,12 +88,47 @@ export interface FindAction {
   hint?: string;
 }
 
-/** The paper card of find-mode actions (mock `#over [data-k]`): さらに前 / 以前の依頼 / すべての会話. */
-export function FindActions({ actions }: { actions: readonly FindAction[] }) {
+/** The paper card of find-mode actions (mock `#over [data-k]`): さらに前 / 以前の依頼 / すべての会話.
+ *  `collapsible` keeps it to one compact row by default (used over a chat whose hits must stay visible) and
+ *  remembers the person's choice until the card switches between having matches and not. */
+export function FindActions({ actions, collapsible = false }: { actions: readonly FindAction[]; collapsible?: boolean }) {
   const { theme } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    if (collapsible) setExpanded(false);
+  }, [collapsible]);
   if (!actions.length) return null;
+  const card = { borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elev2, padding: 8 } as const;
+  if (collapsible && !expanded) {
+    return (
+      <View accessibilityLabel="会話内検索の操作" style={card}>
+        <PressableRow
+          accessibilityRole="button"
+          accessibilityLabel="検索の操作を開く"
+          accessibilityState={{ expanded: false }}
+          onPress={() => setExpanded(true)}
+          style={{ minHeight: 44, paddingVertical: 4, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+        >
+          <Icon name="chevron-down" size={19} strokeWidth={2.1} color={theme.fg} />
+          <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>検索の操作</Text>
+        </PressableRow>
+      </View>
+    );
+  }
   return (
-    <View accessibilityLabel="会話内検索の操作" style={{ borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elev2, padding: 8 }}>
+    <View accessibilityLabel="会話内検索の操作" style={card}>
+      {collapsible ? (
+        <PressableRow
+          accessibilityRole="button"
+          accessibilityLabel="検索の操作を折り畳む"
+          accessibilityState={{ expanded: true }}
+          onPress={() => setExpanded(false)}
+          style={{ minHeight: 44, paddingVertical: 4, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+        >
+          <Icon name="chevron-up" size={19} strokeWidth={2.1} color={theme.fg} />
+          <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>検索の操作</Text>
+        </PressableRow>
+      ) : null}
       {actions.map((action) => {
         const off = !!action.disabled || !!action.busy;
         return (

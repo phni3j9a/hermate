@@ -240,7 +240,9 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     }
   };
 
-  const agentDefault = scope === 'session' ? located(o.model, o.provider) : null;
+  // Only a fresh completed read proves the Agent's current default; a cached value being re-fetched (or a read
+  // that failed) must not be sent as the reset target.
+  const agentDefault = scope === 'session' && o.ready ? located(o.model, o.provider) : null;
   const sessionReset = scope === 'session' ? checkResetTarget('session-default', own, agentDefault) : null;
 
   const resetSession = () => {
@@ -292,6 +294,7 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     if (scope === 'session') {
       if (!own) return 'エージェントの既定を使用中';
       if (!switchModel) return 'チャットに戻って、もう一度試してください';
+      if (!o.ready) return o.error || !connected ? 'エージェントの既定を確認できません' : 'エージェントの既定を確認しています';
       if (sessionReset?.kind === 'blocked') return sessionReset.message;
       return `${agentName}の現在の既定に合わせます`;
     }

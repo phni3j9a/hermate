@@ -69,9 +69,11 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
   const dockBottom = keyboard || TAB_ROW + foot;
   const [dockH, setDockH] = useState(72);
-  const { note, flash } = useFlash(), draft = useComposerDraft(flash);
-  const items = useMemo(() => timeline(events, room?.members ?? []).reverse(), [events, room?.members]);
   const [selectedTool, setSelectedTool] = useState<{ row: string; member?: string | null; toolId: string } | null>(null);
+  const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
+  // Search hides the composer and the picker / discard dialog / tool sheet cover it: none may leave the mic live.
+  const { note, flash } = useFlash(), draft = useComposerDraft(flash, search || picker || !!discard || !!selectedTool);
+  const items = useMemo(() => timeline(events, room?.members ?? []).reverse(), [events, room?.members]);
   const detail = useMemo(() => {
     if (!selectedTool) return null;
     // A trailing tools-only turn becomes its member's message when the reply arrives.
@@ -82,7 +84,6 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const lastDetail = useRef<ToolPart | null>(null);
   useEffect(() => { if (detail) lastDetail.current = detail; }, [detail]);
   const list = useRef<FlatList<(typeof items)[number]>>(null);
-  const [search, setSearch] = useState(false), [query, setQuery] = useState(''), [hit, setHit] = useState(0);
   const reading = useReading(entry, list, items, loaded, search);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -202,7 +203,9 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     }
   }
   function actionCard(a: Action, index: number) {
-    const member = 'attempt' in a && room?.members.find((m) => m.member_id === a.attempt.member_id);
+    const attempt = 'attempt' in a ? a.attempt : null;
+    const member = attempt ? room?.members.find((m) => m.member_id === attempt.member_id) : undefined;
+    const actorName = attempt ? (member ? memberName(member) : attempt.member_id) : '';
     const copy = actionCardCopy(a.kind);
     const label = a.kind === 'continue' ? '続ける' : a.kind === 'discard' ? '破棄' : '再試行',
       off = !!(busy || blocked),
@@ -217,11 +220,11 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
         accessibilityLabel={a.kind === 'approval' ? '承認の依頼' : undefined}
         style={{ borderRadius: 26, paddingTop: 19, paddingHorizontal: 20, paddingBottom: 16, backgroundColor: theme.surface, boxShadow: theme.elevSoft }}
       >
-        {a.kind === 'approval' && member ? (
+        {attempt ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 6 }}>
             <MemberFace member={member} size={30} box={24} />
             <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
-              {memberName(member)}
+              {actorName}
             </Text>
             {isLead(member, state?.context) ? <LeadChip /> : null}
           </View>
@@ -274,6 +277,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       </View>
     );
   }
+  const discardTarget = discard ? room?.members.find((m) => m.member_id === discard.attempt.member_id) : undefined;
+  const discardName = discard ? (discardTarget ? memberName(discardTarget) : discard.attempt.member_id) : '';
   return (
     <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
       <FlatList
@@ -443,6 +448,10 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
                 canStop={canStop}
                 onStop={() => { if (canStop) void run(() => api.stop(room!)); }}
                 locked={!!(busy || blocked)}
+                onRemoveAttachment={(id) => {
+                  const a = draft.items.find((i) => i.id === id);
+                  if (!busy && a) { draft.remove(id); discardFile(a.uri); }
+                }}
               />
             </View>
           </View>
@@ -489,8 +498,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
       </FloatingPopover>
       <ConfirmDialog
         visible={!!discard}
-        title="応答を破棄しますか？"
-        body="この試行は元に戻せません。"
+        title={discardName ? `${discardName}の応答を破棄しますか？` : '応答を破棄しますか？'}
+        body={discardName ? `${discardName}のこの試行は元に戻せません。` : 'この試行は元に戻せません。'}
         confirmLabel="破棄する"
         confirmIcon="trash-2"
         onCancel={() => setDiscard(null)}

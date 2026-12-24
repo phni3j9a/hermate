@@ -526,9 +526,18 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { copy } = useCopy();
   const { text, setText, entry } = useDraft(conversationDraftKey(conversation));
   const [dockH, setDockH] = useState(72);
+  const [listViewportH, setListViewportH] = useState(0);
+  const room = dockH + 8 + dockBottom;
   const [composerFocused, setComposerFocused] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
-  const draft = useComposerDraft(toast);
+  // A search query from global search seeds only this mount; conversation switches remount the body.
+  const seeded = initialSearchQuery?.trim() ?? '';
+  const [search, setSearch] = useState(!!seeded), [query, setQuery] = useState(seeded), [hit, setHit] = useState(0);
+  const [pastOpen, setPastOpen] = useState(false);
+  const [commandHint, setCommandHint] = useState<string | null>(null);
+  // Search hides the composer and drawers / sheets / the tool detail cover it: none may leave the mic live.
+  const draft = useComposerDraft(toast,
+    !writable || search || sidebarOpen || contextOpen || !!selection || modelChoiceOpen || pastOpen || !!selectedTool);
   const textRef = useRef(text), draftItems = useRef(draft.items), draftPicking = useRef(draft.preparing);
   textRef.current = text; draftItems.current = draft.items; draftPicking.current = draft.preparing;
   const draftModelRef = useRef(draftModel);
@@ -1522,10 +1531,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     return list.reverse(); // newest first for the inverted list
   }, [base, tail, notes, cards]);
   const list = useRef<FlatList<Row>>(null);
-  // A search query from global search seeds only this mount; conversation switches remount the body.
-  const seeded = initialSearchQuery?.trim() ?? '';
-  const [search, setSearch] = useState(!!seeded), [query, setQuery] = useState(seeded), [hit, setHit] = useState(0);
-  const [pastOpen, setPastOpen] = useState(false);
   const reading = useReading(entry, list, data, phase === 'ready', search || !!edit);
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1533,11 +1538,21 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   }, [query, data]);
   const pos = Math.min(hit, hits.length - 1), index = hits[pos], highlight = data[index]?.key;
   const retryScroll = useRef<ReturnType<typeof setTimeout>>(undefined), retries = useRef(0);
+  // Centre a hit in the clear area above the measured dock / find actions (the list is inverted, so a larger
+  // viewPosition moves the row higher up), keeping it visible even with a narrow screen and the keyboard open.
+  const searchHitViewPosition = (() => {
+    if (!search || listViewportH <= 0) return 0.5;
+    const reserved = Math.min(room, Math.max(0, listViewportH - 48));
+    const rowHeight = 80;
+    const clear = Math.max(0, listViewportH - reserved);
+    const bottom = reserved + Math.max(0, (clear - rowHeight) / 2);
+    return Math.max(0, Math.min(1, bottom / Math.max(1, listViewportH - rowHeight)));
+  })();
   useEffect(() => {
     retries.current = 0;
-    if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    if (index !== undefined) list.current?.scrollToIndex({ index, viewPosition: searchHitViewPosition, animated: false });
     return () => clearTimeout(retryScroll.current);
-  }, [index, highlight]);
+  }, [index, highlight, searchHitViewPosition]);
   const closeSearch = useCallback(() => {
     setSearch(false); setQuery(''); setHit(0); setPastOpen(false);
   }, []);
@@ -1548,7 +1563,14 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     setHit(at);
     return true;
   }, [hits, data]);
-  useEffect(() => { if (search) draft.closeMenu(); }, [search, draft.closeMenu]);
+  useEffect(() => {
+    if (!search) return;
+    draft.closeMenu();
+    setCommandHint(null);
+  }, [search, draft.closeMenu]);
+  useEffect(() => {
+    if (commandHint && (!text.trim() || text.trimStart().startsWith('/'))) setCommandHint(null);
+  }, [text, commandHint]);
   // B2's sidebar increments searchRequest to open the in-conversation search bar; a global search result also
   // seeds its query.
   useEffect(() => {
@@ -1647,7 +1669,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     respond, highlight, query, canResend, retryMine, dropMine, openSelection, openTool, accent, stepsByAnchor, startedAsDraft,
     archived, canWrite, online, running, branching, sending, compacting, edit, writable, regenFrom, regenAttachments, branchAnswer]);
 
-  const room = dockH + 8 + dockBottom;
   const connectionPill = phase !== 'error' && !online && !search;
   const shownText = edit ? edit.text : text;
   const typed = shownText.trim() !== '';
@@ -1747,6 +1768,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const suppressed = search || sidebarOpen || !!selection || contextOpen || modelChoiceOpen || draft.menu || pastOpen;
   const live = useChatLivePanel({ sessionId: runtimeSessionId, online, conversationId: conversationKey(conversation) });
   liveRef.current = live;
+  // The full-screen Bot Screen / preview covers the composer like a sheet: do not keep recording underneath it.
+  useEffect(() => {
+    if (live.covered || live.panel?.view === 'full') draft.endDictation();
+  }, [live.covered, live.panel?.view, draft.endDictation]);
   const canContinue = writable && online && phase === 'ready' && (!!runtimeSessionId || startedAsDraft) && !sending
     && !compacting && !branching && !edit && !own;
   canContinueRef.current = canContinue;
@@ -1845,12 +1870,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           <FlatList
             ref={list} inverted showsVerticalScrollIndicator={false}
             {...reading.props}
+            onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
             onScrollToIndexFailed={({ index: missed, averageItemLength }) => {
               if (reading.onFailed({ index: missed, averageItemLength })) return;
               if (missed !== index || retries.current++ >= 4) return;
               list.current?.scrollToOffset({ offset: missed * averageItemLength, animated: false });
               clearTimeout(retryScroll.current);
-              retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: 0.5, animated: false }), 100);
+              retryScroll.current = setTimeout(() => list.current?.scrollToIndex({ index: missed, viewPosition: searchHitViewPosition, animated: false }), 100);
             }}
             data={data}
             keyExtractor={(x) => x.key}
@@ -1928,8 +1954,20 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
             </View>
           </View>
         ) : null}
+        {!search && commandHint ? (
+          <View accessibilityLiveRegion="polite"
+            style={{ marginTop: 6, marginHorizontal: 12, paddingLeft: 14, paddingRight: 4, borderRadius: 16, backgroundColor: theme.surface,
+              boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <AppIcon name="info" size={16} strokeWidth={2.2} color={theme.fg2} />
+            <Text style={{ flex: 1, paddingVertical: 10, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg }}>{commandHint}</Text>
+            <Tap accessibilityLabel="案内を閉じる" onPress={() => setCommandHint(null)}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <AppIcon name="x" size={16} strokeWidth={2.4} color={theme.fg2} />
+            </Tap>
+          </View>
+        ) : null}
         {writable ? (
-          // Kept mounted while the find bar replaces it so an active dictation (and its recorder) survives search.
+          // Hidden while searching: the dictation hook stops the recorder and resets dictating for it.
           <View style={search ? { display: 'none' } : undefined}>
             <InputBar draft={draft} profile={profile} value={shownText}
               onChangeText={edit ? (v) => setEdit((e) => e ? { ...e, text: v } : e) : setText}
@@ -1947,30 +1985,29 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
           </View>
         ) : null}
         {search ? (
-          <View style={{ marginHorizontal: 12, marginTop: 6, marginBottom: 8 }}>
-            <FindBar
-              value={query}
-              onChangeText={(v) => { setQuery(v); setHit(0); }}
-              countLabel={findCountLabel(query, pos + 1, hits.length)}
-              countAccessibilityLabel={!query.trim() ? '検索語を入力' : hits.length ? `一致 ${pos + 1}件目、全${hits.length}件` : '一致なし'}
-              onPrev={() => { if (hits.length) setHit((pos - 1 + hits.length) % hits.length); }}
-              onNext={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
-              onSubmit={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
-              disabled={!hits.length}
-              autoFocus
-              onClose={closeSearch}
-              placeholder="この会話を検索"
-              accessibilityLabel="この会話を検索"
-            />
-          </View>
+          <>
+            <View style={{ marginHorizontal: 12, marginTop: 6 }}>
+              <FindActions actions={findActions} collapsible={hits.length > 0} />
+            </View>
+            <View style={{ marginHorizontal: 12, marginTop: 6, marginBottom: 8 }}>
+              <FindBar
+                value={query}
+                onChangeText={(v) => { setQuery(v); setHit(0); }}
+                countLabel={findCountLabel(query, pos + 1, hits.length)}
+                countAccessibilityLabel={!query.trim() ? '検索語を入力' : hits.length ? `一致 ${pos + 1}件目、全${hits.length}件` : '一致なし'}
+                onPrev={() => { if (hits.length) setHit((pos - 1 + hits.length) % hits.length); }}
+                onNext={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
+                onSubmit={() => { if (hits.length) setHit((pos + 1) % hits.length); }}
+                disabled={!hits.length}
+                autoFocus
+                onClose={closeSearch}
+                placeholder="この会話を検索"
+                accessibilityLabel="この会話を検索"
+              />
+            </View>
+          </>
         ) : null}
       </View>
-
-      {search ? (
-        <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 2, left: 12, right: 12, bottom: dockBottom + dockH + 8 }}>
-          <FindActions actions={findActions} />
-        </View>
-      ) : null}
 
       {writable && !search && completions.length > 0 ? (
         <SlashCompletions items={completions} bottom={dockBottom + dockH} onPick={(item) => setText(slash.accept(item))} />
@@ -2049,7 +2086,17 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
         onChangeModel={writable ? changeModelFromSheet : undefined} onSearchInConversation={openSearchFromSheet} />
       <ComposerMenu anchor={draft.anchor} visible={draft.menu && !edit && !search} bottom={dockBottom + dockH - 2}
         onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)}
-        onCommand={() => { setText('/'); setFocusRequest((n) => n + 1); }} />
+        onCommand={() => {
+          setFocusRequest((n) => n + 1);
+          if (!text.trim()) {
+            setCommandHint(null);
+            setText('/');
+          } else if (text.trimStart().startsWith('/')) {
+            setCommandHint(null);
+          } else {
+            setCommandHint('コマンドは入力欄の先頭に「/」で入力します。入力中の下書きはそのまま残しています。');
+          }
+        }} />
       <PastRequestsSheet visible={pastOpen} sessionId={pastSessionId} profile={profile} initialQuery={query}
         onClose={() => setPastOpen(false)} onJump={jumpPast} />
       <ToolDetailSheet tool={selectedTool} onClose={() => setSelectedTool(null)} />
