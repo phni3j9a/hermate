@@ -228,12 +228,12 @@ export function BoardFormSheet({
             <Notice tone="error" text={serverError} action="閉じる" onAction={() => setServerError(null)} />
           ) : null}
 
-          <Field flat label="名前" value={form.name} onChangeText={changeName} autoFocus={activeMode === 'create'}
-            placeholder="ボード名" error={!!errors.name} autoCorrect={false}>
+          <Field flat label="ボード名" value={form.name} onChangeText={changeName} autoFocus={activeMode === 'create'}
+            placeholder="例: 図書館の改装" error={!!errors.name} autoCorrect={false}>
             {errors.name ? <FieldNote alert>{errors.name}</FieldNote> : null}
           </Field>
           {activeMode === 'create' ? (
-            <Field flat label="slug" value={form.slug} onChangeText={changeSlug} placeholder="board-slug"
+            <Field flat label="識別子（slug）" value={form.slug} onChangeText={changeSlug} placeholder="library"
               autoCapitalize="none" autoCorrect={false} error={!!errors.slug}>
               {errors.slug
                 ? <FieldNote alert>{errors.slug}</FieldNote>
@@ -241,16 +241,21 @@ export function BoardFormSheet({
             </Field>
           ) : (
             <Text style={{ paddingHorizontal: 4, ...fontStyle('400', true), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-              {`slug: ${activeBoard?.slug ?? form.slug}`}
+              {`識別子: ${activeBoard?.slug ?? form.slug}`}
             </Text>
           )}
 
-          <BriefField value={form.description} onChangeText={(value) => { setForm((prev) => ({ ...prev, description: value })); if (serverError) setServerError(null); }}
-            label="説明（任意）" placeholder="ボードの目的やメモ" minHeight={68} />
+          <BriefField value={form.description}
+            onChangeText={(value) => { setForm((prev) => ({ ...prev, description: value })); if (serverError) setServerError(null); }}
+            label="説明（任意）" placeholder="ボードの目的やメモ" minHeight={76} />
 
-          <Field flat label="アイコン（任意）" value={form.icon} maxLength={8}
-            onChangeText={(value) => { setForm((prev) => ({ ...prev, icon: value })); if (serverError) setServerError(null); }}
-            placeholder="例: 🌙" />
+          <View style={{ gap: 6 }}>
+            <Field flat label="アイコン（任意）" value={form.icon} maxLength={8}
+              onChangeText={(value) => { setForm((prev) => ({ ...prev, icon: value })); if (serverError) setServerError(null); }}
+              placeholder="例: 月" autoCorrect={false}>
+              <FieldNote>名前の横に表示する1文字です。</FieldNote>
+            </Field>
+          </View>
 
           <View style={{ gap: 6 }}>
             <Text style={{ paddingHorizontal: 4, ...label }}>色（任意）</Text>
@@ -259,8 +264,10 @@ export function BoardFormSheet({
               <Tap haptic="selection" accessibilityRole="radio" accessibilityState={{ checked: !currentColor }}
                 accessibilityLabel="色: なし" onPress={() => { setForm((prev) => ({ ...prev, color: '' })); if (serverError) setServerError(null); }}
                 style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center',
-                  boxShadow: !currentColor ? `0 0 0 2px ${theme.fg}` : undefined }}>
+                <View style={{
+                  width: 32, height: 32, borderRadius: 16, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center',
+                  ...(!currentColor ? { boxShadow: `0 0 0 2px ${theme.surface}, 0 0 0 4px ${theme.fg}` } : null),
+                }}>
                   <AppIcon name="x" size={14} strokeWidth={2.2} color={theme.fg2} />
                 </View>
               </Tap>
@@ -271,8 +278,11 @@ export function BoardFormSheet({
                     accessibilityState={{ checked: on }} accessibilityLabel={`色: ${preset.label}`}
                     onPress={() => { setForm((prev) => ({ ...prev, color: preset.value })); if (serverError) setServerError(null); }}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                    <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: preset.value,
-                      alignItems: 'center', justifyContent: 'center', boxShadow: on ? `0 0 0 2px ${theme.fg}` : undefined }}>
+                    <View style={{
+                      width: 32, height: 32, borderRadius: 16, backgroundColor: preset.value,
+                      alignItems: 'center', justifyContent: 'center',
+                      ...(on ? { boxShadow: `0 0 0 2px ${theme.surface}, 0 0 0 4px ${theme.fg}` } : null),
+                    }}>
                       {on ? <AppIcon name="check" size={15} strokeWidth={2.8} color={swatchCheckColor(preset.value)} /> : null}
                     </View>
                   </Tap>
@@ -285,8 +295,11 @@ export function BoardFormSheet({
                     accessibilityLabel="色: 現在の色"
                     onPress={() => { if (serverError) setServerError(null); }}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                    <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: extraColor,
-                      alignItems: 'center', justifyContent: 'center', boxShadow: on ? `0 0 0 2px ${theme.fg}` : undefined }}>
+                    <View style={{
+                      width: 32, height: 32, borderRadius: 16, backgroundColor: extraColor,
+                      alignItems: 'center', justifyContent: 'center',
+                      ...(on ? { boxShadow: `0 0 0 2px ${theme.surface}, 0 0 0 4px ${theme.fg}` } : null),
+                    }}>
                       {on ? <AppIcon name="check" size={15} strokeWidth={2.8} color={swatchCheckColor(extraColor)} /> : null}
                     </View>
                   </Tap>
@@ -301,13 +314,13 @@ export function BoardFormSheet({
           </Field>
           <Note icon="info">サーバー上の既存の絶対パスを指定します。空欄ならプロジェクトのリポジトリなどボードの既定に従います。</Note>
 
-          <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingHorizontal: 14, paddingVertical: 10, gap: 2 }}>
+          <View style={{ borderRadius: 18, backgroundColor: theme.fill, paddingHorizontal: 14, paddingVertical: 12, gap: 2 }}>
             <Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>ワークスペース種別（読み取り専用）</Text>
             <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{workspaceKind}</Text>
             <Text style={sub}>サーバーが作業ディレクトリとプロジェクトから決めます。</Text>
           </View>
 
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: 6 }}>
             <SectionTitle>プロジェクト</SectionTitle>
             {activeMode === 'edit' && activeBoard?.project_owner_missing && activeBoard.project_profile ? (
               <WarnCallout title="プロジェクトの所有者が見つかりません">
@@ -321,29 +334,31 @@ export function BoardFormSheet({
             ) : projectsError ? (
               <Notice tone="error" text={projectsError} action="再試行" onAction={() => setProjectsTick((tick) => tick + 1)} />
             ) : (
-              <View accessibilityRole="radiogroup" accessibilityLabel="ボードのプロジェクト"
-                style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-                <ChoiceRow title="なし" subtitle="プロジェクトを紐付けません（スクラッチのサンドボックス）"
+              <View accessibilityRole="radiogroup" accessibilityLabel="ボードのプロジェクト">
+                <ChoiceRow first title="なし" subtitle="プロジェクトを紐付けません（スクラッチのサンドボックス）"
                   selected={!form.projectId.trim()} onPress={() => pickProject(null)} />
                 {groups.map((group) => (
                   <View key={group.profile || '__self__'}>
                     {group.profile ? (
-                      <Text style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 2, ...fontStyle('600'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                        {nameOf(group.profile)}
-                      </Text>
+                      <View style={{ marginTop: 4, borderTopWidth: 1, borderTopColor: theme.line, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 2 }}>
+                        <Text style={{ ...fontStyle('600'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+                          {nameOf(group.profile)}
+                        </Text>
+                      </View>
                     ) : null}
-                    {group.projects.map((project) => {
+                    {group.projects.map((project, projectIndex) => {
                       const selected = form.projectId.trim() === project.id
                         && (!form.projectProfile.trim() || form.projectProfile.trim() === (project.profile ?? '').trim());
                       const leading = (
-                        <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
                           {project.icon
                             ? <Text style={{ fontSize: 13, lineHeight: 18 }}>{project.icon}</Text>
-                            : <AppIcon name="folder" size={14} strokeWidth={2} color={theme.fg2} />}
+                            : <AppIcon name="folder" size={15} strokeWidth={2} color={theme.fg2} />}
                         </View>
                       );
                       return (
                         <ChoiceRow key={`${group.profile}:${project.id}`}
+                          first={!!group.profile && projectIndex === 0}
                           title={project.name || project.id}
                           subtitle={project.primary_path || undefined}
                           leading={leading}
@@ -355,7 +370,7 @@ export function BoardFormSheet({
                   </View>
                 ))}
                 {!groups.length ? (
-                  <Text style={{ padding: 12, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+                  <Text style={{ paddingHorizontal: 2, paddingTop: 8, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>
                     利用できるプロジェクトはありません。
                   </Text>
                 ) : null}
@@ -374,7 +389,7 @@ export function BoardFormSheet({
           busy={busy}
           disabled={busy}
           onPress={() => void submit()}
-          style={{ flex: 1, height: 48 }}
+          style={{ flex: 1, height: 48, borderRadius: 24 }}
         />
       </View>
     </KeyboardSheet>

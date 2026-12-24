@@ -9,14 +9,14 @@ import {
   ScrollView, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import {
-  AppIcon, BottomSheet, Card, PillButton, PressableRow, Spinner,
+  BottomSheet, PillButton, Spinner,
 } from '../../components';
 import { KANBAN_LOG_TAIL_BYTES, type KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanWorkflow } from '../../hermes/kanban/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { Note, Notice } from '../connectors/parts';
 import { describeKanbanFailure, formatAttachmentSize } from './kanban-logic';
-import { KanbanLoading, SectionTitle } from './parts';
+import { KanbanLoading, PaperRow } from './parts';
 import { useWorkerLogPoll } from './use-worker-log-poll';
 
 export interface TaskWorkerLogProps {
@@ -92,26 +92,18 @@ export function TaskWorkerLog({
   const errorText = error ? describeKanbanFailure(error, workflow) : null;
   const modeLabel = running ? '3秒ごとに自動更新' : '15秒ごとに自動更新';
   const sizeLabel = log ? formatAttachmentSize(log.size_bytes) || '0 B' : '';
+  const tailLabel = formatAttachmentSize(KANBAN_LOG_TAIL_BYTES) || '100 KB';
 
   return (
-    <View style={{ gap: 8 }}>
-      <SectionTitle style={{ paddingHorizontal: 2 }}>ワーカーログ</SectionTitle>
-      <Card>
-        <PressableRow
-          accessibilityLabel="ワーカーログを開く"
-          accessibilityHint={modeLabel}
-          onPress={openSheet}
-          style={{ minHeight: 56, paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <AppIcon name="book-open" size={20} strokeWidth={2} color={theme.fg2} />
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ワーカーログを表示</Text>
-            <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-              {`${modeLabel}・手動更新とコピーに対応`}
-            </Text>
-          </View>
-          <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        </PressableRow>
-      </Card>
+    <View>
+      <PaperRow
+        first
+        icon="book-open"
+        title="ワーカーログを表示"
+        subtitle={`末尾 ${tailLabel}・手動更新とコピーに対応`}
+        accessibilityLabel="ワーカーログを開く"
+        onPress={openSheet}
+      />
 
       <BottomSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} title="ワーカーログ">
         <View style={{ gap: 10, paddingTop: 4 }}>
@@ -139,7 +131,7 @@ export function TaskWorkerLog({
           ) : null}
 
           {log ? (
-            <View style={{ gap: 4 }}>
+            <View style={{ gap: 3 }}>
               <Text selectable numberOfLines={2}
                 style={{ ...fontStyle('400', true), fontSize: 11.5, lineHeight: 17, color: theme.fg2 }}>
                 {log.path || taskId}
@@ -165,16 +157,16 @@ export function TaskWorkerLog({
           ) : null}
 
           {log && log.exists && log.content ? (
-            <View style={{ borderRadius: 16, backgroundColor: theme.codebg, overflow: 'hidden' }}>
+            <View style={{ borderRadius: 18, backgroundColor: theme.codebg, overflow: 'hidden' }}>
               <ScrollView
                 ref={scrollRef}
                 style={{ maxHeight: logMax }}
-                contentContainerStyle={{ padding: 12 }}
+                contentContainerStyle={{ padding: 14 }}
                 showsVerticalScrollIndicator
                 onScroll={onLogScroll}
                 scrollEventThrottle={32}
                 onContentSizeChange={onLogContentSize}>
-                <Text selectable style={{ ...fontStyle('400', true), fontSize: 12, lineHeight: 18, color: theme.fg }}>
+                <Text selectable style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 19, color: theme.fg }}>
                   {log.content}
                 </Text>
               </ScrollView>

@@ -4,16 +4,13 @@
 // the server's reason inline. The control is hidden while read-only.
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import {
-  Card, PillButton, Spinner,
-} from '../../components';
+import { PrimaryButton } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanTaskEstimate } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
 import { describeKanbanFailure } from './kanban-logic';
 import { estimateFailureMessage, formatEstimateSummary } from './kanban-phase3-logic';
-import { SectionTitle } from './parts';
 
 export interface TaskEstimateProps {
   taskId: string;
@@ -76,37 +73,32 @@ export function TaskEstimate({ taskId, title, body, readOnly, api }: TaskEstimat
   const model = (estimate?.model ?? '').trim();
 
   return (
-    <View style={{ gap: 8 }}>
-      <SectionTitle style={{ paddingHorizontal: 2 }}>規模の見積もり</SectionTitle>
-      <Card>
-        <View style={{ padding: 12, gap: 10 }}>
-          {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
-          {estimate?.ok && summary ? (
-            <View style={{ borderRadius: 16, backgroundColor: theme.fill2, padding: 12, gap: 4 }}>
-              <Text selectable style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{summary}</Text>
-              {estimate.rationale ? (
-                <Text selectable style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>{estimate.rationale}</Text>
-              ) : null}
-              {model ? (
-                <Text style={{ ...fontStyle('400'), fontSize: 11.5, lineHeight: 17, color: theme.fg2 }}>{`モデル: ${model}`}</Text>
-              ) : null}
-            </View>
+    <View style={{ gap: 10, paddingTop: 2 }}>
+      {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
+      {estimate?.ok && summary ? (
+        <View style={{ borderRadius: 18, backgroundColor: theme.fill, paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
+          <Text selectable style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 23, color: theme.fg }}>{summary}</Text>
+          {estimate.rationale ? (
+            <Text selectable style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>{estimate.rationale}</Text>
           ) : null}
-          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton
-              label={busy ? '見積もり中…' : estimate?.ok ? '再見積もり' : '規模を見積もる'}
-              icon={busy ? undefined : 'scale'}
-              leading={busy ? <Spinner size={14} /> : undefined}
-              disabled={busy}
-              onCard
-              onPress={() => void run()}
-            />
-            <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>
-              補助モデルを呼び出して概算します（目安であり、請求ではありません）。
-            </Text>
-          </View>
+          {model ? (
+            <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>{`モデル: ${model}`}</Text>
+          ) : null}
         </View>
-      </Card>
+      ) : !error ? (
+        <Text style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          補助モデルを呼び出して概算します。目安であり、請求ではありません。
+        </Text>
+      ) : null}
+      <PrimaryButton
+        tone="quiet"
+        label={busy ? '見積もり中…' : estimate?.ok ? '再見積もり' : '規模を見積もる'}
+        icon="scale"
+        busy={busy}
+        disabled={busy}
+        onPress={() => void run()}
+        style={{ height: 50, borderRadius: 25 }}
+      />
     </View>
   );
 }

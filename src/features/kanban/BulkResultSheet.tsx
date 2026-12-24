@@ -30,34 +30,35 @@ export function BulkResultSheet({ visible, summary, onClose }: BulkResultSheetPr
       <View style={{ gap: 10, paddingTop: 4 }}>
         {data ? (
           <View accessible accessibilityRole="summary" accessibilityLabel={data.countsText}
-            style={{ borderRadius: 16, backgroundColor: theme.fill, paddingHorizontal: 14, paddingVertical: 10, gap: 4 }}>
-            <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{data.countsText}</Text>
+            style={{ paddingVertical: 4, gap: 4 }}>
+            <Text style={{ ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>{data.countsText}</Text>
             {data.failedCount > 0 ? (
-              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+              <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
                 失敗したタスクは選択されたままです。原因を確認して再試行できます。
               </Text>
             ) : null}
           </View>
         ) : null}
         <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
-          {rows.map((row) => (
+          contentContainerStyle={{ paddingBottom: 8 }}>
+          {rows.map((row, index) => (
             <View key={row.id} accessible accessibilityLabel={`${row.title}、${row.reason}`}
-              style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingHorizontal: 12, paddingVertical: 10, gap: 3 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />
-                <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{row.title}</Text>
+              style={{
+                paddingVertical: 10, gap: 3,
+                borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.line,
+              }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <AppIcon name="circle-alert" size={16} strokeWidth={2.1} color={theme.red} />
+                <Text numberOfLines={2} style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{row.title}</Text>
                 {row.title !== row.id ? (
                   <Text style={{ ...TABULAR_NUMS, ...fontStyle('400', true), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>{row.id}</Text>
                 ) : null}
               </View>
-              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.red }}>{row.reason}</Text>
+              <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.red }}>{row.reason}</Text>
             </View>
           ))}
         </ScrollView>
-        <View style={{ flexDirection: 'row' }}>
-          <PrimaryButton label="閉じる" onPress={onClose} style={{ flex: 1, height: 48 }} />
-        </View>
+        <PrimaryButton label="閉じる" onPress={onClose} style={{ height: 48, borderRadius: 24 }} />
       </View>
     </BottomSheet>
   );

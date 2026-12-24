@@ -1,22 +1,23 @@
-// Parent / child dependencies on the task detail: tappable rows that push the
-// linked task's detail, add sheets listing same-board candidates through
-// `filterLinkCandidates` (self, existing, running child and cycle-forming cards
-// excluded), unlink confirmation and Japanese link-error messages that refetch
-// the task. Writes are hidden while the connection is read-only.
+// Parent / child dependencies on the task detail (先行タスク / 後続タスク):
+// tappable rows that push the linked task's detail, add sheets listing same-board
+// candidates through `filterLinkCandidates` (self, existing, running child and
+// cycle-forming cards excluded), unlink confirmation and Japanese link-error
+// messages that refetch the task. Writes are hidden while read-only.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BottomSheet, Card, ConfirmDialog, PillButton, PressableRow, Separator, Spinner, Tap,
+  AppIcon, BottomSheet, ConfirmDialog, PressableRow, Spinner, Tap,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanTask, KanbanTaskDetail, KanbanWorkflow } from '../../hermes/kanban/types';
+import { stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
-import { Note, Notice, SearchField } from '../connectors/parts';
+import { Notice } from '../connectors/parts';
 import {
   describeKanbanFailure, filterLinkCandidates, kanbanLinkSections, linkEdgesFromDetails, shortTaskId,
   type KanbanLinkedTaskRow, type KanbanTaskLinkEdge,
 } from './kanban-logic';
-import { SectionTitle, StageChip } from './parts';
+import { PaperRow, SectionHeading, StageChip } from './parts';
 
 type LinkDirection = 'parent' | 'child';
 
@@ -42,6 +43,7 @@ export function TaskLinks({
 
   const [sheet, setSheet] = useState<LinkDirection | null>(null);
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [boardTasks, setBoardTasks] = useState<KanbanTask[]>([]);
   const [edges, setEdges] = useState<KanbanTaskLinkEdge[]>([]);
   const [loading, setLoading] = useState(false);
@@ -64,6 +66,7 @@ export function TaskLinks({
     setSheetError(null);
     setAddingId(null);
     setRemoving(false);
+    setSearchFocused(false);
   }, [task.id]);
 
   // Read-only can flip while a sheet is open (the server refused a write).
@@ -143,7 +146,7 @@ export function TaskLinks({
         ? await api.addLink(candidate.id, task.id)
         : await api.addLink(task.id, candidate.id);
       onToast(result.gated
-        ? '依存関係を追加しました（子タスクは Todo に戻りました）'
+        ? '依存関係を追加しました（後続タスクは Todo に戻りました）'
         : '依存関係を追加しました');
       setAddingId(null);
       setSheet(null);
@@ -184,39 +187,41 @@ export function TaskLinks({
     rows: KanbanLinkedTaskRow[],
     emptyText: string,
   ) => (
-    <View style={{ gap: 6 }}>
-      <View style={{ paddingHorizontal: 2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <SectionTitle style={{ paddingHorizontal: 0, flex: 1 }}>{label}</SectionTitle>
-        {canWrite ? (
-          <PillButton label="追加" icon="plus" onCard disabled={sheet !== null}
-            accessibilityLabel={`${label}を追加`}
-            onPress={() => { setLinkError(null); setSheet(side); }} />
-        ) : null}
-      </View>
+    <View>
+      <SectionHeading
+        title={label}
+        action={canWrite ? '追加' : undefined}
+        actionIcon="plus"
+        onAction={canWrite ? () => { setLinkError(null); setSheet(side); } : undefined}
+      />
       {rows.length ? (
-        <Card>
-          {rows.map((row, index) => (
-            <View key={row.id}>
-              {index > 0 ? <Separator left={12} /> : null}
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ paddingTop: 2 }}>
+          {rows.map((row, index) => {
+            const name = row.title || `タスク ${shortTaskId(row.id)}`;
+            const stage = row.status ? stageLabel(row.status, workflow) : shortTaskId(row.id);
+            return (
+              <View key={row.id} style={{
+                flexDirection: 'row', alignItems: 'center',
+                borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.line,
+              }}>
                 <PressableRow
-                  accessibilityLabel={`${label}のタスク、${row.title || row.id}、開く`}
+                  accessibilityLabel={`${label}のタスク、${name}、${stage}、開く`}
                   onPress={() => onOpenTask(row.id)}
-                  style={{ flex: 1, minHeight: 56, paddingLeft: 12, paddingRight: 4, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  {row.status ? <StageChip stage={row.status} workflow={workflow} /> : null}
-                  <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 14.5, ...fontStyle('500'), lineHeight: 21, color: theme.fg }}>
-                      {row.title || `タスク ${shortTaskId(row.id)}`}
-                    </Text>
-                    <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>
-                      {row.id}
-                    </Text>
+                  style={{ flex: 1, minHeight: 58, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                  <View style={{ width: 24, alignItems: 'center', justifyContent: 'center' }}>
+                    <AppIcon name={side === 'parent' ? 'arrow-up' : 'arrow-down'} size={18} strokeWidth={2.1} color={theme.fg2} />
                   </View>
-                  <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                    <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>{name}</Text>
+                    <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>{stage}</Text>
+                  </View>
+                  <View style={{ opacity: 0.5 }}>
+                    <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+                  </View>
                 </PressableRow>
                 {canWrite ? (
                   <Tap
-                    accessibilityLabel={`${row.title || row.id}との依存関係を解除`}
+                    accessibilityLabel={`${name}との依存関係を解除`}
                     accessibilityState={{ disabled: removing }}
                     disabled={removing}
                     onPress={() => setUnlinkAsk({ row, direction: side })}
@@ -225,11 +230,11 @@ export function TaskLinks({
                   </Tap>
                 ) : null}
               </View>
-            </View>
-          ))}
-        </Card>
+            );
+          })}
+        </View>
       ) : (
-        <Text style={{ paddingHorizontal: 4, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+        <Text style={{ paddingHorizontal: 2, paddingTop: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
           {emptyText}
         </Text>
       )}
@@ -237,18 +242,48 @@ export function TaskLinks({
   );
 
   const listMax = Math.max(180, height * 0.46);
-  const sheetTitle = sheet === 'parent' ? '親タスクを追加' : '子タスクを追加';
+  const sheetTitle = sheet === 'parent' ? '先行タスクを追加' : '後続タスクを追加';
 
   return (
-    <View style={{ gap: 14 }}>
-      {linkError ? <Notice tone="error" text={linkError} action="閉じる" onAction={() => setLinkError(null)} /> : null}
-      {renderSide('parent', '親タスク', sections.parents, '親タスクはありません。')}
-      {renderSide('child', '子タスク', sections.children, '子タスクはありません。')}
+    <View>
+      {linkError ? (
+        <View style={{ marginTop: 12 }}>
+          <Notice tone="error" text={linkError} action="閉じる" onAction={() => setLinkError(null)} />
+        </View>
+      ) : null}
+      {renderSide('parent', '先行タスク', sections.parents, '先行タスクはありません。')}
+      {renderSide('child', '後続タスク', sections.children, '後続タスクはありません。')}
 
       <BottomSheet visible={sheet !== null} onClose={closeSheet} title={sheetTitle} avoidKeyboard>
         <View style={{ gap: 10, paddingTop: 4 }}>
           {sheetError ? <Notice tone="error" text={sheetError} action="閉じる" onAction={() => setSheetError(null)} /> : null}
-          <SearchField value={query} onChangeText={setQuery} placeholder="追加するタスクを検索" />
+          <View style={{
+            minHeight: 50, paddingLeft: 15, paddingRight: query ? 4 : 15, borderRadius: 25, backgroundColor: theme.fill,
+            flexDirection: 'row', alignItems: 'center', gap: 9,
+            ...(searchFocused ? { boxShadow: `0 0 0 2.5px ${theme.fg}` } : null),
+          }}>
+            <AppIcon name="search" size={19} strokeWidth={2.2} color={theme.fg2} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              placeholder="追加するタスクを検索"
+              accessibilityLabel="追加するタスクを検索"
+              placeholderTextColor={theme.fg2}
+              cursorColor={theme.fg}
+              selectionColor={theme.badge}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={{ flex: 1, height: 48, padding: 0, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}
+            />
+            {query ? (
+              <Tap accessibilityLabel="検索を消す" onPress={() => setQuery('')}
+                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <AppIcon name="x" size={17} strokeWidth={2.3} color={theme.fg2} />
+              </Tap>
+            ) : null}
+          </View>
           {loading ? (
             <View accessible accessibilityLabel="候補を読み込んでいます"
               style={{ paddingVertical: 28, alignItems: 'center', justifyContent: 'center' }}>
@@ -259,31 +294,27 @@ export function TaskLinks({
           ) : (
             <ScrollView style={{ maxHeight: listMax }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {candidates.length ? (
-                <View style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-                  {candidates.map((candidate) => (
-                    <PressableRow key={candidate.id} disabled={addingId !== null}
-                      accessibilityLabel={`${sheet === 'parent' ? '親タスク' : '子タスク'}に追加、${candidate.title}`}
-                      onPress={() => void addCandidate(candidate)}
-                      style={{ minHeight: 56, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                      {addingId === candidate.id
+                <View>
+                  {candidates.map((candidate, index) => (
+                    <PaperRow
+                      key={candidate.id}
+                      first={index === 0}
+                      disabled={addingId !== null}
+                      leading={addingId === candidate.id
                         ? <Spinner size={16} />
-                        : <AppIcon name="plus" size={16} strokeWidth={2.2} color={theme.fg2} />}
-                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>
-                          {candidate.title}
-                        </Text>
-                        <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 11.5, lineHeight: 16, color: theme.fg2 }}>
-                          {candidate.id}
-                        </Text>
-                      </View>
-                      {candidate.status ? <StageChip stage={candidate.status} workflow={workflow} /> : null}
-                    </PressableRow>
+                        : <View style={{ width: 24, alignItems: 'center', justifyContent: 'center' }}><AppIcon name="plus" size={17} strokeWidth={2.2} color={theme.fg2} /></View>}
+                      title={candidate.title}
+                      subtitle={candidate.id}
+                      right={candidate.status ? <StageChip stage={candidate.status} workflow={workflow} /> : undefined}
+                      accessibilityLabel={`${sheet === 'parent' ? '先行タスク' : '後続タスク'}に追加、${candidate.title}`}
+                      onPress={() => void addCandidate(candidate)}
+                    />
                   ))}
                 </View>
               ) : (
-                <Note icon="search" style={{ paddingVertical: 12 }}>
+                <Text style={{ paddingHorizontal: 2, paddingVertical: 12, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
                   {query.trim() ? '一致するタスクはありません。' : '追加できるタスクはありません。'}
-                </Note>
+                </Text>
               )}
             </ScrollView>
           )}
@@ -294,7 +325,7 @@ export function TaskLinks({
         visible={!!unlinkAsk}
         title="依存関係を解除しますか？"
         body={unlinkAsk
-          ? `「${unlinkAsk.row.title || unlinkAsk.row.id}」との${unlinkAsk.direction === 'parent' ? '親タスク' : '子タスク'}の依存関係を解除します。`
+          ? `「${unlinkAsk.row.title || unlinkAsk.row.id}」との${unlinkAsk.direction === 'parent' ? '先行タスク' : '後続タスク'}の依存関係を解除します。`
           : ''}
         confirmLabel="解除する"
         confirmIcon="x"

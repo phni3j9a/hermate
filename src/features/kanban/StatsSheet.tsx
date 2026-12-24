@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BottomSheet, Card, EmptyState, PillButton, Separator, Spinner,
+  BottomSheet, EmptyState, PillButton, Spinner,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanBoardStats, KanbanWorkflow } from '../../hermes/kanban/types';
@@ -68,12 +68,24 @@ export function StatsSheet({ visible, api, workflow, onClose }: StatsSheetProps)
   const assigneeRows = stats ? statsAssigneeRows(stats, workflow) : [];
   const nowText = stats && Number.isFinite(stats.now) && stats.now > 0 ? formatTaskTime(stats.now) : '';
   const scrollMax = Math.max(180, Math.min(height * 0.6, height - 270));
-  const sub = { ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 } as const;
+  const sub = { ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 } as const;
+  const maxStage = Math.max(1, ...stageRows.map((row) => row.count));
+  const maxAssignee = Math.max(1, ...assigneeRows.map((row) => row.total));
+  const readyAge = stats ? oldestReadyAgeText(stats.oldest_ready_age_seconds) : '';
+  const hasReadyAge = stats != null && stats.oldest_ready_age_seconds != null;
+
+  const bar = (count: number, max: number) => (
+    <View style={{ flex: 1, height: 18, borderRadius: 7, backgroundColor: theme.fill, overflow: 'hidden' }}>
+      {count > 0 ? (
+        <View style={{ width: `${Math.max(4, Math.round((count / max) * 100))}%`, height: '100%', borderRadius: 7, backgroundColor: theme.fg }} />
+      ) : null}
+    </View>
+  );
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="ボード統計">
+    <BottomSheet visible={visible} onClose={onClose} title="ボードの統計">
       <View style={{ gap: 10, paddingTop: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 2 }}>
           <Text style={{ flex: 1, ...sub }}>
             {nowText ? `基準時刻: ${nowText}` : 'アーカイブされたタスクは含みません'}
           </Text>
@@ -88,7 +100,7 @@ export function StatsSheet({ visible, api, workflow, onClose }: StatsSheetProps)
         </View>
 
         <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ gap: 12, paddingBottom: 8 }}>
+          contentContainerStyle={{ gap: 14, paddingBottom: 8 }}>
           {loading && !stats ? (
             <KanbanLoading label="統計を読み込んでいます" />
           ) : error && !stats ? (
@@ -106,88 +118,87 @@ export function StatsSheet({ visible, api, workflow, onClose }: StatsSheetProps)
                   style={{ flex: 0, paddingVertical: 28, paddingHorizontal: 16 }} />
               ) : (
                 <>
-                  <Card>
-                    <View style={{ padding: 14, gap: 10 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                        <Text style={{ flex: 1, ...fontStyle('600'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>合計</Text>
-                        <Text style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 22, lineHeight: 28, color: theme.fg }}>
-                          {`${total} 件`}
-                        </Text>
-                      </View>
-                      <Separator left={0} />
-                      <View accessible
-                        accessibilityLabel={`最古の Ready 待ち、${oldestReadyAgeText(stats.oldest_ready_age_seconds)}`}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <AppIcon name="hourglass" size={16} strokeWidth={2.1} color={theme.fg2} />
-                        <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>
-                          最古の Ready 待ち
-                        </Text>
-                        <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg }}>
-                          {oldestReadyAgeText(stats.oldest_ready_age_seconds)}
-                        </Text>
-                      </View>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View accessible accessibilityLabel={`合計 ${total} 件`}
+                      style={{ flex: 1, borderRadius: 22, backgroundColor: theme.fill, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 10 }}>
+                      <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>合計</Text>
+                      <Text style={{ ...TABULAR_NUMS, ...fontStyle('800'), fontSize: 38, lineHeight: 48, color: theme.fg }}>
+                        {total}
+                        <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}> 件</Text>
+                      </Text>
                     </View>
-                  </Card>
-
-                  <View style={{ gap: 8 }}>
-                    <SectionTitle style={{ paddingHorizontal: 2 }}>ステータス別</SectionTitle>
-                    <Card>
-                      {stageRows.map((row, index) => (
-                        <View key={row.key}>
-                          {index > 0 ? <Separator left={12} /> : null}
-                          <View accessible accessibilityLabel={`${row.label}、${row.count} 件`}
-                            style={{ minHeight: 46, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                            <Text style={{ width: 18, textAlign: 'center', fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{row.icon}</Text>
-                            <Text style={{ flex: 1, ...fontStyle('500'), fontSize: 14.5, lineHeight: 21, color: theme.fg }}>{row.label}</Text>
-                            <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg }}>
-                              {`${row.count} 件`}
-                            </Text>
-                          </View>
-                        </View>
-                      ))}
-                    </Card>
+                    <View accessible accessibilityLabel={`最長の Ready 待ち、${readyAge}`}
+                      style={{ flex: 1.5, borderRadius: 22, backgroundColor: theme.fill, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 10 }}>
+                      <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>最長の Ready 待ち</Text>
+                      {hasReadyAge ? (
+                        <Text style={{ ...TABULAR_NUMS, ...fontStyle('800'), fontSize: 28, lineHeight: 48, color: theme.fg }}>
+                          {readyAge}
+                        </Text>
+                      ) : (
+                        <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 48, color: theme.fg2 }}>
+                          Ready のタスクはありません
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
-                  <View style={{ gap: 8 }}>
-                    <SectionTitle style={{ paddingHorizontal: 2 }}>担当者別</SectionTitle>
+                  <View style={{ gap: 4 }}>
+                    <SectionTitle>ステータス別</SectionTitle>
+                    <View style={{ paddingTop: 2 }}>
+                      {stageRows.map((row) => (
+                        <View key={row.key} accessible accessibilityLabel={`${row.label}、${row.count} 件`}
+                          style={{ minHeight: 40, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                          <Text numberOfLines={1} style={{ width: 96, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                            {row.label}
+                          </Text>
+                          {bar(row.count, maxStage)}
+                          <Text style={{ width: 30, textAlign: 'right', ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                            {row.count}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+
+                  <View style={{ gap: 4 }}>
+                    <SectionTitle>担当者別</SectionTitle>
                     {assigneeRows.length ? (
-                      <Card>
-                        {assigneeRows.map((row, index) => {
+                      <View style={{ paddingTop: 2 }}>
+                        {assigneeRows.map((row) => {
                           const display = row.unassigned ? UNASSIGNED_STATS_LABEL : nameOf(row.name);
                           const breakdown = row.breakdown
                             .map((part) => `${part.label} ${part.count}`)
                             .join('・');
                           return (
-                            <View key={row.unassigned ? '__unassigned__' : row.name}>
-                              {index > 0 ? <Separator left={12} /> : null}
-                              <View accessible
-                                accessibilityLabel={`${display}、${row.total} 件${breakdown ? `、${breakdown}` : ''}`}
-                                style={{ minHeight: 54, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <View key={row.unassigned ? '__unassigned__' : row.name}
+                              accessible
+                              accessibilityLabel={`${display}、${row.total} 件${breakdown ? `、${breakdown}` : ''}`}
+                              style={{ paddingVertical: 6, gap: 4 }}>
+                              <View style={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                                 {row.unassigned ? (
-                                  <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
+                                  <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
                                     <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
                                   </View>
                                 ) : (
-                                  <AssigneeFace name={row.name} size={24} />
+                                  <AssigneeFace name={row.name} size={30} />
                                 )}
-                                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                                  <Text numberOfLines={1} style={{ fontSize: 14.5, ...fontStyle('500'), lineHeight: 21, color: theme.fg }}>
-                                    {display}
-                                  </Text>
-                                  {breakdown ? (
-                                    <Text numberOfLines={2} style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>
-                                      {breakdown}
-                                    </Text>
-                                  ) : null}
-                                </View>
-                                <Text style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg }}>
-                                  {`${row.total} 件`}
+                                <Text numberOfLines={1} style={{ width: 88, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                                  {display}
+                                </Text>
+                                {bar(row.total, maxAssignee)}
+                                <Text style={{ width: 30, textAlign: 'right', ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
+                                  {row.total}
                                 </Text>
                               </View>
+                              {breakdown ? (
+                                <Text numberOfLines={2} style={{ paddingLeft: 38, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+                                  {breakdown}
+                                </Text>
+                              ) : null}
                             </View>
                           );
                         })}
-                      </Card>
+                      </View>
                     ) : (
                       <Note icon="info">担当が割り当てられたタスクはありません。</Note>
                     )}

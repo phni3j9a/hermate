@@ -8,8 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BottomSheet, Card, ConfirmDialog, PillButton, PressableRow, PrimaryButton, SecondaryButton,
-  Separator, Spinner, Tap,
+  AppIcon, BottomSheet, ConfirmDialog, PressableRow, PrimaryButton, SecondaryButton, Spinner, Tap,
 } from '../../components';
 import type { Download } from '../../hermes/artifacts/download';
 import { KANBAN_ATTACHMENT_MAX_BYTES, KANBAN_ATTACHMENT_TOO_LARGE_MESSAGE, type KanbanApi } from '../../hermes/kanban/kanban-api';
@@ -25,7 +24,7 @@ import {
   attachmentDataUri, attachmentPreviewKind, clipKanbanTextPreview, decodeKanbanText,
   describeAttachmentFailure, describeKanbanFailure, formatAttachmentSize, formatTaskTime,
 } from './kanban-logic';
-import { SectionTitle, useAgentName } from './parts';
+import { PaperRow, SectionHeading, useAgentName } from './parts';
 
 export interface TaskAttachmentsProps {
   task: KanbanTask;
@@ -284,21 +283,23 @@ export function TaskAttachments({
   const textMax = Math.max(180, height * 0.52);
 
   return (
-    <View style={{ gap: 8 }}>
-      <View style={{ paddingHorizontal: 2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <SectionTitle style={{ paddingHorizontal: 0, flex: 1 }}>添付ファイル</SectionTitle>
-        {canWrite ? (
-          <PillButton label="追加" icon="plus" onCard disabled={uploading !== null}
-            accessibilityLabel="添付ファイルを追加"
-            onPress={() => { setError(null); setMenuOpen(true); }} />
-        ) : null}
-      </View>
+    <View>
+      <SectionHeading
+        title={`添付 ${attachments.length}`}
+        action={canWrite ? '追加' : undefined}
+        actionIcon="plus"
+        onAction={canWrite ? () => { setError(null); setMenuOpen(true); } : undefined}
+      />
 
-      {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
+      {error ? (
+        <View style={{ marginTop: 10 }}>
+          <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} />
+        </View>
+      ) : null}
 
       {uploading ? (
         <View accessible accessibilityLabel={`${uploading}をアップロードしています`}
-          style={{ minHeight: 52, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          style={{ marginTop: 10, minHeight: 48, paddingHorizontal: 14, borderRadius: 16, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Spinner size={16} />
           <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg }}>
             アップロード中… {uploading}
@@ -307,75 +308,68 @@ export function TaskAttachments({
       ) : null}
 
       {attachments.length ? (
-        <Card>
+        <View style={{ paddingTop: 4 }}>
           {attachments.map((att, index) => {
             const kind = attachmentPreviewKind(att.filename, att.content_type);
             const meta = metaOf(att, nameOf);
             const busy = openingId === att.id;
             return (
-              <View key={att.id}>
-                {index > 0 ? <Separator left={16} /> : null}
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <PressableRow
-                    accessibilityLabel={`${att.filename}を開く、${meta.all}`}
-                    disabled={openingId !== null}
-                    onPress={() => void openAttachment(att)}
-                    style={{ flex: 1, minHeight: 60, paddingLeft: 14, paddingRight: 4, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    {busy ? <Spinner size={18} /> : (
-                      <AppIcon name={kind === 'image' ? 'image' : 'paperclip'} size={20} strokeWidth={2} color={theme.fg2} />
-                    )}
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('500'), lineHeight: 21, color: theme.fg }}>
-                        {att.filename}
-                      </Text>
-                      {meta.file ? (
-                        <Text numberOfLines={1} style={{ fontSize: 12, ...fontStyle('400'), lineHeight: 17, color: theme.fg2 }}>
-                          {meta.file}
-                        </Text>
-                      ) : null}
-                      {meta.by ? (
-                        <Text numberOfLines={1} style={{ fontSize: 12, ...fontStyle('400'), lineHeight: 17, color: theme.fg2 }}>
-                          {meta.by}
-                        </Text>
-                      ) : null}
+              <View key={att.id} style={{
+                flexDirection: 'row', alignItems: 'center',
+                borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.line,
+              }}>
+                <PressableRow
+                  accessibilityLabel={`${att.filename}を開く、${meta.all}`}
+                  disabled={openingId !== null}
+                  onPress={() => void openAttachment(att)}
+                  style={{ flex: 1, minHeight: 60, paddingVertical: 9, paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  {busy ? <Spinner size={18} /> : (
+                    <View style={{ width: 24, alignItems: 'center', justifyContent: 'center' }}>
+                      <AppIcon name={kind === 'image' ? 'image' : 'paperclip'} size={21} strokeWidth={2} color={theme.fg2} />
                     </View>
-                  </PressableRow>
-                  {canWrite ? (
-                    <Tap accessibilityLabel={`${att.filename}を削除`} accessibilityState={{ disabled: deleting || uploading !== null }}
-                      disabled={deleting || uploading !== null} onPress={() => setDeleteAsk(att)}
-                      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                      <AppIcon name="trash-2" size={18} strokeWidth={2} color={theme.fg2} />
-                    </Tap>
-                  ) : null}
-                </View>
+                  )}
+                  <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                    <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>
+                      {att.filename}
+                    </Text>
+                    {meta.file ? (
+                      <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
+                        {meta.file}
+                      </Text>
+                    ) : null}
+                    {meta.by ? (
+                      <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 }}>
+                        {meta.by}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={{ opacity: 0.5 }}>
+                    <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+                  </View>
+                </PressableRow>
+                {canWrite ? (
+                  <Tap accessibilityLabel={`${att.filename}を削除`} accessibilityState={{ disabled: deleting || uploading !== null }}
+                    disabled={deleting || uploading !== null} onPress={() => setDeleteAsk(att)}
+                    style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                    <AppIcon name="trash-2" size={18} strokeWidth={2} color={theme.fg2} />
+                  </Tap>
+                ) : null}
               </View>
             );
           })}
-        </Card>
+        </View>
       ) : (
-        <Text style={{ paddingHorizontal: 4, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>
+        <Text style={{ paddingHorizontal: 2, paddingTop: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
           添付ファイルはありません。
         </Text>
       )}
 
       <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)} title="添付を追加">
-        <View style={{ padding: 4, borderRadius: 18, backgroundColor: theme.fill }}>
-          <PressableRow accessibilityLabel="画像を選ぶ" haptic="selection" onPress={() => void chooseSource('image')}
-            style={{ minHeight: 60, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <AppIcon name="image" size={20} strokeWidth={2} color={theme.fg2} />
-            <View style={{ flex: 1, gap: 1 }}>
-              <Text style={{ fontSize: 15, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>画像を選ぶ</Text>
-              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>端末の写真から選びます</Text>
-            </View>
-          </PressableRow>
-          <PressableRow accessibilityLabel="ファイルを選ぶ" haptic="selection" onPress={() => void chooseSource('file')}
-            style={{ minHeight: 60, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <AppIcon name="paperclip" size={20} strokeWidth={2} color={theme.fg2} />
-            <View style={{ flex: 1, gap: 1 }}>
-              <Text style={{ fontSize: 15, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>ファイルを選ぶ</Text>
-              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>書類やテキストなどを選びます</Text>
-            </View>
-          </PressableRow>
+        <View style={{ paddingTop: 4 }}>
+          <PaperRow first icon="image" title="画像を選ぶ" subtitle="端末の写真から選びます"
+            accessibilityLabel="画像を選ぶ" onPress={() => void chooseSource('image')} />
+          <PaperRow icon="paperclip" title="ファイルを選ぶ" subtitle="書類やテキストなどを選びます"
+            accessibilityLabel="ファイルを選ぶ" onPress={() => void chooseSource('file')} />
         </View>
       </BottomSheet>
 
@@ -383,17 +377,17 @@ export function TaskAttachments({
         onClose={() => { if (!fileBusy) { setFileSheet(null); setFileError(null); } }}>
         {fileSheet ? (
           <View style={{ gap: 10, paddingTop: 4 }}>
-            <View style={{ padding: 12, borderRadius: 16, backgroundColor: theme.fill2, gap: 2 }}>
-              <Text numberOfLines={2} style={{ fontSize: 15, ...fontStyle('500'), lineHeight: 22, color: theme.fg }}>
+            <View style={{ paddingVertical: 4, gap: 3 }}>
+              <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>
                 {fileSheet.filename}
               </Text>
               {fileMeta.file ? (
-                <Text numberOfLines={2} style={{ fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>
+                <Text numberOfLines={2} style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>
                   {fileMeta.file}
                 </Text>
               ) : null}
               {fileMeta.by ? (
-                <Text numberOfLines={2} style={{ fontSize: 12.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>
+                <Text numberOfLines={2} style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>
                   {fileMeta.by}
                 </Text>
               ) : null}
@@ -416,9 +410,11 @@ export function TaskAttachments({
           <View style={{ gap: 10, paddingTop: 4 }}>
             <ScrollView style={{ maxHeight: textMax }} showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingVertical: 4 }}>
-              <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}>
-                {textView.text}
-              </Text>
+              <View style={{ borderRadius: 16, backgroundColor: theme.codebg, padding: 12 }}>
+                <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}>
+                  {textView.text}
+                </Text>
+              </View>
             </ScrollView>
             {textView.truncated ? <Note icon="info">長いファイルのため先頭のみ表示しています。</Note> : null}
             {textError ? <Notice tone="error" text={textError} /> : null}

@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import {
-  Card, ConfirmDialog, PillButton, Spinner, type IconName,
+  ConfirmDialog, Spinner, type IconName,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type {
@@ -18,7 +18,7 @@ import {
   decomposeSuccessMessage, latestRunningRun, runningRunById, taskExecutionActions,
   type KanbanExecutionAction,
 } from './kanban-phase3-logic';
-import { SectionTitle, useAgentName } from './parts';
+import { PaperRow, useAgentName } from './parts';
 import { TaskReassignSheet } from './TaskReassignSheet';
 
 export interface TaskExecutionControlsProps {
@@ -49,7 +49,7 @@ export function TaskExecutionControls({
 }: TaskExecutionControlsProps) {
   const { theme } = useTheme();
   const nameOf = useAgentName();
-  const actions = readOnly ? [] : taskExecutionActions(task, runs);
+  const actions = readOnly || task.status === workflow.archived ? [] : taskExecutionActions(task, runs);
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
   const [terminateRunId, setTerminateRunId] = useState<number | null>(null);
   const [busyAction, setBusyAction] = useState<KanbanExecutionAction | null>(null);
@@ -78,16 +78,19 @@ export function TaskExecutionControls({
     busyRef.current = false;
   }, [task.id]);
 
+  // Sync may revoke the action while its confirm dialog is on screen.
+  const confirmAllowed = confirm !== null && actions.includes(confirm);
+  const reassignAllowed = actions.includes('reassign');
   useEffect(() => {
-    if (readOnly) {
+    if (!confirmAllowed) {
       setConfirm(null);
       setTerminateRunId(null);
-      setReassignOpen(false);
     }
-  }, [readOnly]);
+    if (!reassignAllowed) setReassignOpen(false);
+  }, [confirmAllowed, reassignAllowed]);
 
   const execute = async (action: ConfirmAction) => {
-    if (readOnly || busyRef.current) return;
+    if (!actions.includes(action) || busyRef.current) return;
     const pinnedRunId = terminateRunId;
     setConfirm(null);
     setTerminateRunId(null);
@@ -133,7 +136,7 @@ export function TaskExecutionControls({
     }
   };
 
-  if (readOnly || !actions.length) return null;
+  if (readOnly) return null;
 
   const confirmCopy = confirm === 'terminate'
     ? {
@@ -163,61 +166,75 @@ export function TaskExecutionControls({
           confirmIcon: 'sparkles' as IconName,
         };
 
+  const rows: { action: KanbanExecutionAction; title: string; subtitle: string; icon: IconName; danger?: boolean }[] = [
+    { action: 'specify', title: '仕様化', subtitle: '補助モデルが説明を仕様に整えます', icon: 'sparkles' },
+    { action: 'decompose', title: 'タスク分解', subtitle: '子タスクに分け、このタスクは完了を待ちます', icon: 'layout-grid-circles' },
+    { action: 'reassign', title: '再割当', subtitle: '担当を変更して最初から実行します', icon: 'user-round' },
+    { action: 'reclaim', title: '実行権回収', subtitle: '停止したワーカーから回収します', icon: 'refresh-cw' },
+    { action: 'terminate', title: '実行停止', subtitle: '実行を止めて、タスクをキューに戻します', icon: 'square', danger: true },
+  ];
+
+  const press = (action: KanbanExecutionAction) => {
+    if (!actions.includes(action) || busyAction !== null) return;
+    if (action === 'reassign') {
+      setError(null);
+      setReassignOpen(true);
+    } else if (action === 'terminate') {
+      const run = latestRunningRun(runs);
+      if (!run) {
+        setError('実行中のランが見つかりませんでした。再読み込みしてください。');
+        return;
+      }
+      setError(null);
+      setTerminateRunId(run.id);
+      setConfirm('terminate');
+    } else {
+      setError(null);
+      setConfirm(action);
+    }
+  };
+
   return (
-    <View style={{ gap: 8 }}>
-      <SectionTitle style={{ paddingHorizontal: 2 }}>実行操作</SectionTitle>
-      <Card>
-        <View style={{ padding: 12, gap: 10 }}>
-          {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 2 }}>
-            {actions.map((action) => {
-              const meta = ACTION_META[action];
-              const busy = busyAction === action;
-              return (
-                <PillButton
-                  key={action}
-                  label={busy ? meta.busyLabel : meta.label}
-                  icon={busy ? undefined : meta.icon}
-                  leading={busy ? <Spinner size={14} /> : undefined}
-                  disabled={busyAction !== null}
-                  onCard
-                  onPress={() => {
-                    if (action === 'reassign') {
-                      setError(null);
-                      setReassignOpen(true);
-                    } else if (action === 'terminate') {
-                      const run = latestRunningRun(runs);
-                      if (!run) {
-                        setError('実行中のランが見つかりませんでした。再読み込みしてください。');
-                        return;
-                      }
-                      setError(null);
-                      setTerminateRunId(run.id);
-                      setConfirm('terminate');
-                    } else {
-                      setError(null);
-                      setConfirm(action);
-                    }
-                  }}
-                />
-              );
-            })}
-          </View>
-          {task.status === 'running' ? (
-            <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-              実行権の回収・停止はディスパッチャに反映され、タスクはキューに戻ります。
-            </Text>
-          ) : null}
-          {task.status === 'triage' ? (
-            <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-              仕様化とタスク分解は補助モデルを呼び出します。
-            </Text>
-          ) : null}
+    <View>
+      {error ? (
+        <View style={{ marginBottom: 10 }}>
+          <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} />
         </View>
-      </Card>
+      ) : null}
+      <View style={{ paddingTop: 2 }}>
+        {rows.map((row, index) => {
+          const enabled = actions.includes(row.action);
+          const busy = busyAction === row.action;
+          return (
+            <PaperRow
+              key={row.action}
+              first={index === 0}
+              icon={busy ? undefined : row.icon}
+              leading={busy ? <Spinner size={16} /> : undefined}
+              title={busy ? ACTION_META[row.action].busyLabel : row.title}
+              subtitle={row.subtitle}
+              danger={row.danger}
+              disabled={!enabled || busyAction !== null}
+              accessibilityLabel={`${row.title}${enabled ? '' : '、現在は使えません'}、${row.subtitle}`}
+              chevron={enabled}
+              onPress={() => press(row.action)}
+            />
+          );
+        })}
+      </View>
+      {task.status === 'running' ? (
+        <Text style={{ paddingHorizontal: 2, paddingTop: 10, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+          実行権の回収・停止はディスパッチャに反映され、タスクはキューに戻ります。
+        </Text>
+      ) : null}
+      {task.status === 'triage' ? (
+        <Text style={{ paddingHorizontal: 2, paddingTop: 10, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+          仕様化とタスク分解は補助モデルを呼び出します。
+        </Text>
+      ) : null}
 
       <ConfirmDialog
-        visible={confirm !== null}
+        visible={confirmAllowed}
         title={confirmCopy.title}
         body={confirmCopy.body}
         confirmLabel={confirmCopy.confirmLabel}
@@ -227,7 +244,7 @@ export function TaskExecutionControls({
       />
 
       <TaskReassignSheet
-        visible={reassignOpen}
+        visible={reassignOpen && reassignAllowed}
         target={{ id: task.id, title: task.title, assignee: task.assignee, status: task.status }}
         profiles={profiles}
         assignees={assignees}

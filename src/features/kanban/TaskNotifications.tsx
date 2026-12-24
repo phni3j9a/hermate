@@ -5,7 +5,7 @@
 // state with disabled switches. No home channels -> setup guidance.
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { AppIcon, AppSwitch, Card, Separator, Spinner } from '../../components';
+import { AppIcon, Spinner } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanHomeChannel } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -15,7 +15,7 @@ import {
   canToggleSubscription, homeChannelTarget, kanbanPhase4Capabilities, planSubscriptionToggle, platformLabel,
   withChannelSubscription,
 } from './kanban-phase4-logic';
-import { SectionTitle } from './parts';
+import { ToggleRow } from './parts';
 
 export interface TaskNotificationsProps {
   taskId: string;
@@ -89,78 +89,59 @@ export function TaskNotifications({ taskId, api, readOnly, onToast }: TaskNotifi
   };
 
   return (
-    <View style={{ gap: 8 }}>
-      <SectionTitle style={{ paddingHorizontal: 2 }}>完了通知（ホームチャネル）</SectionTitle>
+    <View style={{ gap: 10, paddingTop: 2 }}>
       {actionError ? (
         <Notice tone="error" text={actionError} action="閉じる" onAction={() => setActionError(null)} />
       ) : null}
       {loading ? (
-        <Card>
-          <View accessible accessibilityLabel="通知先を読み込んでいます"
-            style={{ paddingVertical: 20, alignItems: 'center', justifyContent: 'center' }}>
-            <Spinner size={20} />
-          </View>
-        </Card>
+        <View accessible accessibilityLabel="通知先を読み込んでいます"
+          style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Spinner size={18} />
+          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>通知先を読み込んでいます</Text>
+        </View>
       ) : loadError ? (
-        <Card>
-          <View style={{ padding: 12 }}>
-            <Notice tone="error" text={loadError} action="再試行" onAction={() => setReloadTick((tick) => tick + 1)} />
-          </View>
-        </Card>
+        <Notice tone="error" text={loadError} action="再試行" onAction={() => setReloadTick((tick) => tick + 1)} />
       ) : !channels.length ? (
-        <Card>
-          <View style={{ padding: 12, gap: 6 }}>
-            <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg }}>
-              ホームチャネルが設定されていません
-            </Text>
-            <Text style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-              {'Telegram や Discord などのメッセンジャーから /sethome を実行するか、config.yaml の gateway.platforms.<platform>.home_channel を設定すると、このタスクの完了・ブロック・停止をホームチャネルへ通知できます。'}
-            </Text>
-          </View>
-        </Card>
+        <View style={{ gap: 4, paddingHorizontal: 2 }}>
+          <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
+            ホームチャネルが設定されていません
+          </Text>
+          <Text style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>
+            {'Telegram や Discord などのメッセンジャーから /sethome を実行するか、config.yaml の gateway.platforms.<platform>.home_channel を設定すると、このタスクの完了・ブロック・停止をホームチャネルへ通知できます。'}
+          </Text>
+        </View>
       ) : (
-        <Card>
+        <>
           {channels.map((channel, index) => {
             const busy = pending[channel.platform] === true;
             return (
-              <View key={channel.platform}>
-                {index > 0 ? <Separator left={12} /> : null}
-                <View style={{ minHeight: 58, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <ToggleRow
+                key={channel.platform}
+                first={index === 0}
+                busy={busy}
+                leading={(
                   <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
                     <AppIcon name={channel.subscribed ? 'bell-ring' : 'bell-off'} size={17} strokeWidth={2.1}
                       color={channel.subscribed ? theme.fg : theme.fg2} />
                   </View>
-                  <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>
-                      {platformLabel(channel.platform)}
-                    </Text>
-                    <Text numberOfLines={2} style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                      {homeChannelTarget(channel) || channel.platform}
-                    </Text>
-                  </View>
-                  {busy ? <Spinner size={14} /> : null}
-                  <AppSwitch
-                    label={`${platformLabel(channel.platform)} の完了通知`}
-                    value={channel.subscribed === true}
-                    disabled={readOnly || busy}
-                    onValueChange={(next) => void toggle(channel, next)}
-                  />
-                </View>
-              </View>
+                )}
+                title={platformLabel(channel.platform)}
+                subtitle={homeChannelTarget(channel) || channel.platform}
+                value={channel.subscribed === true}
+                disabled={readOnly || busy}
+                onValueChange={(next) => void toggle(channel, next)}
+              />
             );
           })}
-          <Separator left={12} />
-          <View style={{ paddingHorizontal: 14, paddingVertical: 10, gap: 4 }}>
-            <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-              オンのプラットフォームには、このタスクが完了・ブロック・停止したときにホームチャネルへ通知が届きます。
+          <Text style={{ paddingHorizontal: 2, paddingTop: 4, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+            オンのプラットフォームには、このタスクが完了・ブロック・停止したときにホームチャネルへ通知が届きます。
+          </Text>
+          {readOnly ? (
+            <Text style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
+              テストモード中は通知の購読を変更できません。現在の購読状態のみ表示しています。
             </Text>
-            {readOnly ? (
-              <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
-                テストモード中は通知の購読を変更できません。現在の購読状態のみ表示しています。
-              </Text>
-            ) : null}
-          </View>
-        </Card>
+          ) : null}
+        </>
       )}
     </View>
   );

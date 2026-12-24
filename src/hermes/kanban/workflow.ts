@@ -59,7 +59,7 @@ export function normalizeWorkflow(raw: unknown): KanbanWorkflow {
       drag_target: c.drag_target !== false,
     });
   }
-  const manual: Record<string, string[]> = {};
+  const manual: Record<string, string[]> = Object.create(null);
   if (record.manual && typeof record.manual === 'object' && !Array.isArray(record.manual)) {
     for (const [src, list] of Object.entries(record.manual as Record<string, unknown>)) {
       if (!Array.isArray(list)) continue;
@@ -78,15 +78,17 @@ export function isStage(workflow: KanbanWorkflow, key: string): boolean {
   return isKnownStage(workflow, key);
 }
 
-/** Destinations a person may pick from `from`, in board column order. */
+function manualMoves(workflow: KanbanWorkflow, from: string): string[] {
+  const moves = workflow.manual[from];
+  return Array.isArray(moves) ? moves : [];
+}
+
+/** Destinations a person may pick in board order. Archive is a separate action. */
 export function allowedTargets(workflow: KanbanWorkflow, from: string): string[] {
-  if (from === workflow.archived) {
-    const allowed = new Set((workflow.manual[from] ?? []).filter((key) => key !== RUNNING));
-    return workflow.columns.map((c) => c.key).filter((key) => allowed.has(key));
-  }
-  if (!isKnownStage(workflow, from)) return [];
-  const allowed = new Set(workflow.manual[from] ?? []);
-  return workflow.columns.map((c) => c.key).filter((key) => key !== RUNNING && allowed.has(key));
+  if (from !== workflow.archived && !isKnownStage(workflow, from)) return [];
+  const allowed = new Set(manualMoves(workflow, from));
+  return workflow.columns.map((c) => c.key).filter((key) =>
+    key !== from && key !== RUNNING && key !== workflow.archived && allowed.has(key));
 }
 
 /**
@@ -99,20 +101,20 @@ export function canMove(workflow: KanbanWorkflow, from: string, to: string): boo
   if (from !== workflow.archived && !isKnownStage(workflow, from)) return false;
   if (to === workflow.archived) return true;
   if (to === RUNNING || !isKnownStage(workflow, to)) return false;
-  return (workflow.manual[from] ?? []).includes(to);
+  return manualMoves(workflow, from).includes(to);
 }
 
 /** JA copy (the app is JA-only), from Hermes Desktop's kanban `ja` bundle. */
 export const STAGE_COPY: Record<string, { label: string; help: string }> = {
-  triage: { label: 'トリアージ', help: '生のアイデア — スペシファイアが仕様に整えます。' },
-  todo: { label: 'Todo', help: '依存関係の待ち、または未割り当て。' },
+  triage: { label: 'トリアージ', help: '仕様化を待っています。' },
+  todo: { label: 'Todo', help: '先行タスクの完了か、担当の決定を待っています。' },
   scheduled: { label: 'スケジュール', help: '予定時刻を待っています。' },
-  ready: { label: 'Ready', help: '依存関係が解決済み — プロフィールを割り当てるとディスパッチャが実行します。' },
-  running: { label: '実行中', help: 'ワーカーが取得済み — エージェントが作業中。ディスパッチャが設定します。' },
+  ready: { label: 'Ready', help: '担当が決まると、順番に開始します。' },
+  running: { label: '実行中', help: 'エージェントが作業中です。' },
   blocked: { label: 'ブロック', help: 'ワーカーが人間の入力を求めています。' },
-  review: { label: 'レビュー', help: 'レビューエージェントが作業を確認中。ディスパッチャが設定します。' },
-  done: { label: '完了', help: '完了。依存する子タスクが Ready になります。' },
-  archived: { label: 'アーカイブ', help: 'デフォルトのボード表示から非表示。' },
+  review: { label: 'レビュー', help: 'レビュー担当が確認中です。' },
+  done: { label: '完了', help: '作業が終わりました。' },
+  archived: { label: 'アーカイブ', help: '通常のボードには表示されません。' },
 };
 
 /**
@@ -127,7 +129,7 @@ export function canCommentAndRequeue(
 ): boolean {
   const from = (status ?? '').trim();
   if (!from || from === RUNNING) return false;
-  return (workflow.manual[from] ?? []).includes('ready');
+  return manualMoves(workflow, from).includes('ready');
 }
 
 /** Stage label: JA copy when known, else the `/workflow` label, else the key. */

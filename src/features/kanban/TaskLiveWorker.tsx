@@ -1,23 +1,31 @@
-// Live worker card for a running task: matched by `task_id` from
-// `GET /workers/active`, showing PID, profile, start time and heartbeat
-// freshness (2+ minutes without a heartbeat gets the amber stale warning).
+// Live worker block for a running task: child-progress beads, PID / profile /
+// start / heartbeat freshness from `GET /workers/active`, and the mock's warning
+// banner with an inline 実行権を回収 action when the heartbeat is 2+ minutes old.
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Card } from '../../components';
+import { faceColors, faceOf } from '../../components';
 import type { KanbanActiveWorker } from '../../hermes/kanban/types';
-import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
-import { MetaRow } from './detail-parts';
+import { fontStyle, useTheme } from '../../theme';
+import { useBot } from '../bots/use-bot';
 import { formatTaskTime } from './kanban-logic';
 import { heartbeatInfo } from './kanban-phase3-logic';
-import { SectionTitle, useAgentName, WarnCallout } from './parts';
+import { ActionBanner, ProgressBeads, useAgentName } from './parts';
 
 export interface TaskLiveWorkerCardProps {
   worker: KanbanActiveWorker | null;
   /** Override for tests; defaults to Date.now() each render. */
   nowMs?: number;
+  /** Task assignee (used for the beads colour when no worker profile is known). */
+  assignee?: string | null;
+  progress?: { done: number; total: number } | null;
+  readOnly?: boolean;
+  reclaimBusy?: boolean;
+  onReclaim?: () => void;
 }
 
-export function TaskLiveWorkerCard({ worker, nowMs }: TaskLiveWorkerCardProps) {
+export function TaskLiveWorkerCard({
+  worker, nowMs, assignee, progress, readOnly = false, reclaimBusy = false, onReclaim,
+}: TaskLiveWorkerCardProps) {
   const { theme } = useTheme();
   const nameOf = useAgentName();
   // Keep the freshness label (and stale warning) current without network polling.
@@ -28,36 +36,39 @@ export function TaskLiveWorkerCard({ worker, nowMs }: TaskLiveWorkerCardProps) {
     return () => clearInterval(timer);
   }, [worker]);
   void tick;
-  if (!worker) return null;
+
+  const colorName = worker ? (worker.profile || worker.task_assignee || assignee || '') : (assignee ?? '');
+  const bot = useBot(colorName);
+  if (!worker && !progress) return null;
   const effectiveNowMs = nowMs ?? Date.now();
-  const heartbeat = heartbeatInfo(worker.last_heartbeat_at, effectiveNowMs);
-  const started = worker.started_at ? formatTaskTime(worker.started_at) : '';
-  const profile = worker.profile || worker.task_assignee || '';
-  const pid = worker.worker_pid != null ? String(worker.worker_pid) : '—';
+  const heartbeat = worker ? heartbeatInfo(worker.last_heartbeat_at, effectiveNowMs) : null;
+  const started = worker?.started_at ? formatTaskTime(worker.started_at) : '';
+  const profile = worker ? (worker.profile || worker.task_assignee || '') : '';
+  const beadColor = colorName ? faceColors(faceOf(bot.face), theme, bot.meta.color).head : theme.fg;
+  const pid = worker?.worker_pid != null ? String(worker.worker_pid) : '不明';
+  const hbLabel = heartbeat ? heartbeat.label.replace(/^Heartbeat\s*/, '最後の心拍 ') : '';
 
   return (
-    <View style={{ gap: 8 }}>
-      <SectionTitle style={{ paddingHorizontal: 2 }}>実行中のワーカー</SectionTitle>
-      <Card>
-        <MetaRow first label="ワーカー PID">
-          <Text selectable style={{ ...TABULAR_NUMS, ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg }}>{pid}</Text>
-        </MetaRow>
-        <MetaRow label="プロファイル">
-          <Text style={{ ...fontStyle('500'), fontSize: 14, lineHeight: 21, color: theme.fg }}>
-            {profile ? nameOf(profile) : '不明'}
-          </Text>
-        </MetaRow>
-        <MetaRow label="開始" value={started || '不明'} />
-        <MetaRow label="Heartbeat">
-          <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: heartbeat.stale ? theme.red : theme.fg }}>
-            {heartbeat.label}
-          </Text>
-        </MetaRow>
-      </Card>
-      {heartbeat.stale ? (
-        <WarnCallout title="心拍が遅れています">
-          {`ワーカーから 2 分以上 Heartbeat が届いていません（${heartbeat.label}）。ワーカーが停止している可能性があります。`}
-        </WarnCallout>
+    <View style={{ gap: 10 }}>
+      {worker && heartbeat?.stale ? (
+        <ActionBanner tone="warn" icon="activity"
+          text="ワーカーから 2 分以上、心拍が届いていません。"
+          actionLabel={!readOnly && onReclaim ? '実行権を回収' : undefined}
+          actionBusy={reclaimBusy}
+          onAction={onReclaim}
+        />
+      ) : null}
+      {progress ? <ProgressBeads progress={progress} color={beadColor} /> : null}
+      {worker ? (
+        <Text selectable
+          style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 23, color: theme.fg2 }}>
+          {[
+            `ワーカー PID ${pid}`,
+            profile ? `プロファイル ${nameOf(profile)}` : '',
+            `開始 ${started || '不明'}`,
+            hbLabel,
+          ].filter(Boolean).join('・')}
+        </Text>
       ) : null}
     </View>
   );

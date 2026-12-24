@@ -1,10 +1,12 @@
-// Task detail comments: oldest-first Markdown list, composer and the
-// "comment & requeue" action (secondary, only when `canCommentAndRequeue`).
-// A requeue that fails after the comment was posted keeps a retry action.
-// Writes are hidden when the connection is read-only; reading stays available.
+// Task detail comments: oldest-first Markdown bubbles (agent comments on paper
+// with their face, other authors aligned right) plus the composer and the
+// "comment & requeue" action (only when `canCommentAndRequeue`). A requeue that
+// fails after the comment was posted keeps a retry action. Writes are hidden
+// when the connection is read-only; reading stays available.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
-import { Card, PrimaryButton, SecondaryButton, Separator } from '../../components';
+import { PrimaryButton, SecondaryButton } from '../../components';
+import { useProfiles } from '../../hermes/client-context';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanComment, KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
@@ -14,7 +16,7 @@ import {
   canCommentAndRequeue, describeKanbanFailure, formatTaskTime, requeueOutcomeMessage,
   requeueRetryBlockedReason, sortKanbanComments,
 } from './kanban-logic';
-import { PersonLabel, SectionTitle } from './parts';
+import { AssigneeFace, SectionHeading, useAgentName } from './parts';
 
 export interface TaskCommentsProps {
   task: KanbanTask;
@@ -25,19 +27,24 @@ export interface TaskCommentsProps {
   onChanged: () => Promise<void>;
   onWriteError: (error: unknown) => unknown;
   onToast: (message: string) => void;
+  inputRef: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
+  onComposerLayout: (y: number) => void;
 }
 
 type RequeueFailure = { message: string; retry?: () => Promise<KanbanTask> };
 
 export function TaskComments({
-  task, comments, workflow, readOnly, api, onChanged, onWriteError, onToast,
+  task, comments, workflow, readOnly, api, onChanged, onWriteError, onToast, inputRef, onComposerLayout,
 }: TaskCommentsProps) {
   const { theme } = useTheme();
+  const profiles = useProfiles();
+  const nameOf = useAgentName();
   const [body, setBody] = useState('');
   const [sending, setSending] = useState<'comment' | 'requeue' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [requeueFailure, setRequeueFailure] = useState<RequeueFailure | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [focused, setFocused] = useState(false);
   const busyRef = useRef(false);
 
   const taskId = task.id;
@@ -47,6 +54,7 @@ export function TaskComments({
     setError(null);
     setRequeueFailure(null);
     setRetrying(false);
+    setFocused(false);
     busyRef.current = false;
   }, [taskId]);
 
@@ -64,6 +72,13 @@ export function TaskComments({
     // and explain why the already-posted comment could not be requeued.
     setRequeueFailure({ message: retryBlocked });
   }, [requeueFailure, retryBlocked]);
+
+  const agentProfile = (author: string) => {
+    const raw = (author ?? '').trim();
+    if (!raw) return null;
+    return profiles.find((profile) =>
+      profile.name === raw || profile.display_name === raw) ?? null;
+  };
 
   const submitComment = async () => {
     if (!trimmed || busyRef.current || !canWrite) return;
@@ -146,86 +161,92 @@ export function TaskComments({
   };
 
   return (
-    <View style={{ gap: 8 }}>
-      <View style={{ paddingHorizontal: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <SectionTitle style={{ paddingHorizontal: 0 }}>コメント</SectionTitle>
-        <Text accessibilityLabel={`コメント ${sorted.length} 件`}
-          style={{ fontSize: 13, lineHeight: 20, color: theme.fg2, fontVariant: ['tabular-nums'] }}>
-          {sorted.length} 件
-        </Text>
-      </View>
-
+    <View style={{ paddingTop: 2 }}>
+      <SectionHeading title={`コメント ${sorted.length}`} />
       {sorted.length ? (
-        <Card>
-          {sorted.map((comment, index) => (
-            <View key={comment.id}>
-              {index > 0 ? <Separator left={12} /> : null}
-              <View style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 6 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <PersonLabel name={comment.author} unassigned="不明" size={18}
-                    textStyle={{ fontSize: 13.5, lineHeight: 19, color: theme.fg, ...fontStyle('600') }}
-                    style={{ flexShrink: 1 }} />
-                  <View style={{ flex: 1 }} />
-                  <Text style={{ fontSize: 12, lineHeight: 17, color: theme.fg2, fontVariant: ['tabular-nums'] }}>
-                    {formatTaskTime(comment.created_at)}
-                  </Text>
+        <View style={{ gap: 12, paddingTop: 6 }}>
+          {sorted.map((comment) => {
+            const profile = agentProfile(comment.author);
+            const display = profile ? nameOf(profile.name) : (comment.author ?? '').trim();
+            const time = formatTaskTime(comment.created_at);
+            return (
+              <View key={comment.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                {profile ? <AssigneeFace name={profile.name} size={32} /> : null}
+                <View style={{ flex: 1, minWidth: 0, alignItems: profile ? 'flex-start' : 'flex-end', gap: 3 }}>
+                  <View style={{
+                    maxWidth: profile ? '94%' : '86%', paddingHorizontal: 14, paddingVertical: 10,
+                    borderRadius: 20, backgroundColor: theme.fill,
+                    ...(profile ? { borderTopLeftRadius: 6 } : { borderBottomRightRadius: 6 }),
+                  }}>
+                    <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2, marginBottom: 2 }}>
+                      {display || '投稿者不明'}
+                    </Text>
+                    <Markdown text={comment.body} variant="document" base={{ fontSize: 15, lineHeight: 24 }} />
+                  </View>
+                  {time ? (
+                    <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{time}</Text>
+                  ) : null}
                 </View>
-                <Markdown text={comment.body} variant="document" base={{ fontSize: 14, lineHeight: 22 }} />
               </View>
-            </View>
-          ))}
-        </Card>
+            );
+          })}
+        </View>
       ) : (
-        <Text style={{ paddingHorizontal: 4, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>
+        <Text style={{ paddingHorizontal: 2, paddingTop: 4, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
           コメントはまだありません。
         </Text>
       )}
 
       {canWrite ? (
-        <Card>
-          <View style={{ padding: 12, gap: 10 }}>
-            {requeueMessage ? (
-              <Notice tone="error" text={requeueMessage}
-                action={retryAllowed && !retrying ? '再試行' : undefined}
-                onAction={() => void retryRequeue()} />
-            ) : null}
-            {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
-            <View style={{ minHeight: 72, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16, backgroundColor: theme.fill2 }}>
-              <TextInput
-                multiline
-                value={body}
-                onChangeText={(value) => { setBody(value); if (error) setError(null); }}
-                editable={!busy}
-                placeholder="コメントを書く（Markdown 可）"
-                placeholderTextColor={theme.fg2}
-                accessibilityLabel="コメント"
-                cursorColor={theme.fg}
-                selectionColor={theme.badge}
-                style={{
-                  minHeight: 52, maxHeight: 180, padding: 0, textAlignVertical: 'top',
-                  ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg,
-                }}
-              />
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {showRequeue ? (
-                <SecondaryButton
-                  label={sending === 'requeue' ? '再キュー中…' : 'コメントして再キュー'}
-                  disabled={!trimmed || busy}
-                  onPress={() => void submitRequeue()}
-                  style={{ flex: 1, height: 48 }}
-                />
-              ) : null}
-              <PrimaryButton
-                label="送信"
-                busy={sending === 'comment'}
-                disabled={!trimmed || busy}
-                onPress={() => void submitComment()}
-                style={{ flex: 1, height: 48 }}
-              />
-            </View>
+        <View onLayout={(e) => onComposerLayout(e.nativeEvent.layout.y)} style={{ gap: 10, paddingTop: 14 }}>
+          {requeueMessage ? (
+            <Notice tone="error" text={requeueMessage}
+              action={retryAllowed && !retrying ? '再試行' : undefined}
+              onAction={() => void retryRequeue()} />
+          ) : null}
+          {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
+          <View style={{
+            minHeight: 76, paddingHorizontal: 16, paddingVertical: 13, borderRadius: 18, backgroundColor: theme.fill,
+            ...(focused ? { boxShadow: `0 0 0 2.5px ${theme.fg}` } : null),
+          }}>
+            <TextInput
+              ref={inputRef}
+              multiline
+              value={body}
+              onChangeText={(value) => { setBody(value); if (error) setError(null); }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              editable={!busy}
+              placeholder="コメントを書く（Markdown 可）"
+              placeholderTextColor={theme.fg2}
+              accessibilityLabel="コメント"
+              cursorColor={theme.fg}
+              selectionColor={theme.badge}
+              style={{
+                minHeight: 50, maxHeight: 180, padding: 0, textAlignVertical: 'top',
+                ...fontStyle('400'), fontSize: 16, lineHeight: 24, color: theme.fg,
+              }}
+            />
           </View>
-        </Card>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {showRequeue ? (
+              <SecondaryButton
+                label={sending === 'requeue' ? '再開中…' : 'コメントして再開'}
+                disabled={!trimmed || busy}
+                onPress={() => void submitRequeue()}
+                style={{ flex: 1.6, height: 48 }}
+              />
+            ) : null}
+            <PrimaryButton
+              label="送信"
+              icon="send"
+              busy={sending === 'comment'}
+              disabled={!trimmed || busy}
+              onPress={() => void submitComment()}
+              style={{ flex: 1, height: 48, borderRadius: 24 }}
+            />
+          </View>
+        </View>
       ) : null}
     </View>
   );

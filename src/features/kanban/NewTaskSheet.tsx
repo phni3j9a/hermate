@@ -5,9 +5,9 @@
 // goal mode + max turns, max runtime). One idempotency key per open; a follow-up
 // PATCH failure keeps the created card and offers retry via result.retry().
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, FieldNote, PillButton, PressableRow, PrimaryButton, SecondaryButton, SegmentedControl,
+  AppIcon, FieldNote, PillButton, PressableRow, PrimaryButton, SecondaryButton, SegmentedControl,
   Spinner, Tap, useKeyboardHeight,
 } from '../../components';
 import type { KanbanCreateResult, NewKanbanTaskInput } from '../../hermes/kanban/kanban-api';
@@ -15,7 +15,7 @@ import type {
   KanbanAssignee, KanbanBoardMeta, KanbanModelProvider, KanbanOrchestration, KanbanProfile, KanbanTask,
   KanbanTaskEstimate, KanbanWorkflow,
 } from '../../hermes/kanban/types';
-import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
+import { stageHelp, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
 import { Field, Note, Notice } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
@@ -25,10 +25,14 @@ import {
 } from './kanban-logic';
 import { estimateFailureMessage, formatEstimateSummary } from './kanban-phase3-logic';
 import {
-  AssigneeFace, BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, useAgentName, WarnCallout,
+  AssigneeFace, BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, ToggleRow,
+  useAgentName, WarnCallout,
 } from './parts';
 
 const WORKSPACE_KINDS = ['scratch', 'worktree', 'dir'] as const;
+const WORKSPACE_LABELS: Record<(typeof WORKSPACE_KINDS)[number], string> = {
+  scratch: 'スクラッチ', worktree: 'ワークツリー', dir: 'ディレクトリ',
+};
 
 type FieldError = { field: 'schedule' | 'done' | 'turns' | 'runtime' | 'model'; message: string };
 
@@ -335,31 +339,22 @@ export function NewTaskSheet({
       {pendingView ?? (
         <>
           <ScrollView style={{ maxHeight: scrollMax }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <View style={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}>
+            <View style={{ gap: 14, paddingTop: 4, paddingBottom: 8 }}>
               <Field flat label="タイトル" value={title} onChangeText={setTitle} autoFocus
                 placeholder={stage === 'triage' ? '大まかなアイデア — スペシファイアが具体化します' : 'タイトル'} />
 
               <BriefField value={brief} onChangeText={setBrief} label="説明（任意）"
                 placeholder="やることを書いておくと、エージェントが理解しやすくなります" />
 
-              <View style={{ gap: 8 }}>
+              <View style={{ gap: 6 }}>
                 <SectionTitle>作成先のステージ</SectionTitle>
-                <View accessibilityRole="radiogroup" accessibilityLabel="作成先のステージ" style={{ flexDirection: 'row', flexWrap: 'wrap', margin: -4 }}>
-                  {stages.map((key) => {
-                    const on = stage === key;
-                    return (
-                      <View key={key} style={{ width: '50%', padding: 4 }}>
-                        <Tap haptic="selection" accessibilityRole="radio" accessibilityState={{ checked: on }}
-                          accessibilityLabel={`${stageLabel(key, workflow)}、${stageHelp(key)}`}
-                          onPress={() => { setStage(key); setFieldError(null); }}
-                          style={{ height: 44, borderRadius: 14, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: theme.fill2 }}>
-                          {on ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 14, backgroundColor: theme.inv }]} /> : null}
-                          <Text style={{ fontSize: 13, lineHeight: 18, color: on ? theme.invfg2 : theme.fg2 }}>{stageIcon(key, workflow)}</Text>
-                          <Text numberOfLines={1} style={{ fontSize: 13.5, ...fontStyle('600'), lineHeight: 18, color: on ? theme.invfg : theme.fg }}>{stageLabel(key, workflow)}</Text>
-                        </Tap>
-                      </View>
-                    );
-                  })}
+                <View accessibilityRole="radiogroup" accessibilityLabel="作成先のステージ"
+                  style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
+                  {stages.map((key) => (
+                    <OptionChip key={key} label={stageLabel(key, workflow)} on={stage === key}
+                      accessibilityLabel={`${stageLabel(key, workflow)}、${stageHelp(key)}`}
+                      onPress={() => { setStage(key); setFieldError(null); }} />
+                  ))}
                 </View>
                 {stageHelp(stage) ? <Note icon="info">{stageHelp(stage)}</Note> : null}
                 {readyWarning}
@@ -367,223 +362,230 @@ export function NewTaskSheet({
                 {todoPromotion}
               </View>
 
-              <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <View style={{ flex: 1, gap: 1 }}>
-                  <Text style={label}>自動で割り当て</Text>
-                  <Text style={sub}>{autoAssign ? `「${nameOf(defaultAgent)}」に割り当てます` : '担当を選んでください'}</Text>
-                </View>
-                <AppSwitch label="自動で割り当て" value={autoAssign} onValueChange={setAutoAssign} />
+              <View style={{ gap: 4 }}>
+                <ToggleRow
+                  first
+                  title="自動で割り当て"
+                  subtitle={autoAssign ? `「${nameOf(defaultAgent)}」に割り当てます` : '担当を選んでください'}
+                  value={autoAssign}
+                  onValueChange={setAutoAssign}
+                />
+                {!autoAssign ? (
+                  <View accessibilityRole="radiogroup" accessibilityLabel="担当">
+                    <ChoiceRow first title="未割当" subtitle="Ready では既定の担当が割り当てられる場合があります" selected={assignee === ''}
+                      leading={<View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
+                        <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
+                      </View>}
+                      onPress={() => setAssignee('')} />
+                    {agentNames.map((name) => {
+                      const display = nameOf(name);
+                      return (
+                        <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
+                          leading={<AssigneeFace name={name} size={28} />} selected={assignee === name}
+                          accessibilityLabel={`担当: ${display}`} onPress={() => setAssignee(name)} />
+                      );
+                    })}
+                  </View>
+                ) : null}
               </View>
-              {!autoAssign ? (
-                <View accessibilityRole="radiogroup" accessibilityLabel="担当"
-                  style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-                  <ChoiceRow title="未割当" subtitle="Ready では既定の担当が割り当てられる場合があります" selected={assignee === ''}
-                    leading={<View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.fill2, alignItems: 'center', justifyContent: 'center' }}>
-                      <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
-                    </View>}
-                    onPress={() => setAssignee('')} />
-                  {agentNames.map((name) => {
-                    const display = nameOf(name);
-                    return (
-                      <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                        leading={<AssigneeFace name={name} size={24} />} selected={assignee === name}
-                        accessibilityLabel={`担当: ${display}`} onPress={() => setAssignee(name)} />
-                    );
-                  })}
-                </View>
-              ) : null}
 
               {stage === 'scheduled' ? (
-                <>
+                <View style={{ gap: 8 }}>
                   <ScheduleInput value={scheduledText}
                     onChangeText={(v) => { setScheduledText(v); if (fieldError?.field === 'schedule') setFieldError(null); }}
                     error={fieldError?.field === 'schedule'} />
                   {fieldError?.field === 'schedule' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
-                </>
+                </View>
               ) : null}
 
               {stage === 'blocked' ? (
-                <Field flat label="ブロックする理由（任意）" value={blockReason} onChangeText={setBlockReason} placeholder="何を確認してほしいか" />
+                <BriefField label="ブロックする理由（任意）" value={blockReason} onChangeText={setBlockReason}
+                  placeholder="何を確認してほしいか" minHeight={72} />
               ) : null}
 
               {stage === 'done' ? (
-                <>
+                <View style={{ gap: 6 }}>
                   <BriefField label="完了メモ" value={completionNote}
                     onChangeText={(v) => { setCompletionNote(v); if (fieldError?.field === 'done') setFieldError(null); }}
                     placeholder="何をしたか・結果" minHeight={76} />
                   <Note icon="info">完了には結果または完了メモが必要です。</Note>
                   {fieldError?.field === 'done' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
-                </>
+                </View>
               ) : null}
 
-              <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingHorizontal: 12, paddingVertical: 8 }}>
-                <PriorityStepper value={priority} onChange={setPriority} />
-              </View>
+              <PriorityStepper value={priority} onChange={setPriority} />
 
               <Tap accessibilityRole="button" accessibilityLabel="詳細設定" accessibilityState={{ expanded: advanced }}
                 onPress={() => setAdvanced((v) => !v)}
-                style={{ height: 48, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={{ fontSize: 14, ...fontStyle('600'), lineHeight: 20, color: theme.fg }}>詳細設定</Text>
-                <View style={{ transform: [{ rotate: advanced ? '180deg' : '0deg' }] }}>
-                  <AppIcon name="chevron-down" size={18} strokeWidth={2.2} color={theme.fg2} />
+                style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, borderTopColor: theme.line }}>
+                <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>詳細設定</Text>
+                <View style={{ opacity: 0.6 }}>
+                  <AppIcon name={advanced ? 'chevron-down' : 'chevron-right'} size={18} strokeWidth={2.4} color={theme.fg2} />
                 </View>
               </Tap>
 
-              {advanced ? (
-                <View style={{ gap: 14 }}>
-                  <View style={{ gap: 6 }}>
-                    <SectionTitle>親タスク（完了するまでブロック）</SectionTitle>
-                    {parentOptions.length ? (
-                      <View style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 4 }}>
-                        {parentOptions.map((t) => {
-                          const on = parents.includes(t.id);
-                          return (
-                            <PressableRow key={t.id} haptic="selection" accessibilityRole="checkbox" accessibilityState={{ checked: on }}
-                              accessibilityLabel={`${t.title}、${stageLabel(t.status, workflow)}`}
-                              onPress={() => setParents((prev) => (on ? prev.filter((id) => id !== t.id) : [...prev, t.id]))}
-                              style={{ minHeight: 44, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                              <View style={{ width: 20, height: 20, borderRadius: 6, borderWidth: 2, borderColor: on ? theme.inv : theme.fg2, backgroundColor: on ? theme.inv : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                                {on ? <AppIcon name="check" size={13} strokeWidth={3} color={theme.invfg} /> : null}
-                              </View>
-                              <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, ...fontStyle('500'), lineHeight: 20, color: theme.fg }}>{t.title}</Text>
-                              <Text style={{ fontSize: 11.5, ...fontStyle('400'), lineHeight: 18, color: theme.fg2 }}>{stageLabel(t.status, workflow)}</Text>
-                            </PressableRow>
-                          );
-                        })}
-                      </View>
-                    ) : <Note icon="info">このボードにはほかのタスクがありません。</Note>}
-                  </View>
-
-                  <Field flat label="スキル（カンマ区切り）" value={skills} onChangeText={setSkills}
-                    placeholder="translation, github" autoCapitalize="none" autoCorrect={false} />
-
-                  <View style={{ gap: 8 }}>
-                    <SectionTitle>ワークスペース</SectionTitle>
-                    <SegmentedControl options={WORKSPACE_KINDS.map((value) => ({ value, label: value }))} value={workspaceKind}
-                      onChange={setWorkspaceKind} label="ワークスペースの種類" track="seg" />
-                    {workspaceKind !== 'scratch' ? (
-                      <Field flat label="ワークスペースのパス（任意）" value={workspacePath} onChangeText={setWorkspacePath}
-                        placeholder={boardMeta?.default_workdir || 'ボードの既定を継承'} autoCapitalize="none" autoCorrect={false} />
-                    ) : null}
-                    <Note icon="info">
-                      {workspaceKind === 'scratch' ? 'scratch は一時的な作業ディレクトリで実行します。'
-                        : boardMeta?.default_workdir ? `空欄にすると ${boardMeta.default_workdir} を継承します。`
-                          : '空欄にするとボードのプロジェクト既定に従います。'}
-                    </Note>
-                  </View>
-
-                  <View style={{ gap: 8 }}>
-                    <SectionTitle>モデル・思考深度（任意）</SectionTitle>
-                    {modelOptionsLoading && !modelOptions ? <Note icon="info">モデル一覧を読み込んでいます…</Note> : null}
-                    {modelOptionsError ? <Notice tone="error" text={modelOptionsError} action="再読み込み" onAction={() => loadOptionsRef.current()} /> : null}
-                    {modelOptions ? (
-                      <>
-                        <Text style={label}>プロバイダー</Text>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
-                          <OptionChip label="継承" on={providerOverride === ''}
-                            onPress={() => { setProviderOverride(''); if (fieldError?.field === 'model') setFieldError(null); }} />
-                          {modelOptions.map((p) => (
-                            <OptionChip key={p.slug} label={p.label} on={providerOverride === p.slug}
-                              onPress={() => {
-                                setProviderOverride(p.slug);
-                                if (modelOverride && !p.models.includes(modelOverride)) setModelOverride('');
-                                if (fieldError?.field === 'model') setFieldError(null);
-                              }} />
-                          ))}
-                        </View>
-                        <Text style={label}>モデル</Text>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
-                          <OptionChip label="継承" on={modelOverride === ''}
-                            onPress={() => { setModelOverride(''); setProviderOverride(''); if (fieldError?.field === 'model') setFieldError(null); }} />
-                          {modelChoices.map((m) => (
-                            <OptionChip key={m.key} label={m.label} on={modelOverride === m.model}
-                              onPress={() => {
-                                setModelOverride(m.model); setProviderOverride(m.provider);
-                                if (fieldError?.field === 'model') setFieldError(null);
-                              }} />
-                          ))}
-                        </View>
-                      </>
-                    ) : null}
-                    <Text style={label}>思考深度（Reasoning Effort）</Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 0 }}>
-                      <OptionChip label="継承" on={reasoningEffort === ''} onPress={() => setReasoningEffort('')} />
-                      {REASONING_EFFORT_OPTIONS.map((o) => (
-                        <OptionChip key={o.value} label={o.label} on={reasoningEffort === o.value}
-                          onPress={() => setReasoningEffort(o.value)} />
-                      ))}
+              <View style={{ display: advanced ? 'flex' : 'none', gap: 14, paddingBottom: 4 }}>
+                <View style={{ gap: 6 }}>
+                  <SectionTitle>先行タスク（完了するまでブロック）</SectionTitle>
+                  {parentOptions.length ? (
+                    <View>
+                      {parentOptions.map((t, index) => {
+                        const on = parents.includes(t.id);
+                        return (
+                          <PressableRow key={t.id} haptic="selection" accessibilityRole="checkbox" accessibilityState={{ checked: on }}
+                            accessibilityLabel={`${t.title}、${stageLabel(t.status, workflow)}`}
+                            onPress={() => setParents((prev) => (on ? prev.filter((id) => id !== t.id) : [...prev, t.id]))}
+                            style={{
+                              minHeight: 48, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10,
+                              borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.line,
+                            }}>
+                            <View style={{ width: 22, height: 22, borderRadius: 7, borderWidth: 2, borderColor: on ? theme.inv : theme.fg2, backgroundColor: on ? theme.inv : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                              {on ? <AppIcon name="check" size={14} strokeWidth={3} color={theme.invfg} /> : null}
+                            </View>
+                            <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{t.title}</Text>
+                            <Text style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{stageLabel(t.status, workflow)}</Text>
+                          </PressableRow>
+                        );
+                      })}
                     </View>
-                    <Note icon="info">未設定なら担当プロファイルの設定を使います。「オフ」は思考なし（none）です。</Note>
-                    {fieldError?.field === 'model' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
-                  </View>
+                  ) : <Text style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>このボードにはほかのタスクがありません。</Text>}
+                </View>
 
-                  <View style={{ borderRadius: 16, backgroundColor: theme.fill2, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <View style={{ flex: 1, gap: 1 }}>
-                      <Text style={label}>ゴールモード</Text>
-                      <Text style={sub}>ジャッジが完了と認めるまでワーカーが繰り返します</Text>
-                    </View>
-                    <AppSwitch label="ゴールモード" value={goalMode} onValueChange={setGoalMode} />
-                  </View>
-                  {goalMode ? (
+                <Field flat label="スキル（カンマ区切り）" value={skills} onChangeText={setSkills}
+                  placeholder="translation, github" autoCapitalize="none" autoCorrect={false} />
+
+                <View style={{ gap: 8 }}>
+                  <SectionTitle>ワークスペース</SectionTitle>
+                  <SegmentedControl
+                    options={WORKSPACE_KINDS.map((value) => ({ value, label: WORKSPACE_LABELS[value] }))}
+                    value={workspaceKind}
+                    onChange={setWorkspaceKind}
+                    label="ワークスペースの種類"
+                    track="seg"
+                    stretch
+                    compact
+                  />
+                  {workspaceKind !== 'scratch' ? (
+                    <Field flat label="ワークスペースのパス（任意）" value={workspacePath} onChangeText={setWorkspacePath}
+                      placeholder={boardMeta?.default_workdir || 'ボードの既定を継承'} autoCapitalize="none" autoCorrect={false} />
+                  ) : null}
+                  <Note icon="info">
+                    {workspaceKind === 'scratch' ? 'scratch は一時的な作業ディレクトリで実行します。'
+                      : boardMeta?.default_workdir ? `空欄にすると ${boardMeta.default_workdir} を継承します。`
+                        : '空欄にするとボードのプロジェクト既定に従います。'}
+                  </Note>
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <SectionTitle>モデル・思考の深さ（任意）</SectionTitle>
+                  {modelOptionsLoading && !modelOptions ? <Note icon="info">モデル一覧を読み込んでいます…</Note> : null}
+                  {modelOptionsError ? <Notice tone="error" text={modelOptionsError} action="再読み込み" onAction={() => loadOptionsRef.current()} /> : null}
+                  {modelOptions ? (
                     <>
-                      <Field flat label="最大ターン数（任意）" value={goalMaxTurns}
-                        onChangeText={(v) => { setGoalMaxTurns(v); if (fieldError?.field === 'turns') setFieldError(null); }}
-                        placeholder="自動" keyboardType="number-pad" error={fieldError?.field === 'turns'} />
-                      {fieldError?.field === 'turns' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
+                      <Text style={label}>プロバイダー</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
+                        <OptionChip label="継承" on={providerOverride === ''}
+                          onPress={() => { setProviderOverride(''); if (fieldError?.field === 'model') setFieldError(null); }} />
+                        {modelOptions.map((p) => (
+                          <OptionChip key={p.slug} label={p.label} on={providerOverride === p.slug}
+                            onPress={() => {
+                              setProviderOverride(p.slug);
+                              if (modelOverride && !p.models.includes(modelOverride)) setModelOverride('');
+                              if (fieldError?.field === 'model') setFieldError(null);
+                            }} />
+                        ))}
+                      </View>
+                      <Text style={label}>モデル</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
+                        <OptionChip label="継承" on={modelOverride === ''}
+                          onPress={() => { setModelOverride(''); setProviderOverride(''); if (fieldError?.field === 'model') setFieldError(null); }} />
+                        {modelChoices.map((m) => (
+                          <OptionChip key={m.key} label={m.label} on={modelOverride === m.model}
+                            onPress={() => {
+                              setModelOverride(m.model); setProviderOverride(m.provider);
+                              if (fieldError?.field === 'model') setFieldError(null);
+                            }} />
+                        ))}
+                      </View>
                     </>
                   ) : null}
-
-                  <Field flat label="最大実行時間（秒・任意）" value={maxRuntime}
-                    onChangeText={(v) => { setMaxRuntime(v); if (fieldError?.field === 'runtime') setFieldError(null); }}
-                    placeholder="既定" keyboardType="number-pad" error={fieldError?.field === 'runtime'} />
-                  {fieldError?.field === 'runtime' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
-
-                  {!readOnly ? (
-                    <View style={{ gap: 8 }}>
-                      <SectionTitle>規模の見積もり</SectionTitle>
-                      {estimate?.ok ? (
-                        <View style={{ borderRadius: 16, backgroundColor: theme.fill2, padding: 12, gap: 4 }}>
-                          <Text selectable style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 22, color: theme.fg }}>
-                            {formatEstimateSummary(estimate) || '概算'}
-                          </Text>
-                          {estimate.rationale ? (
-                            <Text selectable style={{ ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>
-                              {estimate.rationale}
-                            </Text>
-                          ) : null}
-                          <Text style={sub}>補助モデルによる概算（目安であり、請求ではありません）。</Text>
-                        </View>
-                      ) : null}
-                      {estimateError ? (
-                        <Notice tone="error" text={estimateError} action="閉じる" onAction={() => setEstimateError(null)} />
-                      ) : null}
-                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                        <PillButton
-                          label={estimateBusy ? '見積もり中…' : estimate?.ok ? '再見積もり' : '規模を見積もる'}
-                          icon={estimateBusy ? undefined : 'scale'}
-                          leading={estimateBusy ? <Spinner size={14} /> : undefined}
-                          disabled={!title.trim() || estimateBusy}
-                          onPress={() => void runEstimate()}
-                        />
-                        <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>
-                          補助モデルを呼び出します（目安であり、請求ではありません）。
-                        </Text>
-                      </View>
-                    </View>
-                  ) : null}
+                  <Text style={label}>思考の深さ</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, rowGap: 2 }}>
+                    <OptionChip label="継承" on={reasoningEffort === ''} onPress={() => setReasoningEffort('')} />
+                    {REASONING_EFFORT_OPTIONS.map((o) => (
+                      <OptionChip key={o.value} label={o.label} on={reasoningEffort === o.value}
+                        onPress={() => setReasoningEffort(o.value)} />
+                    ))}
+                  </View>
+                  <Note icon="info">未設定なら担当プロファイルの設定を使います。「オフ」は思考なし（none）です。</Note>
+                  {fieldError?.field === 'model' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
                 </View>
-              ) : null}
+
+                <ToggleRow
+                  first
+                  title="ゴールモード"
+                  subtitle="ジャッジが完了と認めるまでワーカーが繰り返します"
+                  value={goalMode}
+                  onValueChange={setGoalMode}
+                />
+                {goalMode ? (
+                  <>
+                    <Field flat label="最大ターン数（任意）" value={goalMaxTurns}
+                      onChangeText={(v) => { setGoalMaxTurns(v); if (fieldError?.field === 'turns') setFieldError(null); }}
+                      placeholder="自動" keyboardType="number-pad" error={fieldError?.field === 'turns'} />
+                    {fieldError?.field === 'turns' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
+                  </>
+                ) : null}
+
+                <Field flat label="最大実行時間（秒・任意）" value={maxRuntime}
+                  onChangeText={(v) => { setMaxRuntime(v); if (fieldError?.field === 'runtime') setFieldError(null); }}
+                  placeholder="既定" keyboardType="number-pad" error={fieldError?.field === 'runtime'} />
+                {fieldError?.field === 'runtime' ? <FieldNote alert>{fieldError.message}</FieldNote> : null}
+
+                {!readOnly ? (
+                  <View style={{ gap: 8 }}>
+                    <SectionTitle>規模の見積もり</SectionTitle>
+                    {estimate?.ok ? (
+                      <View style={{ borderRadius: 18, backgroundColor: theme.fill, paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
+                        <Text selectable style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 23, color: theme.fg }}>
+                          {formatEstimateSummary(estimate) || '概算'}
+                        </Text>
+                        {estimate.rationale ? (
+                          <Text selectable style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 21, color: theme.fg2 }}>
+                            {estimate.rationale}
+                          </Text>
+                        ) : null}
+                        <Text style={sub}>補助モデルによる概算（目安であり、請求ではありません）。</Text>
+                      </View>
+                    ) : null}
+                    {estimateError ? (
+                      <Notice tone="error" text={estimateError} action="閉じる" onAction={() => setEstimateError(null)} />
+                    ) : null}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <PillButton
+                        label={estimateBusy ? '見積もり中…' : estimate?.ok ? '再見積もり' : '規模を見積もる'}
+                        icon={estimateBusy ? undefined : 'scale'}
+                        leading={estimateBusy ? <Spinner size={14} /> : undefined}
+                        disabled={!title.trim() || estimateBusy}
+                        onPress={() => void runEstimate()}
+                      />
+                      <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>
+                        補助モデルを呼び出します（目安であり、請求ではありません）。
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
             </View>
           </ScrollView>
 
           <View style={{ marginTop: 12, gap: 8 }}>
             {error ? <Notice tone="error" text={error} /> : null}
             <PrimaryButton label={busy ? '作成中…' : 'タスクを作成'} icon="plus" busy={busy}
-              disabled={!canSubmit} onPress={() => void submit()} />
+              disabled={!canSubmit} onPress={() => void submit()} style={{ height: 52, borderRadius: 26 }} />
           </View>
         </>
       )}
     </KeyboardSheet>
   );
 }
-

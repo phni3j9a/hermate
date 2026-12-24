@@ -4,16 +4,17 @@
 // inline here and reassign opens the shared reassign sheet. Write actions are
 // hidden while read-only.
 import React, { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { ConfirmDialog } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type {
   KanbanAssignee, KanbanProfile, KanbanTask, KanbanWorkflow,
 } from '../../hermes/kanban/types';
+import { fontStyle, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
 import { DiagnosticList } from './DiagnosticList';
 import { describeKanbanFailure } from './kanban-logic';
-import { SectionTitle, useAgentName } from './parts';
+import { useAgentName } from './parts';
 import { TaskReassignSheet } from './TaskReassignSheet';
 
 export interface TaskDiagnosticsProps {
@@ -31,6 +32,7 @@ export interface TaskDiagnosticsProps {
 export function TaskDiagnostics({
   task, workflow, readOnly, api, profiles, assignees, onChanged, onWriteError, onToast,
 }: TaskDiagnosticsProps) {
+  const { theme } = useTheme();
   const nameOf = useAgentName();
   const diagnostics = task.diagnostics ?? [];
   const [actionError, setActionError] = useState<string | null>(null);
@@ -54,8 +56,6 @@ export function TaskDiagnostics({
     }
   }, [readOnly]);
 
-  if (!diagnostics.length) return null;
-
   const confirmReclaim = async () => {
     if (readOnly || reclaimBusyRef.current) return;
     setReclaimAsk(false);
@@ -76,20 +76,25 @@ export function TaskDiagnostics({
   };
 
   return (
-    <View style={{ gap: 8 }}>
-      <SectionTitle style={{ paddingHorizontal: 2 }}>{`診断・${diagnostics.length}`}</SectionTitle>
+    <View style={{ gap: 10 }}>
       {actionError ? (
         <Notice tone="error" text={actionError} action="閉じる" onAction={() => setActionError(null)} />
       ) : null}
-      <DiagnosticList
-        diagnostics={diagnostics}
-        readOnly={readOnly}
-        busy={reclaimBusy}
-        onActionStart={() => setActionError(null)}
-        onReclaim={() => setReclaimAsk(true)}
-        onReassign={() => setReassignOpen(true)}
-        onToast={onToast}
-      />
+      {diagnostics.length ? (
+        <DiagnosticList
+          diagnostics={diagnostics}
+          readOnly={readOnly}
+          busy={reclaimBusy}
+          onActionStart={() => setActionError(null)}
+          onReclaim={() => setReclaimAsk(true)}
+          onReassign={() => setReassignOpen(true)}
+          onToast={onToast}
+        />
+      ) : (
+        <Text style={{ paddingHorizontal: 2, ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          問題は見つかりませんでした。
+        </Text>
+      )}
 
       <ConfirmDialog
         visible={reclaimAsk && !readOnly}

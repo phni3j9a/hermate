@@ -1,16 +1,17 @@
-// Shared diagnostics cards: severity-toned items with recovery actions. Used
-// by the board diagnostics sheet and the task detail's diagnostics section so
-// tone, labels and action handling stay identical. Reclaim/reassign render only
-// while writable; comment/unblock/open-task actions become a single
-// 「タスクを開く」 button in read-only mode instead of looking like writes;
-// cli_hint rows copy their command.
+// Shared diagnostics cards (mock .dg): wash cards with a severity line, title,
+// detail and recovery pills on paper. Used by the board diagnostics sheet and
+// the task detail's diagnostics fold so tone, labels and action handling stay
+// identical. Reclaim/reassign render only while writable; comment/unblock/open-
+// task actions become a single 「タスクを開く」 button in read-only mode; cli_hint
+// rows copy their command.
 import * as Clipboard from 'expo-clipboard';
 import React from 'react';
 import { Text, View } from 'react-native';
-import { AppIcon, PillButton, Tap, type IconName } from '../../components';
+import { AppIcon, Tap, type IconName } from '../../components';
 import type { KanbanDiagnostic, KanbanDiagnosticAction } from '../../hermes/kanban/types';
 import { fontStyle, useTheme } from '../../theme';
 import { diagnosticActionLabel, diagnosticTone, formatRelativeTime } from './kanban-phase3-logic';
+import type { Theme } from '../../theme';
 
 function actionIcon(action: KanbanDiagnosticAction): IconName {
   if (action.kind === 'reclaim') return 'refresh-cw';
@@ -22,6 +23,31 @@ function actionIcon(action: KanbanDiagnosticAction): IconName {
 
 const isWriteAction = (action: KanbanDiagnosticAction) =>
   action.kind === 'reclaim' || action.kind === 'reassign';
+
+function severityLabel(severity: string): string {
+  switch ((severity ?? '').trim().toLowerCase()) {
+    case 'critical': return '重大';
+    case 'error': return 'エラー';
+    case 'warning': return '警告';
+    default: return '情報';
+  }
+}
+
+function DiagAction({ label, icon, onPress, disabled, theme }: {
+  label: string; icon: IconName; onPress: () => void; disabled?: boolean; theme: Theme;
+}) {
+  return (
+    <Tap accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} haptic="light"
+      onPress={onPress}
+      style={{ minHeight: 44, justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}>
+      <View style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.surface,
+        boxShadow: theme.elevSoft, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <AppIcon name={icon} size={15} strokeWidth={2.2} color={theme.fg} />
+        <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 13.5, lineHeight: 19, color: theme.fg }}>{label}</Text>
+      </View>
+    </Tap>
+  );
+}
 
 export interface DiagnosticListProps {
   diagnostics: readonly KanbanDiagnostic[];
@@ -59,15 +85,12 @@ export function DiagnosticList({
   };
 
   return (
-    <>
+    <View style={{ gap: 10 }}>
       {diagnostics.map((diag, diagIndex) => {
         const tone = diagnosticTone(diag.severity);
         const danger = tone === 'danger';
         const warn = tone === 'warning';
-        const bg = danger ? theme.red_t : warn ? theme.warnbg : theme.fill2;
-        const fg = warn ? theme.warnfg : theme.fg;
-        const accent = danger ? theme.red : warn ? theme.warnfg : theme.fg2;
-        const icon: IconName = danger ? 'circle-alert' : warn ? 'triangle-alert' : 'info';
+        const labelColor = danger ? theme.red : warn ? theme.warnfg : theme.fg2;
         const actions = diag.actions ?? [];
         const buttonActions = actions.filter((action) => action.kind !== 'cli_hint');
         const hintActions = actions.filter((action) => action.kind === 'cli_hint');
@@ -79,7 +102,7 @@ export function DiagnosticList({
           if (action.kind === 'reclaim') {
             if (!readOnly && onReclaim) {
               renderedActions.push(
-                <PillButton key={key} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
+                <DiagAction key={key} theme={theme} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
                   disabled={busy} onPress={() => { onActionStart?.(); onReclaim(); }} />,
               );
             }
@@ -88,7 +111,7 @@ export function DiagnosticList({
           if (action.kind === 'reassign') {
             if (!readOnly && onReassign) {
               renderedActions.push(
-                <PillButton key={key} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
+                <DiagAction key={key} theme={theme} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
                   disabled={busy} onPress={() => { onActionStart?.(); onReassign(); }} />,
               );
             }
@@ -96,7 +119,7 @@ export function DiagnosticList({
           }
           if (readOnly || !onOpenTask) return;
           renderedActions.push(
-            <PillButton key={key} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
+            <DiagAction key={key} theme={theme} label={diagnosticActionLabel(action)} icon={actionIcon(action)}
               onPress={() => { onActionStart?.(); onOpenTask(); }} />,
           );
         });
@@ -104,41 +127,42 @@ export function DiagnosticList({
         // collapse them into one clearly navigation-only button.
         if (readOnly && onOpenTask && buttonActions.some((action) => !isWriteAction(action))) {
           renderedActions.push(
-            <PillButton key="open-task" label="タスクを開く" icon="chevron-right"
+            <DiagAction key="open-task" theme={theme} label="タスクを開く" icon="chevron-right"
               onPress={() => { onActionStart?.(); onOpenTask(); }} />,
           );
         }
 
         return (
           <View key={`${diag.kind}-${diag.run_id ?? 'task'}-${diag.last_seen_at}-${diagIndex}`}
-            style={{ borderRadius: 16, backgroundColor: bg, padding: 12, gap: 6 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-              <View style={{ height: 20, justifyContent: 'center' }}>
-                <AppIcon name={icon} size={16} strokeWidth={2.2} color={accent} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text selectable style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: fg }}>
-                  {`${diag.title}${diag.count > 1 ? ` ×${diag.count}` : ''}`}
-                </Text>
-                {lastSeen ? (
-                  <Text style={{ ...fontStyle('400'), fontSize: 11.5, lineHeight: 17, color: fg, opacity: 0.8 }}>{lastSeen}</Text>
-                ) : null}
-              </View>
+            style={{ borderRadius: 24, backgroundColor: theme.fill, paddingHorizontal: 16, paddingVertical: 14, gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ ...fontStyle('700'), fontSize: 13.5, lineHeight: 20, color: labelColor }}>
+                {severityLabel(diag.severity)}
+              </Text>
+              <View style={{ flex: 1 }} />
+              {lastSeen ? (
+                <Text style={{ ...fontStyle('400'), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{lastSeen}</Text>
+              ) : null}
             </View>
-            <Text selectable style={{ ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: fg }}>{diag.detail}</Text>
+            <Text selectable style={{ ...fontStyle('700'), fontSize: 17, lineHeight: 25, color: theme.fg }}>
+              {`${diag.title}${diag.count > 1 ? ` ×${diag.count}` : ''}`}
+            </Text>
+            <Text selectable style={{ ...fontStyle('400'), fontSize: 15, lineHeight: 25, color: theme.fg2 }}>
+              {diag.detail}
+            </Text>
             {renderedActions.length ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 2, marginTop: 2 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 4, marginTop: 4 }}>
                 {renderedActions}
               </View>
             ) : null}
             {hintActions.map((action, index) => (
               <Tap key={`${action.kind}-${action.label}-${index}`} accessibilityLabel={`${action.label} をコピー`}
                 onPress={() => void copyHint(action)}
-                style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, minHeight: 36, paddingVertical: 4 }}>
+                style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, minHeight: 40, paddingVertical: 6 }}>
                 <View style={{ height: 20, justifyContent: 'center' }}>
-                  <AppIcon name="copy" size={14} strokeWidth={2} color={fg} />
+                  <AppIcon name="copy" size={14} strokeWidth={2} color={theme.fg} />
                 </View>
-                <Text selectable style={{ flex: 1, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: fg }}>
+                <Text selectable style={{ flex: 1, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg }}>
                   {action.label}
                 </Text>
               </Tap>
@@ -146,6 +170,6 @@ export function DiagnosticList({
           </View>
         );
       })}
-    </>
+    </View>
   );
 }
