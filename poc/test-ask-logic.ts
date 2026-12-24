@@ -89,6 +89,9 @@ assert.equal(resolveAskPick('経費を計算して', candidates, { pickedByHand:
 
 // --- groups auto-pick only by full name; manual tap still selects them
 assert.equal(inferAskAgent('観測会準備室に連絡して', candidates), 'room');
+assert.equal(inferAskAgent('観測', candidates), 'research');
+assert.equal(inferAskAgent('観測', [candidates[4]]), null);
+assert.equal(inferAskAgent('見積を共有', [{ id: 'g', group: true, name: '共' }]), null);
 assert.equal(inferAskAgent('観測をまとめて', candidates), 'research');
 assert.equal(inferAskAgent('観測会の準備', candidates), 'research');
 
@@ -98,9 +101,9 @@ assert.equal(inferAskAgent('   ', candidates), null);
 assert.equal(inferAskAgent('お願いします', candidates), null);
 assert.ok(ASK_MIN_SCORE > 0);
 
-// --- fallback: first direct agent, else first candidate
+// --- fallback: first direct agent; never a group
 assert.equal(askFallbackId(candidates), 'luna');
-assert.equal(askFallbackId([candidates[4]]), 'room');
+assert.equal(askFallbackId([candidates[4]]), null);
 assert.equal(askFallbackId([]), null);
 
 // role-only generic test: every candidate with no matching fields stays null

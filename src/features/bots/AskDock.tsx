@@ -49,6 +49,7 @@ export function AskDock({
 
         <View style={{ flex: 1, minWidth: 0, justifyContent: 'center', paddingHorizontal: 4 }}>
           <TextInput
+            editable={!busy}
             value={value}
             onChangeText={onChangeText}
             placeholder="依頼や検索したいことを入力"

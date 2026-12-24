@@ -1,12 +1,11 @@
 // React data layer for unified search (Ask inline results and BotSearchScreen). Local Agent/group/settings
 // matches are instant; chats use the server's FTS (300 ms debounce across every non-hidden Agent) and connector
-// metadata (apps / MCP) is fetched once per account, then all buckets are merged by the pure search-unified helpers.
+// metadata (apps / MCP) is fetched once per search screen, then all buckets are merged by the pure search-unified helpers.
 import { useEffect, useMemo, useState } from 'react';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { HermesClient } from '../../hermes/transport/client';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import { pushEnabled } from '../../config/release';
-import { currentAccount, onAccountChange } from '../../storage/account-data';
 import { listConnectors, connectorCatalog, connectorAccounts, listMcpServers } from '../../hermes/connectors/connectors-api';
 import { joinApps, type AppItem } from '../../hermes/connectors/connectors-format';
 import { useGroups } from '../groups/group-parts';
@@ -22,10 +21,6 @@ interface ConnectorSnapshot {
   mcp: string[];
   failed: boolean;
 }
-
-let connectorCache: { owner: ReturnType<typeof currentAccount>; value: ConnectorSnapshot } | null = null;
-let connectorPending: { owner: ReturnType<typeof currentAccount>; promise: Promise<ConnectorSnapshot> } | null = null;
-onAccountChange(() => { connectorCache = null; connectorPending = null; });
 
 async function loadConnectorSnapshot(client: HermesClient): Promise<ConnectorSnapshot> {
   const appsTask = (async () => {
@@ -106,11 +101,8 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
 
   const [rooms, setRooms] = useState<Room[]>([]);
   const [hits, setHits] = useState<{ q: string; items: Awaited<ReturnType<typeof searchAgentChats>>['hits']; failed: boolean } | null>(null);
-  const [connectors, setConnectors] = useState<ConnectorSnapshot | null>(() => {
-    const owner = currentAccount();
-    return connectorCache?.owner === owner ? connectorCache.value : null;
-  });
-  const [connectorsLoading, setConnectorsLoading] = useState(false);
+  const [connectors, setConnectors] = useState<ConnectorSnapshot | null>(null);
+  const connected = auth.state === 'connected';
 
   const agents = useMemo(() => searchAgents(profiles), [profiles]);
 
@@ -121,10 +113,10 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
       () => { if (live) setRooms([]); },
     );
     return () => { live = false; };
-  }, [groups, accountKey]);
+  }, [groups, accountKey, connected]);
 
   useEffect(() => {
-    if (!active) { setHits(null); return; }
+    if (!active || !connected) { setHits(null); return; }
     let live = true;
     const timer = setTimeout(async () => {
       const result = await searchAgentChats(client, agents, trimmed, () => live)
@@ -133,35 +125,15 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
       setHits({ q: trimmed, items: result.hits, failed: result.failed });
     }, 300);
     return () => { live = false; clearTimeout(timer); };
-  }, [active, trimmed, agents, client]);
+  }, [active, trimmed, agents, client, connected, accountKey]);
 
   useEffect(() => {
-    if (!active || connectors) return;
-    const owner = currentAccount();
-    if (connectorCache?.owner === owner) { setConnectors(connectorCache.value); return; }
+    setConnectors(null);
+    if (!active || !connected) return;
     let live = true;
-    setConnectorsLoading(true);
-    const promise = connectorPending?.owner === owner ? connectorPending.promise : (() => {
-      const next = loadConnectorSnapshot(client).then((value) => {
-        if (connectorCache?.owner !== owner) connectorCache = { owner, value };
-        if (connectorPending?.owner === owner) connectorPending = null;
-        return value;
-      }, (error) => {
-        if (connectorPending?.owner === owner) connectorPending = null;
-        throw error;
-      });
-      connectorPending = { owner, promise: next };
-      return next;
-    })();
-    promise.then((value) => {
-      if (!live || owner !== currentAccount()) return;
-      setConnectors(value);
-    }, () => {
-      if (!live || owner !== currentAccount()) return;
-      setConnectors({ apps: [], mcp: [], failed: true });
-    }).finally(() => { if (live) setConnectorsLoading(false); });
+    void loadConnectorSnapshot(client).then(value => { if (live) setConnectors(value); });
     return () => { live = false; };
-  }, [active, connectors, client]);
+  }, [active, connected, client, accountKey]);
 
   const people = useMemo(() => agentItems(agents, rooms), [agents, rooms]);
   const settings = useMemo(() => settingsShortcuts({ push: pushEnabled && !auth.demo }), [auth.demo]);
@@ -182,8 +154,7 @@ export function useUnifiedSearch(enabled: boolean, query: string): UnifiedSearch
     [trimmed, people, conversations, archive, connectorsSource, settings],
   );
 
-  const chatPending = active && !chatState;
-  const loading = active && (chatPending || (!connectors && connectorsLoading));
+  const loading = active && connected && (!chatState || !connectors);
   const warnings = !active ? [] : [
     auth.state !== 'connected' ? 'サーバーにつながっていません' : '',
     chatState?.failed ? '一部の Agent の会話を検索できませんでした' : '',

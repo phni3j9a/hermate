@@ -6,15 +6,13 @@ import { fetchSoul } from '../../hermes/bots/soul-api';
 import { fetchSkillCatalog } from '../../hermes/bots/skill-content-api';
 import { readBotMeta } from '../../hermes/bots/bot-meta';
 import type { ProfileRow } from '../../hermes/transport/client';
-import { currentAccount, onAccountChange } from '../../storage/account-data';
+import { currentAccount } from '../../storage/account-data';
 import type { AskCandidate } from './ask-logic';
 
 export interface AskExtra {
   soul?: string;
   skills?: AskCandidate['skills'];
 }
-const cache = new Map<string, AskExtra>();
-onAccountChange(() => cache.clear());
 
 const LIMIT = 3;
 
@@ -26,18 +24,11 @@ export function useAskExtras(profiles: readonly ProfileRow[], active: boolean): 
     : '';
 
   useEffect(() => {
+    setExtras({});
     if (!key) return;
     const owner = currentAccount();
-    const names = key.split('\n');
+    const queue = key.split('\n');
     let live = true;
-    const queue = names.filter((name) => !cache.has(name));
-    const seed: Record<string, AskExtra> = {};
-    for (const name of names) {
-      const hit = cache.get(name);
-      if (hit) seed[name] = hit;
-    }
-    if (Object.keys(seed).length) setExtras((old) => ({ ...old, ...seed }));
-
     let next = 0;
     async function work() {
       while (live && next < queue.length) {
@@ -51,7 +42,6 @@ export function useAskExtras(profiles: readonly ProfileRow[], active: boolean): 
           ...(soul !== undefined ? { soul } : {}),
           ...(skills !== undefined ? { skills: skills.map((s) => ({ name: s.name, description: s.description })) } : {}),
         };
-        if (soul !== undefined || skills !== undefined) cache.set(name, extra);
         setExtras((old) => ({ ...old, [name]: extra }));
       }
     }

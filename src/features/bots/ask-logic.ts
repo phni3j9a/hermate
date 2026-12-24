@@ -68,12 +68,15 @@ function fieldScore(text: string, direct: ReadonlySet<string>, expanded: Readonl
 
 function scoreCandidate(queryNorm: string, direct: ReadonlySet<string>, expanded: ReadonlySet<string>, c: AskCandidate): number {
   const name = fold(c.name);
+  // Never route a partial name or generic keyword to a whole room.
+  const mentioned = name.length >= 2 && queryNorm.includes(name);
+  if (c.group && queryNorm !== name && !mentioned) return 0;
   let score = 0;
 
   // Name: exact mention is the strongest and unambiguous signal.
   if (name) {
     if (queryNorm === name) score += 320;
-    else if (name.length >= 2 && queryNorm.includes(name)) score += 220 + name.length * 8;
+    else if (mentioned) score += 220 + name.length * 8;
     else if (name.length === 1 && queryNorm.includes(name)) score += 100;
     else if (queryNorm.length >= 2 && name.includes(queryNorm)) score += 140 + queryNorm.length * 5;
   }
@@ -137,7 +140,7 @@ export function resolveAskPick(query: string, candidates: readonly AskCandidate[
   return inferAskAgent(query, candidates);
 }
 
-/** Recipient used when the person sends without an explicit or inferred pick (mock: luna or the first Mate). */
+/** Recipient used when the person sends without an explicit or inferred pick (never default to a group). */
 export function askFallbackId(candidates: readonly AskCandidate[]): string | null {
-  return candidates.find((c) => !c.group)?.id ?? candidates[0]?.id ?? null;
+  return candidates.find((c) => !c.group)?.id ?? null;
 }

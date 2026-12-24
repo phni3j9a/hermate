@@ -312,7 +312,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   rowsSnappedRef.current = rowsSnapped;
   const syncScheduledRef = useRef(false);
 
-  const askExtras = useAskExtras(rows, asking);
+  const askExtras = useAskExtras(rows, asking && state === 'connected');
   useEffect(() => subscribeAskRequest(() => setAskReq(askRequestVersion())), []);
 
   const status = useMemo(() => {
