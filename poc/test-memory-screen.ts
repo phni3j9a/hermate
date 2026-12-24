@@ -49,7 +49,9 @@ const asyncWrites: [string, string][] = [];
 const secureWrites: [string, string][] = [];
 let defaultGraph: MemoryGraph = { nodes: [], edges: [], cards: [], hasMemoryCards: true, clusters: [], stats: {} };
 
+mock.module('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 mock.module('@react-navigation/native', () => ({
+  useIsFocused: () => true,
   useFocusEffect: (fn: () => (() => void) | void) => { focusCb = fn; },
 }));
 mock.module('react-native', () => ({
@@ -361,6 +363,24 @@ const graphOf = (nodes: MemoryNode[], cards: MemoryCard[]): MemoryGraph => ({
   await freshConfirm.onConfirm();
   await Bun.sleep(0);
   assert.deepEqual(deletes, ['memory:memory:1']);
+}
+
+// If the user returns from editing but the reload fails, legacy indexes in the
+// last rendered graph are not safe to write. Only a successful retry unlocks them.
+{
+  let tree = await boot(graphOf([memNode('memory:memory:0', { label: '更新前' })], []));
+  byLabel(tree, 'リスト表示').onPress();
+  loadQueue.push(() => Promise.reject(new Error('offline')));
+  focusCb!();
+  await Bun.sleep(0);
+  tree = renderScreen();
+  const row = byLabelPrefix(tree, '更新前、');
+  assert.equal(row.disabled, true);
+  row.onPress();
+  assert.equal(byLabel(renderScreen(), '更新前 を削除'), undefined);
+  byLabel(tree, '再取得').onPress();
+  await Bun.sleep(0);
+  assert.equal(byLabelPrefix(renderScreen(), '更新前、').disabled, false);
 }
 
 // ---------------------------------------------------------------- 3. talk flow (demo consent, signed-in draft)

@@ -22,10 +22,11 @@ import {
 } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FACES } from '../../../components/faces';
-import { normalizeOutline } from '../../../components/face-shapes';
+import { faceOf } from '../../../components/face-colors';
 import { useReducedMotion } from '../../../components/motion';
-import { AGENT_PALETTE, agentColor, fontStyle, normalizeAgentColor } from '../../../theme';
+import { agentColor, fontStyle } from '../../../theme';
+import { agentFaceColor } from '../../bots/avatar-draft';
+import { buildAdjacency } from './graph';
 import { resolveRgb } from './color';
 import { clamp } from './geometry';
 import { pickNodeHitAt, zoomViewportAt } from './interaction';
@@ -97,15 +98,6 @@ export interface StarMapProps {
   onLongPressNode: (node: StarMapNodeTarget) => void;
 }
 
-function accentFor(face: string, color?: string): { face: string; accent: Rgb } {
-  const faceKey = Object.prototype.hasOwnProperty.call(FACES, face) ? face : 'sora';
-  const paletteName = FACES[faceKey as keyof typeof FACES].color;
-  const light = normalizeAgentColor(color)
-    ?? AGENT_PALETTE.find((entry) => entry.name === paletteName)?.light
-    ?? AGENT_PALETTE[0]!.light;
-  return { face: faceKey, accent: resolveRgb(agentColor(light, true)) };
-}
-
 const rgbCss = (c: Rgb) => `rgb(${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)})`;
 
 export function StarMap({
@@ -138,30 +130,16 @@ export function StarMap({
     }
     return out;
   }, [graph.edges, layout]);
-  const adjacency = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const link of links) {
-      const a = map.get(link.source.id) ?? new Set<string>();
-      a.add(link.target.id);
-      map.set(link.source.id, a);
-      const b = map.get(link.target.id) ?? new Set<string>();
-      b.add(link.source.id);
-      map.set(link.target.id, b);
-    }
-    return map;
-  }, [links]);
+  const adjacency = useMemo(() => buildAdjacency(graph), [graph]);
   const relatedIds = useMemo(
-    () => new Set<string>(selectedId ? (adjacency.get(selectedId) ?? []) : []),
+    () => (selectedId && adjacency.get(selectedId)) || new Set<string>(),
     [adjacency, selectedId],
   );
-  const outlineKey = face.outline ? face.outline.join(',') : '';
-  const faceSpec: TreeMapFace = useMemo(() => {
-    const { face: key, accent } = accentFor(face.face, face.color);
-    const outline = face.outline && normalizeOutline(face.outline) ? face.outline : undefined;
-    return { face: key, outline, accent };
-    // outlineKey captures the outline's content; face.outline is only read for that content.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [face.face, face.color, outlineKey]);
+  const faceSpec: TreeMapFace = useMemo(() => ({
+    face: faceOf(face.face),
+    outline: face.outline,
+    accent: resolveRgb(agentColor(agentFaceColor(face.color, face.face), true)),
+  }), [face.face, face.color, face.outline]);
 
   const pictureRef = useRef<PictureHandle | null>(null);
   const sizeRef = useRef({ w: width, h: height });
@@ -198,11 +176,15 @@ export function StarMap({
   const playingRef = useRef(false);
   playingRef.current = playing;
 
+  const [cardHeight, setCardHeight] = useState(0);
+  const shift = footerTop ? Math.min(cardHeight / 2, height * 0.14) : 0;
+  const shiftRef = useRef(shift);
+  shiftRef.current = shift;
   const fitViewport = useCallback(() => {
     const { w, h } = sizeRef.current;
     return fitTreeMapViewport(w, h, {
       top: insets.top + 78,
-      bottom: insets.bottom + (showFooter ? 138 : 36),
+      bottom: insets.bottom + (showFooter ? 138 : 112),
       side: 16,
     });
   }, [insets.top, insets.bottom, showFooter]);
@@ -242,7 +224,7 @@ export function StarMap({
         links: linksRef.current,
         selectedId: selectedIdRef.current,
         relatedIds: relatedRef.current,
-        viewport: viewportRef.current,
+        viewport: { ...viewportRef.current, y: viewportRef.current.y - shiftRef.current },
         reveal: revealRef.current,
         face: faceRef.current,
         reduceMotion: reducedRef.current,
@@ -340,7 +322,7 @@ export function StarMap({
   useEffect(() => {
     dirtyRef.current = true;
     invalidateRef.current();
-  }, [layout, links, selectedId, relatedIds, faceSpec, reduced]);
+  }, [layout, links, selectedId, relatedIds, faceSpec, reduced, shift]);
 
   // ── Playback (reduced motion jumps straight to 今日) ─────────────────────────
   useEffect(() => {
@@ -355,18 +337,17 @@ export function StarMap({
     const from = revealRef.current;
     const step = (now: number) => {
       if (start === null) start = now;
-      const progress = Math.min(1, (now - start) / PLAYBACK_MS);
-      setRevealValue(from + (1 - from) * progress);
+      const progress = from + (now - start) / PLAYBACK_MS;
+      setRevealValue(progress);
       if (progress < 1) {
         raf = requestAnimationFrame(step);
       } else {
-        setRevealValue(1);
         setPlaying(false);
       }
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, visible, reduced, setRevealValue]);
+  }, [playing, visible, reduced, setRevealValue, playSignal]);
 
   const onTogglePlay = useCallback(() => {
     if (playingRef.current) {
@@ -384,11 +365,13 @@ export function StarMap({
     onSelectRef.current(null);
     setPlaying(true);
   }, [setRevealValue]);
-  const onTogglePlayRef = useRef(onTogglePlay);
-  onTogglePlayRef.current = onTogglePlay;
 
   const onScrub = useCallback((value: number) => {
     setPlaying(false);
+    if (selectedIdRef.current) {
+      selectedIdRef.current = null;
+      onSelectRef.current(null);
+    }
     setRevealValue(value);
   }, [setRevealValue]);
 
@@ -412,8 +395,11 @@ export function StarMap({
   useEffect(() => {
     if (playSignal === lastPlayRef.current) return;
     lastPlayRef.current = playSignal;
-    onTogglePlayRef.current();
-  }, [playSignal]);
+    selectedIdRef.current = null;
+    onSelectRef.current(null);
+    setRevealValue(reducedRef.current ? 1 : 0);
+    setPlaying(!reducedRef.current);
+  }, [playSignal, setRevealValue]);
 
   // ── Gestures ────────────────────────────────────────────────────────────────
   const lastTapRef = useRef({ hit: false, t: 0 });
@@ -435,6 +421,7 @@ export function StarMap({
     }
     lastTapRef.current = { hit: !!node, t: now };
     if (node) {
+      setPlaying(false);
       if (selectedIdRef.current === node.id) {
         if (node.kind === 'memory' && !importedRef.current) {
           onOpenMemoryRef.current(node.id);
@@ -462,6 +449,7 @@ export function StarMap({
     if (w <= 0 || h <= 0) return;
     const node = pickNodeHitAt(hitsRef.current, x, y, NODE_HIT_EXTRA);
     if (!node) return;
+    setPlaying(false);
     selectedIdRef.current = node.id;
     onSelectRef.current(node.id);
     dirtyRef.current = true;
@@ -497,7 +485,7 @@ export function StarMap({
     onUpdate: (e) => {
       const factor = e.scaleChange && Number.isFinite(e.scaleChange) ? e.scaleChange : 1;
       if (factor <= 0 || factor === 1) return;
-      viewportRef.current = zoomViewportAt(viewportRef.current, e.focalX, e.focalY, factor);
+      viewportRef.current = zoomViewportAt(viewportRef.current, e.focalX, e.focalY + shiftRef.current, factor);
       dirtyRef.current = true;
       invalidateRef.current();
     },
@@ -552,8 +540,8 @@ export function StarMap({
           pointerEvents="box-none"
           style={{ position: 'absolute', left: 14, right: 14, bottom: insets.bottom + 14 }}
         >
-          {footerTop ? <View pointerEvents="box-none" style={{ marginBottom: 10 }}>{footerTop}</View> : null}
-          <View
+          {footerTop ? <View pointerEvents="box-none" onLayout={(e) => setCardHeight(e.nativeEvent.layout.height)} style={{ marginBottom: 10 }}>{footerTop}</View> : null}
+          {!footerTop ? <View
             pointerEvents="none"
             style={{
               flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
@@ -584,7 +572,7 @@ export function StarMap({
               </View>
               <Text style={{ ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: '#BFC5D0' }}>ユーザー情報</Text>
             </View>
-          </View>
+          </View> : null}
           <Timeline
             revealSignal={revealSignal}
             onScrub={onScrub}

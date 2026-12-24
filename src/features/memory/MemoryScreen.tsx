@@ -4,7 +4,8 @@
 // selection/action guards (stale refresh, verified skill open/archive,
 // read-only HML imports, delete confirmation) while matching the mock.
 import * as Clipboard from 'expo-clipboard';
-import { useFocusEffect } from '@react-navigation/native';
+import { StatusBar } from 'expo-status-bar';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
@@ -35,18 +36,17 @@ import { verifyMemorySkill } from '../bots/skills-logic';
 import {
   MEMORY_LIST_FILTERS, MEMORY_LIST_KIND_LABELS, buildImportedMemoryList, buildLiveMemoryList,
   buildMemoryTalkDraft, captureMemoryActionProof, filterMemoryListEntries, memoryCapacities,
-  renderedMemoryNodeCount, verifyMemoryActionProof,
+  verifyMemoryActionProof,
   type MemoryActionProof, type MemoryListEntry, type MemoryListFilter, type MemoryListKind,
   type MemoryCapacity,
 } from './memory-list';
 import {
-  buildMemoryEntries, memoryActionMatches, memoryEntryForNodeId, memoryFileTotals,
+  memoryActionMatches, memoryFileTotals,
   parseMemoryNodeId, type MemoryEntry, type MemoryLimits, type MemoryGraph,
 } from './memory-logic';
 import { ShareSheet } from './starmap/ShareControls';
 import { toStarmapGraph } from './starmap/graph';
 import { StarMap, type StarMapNodeTarget } from './starmap/StarMap';
-import { ageDaysForTimestamp, formatTreeAgeLabel } from './starmap/treering';
 import { encodeShareCode } from './starmap/share-code';
 import type { StarmapGraph, StarmapNode } from './starmap/types';
 
@@ -74,19 +74,13 @@ type ConfirmAction = { kind: 'archive' | 'delete'; target: StarMapNodeTarget; pr
 type DemoTalk = {
   text: string;
   draftId: string;
-  owner: { account: ReturnType<typeof currentAccount>; epoch: number; scope: string | null };
+  epoch: number;
 };
 type ViewMode = 'map' | 'list';
 
 const kindLabelOf = (node: Pick<StarmapNode, 'kind' | 'memorySource'>): string =>
   node.kind === 'skill' ? MEMORY_LIST_KIND_LABELS.skill
     : node.memorySource === 'profile' ? MEMORY_LIST_KIND_LABELS.profile : MEMORY_LIST_KIND_LABELS.memory;
-
-function ageLabelOfTimestamp(timestamp: number | null | undefined, nowSec: number): string {
-  const raw = typeof timestamp === 'number' && Number.isFinite(timestamp)
-    ? ageDaysForTimestamp(timestamp, nowSec) : null;
-  return formatTreeAgeLabel(raw, raw !== null);
-}
 
 function metaForListEntry(entry: MemoryListEntry): string {
   const use = entry.kind === 'skill' && entry.useCount > 0 ? `・${entry.useCount}回使用` : '';
@@ -356,7 +350,7 @@ function CardAction({ label, onPress, primary, disabled, accessibilityLabel }: {
       disabled={disabled}
       onPress={onPress}
       style={{
-        flex: primary ? 1 : undefined, minWidth: 0, height: 44, paddingHorizontal: 12,
+        flexGrow: primary ? 1 : 0, minHeight: 44, paddingHorizontal: 10,
         borderRadius: 22, alignItems: 'center', justifyContent: 'center',
         backgroundColor: primary ? INK : PAPER_WASH, opacity: disabled ? 0.45 : 1,
       }}
@@ -382,11 +376,12 @@ function SelectedMemoryCard({ node, entry, imported, ageLabel, busy, onOpen, onC
   onTalk: () => void;
 }) {
   const kindLabel = kindLabelOf(node);
-  const use = node.kind === 'skill' && node.useCount > 0 ? `・${node.useCount}回使用` : '';
+  const use = node.kind === 'skill' ? `・${node.useCount}回使用` : '';
   const meta = `${kindLabel}${use}・${ageLabel}${imported ? '・読み取り専用' : ''}`;
   const heading = node.kind === 'skill' ? (node.label.trim() || '無題') : null;
   const memoryText = entry?.body.trim() || node.label.trim() || '本文はありません';
-  const skillText = node.category?.trim() ? `カテゴリ: ${node.category.trim()}` : 'SKILL.md を開いて手順を確認できます。';
+  const skillText = node.category?.trim() ? `カテゴリ: ${node.category.trim()}`
+    : imported ? '共有コードには手順の本文が含まれません。' : 'SKILL.md を開いて手順を確認できます。';
   const bodyText = imported && node.kind === 'memory'
     ? `${memoryText}\n\n共有コードには本文が含まれません。`
     : node.kind === 'skill' ? skillText : memoryText;
@@ -401,7 +396,7 @@ function SelectedMemoryCard({ node, entry, imported, ageLabel, busy, onOpen, onC
     >
       <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: INK_SOFT }}>{meta}</Text>
       {heading ? (
-        <Text style={{ marginTop: 2, ...fontStyle('700'), fontSize: 18, lineHeight: 24, color: INK }}>
+        <Text numberOfLines={2} style={{ marginTop: 2, ...fontStyle('700'), fontSize: 18, lineHeight: 24, color: INK }}>
           {heading}
         </Text>
       ) : null}
@@ -413,7 +408,7 @@ function SelectedMemoryCard({ node, entry, imported, ageLabel, busy, onOpen, onC
         {bodyText}
       </Text>
       {!imported ? (
-        <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <CardAction
             label="開く"
             accessibilityLabel={node.kind === 'skill'
@@ -486,6 +481,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
+  const isFocused = useIsFocused();
   const client = useHermesClient();
   const auth = useAuthState();
   const bot = useBot(profile);
@@ -495,12 +491,11 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const [state, setState] = useState<ScreenState>({ kind: 'loading' });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [imported, setImported] = useState<StarmapGraph | null>(null);
-  const [menuTarget, setMenuTarget] = useState<StarMapNodeTarget | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [staleAfterChange, setStaleAfterChange] = useState(false);
+  const [staleGraph, setStaleGraph] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [listQuery, setListQuery] = useState('');
   const [listFilter, setListFilter] = useState<MemoryListFilter>('all');
@@ -521,7 +516,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const staleRef = useRef(false);
-  staleRef.current = staleAfterChange;
+  staleRef.current = staleGraph;
   const importedRef = useRef(imported);
   importedRef.current = imported;
   const liveGraphRef = useRef<MemoryGraph | null>(null);
@@ -535,6 +530,15 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     };
   }, []);
 
+  const invalidateGraphActions = useCallback(() => {
+    graphVersionRef.current++;
+    verifySeqRef.current++;
+    setConfirmAction(null);
+    setListOpen(null);
+    setDemoTalk(null);
+    setActionError(null);
+  }, []);
+
   const load = useCallback((loadMode: 'initial' | 'refresh' | 'retry' | 'after-change'): Promise<boolean> => {
     if (loadMode === 'retry') {
       if (retryRef.current) return Promise.resolve(false);
@@ -544,14 +548,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     const background = loadMode === 'refresh' || loadMode === 'after-change';
     refreshingRef.current = background;
     setRefreshing(background);
-    // A load starts a new graph revision; any open sheet, confirmation or pending
-    // verification belongs to the previous graph and is no longer actionable.
-    graphVersionRef.current++;
-    verifySeqRef.current++;
-    setMenuTarget(null);
-    setConfirmAction(null);
-    setListOpen(null);
-    setDemoTalk(null);
+    invalidateGraphActions();
+    setSelectedId(null);
     if (!background) setState({ kind: 'loading' });
     return loadMemoryGraph(client, profile).then((res) => {
       if (loadMode === 'retry') retryRef.current = false;
@@ -559,15 +557,15 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       refreshingRef.current = false;
       setRefreshing(false);
       if ('unsupported' in res) {
-        if (loadMode === 'after-change') setStaleAfterChange(true);
+        if (background) setStaleGraph(true);
         setState((prev) => (background && prev.kind === 'ready' ? prev : { kind: 'unsupported' }));
         return false;
       }
       liveGraphRef.current = res.graph;
-      graphVersionRef.current++;
+      setImported(null);
       setNowSec(Math.floor(Date.now() / 1000));
       setState({ kind: 'ready', graph: res.graph, limits: res.limits });
-      setStaleAfterChange(false);
+      setStaleGraph(false);
       return true;
     }, (e) => {
       if (loadMode === 'retry') retryRef.current = false;
@@ -575,53 +573,31 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       refreshingRef.current = false;
       setRefreshing(false);
       const failed = { kind: 'failed' as const, ...(e instanceof UnsafeProfileTargetError ? { message: e.message } : {}) };
-      if (loadMode === 'after-change') {
-        setStaleAfterChange(true);
-        setState((prev) => (prev.kind === 'ready' ? prev : failed));
-        return false;
-      }
-      setState((prev) => (loadMode === 'refresh' && prev.kind === 'ready' ? prev : failed));
+      // An editor may have changed positional ids even when this refresh fails.
+      if (background) setStaleGraph(true);
+      setState(prev => (background && prev.kind === 'ready' ? prev : failed));
       return false;
     });
-  }, [client, profile]);
+  }, [client, profile, invalidateGraphActions]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
     void load(stateRef.current.kind === 'ready' ? 'refresh' : 'initial');
     return () => {
       focusedRef.current = false;
-      verifySeqRef.current++;
-      graphVersionRef.current++;
+      invalidateGraphActions();
       seqRef.current++;
       refreshingRef.current = false;
       setRefreshing(false);
-      setMenuTarget(null);
-      setConfirmAction(null);
-      setListOpen(null);
-      setDemoTalk(null);
       setMoreOpen(false);
       setShareOpen(false);
-      setActionError(null);
     };
-  }, [load]));
+  }, [load, invalidateGraphActions]));
 
   const ready = state.kind === 'ready' ? state : null;
   liveGraphRef.current = ready?.graph ?? null;
   const liveGraph = useMemo(() => (ready ? toStarmapGraph(ready.graph) : null), [ready]);
-  // Drop a stale import whenever a fresh live profile graph arrives (desktop behaviour),
-  // and invalidate any action captured against the previous graph.
-  useEffect(() => {
-    setImported(null);
-    graphVersionRef.current++;
-    verifySeqRef.current++;
-    setMenuTarget(null);
-    setConfirmAction(null);
-    setListOpen(null);
-    setDemoTalk(null);
-  }, [liveGraph]);
-
   const shownGraph = imported ?? liveGraph;
-  const entries = useMemo(() => (ready ? buildMemoryEntries(ready.graph) : []), [ready]);
   const liveList = useMemo(() => (ready ? buildLiveMemoryList(ready.graph, nowSec) : []), [ready, nowSec]);
   const importedList = useMemo(() => (imported ? buildImportedMemoryList(imported, nowSec) : []), [imported, nowSec]);
   const shownList = imported ? importedList : liveList;
@@ -646,12 +622,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     if (!shownGraph || !selectedId) return null;
     return shownGraph.nodes.find((node) => node.id === selectedId) ?? null;
   }, [shownGraph, selectedId]);
-  const selectedEntry = useMemo(() => {
-    if (!selectedNode || selectedNode.kind !== 'memory' || imported) return null;
-    return memoryEntryForNodeId(entries, selectedNode.id);
-  }, [selectedNode, imported, entries]);
-  const selectedAgeLabel = selectedNode ? ageLabelOfTimestamp(selectedNode.timestamp, nowSec) : '';
-
+  const selectedRow = selectedNode ? shownList.find(row => row.nodeId === selectedNode.id) : undefined;
   useEffect(() => {
     if (!selectedId) return;
     if (!shownGraph || !shownGraph.nodes.some((node) => node.id === selectedId)) {
@@ -659,22 +630,20 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     }
   }, [selectedId, shownGraph]);
 
-  useEffect(() => {
-    setActionError(null);
-  }, [selectedId, imported, listOpen]);
-
-  const actionsBlockedNow = () => importedRef.current || busyRef.current || refreshingRef.current || staleRef.current;
+  const actionsBlockedNow = useCallback(() => !focusedRef.current || !!importedRef.current
+    || busyRef.current || refreshingRef.current || staleRef.current || liveGraphRef.current !== ready?.graph, [ready]);
 
   const openEntry = useCallback((entry: MemoryEntry, nodeId?: string) => {
-    if (actionsBlockedNow() || !focusedRef.current) return;
-    const id = nodeId ?? entry.nodeId ?? `memory:${entry.source}:${entry.globalIndex}`;
+    if (actionsBlockedNow()) return;
+    const suffix = entry.fingerprint ? `:${entry.fingerprint}` : '';
+    const id = nodeId ?? entry.nodeId ?? `memory:${entry.source}:${entry.globalIndex}${suffix}`;
     setSelectedId(null);
     navigation.navigate('MemoryEntry', { profile, id, source: entry.source });
-  }, [navigation, profile]);
+  }, [actionsBlockedNow, navigation, profile]);
 
   const openMemoryNode = useCallback((nodeId: string) => {
-    if (actionsBlockedNow() || !focusedRef.current) return;
-    const entry = memoryEntryForNodeId(entries, nodeId);
+    if (actionsBlockedNow()) return;
+    const entry = liveList.find(row => row.nodeId === nodeId)?.memoryEntry;
     if (entry) {
       openEntry(entry, nodeId);
       return;
@@ -682,10 +651,10 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     const parsed = parseMemoryNodeId(nodeId);
     setSelectedId(null);
     navigation.navigate('MemoryEntry', { profile, id: nodeId, source: parsed?.source ?? 'memory' });
-  }, [entries, navigation, openEntry, profile]);
+  }, [actionsBlockedNow, liveList, navigation, openEntry, profile]);
 
   const openSkill = useCallback(async (name: string) => {
-    if (actionsBlockedNow() || !focusedRef.current) return;
+    if (actionsBlockedNow()) return;
     const request = ++verifySeqRef.current;
     setActionError(null);
     const check = await verifyMemorySkill(client, profile, name);
@@ -696,24 +665,18 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     }
     if (actionsBlockedNow()) return;
     navigation.navigate('BotSkill', { profile, name });
-  }, [client, navigation, profile]);
-
-  const invalidateGraphActions = useCallback(() => {
-    graphVersionRef.current++;
-    verifySeqRef.current++;
-    setMenuTarget(null);
-    setConfirmAction(null);
-    setListOpen(null);
-    setDemoTalk(null);
-    setActionError(null);
-  }, []);
+  }, [actionsBlockedNow, client, navigation, profile]);
 
   const handleImport = useCallback((next: StarmapGraph) => {
+    if (busyRef.current || refreshingRef.current || !focusedRef.current) {
+      showToast('更新が終わってから、もう一度お試しください。');
+      return;
+    }
     invalidateGraphActions();
     setImported(next);
     setSelectedId(null);
     setShareOpen(false);
-  }, [invalidateGraphActions]);
+  }, [invalidateGraphActions, showToast]);
 
   const resetMap = useCallback(() => {
     invalidateGraphActions();
@@ -723,7 +686,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
   const canWriteNow = useCallback((proof: MemoryActionProof): boolean => {
     if (!alive.current || !focusedRef.current) return false;
-    if (importedRef.current || refreshingRef.current || staleRef.current) return false;
+    if (refreshingRef.current || staleRef.current) return false;
     return verifyMemoryActionProof(proof, {
       graph: liveGraphRef.current,
       graphVersion: graphVersionRef.current,
@@ -732,7 +695,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, []);
 
   const requestConfirm = useCallback((kind: 'archive' | 'delete', target: StarMapNodeTarget): boolean => {
-    if (actionsBlockedNow() || !focusedRef.current) return false;
+    if (actionsBlockedNow()) return false;
     // Verify the confirmed action agrees with the id class the server routes on
     // (`memory:` → delete memory, everything else → archive skill) BEFORE opening.
     if (!memoryActionMatches(kind, target.kind, target.id)) {
@@ -752,7 +715,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     setActionError(null);
     setConfirmAction({ kind, target, proof });
     return true;
-  }, []);
+  }, [actionsBlockedNow]);
 
   const runAction = useCallback(async (
     kind: 'archive' | 'delete', target: StarMapNodeTarget, proof: MemoryActionProof,
@@ -792,10 +755,6 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       }
       await deleteLearningNode(client, profile, target.id);
       if (!alive.current) return;
-      setSelectedId(null);
-      setMenuTarget(null);
-      setListOpen(null);
-      setDemoTalk(null);
       await load('after-change');
       if (!alive.current) return;
       showToast(kind === 'archive' ? 'スキルをアーカイブしました' : '記憶を削除しました');
@@ -837,17 +796,12 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   }, [navigation, profile]);
 
   const talkAbout = useCallback((input: { kind: MemoryListKind; title: string; text?: string; useCount?: number }) => {
-    if (actionsBlockedNow() || !focusedRef.current) return;
-    setMenuTarget(null);
-    setListOpen(null);
+    if (actionsBlockedNow()) return;
     const text = buildMemoryTalkDraft(input);
     const draftId = newDraftId();
     if (!auth.demo) {
       const conversation = { kind: 'draft' as const, profile, draftId };
-      const key = draftKey(
-        { origin: auth.origin, username: auth.username, issuer: auth.issuer, subject: auth.subject },
-        conversationDraftKey(conversation),
-      );
+      const key = draftKey(auth, conversationDraftKey(conversation));
       if (!key) {
         showToast('このアカウントでは下書きを作成できませんでした');
         return;
@@ -869,28 +823,27 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     setDemoTalk({
       text,
       draftId,
-      owner: { account, epoch: account.epoch, scope: account.scope },
+      epoch: account.epoch,
     });
-  }, [auth.demo, auth.issuer, auth.origin, auth.subject, auth.username, openDraftChat, profile, showToast]);
+  }, [actionsBlockedNow, auth, openDraftChat, profile, showToast]);
 
   const confirmDemoTalk = useCallback(() => {
     const pending = demoTalk;
     if (!pending) return;
     const owner = currentAccount();
-    if (!owner.demo || owner !== pending.owner.account
-      || owner.epoch !== pending.owner.epoch || owner.scope !== pending.owner.scope) {
+    if (!owner.demo || owner.epoch !== pending.epoch) {
       setDemoTalk(null);
       showToast('アカウントが切り替わったため送信できませんでした');
       return;
     }
-    if (actionsBlockedNow() || !focusedRef.current) {
+    if (actionsBlockedNow()) {
       setDemoTalk(null);
       return;
     }
     setDemoTalk(null);
     queueQuickSend({ kind: 'draft', profile, draftId: pending.draftId }, pending.text, { literal: true });
     openDraftChat(pending.draftId);
-  }, [openDraftChat, profile, showToast]);
+  }, [actionsBlockedNow, demoTalk, openDraftChat, profile, showToast]);
 
   const copyShareCode = useCallback(async () => {
     setMoreOpen(false);
@@ -923,22 +876,22 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const openListEntry = useCallback((entry: MemoryListEntry) => {
     // Imported rows stay readable (their sheet is read-only); writes are blocked elsewhere.
     if (busyRef.current || refreshingRef.current || staleRef.current || !focusedRef.current) return;
+    if (liveGraphRef.current !== ready?.graph || importedRef.current !== imported) return;
     setActionError(null);
+    verifySeqRef.current++;
     setListOpen(entry);
-  }, []);
+  }, [ready, imported]);
 
-  const selectListAction = useCallback((action: 'open' | 'talk' | 'cut') => {
-    const entry = listOpen;
-    if (!entry || actionsBlockedNow() || !focusedRef.current) return;
+  const selectListAction = useCallback((action: 'open' | 'talk' | 'cut', entry = listOpen) => {
+    if (!entry || entry.readOnly || actionsBlockedNow()) return;
+    setListOpen(null);
     if (action === 'open') {
-      setListOpen(null);
       if (entry.kind === 'skill') void openSkill(entry.nodeId ?? entry.title);
       else if (entry.memoryEntry) openEntry(entry.memoryEntry);
       else if (entry.nodeId) openMemoryNode(entry.nodeId);
       return;
     }
     if (action === 'talk') {
-      setListOpen(null);
       talkAbout({
         kind: entry.kind,
         title: entry.title,
@@ -947,7 +900,6 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       });
       return;
     }
-    setListOpen(null);
     if (!entry.nodeId) return;
     const target: StarMapNodeTarget = {
       id: entry.nodeId,
@@ -955,51 +907,23 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       label: entry.title,
     };
     requestConfirm(entry.kind === 'skill' ? 'archive' : 'delete', target);
-  }, [listOpen, openEntry, openMemoryNode, openSkill, requestConfirm, talkAbout]);
-
-  const openSelectedNode = useCallback(() => {
-    if (!selectedNode) return;
-    if (selectedNode.kind === 'skill') void openSkill(selectedNode.id);
-    else openMemoryNode(selectedNode.id);
-  }, [openMemoryNode, openSkill, selectedNode]);
-
-  const cutSelectedNode = useCallback(() => {
-    if (!selectedNode) return;
-    const label = selectedEntry?.displayTitle ?? (selectedNode.label.trim() || '無題');
-    requestConfirm(selectedNode.kind === 'skill' ? 'archive' : 'delete', {
-      id: selectedNode.id, kind: selectedNode.kind, label,
-    });
-  }, [requestConfirm, selectedEntry, selectedNode]);
-
-  const talkSelectedNode = useCallback(() => {
-    if (!selectedNode) return;
-    const kind: MemoryListKind = selectedNode.kind === 'skill'
-      ? 'skill'
-      : selectedNode.memorySource === 'profile' ? 'profile' : 'memory';
-    talkAbout({
-      kind,
-      title: selectedEntry?.displayTitle ?? (selectedNode.label.trim() || '無題'),
-      text: selectedNode.kind === 'skill'
-        ? (selectedNode.category ?? '')
-        : (selectedEntry?.body ?? selectedNode.label),
-      useCount: selectedNode.useCount,
-    });
-  }, [selectedEntry, selectedNode, talkAbout]);
+  }, [actionsBlockedNow, listOpen, openEntry, openMemoryNode, openSkill, requestConfirm, talkAbout]);
 
   const handleSelectNode = useCallback((id: string | null) => {
-    if (!staleRef.current) {
+    if (!staleRef.current && !busyRef.current && !refreshingRef.current) {
       verifySeqRef.current++;
+      setActionError(null);
       setSelectedId(id);
     }
   }, []);
 
   const handleLongPressNode = useCallback((node: StarMapNodeTarget) => {
-    if (actionsBlockedNow() || !focusedRef.current) return;
-    verifySeqRef.current++;
-    setSelectedId(node.id);
-    setMenuTarget(node);
-    setActionError(null);
-  }, []);
+    if (actionsBlockedNow()) return;
+    const entry = liveList.find(row => row.nodeId === node.id);
+    if (!entry) return;
+    handleSelectNode(node.id);
+    openListEntry(entry);
+  }, [actionsBlockedNow, handleSelectNode, liveList, openListEntry]);
 
   const deleteFile = (() => {
     if (!confirmAction) return 'MEMORY.md / USER.md';
@@ -1010,8 +934,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   })();
 
   const count = shownList.length;
-  const mapNodeCount = renderedMemoryNodeCount(shownGraph);
-  const actionsBlocked = busy || refreshing || staleAfterChange;
+  const mapNodeCount = shownGraph?.nodes.length ?? 0;
+  const actionsBlocked = busy || refreshing || staleGraph;
   let subtitle: string;
   if (state.kind === 'loading') subtitle = '読み込み中';
   else if (state.kind === 'unsupported') subtitle = 'Gateway が未対応です';
@@ -1030,11 +954,11 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     <MapNotice tone="warn" icon="circle-alert" text={actionError} />
   ) : null;
 
-  const staleBanner = staleAfterChange ? (
+  const staleBanner = staleGraph ? (
     <MapNotice
       tone="warn"
       icon="circle-alert"
-      text="変更は完了しましたが、最新の状態を読み込めませんでした。再取得してから操作してください。"
+      text="最新の状態を読み込めませんでした。再取得してから操作してください。"
       actionLabel={busy ? '再取得中' : '再取得'}
       onAction={() => void retryAfterChange()}
       actionDisabled={busy}
@@ -1101,12 +1025,12 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
             />
           </View>
         ) : null}
-        {staleAfterChange ? (
+        {staleGraph ? (
           <View style={{ marginBottom: 10 }}>
             <PaperBanner
               tone="warn"
               icon="circle-alert"
-              text="変更は完了しましたが、最新の状態を読み込めませんでした。再取得してから操作してください。"
+              text="最新の状態を読み込めませんでした。再取得してから操作してください。"
               actionLabel={busy ? '再取得中' : '再取得'}
               onAction={() => void retryAfterChange()}
               actionDisabled={busy}
@@ -1153,7 +1077,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          style={{ marginTop: 10, marginHorizontal: -16 }}
+          style={{ flexGrow: 0, marginTop: 10, marginHorizontal: -16 }}
           contentContainerStyle={{ paddingHorizontal: 16, gap: 8, alignItems: 'center' }}
         >
           {MEMORY_LIST_FILTERS.map((filter) => {
@@ -1273,7 +1197,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
             </PressableRow>
           </View>
           <Text style={{ marginTop: 8, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
-            共有コードには、スキル名や記憶の先頭行など実際の内容が含まれます。
+            共有コードには、スキル名、記憶の先頭行（最大64文字）、カテゴリ、使用回数、時期、関連が含まれます。共有先にご注意ください。
           </Text>
         </View>
       </ScrollView>
@@ -1313,21 +1237,22 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     </View>
   ) : null;
 
-  const footerCard = selectedNode ? (
+  const footerCard = selectedNode && selectedRow ? (
     <SelectedMemoryCard
       node={selectedNode}
-      entry={selectedEntry}
+      entry={selectedRow.memoryEntry ?? null}
       imported={imported !== null}
-      ageLabel={selectedAgeLabel}
+      ageLabel={selectedRow.ageLabel}
       busy={actionsBlocked}
-      onOpen={openSelectedNode}
-      onCut={cutSelectedNode}
-      onTalk={talkSelectedNode}
+      onOpen={() => selectListAction('open', selectedRow)}
+      onCut={() => selectListAction('cut', selectedRow)}
+      onTalk={() => selectListAction('talk', selectedRow)}
     />
   ) : undefined;
 
   return (
     <View style={{ flex: 1, backgroundColor: NIGHT_BG }}>
+      {isFocused && mode === 'map' ? <StatusBar style="light" /> : null}
       {ready && shownGraph ? (
         <>
           <View
@@ -1369,53 +1294,6 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         canMore={!!ready}
         moreOpen={moreOpen}
       />
-
-      <BottomSheet visible={!!menuTarget} onClose={() => setMenuTarget(null)} title={menuTarget?.label ?? ''}>
-        {menuTarget ? (
-          <View style={{ paddingTop: 8 }}>
-            <MenuRow
-              icon="book-open"
-              accessibilityLabel={menuTarget.kind === 'memory' ? '開く' : 'SKILL.md を開く'}
-              label={menuTarget.kind === 'memory' ? '開く' : 'SKILL.md を開く'}
-              onPress={() => {
-                const target = menuTarget;
-                setMenuTarget(null);
-                if (target.kind === 'memory') openMemoryNode(target.id);
-                else void openSkill(target.id);
-              }}
-            />
-            <MenuRow
-              icon="message-circle"
-              label="これについて話す"
-              accessibilityLabel={`${menuTarget.label} について話す`}
-              onPress={() => {
-                const target = menuTarget;
-                const kind: MemoryListKind = target.kind === 'skill'
-                  ? 'skill'
-                  : (shownGraph?.nodes.find((n) => n.id === target.id)?.memorySource === 'profile' ? 'profile' : 'memory');
-                const entry = target.kind === 'memory' ? memoryEntryForNodeId(entries, target.id) : null;
-                talkAbout({
-                  kind,
-                  title: entry?.displayTitle ?? target.label,
-                  text: target.kind === 'skill' ? (shownGraph?.nodes.find((n) => n.id === target.id)?.category ?? '') : (entry?.body ?? target.label),
-                  useCount: shownGraph?.nodes.find((n) => n.id === target.id)?.useCount,
-                });
-              }}
-            />
-            <MenuRow
-              danger
-              icon={menuTarget.kind === 'skill' ? 'archive' : 'trash-2'}
-              accessibilityLabel={menuTarget.kind === 'skill' ? 'スキルをアーカイブ' : '記憶を削除'}
-              label={menuTarget.kind === 'skill' ? 'スキルをアーカイブ' : '記憶を削除'}
-              onPress={() => {
-                const target = menuTarget;
-                setMenuTarget(null);
-                requestConfirm(target.kind === 'skill' ? 'archive' : 'delete', target);
-              }}
-            />
-          </View>
-        ) : null}
-      </BottomSheet>
 
       <BottomSheet visible={!!listOpen} onClose={() => setListOpen(null)} title={listOpen?.title ?? ''}>
         {listOpen ? (
@@ -1466,7 +1344,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
           <MenuRow icon="play" label="記憶の推移を再生" onPress={requestPlay} />
           <MenuRow icon="refresh-cw" label="向きを元に戻す" onPress={requestReset} />
           <Text style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 4, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
-            共有コードには、スキル名や記憶の先頭行など実際の内容が含まれます。
+            共有コードには、スキル名、記憶の先頭行（最大64文字）、カテゴリ、使用回数、時期、関連が含まれます。共有先にご注意ください。
           </Text>
         </View>
       </BottomSheet>
@@ -1474,7 +1352,6 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       <ShareSheet
         visible={shareOpen}
         onClose={() => setShareOpen(false)}
-        shareCode={shareCode}
         onImport={handleImport}
       />
 

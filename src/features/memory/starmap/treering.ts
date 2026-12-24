@@ -4,6 +4,7 @@
 // ages, missing timestamps use a stable id-derived approximation, and entries
 // sharing a time fan out by a deterministic golden-angle order. The playback
 // scrubber below uses the same age ⇔ reveal mapping as the map.
+import { parseMemoryNodeId, type MemoryNode } from '../memory-logic';
 import { clamp, hash } from './geometry';
 import type { StarmapGraph, StarmapNode, Viewport } from './types';
 
@@ -67,14 +68,13 @@ export function treeRingRadius(
 
 export interface TreeMapNode {
   id: string;
-  node: StarmapNode;
   kind: 'memory' | 'skill';
   memorySource: 'memory' | 'profile' | null;
   label: string;
   useCount: number;
   timestamp: number | null;
   timestampKnown: boolean;
-  /** True when the age is the deterministic approximation (no timestamp). */
+  /** Ordinal file placement or missing timestamp. */
   approximate: boolean;
   /** Real age before clamping to the ring range (for labels). */
   rawAgeDays: number;
@@ -91,6 +91,27 @@ export interface TreeMapLayout {
   byId: Map<string, TreeMapNode>;
 }
 
+// Hermes can only date the whole file: every chunk has the same mtime or
+// mtime + its index in seconds. Anchor the newest at that date and use file
+// order for the rest of the 90-day window. Never change timestamps on the wire.
+export function estimatedFileAges(nodes: readonly (MemoryNode | StarmapNode)[], nowSec: number) {
+  const ages = new Map<string, number>();
+  for (const source of ['memory', 'profile']) {
+    const file = nodes.filter(n => n.kind === 'memory' && n.memorySource === source && Number.isFinite(n.timestamp));
+    if (file.length < 2) continue;
+    file.sort((a, b) => a.timestamp! - b.timestamp!
+      || (parseMemoryNodeId(a.id)?.index ?? 0) - (parseMemoryNodeId(b.id)?.index ?? 0)
+      || a.id.localeCompare(b.id));
+    const last = file[file.length - 1].timestamp!;
+    if (last - file[0].timestamp! > file.length) continue;
+    const newest = ageDaysForTimestamp(last, nowSec);
+    if (newest === null || newest >= TREE_MAX_AGE_DAYS) continue;
+    file.forEach((node, i) => ages.set(node.id,
+      newest + (TREE_MAX_AGE_DAYS - newest) * (file.length - 1 - i) / file.length));
+  }
+  return ages;
+}
+
 /**
  * Deterministic radial layout: every node gets a real age (or a stable
  * id-derived approximation), clamped into the 0–90 day ring range. Nodes are
@@ -99,6 +120,7 @@ export interface TreeMapLayout {
  * same point while repeated layouts stay identical.
  */
 export function layoutTreeMap(graph: Pick<StarmapGraph, 'nodes'>, nowSec: number): TreeMapLayout {
+  const estimates = estimatedFileAges(graph.nodes, nowSec);
   const seen = new Set<string>();
   const made: TreeMapNode[] = [];
 
@@ -108,21 +130,20 @@ export function layoutTreeMap(graph: Pick<StarmapGraph, 'nodes'>, nowSec: number
     seen.add(node.id);
     const raw = ageDaysForTimestamp(node.timestamp, nowSec);
     const timestampKnown = raw !== null;
-    const rawAgeDays = raw ?? approximateAgeDays(node.id);
+    const rawAgeDays = estimates.get(node.id) ?? raw ?? approximateAgeDays(node.id);
     const ageDays = clampTreeAgeDays(rawAgeDays);
     const memorySource = node.kind === 'memory'
       ? (node.memorySource === 'profile' ? 'profile' : 'memory')
       : null;
     made.push({
       id: node.id,
-      node,
       kind: node.kind,
       memorySource,
       label: node.label.trim(),
       useCount: Number.isFinite(node.useCount) ? Math.max(0, node.useCount) : 0,
       timestamp: typeof node.timestamp === 'number' && Number.isFinite(node.timestamp) ? node.timestamp : null,
       timestampKnown,
-      approximate: !timestampKnown,
+      approximate: !timestampKnown || estimates.has(node.id),
       rawAgeDays,
       ageDays,
       radius: 0,
@@ -158,10 +179,6 @@ export function formatTreeAgeLabel(rawAgeDays: number | null, timestampKnown: bo
   return days <= 0 ? '今日' : `${days}日前`;
 }
 
-export function formatTreeNodeAge(node: Pick<TreeMapNode, 'rawAgeDays' | 'timestampKnown'>): string {
-  return formatTreeAgeLabel(node.rawAgeDays, node.timestampKnown);
-}
-
 // ---------------------------------------------------------------- timeline
 
 /**
@@ -187,10 +204,6 @@ export function cutoffLabelForReveal(reveal: number): string {
 /** Inverse of cutoffAgeDaysForReveal: the reveal where `ageDays` first shows. */
 export function revealForAgeDays(ageDays: number): number {
   return 1 - Math.sqrt(clampTreeAgeDays(ageDays) / TREE_MAX_AGE_DAYS);
-}
-
-export function revealForCutoffDays(days: number): number {
-  return revealForAgeDays(days);
 }
 
 /** Nodes older than the cutoff (i.e. already existing at that date) are shown. */

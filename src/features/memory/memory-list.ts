@@ -3,11 +3,11 @@
 // read-only imported list built from an HML share graph. No React imports so
 // `bun poc/test-memory-treering.ts` can drive it directly.
 import {
-  MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryFileCount, memoryActionMatches, parseMemoryNodeId,
+  MEMORY_FILE_NAMES, buildMemoryEntries, formatMemoryFileCount, memoryActionMatches,
   type MemoryActionKind, type MemoryEntry, type MemoryGraph, type MemoryLimits, type MemoryNode,
   type MemorySource,
 } from './memory-logic';
-import { ageDaysForTimestamp, formatTreeAgeLabel } from './starmap/treering';
+import { ageDaysForTimestamp, estimatedFileAges, formatTreeAgeLabel } from './starmap/treering';
 import type { StarmapGraph, StarmapNode } from './starmap/types';
 
 export type MemoryListKind = 'memory' | 'profile' | 'skill';
@@ -61,133 +61,53 @@ function sortList(entries: MemoryListEntry[]): MemoryListEntry[] {
   });
 }
 
-/**
- * Live list: verified memory cards (MEMORY.md then USER.md via buildMemoryEntries),
- * unmatched memory nodes that have no card, and skill nodes. Nodes are deduplicated
- * by id only (never by label), and a node is represented by the same verified match
- * `buildMemoryEntries` made — never paired with a card by array position.
- */
-export function buildLiveMemoryList(graph: MemoryGraph, nowSec: number): MemoryListEntry[] {
-  const cardStamps = new Map<string, number | null>();
-  for (const card of graph.cards) {
-    cardStamps.set(`${card.source}:${card.index}`, finiteTimestamp(card.timestamp));
-  }
-  const nodeStamps = new Map<string, number | null>();
-  for (const node of graph.nodes) nodeStamps.set(node.id, finiteTimestamp(node.timestamp));
-
-  const out: MemoryListEntry[] = [];
-  const representedNodes = new Set<string>();
-  for (const entry of buildMemoryEntries(graph)) {
-    if (entry.nodeId) representedNodes.add(entry.nodeId);
-    const timestamp = cardStamps.get(entry.key) ?? (entry.nodeId ? nodeStamps.get(entry.nodeId) ?? null : null);
-    const raw = ageDaysForTimestamp(timestamp, nowSec);
-    out.push({
-      key: entry.key,
-      kind: entry.source,
-      title: entry.displayTitle,
-      body: entry.body,
-      bodyComplete: entry.bodyComplete,
-      nodeId: entry.nodeId,
-      useCount: 0,
-      timestamp,
-      timestampKnown: raw !== null,
-      rawAgeDays: raw,
-      ageLabel: formatTreeAgeLabel(raw, raw !== null),
-      readOnly: false,
-      memoryEntry: entry,
-    });
-  }
-
-  const seenNodes = new Set<string>(representedNodes);
-  for (const node of graph.nodes) {
-    if (!node.id || seenNodes.has(node.id)) continue;
-    if (node.kind === 'memory') {
-      seenNodes.add(node.id);
-      const timestamp = finiteTimestamp(node.timestamp);
-      const raw = ageDaysForTimestamp(timestamp, nowSec);
-      out.push({
-        key: `memory-node:${node.id}`,
-        kind: node.memorySource === 'profile' ? 'profile' : 'memory',
-        title: node.label.trim() || '無題',
-        body: '',
-        bodyComplete: true,
-        nodeId: node.id,
-        useCount: 0,
-        timestamp,
-        timestampKnown: raw !== null,
-        rawAgeDays: raw,
-        ageLabel: formatTreeAgeLabel(raw, raw !== null),
-        readOnly: false,
-        node,
-      });
-    } else if (node.kind === 'skill') {
-      seenNodes.add(node.id);
-      const timestamp = finiteTimestamp(node.timestamp);
-      const raw = ageDaysForTimestamp(timestamp, nowSec);
-      out.push({
-        key: `skill:${node.id}`,
-        kind: 'skill',
-        title: node.label.trim() || '無題',
-        body: '',
-        bodyComplete: true,
-        nodeId: node.id,
-        useCount: Number.isFinite(node.useCount) ? Math.max(0, node.useCount) : 0,
-        timestamp,
-        timestampKnown: raw !== null,
-        rawAgeDays: raw,
-        ageLabel: formatTreeAgeLabel(raw, raw !== null),
-        readOnly: false,
-        node,
-      });
-    }
-  }
-
-  return sortList(out);
+function listDates(nodes: readonly (MemoryNode | StarmapNode)[], nowSec: number) {
+  const estimates = estimatedFileAges(nodes, nowSec);
+  return (id: string | null, timestamp: number | null) => {
+    const estimate = id ? estimates.get(id) : undefined;
+    const rawAgeDays = estimate ?? ageDaysForTimestamp(timestamp, nowSec);
+    const timestampKnown = rawAgeDays !== null;
+    const label = formatTreeAgeLabel(rawAgeDays, timestampKnown);
+    return { timestamp, rawAgeDays, timestampKnown, ageLabel: estimate != null ? `${label}（推定）` : label };
+  };
 }
 
-/**
- * Imported list from an HML graph (share codes drop prose): every memory/skill
- * node becomes a read-only row, with no card body and no write actions.
- */
-export function buildImportedMemoryList(graph: StarmapGraph, nowSec: number): MemoryListEntry[] {
-  const out: MemoryListEntry[] = [];
-  const seen = new Set<string>();
-  for (const node of graph.nodes) {
-    if (node.kind !== 'memory' && node.kind !== 'skill') continue;
-    if (!node.id || seen.has(node.id)) continue;
+// Append nodes without cards, including every node in a read-only HML import.
+// Only a verified match from buildMemoryEntries may suppress a row.
+function withNodes(
+  rows: MemoryListEntry[], nodes: readonly (MemoryNode | StarmapNode)[],
+  dates: ReturnType<typeof listDates>, readOnly: boolean,
+): MemoryListEntry[] {
+  const seen = new Set(rows.map(row => row.nodeId));
+  for (const node of nodes) {
+    if (!node.id || seen.has(node.id) || node.kind === 'other') continue;
     seen.add(node.id);
-    const kind: MemoryListKind = node.kind === 'skill'
-      ? 'skill'
-      : node.memorySource === 'profile' ? 'profile' : 'memory';
-    const timestamp = finiteTimestamp(node.timestamp);
-    const raw = ageDaysForTimestamp(timestamp, nowSec);
-    out.push({
-      key: `imported:${node.id}`,
-      kind,
-      title: node.label.trim() || '無題',
-      body: '',
-      bodyComplete: false,
-      nodeId: node.id,
-      useCount: Number.isFinite(node.useCount) ? Math.max(0, node.useCount) : 0,
-      timestamp,
-      timestampKnown: raw !== null,
-      rawAgeDays: raw,
-      ageLabel: formatTreeAgeLabel(raw, raw !== null),
-      readOnly: true,
-      node,
+    const kind = node.kind === 'skill' ? 'skill' : node.memorySource === 'profile' ? 'profile' : 'memory';
+    rows.push({
+      key: `${readOnly ? 'imported' : kind === 'skill' ? 'skill' : 'memory-node'}:${node.id}`,
+      kind, title: node.label.trim() || '無題', body: '', bodyComplete: !readOnly && kind === 'skill',
+      nodeId: node.id, node, readOnly,
+      useCount: kind === 'skill' && Number.isFinite(node.useCount) ? Math.max(0, node.useCount) : 0,
+      ...dates(node.id, finiteTimestamp(node.timestamp)),
     });
   }
-  return sortList(out);
+  return sortList(rows);
 }
 
-/** Memory/skill nodes the star map actually lays out (dedup by id, `other` excluded). */
-export function renderedMemoryNodeCount(graph: Pick<StarmapGraph, 'nodes'> | null | undefined): number {
-  if (!graph) return 0;
-  const ids = new Set<string>();
-  for (const node of graph.nodes) {
-    if ((node.kind === 'memory' || node.kind === 'skill') && node.id) ids.add(node.id);
-  }
-  return ids.size;
+export function buildLiveMemoryList(graph: MemoryGraph, nowSec: number): MemoryListEntry[] {
+  const dates = listDates(graph.nodes, nowSec);
+  const cards = new Map(graph.cards.map(card => [`${card.source}:${card.index}`, finiteTimestamp(card.timestamp)]));
+  const nodes = new Map(graph.nodes.map(node => [node.id, finiteTimestamp(node.timestamp)]));
+  const rows = buildMemoryEntries(graph).map(entry => ({
+    key: entry.key, kind: entry.source, title: entry.displayTitle, body: entry.body,
+    bodyComplete: entry.bodyComplete, nodeId: entry.nodeId, useCount: 0, readOnly: false, memoryEntry: entry,
+    ...dates(entry.nodeId, cards.get(entry.key) ?? (entry.nodeId ? nodes.get(entry.nodeId) : null) ?? null),
+  }));
+  return withNodes(rows, graph.nodes, dates, false);
+}
+
+export function buildImportedMemoryList(graph: StarmapGraph, nowSec: number): MemoryListEntry[] {
+  return withNodes([], graph.nodes, listDates(graph.nodes, nowSec), true);
 }
 
 /** Type pill + text search (title, body, kind label and node id, case-insensitive). */
@@ -266,112 +186,30 @@ export function memoryCapacities(
 
 // ---------------------------------------------------------------- action proof
 
-export interface MemoryActionTarget {
-  id: string;
-  kind: 'memory' | 'skill';
-  label: string;
-}
-
-/**
- * Snapshot of the target the user confirmed. `graphVersion` ties the decision to
- * one live graph revision; the node/card snapshot additionally rejects a legacy
- * positional `memory:<source>:<index>` id whose entry shifted after an earlier
- * deletion (the server resolves legacy ids by index, so the UI must catch it).
- */
+// Each successful load replaces the normalized graph. Keep that identity, not
+// another copy of the prose: legacy ids can be reused after a deletion.
 export interface MemoryActionProof {
-  action: MemoryActionKind;
+  graph: MemoryGraph;
   graphVersion: number;
-  nodeId: string;
-  nodeKind: 'memory' | 'skill';
-  label: string;
-  memory: {
-    source: MemorySource;
-    index: number;
-    fingerprint: string | null;
-    timestamp: number | null;
-    card: { key: string; fingerprint: string | null; title: string; body: string } | null;
-  } | null;
 }
 
-export type MemoryActionProofStatus = 'ok' | 'stale' | 'mismatch';
-
-export function captureMemoryActionProof(input: {
+export function captureMemoryActionProof({ action, target, graph, graphVersion }: {
   action: MemoryActionKind;
-  target: MemoryActionTarget;
+  target: { id: string; kind: 'memory' | 'skill'; label: string };
   graph: MemoryGraph;
   graphVersion: number;
 }): MemoryActionProof | null {
-  const { action, target, graph, graphVersion } = input;
-  if (!Number.isFinite(graphVersion)) return null;
   if (!memoryActionMatches(action, target.kind, target.id)) return null;
-  const node = graph.nodes.find((item) => item.id === target.id);
-  if (!node || node.kind !== target.kind) return null;
-  if (node.kind === 'skill') {
-    return {
-      action,
-      graphVersion,
-      nodeId: node.id,
-      nodeKind: 'skill',
-      label: node.label,
-      memory: null,
-    };
-  }
-  const parsed = parseMemoryNodeId(node.id);
-  if (action !== 'delete' || !parsed) return null;
-  const entry = buildMemoryEntries(graph).find((item) => item.nodeId === node.id) ?? null;
-  return {
-    action,
-    graphVersion,
-    nodeId: node.id,
-    nodeKind: 'memory',
-    label: node.label,
-    memory: {
-      source: parsed.source,
-      index: parsed.index,
-      fingerprint: parsed.fingerprint,
-      timestamp: finiteTimestamp(node.timestamp),
-      card: entry ? {
-        key: entry.key,
-        fingerprint: entry.fingerprint,
-        title: entry.title,
-        body: entry.body,
-      } : null,
-    },
-  };
-}
-
-type MemoryActionProofCard = NonNullable<MemoryActionProof['memory']>['card'];
-
-function sameProofCard(a: MemoryActionProofCard, b: MemoryActionProofCard): boolean {
-  if (!a || !b) return a === b;
-  return a.key === b.key && a.fingerprint === b.fingerprint && a.title === b.title && a.body === b.body;
+  if (!graph.nodes.some(node => node.id === target.id && node.kind === target.kind)) return null;
+  return { graph, graphVersion };
 }
 
 export function verifyMemoryActionProof(
   proof: MemoryActionProof,
   current: { graph: MemoryGraph | null; graphVersion: number; imported: boolean },
-): MemoryActionProofStatus {
-  if (!memoryActionMatches(proof.action, proof.nodeKind, proof.nodeId)) return 'mismatch';
-  if (current.imported) return 'stale';
-  if (!current.graph || current.graphVersion !== proof.graphVersion) return 'stale';
-  const node = current.graph.nodes.find((item) => item.id === proof.nodeId);
-  if (!node || node.kind !== proof.nodeKind || node.label !== proof.label) return 'stale';
-  if (proof.nodeKind === 'skill') return 'ok';
-  const parsed = parseMemoryNodeId(node.id);
-  const memory = proof.memory;
-  if (proof.action !== 'delete' || !parsed || !memory) return 'mismatch';
-  if (parsed.source !== memory.source || parsed.index !== memory.index
-    || parsed.fingerprint !== memory.fingerprint) return 'stale';
-  if (finiteTimestamp(node.timestamp) !== memory.timestamp) return 'stale';
-  const entry = buildMemoryEntries(current.graph).find((item) => item.nodeId === node.id) ?? null;
-  const card = entry ? {
-    key: entry.key,
-    fingerprint: entry.fingerprint,
-    title: entry.title,
-    body: entry.body,
-  } : null;
-  if (!sameProofCard(card, memory.card)) return 'stale';
-  return 'ok';
+): 'ok' | 'stale' {
+  return !current.imported && current.graph === proof.graph && current.graphVersion === proof.graphVersion
+    ? 'ok' : 'stale';
 }
 
 // ---------------------------------------------------------------- talk draft

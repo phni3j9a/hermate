@@ -5,13 +5,13 @@ import {
   DAY_SECONDS, TREE_FACE_RADIUS, TREE_GOLDEN_ANGLE, TREE_INNER_RADIUS, TREE_MEMORY_DIAMOND_RADIUS,
   TREE_OUTER_RADIUS, TREE_RINGS, ageDaysForTimestamp, approximateAgeDays, clampTreeAgeDays,
   cutoffAgeDaysForReveal, cutoffDaysForReveal, cutoffLabelForReveal, fitTreeMapViewport,
-  formatTreeAgeLabel, isNodeVisibleAtReveal, layoutTreeMap, revealForAgeDays, revealForCutoffDays,
+  formatTreeAgeLabel, isNodeVisibleAtReveal, layoutTreeMap, revealForAgeDays,
   shouldShowSkillLabel, skillSphereRadius, treeRingRadius,
 } from '../src/features/memory/starmap/treering';
 import {
   MEMORY_LIST_FILTERS, MEMORY_LIST_KIND_LABELS, buildImportedMemoryList, buildLiveMemoryList,
   buildMemoryTalkDraft, captureMemoryActionProof, filterMemoryListEntries, memoryCapacities,
-  memoryCapacity, renderedMemoryNodeCount, verifyMemoryActionProof,
+  memoryCapacity, verifyMemoryActionProof,
   type MemoryListEntry,
 } from '../src/features/memory/memory-list';
 import { buildMemoryEntries, type MemoryCard, type MemoryGraph, type MemoryNode } from '../src/features/memory/memory-logic';
@@ -45,7 +45,7 @@ assert.equal(treeRingRadius(90), TREE_INNER_RADIUS);
 assert.equal(treeRingRadius(-10), TREE_OUTER_RADIUS);
 assert.equal(treeRingRadius(1000), TREE_INNER_RADIUS);
 for (const ring of TREE_RINGS) {
-  assert.equal(treeRingRadius(ring.ageDays), treeRingRadius(ring.ageDays));
+  assert.equal(treeRingRadius(ring.ageDays), TREE_INNER_RADIUS + revealForAgeDays(ring.ageDays) * (TREE_OUTER_RADIUS - TREE_INNER_RADIUS));
 }
 assert(treeRingRadius(0) > treeRingRadius(7));
 assert(treeRingRadius(7) > treeRingRadius(30));
@@ -151,6 +151,24 @@ for (const id of byId.keys()) {
   assert.equal(b.ageDays, a.ageDays);
 }
 
+// A whole file timestamped at mtime + chunk offset has no real per-entry
+// dates. Its deterministic estimates drive both the list and playback.
+for (const offset of [0, 1]) {
+  const sameFile = [0, 1, 2].map(i => starNode(`memory:memory:${i}`, {
+    kind: 'memory', memorySource: 'memory', timestamp: NOW - DAY + i * offset,
+  }));
+  const ages = layoutTreeMap({ nodes: [...sameFile].reverse() }, NOW).byId;
+  const before = ages.get(sameFile[0].id)!;
+  const latest = ages.get(sameFile[2].id)!;
+  assert.ok(before.approximate && before.radius < latest.radius);
+  assert.ok(isNodeVisibleAtReveal(before.ageDays, 0.5));
+  assert.ok(!isNodeVisibleAtReveal(latest.ageDays, 0.5));
+  const list = buildImportedMemoryList({ nodes: sameFile, edges: [], clusters: [], stats: {}, memory: [] }, NOW);
+  assert.equal(list[0].nodeId, latest.id);
+  assert.equal(list[0].rawAgeDays, latest.ageDays);
+  assert.match(list[0].ageLabel, /推定/);
+}
+
 // ---------------------------------------------------------------- timeline
 assert.equal(cutoffAgeDaysForReveal(1), 0);
 assert.equal(cutoffAgeDaysForReveal(0), 90);
@@ -163,7 +181,6 @@ assert.equal(cutoffDaysForReveal(0.5), 23);
 assert.equal(cutoffLabelForReveal(0.5), '23日前');
 assert.equal(cutoffAgeDaysForReveal(-1), 90);
 assert.equal(cutoffAgeDaysForReveal(2), 0);
-assert.equal(revealForCutoffDays(30), revealForAgeDays(30));
 assert.equal(revealForAgeDays(0), 1);
 assert.equal(revealForAgeDays(90), 0);
 for (const age of [0, 7, 30, 90]) {
@@ -352,8 +369,7 @@ assert(fromConverted.every((e) => e.readOnly));
   assert.equal(list.filter((e) => e.title === '同じ名前').length, 3);
   // map count reflects rendered memory/skill nodes (dedup by id, other excluded), not list rows
   const star = toStarmapGraph(graph);
-  assert.equal(renderedMemoryNodeCount(star), 5);
-  assert.equal(renderedMemoryNodeCount(null), 0);
+  assert.equal(star.nodes.length, 5);
 }
 // legacy un-fingerprinted memory ids are positional: a shifted index or changed card is stale
 {

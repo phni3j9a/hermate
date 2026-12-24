@@ -19,13 +19,11 @@ import {
   cutoffAgeDaysForReveal, isNodeVisibleAtReveal, shouldShowSkillLabel, skillSphereRadius,
   treeRingRadius, type TreeMapLayout, type TreeMapNode,
 } from './treering';
-import type { NodeHit, Rgb, Viewport } from './types';
+import type { NodeHit, Rect, Rgb, Viewport } from './types';
 
-const TAU = Math.PI * 2;
 const NIGHT: Rgb = { r: 27, g: 30, b: 36 };
 const WHITE: Rgb = { r: 255, g: 255, b: 255 };
 const LIGHT_FG: Rgb = { r: 220, g: 223, b: 228 };
-const TRANSPARENT: SkColor = Float32Array.of(0, 0, 0, 0);
 const skColor = (c: Rgb, a = 1): SkColor => Float32Array.of(
   Math.max(0, Math.min(255, c.r)) / 255,
   Math.max(0, Math.min(255, c.g)) / 255,
@@ -58,7 +56,6 @@ export interface TreeMapScene {
   reduceMotion?: boolean;
   /** Paint-clock milliseconds; used only for a slight dust twinkle while playing. */
   timeMs?: number;
-  /** Skip the legend/footer area when placing labels (not needed for canvas itself). */
 }
 
 export interface TreeMapRenderResult {
@@ -121,85 +118,24 @@ function facePaths(faceKey: string, outline?: readonly number[]): FacePaths {
 }
 
 function resetPaint(paint: SkPaint): void {
-  paint.setAlphaf(1);
   paint.setShader(null);
-  paint.setPathEffect(null);
   paint.setStyle(PaintStyle.Fill);
   paint.setStrokeWidth(1);
   paint.setStrokeCap(StrokeCap.Butt);
   paint.setStrokeJoin(StrokeJoin.Miter);
-  paint.setColor(skColor(WHITE, 1));
-}
-
-function roundedRectPath(x: number, y: number, w: number, h: number, radius: number): SkPath {
-  const b = Skia.PathBuilder.Make();
-  b.addRRect(Skia.RRectXY(Skia.XYWHRect(x, y, w, h), radius, radius));
-  return b.detach();
-}
-
-function drawChip(
-  canvas: SkCanvas,
-  paint: SkPaint,
-  text: string,
-  cx: number,
-  cy: number,
-  opts: { color: Rgb; bg: Rgb; bgAlpha: number; size: number; weight: '400' | '500' | '600' | '700'; paddingX?: number; height?: number },
-): void {
-  if (!text) return;
-  const textW = measureText(text, { size: opts.size, weight: opts.weight });
-  const h = opts.height ?? 20;
-  const w = textW + (opts.paddingX ?? 7) * 2;
-  const x = cx - w / 2;
-  const y = cy - h / 2;
-  resetPaint(paint);
-  paint.setStyle(PaintStyle.Fill);
-  paint.setColor(skColor(opts.bg, opts.bgAlpha));
-  canvas.drawPath(roundedRectPath(x, y, w, h, h / 2), paint);
-  drawText(canvas, text, cx, cy, { size: opts.size, weight: opts.weight, color: skColor(opts.color, 1), align: 'center', baseline: 'middle' });
-  resetPaint(paint);
 }
 
 function drawRings(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent: Rgb): void {
-  const { width, height, viewport: vp, reveal } = scene;
+  const { viewport: vp, reveal } = scene;
   const cutoff = cutoffAgeDaysForReveal(reveal);
-  const ringInk = mixRgb(accent, WHITE, 0.58);
-  TREE_RINGS.forEach((ring, idx) => {
+  const ringInk = mixRgb(accent, WHITE, 0.5);
+  paint.setStyle(PaintStyle.Stroke);
+  for (const ring of TREE_RINGS) {
     const radius = treeRingRadius(ring.ageDays) * vp.k;
-    if (!(radius > 1)) return;
-    const lit = ring.ageDays + 1e-6 >= cutoff;
-    const seed = idx * 1.73 + 0.6;
-    const builder = Skia.PathBuilder.Make();
-    const steps = 96;
-    for (let i = 0; i <= steps; i += 1) {
-      const a = (i / steps) * TAU;
-      const wobble = 1 + 0.012 * Math.sin(3 * a + seed * 1.7) + 0.006 * Math.sin(5 * a + seed * 2.3);
-      const x = vp.x + Math.cos(a) * radius * wobble;
-      const y = vp.y + Math.sin(a) * radius * wobble;
-      if (i === 0) builder.moveTo(x, y);
-      else builder.lineTo(x, y);
-    }
-    builder.close();
-    resetPaint(paint);
-    paint.setStyle(PaintStyle.Stroke);
     paint.setStrokeWidth(ring.ageDays === 0 ? 2 : 1.2);
-    paint.setColor(skColor(ringInk, lit ? 0.46 : 0.13));
-    canvas.drawPath(builder.detach(), paint);
-
-    // Label at the top of the ring, on a small night pill so it stays readable.
-    const label = ring.label;
-    const tw = measureText(label, { size: 11.5, weight: '700' });
-    const bw = tw + 14;
-    const bh = 20;
-    const bx = Math.max(4, Math.min(width - bw - 4, vp.x - bw / 2));
-    const by = Math.max(4, Math.min(height - bh - 4, vp.y - radius - bh / 2));
-    resetPaint(paint);
-    paint.setColor(skColor(NIGHT, 0.84));
-    canvas.drawPath(roundedRectPath(bx, by, bw, bh, 10), paint);
-    drawText(canvas, label, bx + bw / 2, by + bh / 2, {
-      size: 11.5, weight: '700', align: 'center', baseline: 'middle',
-      color: skColor(LIGHT_FG, lit ? 0.92 : 0.38),
-    });
-  });
+    paint.setColor(skColor(ringInk, ring.ageDays + 1e-6 >= cutoff ? 0.48 : 0.14));
+    canvas.drawCircle(vp.x, vp.y, radius, paint);
+  }
 }
 
 function drawLinks(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent: Rgb): void {
@@ -273,7 +209,6 @@ function drawFace(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent:
 
 function drawNodes(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent: Rgb): NodeHit[] {
   const { layout, viewport: vp, selectedId, relatedIds, reveal } = scene;
-  const hits: NodeHit[] = [];
   const visible: Array<{
     n: TreeMapNode; sx: number; sy: number; r: number; bound: number; alpha: number; related: boolean; selected: boolean;
   }> = [];
@@ -289,6 +224,7 @@ function drawNodes(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent
       ? skillSphereRadius(n.useCount) * vp.k
       : TREE_MEMORY_DIAMOND_RADIUS * vp.k;
     const bound = n.kind === 'skill' ? r : r * 1.14;
+    if (sx + bound + 8 < 0 || sx - bound - 8 > scene.width || sy + bound + 8 < 0 || sy - bound - 8 > scene.height) continue;
     visible.push({ n, sx, sy, r, bound, alpha, related, selected });
   }
 
@@ -303,11 +239,9 @@ function drawNodes(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent
         [skColor(highlight, 1), skColor(accent, 1), skColor(body, 1)],
         [0, 0.48, 1], TileMode.Clamp,
       ));
-      paint.setAlphaf(alpha);
-      paint.setColor(skColor(WHITE, 1));
+      paint.setColor(skColor(WHITE, alpha));
       canvas.drawCircle(sx, sy, r, paint);
       paint.setShader(null);
-      paint.setAlphaf(1);
       if (selected) {
         resetPaint(paint);
         paint.setStyle(PaintStyle.Stroke);
@@ -329,7 +263,6 @@ function drawNodes(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent
     canvas.rotate(45, 0, 0);
     const rr = Skia.RRectXY(Skia.XYWHRect(-half, -half, half * 2, half * 2), r * 0.32, r * 0.32);
     resetPaint(paint);
-    paint.setAlphaf(alpha);
     paint.setColor(skColor(NIGHT, 1));
     canvas.drawRRect(rr, paint);
     if (hollow) {
@@ -358,31 +291,58 @@ function drawNodes(canvas: SkCanvas, paint: SkPaint, scene: TreeMapScene, accent
   for (const item of visible) if (!item.selected) drawShape(item);
   for (const item of visible) if (item.selected) drawShape(item);
 
-  // Labels: high-use skills, neighbours of the selection, and the selection itself.
-  for (const item of visible) {
-    const { n, sx, sy, bound, related, selected } = item;
-    if (n.kind === 'skill' && !shouldShowSkillLabel(n.useCount, related, selected)) continue;
-    if (n.kind === 'memory' && !selected && !related) continue;
-    const raw = n.label || (n.kind === 'memory' ? '無題' : n.id);
-    const maxW = 132;
-    const label = ellipsize((text) => measureText(text, { size: 11.5, weight: '600' }), raw, maxW);
-    const tw = measureText(label, { size: 11.5, weight: '600' });
-    const cx = Math.max(8 + tw / 2 + 7, Math.min(scene.width - 8 - tw / 2 - 7, sx));
-    const cy = sy + bound + 17;
-    if (cy > scene.height - 6) continue;
-    drawChip(canvas, paint, label, cx, cy, {
-      color: selected ? WHITE : LIGHT_FG, bg: NIGHT, bgAlpha: selected ? 0.78 : 0.64,
-      size: 11.5, weight: selected ? '700' : '600',
-    });
+  // Reserve the face and painted markers. Ring names slide along their orbit
+  // and skill labels can move above their sphere instead of hiding another star.
+  const occupied: Rect[] = [];
+  const reserve = (x: number, y: number, r: number) =>
+    occupied.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
+  reserve(vp.x, vp.y, TREE_FACE_RADIUS * vp.k);
+  for (const item of visible) reserve(item.sx, item.sy, item.bound + (item.selected ? 6 : 1));
+
+  function label(text: string, points: number[][], alpha: number, required = false) {
+    const font = { size: 12, weight: '700' } as const;
+    const w = measureText(text, font) + 10;
+    const h = 20;
+    for (const [i, [cx, cy]] of points.entries()) {
+      const x = Math.min(scene.width - w - 4, Math.max(4, cx - w / 2));
+      const y = cy - h / 2;
+      if (y < 0 || y + h > scene.height) continue;
+      if (occupied.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y)
+        && !(required && i === points.length - 1)) continue;
+      occupied.push({ x, y, w, h });
+      resetPaint(paint);
+      paint.setColor(skColor(NIGHT, 0.92));
+      canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x, y, w, h), 10, 10), paint);
+      drawText(canvas, text, x + w / 2, cy, {
+        ...font, color: skColor(LIGHT_FG, alpha), align: 'center', baseline: 'middle',
+      });
+      break;
+    }
+  }
+  for (const ring of TREE_RINGS) {
+    const r = treeRingRadius(ring.ageDays) * vp.k;
+    const spots = [0, -0.3, 0.3, -0.6, 0.6, -0.95, 0.95, Math.PI]
+      .map(a => [vp.x + Math.sin(a) * r, vp.y - Math.cos(a) * r])
+      .filter(([x, y]) => x >= 0 && x <= scene.width && y >= 0 && y <= scene.height);
+    label(ring.label, spots, isNodeVisibleAtReveal(ring.ageDays, reveal) ? 0.9 : 0.45, true);
   }
 
-  for (const item of visible) {
-    hits.push({
-      id: item.n.id, kind: item.n.kind, label: item.n.label || item.n.id,
-      radius: item.bound, x: item.sx, y: item.sy,
-    });
+  // Reserve space for the selection and its neighbours before high-use skills.
+  const skills = visible.filter(({ n, related, selected, sx, sy }) =>
+    n.kind === 'skill' && shouldShowSkillLabel(n.useCount, related, selected)
+    && sx >= 0 && sx <= scene.width && sy >= 0 && sy <= scene.height);
+  skills.sort((a, b) => Number(b.selected) - Number(a.selected) || Number(b.related) - Number(a.related)
+    || b.n.useCount - a.n.useCount);
+  for (const { n, sx, sy, bound, selected, alpha } of skills) {
+    const text = ellipsize(t => measureText(t, { size: 12, weight: '700' }), n.label || n.id, 132);
+    const offset = bound + 18;
+    const dx = bound + 10 + measureText(text, { size: 12, weight: '700' }) / 2;
+    const sides = [sx - dx, sx + dx].filter(x => x >= dx - bound && x <= scene.width - dx + bound);
+    label(text, [[sx, sy + offset], ...sides.map(x => [x, sy]), [sx, sy - offset]], alpha, selected);
   }
-  return hits;
+  return visible.map(({ n, sx, sy, bound }) => ({
+    id: n.id, kind: n.kind, label: n.label || n.id, radius: bound, x: sx, y: sy,
+  }));
 }
 
 export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
@@ -390,7 +350,6 @@ export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
   const accent = face.accent;
   const recorder = Skia.PictureRecorder();
   const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height));
-  canvas.clear(TRANSPARENT);
   const paint = Skia.Paint();
   paint.setAntiAlias(true);
 
@@ -403,12 +362,11 @@ export function renderTreeMapPicture(scene: TreeMapScene): TreeMapRenderResult {
   const t = timeMs / 1000;
   for (const d of DUST) {
     const twinkle = reduceMotion ? 1 : 0.75 + 0.25 * Math.sin(t * d.sp + d.ph);
-    resetPaint(paint);
     paint.setColor(skColor(WHITE, d.a * twinkle));
     canvas.drawCircle(d.x * width, d.y * height, d.r, paint);
   }
 
-  // 3) Tree rings + labels, 4) relations, 5) centre face, 6) nodes + labels.
+  // 3) Tree rings, 4) relations, 5) centre face, 6) nodes + labels.
   drawRings(canvas, paint, scene, accent);
   drawLinks(canvas, paint, scene, accent);
   drawFace(canvas, paint, scene, accent);
