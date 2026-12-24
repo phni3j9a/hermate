@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppSwitch, BotFace, PrimaryButton, SecondaryButton,
+  AppSwitch, PrimaryButton, SecondaryButton,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type {
@@ -16,7 +16,7 @@ import { Field, Notice, Note } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import { describeKanbanFailure } from './kanban-logic';
 import { assigneeProfileNames } from './kanban-phase3-logic';
-import { ChoiceRow, SectionTitle, useAgentName } from './parts';
+import { AssigneeFace, ChoiceRow, SectionTitle, useAgentName } from './parts';
 
 export interface KanbanTaskReassignTarget {
   id: string;
@@ -125,7 +125,7 @@ export function TaskReassignSheet({
                 const display = nameOf(name);
                 return (
                   <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                    leading={<BotFace name={name} size={24} />} selected={selected === name}
+                    leading={<AssigneeFace name={name} size={24} />} selected={selected === name}
                     accessibilityLabel={`担当: ${display}`}
                     onPress={() => { setSelected(name); if (error) setError(null); }} />
                 );

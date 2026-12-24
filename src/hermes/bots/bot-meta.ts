@@ -2,24 +2,38 @@ import type { ProfileRow } from '../transport/client';
 import type { ProfilesConfigureResult } from '../vendor/gateway-contract.generated';
 import { faceOf } from '../../components/face-colors';
 import { FACES } from '../../components/faces';
+import { normalizeOutline } from '../../components/face-shapes';
+import { normalizeAgentColor } from '../../theme/tokens';
 
 export const BOT_META_KEY = 'hermes-bots';
 export interface BotMeta {
-  title?: string; description?: string; shape?: string; color?: string; custom?: boolean;
+  title?: string; description?: string; shape?: string; color?: string; outline?: number[]; custom?: boolean;
   imageKind?: 'photo' | 'shape'; pinned?: boolean; hidden?: boolean; sectionId?: string | null;
   sectionName?: string | null; created?: number; [k: string]: unknown;
 }
-export function readBotMeta(row: ProfileRow | undefined): BotMeta {
+function rawBotMeta(row: ProfileRow | undefined): Record<string, unknown> {
   const raw = row?.ui_meta?.[BOT_META_KEY];
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const m: BotMeta = { ...raw };
-  for (const key of ['title', 'description', 'shape', 'color', 'sectionId', 'sectionName']) {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+}
+function cleanBotMeta(m: BotMeta): BotMeta {
+  for (const key of ['title', 'description', 'shape', 'sectionId', 'sectionName']) {
     if (typeof m[key] !== 'string' && !(key.startsWith('section') && m[key] === null)) delete m[key];
+  }
+  if ('color' in m) {
+    const color = normalizeAgentColor(m.color);
+    if (color) m.color = color; else delete m.color;
+  }
+  if ('outline' in m) {
+    const outline = normalizeOutline(m.outline);
+    if (outline) m.outline = outline; else delete m.outline;
   }
   for (const key of ['custom', 'pinned', 'hidden']) if (typeof m[key] !== 'boolean') delete m[key];
   if (m.imageKind !== 'photo' && m.imageKind !== 'shape') delete m.imageKind;
   if (!Number.isFinite(m.created)) delete m.created;
   return m;
+}
+export function readBotMeta(row: ProfileRow | undefined): BotMeta {
+  return cleanBotMeta({ ...rawBotMeta(row) });
 }
 export function metaRevision(row: ProfileRow | undefined) {
   const rev = row?.ui_meta_revisions?.[BOT_META_KEY];
@@ -73,12 +87,16 @@ export async function saveBotMeta(deps: BotMetaDeps, name: string, patch: Partia
   for (let attempt = 0; attempt < 2; attempt++) {
     const row = (await deps.listProfiles()).find(r => r.name === name);
     if (!row) throw new BotMetaError('missing');
-    const next = { ...readBotMeta(row), ...patch };
+    const raw = rawBotMeta(row);
+    const next = cleanBotMeta({ ...raw, ...patch });
     delete next.image;
     delete next.chat;
     for (const key of Object.keys(patch)) if (patch[key] === undefined) delete next[key];
+    // This RPC replaces the namespace. Don't erase a look from another client just because we can't draw it.
+    const stored: Record<string, unknown> = { ...next };
+    for (const key of ['color', 'outline']) if (!(key in patch) && key in raw) stored[key] = raw[key];
     const rev = metaRevision(row);
-    const result = await deps.configure({ name, ui_meta: { [BOT_META_KEY]: next },
+    const result = await deps.configure({ name, ui_meta: { [BOT_META_KEY]: stored },
       ...(rev !== null && { ui_meta_expected_revisions: { [BOT_META_KEY]: rev } }) });
     if (result.applied?.ui_meta_conflicts) continue;
     if (result.applied?.ui_meta !== true) throw new BotMetaError('not_applied');

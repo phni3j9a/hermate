@@ -199,7 +199,7 @@ function ScopeMark({ scope, small }: { scope: VaultScope; small?: boolean }) {
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}>
-      {scope.face ? <BotFace name={scope.face} size={small ? 30 : 36} />
+      {scope.face ? <BotFace {...scope.face} size={small ? 30 : 36} />
         : <VaultIcon name={scope.icon ?? 'vault'} size={small ? 18 : 20} strokeWidth={small ? 2.2 : 2} />}
     </View>
   );

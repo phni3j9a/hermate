@@ -9,7 +9,7 @@ import {
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
-import { useTheme } from '../../theme';
+import { fontStyle, useTheme } from '../../theme';
 import { serverName } from '../connection';
 import { APP_VERSION, MIN_SERVER_VERSION } from './app-info';
 
@@ -26,7 +26,8 @@ const LICENSES: [string, string][] = [
   ['react-native-screens', 'MIT'],
   ['react-native-safe-area-context', 'MIT'],
   ['Async Storage', 'MIT'],
-  ['Geist / Geist Mono', 'OFL-1.1'],
+  ['LINE Seed JP', 'OFL-1.1'],
+  ['Geist Mono', 'OFL-1.1'],
   ['Simple Icons', 'CC0-1.0'],
   ['Tabler Icons', 'MIT'],
   ['react-native-reanimated', 'MIT'],
@@ -77,7 +78,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
             style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: theme.inv, alignItems: 'center', justifyContent: 'center' }}>
             <AppIcon name="face-fill" size={44} color={theme.invfg} />
           </View>
-          <Text accessibilityRole="header" style={{ marginTop: 12, fontSize: 24, fontWeight: '700', lineHeight: 32, color: theme.fg }}>Hermate</Text>
+          <Text accessibilityRole="header" style={{ marginTop: 12, ...fontStyle('700'), fontSize: 24, lineHeight: 32, color: theme.fg }}>Hermate</Text>
           <Text style={{ fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{`バージョン ${version}`}</Text>
         </View>
 

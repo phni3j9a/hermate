@@ -8,7 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, BotFace, PillButton, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
+  AppIcon, AppSwitch, PillButton, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanOrchestration, KanbanProfile } from '../../hermes/kanban/types';
@@ -21,7 +21,7 @@ import {
   orchestrationDraftFrom, orchestrationProfileSummary, profileDescriptionBlockedByActiveProfile,
   profileDescriptionState, sameProfileName, type KanbanOrchestrationDraft,
 } from './kanban-phase4-logic';
-import { BriefField, KanbanLoading, OptionChip, SectionTitle, useAgentName } from './parts';
+import { AssigneeFace, BriefField, KanbanLoading, OptionChip, SectionTitle, useAgentName } from './parts';
 
 export interface OrchestrationSheetProps {
   visible: boolean;
@@ -373,7 +373,7 @@ export function OrchestrationSheet({ visible, api, readOnly, onClose, onChanged 
                   return (
                     <View key={profile.name} style={{ borderRadius: 18, backgroundColor: theme.fill2, padding: 10, gap: 8 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 }}>
-                        <BotFace name={profile.name} size={24} />
+                        <AssigneeFace name={profile.name} size={24} />
                         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{display}</Text>

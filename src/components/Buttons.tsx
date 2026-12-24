@@ -1,4 +1,4 @@
-// Buttons from STYLES: primary (52 dp main action), secondary / danger (48 dp dialog pills), pillhit + pill / pill2
+// Buttons from the three materials: primary (ink, 52 dp main action), secondary / danger (48 dp dialog pills), pillhit + pill / pill2
 // (a small action in a row), the quiet text action under a card (接続先を確認, サインアウト), and the copy pill that
 // turns into a check.
 import * as Clipboard from 'expo-clipboard';
@@ -52,13 +52,12 @@ export function PrimaryButton({ label, onPress, icon, disabled, busy, tone = 'de
       ]}
     >
       {busy ? <Spinner size={18} color={fg} /> : icon ? <AppIcon name={icon} size={18} strokeWidth={2.2} color={fg} /> : null}
-      <Text style={{ ...fontStyle('600'), fontSize: 16, lineHeight: 22, color: fg }}>{label}</Text>
+      <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: fg }}>{label}</Text>
     </Tap>
   );
 }
 
-function DialogButton({ label, onPress, icon, iconColor, background, disabled, accessibilityLabel, style }: BaseProps & { iconColor: string; background: string }) {
-  const { theme } = useTheme();
+function DialogButton({ label, onPress, icon, foreground, background, disabled, accessibilityLabel, style }: BaseProps & { foreground: string; background: string }) {
   return (
     <Tap
       accessibilityLabel={accessibilityLabel ?? label}
@@ -80,21 +79,21 @@ function DialogButton({ label, onPress, icon, iconColor, background, disabled, a
         style,
       ]}
     >
-      {icon ? <AppIcon name={icon} size={17} strokeWidth={2.2} color={iconColor} /> : null}
-      <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color: theme.fg, textAlign: 'center' }}>{label}</Text>
+      {icon ? <AppIcon name={icon} size={17} strokeWidth={2.2} color={foreground} /> : null}
+      <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 20, color: foreground, textAlign: 'center' }}>{label}</Text>
     </Tap>
   );
 }
 
 export function SecondaryButton(props: BaseProps) {
   const { theme } = useTheme();
-  return <DialogButton {...props} background={theme.fill2} iconColor={theme.fg} />;
+  return <DialogButton {...props} background={theme.fill2} foreground={theme.fg} />;
 }
 
-/** A destructive action: red_t pill with a red icon; the words stay fg (colour carries the meaning). */
+/** A destructive action: a solid warning-red pill with invfg words and icon (mock .ibtn.danger). */
 export function DangerButton(props: BaseProps) {
   const { theme } = useTheme();
-  return <DialogButton {...props} background={theme.red_t} iconColor={theme.red} />;
+  return <DialogButton {...props} background={theme.warn} foreground={theme.invfg} />;
 }
 
 export interface PillButtonProps extends BaseProps {
@@ -126,7 +125,7 @@ export function PillButton({ label, onPress, icon, disabled, onCard, leading, ac
         }}
       >
         {leading ?? (icon ? <AppIcon name={icon} size={15} strokeWidth={2.2} /> : null)}
-        <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{label}</Text>
+        <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{label}</Text>
       </View>
     </Tap>
   );
@@ -137,7 +136,7 @@ export interface TextButtonProps extends BaseProps {
   danger?: boolean;
 }
 
-/** A 48 dp action without a background, centred under a card. */
+/** A 48 dp action without a background, centred under a card; `danger` uses the warning colour. */
 export function TextButton({ label, onPress, icon, danger, disabled, accessibilityLabel, style }: TextButtonProps) {
   const { theme } = useTheme();
   return (
@@ -148,8 +147,8 @@ export function TextButton({ label, onPress, icon, danger, disabled, accessibili
       onPress={onPress}
       style={[{ alignSelf: 'center', height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }, style]}
     >
-      {icon ? <AppIcon name={icon} size={18} strokeWidth={2} color={danger ? theme.red : theme.fg} /> : null}
-      <Text style={{ ...fontStyle('600'), fontSize: 15, lineHeight: 20, color: theme.fg }}>{label}</Text>
+      {icon ? <AppIcon name={icon} size={18} strokeWidth={2} color={danger ? theme.warn : theme.fg} /> : null}
+      <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 20, color: danger ? theme.warn : theme.fg }}>{label}</Text>
     </Tap>
   );
 }
@@ -227,7 +226,7 @@ export function CopyFeedback({ copied, label = 'コピー済み' }: CopyFeedback
   return (
     <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', gap: 4 }, pop]}>
       <AppIcon name="check" size={15} strokeWidth={2.6} color={theme.green} />
-      <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{label}</Text>
+      <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>{label}</Text>
     </Animated.View>
   );
 }

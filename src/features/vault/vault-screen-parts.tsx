@@ -16,8 +16,8 @@ export interface VaultScope {
   who: string;
   /** The name in the scope menu. */
   label: string;
-  /** An Agent's face key; otherwise `icon`. */
-  face?: string;
+  /** An Agent’s saved look; otherwise `icon`. */
+  face?: { name: string; color?: string; outline?: number[] };
   icon?: VaultIconName;
 }
 
@@ -28,7 +28,7 @@ export function useVaultScopes(): VaultScope[] {
     const bots = profiles.filter((r) => !r.is_default && r.name !== 'default').map((row): VaultScope => {
       const meta = readBotMeta(row);
       const who = displayName(row, meta);
-      return { profile: row.name, who, label: who, face: faceKeyOf(row, meta) };
+      return { profile: row.name, who, label: who, face: { name: faceKeyOf(row, meta), color: meta.color, outline: meta.outline } };
     });
     return [{ profile: 'default', who: '既定の Agent', label: '既定の Agent', icon: 'message-circle' }, ...bots];
   }, [profiles]);

@@ -1,13 +1,13 @@
 // New Task bottom sheet: title, description, destination stage (triage / todo /
 // ready / blocked / done — never dispatcher-owned running/review or archived), auto-assign or a
-// BotFace assignee picker, the stage-specific inputs, priority stepper and a
+// AssigneeFace assignee picker, the stage-specific inputs, priority stepper and a
 // collapsible Advanced section (parents, skills, workspace, model/provider/effort,
 // goal mode + max turns, max runtime). One idempotency key per open; a follow-up
 // PATCH failure keeps the created card and offers retry via result.retry().
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, BotFace, FieldNote, PillButton, PressableRow, PrimaryButton, SecondaryButton, SegmentedControl,
+  AppIcon, AppSwitch, FieldNote, PillButton, PressableRow, PrimaryButton, SecondaryButton, SegmentedControl,
   Spinner, Tap, useKeyboardHeight,
 } from '../../components';
 import type { KanbanCreateResult, NewKanbanTaskInput } from '../../hermes/kanban/kanban-api';
@@ -25,7 +25,7 @@ import {
 } from './kanban-logic';
 import { estimateFailureMessage, formatEstimateSummary } from './kanban-phase3-logic';
 import {
-  BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, useAgentName, WarnCallout,
+  AssigneeFace, BriefField, ChoiceRow, OptionChip, PriorityStepper, ScheduleInput, SectionTitle, useAgentName, WarnCallout,
 } from './parts';
 
 const WORKSPACE_KINDS = ['scratch', 'worktree', 'dir'] as const;
@@ -386,7 +386,7 @@ export function NewTaskSheet({
                     const display = nameOf(name);
                     return (
                       <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                        leading={<BotFace name={name} size={24} />} selected={assignee === name}
+                        leading={<AssigneeFace name={name} size={24} />} selected={assignee === name}
                         accessibilityLabel={`担当: ${display}`} onPress={() => setAssignee(name)} />
                     );
                   })}

@@ -50,12 +50,12 @@ export function useBotActions() {
       async duplicateBot(profile: string) {
         const rows = await listProfiles(), row = rows.find(r => r.name === profile);
         if (!row) throw new BotMetaError('missing');
-        const { shape, color, custom, imageKind } = readBotMeta(row);
+        const { shape, color, outline, custom, imageKind } = readBotMeta(row);
         for (let i = 2; i <= 99; i++) {
           const suffix = '-'+i, name = profile.slice(0, 64-suffix.length)+suffix;
           if (rows.some(r => r.name === name)) continue;
           await client.writeRpc('profiles.create', { name, clone_from: profile, clone_channels: false, description: row.description ?? '' });
-          await saveMeta(name, { title: displayName(row)+' (コピー)', shape, color, custom, imageKind, created: undefined });
+          await saveMeta(name, { title: displayName(row)+' (コピー)', shape, color, outline, custom, imageKind, created: undefined });
           return name;
         }
         throw Error('No free profile name');

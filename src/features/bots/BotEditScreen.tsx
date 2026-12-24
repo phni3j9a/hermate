@@ -141,7 +141,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   }, [client, profile]);
 
   const reroll = () => setAvatarDraft(key, {
-    face: randomFace(face), custom: true, ...(image ? { image: picture ? null : undefined } : {}),
+    face: randomFace(face), custom: true, clearOutline: true, ...(image ? { image: picture ? null : undefined } : {}),
   });
 
   async function save(confirmExpensive = false) {
@@ -162,6 +162,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         // the picture first, so the metadata never points at one that is not there
         if (draft.image !== undefined) await setAvatar(profile, draft.image);
         await saveMeta(profile, { ...(touched && look), title: n, description: d,
+          ...(draft.clearOutline && { outline: undefined }),
           ...(draft.image !== undefined && { imageKind: draft.image ? 'photo' : 'shape' }) });
         if (newEffort) await setProfileReasoning(client, profile, newEffort, liveBotSession.get(profile));
       } else {
@@ -204,7 +205,7 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
         <View style={{ alignItems: 'center' }}>
           <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Agent の画像' : 'Agent の顔'}
             style={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}>
-            <BotFace name={face} size={104} uri={image} />
+            <BotFace name={face} size={104} uri={image} color={bot.meta.color} outline={draft.clearOutline ? undefined : bot.meta.outline} />
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <LookPill icon="dices" label="ランダム" onPress={reroll} />

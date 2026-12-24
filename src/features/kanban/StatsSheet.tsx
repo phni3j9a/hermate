@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BotFace, BottomSheet, Card, EmptyState, PillButton, Separator, Spinner,
+  AppIcon, BottomSheet, Card, EmptyState, PillButton, Separator, Spinner,
 } from '../../components';
 import type { KanbanApi } from '../../hermes/kanban/kanban-api';
 import type { KanbanBoardStats, KanbanWorkflow } from '../../hermes/kanban/types';
@@ -15,7 +15,7 @@ import { describeKanbanFailure, formatTaskTime } from './kanban-logic';
 import {
   oldestReadyAgeText, statsAssigneeRows, statsStageRows, statsTotal, UNASSIGNED_STATS_LABEL,
 } from './kanban-phase4-logic';
-import { KanbanLoading, SectionTitle, useAgentName } from './parts';
+import { AssigneeFace, KanbanLoading, SectionTitle, useAgentName } from './parts';
 
 export interface StatsSheetProps {
   visible: boolean;
@@ -168,7 +168,7 @@ export function StatsSheet({ visible, api, workflow, onClose }: StatsSheetProps)
                                     <Text style={{ ...fontStyle('600'), fontSize: 12, color: theme.fg2 }}>–</Text>
                                   </View>
                                 ) : (
-                                  <BotFace name={row.name} size={24} />
+                                  <AssigneeFace name={row.name} size={24} />
                                 )}
                                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                                   <Text numberOfLines={1} style={{ fontSize: 14.5, ...fontStyle('500'), lineHeight: 21, color: theme.fg }}>

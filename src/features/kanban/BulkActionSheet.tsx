@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, BotFace, PressableRow, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
+  AppIcon, PressableRow, PrimaryButton, SecondaryButton, Spinner, useKeyboardHeight,
 } from '../../components';
 import type {
   KanbanAssignee, KanbanProfile, KanbanWorkflow,
@@ -17,7 +17,7 @@ import { KeyboardSheet } from '../vault/parts';
 import { Note, Notice } from '../connectors/parts';
 import { assigneeProfileNames } from './kanban-phase3-logic';
 import { bulkStatusTargets } from './kanban-phase4-logic';
-import { BriefField, PriorityStepper, useAgentName } from './parts';
+import { AssigneeFace, BriefField, PriorityStepper, useAgentName } from './parts';
 
 export type KanbanBulkSheetMode = 'status' | 'assignee' | 'priority';
 
@@ -202,7 +202,7 @@ export function BulkActionSheet({
                     <PressableRow key={name} disabled={busy} accessibilityLabel={`担当: ${display}`}
                       onPress={() => { if (!busy) onPickAssignee(name); }}
                       style={{ ...rowStyle, opacity: busy ? 0.5 : 1 }}>
-                      <BotFace name={name} size={28} />
+                      <AssigneeFace name={name} size={28} />
                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <Text numberOfLines={1} style={{ fontSize: 15, ...fontStyle('600'), lineHeight: 22, color: theme.fg }}>{display}</Text>
                         {display !== name ? <Text numberOfLines={1} style={sub}>{name}</Text> : null}

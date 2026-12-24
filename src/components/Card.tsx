@@ -7,10 +7,10 @@ import { PressableRow } from './Tap';
 
 export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const { theme } = useTheme();
-  // the shadow sits on the outer view; the inner one clips the rows' pressed background to the radius
+  // paper card (mock .paper): 26 dp corners on a white/dark-paper surface; the inner view clips rows to the radius
   return (
-    <View style={[{ borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev }, style]}>
-      <View style={{ borderRadius: 22, overflow: 'hidden' }}>{children}</View>
+    <View style={[{ borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elevSoft }, style]}>
+      <View style={{ borderRadius: 26, overflow: 'hidden' }}>{children}</View>
     </View>
   );
 }
@@ -35,7 +35,7 @@ export function ListRow({ label, value, icon, chevron, onPress, accessory, minHe
   const body = (
     <>
       {icon ? <AppIcon name={icon} size={20} strokeWidth={2} color={theme.fg2} /> : null}
-      <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
+      <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
       {value ? <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{value}</Text> : null}
       {accessory}
       {(chevron ?? !!onPress) ? <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : null}
@@ -70,7 +70,7 @@ export function SectionLabel({ children, inset = 16, style }: { children: string
   const { theme } = useTheme();
   return (
     <View style={[{ height: 40, paddingTop: 4, paddingHorizontal: inset, justifyContent: 'center' }, style]}>
-      <Text accessibilityRole="header" style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>
+      <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>
         {children}
       </Text>
     </View>
@@ -93,7 +93,7 @@ export function KeyValue({ label, children, first }: { label: string; children: 
         borderTopColor: theme.line,
       }}
     >
-      <Text style={{ flexShrink: 0, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
+      <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
       {children}
     </View>
   );

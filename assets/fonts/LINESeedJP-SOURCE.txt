@@ -1,0 +1,14 @@
+LINE Seed JP static fonts
+=========================
+Source: google/fonts official repository (ofl/lineseedjp)
+  https://github.com/google/fonts/tree/main/ofl/lineseedjp
+  commit 50f6edd14f3b6b4c4f56ae2ac86f4715554dd4d6 (version v1.016)
+Upstream: https://github.com/line/seed
+Copyright: © LY Corporation
+License: SIL Open Font License, Version 1.1 (see LINESeedJP-OFL.txt)
+
+Files (OS/2 usWeightClass / SHA-256):
+  LINESeedJP-Regular.ttf    400  5bd423688e032442b377e14687a629e7b2429998c10b9b06936537e7263493a5
+  LINESeedJP-Bold.ttf       700  53490f437af892d2ae7cf3bdc5ebef9db33ded119d2a53a6d447ac451d61fbd7
+  LINESeedJP-ExtraBold.ttf  800  649849e9e6881be25ac7bf5b02e9ea8d98e1dbfdffc5416784319731969e48ab
+  LINESeedJP-OFL.txt             1cfc3752ddd076bc7d461b6680e42a345f2579f91319fa04192b754b3b993f65

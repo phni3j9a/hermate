@@ -19,10 +19,9 @@ function ThemedStatusBar() {
 
 export default function App() {
   const [loaded, error] = useFonts({
-    [FONT.regular]: require('./assets/fonts/Geist-Regular.ttf'),
-    [FONT.medium]: require('./assets/fonts/Geist-Medium.ttf'),
-    [FONT.semibold]: require('./assets/fonts/Geist-SemiBold.ttf'),
-    [FONT.bold]: require('./assets/fonts/Geist-Bold.ttf'),
+    [FONT.regular]: require('./assets/fonts/LINESeedJP-Regular.ttf'),
+    [FONT.bold]: require('./assets/fonts/LINESeedJP-Bold.ttf'),
+    [FONT.extraBold]: require('./assets/fonts/LINESeedJP-ExtraBold.ttf'),
     [FONT.mono]: require('./assets/fonts/GeistMono-Regular.ttf'),
     [FONT.monoMedium]: require('./assets/fonts/GeistMono-Medium.ttf'),
   });
