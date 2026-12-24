@@ -756,7 +756,7 @@ export class DemoBackend {
       const name = duplicate && skill.category ? `${skill.category}/${skill.name}` : skill.name;
       const description = /^description:\s*(.*)$/m.exec(skill.content)?.[1]?.trim() ?? '';
       return {
-        name, description, category: skill.category,
+        name, description, category: skill.category || null,
         enabled: !disabled?.has(skill.name) && !disabled?.has(name),
         provenance: 'agent', locked: false,
       };
@@ -951,8 +951,29 @@ export class DemoBackend {
     }
     if (method !== 'GET' && /^\/api\/cron\/jobs\//.test(route)) return json(this.cronWrite(route, params, init));
     if (route === '/api/skills') {
-      if (method !== 'GET') throw Object.assign(Error('HTTP 405'), { status: 405 });
-      return json(this.skillCatalog(profile));
+      if (method === 'GET') return json(this.skillCatalog(profile));
+      if (method === 'POST') {
+        let body: unknown;
+        try { body = init?.body ? JSON.parse(String(init.body)) : null; } catch { body = null; }
+        const rec = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+        const name = typeof rec?.name === 'string' ? rec.name.trim() : '';
+        const content = typeof rec?.content === 'string' ? rec.content : null;
+        if (!name || content === null) throw skillFailure(400, 'name and content must be strings.');
+        const bodyProfile = typeof rec?.profile === 'string' && rec.profile ? rec.profile : undefined;
+        const targetProfile = bodyProfile ?? profile;
+        const state = this.learningState(targetProfile);
+        if (state.skills.some((skill) => skill.name === name)) {
+          throw skillFailure(400, `Skill '${name}' already exists.`);
+        }
+        const error = demoSkillError(content);
+        if (error) throw skillFailure(400, error);
+        const category = typeof rec?.category === 'string' ? rec.category.trim() : '';
+        state.skills.push({
+          name, category, content, related: [], age: 0, useCount: 0, state: 'active', createdBy: 'agent',
+        });
+        return json({ success: true, message: `Skill '${name}' created.` });
+      }
+      throw Object.assign(Error('HTTP 405'), { status: 405 });
     }
     if (route === '/api/skills/content') {
       if (method === 'PUT') {

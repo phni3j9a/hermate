@@ -141,17 +141,32 @@ export type SkillReadOptions = {
   expectedPath?: string;
 };
 
+type RawSkillDocument = { content: string; path: unknown };
+
+async function fetchRawSkill(client: SkillClient, profile: string, name: string): Promise<RawSkillDocument> {
+  const raw = await call<unknown>(client, skillReadPath(name, profile));
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid SKILL.md response');
+  const { content, path } = raw as { content?: unknown; path?: unknown };
+  if (typeof content !== 'string') throw Error('Invalid SKILL.md response');
+  return { content, path };
+}
+
 export async function fetchSkill(
   client: SkillClient, profile: string, name: string, options: SkillReadOptions = {},
 ): Promise<SkillDocument> {
-  const raw = await call<unknown>(client, skillReadPath(name, profile));
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid SKILL.md response');
-  const { content } = raw as { content?: unknown };
-  if (typeof content !== 'string') throw Error('Invalid SKILL.md response');
-  if (options.expectedPath !== undefined && !skillPathMatches((raw as { path?: unknown }).path, options.expectedPath, profile)) {
+  const raw = await fetchRawSkill(client, profile, name);
+  if (options.expectedPath !== undefined && !skillPathMatches(raw.path, options.expectedPath, profile)) {
     throw new SkillTargetError(SKILL_PATH_MISMATCH_TEXT);
   }
-  return { content };
+  return { content: raw.content };
+}
+
+/** SKILL.md plus the gateway's resolved path (`null` when omitted by an older response). */
+export async function fetchSkillWithPath(
+  client: SkillClient, profile: string, name: string,
+): Promise<{ content: string; path: string | null }> {
+  const raw = await fetchRawSkill(client, profile, name);
+  return { content: raw.content, path: typeof raw.path === 'string' ? raw.path : null };
 }
 
 export async function saveSkill(client: SkillClient, profile: string, name: string, content: string): Promise<void> {
@@ -163,6 +178,40 @@ export async function saveSkill(client: SkillClient, profile: string, name: stri
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as { success?: unknown }).success !== true) {
     throw Error('SKILL.md was not saved');
   }
+}
+
+/** `POST /api/skills?profile=`: create a skill directory (`name` is the directory name) with full SKILL.md text. */
+export async function createSkill(
+  client: SkillClient, profile: string, name: string, content: string, category?: string | null,
+): Promise<void> {
+  const body: Record<string, unknown> = { name, content };
+  const trimmedCategory = typeof category === 'string' ? category.trim() : '';
+  if (trimmedCategory) body.category = trimmedCategory;
+  const raw = await call<unknown>(client, skillsListPath(profile), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as { success?: unknown }).success !== true) {
+    throw Error('Skill was not created');
+  }
+}
+
+/** `POST /api/skills`'s same-name refusal (`400 already exists`), matched on status/detail or message. */
+export function isSkillAlreadyExistsError(error: unknown): boolean {
+  const info = error && typeof error === 'object'
+    ? error as { status?: unknown; detail?: unknown; message?: unknown } : {};
+  const rawStatus = info.status;
+  let status: number | undefined = typeof rawStatus === 'number' && Number.isFinite(rawStatus) ? rawStatus : undefined;
+  if (status === undefined && typeof info.message === 'string') {
+    const match = /(?:Gateway )?HTTP (\d{3})/.exec(info.message);
+    if (match) status = Number(match[1]);
+  }
+  if (status !== undefined && status !== 400 && status !== 409) return false;
+  const text = typeof info.detail === 'string'
+    ? info.detail
+    : typeof info.message === 'string' ? info.message : '';
+  return /already exists/i.test(text);
 }
 
 /** Server validation details (tools/skill_manager_tool.py) in Japanese + the original English line. */
