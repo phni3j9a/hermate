@@ -2,27 +2,26 @@
 // and (edit) deleting it. The look is drafted in avatar-draft.ts so the Avatar screen can change it before saving.
 // While the face is not fixed it follows the name (faceOf(profile name), as the list draws it).
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, BotFace, BottomSheet, BrandMark, hapticSelection, Card, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Spinner, Tap, TextField, faceOf, useHeaderPad } from '../../components';
+import { AppIcon, BotFace, BottomSheet, hapticSelection, Card, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, ScreenHeader, Separator, Tap, TextField, faceOf, useHeaderPad } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import { botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem } from '../../hermes/bots/bot-meta';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
-import { getPrefs, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
+import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { SheetRow } from '../groups/group-parts';
 import { getProfileReasoning, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
-import { partitionProviderModels, sortProviders } from '../chat/logic/model-list';
 import { clearAvatarDraft, setAvatarDraft, shownFace, useAvatarDraft, type AvatarDraft } from './avatar-draft';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { AreaField, CardRow, EffortRow, HeaderAction, QuietAction, randomFace } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { DeleteBotDialog } from './BotMenuSheet';
+import { DraftModelList, type ModelChoice } from './draft-model-list';
 import { useToast } from './Toast';
 import { liveBotSession, useBot, useBotAvatar } from './use-bot';
 
@@ -35,32 +34,6 @@ function LookPill({ icon, label, onPress }: { icon: BotIconName; label: string; 
         <Text style={{ fontSize: 13, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
       </View>
     </Tap>
-  );
-}
-
-type ModelChoice = { model: string; provider: string };
-function DraftModelList({ choice, pick }: { choice: ModelChoice | null; pick: (c: ModelChoice | null) => void }) {
-  const options = useModelOptions();
-  const prefs = usePrefs();
-  const { height } = useWindowDimensions();
-  const [all, setAll] = useState(false);
-  // as the model picker: newest first, hidden and unavailable models (and providers with nothing usable) behind ほかの N 件
-  const groups = sortProviders(options.providers.filter((p) => p.models?.length), options.provider)
-    .map((p) => ({ p, ...partitionProviderModels(p, prefs) }))
-    .sort((a, b) => +a.providerHidden - +b.providerHidden);
-  const models = groups.flatMap(({ p, visible, hidden }) => [...visible, ...(all ? hidden : [])].map((model) => ({ model, provider: p.slug, name: p.name })));
-  if (choice && !models.some((m) => m.model === choice.model && m.provider === choice.provider))
-    models.unshift({ ...choice, name: options.providers.find((p) => p.slug === choice.provider)?.name ?? choice.provider });
-  const listed = new Set(models.map((m) => `${m.provider}\0${m.model}`));
-  const rest = groups.reduce((n, g) => n + g.hidden.filter((m) => !listed.has(`${g.p.slug}\0${m}`)).length, 0);
-  return (
-    <FlatList showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.55 }} data={models} keyExtractor={(m) => `${m.provider}:${m.model}`}
-      ListHeaderComponent={<SheetRow lead={<BotIcon name="cpu" size={20} />} title="既定のモデル" checked={!choice} onPress={() => pick(null)} />}
-      ListEmptyComponent={options.loading ? <View style={{ height: 52, justifyContent: 'center' }}><Spinner size={18} /></View>
-        : <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="モデルを再読み込み" onPress={() => void options.refresh()} />}
-      ListFooterComponent={rest ? <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`ほかの ${rest} 件を表示`} onPress={() => setAll(true)} /> : undefined}
-      renderItem={({ item }) => <SheetRow lead={<BrandMark slug={item.provider} name={item.name} size={22} />} title={shortModelName(item.model)} sub={item.name}
-        checked={choice?.model === item.model && choice.provider === item.provider} onPress={() => pick(item)} />} />
   );
 }
 
@@ -112,10 +85,14 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
   const who = d ? `${n} — ${d}` : n;
 
   useEffect(() => {
+    if (!profile) return;
     setAvatarDraft(key, init.look);
     return () => clearAvatarDraft(key);
-  }, [key, init]);
-  useEffect(() => setAvatarDraft(key, { auto, who }), [key, auto, who]);
+  }, [key, init, profile]);
+  useEffect(() => {
+    if (!profile) return;
+    setAvatarDraft(key, { auto, who });
+  }, [key, auto, who, profile]);
   const draft: AvatarDraft = useAvatarDraft(key) ?? init.look;
   const image = draft.image === undefined ? picture : draft.image ?? undefined;
   const face = shownFace({ ...draft, auto });
@@ -199,6 +176,11 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
     });
   };
 
+  if (!profile) {
+    const CreateScreen = loadCreateScreen();
+    return <CreateScreen navigation={navigation} route={route} />;
+  }
+
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom }}>
@@ -270,4 +252,10 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
       {toast.node}
     </KeyboardAvoidingView>
   );
+}
+
+// The create flow lives in its own module: it imports Skia, RNGH and Reanimated for the new face
+// carousel / freehand canvas, which profile editing does not load (and keeps edit tests lightweight).
+function loadCreateScreen() {
+  return (require('./BotCreateScreen') as typeof import('./BotCreateScreen')).BotCreateScreen;
 }

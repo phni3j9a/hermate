@@ -8,6 +8,24 @@ export const OUTLINE_POINTS = 48;
 export const OUTLINE_MIN = 0.55;
 export const OUTLINE_MAX = 1.5;
 
+/** A freehand stroke point in canvas dp: `[x, y]` (the mock's shape) or a touch event object. */
+export type StrokePoint = readonly [number, number];
+export type StrokeInput = StrokePoint | { readonly x: number; readonly y: number };
+export type StrokeShape = { shape: number[]; cx: number; cy: number; R: number };
+
+/** endStroke() in the mock refuses a stroke shorter than this or narrower / lower than 60 dp. */
+export const STROKE_MIN_POINTS = 8;
+export const STROKE_MIN_EXTENT = 60;
+export const STROKE_TOO_SMALL_MESSAGE = 'もう少し大きく描いてください';
+
+const TAU = Math.PI * 2;
+function isStrokeTuple(point: StrokeInput): point is StrokePoint {
+  return Array.isArray(point);
+}
+function strokeXY(point: StrokeInput): StrokePoint {
+  return isStrokeTuple(point) ? [point[0], point[1]] : [point.x, point.y];
+}
+
 export const SHAPES = {
   sora: [1.018,0.968,0.909,0.855,0.812,0.782,0.764,0.759,0.768,0.791,0.828,0.879,0.944,1.015,1.074,1.09,1.078,1.061,1.047,1.039,1.037,1.041,1.041,1.037,1.033,1.032,1.035,1.038,1.037,1.027,1.015,1.003,0.996,0.992,0.992,1,1.016,1.041,1.074,1.108,1.133,1.129,1.108,1.086,1.069,1.057,1.05,1.042],
   tomo: [0.999,0.98,0.978,0.993,1.026,1.054,1.045,1.003,0.965,0.946,0.944,0.958,0.989,1.024,1.031,1.005,0.972,0.957,0.959,0.977,1.014,1.058,1.068,1.037,0.999,0.98,0.978,0.993,1.026,1.054,1.044,1.002,0.965,0.946,0.944,0.958,0.989,1.024,1.031,1.005,0.972,0.957,0.959,0.977,1.014,1.058,1.068,1.037],
@@ -75,4 +93,68 @@ export function outlineToSvgPath(outline: readonly number[], radius = 38): strin
   let path = `M${midpoint(n - 1)}`;
   points.forEach(([x, y], i) => { path += `Q${x.toFixed(1)} ${y.toFixed(1)} ${midpoint(i)}`; });
   return path + 'Z';
+}
+
+/**
+ * Convert a freehand stroke into the 48-point radial outline used by the mock and BotMeta.outline.
+ * Exact engine.js shapeFromStroke(): centre on the stroke bounds, intersect each of 48 rays with the
+ * closed polygon to get radii, normalise by their RMS, clamp to 0.55–1.5, then smooth three times
+ * with (prev + 2·v + next) / 4. `R` is the RMS radius (the mock's base radius).
+ */
+export function shapeFromStroke(points: readonly StrokeInput[]): StrokeShape {
+  if (!points.length) return { shape: new Array<number>(OUTLINE_POINTS).fill(1), cx: 0, cy: 0, R: 0 };
+  const pts = points.map(strokeXY);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const n = OUTLINE_POINTS;
+  const r = new Array<number>(n).fill(0);
+  const q = [...pts, pts[0]];
+  for (let i = 0; i < n; i++) {
+    const c = Math.cos((i / n) * TAU);
+    const s = Math.sin((i / n) * TAU);
+    for (let j = 0; j + 1 < q.length; j++) {
+      const ax = q[j][0] - cx, ay = q[j][1] - cy;
+      const bx = q[j + 1][0] - cx, by = q[j + 1][1] - cy;
+      const da = -s * ax + c * ay;
+      const db = -s * bx + c * by;
+      if ((da <= 0) === (db <= 0)) continue;
+      const u = da / (da - db);
+      const d = c * (ax + (bx - ax) * u) + s * (ay + (by - ay) * u);
+      if (d > r[i]) r[i] = d;
+    }
+  }
+  const mean = Math.sqrt(r.reduce((sum, v) => sum + v * v, 0) / n) || 1;
+  let outline = r.map((v) => Math.max(OUTLINE_MIN, Math.min(OUTLINE_MAX, v / mean)));
+  for (let pass = 0; pass < 3; pass++) {
+    outline = outline.map((v, i) => (outline[(i + n - 1) % n] + v * 2 + outline[(i + 1) % n]) / 4);
+  }
+  return { shape: outline, cx, cy, R: mean };
+}
+
+/** Bounding-box size of the stroke in dp (the mock's wide(xs) / wide(ys)). */
+export function strokeExtent(points: readonly StrokeInput[]): { width: number; height: number } {
+  if (!points.length) return { width: 0, height: 0 };
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const point of points) {
+    const [x, y] = strokeXY(point);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { width: maxX - minX, height: maxY - minY };
+}
+
+/** Why the mock's endStroke() rejects a stroke, or null when it can become a shape. */
+export function strokeProblem(points: readonly StrokeInput[]): string | null {
+  if (points.length < STROKE_MIN_POINTS) return STROKE_TOO_SMALL_MESSAGE;
+  const { width, height } = strokeExtent(points);
+  if (width < STROKE_MIN_EXTENT || height < STROKE_MIN_EXTENT) return STROKE_TOO_SMALL_MESSAGE;
+  return null;
+}
+
+export function isStrokeDrawable(points: readonly StrokeInput[]): boolean {
+  return strokeProblem(points) === null;
 }

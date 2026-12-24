@@ -545,6 +545,14 @@ const skill = (name: string, content: string, options: Partial<FakeSkill> = {}):
   const beforeReading = (await fetchSkill(client, 'default', 'reading-aloud')).content;
   const beforeClosed = (await fetchSkill(client, 'default', 'closed-stack-map')).content;
 
+  await client.writeRpc('profiles.create', { name: 'new-agent', description: '案内役', soul: '丁寧に案内' });
+  assert.equal((await inheritSkills(client, 'default', 'new-agent')).summary.copied, 4);
+  const created = (await client.refreshProfiles()).find((row) => row.name === 'new-agent');
+  assert.equal(created?.canonical_session?.id, 'bot-new-agent');
+  assert.equal(created?.skill_count, 4);
+  assert.equal((await fetchSkill(client, 'new-agent', 'library-guide')).content, beforeLibrary);
+  assert.ok(!new DemoBackend().profiles.some((row) => row.name === 'new-agent'));
+
   const result = await inheritSkills(client, 'default', 'research-bot');
   assert.deepEqual(result.summary, {
     total: 4, copied: 3, existing: 1, ambiguous: 0, failed: 0,

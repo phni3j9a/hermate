@@ -15,6 +15,10 @@ export interface AvatarDraft {
   who?: string;
   /** Picking a named face replaces a saved freehand contour, even if their base face keys match. */
   clearOutline?: boolean;
+  /** A freehand 48-point contour to save (undefined = unchanged, null = remove). */
+  outline?: number[] | null;
+  /** Chosen agent colour (palette light hex) to save; undefined = unchanged. */
+  color?: string;
 }
 
 const drafts = new Map<string, AvatarDraft>();

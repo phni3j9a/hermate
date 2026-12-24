@@ -260,6 +260,7 @@ export class DemoBackend {
   private chats = fixtures();
   private serial = 0;
   private timers = new Map<string, ReturnType<typeof setInterval>>();
+  private roster = [...bots];
   private profileState = new Map<string, ProfileState>();
   private reasoning = new Map<string, string>();
   private approvalModes = new Map<string, DemoApprovalMode>();
@@ -307,7 +308,7 @@ export class DemoBackend {
   }
 
   get profiles() {
-    return bots.map(([name, display_name]) => {
+    return this.roster.map(([name, display_name]) => {
       const state = this.profileState.get(name)!;
       return { name, display_name, description: state.description, path: `demo/profiles/${name}`,
         model: state.model, provider: state.provider, is_default: name === 'default',
@@ -513,6 +514,19 @@ export class DemoBackend {
     switch (method) {
       case 'runtime.describe': return runtime;
       case 'profiles.list': return { profiles: this.profiles };
+      case 'profiles.create': {
+        const name = String(p.name ?? '').trim();
+        if (p.clone_from) return unavailable();
+        if (!name || this.profileState.has(name)) return refusal('invalid_params');
+        const description = String(p.description ?? '');
+        this.roster.push([name, name, description]);
+        this.profileState.set(name, { model, provider, description, metaRev: 0 });
+        this.memoryState.set(name, { memory: [], profile: [], memoryMtime: now(), profileMtime: now(), skills: [] });
+        if (typeof p.soul === 'string' && p.soul) this.soulDocs.set(name, p.soul);
+        const chat = conversation('bot-' + name, name, [], name, true);
+        this.chats.set(chat.id, chat);
+        return { ok: true, name };
+      }
       case 'profiles.describe': {
         const name = String(p.name ?? '');
         const state = this.profileState.get(name);
@@ -701,7 +715,7 @@ export class DemoBackend {
           context_estimated: true, context_percent: Math.round(used / 8192 * 100), context_source: 'local_estimate', model: c.model };
       }
       case 'groups.list': return { rooms: [], next_offset: null };
-      case 'groups.capabilities': return { seatable_profiles: bots.map(([name]) => name) };
+      case 'groups.capabilities': return { seatable_profiles: this.roster.map(([name]) => name) };
       case 'vault.list': return { items: [{ id: 'demo-login', label: '月面図書館', kind: 'login', identifier: 'demo', backend: 'local' },
         { id: 'demo-address', label: '月面基地', kind: 'address', backend: 'local' }] };
       case 'vault.sources': return { sources: [{ name: 'local', display_name: 'デモ', enabled: true, installed: true, needs_unlock: false, unlocked: true }] };
