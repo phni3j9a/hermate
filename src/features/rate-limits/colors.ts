@@ -12,7 +12,7 @@ export function compactBarColors(theme: Theme, remaining: number) {
 export function richBarColors(theme: Theme, remaining: number, slug = '', name = '') {
   const brand = brandColours(brandKey(slug) ?? brandKey(name), theme, true);
   const state = remaining <= 10 ? theme.red : remaining <= 20 ? theme.yellow : null;
-  const alpha = remaining <= 10 ? (theme.dark ? 0.30 : 0.26) : remaining <= 20 ? (theme.dark ? 0.20 : 0.26)
+  const alpha = remaining <= 10 ? 0.26 : remaining <= 20 ? (theme.dark ? 0.20 : 0.26)
     : brand.known ? (theme.dark ? 0.16 : 0.22) : 0.14;
   return {
     fill: mix(state ?? brand.fg, theme.fill2, alpha), edge: state ?? (brand.known ? brand.fg : theme.fg2),
