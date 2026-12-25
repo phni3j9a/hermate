@@ -1,7 +1,7 @@
 // Shared simulation world: springs, contacts, frame step and scene tick.
 // Ported from design/mock/js/engine.js world object. Pure TS: the host draws
 // from mate.px/py, mate.tint and the label layouts.
-import { clamp } from './constants';
+import { clamp, MAX_FRAME_STEP } from './constants';
 import { Spring } from './spring';
 import { Mate, type MateInit, type MateAppearance } from './mate';
 import { hitTest } from './jostle';
@@ -10,6 +10,10 @@ import type { FaceAnchor, MateWorld, Pointer, Region, ViewState } from './types'
 /** A scene supplies per-frame logic, its active region and an optional covers flag. */
 export interface WorldScene {
   tick?(dt: number, world: AgentWorld, elapsed: number): void;
+  /** Place overlays only after all contacts and deformed outlines are current. */
+  afterUpdate?(world: AgentWorld): void;
+  /** Full-rate gaze and a faster breathing cadence on the Team heap. */
+  idleFps?: 30 | 60;
   region?: Region | (() => Region | null) | null;
   covers?: boolean;
   draft?: { id: string; look: MateAppearance };
@@ -52,6 +56,7 @@ export class AgentWorld implements MateWorld {
   press: Spring; dark: Spring;
   face: FaceAnchor;
   mates: Mate[] = [];
+  readonly matesById = new Map<string, Mate>();
   scene: WorldScene | null;
   reducedMotion: boolean;
   view: ViewState = 'ok';
@@ -100,7 +105,10 @@ export class AgentWorld implements MateWorld {
   addMate(input: Mate | MateInit): Mate {
     const m = input instanceof Mate ? input : new Mate(input);
     m.world = this;
-    if (!this.mates.includes(m)) this.mates.push(m);
+    if (!this.mates.includes(m)) {
+      this.mates.push(m);
+      this.matesById.set(m.id, m);
+    }
     return m;
   }
 
@@ -108,6 +116,7 @@ export class AgentWorld implements MateWorld {
     const i = typeof target === 'string' ? this.mates.findIndex((m) => m.id === target) : this.mates.indexOf(target);
     if (i < 0) return null;
     const [m] = this.mates.splice(i, 1);
+    this.matesById.delete(m.id);
     m.world = null;
     return m;
   }
@@ -158,8 +167,11 @@ export class AgentWorld implements MateWorld {
   }
 
   /** The renderer owns z order. Hidden bodies stop integrating once shrunk. */
-  frame(dt: number, elapsed = dt): void {
+  frame(dt: number, elapsed?: number): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
+    dt = Math.min(dt, MAX_FRAME_STEP);
+    // Only pass a separate elapsed time when resuming a parked clock.
+    if (elapsed === undefined || !Number.isFinite(elapsed) || elapsed < 0) elapsed = dt;
     this.t = this.time + elapsed;
     const S = this.scene, still = this.reducedMotion;
     this.press.step(dt, still);
@@ -174,6 +186,7 @@ export class AgentWorld implements MateWorld {
         m.update(dt, this.t, this, still, S?.draft?.id === m.id ? S.draft.look : undefined);
       }
     }
+    S?.afterUpdate?.(this);
   }
 
   hitTest(x: number, y: number): Mate | null {

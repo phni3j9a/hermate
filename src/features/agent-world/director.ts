@@ -1,3 +1,4 @@
+import { MAX_FRAME_STEP } from './constants';
 import type { AgentWorld } from './world';
 
 // Only focused screens register. The Android lock window is a separate, fail-closed
@@ -43,11 +44,12 @@ export function nextFrame(world: AgentWorld, movingAnchor = false): FramePace | 
     if (moving(world.press) || moving(world.dark) || moving(m.eyeUp, 0.006) || moving(m.eyeK)
       || moving(m.rot) || moving(m.sleep) || moving(m.happy) || moving(m.worry) || moving(m.wide)
       || moving(m.mouth) || m.mouth.t > 0 || m.deforming) return 'active';
-    // A fully expanded chat face covers the viewport. Its breathing contour
-    // is invisible, but the eyes still need to finish a glance and blink.
-    if (m.e.t !== 1 || (m.state === 'work' && !m.look)) idle = true;
+    // Only a fully expanded chat face can sleep between glances.
+    const breathing = m.e.t !== 1 || (m.state === 'work' && !m.look);
+    if ((!breathing || scene.idleFps === 60) &&
+        (moving(m.gx) || moving(m.gy) || world.t - m.blink < 0.16)) return 'active';
+    if (breathing) idle = true;
     else {
-      if (moving(m.gx) || moving(m.gy) || world.t - m.blink < 0.16) return 'active';
       wake = Math.min(wake, m.nextBlink);
       if (!m.look && m.state !== 'sleep') wake = Math.min(wake, m.glance.t);
       if (m.happyUntil > world.t) wake = Math.min(wake, m.happyUntil);
@@ -58,11 +60,14 @@ export function nextFrame(world: AgentWorld, movingAnchor = false): FramePace | 
 }
 
 /** One pending frame or wake timer. Input bypasses both idle throttling and sleep. */
-export function frameLoop(draw: (dt: number, elapsed: number) => FramePace) {
+export function frameLoop(draw: (dt: number, elapsed: number) => FramePace, idleFps: 30 | 60 = 30) {
   let raf: number | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let last: number | null = null;
-  let idle = false;
+  const interval = 1000 / idleFps;
+  let nextIdle: number | null = null;
+  let lastActive = -Infinity;
+  let sleeping = false;
   let stopped = false;
   function schedule() {
     if (!stopped && raf === null) raf = requestAnimationFrame(frame);
@@ -70,22 +75,29 @@ export function frameLoop(draw: (dt: number, elapsed: number) => FramePace) {
   function wake() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
-    idle = false;
+    nextIdle = null;
     schedule();
   }
   function frame(ts: number) {
     if (stopped) return;
     raf = null;
-    if (idle && last !== null && ts - last < 1000 / 30 - 1) return schedule();
+    if (nextIdle !== null && ts < nextIdle - 1) return schedule();
     const elapsed = last === null ? 1 / 60 : Math.max(0, (ts - last) / 1000);
     last = ts;
-    const pace = draw(Math.min(0.034, Math.max(0.001, elapsed)), elapsed);
+    const dt = Math.min(MAX_FRAME_STEP, Math.max(0.001, elapsed));
+    // Only a parked clock (e.g. chat awaiting a blink) must catch up to wall time.
+    const pace = draw(dt, sleeping ? elapsed : dt);
+    sleeping = typeof pace === 'number';
     if (stopped || raf !== null) return; // blur or a new invalidation during draw
+    if (pace === 'active') lastActive = ts;
+    if (pace === 'idle' && (idleFps === 30 || ts - lastActive >= 200)) {
+      // Advance the deadline, not the actual (possibly late) rAF timestamp.
+      nextIdle = (nextIdle ?? ts) + interval;
+      if (nextIdle <= ts) nextIdle = ts + interval;
+    } else nextIdle = null;
     if (typeof pace === 'number') timer = setTimeout(wake, Math.ceil(pace * 1000));
-    else if (pace) {
-      idle = pace === 'idle';
-      schedule();
-    } else last = null;
+    else if (pace) schedule();
+    else last = null;
   }
   function stop() {
     stopped = true;

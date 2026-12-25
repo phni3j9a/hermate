@@ -18,13 +18,14 @@ export function AgentWorldHost({ lockWindow }: {
   const { width, height } = useWindowDimensions();
   const { active, covered, browser } = useWorldVisibility();
   const entry = useSyncExternalStore(bridge.subscribe, () => bridge.layers.current(active, covered, browser));
-  const { pictureSV, publish } = useSharedPicture();
+  const { pictureSV, publish, canPublish, discardPending } = useSharedPicture();
   const [surface, setSurface] = useState<Surface | null>(null);
   const last = useRef<Surface | null>(null);
   const inLockWindow = !!lockWindow;
 
   useLayoutEffect(() => {
     function hide() {
+      discardPending();
       if (!last.current) return;
       last.current = null;
       setSurface(null);
@@ -47,19 +48,23 @@ export function AgentWorldHost({ lockWindow }: {
         drawing.onRest?.(true);
         return false;
       }
+      // Continuous Team frames have a guaranteed successor. A sleeping scene
+      // must submit its last picture even when the UI queue is full.
+      if (drawing.captureFrame && (pace === 'active' || pace === 'idle') && !canPublish()) return pace;
       drawing.onFrame?.();
-      publish(renderWorldPicture(target, drawing.photos ?? null, width, height, drawing.under, drawing.clip, drawing.over));
+      const onPublish = drawing.captureFrame?.();
+      publish(renderWorldPicture(target, drawing.photos ?? null, width, height, drawing.under, drawing.clip, drawing.over), onPublish);
       if (last.current?.lock !== inLockWindow || last.current.ground !== drawing.ground) {
         last.current = { lock: inLockWindow, ground: drawing.ground };
         setSurface(last.current);
       }
       if (typeof pace === 'number') target.parkClock();
       return pace;
-    });
+    }, entry.scene.idleFps);
     const unsubscribe = bridge.subscribe(loop.wake);
     loop.wake();
-    return () => { unsubscribe(); loop.stop(); target.pauseClock(); };
-  }, [world, bridge, entry, width, height, publish, inLockWindow]);
+    return () => { unsubscribe(); loop.stop(); discardPending(); target.pauseClock(); };
+  }, [world, bridge, entry, width, height, publish, canPublish, discardPending, inLockWindow]);
 
   // AppLock keys the host by window so neither a queued write nor a retained
   // picture can travel between an app surface and the opaque native Modal.

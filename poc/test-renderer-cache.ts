@@ -210,7 +210,10 @@ const quads = (path: MockPath) => path.cmds.filter((c) => c.op === 'quadTo').len
   assert.ok(framePaths.every((p) => p.disposed && p.disposeCalls === 1));
   // The group's crew draws two open eyes with rounded line caps; outer group + member bodies are paths.
   const lines = lastFrame().ops.filter((o) => o.op === 'drawLine');
-  assert.ok(lines.length >= 2);
+  assert.equal(lines.length, 4, 'two eyes for the standalone Mate and two in the crew');
+  world.removeMate(member);
+  renderWorldPicture(world, null, W, H);
+  assert.equal(lastFrame().ops.filter((o) => o.op === 'drawLine').length, 0, 'roster removal invalidates the crew lookup');
   assert.ok(lines.every((l) => l.paint.cap === StrokeCap.Round));
 }
 

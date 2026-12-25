@@ -1,6 +1,7 @@
 // Numeric helpers and state weights shared by the agent-world modules.
 import type { MateState } from './types';
 
+export const MAX_FRAME_STEP = 0.034;
 export const TAU = Math.PI * 2;
 export const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;

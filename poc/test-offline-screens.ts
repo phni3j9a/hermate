@@ -277,11 +277,21 @@ assert.equal(navCalls[3][0], 'BotChat');
 assert.equal(navCalls[3][1].profile, 'a');
 assert.equal(typeof navCalls[3][1].draftId, 'string');
 
-// List view: kept mounted, sections, rows, tags/preview/time/side dot and filter pills.
+// Hidden lists need no native rows or onLayout callbacks to prepare the handoff.
+assert.equal(byProps(rich, (p) => typeof p.menuLabel === 'string').length, 0);
+const body = collect(rich).find(e => Array.isArray(e.props.children) && e.props.children[0]?.props === teamOf(rich));
+const layout = { nativeEvent: { layout: { x: 0, y: 135, width: 390, height: 500 } } };
+body.props.onLayout(layout);
+rich = render(nav);
+const bounds = teamOf(rich).bounds;
+body.props.onLayout(layout);
+assert.equal(teamOf(render(nav)).bounds, bounds, 'unchanged bounds preserve identity');
 const listToggle = byProps(rich, (p) => p.label === 'リスト表示')[0];
 listToggle.onPress();
 rich = render(nav);
 team = teamOf(rich);
+assert.deepEqual([...team.rowTargets].map(([id, target]: any) => [id, target.y]),
+  [['a', 144], ['c', 270], ['d', 396], ['group:r1', 522]], 'fixed heights include search and section headers');
 const heads = byProps(rich, (p) => typeof p.title === 'string' && 'count' in p);
 assert.deepEqual(heads.map((p) => [p.title, p.count, p.open]), [
   ['お気に入り', 1, true], ['仕事', 1, true], ['フォルダなし', 1, true], ['グループ', 1, true], ['非表示', 1, false],

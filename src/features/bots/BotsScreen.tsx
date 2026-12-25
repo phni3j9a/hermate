@@ -61,6 +61,8 @@ import {
 import { useToast } from './Toast';
 
 const ROW_HEIGHT = 72;
+const SEARCH_HEIGHT = 50, SEARCH_MARGIN = 2;
+const FOLD_HEIGHT = 48, FOLD_MARGIN = 6;
 const AVATAR_SIZE = 48;
 const AVATAR_CENTER_X = 12 + AVATAR_SIZE / 2;
 const STATE_LABEL: Partial<Record<MateState, string>> = { wait: '返信待ち', work: '作業中', news: '新着' };
@@ -96,7 +98,7 @@ function FoldHeader({ title, count, open, onPress }: { title: string; count: num
   const { theme } = useTheme();
   return (
     <Tap accessibilityLabel={`${title}、${count}件`} accessibilityState={{ expanded: open }} onPress={onPress}
-      style={{ height: 48, marginTop: 6, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      style={{ height: FOLD_HEIGHT, marginTop: FOLD_MARGIN, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{title}</Text>
       <Text style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: theme.fg2, ...TABULAR_NUMS }}>{count}</Text>
       <AppIcon name={open ? 'chevron-down' : 'chevron-right'} size={17} strokeWidth={2.6} color={theme.fg2} />
@@ -119,16 +121,16 @@ function StateTag({ state }: { state: MateState }) {
 
 function ListRow({
   avatar, placeholder, title, tag, state, preview, time, sideActive, accessibilityLabel, menuLabel,
-  onPress, onMenu, onLayout, disabled, highlighted,
+  onPress, onMenu, disabled, highlighted,
 }: {
   avatar: React.ReactNode; placeholder: boolean; title: string; tag?: string; state: MateState; preview: string;
   time: string; sideActive: boolean; accessibilityLabel: string; menuLabel: string;
-  onPress: () => void; onMenu: () => void; onLayout?: (e: LayoutChangeEvent) => void;
+  onPress: () => void; onMenu: () => void;
   disabled?: boolean; highlighted?: boolean;
 }) {
   const { theme } = useTheme();
   return (
-    <View onLayout={onLayout} style={{ height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center' }}>
+    <View style={{ height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center' }}>
       <PressableRow
         accessibilityLabel={accessibilityLabel}
         accessibilityHint="長押しでもメニューを開けます"
@@ -181,7 +183,7 @@ function SearchRow({ onPress }: { onPress: () => void }) {
   const { theme } = useTheme();
   return (
     <PressableRow accessibilityLabel="会話、エージェント、連携、設定を検索" onPress={onPress}
-      style={{ height: 50, marginTop: 2, marginBottom: 2, paddingHorizontal: 14, borderRadius: 25, backgroundColor: theme.fill,
+      style={{ height: SEARCH_HEIGHT, marginVertical: SEARCH_MARGIN, paddingHorizontal: 14, borderRadius: 25, backgroundColor: theme.fill,
         flexDirection: 'row', alignItems: 'center', gap: 9 }}>
       <AppIcon name="search" size={20} strokeWidth={2.2} color={theme.fg2} />
       <Text numberOfLines={1} style={{ flex: 1, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>会話、エージェント、連携、設定を検索</Text>
@@ -361,7 +363,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [restoringGroup, setRestoringGroup] = useState<string | null>(null);
   const [bodySize, setBodySize] = useState({ x: 0, y: 0, width: 0, height: 0 });
-  const [layoutTick, setLayoutTick] = useState(0);
   const [rowTargets, setRowTargets] = useState<ReadonlyMap<string, TeamRowTarget> | null>(null);
   const [rowsSnapped, setRowsSnapped] = useState(false);
   const [handoffSkipped, setHandoffSkipped] = useState(false);
@@ -386,13 +387,12 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const tipSeen = useRef(false);
   const { start: startFeed, cancel: cancelFeed, lookRef: feedLookRef, node: feedNode } = useTeamFeed(world, invalidate);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
-  const bodySizeRef = useRef({ width: 0, height: 0 });
-  const rowLayoutsRef = useRef(new Map<string, { y: number; height: number }>());
+  const bodySizeRef = useRef(bodySize);
   const listRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrollTopRef = useRef(0);
   const rowsSnappedRef = useRef(false);
   rowsSnappedRef.current = rowsSnapped;
-  const syncScheduledRef = useRef(false);
+  const listStart = useMemo(() => listing ? { x: 0, y: scrollTopRef.current } : undefined, [listing]);
 
   const askExtras = useAskExtras(rows, asking && state === 'connected');
   useEffect(() => subscribeAskRequest(() => setAskReq(askRequestVersion())), []);
@@ -532,18 +532,19 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const isSectionOpen = useCallback((section: ListSection) =>
     section.kind === 'hidden' ? showHidden : !collapsed[section.key], [showHidden, collapsed]);
 
-  const targetRows = useMemo(() => {
-    const out: string[] = [];
+  // All rows have fixed heights. Cache handoff centres instead of mounting
+  // an invisible ScrollView and measuring every row behind the Team canvas.
+  const rowCenters = useMemo(() => {
+    const centers = new Map<string, number>();
+    let y = SEARCH_HEIGHT + 2 * SEARCH_MARGIN + ROW_HEIGHT / 2;
+    const add = (id: string) => { centers.set(id, y); y += ROW_HEIGHT; };
     for (const section of listSections) {
-      if (!isSectionOpen(section)) continue;
-      if (section.kind === 'groups') {
-        for (const room of section.rooms) out.push(roomMateId(room.room_id));
-      } else if (section.kind === 'agents') {
-        for (const bot of section.bots) out.push(bot.row.name);
-        for (const room of section.rooms ?? []) out.push(roomMateId(room.room_id));
-      }
+      y += FOLD_HEIGHT + FOLD_MARGIN;
+      if (!isSectionOpen(section) || section.kind === 'hidden') continue;
+      if (section.kind === 'agents') for (const bot of section.bots) add(bot.row.name);
+      for (const room of section.rooms ?? []) add(roomMateId(room.room_id));
     }
-    return out;
+    return centers;
   }, [listSections, isSectionOpen]);
 
   const refresh = useCallback(() => {
@@ -824,22 +825,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     void updateBotsLocal((s) => toggleCollapsed(s, section.key)).catch(() => {});
   };
 
-  const onRowLayout = useCallback((id: string, e: LayoutChangeEvent) => {
-    const { y, height } = e.nativeEvent.layout;
-    const prev = rowLayoutsRef.current.get(id);
-    if (prev && prev.y === y && prev.height === height) return;
-    rowLayoutsRef.current.set(id, { y, height });
-    if (syncScheduledRef.current) return;
-    syncScheduledRef.current = true;
-    const run = () => { syncScheduledRef.current = false; setLayoutTick((t) => t + 1); };
-    requestAnimationFrame(run);
-  }, []);
-
   const onBodyLayout = useCallback((e: LayoutChangeEvent) => {
     const { x, y, width, height } = e.nativeEvent.layout;
     // The body, Ask dock and flying pill share the full-window content parent.
-    bodySizeRef.current = { width, height };
-    setBodySize({ x, y, width, height });
+    const prev = bodySizeRef.current;
+    if (prev.x === x && prev.y === y && prev.width === width && prev.height === height) return;
+    bodySizeRef.current = { x, y, width, height };
+    setBodySize(bodySizeRef.current);
   }, []);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -946,15 +938,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     const next = new Map<string, TeamRowTarget>();
     const viewport = bodySizeRef.current.height;
     if (viewport <= 0) return next;
-    for (const mateId of targetRows) {
-      const layout = rowLayoutsRef.current.get(mateId);
-      if (!layout || layout.height <= 0) continue;
-      const y = layout.y + layout.height / 2 - scrollTopRef.current;
-      if (y < -layout.height / 2 || y > viewport + layout.height / 2) continue;
+    for (const [mateId, center] of rowCenters) {
+      const y = center - scrollTopRef.current;
+      if (y < -ROW_HEIGHT / 2 || y > viewport + ROW_HEIGHT / 2) continue;
       next.set(mateId, { x: AVATAR_CENTER_X, y, radius: 24 });
     }
     return next;
-  }, [targetRows]);
+  }, [rowCenters]);
 
   useEffect(() => {
     if (!listing || bodySizeRef.current.height <= 0) {
@@ -963,7 +953,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     const next = computeTargets();
     setRowTargets((prev) => (prev && sameTargets(prev, next) ? prev : next));
-  }, [listing, computeTargets, layoutTick, bodySize.height]);
+  }, [listing, computeTargets, bodySize.height]);
 
   const toggleList = () => {
     if (asking) return;
@@ -1041,18 +1031,16 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           accessibilityLabel={`${title}、非表示、タップで一覧に戻す`} menuLabel={`${title}のメニュー`}
           disabled={restoringGroup === room.room_id}
           onPress={() => void restoreHiddenGroup(room)} onMenu={() => openMenu(mateId)}
-          onLayout={(e) => onRowLayout(mateId, e)}
           highlighted={groupMenu.open && groupMenu.roomId === room.room_id} />
       );
     }
-    const placeholder = !listing || (!rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true);
+    const placeholder = !rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true;
     return (
       <ListRow key={mateId} avatar={<FaceCluster members={members} size={AVATAR_SIZE} />} placeholder={placeholder}
         title={title} tag={tag} state={state} preview={line} time={time} sideActive={false}
         accessibilityLabel={[room.name, 'グループ', `${members.length} Agent`, stateWord, line, time].filter(Boolean).join('、')}
         menuLabel={`${title}のメニュー`}
         onPress={() => openRoom(room.room_id)} onMenu={() => openMenu(mateId)}
-        onLayout={(e) => onRowLayout(mateId, e)}
         highlighted={groupMenu.open && groupMenu.roomId === room.room_id} />
     );
   };
@@ -1133,13 +1121,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             onMenu={openMenu}
           />
 
-          <ScrollView
+          {listing ? <ScrollView
             ref={listRef}
-            style={[StyleSheet.absoluteFill, { opacity: listing ? 1 : 0 }]}
-            pointerEvents={listing && hasData ? 'auto' : 'none'}
-            accessibilityElementsHidden={!listing || !hasData}
-            importantForAccessibility={listing && hasData ? 'auto' : 'no-hide-descendants'}
-            scrollEnabled={listing}
+            contentOffset={listStart}
+            style={StyleSheet.absoluteFill}
+            pointerEvents={hasData ? 'auto' : 'none'}
+            accessibilityElementsHidden={!hasData}
+            importantForAccessibility={hasData ? 'auto' : 'no-hide-descendants'}
             showsVerticalScrollIndicator={false}
             onScroll={onListScroll}
             scrollEventThrottle={16}
@@ -1161,7 +1149,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                     const time = timeLabel(bot.lastActive, now);
                     const stateWord = STATE_LABEL[state] ?? '';
                     const sideActive = !!status[mateId]?.sideActive;
-                    const placeholder = !listing || (!rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true);
+                    const placeholder = !rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true;
                     return (
                       <ListRow
                         key={mateId}
@@ -1178,7 +1166,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                         menuLabel={`${bot.name}のメニュー`}
                         onPress={() => openBot(mateId)}
                         onMenu={() => openMenu(mateId)}
-                        onLayout={(e) => onRowLayout(mateId, e)}
                         highlighted={menu.open && menu.profile === mateId}
                       />
                     );
@@ -1201,7 +1188,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                 {activeFilter !== 'all' ? <PillButton label="すべて表示" onPress={() => setFilter('all')} /> : null}
               </View>
             ) : null}
-          </ScrollView>
+          </ScrollView> : null}
 
           {!hasData && (teamView === 'offline' || teamView === 'error') ? (
             <StatePanel
