@@ -116,7 +116,7 @@ function paint() {
   const T = TONE(), s = S.scr, m = S.m; let g = T[s] || world.groundTo, f = null, bar = '';
   const lead = [...mates].filter((q) => !q.members && !q.away).sort((a, b) => rank(b) - rank(a))[0];
   if (s === 'home') f = lead ? around(lead) : g;
-  if (s === 'today') { g = sky(td.rot); f = g; bar = lum(g) > .5 ? '#383a42' : '#dcdfe4'; }
+  if (s === 'today') { g = sky(td.h); f = g; bar = lum(g) > .5 ? '#383a42' : '#dcdfe4'; }
   if (s === 'self' || s === 'new') g = s === 'new' && !born ? T.home : tinted(m);
   if (s === 'page' && m) g = tinted(m);
   if (s === 'gate') { g = gate.ground(); f = g; bar = lum(g) > .5 ? '#383a42' : '#dcdfe4'; }
