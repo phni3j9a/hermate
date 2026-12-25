@@ -1,5 +1,5 @@
-// D-ToolDetail: what one tool did — its status, the command or arguments it took, its output (copyable), and
-// when it ran. Stored transcripts often keep no output; the sheet says so instead of showing an empty box.
+// D-ToolDetail: what one tool did — its status, start and duration first, then the command or arguments it took
+// and its output (copyable). Stored transcripts often keep no output; the sheet says so instead of showing an empty box.
 import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { BottomSheet, CopyButton, Spinner, Tap } from '../../../components';
@@ -45,21 +45,40 @@ function Body({ tool }: { tool: ToolPart }) {
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 17, lineHeight: 24, ...fontStyle('600'), color: theme.fg }}>{toolTitle(tool.name, running)}</Text>
-          <View accessible accessibilityLiveRegion="polite" accessibilityLabel={status}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {running ? (
-              <Spinner size={14} />
-            ) : failed ? (
-              <Icon name="circle-x" size={14} strokeWidth={2.4} color={theme.red} />
-            ) : (
-              <Icon name="check" size={14} strokeWidth={2.8} color={theme.green} />
-            )}
-            <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 18, color: failed ? theme.fg : theme.fg2 }}>{status}</Text>
-          </View>
+          <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 12.5, lineHeight: 18, color: theme.fg2 }}>{tool.name}</Text>
         </View>
       </View>
 
       <ScrollView style={{ maxHeight: height * 0.72 }} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false}>
+        <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
+          <View style={kv}>
+            <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>状態</Text>
+            <View accessible accessibilityLiveRegion="polite" accessibilityLabel={status}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+              {running ? (
+                <Spinner size={14} />
+              ) : failed ? (
+                <Icon name="circle-x" size={14} strokeWidth={2.4} color={theme.red} />
+              ) : (
+                <Icon name="check" size={14} strokeWidth={2.8} color={theme.green} />
+              )}
+              <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: failed ? theme.fg : theme.fg2 }}>{status}</Text>
+            </View>
+          </View>
+          {tool.startedAt !== null ? (
+            <View style={[kv, { borderTopWidth: 1, borderTopColor: theme.line }]}>
+              <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>開始</Text>
+              <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{clock(tool.startedAt)}</Text>
+            </View>
+          ) : null}
+          {took ? (
+            <View style={[kv, tool.startedAt !== null ? { borderTopWidth: 1, borderTopColor: theme.line } : null]}>
+              <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>所要時間</Text>
+              <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{took}</Text>
+            </View>
+          ) : null}
+        </View>
+
         <View style={{ marginTop: 14, paddingHorizontal: 4 }}><Label>入力</Label></View>
         {command ? (
           <View style={{ marginTop: 6, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.codebg }}>
@@ -113,22 +132,6 @@ function Body({ tool }: { tool: ToolPart }) {
           </View>
         ) : null}
 
-        {tool.startedAt !== null || took ? (
-          <View style={{ marginTop: 6, paddingHorizontal: 4, borderTopWidth: 1, borderTopColor: theme.line }}>
-            {tool.startedAt !== null ? (
-              <View style={kv}>
-                <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>開始</Text>
-                <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{clock(tool.startedAt)}</Text>
-              </View>
-            ) : null}
-            {took ? (
-              <View style={[kv, tool.startedAt !== null ? { marginTop: -8 } : null]}>
-                <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>かかった時間</Text>
-                <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 20, color: theme.fg, ...TABULAR_NUMS }}>{took}</Text>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
       </ScrollView>
     </>
   );

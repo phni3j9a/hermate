@@ -29,7 +29,11 @@ import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { syncBotMutes } from '../notifications/use-push';
-import { buildMemoryEntries } from '../memory/memory-logic';
+import { buildMemoryEntries, type MemoryGraph } from '../memory/memory-logic';
+import {
+  MemoryShareSheet, createMemoryShareSnapshot, encodeMemoryShareCode,
+  memoryShareIsCurrent, type MemoryShareSnapshot,
+} from '../memory/MemoryShareSheet';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { CardRow, EffortSlider, NoticeBar, PaperHeading } from './bot-parts';
 import { ProfileScene, profileThinkDepth } from './profile-scene';
@@ -98,6 +102,14 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const [folderOpen, setFolderOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [shareTarget, setShareTarget] = useState<MemoryShareSnapshot | null>(null);
+  const memoryGraphRef = useRef<MemoryGraph | null>(null);
+  const memoryVersionRef = useRef(0);
+  const focusedRef = useRef(false);
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const graphProfileRef = useRef<string | null>(null);
+  const graphEpoch = useRef(-1);
   // switches show the new value at once; it is dropped (back to the server's) when the write settles
   const [pending, setPending] = useState<Partial<Record<Flag, boolean>>>({});
   const options = useModelOptions(undefined, profile);
@@ -179,6 +191,12 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
 
   useFocusEffect(useCallback(() => {
     let live = true;
+    focusedRef.current = true;
+    memoryGraphRef.current = null;
+    graphProfileRef.current = null;
+    graphEpoch.current = currentAccount().epoch;
+    memoryVersionRef.current += 1;
+    setShareTarget(null);
     setConnectors(undefined);
     setKanbanCount(null);
     setMemoryCount(null);
@@ -193,7 +211,11 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     getProfileReasoning(client, profile, liveBotSession.get(profile)).then((v) => { if (live && n === effortSeq.current) setEffort(v); }, () => {});
     displayStatus(client, profile).then((s) => { if (live) setRunning(s.running); }).catch(() => {});
     fetchMemoryGraph(client, profile).then((graph) => {
-      if (live) setMemoryCount(buildMemoryEntries(graph).length);
+      if (!live) return;
+      memoryGraphRef.current = graph;
+      graphProfileRef.current = profile;
+      memoryVersionRef.current += 1;
+      setMemoryCount(buildMemoryEntries(graph).length);
     }, () => {});
     listVault(client, profile).then((items) => { if (live) setVaultCount(items.filter(item => item.kind === 'login').length); }, () => {});
     // the same list the Routines screen shows (1D); under the test guard it only covers the test profile
@@ -211,7 +233,11 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
         setKanbanCount(row ? openTaskCount(row.counts) : 0);
       }, () => { if (live) setKanbanCount(null); }).finally(() => kanban.dispose());
     }
-    return () => { live = false; };
+    return () => {
+      live = false;
+      focusedRef.current = false;
+      setShareTarget(null);
+    };
   }, [client, profile]));
 
   const flag = (key: Flag) => pending[key] ?? !!bot.meta[key];
@@ -299,6 +325,28 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
     );
   };
 
+  const openShare = () => {
+    const liveAuth = client.getSnapshot();
+    if (!focusedRef.current) return;
+    if (liveAuth.state !== 'connected') {
+      toast.show('接続していないため共有コードを表示できません');
+      return;
+    }
+    const graph = memoryGraphRef.current;
+    if (graphEpoch.current !== currentAccount().epoch || graphProfileRef.current !== profileRef.current) {
+      toast.show('共有コードを作成できませんでした');
+      return;
+    }
+    const code = encodeMemoryShareCode(graph);
+    if (!graph || !code) {
+      toast.show('共有コードを作成できませんでした');
+      return;
+    }
+    setShareTarget(createMemoryShareSnapshot({
+      profile: profileRef.current, code, graph, graphVersion: memoryVersionRef.current, auth: liveAuth, account: currentAccount(),
+    }));
+  };
+
   const header = (
     <View pointerEvents="box-none" style={{
       position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
@@ -312,6 +360,18 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       ) : <View style={{ width: 44, height: 44 }} />}
     </View>
   );
+
+  const shareLiveState = () => ({
+    profile: profileRef.current,
+    graph: memoryGraphRef.current,
+    graphVersion: memoryVersionRef.current,
+    auth: client.getSnapshot(),
+    account: currentAccount(),
+    focused: focusedRef.current,
+    blocked: !bot.row || graphProfileRef.current !== profileRef.current,
+  });
+  const shareAllowed = !!shareTarget && memoryShareIsCurrent(shareTarget, shareLiveState());
+  useEffect(() => { if (shareTarget && !shareAllowed) setShareTarget(null); }, [shareTarget, shareAllowed]);
 
   if (!bot.row) {
     return (
@@ -417,9 +477,18 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       <BotDetailMenu profile={profile} visible={menuOpen} onClose={() => setMenuOpen(false)} canWrite={canWrite}
         hidden={flag('hidden')} onEdit={() => leaveWithReaction(() => navigation.navigate('BotEdit', { profile }))}
         onToggleHidden={() => flip('hidden')(!flag('hidden'))}
+        onShare={openShare}
         onDelete={() => setDeleting(true)} />
       <DeleteBotDialog visible={deleting} name={bot.name} onCancel={() => setDeleting(false)} onConfirm={remove} />
       <FolderSheet profile={profile} visible={folderOpen} onClose={() => setFolderOpen(false)} />
+      {shareTarget && shareAllowed ? (
+        <MemoryShareSheet
+          code={shareTarget.code}
+          onClose={() => setShareTarget(null)}
+          validate={() => memoryShareIsCurrent(shareTarget, shareLiveState())}
+          notify={toast.show}
+        />
+      ) : null}
       {toast.node}
     </View>
   );

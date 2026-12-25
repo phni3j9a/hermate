@@ -1,21 +1,21 @@
-// D-McpDetail: one MCP server on the gateway — its state and a test, the browser sign-in for OAuth servers (the gateway
-// redirects to its own 127.0.0.1, which a phone cannot open, so the address the browser ends on can be pasted back),
-// how it connects, an API key, the tools the last test or sign-in listed, and deleting it. Per-tool switches use the
+// D-McpDetail: one MCP server on the gateway — its state on the shared MockPage, the state-dependent bottom primary
+// action (サインイン / API キーを設定 / 接続をテスト), the browser sign-in for OAuth servers (the gateway redirects to
+// its own 127.0.0.1, which a phone cannot open, so the address the browser ends on can be pasted back), how it
+// connects, the tools the last test or sign-in listed, an API key, and deleting it. Per-tool switches use the
 // sessionless tools.configure RPC only when this screen's profile is the connected authority and the server has a
 // plain config-managed literal exclude filter; otherwise the list stays read-only and says why. Every change is
 // confirmed by reloading the server list.
 import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { RefreshControl, Text, View } from 'react-native';
 import {
-  AppSwitch, ConfirmDialog, EmptyState, FieldNote, HeaderBack, KeyValue, PressableRow, ScreenHeader, Spinner, Tap, useHeaderPad,
+  ConfirmDialog, EmptyState, FieldNote, KeyValue, MockPage, PressableRow, Spinner, SwitchRow, Tap,
 } from '../../components';
 import {
   connectorProfile, describeError, FlowCancelled, relayMcpRedirect, removeMcpServer, runMcpOauth, setMcpApiKey,
   testMcpServer, type McpProbeTool,
 } from '../../hermes/connectors/connectors-api';
-import { mcpAuthLabel, mcpBadge, mcpPhase, mcpTransportLabel, type Badge } from '../../hermes/connectors/connectors-format';
+import { mcpAuthLabel, mcpBadge, mcpPhase, mcpTransportLabel, type Badge, type McpPhase } from '../../hermes/connectors/connectors-format';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import type { RootScreenProps } from '../../navigation/types';
@@ -24,7 +24,7 @@ import { useStepUp } from '../lock/use-step-up';
 import { KeyboardSheet } from '../vault/parts';
 import { Icon } from './icons';
 import {
-  DangerLink, Field, IconTile, Loading, MainButton, McpTile, Note, Notice, PageSection, PageSlab, RowPill, StatusLine, Waiting,
+  DangerLink, Field, IconTile, Loading, MainButton, McpTile, Note, Notice, PageSection, RowPill, StatusLine, Waiting,
 } from './parts';
 import {
   applyMcpToolToggle, mcpDeleteConfirmText, mcpToolEnabled, mcpToolErrorText, mcpToolOffText, mcpToolsPolicy, validEnvVarName,
@@ -32,6 +32,25 @@ import {
 import { openInBrowser, useMcpServers } from './use-connectors';
 
 const FIRST_TOOLS = 12;
+
+export type McpPrimaryAction = 'signin' | 'key' | 'test';
+
+/** The bottom primary action for the server's real state (mock PAGES.mcp act). */
+export function mcpPrimaryActionKind(input: {
+  needsAuth: boolean;
+  plugin: boolean;
+  showKey: boolean;
+  auth: string | null | undefined;
+  phase: McpPhase;
+  probeFailed: boolean;
+  keySaved: boolean;
+  hasEnv: boolean;
+}): McpPrimaryAction {
+  if (input.needsAuth) return 'signin';
+  const keyAuth = input.auth === 'header' || input.hasEnv;
+  if (!input.plugin && input.showKey && !input.keySaved && keyAuth && input.probeFailed) return 'key';
+  return 'test';
+}
 
 type Probe =
   | { kind: 'idle' }
@@ -51,8 +70,6 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
   const { name, profile } = route.params;
   const p = connectorProfile(profile);
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(60);
   const client = useHermesClient();
   const auth = useAuthState();
   const mcp = useMcpServers(profile);
@@ -85,6 +102,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
   // ---------------------------------------------------------------- test
   const { reload } = mcp;
   const runTest = useCallback(() => {
+    if (toolPending.current) return;
     setTools(null);
     setAllTools(false);
     setToolNotice(null);
@@ -168,6 +186,7 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
 
   // ---------------------------------------------------------------- API key, delete
   const closeKey = () => { setKeyOpen(false); setKey(''); setEnvVar(''); };
+  const openKey = () => { setKeyState((s) => ({ ...s, error: null })); setKeyOpen(true); };
   const saveKey = async () => {
     if (!mcp.connected || !key.trim() || keyState.busy || badEnv) return;
     if (!await authorize('MCP サーバーの API キーを保存する')) return;
@@ -192,9 +211,8 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
     );
   };
 
-  const back = <HeaderBack label="連携に戻る" onPress={() => navigation.goBack()} />;
   const refresh = (
-    <RefreshControl refreshing={mcp.refreshing} onRefresh={() => void mcp.refresh()} progressViewOffset={top}
+    <RefreshControl refreshing={mcp.refreshing} onRefresh={() => void mcp.refresh()}
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
   );
   const note = { ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
@@ -202,26 +220,22 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
 
   if (!server) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView showsVerticalScrollIndicator={false} refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-          <View style={{ paddingTop: 4, paddingHorizontal: 22, paddingBottom: 22 }}>
-            <Text accessibilityRole="header" numberOfLines={2}
-              style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 37, letterSpacing: -0.4, color: theme.fg }}>{name}</Text>
-          </View>
-          <PageSlab style={{ flexGrow: 1, paddingBottom: 24 + insets.bottom }}>
-            {mcp.data ? (
-              <EmptyState icon="circle-alert" title="サーバーが見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} />
-            ) : !mcp.connected ? (
-              <EmptyState icon="cloud-off" title="サーバーにつながっていません" body="つながると、このサーバーの状態を表示します。" />
-            ) : mcp.error ? (
-              <EmptyState icon="circle-alert" title="読み込めませんでした" body={mcp.error}>
-                <View style={{ marginTop: 12 }}><MainButton label="もう一度試す" tone="secondary" height={48} onPress={() => void mcp.reload()} /></View>
-              </EmptyState>
-            ) : <Loading />}
-          </PageSlab>
-        </ScrollView>
-        <ScreenHeader left={back} />
-      </View>
+      <MockPage
+        title={name}
+        onBack={() => navigation.goBack()}
+        backLabel="連携に戻る"
+        refreshControl={refresh}
+      >
+        {mcp.data ? (
+          <EmptyState icon="circle-alert" title="サーバーが見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} />
+        ) : !mcp.connected ? (
+          <EmptyState icon="cloud-off" title="サーバーにつながっていません" body="つながると、このサーバーの状態を表示します。" />
+        ) : mcp.error ? (
+          <EmptyState icon="circle-alert" title="読み込めませんでした" body={mcp.error}>
+            <View style={{ marginTop: 12 }}><MainButton label="もう一度試す" tone="secondary" height={48} onPress={() => void mcp.reload()} /></View>
+          </EmptyState>
+        ) : <Loading />}
+      </MockPage>
     );
   }
 
@@ -243,6 +257,11 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
     ? mcpToolsPolicy({ snapshot: auth, profile: p, testMode: TEST_PROFILE_ONLY, server, tools })
     : null;
   const editableTools = toolPolicy && toolPolicy.editable ? toolPolicy : null;
+  const primaryKind = mcpPrimaryActionKind({
+    needsAuth, plugin, showKey, auth: server.auth, phase,
+    probeFailed: probe.kind === 'down' || phase === 'failed',
+    keySaved: keyState.saved, hasEnv: server.env.length > 0,
+  });
   const toggleTool = async (toolName: string, enabled: boolean) => {
     if (!editableTools || toolPending.current) return;
     toolPending.current = true;
@@ -280,79 +299,99 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
       style={{ marginBottom: 12 }} />
   ) : null;
   const emptyTools = !tools && (phase === 'connected' || probeError || probe.kind === 'down');
+  const act = primaryKind === 'signin' ? (
+    signIn.step === 'waiting' ? null : {
+      label: 'サインイン',
+      onPress: () => { void startSignIn(); },
+      disabled: !mcp.connected,
+      icon: <Icon name="external-link" size={20} strokeWidth={2.2} color={theme.invfg} />,
+    }
+  ) : primaryKind === 'key' ? {
+    label: 'API キーを設定',
+    onPress: openKey,
+    disabled: !mcp.connected || keyState.busy,
+    busy: keyState.busy,
+    icon: <Icon name="key-round" size={20} strokeWidth={2.2} color={theme.invfg} />,
+  } : {
+    label: '接続をテスト',
+    onPress: runTest,
+    disabled: !mcp.connected || busy,
+    busy: probe.kind === 'testing',
+    icon: <Icon name="activity" size={20} strokeWidth={2.2} color={theme.invfg} />,
+  };
+  const rowBase = { minHeight: 58, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" refreshControl={refresh}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-        <View style={{ paddingTop: 4, paddingHorizontal: 22, paddingBottom: 22, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+    <View style={{ flex: 1 }}>
+      <MockPage
+        title={server.name}
+        onBack={() => navigation.goBack()}
+        backLabel="連携に戻る"
+        refreshControl={refresh}
+        act={act}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 }}>
           <McpTile name={server.name} />
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text accessibilityRole="header" numberOfLines={2}
-              style={{ ...fontStyle('700'), fontSize: 28, lineHeight: 35, letterSpacing: -0.4, color: theme.fg }}>{server.name}</Text>
-            <View accessibilityLiveRegion="polite">
-              {status ? <StatusLine badge={status} small /> : <Waiting label="確認しています…" small />}
-            </View>
+          <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0 }}>
+            {status ? <StatusLine badge={status} small /> : <Waiting label="確認しています…" small />}
           </View>
-          {busy ? null : (
+          {primaryKind === 'key' && !busy ? (
             <RowPill label="テスト" icon="activity" disabled={!mcp.connected}
               accessibilityLabel={`${server.name} の接続をテスト`} onPress={runTest} />
-          )}
+          ) : null}
         </View>
 
-        <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
-          {!mcp.connected || probeError || failure ? (
-            <View style={{ gap: 8, marginBottom: 12 }}>
-              {!mcp.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-              {probeError ? <Notice tone="error" text={probeError} action="再試行" onAction={runTest} /> : null}
-              {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
+        {!mcp.connected || probeError || failure ? (
+          <View style={{ gap: 8, marginBottom: 12 }}>
+            {!mcp.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
+            {probeError ? <Notice tone="error" text={probeError} action="再試行" onAction={runTest} /> : null}
+            {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
+          </View>
+        ) : null}
+
+        {probeOkNotice}
+
+        {needsAuth ? (
+          signIn.step === 'waiting' ? (
+            <View style={{ gap: 12, marginBottom: 12 }}>
+              <View accessibilityRole="progressbar" accessibilityLabel="ブラウザでの許可を待っています"
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Spinner size={18} />
+                <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ブラウザでの許可を待っています</Text>
+              </View>
+              <Text style={body}>
+                {'サインインのあと、ブラウザが「接続できません」と表示したら、そのページのアドレスをコピーしてここに貼り付けてください。'}
+              </Text>
+              <Field flat mono label="戻らないときは、ページのアドレスを貼り付け" value={pasted} onChangeText={setPasted}
+                placeholder="http://127.0.0.1:…/callback?code=…" autoCapitalize="none" autoCorrect={false} autoComplete="off"
+                keyboardType="url" returnKeyType="send" onSubmitEditing={() => void sendRedirect()}
+                right={
+                  <Tap accessibilityLabel="クリップボードから貼り付け" onPress={paste}
+                    style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="clipboard-paste" size={19} strokeWidth={2} color={theme.fg2} />
+                  </Tap>
+                } />
+              {relay.error ? <Notice tone="error" text={relay.error} /> : null}
+              {relay.sent ? <Note icon="check">受け付けました。サインインを確かめています…</Note> : null}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <MainButton label="キャンセル" tone="secondary" height={50} onPress={stopSignIn} style={{ flex: 1 }} />
+                <MainButton label="送る" height={50} busy={relay.busy} disabled={!pasted.trim() || !signIn.sessionId}
+                  onPress={() => void sendRedirect()} style={{ flex: 1 }} />
+              </View>
             </View>
-          ) : null}
+          ) : (
+            <View style={{ gap: 10, marginBottom: 12 }}>
+              <Notice tone="warn" text={`${server.name} のツールを使うには、ブラウザでサインインして許可する必要があります。`} />
+              {signIn.error ? <Notice tone="error" text={signIn.error} /> : null}
+            </View>
+          )
+        ) : probe.kind === 'down' ? (
+          <Notice tone="error" text={probe.error || 'サーバーから応答がありませんでした。URL と、サーバーが動いているかを確認してください。'}
+            style={{ marginBottom: 12 }} />
+        ) : null}
 
-          {probeOkNotice}
-
-          {needsAuth ? (
-            signIn.step === 'waiting' ? (
-              <View style={{ gap: 12, marginBottom: 12 }}>
-                <View accessibilityRole="progressbar" accessibilityLabel="ブラウザでの許可を待っています"
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Spinner size={18} />
-                  <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>ブラウザでの許可を待っています</Text>
-                </View>
-                <Text style={body}>
-                  {'サインインのあと、ブラウザが「接続できません」と表示したら、そのページのアドレスをコピーしてここに貼り付けてください。'}
-                </Text>
-                <Field flat mono label="戻らないときは、ページのアドレスを貼り付け" value={pasted} onChangeText={setPasted}
-                  placeholder="http://127.0.0.1:…/callback?code=…" autoCapitalize="none" autoCorrect={false} autoComplete="off"
-                  keyboardType="url" returnKeyType="send" onSubmitEditing={() => void sendRedirect()}
-                  right={
-                    <Tap accessibilityLabel="クリップボードから貼り付け" onPress={paste}
-                      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                      <Icon name="clipboard-paste" size={19} strokeWidth={2} color={theme.fg2} />
-                    </Tap>
-                  } />
-                {relay.error ? <Notice tone="error" text={relay.error} /> : null}
-                {relay.sent ? <Note icon="check">受け付けました。サインインを確かめています…</Note> : null}
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <MainButton label="キャンセル" tone="secondary" height={48} onPress={stopSignIn} style={{ flex: 1 }} />
-                  <MainButton label="送る" height={48} busy={relay.busy} disabled={!pasted.trim() || !signIn.sessionId}
-                    onPress={() => void sendRedirect()} style={{ flex: 1 }} />
-                </View>
-              </View>
-            ) : (
-              <View style={{ gap: 10, marginBottom: 12 }}>
-                <Notice tone="warn" text={`${server.name} のツールを使うには、ブラウザでサインインして許可する必要があります。`} />
-                {signIn.error ? <Notice tone="error" text={signIn.error} /> : null}
-                <MainButton label="ブラウザでサインイン" icon="external-link" height={48} disabled={!mcp.connected} onPress={() => void startSignIn()} />
-              </View>
-            )
-          ) : probe.kind === 'down' ? (
-            <Notice tone="error" text={probe.error || 'サーバーから応答がありませんでした。URL と、サーバーが動いているかを確認してください。'}
-              action="再試行" onAction={runTest} style={{ marginBottom: 12 }} />
-          ) : null}
-
-          {/* ---------------------------------------------------------------- how it connects */}
-          <PageSection title="接続" style={{ marginTop: 12 }} />
+        {/* ---------------------------------------------------------------- how it connects */}
+        <View style={{ marginTop: needsAuth || probe.kind === 'down' ? 4 : 0 }}>
           <KeyValue label="接続方法" first>
             <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{mcpTransportLabel(server)}</Text>
           </KeyValue>
@@ -365,85 +404,79 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
           <KeyValue label="認証">
             <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{mcpAuthLabel(server)}</Text>
           </KeyValue>
+        </View>
 
-          {showKey ? (
-            <PressableRow accessibilityLabel={`API キー、${keyStatus}`} accessibilityState={{ disabled: keyState.busy }} disabled={keyState.busy}
-              onPress={() => { setKeyState((s) => ({ ...s, error: null })); setKeyOpen(true); }}
-              style={{ minHeight: 64, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.line, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <IconTile icon="key-square" />
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>API キー</Text>
-                {server.command && server.env.length ? <Text numberOfLines={1} style={note}>{`環境変数: ${server.env.join(', ')}`}</Text> : null}
-              </View>
-              <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{keyStatus}</Text>
-              <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
-            </PressableRow>
-          ) : null}
-          {plugin ? <Note icon="puzzle" style={{ marginTop: 8 }}>{`プラグイン ${server.plugin ?? ''} が追加したサーバーです。ここでは変更や削除はできません。`}</Note> : null}
+        {plugin ? <Note icon="puzzle" style={{ marginTop: 8 }}>{`プラグイン ${server.plugin ?? ''} が追加したサーバーです。ここでは変更や削除はできません。`}</Note> : null}
 
-          {/* ---------------------------------------------------------------- tools */}
-          <PageSection title={tools ? `ツール ${tools.length} 個` : 'ツール'} style={{ marginTop: 22 }} />
-          {toolNotice ? (
-            <Notice tone={toolNotice.tone} text={toolNotice.text} action="閉じる" onAction={() => setToolNotice(null)}
-              style={{ marginBottom: 10 }} />
-          ) : null}
-          {probe.kind === 'testing' ? <Loading style={{ minHeight: 100 }} /> : tools && tools.length ? (
-            <>
-              {shownTools.map((t, i) => (
-                <React.Fragment key={t.name}>
-                  {i ? <View style={{ height: 1, backgroundColor: theme.line }} /> : null}
-                  {editableTools ? (
-                    <View style={{ minHeight: 60, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 14, lineHeight: 20, color: theme.fg }}>{t.name}</Text>
-                        {t.description ? <Text numberOfLines={2} style={note}>{t.description}</Text> : null}
-                      </View>
-                      <AppSwitch label={`${t.name}、許可`} value={mcpToolEnabled(editableTools, t.name)}
-                        disabled={toolBusy !== null || !mcp.connected}
-                        onValueChange={(on) => void toggleTool(t.name, on)} />
-                    </View>
-                  ) : (
-                    <View accessible accessibilityLabel={t.description ? `${t.name}、${t.description}` : t.name}
-                      style={{ minHeight: 54, paddingVertical: 9, justifyContent: 'center', gap: 2 }}>
-                      <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 14, lineHeight: 20, color: theme.fg }}>{t.name}</Text>
-                      {t.description ? <Text numberOfLines={2} style={note}>{t.description}</Text> : null}
-                    </View>
-                  )}
-                </React.Fragment>
-              ))}
-              {tools.length > FIRST_TOOLS ? (
-                <PressableRow onPress={() => setAllTools((v) => !v)} accessibilityState={{ expanded: allTools }}
-                  accessibilityLabel={allTools ? '少なく表示' : `すべて表示、${tools.length} 件`}
-                  style={{ minHeight: 52, borderTopWidth: 1, borderTopColor: theme.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                  <Text style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{allTools ? '少なく表示' : `すべて表示（${tools.length}）`}</Text>
-                  <View style={{ transform: [{ rotate: allTools ? '180deg' : '0deg' }] }}>
-                    <Icon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
+        {/* ---------------------------------------------------------------- tools */}
+        <PageSection title={tools ? `ツール ${tools.length} 個` : 'ツール'} style={{ marginTop: 22 }} />
+        {toolNotice ? (
+          <Notice tone={toolNotice.tone} text={toolNotice.text} action="閉じる" onAction={() => setToolNotice(null)}
+            style={{ marginBottom: 10 }} />
+        ) : null}
+        {probe.kind === 'testing' ? <Loading style={{ minHeight: 100 }} /> : tools && tools.length ? (
+          <>
+            {shownTools.map((t, i) => (
+              <React.Fragment key={t.name}>
+                {i ? <View style={{ height: 1, backgroundColor: theme.line }} /> : null}
+                {editableTools ? (
+                  <SwitchRow label={t.name} description={t.description || undefined}
+                    value={mcpToolEnabled(editableTools, t.name)}
+                    disabled={toolBusy !== null || !mcp.connected}
+                    onValueChange={(on) => void toggleTool(t.name, on)} />
+                ) : (
+                  <View accessible accessibilityLabel={t.description ? `${t.name}、${t.description}` : t.name}
+                    style={{ minHeight: 54, paddingVertical: 9, justifyContent: 'center', gap: 2 }}>
+                    <Text numberOfLines={1} style={{ ...fontStyle('400', true), fontSize: 14, lineHeight: 20, color: theme.fg }}>{t.name}</Text>
+                    {t.description ? <Text numberOfLines={2} style={note}>{t.description}</Text> : null}
                   </View>
-                </PressableRow>
-              ) : null}
-              {toolPolicy ? (
-                <Note style={{ marginTop: 8 }}>{toolPolicy.editable ? mcpToolOffText(p) : toolPolicy.message}</Note>
-              ) : null}
-            </>
-          ) : emptyTools ? null : (
-            <View style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 16 }}>
-              <Text style={{ ...body, textAlign: 'center' }}>
-                {tools ? 'このサーバーにはツールがありません。'
-                  : needsAuth ? 'サインインすると、使えるツールがここに並びます。'
-                    : 'つながると、使えるツールがここに並びます。'}
-              </Text>
-            </View>
-          )}
+                )}
+              </React.Fragment>
+            ))}
+            {tools.length > FIRST_TOOLS ? (
+              <PressableRow onPress={() => setAllTools((v) => !v)} accessibilityState={{ expanded: allTools }}
+                accessibilityLabel={allTools ? '少なく表示' : `すべて表示、${tools.length} 件`}
+                style={{ minHeight: 52, borderTopWidth: 1, borderTopColor: theme.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <Text style={{ ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{allTools ? '少なく表示' : `すべて表示（${tools.length}）`}</Text>
+                <View style={{ transform: [{ rotate: allTools ? '180deg' : '0deg' }] }}>
+                  <Icon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
+                </View>
+              </PressableRow>
+            ) : null}
+            {toolPolicy ? (
+              <Note style={{ marginTop: 8 }}>{toolPolicy.editable ? mcpToolOffText(p) : toolPolicy.message}</Note>
+            ) : null}
+          </>
+        ) : emptyTools ? null : (
+          <View style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 16 }}>
+            <Text style={{ ...body, textAlign: 'center' }}>
+              {tools ? 'このサーバーにはツールがありません。'
+                : needsAuth ? 'サインインすると、使えるツールがここに並びます。'
+                  : 'つながると、使えるツールがここに並びます。'}
+            </Text>
+          </View>
+        )}
 
-          {plugin ? null : (
-            <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
-              <DangerLink row label="このサーバーを削除" icon="trash-2" busy={removing} onPress={() => setAsk(true)} style={{ alignSelf: 'stretch' }} />
+        {showKey ? (
+          <PressableRow accessibilityLabel={`API キー、${keyStatus}`} accessibilityState={{ disabled: keyState.busy }} disabled={keyState.busy}
+            onPress={openKey}
+            style={[rowBase, { marginTop: 18, borderTopWidth: 1, borderTopColor: theme.line }]}>
+            <IconTile icon="key-square" />
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>API キー</Text>
+              {server.command && server.env.length ? <Text numberOfLines={1} style={note}>{`環境変数: ${server.env.join(', ')}`}</Text> : null}
             </View>
-          )}
-        </PageSlab>
-      </ScrollView>
+            <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{keyStatus}</Text>
+            <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+          </PressableRow>
+        ) : null}
 
-      <ScreenHeader left={back} />
+        {plugin ? null : (
+          <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
+            <DangerLink row label="このサーバーを削除" icon="trash-2" busy={removing} onPress={() => setAsk(true)} style={{ alignSelf: 'stretch' }} />
+          </View>
+        )}
+      </MockPage>
 
       <KeyboardSheet visible={keyOpen} title="API キー" onClose={keyState.busy ? () => {} : closeKey}>
         <View style={{ gap: 10, marginTop: 8 }}>
@@ -461,7 +494,11 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
           {keyState.error ? <Notice tone="error" text={keyState.error} /> : null}
           <Note icon="lock">{server.command && server.env.length ? `環境変数: ${server.env.join(', ')}`
             : 'キーはサーバーに保存され、保存したあとは表示されません。'}</Note>
-          <MainButton label="保存" busy={keyState.busy} disabled={!key.trim() || badEnv || !mcp.connected} onPress={() => void saveKey()} />
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+            <MainButton label="キャンセル" tone="secondary" height={50} disabled={keyState.busy} onPress={closeKey} style={{ flex: 1 }} />
+            <MainButton label="保存" height={50} busy={keyState.busy} disabled={!key.trim() || badEnv || !mcp.connected}
+              onPress={() => void saveKey()} style={{ flex: 1.4 }} />
+          </View>
         </View>
       </KeyboardSheet>
       <ConfirmDialog
@@ -473,6 +510,6 @@ function McpDetail({ navigation, route }: RootScreenProps<'McpDetail'>) {
         onCancel={() => setAsk(false)}
         onConfirm={() => void remove()}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }

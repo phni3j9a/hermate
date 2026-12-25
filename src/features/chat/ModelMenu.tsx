@@ -1,9 +1,9 @@
 // The model popover of D-Home / D-Chat ([[modelpop]]): the ★ models in their saved order (else the newest models of the
-// provider in use), the model in use when it is not among them, a way to the full picker, and the 思考 segments, under
-// the header pill. Rows never move when one is picked (logic/model-list.ts). A clear veil behind it closes it.
+// provider in use), the model in use when it is not among them, a way to the full picker, and the 思考の深さ pills
+// above the model list, under the header pill. Rows never move when one is picked (logic/model-list.ts). A clear veil behind it closes it.
 import React from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { AppIcon, BrandMark, Tap, Spinner, SegmentedControl, FloatingPopover, type FloatingPopoverProps } from '../../components';
+import { AppIcon, BrandMark, Tap, Spinner, PillRow, FloatingPopover, type FloatingPopoverProps } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
 import { clampEffortToModel, modelEfforts } from './logic/effort';
 import { usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
@@ -95,10 +95,20 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
     );
   };
   const label = (words: string) => (
-    <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, ...fontStyle('600'), lineHeight: 16, color: theme.fg2 }}>{words}</Text>
+    <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('700'), lineHeight: 18, color: theme.fg2 }}>{words}</Text>
   );
   return (
     <View style={{ padding: 6 }}>
+      {allowed.length ? <>
+        <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 2 }}>{label('思考の深さ')}</View>
+        <View style={{ marginHorizontal: -6, overflow: 'hidden' }}>
+          <PillRow label="思考の深さ" style={{ marginHorizontal: -8 }}
+            options={allowed.map((level) => ({ value: level, label: effortLabels[toHermesEffort(level)] }))}
+            value={clampEffortToModel(value.reasoning, allowed, model)}
+            onChange={(next) => onPickReasoning(next as ReasoningLevel)} />
+        </View>
+        <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
+      </> : null}
       {active ? <>
         <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4 }}>{label('使用中')}</View>
         {row(active, false)}
@@ -122,14 +132,6 @@ function Menu({ onClose, value, onPickModel, onPickReasoning, sessionId, onMore 
           trailing={<ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />}
         />
       ) : null}
-      {allowed.length ? <>
-        <View style={{ height: 1, marginVertical: 6, marginHorizontal: 12, backgroundColor: theme.line }} />
-        <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 6 }}>
-          <Text style={{ paddingLeft: 8, fontSize: 15, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>思考</Text>
-          <SegmentedControl label="思考" track="seg" stretch compact minWidth={0} value={clampEffortToModel(value.reasoning, allowed, model)}
-            options={allowed.map(value => ({ value, label: effortLabels[toHermesEffort(value)] }))} onChange={onPickReasoning} />
-        </View>
-      </> : null}
     </View>
   );
 }

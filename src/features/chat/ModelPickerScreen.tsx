@@ -1,18 +1,17 @@
 // D-ModelPicker. `app`: the server's default model, the one new chats start with; `bot`: one Bot profile's model.
 // Both are written to the server (profiles.configure); a guarded (expensive) model asks first. `session`: the open
 // conversation's model, switched through the chat screen (session-model-handoff.ts). Opened from a chat's /model
-// (main or side, whose route params carry `chat`), the Fast / コマンドの承認 card sits above the list
+// (main or side, whose route params carry `chat`), the Fast / コマンドの承認 rows sit above the list
 // (ModelControlsCard); Settings' app default and BotDetail / BotEdit carry no chat context and never show it.
 // A main chat follows profile config: its picker is the Agent default (`bot`), never a per-conversation override,
 // and the scope copy says so. Models come grouped by AI provider, newest first, the provider in use on top, with ★
 // favourites at the top; hidden, unavailable and (for a long list) older models wait behind 「ほかの N 件を表示」
 // (logic/model-picker.ts). 思考の深さ shows only the levels the effective model takes.
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Card, ConfirmDialog, HeaderBack, PillButton, PressableRow, ScreenHeader, Separator, Spinner, Tap, TextField, useHeaderPad,
-} from '../../components';
+import * as components from '../../components';
+import { ConfirmDialog, PillButton, PressableRow, Spinner, Tap, TextField } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ModelOptionProvider, ModelOptionsResult } from '../../hermes/vendor/gateway-contract.generated';
 import type { RootScreenProps } from '../../navigation/types';
@@ -38,6 +37,10 @@ import { takeSessionModelSwitch, takeSessionReasoningSwitch } from './session-mo
 import { InlineNotice } from './thread/ChatBanner';
 import { friendlyError } from './thread/format';
 
+// The page and pill row are read off the namespace so the unit test that stubs components by name still loads.
+const MockPage = components.MockPage;
+const PillRow = components.PillRow;
+
 function viaLabel(p: ModelOptionProvider): string {
   if (p.authenticated === false) return '未設定';
   const t = p.auth_type ?? '';
@@ -53,7 +56,6 @@ const choiceKey = (c: ModelChoice | null) => (c ? `${c.provider}\n${c.model}` : 
 export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelPicker'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad();
   const client = useHermesClient();
   const snap = useAuthState();
   const profiles = useProfiles();
@@ -310,13 +312,12 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
     ? !own || (!!agentDefault && sameModelChoice(own, agentDefault))
     : !pending && current?.state === 'unset';
 
+  const flatLabel = { ...fontStyle('700'), fontSize: 14, lineHeight: 21, color: theme.fg } as const;
+  const flatLink = { flex: 1, lineHeight: 23, fontSize: 16, ...fontStyle('700'), color: theme.fg } as const;
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: top, paddingBottom: 28 + insets.bottom + (failure ? 72 : 0) }}>
-        <Text style={{ paddingHorizontal: 4, marginTop: 2, marginBottom: 10, ...fontStyle('600'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>
-          {scopeCopy.subtitle}
-        </Text>
+      <MockPage title={scopeCopy.title} subtitle={scopeCopy.subtitle} onBack={() => navigation.goBack()} backLabel="戻る">
         {chatContext ? (
           <ModelControlsCard key={`${chatContext.profile}\n${chatContext.sessionId ?? ''}\n${chatContext.draft ? 'draft' : ''}`}
             chat={chatContext} agentName={chatAgentName} connected={connected}
@@ -324,29 +325,15 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
         ) : null}
 
         {effortState.kind !== 'hidden' ? (
-          <View style={{ marginBottom: 14 }}>
-            <Text style={{ paddingHorizontal: 4, marginBottom: 6, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>
-              思考の深さ
-            </Text>
+          <View style={{ marginTop: chatContext ? 18 : 0 }}>
+            <Text style={[flatLabel, { paddingHorizontal: 4, marginBottom: 6 }]}>思考の深さ</Text>
             {effortState.kind === 'ready' ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel="思考の深さ"
-                contentContainerStyle={{ gap: 6, paddingHorizontal: 4, paddingVertical: 2 }}>
-                {effortState.options.map((opt) => {
-                  const on = effortState.selected === opt.level;
-                  const disabled = !effortWritable;
-                  return (
-                    <Tap key={opt.level} accessibilityRole="radio" accessibilityLabel={opt.label}
-                      accessibilityState={{ checked: on, disabled }} disabled={disabled}
-                      onPress={() => void pickReasoning(opt.level)}
-                      style={{ minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: on ? theme.inv : theme.fill,
-                        alignItems: 'center', justifyContent: 'center', opacity: disabled && !on ? 0.5 : 1 }}>
-                      <Text style={{ fontSize: 14, ...fontStyle('700'), lineHeight: 20, color: on ? theme.invfg : theme.fg }}>{opt.label}</Text>
-                    </Tap>
-                  );
-                })}
-              </ScrollView>
+              <PillRow label="思考の深さ"
+                options={effortState.options.map((opt) => ({ value: opt.level, label: opt.label }))}
+                value={effortState.selected ?? ''} disabled={!effortWritable}
+                onChange={(v) => void pickReasoning(v as ReasoningLevel)} />
             ) : (
-              <View style={{ paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ paddingHorizontal: 4, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text style={{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{effortState.message}</Text>
                 {effortState.reason === 'error' && !effortOptionsError ? (
                   <PillButton label="再読み込み" icon="refresh-cw" onPress={() => setReasoningReload((n) => n + 1)} />
@@ -356,43 +343,39 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
           </View>
         ) : null}
 
-        <TextField label="モデルを検索" placeholder="モデルを検索" value={query} onChangeText={setQuery}
-          returnKeyType="search" autoCorrect={false} autoCapitalize="none"
-          right={query ? (
-            <Tap accessibilityLabel="入力を消す" onPress={() => setQuery('')}
-              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-              <ChatIcon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />
-            </Tap>
-          ) : undefined} />
+        <View style={{ marginTop: effortState.kind !== 'hidden' ? 14 : 0 }}>
+          <TextField label="モデルを検索" placeholder="モデルを検索" value={query} onChangeText={setQuery}
+            returnKeyType="search" autoCorrect={false} autoCapitalize="none"
+            right={query ? (
+              <Tap accessibilityLabel="入力を消す" onPress={() => setQuery('')}
+                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <ChatIcon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />
+              </Tap>
+            ) : undefined} />
+        </View>
 
         <View style={{ marginTop: 8 }}>
           {!query && pickerView.favorites.length > 0 ? (
             <View accessibilityRole="radiogroup" accessibilityLabel="お気に入り">
-              <GroupHeader title="お気に入り" />
-              <Card style={{ marginBottom: 8 }}>
-                {pickerView.favorites.map((item, i) => {
-                  const c = { model: item.model, provider: item.provider };
-                  const on = choiceKey(c) === choiceKey(chosen);
-                  return (
-                    <React.Fragment key={`fav\n${item.provider}\n${item.model}`}>
-                      {i ? <Separator /> : null}
-                      <RadioRow title={shortModelName(item.model)} hint={item.providerName} checked={on} disabled={busy}
-                        busy={on && pending != null}
-                        star={<StarToggle model={c} on={isFavoriteModel(curation, c)} label={shortModelName(item.model)} />}
-                        onPress={() => !on && pick(c)} />
-                    </React.Fragment>
-                  );
-                })}
-              </Card>
+              <GroupHeader title="お気に入り" first />
+              {pickerView.favorites.map((item, i) => {
+                const c = { model: item.model, provider: item.provider };
+                const on = choiceKey(c) === choiceKey(chosen);
+                return (
+                  <RadioRow key={`fav\n${item.provider}\n${item.model}`} first={i === 0}
+                    title={shortModelName(item.model)} hint={item.providerName} checked={on} disabled={busy}
+                    busy={on && pending != null}
+                    star={<StarToggle model={c} on={isFavoriteModel(curation, c)} label={shortModelName(item.model)} />}
+                    onPress={() => !on && pick(c)} />
+                );
+              })}
             </View>
           ) : null}
 
           {chosen && !onScreen ? (
             <View accessibilityRole="radiogroup" accessibilityLabel="使用中">
-              <GroupHeader title="使用中" via={bot ? chosen.provider : undefined} />
-              <Card style={{ marginBottom: 8 }}>
-                <RadioRow title={shortModelName(chosen.model)} subtitle={chosen.provider || undefined} checked busy={pending != null} />
-              </Card>
+              <GroupHeader title="使用中" via={bot ? chosen.provider : undefined} first={!(!query && pickerView.favorites.length > 0)} />
+              <RadioRow first title={shortModelName(chosen.model)} subtitle={chosen.provider || undefined} checked busy={pending != null} />
             </View>
           ) : null}
           {list}
@@ -402,30 +385,24 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
             return (
               <View key={p.slug} accessibilityRole="radiogroup" accessibilityLabel={p.name}>
                 <GroupHeader title={p.name} via={via} />
-                <Card>
-                  {g.visible.map((m, i) => {
-                    const c = { model: m, provider: p.slug };
-                    const on = choiceKey(c) === choiceKey(chosen);
-                    return (
-                      <React.Fragment key={m}>
-                        {i ? <Separator /> : null}
-                        <RadioRow title={shortModelName(m)} checked={on} disabled={busy} busy={on && pending != null}
-                          star={<StarToggle model={c} on={isFavoriteModel(curation, c)} label={shortModelName(m)} />}
-                          onPress={() => !on && pick(c)} />
-                      </React.Fragment>
-                    );
-                  })}
-                  {g.rest > 0 ? (
-                    <>
-                      {g.visible.length ? <Separator /> : null}
-                      <PressableRow accessibilityLabel={`${p.name} のほかの ${g.rest} 件を表示`} onPress={() => setExpanded((x) => [...x, p.slug])}
-                        style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <Text style={{ flex: 1, lineHeight: 22, fontSize: 15, ...fontStyle('500'), color: theme.fg }}>{`ほかの ${g.rest} 件を表示`}</Text>
-                        <ChatIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
-                      </PressableRow>
-                    </>
-                  ) : null}
-                </Card>
+                {g.visible.map((m, i) => {
+                  const c = { model: m, provider: p.slug };
+                  const on = choiceKey(c) === choiceKey(chosen);
+                  return (
+                    <RadioRow key={m} first={i === 0} title={shortModelName(m)} checked={on} disabled={busy}
+                      busy={on && pending != null}
+                      star={<StarToggle model={c} on={isFavoriteModel(curation, c)} label={shortModelName(m)} />}
+                      onPress={() => !on && pick(c)} />
+                  );
+                })}
+                {g.rest > 0 ? (
+                  <PressableRow accessibilityLabel={`${p.name} のほかの ${g.rest} 件を表示`} onPress={() => setExpanded((x) => [...x, p.slug])}
+                    style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
+                      borderTopWidth: 1, borderTopColor: theme.line }}>
+                    <Text style={flatLink}>{`ほかの ${g.rest} 件を表示`}</Text>
+                    <ChatIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
+                  </PressableRow>
+                ) : null}
               </View>
             );
           })}
@@ -434,21 +411,21 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
           ) : null}
         </View>
 
-        <Card style={{ marginTop: 14 }}>
+        <View style={{ marginTop: 20 }}>
           <PressableRow accessibilityRole="button" accessibilityLabel="表示とお気に入り" onPress={() => navigation.navigate('ModelManage')}
-            style={{ minHeight: 56, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <ChatIcon name="star" size={20} strokeWidth={2} color={theme.fg2} />
-            <Text style={{ flex: 1, lineHeight: 22, fontSize: 16, ...fontStyle('500'), color: theme.fg }}>表示とお気に入り</Text>
+            <Text style={flatLink}>表示とお気に入り</Text>
             <ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
           </PressableRow>
-          <Separator left={48} />
           <PressableRow accessibilityRole="button" accessibilityLabel="AI プロバイダーを追加" onPress={() => navigation.navigate('Providers')}
-            style={{ minHeight: 56, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
+              borderTopWidth: 1, borderTopColor: theme.line }}>
             <ChatIcon name="plus" size={20} strokeWidth={2.2} color={theme.fg2} />
-            <Text style={{ flex: 1, lineHeight: 22, fontSize: 16, ...fontStyle('500'), color: theme.fg }}>AI プロバイダーを追加</Text>
+            <Text style={flatLink}>AI プロバイダーを追加</Text>
             <ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
           </PressableRow>
-        </Card>
+        </View>
 
         {scopeCopy.reset ? (
           <ResetRow title={scopeCopy.reset.label} hint={resetHint} checked={resetChecked}
@@ -456,13 +433,14 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
             onPress={() => { if (scopeCopy.reset?.kind === 'session-default') resetSession(); else void resetBot(); }} />
         ) : null}
 
-        <View style={{ marginTop: 14, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
+        <View style={{ marginTop: 16, paddingHorizontal: 4, flexDirection: 'row', gap: 8 }}>
           <View style={{ height: 20, justifyContent: 'center' }}>
             <ChatIcon name="info" size={15} strokeWidth={2} color={theme.fg2} />
           </View>
           <Text style={[noteStyle, { flex: 1 }]}>{scopeCopy.note}</Text>
         </View>
-      </ScrollView>
+        {failure ? <View style={{ height: 68 }} /> : null}
+      </MockPage>
 
       {failure ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 12 + insets.bottom }}>
@@ -472,8 +450,6 @@ export function ModelPickerScreen({ navigation, route }: RootScreenProps<'ModelP
 
       <ConfirmDialog visible={!!confirm} title="モデルを変更しますか？" body={confirm?.message ?? ''} confirmLabel="変更" confirmIcon="check"
         onCancel={() => setConfirm(null)} onConfirm={() => confirm && void pick(confirm.choice, true)} />
-      <ScreenHeader title={scopeCopy.title}
-        left={<HeaderBack onPress={() => navigation.goBack()} />} />
     </View>
   );
 }
@@ -493,44 +469,42 @@ function ResetRow({ title, hint, checked, disabled, busy, onPress }: {
 }) {
   const { theme } = useTheme();
   return (
-    <Card style={{ marginTop: 12 }}>
-      <PressableRow
-        accessibilityRole="button"
-        accessibilityLabel={hint ? `${title}、${hint}` : title}
-        accessibilityState={{ disabled: disabled || busy, busy }}
-        disabled={disabled || busy}
-        onPress={onPress}
-        style={{ minHeight: 64, paddingHorizontal: 16, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
-          opacity: disabled && !checked ? 0.5 : 1 }}
-      >
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>{title}</Text>
-          <Text style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{hint}</Text>
-        </View>
-        {busy ? <Spinner size={18} /> : checked ? (
-          <ChatIcon name="check" size={18} strokeWidth={2.4} color={theme.fg} />
-        ) : (
-          <ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
-        )}
-      </PressableRow>
-    </Card>
+    <PressableRow
+      accessibilityRole="button"
+      accessibilityLabel={hint ? `${title}、${hint}` : title}
+      accessibilityState={{ disabled: disabled || busy, busy }}
+      disabled={disabled || busy}
+      onPress={onPress}
+      style={{ minHeight: 64, marginTop: 16, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
+        borderTopWidth: 1, borderTopColor: theme.line, opacity: disabled && !checked ? 0.5 : 1 }}
+    >
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text style={{ fontSize: 16, lineHeight: 23, ...fontStyle('700'), color: theme.fg }}>{title}</Text>
+        <Text style={{ ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{hint}</Text>
+      </View>
+      {busy ? <Spinner size={18} /> : checked ? (
+        <ChatIcon name="check" size={18} strokeWidth={2.4} color={theme.fg} />
+      ) : (
+        <ChatIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />
+      )}
+    </PressableRow>
   );
 }
 
-function GroupHeader({ title, via }: { title: string; via?: string }) {
+function GroupHeader({ title, via, first }: { title: string; via?: string; first?: boolean }) {
   const { theme } = useTheme();
   return (
     <View accessible accessibilityRole="header" accessibilityLabel={via ? `${title}、${via}` : title}
-      style={{ height: 40, paddingTop: 4, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-      <Text numberOfLines={1} style={{ flexShrink: 1, lineHeight: 20, fontSize: 13, ...fontStyle('600'), color: theme.fg2 }}>{title}</Text>
-      {via ? <Text style={{ ...fontStyle(), lineHeight: 20, fontSize: 13, color: theme.fg2 }}>{via}</Text> : null}
+      style={{ marginTop: first ? 14 : 20, minHeight: 44, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, lineHeight: 26, fontSize: 18, ...fontStyle('700'), color: theme.fg }}>{title}</Text>
+      {via ? <Text numberOfLines={1} style={{ flexShrink: 1, ...fontStyle('700'), lineHeight: 20, fontSize: 14, color: theme.fg2 }}>{via}</Text> : null}
     </View>
   );
 }
 
 /** One line: the name, an optional note (a favourite's provider), then (model rows) the ★, then the radio.
  *  `hint` explains a row that cannot be chosen. */
-function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, star, minHeight = 52 }: {
+function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, star, first, minHeight = 58 }: {
   title: string;
   subtitle?: string;
   hint?: string;
@@ -539,6 +513,7 @@ function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, sta
   busy?: boolean;
   onPress?: () => void;
   star?: React.ReactNode;
+  first?: boolean;
   minHeight?: number;
 }) {
   const { theme } = useTheme();
@@ -551,11 +526,12 @@ function RadioRow({ title, subtitle, hint, checked, disabled, busy, onPress, sta
       accessibilityLabel={second ? `${title}、${second}` : title}
       disabled={disabled || !onPress}
       onPress={onPress}
-      style={{ minHeight, paddingLeft: 16, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: star ? 4 : 12 }}
+      style={{ minHeight, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: star ? 4 : 12,
+        borderTopWidth: first ? 0 : 1, borderTopColor: theme.line }}
     >
-      <View style={{ flex: 1, minWidth: 0, paddingVertical: 9, gap: 2 }}>
-        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 22, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
-        {second ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{second}</Text> : null}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('500'), lineHeight: 23, color: quiet ? theme.fg2 : theme.fg }}>{title}</Text>
+        {second ? <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{second}</Text> : null}
       </View>
       {star}
       {busy ? (

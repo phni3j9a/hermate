@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
-import { BottomSheet, SecondaryButton, Spinner, Tap } from '../../components';
+import { Modal, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomSheet, HeaderCircleButton, SecondaryButton, Spinner, Tap } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { ArtifactError, fetchGatewayFile, fetchGroupAttachment } from '../../hermes/artifacts/download';
 import { parseMediaRefs, rasterMime, saveOnly, type ArtifactRef } from '../../hermes/artifacts/refs';
@@ -8,8 +9,10 @@ import { fontStyle, useTheme } from '../../theme';
 import { describe, type Attachment } from '../chat/logic/attachments';
 import { FilePill, ImagePreview } from '../chat/thread/Attachments';
 import { Markdown } from '../chat/thread/Markdown';
+import { useLockCovered } from '../lock/lock-store';
 import { onAccountChange } from '../../storage/account-data';
 import { cacheDownload, openExternal, removeTemp, saveLocal, sha256, sweepCache, type LocalFile } from './files';
+import { ARTIFACT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_HINT, previewableMime, textPreview } from './preview';
 
 export function AssistantText({ text, complete, profile, sessionId }: {
   text: string; complete: boolean; profile: string; sessionId: string | null;
@@ -60,18 +63,23 @@ type Action = '開く' | '保存' | '他のアプリで開く';
 function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => void }) {
   const { theme } = useTheme();
   const client = useHermesClient();
+  const covered = useLockCovered();
   const active = useRef<AbortController | null>(null);
   const local = useRef<LocalFile | null>(null);
+  const bytes = useRef<Uint8Array | null>(null);
+  const [size, setSize] = useState<number | null>('size' in item ? item.size : null);
   const [image, setImage] = useState<LocalFile | null>(null);
+  const [preview, setPreview] = useState<{ name: string; meta: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; action?: Action } | null>(null);
   useEffect(() => {
     // Also clear leftovers from a previous process if the sheet is opened but no action is chosen.
     try { sweepCache(); } catch { /* retry on download, where errors are shown */ }
-    const off = onAccountChange(() => active.current?.abort());
+    const off = onAccountChange(close);
     return () => {
       off();
       active.current?.abort();
+      bytes.current = null;
       if (local.current) removeTemp(local.current.dir);
     };
   }, []);
@@ -96,6 +104,11 @@ function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => vo
         const cached = await cacheDownload(dir, data);
         if (signal.aborted) { removeTemp(cached.dir); return; }
         local.current = cached;
+        // Keep only bounded text in JS. A single extra byte lets the decoder report an oversized file.
+        if (!cached.saveOnly && previewableMime(cached.mime)) {
+          bytes.current = data.bytes.slice(0, ARTIFACT_PREVIEW_MAX_BYTES + 1);
+        }
+        setSize(data.size);
       }
       const file = local.current;
       if (action === '保存') {
@@ -105,6 +118,16 @@ function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => vo
         setError({ message: 'このファイルは保存のみ可能です' });
       } else if (action === '開く' && rasterMime(file.name) === file.mime) {
         setImage(file);
+      } else if (action === '開く') {
+        const raw = bytes.current;
+        if (!raw) { setError({ message: 'ファイルを取得できませんでした' }); return; }
+        const result = textPreview(raw, file.mime);
+        if (!result.ok) {
+          setError({ message: `${result.message}。${TEXT_PREVIEW_HINT}` });
+          return;
+        }
+        const kind = file.mime.startsWith('image/') ? 'image' : 'file';
+        setPreview({ name: file.name, meta: describe({ name: file.name, kind, size: raw.byteLength }), text: result.text });
       } else {
         await openExternal(file, signal);
       }
@@ -117,23 +140,57 @@ function ArtifactSheet({ item, onClose }: { item: ArtifactRef; onClose: () => vo
       if (!signal.aborted) { active.current = null; setBusy(false); }
     }
   }
+  const file = local.current ?? item;
+  const viewable = rasterMime(file.name) === file.mime || previewableMime(file.mime);
   const actions: Action[] = saveOnly(item) || local.current?.saveOnly ? ['保存']
-    : ['開く', '保存', '他のアプリで開く'];
-  return <BottomSheet visible title="ファイル" onClose={close}>
-    <View style={{ gap: 10, paddingTop: 8 }}>
-      <Text numberOfLines={2} style={{ ...fontStyle('500'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{local.current?.name ?? item.name}</Text>
-      {busy ? <>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Spinner size={18} />
-          <Text accessibilityLiveRegion="polite" style={{ ...fontStyle(), color: theme.fg2 }}>ダウンロード中…</Text>
+    : viewable ? ['開く', '保存', '他のアプリで開く'] : ['保存', '他のアプリで開く'];
+  const name = local.current?.name ?? item.name;
+  const pill: Pick<Attachment, 'name' | 'kind' | 'size'> = { name,
+    kind: item.mime.startsWith('image/') ? 'image' : 'file', size };
+  return <>
+    <BottomSheet visible title={name} onClose={close}>
+      <View style={{ gap: 10, paddingTop: 4 }}>
+        <Text numberOfLines={2} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{describe(pill)}</Text>
+        {busy ? <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Spinner size={18} />
+            <Text accessibilityLiveRegion="polite" style={{ ...fontStyle(), color: theme.fg2 }}>ダウンロード中…</Text>
+          </View>
+          <SecondaryButton style={{ flex: 0 }} label="キャンセル" onPress={close} />
+        </> : <>
+          {error && <Text accessibilityRole="alert" style={{ ...fontStyle(), color: theme.red }}>{error.message}</Text>}
+          {error?.action && <SecondaryButton style={{ flex: 0 }} label="再試行" onPress={() => void run(error.action!)} />}
+          {actions.map(action => <SecondaryButton style={{ flex: 0 }} key={action} label={action} onPress={() => void run(action)} />)}
+        </>}
+      </View>
+      {!covered && <ImagePreview image={image} onClose={() => setImage(null)} />}
+    </BottomSheet>
+    {!covered && preview && <TextPreview preview={preview} onClose={() => setPreview(null)} />}
+  </>;
+}
+
+function TextPreview({ preview, onClose }: {
+  preview: { name: string; meta: string; text: string }; onClose: () => void;
+}) {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  return <Modal visible transparent={false} animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <View accessibilityViewIsModal accessibilityLabel="ファイルのプレビュー" style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <HeaderCircleButton icon="arrow-left" label="プレビューを閉じる" onPress={onClose} />
+        <View accessible accessibilityRole="header" style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={2} style={{ ...fontStyle('700'), fontSize: 17, lineHeight: 23, color: theme.fg }}>{preview.name}</Text>
+          <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 12, lineHeight: 17, color: theme.fg2 }}>{preview.meta}</Text>
         </View>
-        <SecondaryButton style={{ flex: 0 }} label="キャンセル" onPress={close} />
-      </> : <>
-        {error && <Text accessibilityRole="alert" style={{ ...fontStyle(), color: theme.red }}>{error.message}</Text>}
-        {error?.action && <SecondaryButton style={{ flex: 0 }} label="再試行" onPress={() => void run(error.action!)} />}
-        {actions.map(action => <SecondaryButton style={{ flex: 0 }} key={action} label={action} onPress={() => void run(action)} />)}
-      </>}
+      </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 28 }}>
+        <View style={{ borderRadius: 24, backgroundColor: theme.surface, paddingHorizontal: 16, paddingVertical: 14, boxShadow: theme.elevSoft }}>
+          <Text selectable accessibilityLabel={`${preview.name} の内容`}
+            style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 21, color: theme.fg }}>
+            {preview.text || 'このファイルは空です'}
+          </Text>
+        </View>
+      </ScrollView>
     </View>
-    <ImagePreview image={image} onClose={() => setImage(null)} />
-  </BottomSheet>;
+  </Modal>;
 }

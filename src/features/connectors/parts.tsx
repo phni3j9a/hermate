@@ -404,8 +404,8 @@ export function Loading({ style }: { style?: StyleProp<ViewStyle> }) {
  * The search field (surface + elev by default; `flat` is the paper slab's fill pill), with an ink focus ring and a
  * clear button while it has words. 50 tall as a dock.
  */
-export function SearchField({ value, onChangeText, placeholder, autoFocus, height = 44, style, onFocus, left, right, flat }: {
-  onFocus?: () => void; left?: React.ReactNode; right?: React.ReactNode; flat?: boolean;
+export function SearchField({ value, onChangeText, placeholder, autoFocus, height = 44, style, onFocus, onSubmitEditing, left, right, flat }: {
+  onFocus?: () => void; onSubmitEditing?: () => void; left?: React.ReactNode; right?: React.ReactNode; flat?: boolean;
   value: string; onChangeText: (q: string) => void; placeholder: string; autoFocus?: boolean; height?: number; style?: StyleProp<ViewStyle>;
 }) {
   const { theme } = useTheme();
@@ -417,7 +417,7 @@ export function SearchField({ value, onChangeText, placeholder, autoFocus, heigh
       {left ?? <Icon name="search" size={18} strokeWidth={2.2} color={theme.fg2} />}
       <TextInput value={value} onFocus={(e) => { setFocused(true); onFocus?.(); }} onBlur={() => setFocused(false)} onChangeText={onChangeText}
         placeholder={placeholder} accessibilityLabel={placeholder} autoFocus={autoFocus}
-        returnKeyType="search" autoCorrect={false} autoCapitalize="none" placeholderTextColor={theme.fg2} cursorColor={theme.fg}
+        returnKeyType="search" onSubmitEditing={onSubmitEditing} autoCorrect={false} autoCapitalize="none" placeholderTextColor={theme.fg2} cursorColor={theme.fg}
         selectionColor={theme.badge} style={{ flex: 1, height, padding: 0, ...fontStyle('400'), fontSize: 15, color: theme.fg }} />
       {value ? (
         <Tap accessibilityLabel="入力を消す" onPress={() => onChangeText('')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>

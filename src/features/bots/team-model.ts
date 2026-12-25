@@ -1,7 +1,7 @@
 // Pure view model for the Team screen (#224): filters, list sections, mate descriptors and side-chat activity.
 // No React Native imports so Bun tests can drive it.
 import { faceColors, faceOf } from '../../components/face-colors';
-import { folderChoices, otherSideChatActivity, type BotsLocalState, type SessionSummaryLike } from '../../hermes/bots/local-state';
+import { folderChoices, otherSideChatActivity, type BotsLocalState, type GroupPrefs, type SessionSummaryLike } from '../../hermes/bots/local-state';
 import { readBotMeta, faceKeyOf, type BotMeta } from '../../hermes/bots/bot-meta';
 import type { buildRoster, LocalFolder, RosterBot } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
@@ -58,8 +58,11 @@ export function botMatchesFilter(meta: BotMeta, filter: TeamFilter): boolean {
   return meta.sectionId === filter.slice(FOLDER_PREFIX.length);
 }
 
-export function roomMatchesFilter(filter: TeamFilter): boolean {
-  return filter === 'all' || filter === 'group';
+export function roomMatchesFilter(filter: TeamFilter, prefs?: GroupPrefs): boolean {
+  if (prefs?.hidden) return false;
+  if (filter === 'all' || filter === 'group') return true;
+  if (filter === 'fav') return !!prefs?.pinned;
+  return prefs?.sectionId === filter.slice(FOLDER_PREFIX.length);
 }
 
 /** The newest line shown for an Agent: a pending prompt's words while it waits, else its preview. */
@@ -133,9 +136,9 @@ export function roomLine(room: Pick<Room, 'members'>, preview?: RoomPreviewInfo)
 }
 
 export type ListSection =
-  | { key: 'fav' | 'none' | `sec:${string}`; title: string; kind: 'agents'; bots: RosterBot[] }
+  | { key: 'fav' | 'none' | `sec:${string}`; title: string; kind: 'agents'; bots: RosterBot[]; rooms?: Room[] }
   | { key: 'group'; title: string; kind: 'groups'; rooms: Room[] }
-  | { key: 'hid'; title: string; kind: 'hidden'; bots: RosterBot[] };
+  | { key: 'hid'; title: string; kind: 'hidden'; bots: RosterBot[]; rooms?: Room[] };
 
 const STATE_RANK: Record<MateState, number> = { wait: 5, news: 4, work: 3, idle: 2, sleep: 1 };
 
@@ -152,29 +155,42 @@ export function buildListSections(input: {
   roster: ReturnType<typeof buildRoster>;
   rooms: readonly Room[];
   filter: TeamFilter;
+  /** Group favourite/folder/hidden preferences kept on this device. */
+  groupPrefs?: Record<string, GroupPrefs>;
 }): ListSection[] {
   const { rows, folders, roster, rooms, filter } = input;
+  const prefOf = (room: Room) => input.groupPrefs?.[room.room_id] ?? {};
+  const visibleRooms = rooms.filter((room) => !prefOf(room).hidden);
+  const pinnedRooms = visibleRooms.filter((room) => !!prefOf(room).pinned);
+  const unpinnedRooms = visibleRooms.filter((room) => !prefOf(room).pinned);
+  const hiddenRooms = rooms.filter((room) => !!prefOf(room).hidden);
   const allBots = [...roster.sections.flatMap((s) => s.bots), ...roster.hidden];
   const free = allBots.filter((b) => !b.meta.hidden);
   const knownFolders = folderChoices({ folders: [...folders] }, [...rows]);
-  const agentSection = (key: `fav` | `none` | `sec:${string}`, title: string, bots: RosterBot[]): ListSection[] =>
-    bots.length ? [{ key, title, kind: 'agents', bots: sortListBots(bots) }] : [];
+  const agentSection = (key: `fav` | `none` | `sec:${string}`, title: string, bots: RosterBot[], sectionRooms: readonly Room[] = []): ListSection[] =>
+    bots.length || sectionRooms.length
+      ? [{ key, title, kind: 'agents', bots: sortListBots(bots), ...(sectionRooms.length ? { rooms: [...sectionRooms] } : {}) }]
+      : [];
   if (filter === 'all') {
     const out: ListSection[] = [];
-    out.push(...agentSection('fav', 'お気に入り', free.filter((b) => b.meta.pinned)));
+    out.push(...agentSection('fav', 'お気に入り', free.filter((b) => b.meta.pinned), pinnedRooms));
     for (const folder of knownFolders) {
       out.push(...agentSection(`sec:${folder.id}`, folder.name, free.filter((b) => !b.meta.pinned && b.meta.sectionId === folder.id)));
     }
     out.push(...agentSection('none', 'フォルダなし', free.filter((b) => !b.meta.pinned && !b.meta.sectionId)));
-    if (rooms.length) out.push({ key: 'group', title: 'グループ', kind: 'groups', rooms: [...rooms] });
-    if (roster.hidden.length) out.push({ key: 'hid', title: '非表示', kind: 'hidden', bots: sortListBots(roster.hidden) });
+    if (unpinnedRooms.length) out.push({ key: 'group', title: 'グループ', kind: 'groups', rooms: [...unpinnedRooms] });
+    if (roster.hidden.length || hiddenRooms.length) {
+      out.push({ key: 'hid', title: '非表示', kind: 'hidden', bots: sortListBots(roster.hidden),
+        ...(hiddenRooms.length ? { rooms: [...hiddenRooms] } : {}) });
+    }
     return out;
   }
-  if (filter === 'fav') return agentSection('fav', 'お気に入り', free.filter((b) => b.meta.pinned));
-  if (filter === 'group') return rooms.length ? [{ key: 'group', title: 'グループ', kind: 'groups', rooms: [...rooms] }] : [];
+  if (filter === 'fav') return agentSection('fav', 'お気に入り', free.filter((b) => b.meta.pinned), pinnedRooms);
+  if (filter === 'group') return visibleRooms.length ? [{ key: 'group', title: 'グループ', kind: 'groups', rooms: [...visibleRooms] }] : [];
   const id = filter.slice(FOLDER_PREFIX.length);
   const folder = knownFolders.find((f) => f.id === id);
-  return agentSection(`sec:${id}`, folder?.name ?? 'フォルダ', free.filter((b) => b.meta.sectionId === id));
+  return agentSection(`sec:${id}`, folder?.name ?? 'フォルダ', free.filter((b) => b.meta.sectionId === id),
+    visibleRooms.filter((room) => prefOf(room).sectionId === id));
 }
 
 export interface SideChatSessionLike extends SessionSummaryLike {

@@ -6,11 +6,15 @@ import { readBotMeta } from './bot-meta';
 
 export interface SeenMark { count: number; at: number }
 export type SessionSeenMarks = Record<string, SeenMark>;
+/** Device-side organisation for a group (groups are not profiles, so this has no server metadata). */
+export interface GroupPrefs { pinned?: boolean; hidden?: boolean; sectionId?: string | null; sectionName?: string | null }
 export interface BotsLocalState {
   v: 1; folders: LocalFolder[]; notify: Record<string, boolean>; seen: Record<string, SeenMark>;
   /** Side-chat read marks by profile → stored session id. Canonical `seen` is kept separate. */
   sessionSeen: Record<string, SessionSeenMarks>;
   collapsed: Record<string, boolean>; recent: string[];
+  /** Group preferences by room id; omitted when empty so existing stored records keep their shape. */
+  groupPrefs?: Record<string, GroupPrefs>;
 }
 export const EMPTY_LOCAL: BotsLocalState = { v: 1, folders: [], notify: {}, seen: {}, sessionSeen: {}, collapsed: {}, recent: [] };
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -19,11 +23,30 @@ function entries<T>(o: unknown, valid: (v: unknown) => v is T): Record<string, T
 }
 const isSeenMark = (x: unknown): x is SeenMark =>
   record(x) && Number.isFinite(x.at) && Number.isInteger(x.count) && Number(x.count) >= 0;
+function cleanGroupPrefs(p: GroupPrefs): GroupPrefs {
+  const out: GroupPrefs = {};
+  if (typeof p.pinned === 'boolean') out.pinned = p.pinned;
+  if (typeof p.hidden === 'boolean') out.hidden = p.hidden;
+  if (typeof p.sectionId === 'string' && p.sectionId) out.sectionId = p.sectionId;
+  else if (p.sectionId === null) out.sectionId = null;
+  if (typeof p.sectionName === 'string' && p.sectionName) out.sectionName = p.sectionName;
+  else if (p.sectionName === null) out.sectionName = null;
+  return out;
+}
+const isGroupPrefs = (x: unknown): x is GroupPrefs => {
+  if (!record(x)) return false;
+  for (const k of ['pinned', 'hidden']) if (k in x && typeof x[k] !== 'boolean') return false;
+  for (const k of ['sectionId', 'sectionName']) if (k in x && x[k] !== null && typeof x[k] !== 'string') return false;
+  return true;
+};
 export function parseLocal(raw: string | null): BotsLocalState {
   let v: unknown;
   try { v = raw && JSON.parse(raw); } catch { return EMPTY_LOCAL; }
   if (!record(v) || v.v !== 1) return EMPTY_LOCAL;
   const bool = (x: unknown): x is boolean => typeof x === 'boolean';
+  const groupPrefs = Object.fromEntries(Object.entries(entries(v.groupPrefs, isGroupPrefs))
+    .map(([id, p]) => [id, cleanGroupPrefs(p)] as const)
+    .filter(([id, p]) => !!id && Object.keys(p).length > 0));
   return { v: 1, notify: entries(v.notify, bool), collapsed: entries(v.collapsed, bool),
     seen: entries(v.seen, isSeenMark),
     // Old v1 records have no sessionSeen field: keep them readable without losing any existing state.
@@ -31,7 +54,24 @@ export function parseLocal(raw: string | null): BotsLocalState {
       .map(([name, marks]) => [name, entries(marks, isSeenMark)] as const)
       .filter(([, marks]) => Object.keys(marks).length > 0)),
     folders: Array.isArray(v.folders) ? v.folders.filter(f => record(f) && typeof f.id === 'string' && typeof f.name === 'string' && f.id && f.name.trim()) : [],
-    recent: Array.isArray(v.recent) ? v.recent.filter(q => typeof q === 'string' && q.trim()).slice(0, 8) : [] };
+    recent: Array.isArray(v.recent) ? v.recent.filter(q => typeof q === 'string' && q.trim()).slice(0, 8) : [],
+    ...(Object.keys(groupPrefs).length ? { groupPrefs } : {}) };
+}
+/** Set (or clear, with undefined values) a group's local preferences. */
+export function setGroupPref(s: BotsLocalState, roomId: string, patch: Partial<GroupPrefs>): BotsLocalState {
+  if (!roomId) return s;
+  const next: GroupPrefs = { ...(s.groupPrefs?.[roomId] ?? {}), ...patch };
+  for (const key of Object.keys(patch) as (keyof GroupPrefs)[]) if (patch[key] === undefined) delete next[key];
+  const clean = cleanGroupPrefs(next);
+  const groupPrefs = { ...(s.groupPrefs ?? {}) };
+  if (Object.keys(clean).length) groupPrefs[roomId] = clean; else delete groupPrefs[roomId];
+  const updated: BotsLocalState = { ...s, groupPrefs };
+  // A folder learned from a remote Agent must survive when its last Agent moves away.
+  if (patch.sectionId && patch.sectionName && !s.folders.some((f) => f.id === patch.sectionId)) {
+    updated.folders = [...s.folders, { id: patch.sectionId, name: patch.sectionName }];
+  }
+  if (!Object.keys(groupPrefs).length) delete updated.groupPrefs;
+  return updated;
 }
 export function addFolder(s: BotsLocalState, name: string, makeId: () => string) {
   name = name.trim();

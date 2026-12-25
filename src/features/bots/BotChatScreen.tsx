@@ -31,7 +31,7 @@ import { ChatScene } from '../agent-world';
 import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
-import { branchSession, compressSession, createChat, detachChat, effortLabels, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
+import { branchSession, compressSession, createChat, detachChat, effortLabels, getProfileReasoning, mutateSession, readChatSnapshot, retainChatLease, resumeChat, runCommand, sessionArchived, sessionMeta, setArchived as setSessionArchived, shortModelName, toHermesEffort, uuid } from '../chat/logic/api';
 import { answerBranchTarget, branchError, branchTarget, type BranchTarget } from '../chat/logic/branch';
 import { buildConversationItems, approvalChoiceAllowed, type StepsRow } from '../chat/logic/conversation-content';
 import type { Point } from '../chat/logic/chat-motion';
@@ -555,6 +555,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const sendLock = useRef(false);
   const [compacting, setCompacting] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const [reasoning, setReasoning] = useState<ReasoningLevel | null>(null);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
   const [sessionTitle, setSessionTitle] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -1301,6 +1302,20 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { displayUsage, breakdown, loading: contextLoading } = useRestoredContext({
     sessionId: contextSession, profile, connected: online, running, compacting, contextEpoch, liveUsage: usage, visible: contextOpen,
   });
+  // 思考の深さ shown beside the model in the context sheet: the Agent default for the main chat / drafts, this
+  // conversation's value for a side chat. Read only while the sheet opens; a failed or offline read shows —.
+  useEffect(() => {
+    if (!contextOpen) return;
+    if (!online || (conversation.kind === 'session' && !contextSession)) { setReasoning(null); return; }
+    let live = true;
+    setReasoning(null);
+    const session = isMain || !contextSession ? undefined : contextSession;
+    getProfileReasoning(client, profile, session).then(
+      (level) => { if (live) setReasoning(level); },
+      () => { if (live) setReasoning(null); },
+    );
+    return () => { live = false; };
+  }, [contextOpen, online, client, profile, isMain, contextSession, conversation.kind]);
   const queue = useBusyQueue({
     transport: client, sessionId: sid.current ?? null, profile, ledger: ledger.current, pending,
     runningGeneration: running ? generation ?? own?.gen ?? null : null,
@@ -1854,6 +1869,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const conversationTitle = subtitle ?? 'メインチャット';
   const activeModel = model ?? draftModel?.model ?? bot.row?.model ?? null;
   const modelLabel = activeModel ? shortModelName(activeModel) : null;
+  const reasoningLabel = reasoning ? effortLabels[toHermesEffort(reasoning)] : null;
   const pastSessionId = runtimeSessionId ?? history.sessionId ?? (conversation.kind === 'session' ? conversation.storedSessionId : null);
   const emptyTitle = conversation.kind === 'draft' ? '新しいサイドチャット'
     : conversation.kind === 'session' ? (subtitle ?? bot.name) : bot.name;
@@ -1915,6 +1931,13 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams(sid.current).chat });
     else setModelChoiceOpen(true);
   }, [isMain, navigation, profile, chatPickerParams]);
+  // 思考の深さ independently from the model: the same picker opens directly (session handoff for a side chat,
+  // Agent default for the main chat), where the 思考の深さ pills sit above the model list.
+  const changeReasoningFromSheet = useCallback(() => {
+    setContextOpen(false);
+    if (isMain) navigation.navigate('ModelPicker', { scope: 'bot', profile, chat: chatPickerParams(sid.current).chat });
+    else if (contextSession) openSessionModelPicker();
+  }, [isMain, navigation, profile, chatPickerParams, contextSession, openSessionModelPicker]);
   const swipe = useSharedValue(1);
   const swipeDy = useRef(0);
   const resetSwipe = useCallback(() => {
@@ -2184,8 +2207,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
       <ContextSheet limits={limits} visible={contextOpen} onClose={() => setContextOpen(false)} usage={displayUsage}
         breakdown={breakdown} loading={contextLoading} sessionId={contextSession}
         running={running} offline={!online} compacting={compacting} onCompact={() => compact()}
-        title={conversationTitle} subtitle={bot.name} model={modelLabel} accentColor={look.color}
-        onChangeModel={writable ? changeModelFromSheet : undefined} onSearchInConversation={openSearchFromSheet} />
+        title={conversationTitle} subtitle={bot.name} model={modelLabel} reasoning={reasoningLabel} accentColor={look.color}
+        onChangeModel={writable ? changeModelFromSheet : undefined}
+        onChangeReasoning={writable && online && (isMain || !!contextSession) ? changeReasoningFromSheet : undefined}
+        onSearchInConversation={openSearchFromSheet} />
       <AttachMenu anchor={draft.anchor} visible={draft.menu && !edit && !search} bottom={dockBottom + dockH - 2}
         onClose={draft.closeMenu} onPick={(src) => void draft.pick(src)}
         onCommand={() => {

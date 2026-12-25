@@ -1,43 +1,133 @@
-// D-BotEdit (#227): editing an existing Bot on its pale colour, with the name, description, SOUL.md and model in a
-// rounded paper sheet, plus the look draft shared with Avatar and the existing model / effort / skills / delete
-// capabilities. Creating a Bot (no profile) goes straight to BotCreateScreen.
+// D-BotEdit (#227): editing an existing Bot as the mock's PAGES.edit — a page with the Agent's face beside the
+// heading (名前と説明を編集), a paper slab holding the name, description, SOUL.md, model, effort / skills / profile
+// under 詳細設定, and a fixed bottom 保存. The model row opens a concise model sheet in this edit context (all
+// usable models, favourites first, hidden ones behind ほかの N 件, or the app default) and saves the chosen model
+// with the rest on 保存, keeping the expensive-model confirmation. Creating a Bot (no profile) goes straight to
+// BotCreateScreen. Test mode stays read-only and the profile's SOUL.md still opens in its full-screen editor when
+// the Gateway does not offer inline SOUL editing.
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { HeaderCircleButton, Tap, TextField, faceOf, useHeaderPad, useKeyboardHeight } from '../../components';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import * as Components from '../../components';
+import {
+  BottomSheet, BrandMark, ConfirmDialog, Spinner, Tap, TextField, hapticSelection,
+} from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { loadSoulDocument, saveSoulDocument } from '../../hermes/bots/soul-api';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
 import { featureLink } from '../../navigation/hub-layout';
 import type { RootScreenProps } from '../../navigation/types';
-import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
-import { agentSurface, fontStyle, useTheme } from '../../theme';
+import { getPrefs, usePrefs, type ReasoningLevel } from '../../storage/prefs-store';
+import { fontStyle, useTheme } from '../../theme';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
+import { getProfileReasoning, modelOptions, setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
-import {
-  avatarLookPatch, clearAvatarDraft, resolveAvatarLook, setAvatarDraft, useAvatarDraft, type AvatarDraft,
-} from './avatar-draft';
-import { ProfilePreview } from './ProfilePreview';
-import { BotIcon, type BotIconName } from './bot-icons';
-import { AreaField, CardRow, EffortRow, HeaderAction, NoticeBar, QuietAction, randomFace } from './bot-parts';
+import { partitionProviderModels, sortProviders } from '../chat/logic/model-list';
+import { SheetRow } from '../groups/group-parts';
+import { BotIcon } from './bot-icons';
+import { AreaField, CardRow, EffortRow, NoticeBar, QuietAction } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
 import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
 import { DeleteBotDialog } from './BotMenuSheet';
 import { useToast } from './Toast';
-import { liveBotSession, useBot, useBotAvatar } from './use-bot';
+import { liveBotSession, useBot } from './use-bot';
 
-function LookPill({ icon, label, onPress, disabled }: { icon: BotIconName; label: string; onPress: () => void; disabled?: boolean }) {
+const MockPage = Components.MockPage;
+type ModelPick = { model: string; provider: string };
+const modelKey = (choice: { provider: string; model: string }) => `${choice.provider}\0${choice.model}`;
+
+/** The concise model sheet opened from the edit page: favourites first, current even when unlisted, all providers
+ *  in the picker's order, hidden / long-tail models behind ほかの N 件, and a row for the app default. */
+function ModelChoices({ options, selected, onPick, onDefault, onRetry, disabled, canPick }: {
+  options: ReturnType<typeof useModelOptions>;
+  selected: ModelPick | null;
+  onPick: (choice: ModelPick) => void;
+  onDefault: () => void;
+  onRetry: () => void;
+  disabled: boolean;
+  canPick: boolean;
+}) {
   const { theme } = useTheme();
+  const { height } = useWindowDimensions();
+  const prefs = usePrefs();
+  const [all, setAll] = useState(false);
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const curation = {
+    favoriteModels: prefs.favoriteModels ?? [],
+    hiddenModels: prefs.hiddenModels ?? [],
+    hiddenProviders: prefs.hiddenProviders ?? [],
+  };
+  const groups = sortProviders(options.providers.filter((p) => (p.models?.length ?? 0) > 0), options.provider)
+    .map((p) => ({ p, ...partitionProviderModels(p, curation) }))
+    .sort((a, b) => Number(a.providerHidden) - Number(b.providerHidden));
+  const allEntries = groups.flatMap(({ p, visible, hidden }) =>
+    [...visible, ...hidden].map((model) => ({ model, provider: p.slug, providerName: p.name })));
+  const seen = new Set(allEntries.map((entry) => modelKey(entry)));
+  const chosen = selected && !seen.has(modelKey(selected))
+    ? { ...selected, providerName: options.providers.find((p) => p.slug === selected.provider)?.name ?? selected.provider }
+    : null;
+  const shownEntries = needle
+    ? allEntries.filter((entry) => `${entry.model} ${entry.provider} ${entry.providerName}`.toLowerCase().includes(needle))
+    : groups.flatMap(({ p, visible, hidden }) =>
+      [...visible, ...(all ? hidden : [])].map((model) => ({ model, provider: p.slug, providerName: p.name })));
+  const base = [...(chosen && (!needle || `${chosen.model} ${chosen.provider} ${chosen.providerName}`.toLowerCase().includes(needle)) ? [chosen] : []), ...shownEntries];
+  const favorites = new Set(curation.favoriteModels.map((ref) => modelKey(ref)));
+  const ordered = [...base.filter((entry) => favorites.has(modelKey(entry))), ...base.filter((entry) => !favorites.has(modelKey(entry)))];
+  const shown = new Set(ordered.map((entry) => modelKey(entry)));
+  const rest = groups.reduce((n, group) => n + group.hidden.filter((model) => !shown.has(`${group.p.slug}\0${model}`)).length, 0);
+  const pick = (choice: ModelPick) => { if (canPick && !disabled) { hapticSelection(); onPick(choice); } };
+
+  if (options.loading && !options.providers.length) {
+    return <View style={{ height: 96, alignItems: 'center', justifyContent: 'center' }}><Spinner size={18} /></View>;
+  }
+
   return (
-    <Tap accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={{ height: 44, justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}>
-      <View style={{ height: 34, paddingLeft: 12, paddingRight: 14, borderRadius: 17, backgroundColor: theme.fill, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <BotIcon name={icon} size={16} strokeWidth={2} color={theme.fg} />
-        <Text style={{ fontSize: 13, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
+    <ScrollView style={{ maxHeight: height * 0.55 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <View style={{ marginBottom: 8 }}>
+        <TextField label="モデルを検索" placeholder="モデルを検索" value={query} onChangeText={setQuery}
+          returnKeyType="search" autoCorrect={false} autoCapitalize="none"
+          right={query ? (
+            <Tap accessibilityLabel="入力を消す" onPress={() => setQuery('')}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <BotIcon name="circle-x" size={18} strokeWidth={2} color={theme.fg2} />
+            </Tap>
+          ) : undefined} />
       </View>
-    </Tap>
+      {!needle ? (
+        <SheetRow
+          lead={<BotIcon name="cpu" size={20} />}
+          title="アプリの既定に合わせる"
+          onPress={() => { if (canPick && !disabled) onDefault(); }}
+        />
+      ) : null}
+      {ordered.map((entry) => (
+        <SheetRow
+          key={modelKey(entry)}
+          lead={<BrandMark slug={entry.provider} name={entry.providerName} size={22} />}
+          title={shortModelName(entry.model)}
+          sub={entry.providerName}
+          checked={selected?.model === entry.model && selected?.provider === entry.provider}
+          onPress={() => pick(entry)}
+        />
+      ))}
+      {rest > 0 && !all && !needle ? (
+        <SheetRow lead={<BotIcon name="chevron-down" size={20} />} title={`ほかの ${rest} 件を表示`} onPress={() => setAll(true)} />
+      ) : null}
+      {needle && !ordered.length ? (
+        <Text style={{ paddingHorizontal: 8, paddingVertical: 12, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          見つかりませんでした
+        </Text>
+      ) : null}
+      {!ordered.length && !options.loading && !needle ? (
+        <SheetRow lead={<BotIcon name="rotate-cw" size={20} />} title="再読み込み" onPress={onRetry} />
+      ) : null}
+      {options.error && !ordered.length && !needle ? (
+        <Text style={{ paddingHorizontal: 8, paddingVertical: 8, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
+          モデルを読み込めませんでした。
+        </Text>
+      ) : null}
+    </ScrollView>
   );
 }
 
@@ -52,23 +142,17 @@ export function BotEditScreen({ navigation, route }: RootScreenProps<'BotEdit'>)
 
 function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'BotEdit'>['navigation']; profile: string }) {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(64);
-  const keyboard = useKeyboardHeight();
   const client = useHermesClient();
   const bot = useBot(profile);
-  const picture = useBotAvatar(bot.row, bot.meta);
-  const { configure, saveMeta, deleteBot, setAvatar } = useBotActions();
+  const { configure, saveMeta, deleteBot } = useBotActions();
   const toast = useToast();
   const canWrite = canWriteProfile(profile);
 
   const [init] = useState(() => ({
     name: bot.name,
     desc: bot.row?.description || bot.meta.description || '',
-    look: { face: bot.face, custom: !!bot.meta.custom } as AvatarDraft,
   }));
   const [name, setName] = useState(init.name);
-  const [nameFocused, setNameFocused] = useState(false);
   const [desc, setDesc] = useState(init.desc);
   const [soul, setSoul] = useState('');
   const [soulInitial, setSoulInitial] = useState('');
@@ -78,30 +162,25 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [asking, setAsking] = useState(false);
   const [pin, setPin] = useState<Pick<ProfilesDescribeResult, 'name' | 'model'>>();
+  const [modelPick, setModelPick] = useState<ModelPick | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [askModel, setAskModel] = useState<string | null>(null);
+  const [defaultLoading, setDefaultLoading] = useState(false);
+  const pendingModel = useRef<{ choice: ModelPick; effort: ReasoningLevel | null } | null>(null);
+  const saving = useRef(false);
   // 思考: what the profile holds (an unset one thinks at Hermes' default, which config.get reports as medium)
   const loadedEffort = useRef<ReasoningLevel | null>(null);
   const [effort, setEffort] = useState<ReasoningLevel | null>(null);
   const options = useModelOptions(undefined, profile);
   const current = resolveBotModel(options, bot.row, pin?.name === profile ? pin.model : undefined);
-  const botModel = current.choice?.model ?? options.model;
-  const allowed = modelEfforts(options, botModel, current.choice?.provider ?? options.provider);
+  const selectedModel: ModelPick | null = modelPick ?? (current.state === 'selected' ? current.choice : null);
+  const effortModel = selectedModel?.model ?? options.model ?? null;
+  const effortProvider = selectedModel?.provider ?? options.provider;
+  const allowed = modelEfforts(options, effortModel, effortProvider);
+  const shownLabel = modelPick ? shortModelName(modelPick.model) : (current ? botModelLabel(current) : '既定のモデル');
+  const shownProvider = modelPick?.provider ?? current?.choice?.provider;
 
   const n = name.trim(), d = desc.trim();
-  const auto = faceOf(profile);
-  const who = d ? `${n} — ${d}` : n;
-
-  useEffect(() => {
-    setAvatarDraft(profile, init.look);
-    return () => clearAvatarDraft(profile);
-  }, [profile, init]);
-  useEffect(() => {
-    setAvatarDraft(profile, { auto, who });
-  }, [profile, auto, who]);
-
-  const draft: AvatarDraft = useAvatarDraft(profile) ?? init.look;
-  const image = draft.image === undefined ? picture : draft.image ?? undefined;
-  const look = resolveAvatarLook(bot.meta, draft, auto);
-  const pageBg = agentSurface(look.color, theme);
 
   useEffect(() => {
     let live = true;
@@ -138,39 +217,93 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     return () => { live = false; };
   }, [client, profile]);
 
-  const reroll = () => {
-    if (!canWrite) return;
-    setAvatarDraft(profile, {
-      face: randomFace(look.face), custom: true, clearOutline: true, outline: null,
-      ...(image ? { image: picture ? null : undefined } : {}),
-    });
-  };
+  async function chooseDefaultModel() {
+    if (defaultLoading || busy) return;
+    setDefaultLoading(true);
+    try {
+      const app = await modelOptions(client);
+      if (app.model && app.provider) {
+        hapticSelection();
+        setModelPick({ model: app.model, provider: app.provider });
+        setModelOpen(false);
+      } else toast.show('既定のモデルを取得できませんでした');
+    } catch (e) {
+      toast.show(guardMessage(e));
+    } finally {
+      setDefaultLoading(false);
+    }
+  }
 
-  async function save() {
-    if (!n || busy) return;
+  async function save(decision?: 'confirm' | 'skip') {
+    if (saving.current) return;
+    if (decision === 'skip') {
+      setAskModel(null);
+      pendingModel.current = null;
+      navigation.goBack();
+      return;
+    }
+    if (!n) {
+      toast.show('名前を入力してください');
+      return;
+    }
     if (!canWrite) {
       toast.show(TEST_MODE_NOTICE);
       return;
     }
+    setAskModel(null);
+    saving.current = true;
     setBusy('save');
     try {
+      if (decision === 'confirm') {
+        const pending = pendingModel.current;
+        if (!pending) {
+          navigation.goBack();
+          return;
+        }
+        const res = await setBotModel(client, profile, pending.choice.model, pending.choice.provider, { confirmExpensive: true });
+        if (!res.ok) throw Error(res.confirmMessage || 'モデルを変更できませんでした');
+        await Promise.allSettled([options.refreshAfterBotSave(pending.choice), client.refreshProfiles()]);
+        if (pending.effort && pending.effort !== loadedEffort.current) {
+          await setProfileReasoning(client, profile, pending.effort, liveBotSession.get(profile));
+          loadedEffort.current = pending.effort;
+        }
+        pendingModel.current = null;
+        navigation.goBack();
+        return;
+      }
+      const chosen = modelPick ?? (current.state === 'selected' ? current.choice : null);
+      const modelForEffort = chosen?.model ?? options.model ?? null;
+      const providerForEffort = chosen?.provider ?? options.provider;
+      const allowedNow = modelEfforts(options, modelForEffort, providerForEffort);
       // a level the (newly picked) model does not take is saved as the one shown for it
-      const level = effort && allowed.length ? clampEffortToModel(effort, allowed, botModel) : effort;
+      const level = effort && allowedNow.length ? clampEffortToModel(effort, allowedNow, modelForEffort) : effort;
       const newEffort = level && level !== loadedEffort.current ? level : null;
       if (soulReady && soul !== soulInitial) {
         await saveSoulDocument(client, profile, soul);
         setSoulInitial(soul);
       }
       if (d !== init.desc.trim()) await configure(profile, { description: d });
-      const lookPatch = avatarLookPatch({ meta: bot.meta, draft, initial: init.look, auto });
-      // the picture first, so the metadata never points at one that is not there
-      if (lookPatch.image !== undefined) await setAvatar(profile, lookPatch.image);
-      await saveMeta(profile, { ...lookPatch.meta, title: n, description: d });
-      if (newEffort) await setProfileReasoning(client, profile, newEffort, liveBotSession.get(profile));
+      await saveMeta(profile, { title: n, description: d });
+      const needsModel = !!modelPick && (current.state !== 'selected'
+        || modelPick.model !== current.choice?.model || modelPick.provider !== current.choice?.provider);
+      if (needsModel && modelPick) {
+        const res = await setBotModel(client, profile, modelPick.model, modelPick.provider, { confirmExpensive: false });
+        if (!res.ok) {
+          pendingModel.current = { choice: modelPick, effort: newEffort };
+          setAskModel(res.confirmMessage);
+          return;
+        }
+        await Promise.allSettled([options.refreshAfterBotSave(modelPick), client.refreshProfiles()]);
+      }
+      if (newEffort) {
+        await setProfileReasoning(client, profile, newEffort, liveBotSession.get(profile));
+        loadedEffort.current = newEffort;
+      }
       navigation.goBack();
     } catch (e) {
       toast.show(guardMessage(e));
     } finally {
+      saving.current = false;
       setBusy(null);
     }
   }
@@ -191,95 +324,107 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     );
   };
 
-  const lockedFields = !canWrite || busy === 'save' || busy === 'delete';
+  const lockedFields = !canWrite || busy !== null;
 
-  const preview = <ProfilePreview profile={profile} look={look} image={image} ground={pageBg}
-    size={keyboard ? 36 : 96} label={image ? 'Agent の画像' : 'Agent の顔'} textLength={nameFocused ? name.length : undefined} />;
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      <View pointerEvents="box-none" style={{
-        position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
-        paddingTop: (insets.top ?? 0) + 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8,
-      }}>
-        <HeaderCircleButton icon="x" label="編集をやめる" onPress={() => navigation.goBack()} />
-        {keyboard ? preview : null}
-        <Text numberOfLines={1} accessibilityRole="header"
-          style={{ flex: 1, textAlign: 'center', ...fontStyle('700'), fontSize: 17, lineHeight: 24, color: theme.fg }}>
-          名前と説明を編集
+    <MockPage
+      title="名前と説明を編集"
+      who={bot.row}
+      close
+      onBack={() => navigation.goBack()}
+      backLabel="編集をやめる"
+      act={{
+        label: '保存',
+        onPress: () => { void save(); },
+        disabled: !n || !canWrite || busy !== null,
+        busy: busy === 'save',
+      }}
+    >
+      {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} style={{ marginBottom: 12 }} /> : null}
+
+      <TextField label="名前" value={name} onChangeText={setName} placeholder="例: コハル" maxLength={64}
+        returnKeyType="next" editable={!lockedFields} />
+
+      <View style={{ marginTop: 14 }}>
+        <AreaField variant="paper" label="説明" height={52} value={desc} onChangeText={setDesc}
+          placeholder="この Agent は何を手伝いますか？" editable={!lockedFields} />
+        <Text style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle(), fontSize: 14, lineHeight: 24, color: theme.fg2 }}>
+          タスクの割り当てや、依頼先の選択に使われます。
         </Text>
-        <HeaderAction label="保存" disabled={!n || !canWrite} busy={busy === 'save'} onPress={() => void save()} />
       </View>
 
-      <View style={{ flex: 1, paddingTop: keyboard ? top : 0 }}>
-        {!keyboard ? (
-          <View style={{ alignItems: 'center', paddingTop: top, paddingBottom: 10 }}>
-            {preview}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <LookPill icon="dices" label="ランダム" disabled={!canWrite || busy === 'save'} onPress={reroll} />
-              <LookPill icon="face" label="外見を編集" disabled={!canWrite || busy === 'save'} onPress={() => navigation.navigate('Avatar', { profile })} />
-            </View>
+      <View style={{ marginTop: 14 }}>
+        {soulUnavailable ? (
+          <CardRow paper first icon="book-open" label="性格とルール" value="SOUL.md"
+            disabled={!!busy} onPress={() => navigation.navigate('BotSoul', { profile })} />
+        ) : (
+          <AreaField variant="paper" mono label="性格とルール（SOUL.md）" height={176} value={soul} onChangeText={setSoul}
+            editable={canWrite && soulReady && busy !== 'save'}
+            placeholder={soulReady ? '例：結論から手短に答える。' : '読み込んでいます'} />
+        )}
+      </View>
+
+      <View style={{ marginTop: 16 }}>
+        <CardRow paper first icon="brain" label="モデル" note={shownProvider}
+          value={shownLabel} valueMono
+          onPress={() => { if (!busy) setModelOpen(true); }} />
+      </View>
+
+      <View style={{ marginTop: 18, borderTopWidth: 1, borderTopColor: theme.line }}>
+        <PressableFold title="詳細設定" open={advanced} onPress={() => setAdvanced((open) => !open)} />
+        {advanced ? (
+          <View style={{ paddingBottom: 8 }}>
+            <EffortRow paper model={effortModel} allowed={allowed} value={effort} onChange={setEffort} />
+            <CardRow paper first icon="tools" label="スキルとツール" value="スキル、ツール、MCP"
+              onPress={() => navigation.navigate('Skills', { profile })} />
+            {!soulUnavailable ? (
+              <CardRow paper icon="book-open" label="SOUL.md を開く" onPress={() => navigation.navigate('BotSoul', { profile })} disabled={!!busy} />
+            ) : null}
+            <CardRow paper icon="folder" label="プロファイル" value={profile} valueMono />
           </View>
         ) : null}
-
-        <View style={{ flex: 1, borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface, overflow: 'hidden' }}>
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 26, paddingBottom: 28 + (insets.bottom ?? 0) }}>
-            {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} style={{ marginBottom: 12 }} /> : null}
-
-            <TextField label="名前" value={name} onChangeText={setName} onFocus={() => setNameFocused(true)}
-              onBlur={() => setNameFocused(false)} placeholder="例: コハル" maxLength={64} returnKeyType="next" editable={!lockedFields} />
-            <View style={{ marginTop: 14 }}>
-              <AreaField variant="paper" label="説明" height={48} value={desc} onChangeText={setDesc}
-                placeholder="この Agent は何を手伝いますか？" editable={!lockedFields} />
-              <Text style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle(), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>
-                タスクの割り当てや、依頼先の選択に使われます。
-              </Text>
-            </View>
-            <View style={{ marginTop: 14 }}>
-              {soulUnavailable ? (
-                <CardRow paper first icon="book-open" label="性格とルール" value="SOUL.md"
-                  disabled={!!busy} onPress={() => navigation.navigate('BotSoul', { profile })} />
-              ) : (
-                <AreaField variant="paper" mono label="性格とルール（SOUL.md）" height={176} value={soul} onChangeText={setSoul}
-                  editable={canWrite && soulReady && busy !== 'save'}
-                  placeholder={soulReady ? '例：結論から手短に答える。' : '読み込んでいます'} />
-              )}
-            </View>
-
-            <View style={{ marginTop: 16 }}>
-              <CardRow paper first icon="brain" label="モデル" note={current?.choice?.provider}
-                value={current ? botModelLabel(current) : '既定のモデル'} valueMono
-                onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
-            </View>
-
-            <View style={{ marginTop: 20, borderTopWidth: 1, borderTopColor: theme.line }}>
-              <Tap accessibilityRole="button" accessibilityState={{ expanded: advanced }} accessibilityLabel="詳細設定"
-                onPress={() => setAdvanced((open) => !open)}
-                style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>詳細設定</Text>
-                <BotIcon name={advanced ? 'chevron-down' : 'chevron-right'} size={18} strokeWidth={2.4} color={theme.fg2} />
-              </Tap>
-              {advanced ? (
-                <View style={{ paddingBottom: 8 }}>
-                  <EffortRow paper model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
-                  <CardRow paper first icon="tools" label="スキルとツール" value="スキル、ツール、MCP"
-                    onPress={() => navigation.navigate('Skills', { profile })} />
-                  <CardRow paper icon="book-open" label="SOUL.md を開く" onPress={() => navigation.navigate('BotSoul', { profile })} disabled={!!busy} />
-                  <CardRow paper icon="folder" label="プロファイル" value={profile} valueMono />
-                </View>
-              ) : null}
-            </View>
-
-            <View style={{ marginTop: 16 }}>
-              <QuietAction icon="trash-2" danger label="Agent を削除" busy={busy === 'delete'} disabled={!canWrite || !!busy} onPress={() => setAsking(true)} />
-            </View>
-          </ScrollView>
-        </View>
       </View>
 
+      <View style={{ marginTop: 14 }}>
+        <QuietAction icon="trash-2" danger label="Agent を削除" busy={busy === 'delete'}
+          disabled={!canWrite || !!busy} onPress={() => setAsking(true)} />
+      </View>
+
+      <BottomSheet title="モデル" avoidKeyboard visible={modelOpen} onClose={() => setModelOpen(false)}>
+        <ModelChoices
+          options={options}
+          selected={selectedModel}
+          canPick={canWrite && busy === null}
+          disabled={defaultLoading || busy === 'save'}
+          onPick={(choice) => { setModelPick(choice); setModelOpen(false); }}
+          onDefault={() => { void chooseDefaultModel(); }}
+          onRetry={() => { void options.refresh(); }}
+        />
+      </BottomSheet>
+      <ConfirmDialog
+        visible={askModel != null}
+        title="モデルを変更しますか？"
+        body={askModel ?? ''}
+        confirmLabel="変更"
+        confirmIcon="check"
+        onCancel={() => void save('skip')}
+        onConfirm={() => void save('confirm')}
+      />
       <DeleteBotDialog visible={asking} name={bot.name} onCancel={() => setAsking(false)} onConfirm={remove} />
       {toast.node}
-    </KeyboardAvoidingView>
+    </MockPage>
+  );
+}
+
+/** The mock's 詳細設定 fold: a 58 dp header with a chevron. */
+function PressableFold({ title, open, onPress }: { title: string; open: boolean; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <Tap accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded: open }} onPress={onPress}
+      style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>{title}</Text>
+      <BotIcon name={open ? 'chevron-down' : 'chevron-right'} size={18} strokeWidth={2.4} color={theme.fg2} />
+    </Tap>
   );
 }
 

@@ -1,7 +1,7 @@
 // D-About: versions, open-source licences and a diagnostics line to paste into a report.
 // Following design/mock PAGES.about: the paper card with the app name and version, the unofficial-app note,
 // 接続中のサーバー / 対応するサーバー kv, the wide 診断情報をコピー action and a folding licence list (all real
-// entries from the existing LICENSES list). No decorative faces.
+// entries from the existing LICENSES list with their licence notes). No decorative faces.
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import React, { useEffect, useRef, useState } from 'react';
@@ -79,7 +79,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
           </View>
 
           <Note icon="info" style={{ marginTop: 10 }}>
-            {'自分の Hermes Agent につないで使う、\n非公式のアプリです。'}
+            {'自分の Hermes Agent に接続して使う、\n非公式のアプリです。'}
           </Note>
 
           <KVList rows={[
@@ -98,7 +98,7 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
             </View>
           ) : null}
           <Note style={{ marginTop: 8 }}>
-            {'診断情報にはアプリとサーバーのバージョン、\n端末の機種と OS が入ります。\n会話の内容やパスワードは入りません。'}
+            {'バージョン、端末の機種と OS が入ります。\n会話の内容やパスワードは入りません。'}
           </Note>
 
           <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
@@ -115,11 +115,11 @@ export function AboutScreen({ navigation }: RootScreenProps<'About'>) {
                 {LICENSES.map(([name, lic], i) => (
                   <View key={name} accessible accessibilityLabel={`${name}、${lic}`}
                     style={{
-                      minHeight: 44, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                      minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
                       gap: 12, borderTopWidth: i ? 1 : 0, borderTopColor: theme.line,
                     }}>
-                    <Text style={{ flexShrink: 1, ...fontStyle('400'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{name}</Text>
-                    <Text style={{ flexShrink: 0, ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>{lic}</Text>
+                    <Text style={{ flexShrink: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>{name}</Text>
+                    <Text style={{ flexShrink: 0, ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{lic}</Text>
                   </View>
                 ))}
                 <Note style={{ marginTop: 8 }}>各ライセンスの全文は、それぞれの配布元で公開されています。</Note>

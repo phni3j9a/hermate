@@ -4,9 +4,8 @@ import { usePreventRemove } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, ConfirmDialog, EmptyState, FieldNote, hapticSuccess, HeaderBack, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
+import { AppIcon, BottomActionBar, ConfirmDialog, EmptyState, FieldNote, hapticSuccess, HeaderBack, HeaderCircleButton, PrimaryButton, ScreenHeader, Spinner, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
 import { fontStyle, useTheme } from '../../theme';
-import { HeaderAction } from '../bots/bot-parts';
 import { Markdown } from '../chat/thread/Markdown';
 import { isDocumentDirty, isDocumentEmpty, resolveBack, saveFailureText, splitFrontmatter, type DocumentLoadResult, type DocumentValue, type FrontmatterView } from './document-logic';
 
@@ -22,6 +21,8 @@ export type DocumentScreenProps = {
   frontmatter?: boolean;
   /** Optional caller-rendered line directly under the edit input, above any save error. Nothing is rendered when omitted. */
   renderEditFooter?: (draft: string) => React.ReactNode;
+  /** Optional view-only details below the Markdown body (e.g. SKILL.md usage). Not rendered while editing. */
+  more?: React.ReactNode;
   /** Paper layout on the Agent colour (BotSoul): title head above a rounded paper sheet. */
   paper?: boolean;
   /** Page ground colour for paper mode. */
@@ -76,7 +77,7 @@ function FrontmatterFields({ view }: { view: FrontmatterView }) {
   );
 }
 
-export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter, renderEditFooter, paper, surface, notice }: DocumentScreenProps) {
+export function DocumentScreen({ title, subtitle, onBack, load, save, empty, placeholder, frontmatter, renderEditFooter, more, paper, surface, notice }: DocumentScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const headerPad = useHeaderPad(72);
@@ -301,15 +302,9 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
   const showEdit = editable && !isEmpty && !editing;
   const headerRight = (
     <View pointerEvents="box-none" style={{ minWidth: 92, height: 44, alignItems: 'flex-end', justifyContent: 'center' }}>
-      {editing ? (
-        <HeaderAction label="保存" disabled={!dirty} busy={saving} onPress={submit} />
-      ) : showEdit ? (
-        <Tap accessibilityLabel={`${title} を編集`} onPress={startEdit}
-          style={{ height: 44, paddingLeft: 14, paddingRight: 16, borderRadius: 22, backgroundColor: theme.surface, boxShadow: theme.elev,
-            flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-          <AppIcon name="pencil" size={17} strokeWidth={2.2} color={theme.fg} />
-          <Text style={{ fontSize: 15, ...fontStyle('600'), color: theme.fg }}>編集</Text>
-        </Tap>
+      {showEdit ? (
+        <HeaderCircleButton icon="pencil" label={`${title} を編集`} onPress={startEdit}
+          iconSize={22} strokeWidth={2.2} />
       ) : null}
     </View>
   );
@@ -350,7 +345,7 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
       <View style={{
         flex: 1,
         paddingTop: top,
-        paddingBottom: Math.max(insets.bottom, keyboard) + 12,
+        paddingBottom: 12,
         paddingLeft: 20 + insets.left,
         paddingRight: 20 + insets.right,
       }}>
@@ -428,41 +423,61 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center' }}>
           {front ? <FrontmatterFields view={front} /> : null}
           {!front || front.body.trim() ? <Markdown text={front ? front.body : saved.text} variant="document" onSurface={!!paper} /> : null}
+          {more}
         </View>
       </ScrollView>
     );
   }
 
+  // The edit bar stays fixed at the bottom; lift it above the keyboard while the editor is open.
+  const barBottomPad = Math.max(12, insets.bottom);
+  const editBar = editing && save ? (
+    <View style={{ paddingBottom: Math.max(0, keyboard - barBottomPad) }}>
+      <BottomActionBar>
+        <View style={{
+          flexDirection: 'row', alignItems: 'stretch', gap: 6, padding: 6,
+          minHeight: 68, borderRadius: 34, backgroundColor: theme.inv,
+        }}>
+          <BarAction label="キャンセル" tone="alt" grow={false} disabled={saving} onPress={requestCancel} />
+          <BarAction label={saving ? '保存しています…' : '保存'} tone="act" grow disabled={!dirty} busy={saving} onPress={submit} />
+        </View>
+      </BottomActionBar>
+    </View>
+  ) : null;
+
   return (
     <View style={{ flex: 1, backgroundColor: surface ?? theme.bg }}>
-      {paper ? (
-        <>
-          <View style={{ paddingTop: headerPad, paddingHorizontal: 22, paddingBottom: 16 }}>
-            <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 37, color: theme.fg }}>{title}</Text>
-            {subtitle ? <Text numberOfLines={1} style={{ marginTop: 4, ...fontStyle('700'), fontSize: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
+      <View style={{ flex: 1 }}>
+        {paper ? (
+          <>
+            <View style={{ paddingTop: headerPad, paddingHorizontal: 22, paddingBottom: 16 }}>
+              <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 29, lineHeight: 37, color: theme.fg }}>{title}</Text>
+              {subtitle ? <Text numberOfLines={1} style={{ marginTop: 4, ...fontStyle('700'), fontSize: 14, color: theme.fg2 }}>{subtitle}</Text> : null}
+            </View>
+            <View style={{ flex: 1, overflow: 'hidden', borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface }}>
+              {notice ? <View style={{ marginTop: 18, marginHorizontal: 20 }}>{notice}</View> : null}
+              {body}
+            </View>
+          </>
+        ) : body}
+        {paper ? (
+          <View pointerEvents="box-none" style={{
+            position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
+            paddingTop: insets.top + 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between',
+          }}>
+            {headerLeft}{headerRight}
           </View>
-          <View style={{ flex: 1, overflow: 'hidden', borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface }}>
-            {notice ? <View style={{ marginTop: 18, marginHorizontal: 20 }}>{notice}</View> : null}
-            {body}
-          </View>
-        </>
-      ) : body}
-      {paper ? (
-        <View pointerEvents="box-none" style={{
-          position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
-          paddingTop: insets.top + 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between',
-        }}>
-          {headerLeft}{headerRight}
-        </View>
-      ) : (
-        <ScreenHeader
-          // the two-line title reaches T + 50: text scrolled under it stays hidden until then
-          fade={14}
-          left={headerLeft}
-          center={<HeaderCenter title={title} subtitle={subtitle} />}
-          right={headerRight}
-        />
-      )}
+        ) : (
+          <ScreenHeader
+            // the two-line title reaches T + 50: text scrolled under it stays hidden until then
+            fade={14}
+            left={headerLeft}
+            center={<HeaderCenter title={title} subtitle={subtitle} />}
+            right={headerRight}
+          />
+        )}
+      </View>
+      {editBar}
       <ConfirmDialog
         visible={confirming}
         title="変更を破棄しますか？"
@@ -473,5 +488,41 @@ export function DocumentScreen({ title, subtitle, onBack, load, save, empty, pla
         onConfirm={confirmDiscard}
       />
     </View>
+  );
+}
+
+/** A fixed-bar action: the main (ink) Save or the quieter Cancel pill beside it (mock .actb). */
+function BarAction({ label, tone, grow, onPress, disabled, busy }: {
+  label: string; tone: 'act' | 'alt'; grow: boolean; onPress: () => void; disabled?: boolean; busy?: boolean;
+}) {
+  const { theme } = useTheme();
+  const off = !!(disabled || busy);
+  const fg = theme.invfg;
+  return (
+    <Tap
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: off, busy: !!busy }}
+      disabled={off}
+      onPress={onPress}
+      style={{
+        flexGrow: grow ? 1 : 0,
+        flexShrink: 1,
+        flexBasis: grow ? 0 : undefined,
+        minHeight: 56,
+        paddingVertical: 10,
+        paddingHorizontal: tone === 'alt' ? 20 : 18,
+        borderRadius: 28,
+        backgroundColor: tone === 'act' ? theme.inv : theme.dockActive,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      {busy ? <Spinner size={18} color={fg} /> : null}
+      <Text style={{ flexShrink: 1, textAlign: 'center', ...fontStyle('800'), fontSize: 16, lineHeight: 22, color: fg }}>{label}</Text>
+    </Tap>
   );
 }

@@ -3,17 +3,16 @@
 // pills, capacity meters and share/import links. Map mode keeps the real
 // selection/action guards (stale refresh, verified skill open/archive,
 // read-only HML imports, delete confirmation) while matching the mock.
-import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { featureLink } from '../../navigation/hub-layout';
 import {
-  AppIcon, BottomSheet, ConfirmDialog, PressableRow, Spinner, Tap, hapticSuccess,
+  AppIcon, BottomSheet, ConfirmDialog, PressableRow, Spinner, Tap,
 } from '../../components';
 import {
   deleteLearningNode, formatMemoryDeleteError, loadMemoryGraph, MemoryDeleteError, memoryDeleteKind,
@@ -45,10 +44,13 @@ import {
   memoryActionMatches, memoryFileTotals,
   parseMemoryNodeId, type MemoryEntry, type MemoryLimits, type MemoryGraph,
 } from './memory-logic';
+import {
+  MemoryShareSheet, MEMORY_SHARE_SCOPE_NOTE, createMemoryShareSnapshot, encodeMemoryShareCode,
+  memoryShareIsCurrent, type MemoryShareSnapshot,
+} from './MemoryShareSheet';
 import { ShareSheet } from './starmap/ShareControls';
 import { toStarmapGraph } from './starmap/graph';
 import { StarMap, type StarMapNodeTarget } from './starmap/StarMap';
-import { encodeShareCode } from './starmap/share-code';
 import type { StarmapGraph, StarmapNode } from './starmap/types';
 
 const NIGHT_BG = '#1B1E24';
@@ -407,19 +409,9 @@ function SelectedMemoryCard({ node, entry, imported, ageLabel, busy, onOpen, onC
       {!imported ? (
         <View style={{ marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <CardAction
-            label="開く"
-            accessibilityLabel={node.kind === 'skill'
-              ? `${node.label || '無題'} の SKILL.md を開く`
-              : `${node.label || entry?.displayTitle || '無題'} を開く`}
+            label="読む・編集"
+            accessibilityLabel={`${node.label || entry?.displayTitle || '無題'} を読む・編集`}
             onPress={onOpen}
-            disabled={busy}
-          />
-          <CardAction
-            label={node.kind === 'skill' ? 'アーカイブ' : '削除'}
-            accessibilityLabel={node.kind === 'skill'
-              ? `${node.label || '無題'} をアーカイブ`
-              : `${node.label || entry?.displayTitle || '無題'} を削除`}
-            onPress={onCut}
             disabled={busy}
           />
           <CardAction
@@ -428,6 +420,14 @@ function SelectedMemoryCard({ node, entry, imported, ageLabel, busy, onOpen, onC
             disabled={busy}
             accessibilityLabel={`${node.label || entry?.displayTitle || '無題'} について話す`}
             onPress={onTalk}
+          />
+          <CardAction
+            label={node.kind === 'skill' ? 'アーカイブ' : '削除'}
+            accessibilityLabel={node.kind === 'skill'
+              ? `${node.label || '無題'} をアーカイブ`
+              : `${node.label || entry?.displayTitle || '無題'} を削除`}
+            onPress={onCut}
+            disabled={busy}
           />
         </View>
       ) : null}
@@ -504,6 +504,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const [listOpen, setListOpen] = useState<MemoryListEntry | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareConfirm, setShareConfirm] = useState<MemoryShareSnapshot | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [playSignal, setPlaySignal] = useState(0);
   const [demoTalk, setDemoTalk] = useState<DemoTalk | null>(null);
@@ -523,6 +524,10 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   importedRef.current = imported;
   const liveGraphRef = useRef<MemoryGraph | null>(null);
   const graphVersionRef = useRef(0);
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const graphProfileRef = useRef<string | null>(null);
+  const graphEpoch = useRef(-1);
 
   useEffect(() => {
     alive.current = true;
@@ -538,6 +543,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     setConfirmAction(null);
     setListOpen(null);
     setDemoTalk(null);
+    setShareConfirm(null);
     setActionError(null);
   }, []);
 
@@ -547,6 +553,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       retryRef.current = true;
     }
     const seq = ++seqRef.current;
+    graphProfileRef.current = null;
+    graphEpoch.current = currentAccount().epoch;
     const background = loadMode === 'refresh' || loadMode === 'after-change';
     refreshingRef.current = background;
     setRefreshing(background);
@@ -564,6 +572,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         return false;
       }
       liveGraphRef.current = res.graph;
+      graphProfileRef.current = profile;
       setImported(null);
       setNowSec(Math.floor(Date.now() / 1000));
       setState({ kind: 'ready', graph: res.graph, limits: res.limits });
@@ -593,6 +602,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
       setRefreshing(false);
       setMoreOpen(false);
       setShareOpen(false);
+      setShareConfirm(null);
     };
   }, [load, invalidateGraphActions]));
 
@@ -611,15 +621,6 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     () => (ready ? memoryCapacities(memoryFileTotals(ready.graph), ready.limits) : null),
     [ready],
   );
-  const shareCode = useMemo(() => {
-    if (!shownGraph) return '';
-    try {
-      return encodeShareCode(shownGraph);
-    } catch {
-      return '';
-    }
-  }, [shownGraph]);
-
   const selectedNode = useMemo(() => {
     if (!shownGraph || !selectedId) return null;
     return shownGraph.nodes.find((node) => node.id === selectedId) ?? null;
@@ -847,21 +848,33 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
     openDraftChat(pending.draftId);
   }, [actionsBlockedNow, demoTalk, openDraftChat, profile, showToast]);
 
-  const copyShareCode = useCallback(async () => {
+  const openShareConfirm = useCallback(() => {
     setMoreOpen(false);
-    if (!shareCode) {
+    const currentProfile = profileRef.current;
+    if (importedRef.current) {
+      showToast('共有コードで読み込んだ地図は共有できません。自分の地図に戻ってから共有してください。');
+      return;
+    }
+    if (actionsBlockedNow() || stateRef.current.kind !== 'ready') return;
+    const live = client.getSnapshot();
+    if (live.state !== 'connected') {
+      showToast('接続していないため共有コードを表示できません');
+      return;
+    }
+    const graph = liveGraphRef.current;
+    if (graphEpoch.current !== currentAccount().epoch || graphProfileRef.current !== currentProfile) {
       showToast('共有コードを作成できませんでした');
       return;
     }
-    try {
-      await Clipboard.setStringAsync(shareCode);
-      hapticSuccess();
-      AccessibilityInfo.announceForAccessibility('共有コードをコピーしました');
-      showToast('共有コードをコピーしました');
-    } catch {
-      showToast('共有コードをコピーできませんでした');
+    const code = encodeMemoryShareCode(graph);
+    if (!graph || !code) {
+      showToast('共有コードを作成できませんでした');
+      return;
     }
-  }, [shareCode, showToast]);
+    setShareConfirm(createMemoryShareSnapshot({
+      profile: currentProfile, code, graph, graphVersion: graphVersionRef.current, auth: live, account: currentAccount(),
+    }));
+  }, [actionsBlockedNow, client, showToast]);
 
   const requestPlay = useCallback(() => {
     setMoreOpen(false);
@@ -951,6 +964,19 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
   const agentLight = agentFaceColor(bot.meta.color, bot.face);
   const agentTint = agentColor(agentLight, theme.dark);
   const listTopPad = insets.top + 82;
+  const shareLiveState = () => ({
+    profile: profileRef.current,
+    graph: liveGraphRef.current,
+    graphVersion: graphVersionRef.current,
+    auth: client.getSnapshot(),
+    account: currentAccount(),
+    focused: focusedRef.current && isFocused && alive.current,
+    blocked: !!importedRef.current || staleRef.current || refreshingRef.current || busyRef.current
+      || graphProfileRef.current !== profileRef.current
+      || stateRef.current.kind !== 'ready' || liveGraphRef.current !== stateRef.current.graph,
+  });
+  const shareAllowed = !!shareConfirm && memoryShareIsCurrent(shareConfirm, shareLiveState());
+  useEffect(() => { if (shareConfirm && !shareAllowed) setShareConfirm(null); }, [shareConfirm, shareAllowed]);
 
   const windowError = actionError ? (
     <MapNotice tone="warn" icon="circle-alert" text={actionError} />
@@ -1011,8 +1037,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         contentContainerStyle={{
           paddingTop: listTopPad,
           paddingBottom: insets.bottom + 34,
-          paddingHorizontal: 16 + insets.left,
-          paddingRight: 16 + insets.right,
+          paddingHorizontal: 20 + insets.left,
+          paddingRight: 20 + insets.right,
           flexGrow: 1,
         }}
       >
@@ -1119,7 +1145,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
         {filteredList.length ? (
           <View style={{
-            marginTop: 10, borderRadius: 26, backgroundColor: theme.surface, boxShadow: theme.elevSoft,
+            marginTop: 12, borderRadius: 24, backgroundColor: theme.surface,
             overflow: 'hidden',
           }}>
             {filteredList.map((entry, index) => (
@@ -1178,11 +1204,11 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
         <View style={{ marginTop: 14 }}>
           <View style={{
-            borderRadius: 20, backgroundColor: theme.surface, boxShadow: theme.elevSoft, overflow: 'hidden',
+            borderRadius: 20, overflow: 'hidden',
           }}>
             <PressableRow
-              accessibilityLabel="共有コードをコピー"
-              onPress={() => void copyShareCode()}
+              accessibilityLabel={shareAllowed ? '共有コードを表示中' : '共有コードをコピー'}
+              onPress={openShareConfirm}
               style={{ minHeight: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}
             >
               <AppIcon name="link" size={17} strokeWidth={2} color={theme.fg2} />
@@ -1199,7 +1225,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
             </PressableRow>
           </View>
           <Text style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 11.5, lineHeight: 17, color: theme.fg2 }}>
-            共有コードには、スキル名、記憶の先頭行（最大64文字）、カテゴリ、使用回数、時期、関連が含まれます。共有先にご注意ください。
+            {MEMORY_SHARE_SCOPE_NOTE}
           </Text>
         </View>
       </ScrollView>
@@ -1314,8 +1340,8 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
               <>
                 <MenuRow
                   icon="book-open"
-                  label={listOpen.kind === 'skill' ? 'SKILL.md を開く' : '開く・編集'}
-                  accessibilityLabel={listOpen.kind === 'skill' ? `${listOpen.title} の SKILL.md を開く` : `${listOpen.title} を開いて編集`}
+                  label="読む・編集"
+                  accessibilityLabel={listOpen.kind === 'skill' ? `${listOpen.title} の SKILL.md を読む・編集` : `${listOpen.title} を開いて編集`}
                   onPress={() => selectListAction('open')}
                 />
                 <MenuRow
@@ -1328,7 +1354,7 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
                   <MenuRow
                     danger
                     icon={listOpen.kind === 'skill' ? 'archive' : 'trash-2'}
-                    label={listOpen.kind === 'skill' ? 'スキルをアーカイブ' : '記憶を削除'}
+                    label={listOpen.kind === 'skill' ? 'アーカイブ' : '削除'}
                     accessibilityLabel={listOpen.kind === 'skill' ? `${listOpen.title} をアーカイブ` : `${listOpen.title} を削除`}
                     onPress={() => selectListAction('cut')}
                   />
@@ -1341,12 +1367,17 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
 
       <BottomSheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="記憶の地図">
         <View style={{ paddingTop: 8 }}>
-          <MenuRow icon="link" label="共有コードをコピー" onPress={() => void copyShareCode()} />
+          <MenuRow
+            icon="link"
+            label="共有コードをコピー"
+            accessibilityLabel={shareAllowed ? '共有コードを表示中' : '共有コードをコピー'}
+            onPress={openShareConfirm}
+          />
           <MenuRow icon="arrow-down" label="共有された地図を読み込む" onPress={() => { setMoreOpen(false); setShareOpen(true); }} />
           <MenuRow icon="play" label="記憶の推移を再生" onPress={requestPlay} />
           <MenuRow icon="refresh-cw" label="向きを元に戻す" onPress={requestReset} />
           <Text style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 4, ...fontStyle('400'), fontSize: 12, lineHeight: 18, color: theme.fg2 }}>
-            共有コードには、スキル名、記憶の先頭行（最大64文字）、カテゴリ、使用回数、時期、関連が含まれます。共有先にご注意ください。
+            {MEMORY_SHARE_SCOPE_NOTE}
           </Text>
         </View>
       </BottomSheet>
@@ -1356,6 +1387,15 @@ export function MemoryScreen({ navigation, route }: RootScreenProps<'Memory'>) {
         onClose={() => setShareOpen(false)}
         onImport={handleImport}
       />
+
+      {shareConfirm && shareAllowed ? (
+        <MemoryShareSheet
+          code={shareConfirm.code}
+          onClose={() => setShareConfirm(null)}
+          validate={() => memoryShareIsCurrent(shareConfirm, shareLiveState())}
+          notify={showToast}
+        />
+      ) : null}
 
       <BottomSheet visible={!!demoTalk} onClose={() => setDemoTalk(null)} title="デモで送信しますか？">
         {demoTalk ? (

@@ -1,9 +1,9 @@
 // The context sheet (#57 / #229 design hereSheet), from the header's ring + conversation title row: how full the
 // window is (used / max, an estimate or the provider's count), its breakdown, the session's token counters and
-// cost, model change, in-conversation search and compaction.
+// cost, model and 思考の深さ rows, in-conversation search and compaction.
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { AppIcon, BottomSheet, PressableRow, PrimaryButton, SecondaryButton, Spinner } from '../../../components';
+import { AppIcon, BottomSheet, PressableRow, PrimaryButton, SecondaryButton, Spinner, type IconName } from '../../../components';
 import { TABULAR_NUMS, agentColor, fontStyle, useTheme, type Theme } from '../../../theme';
 import { UsageLimitsSection, type UsageLimitsData } from '../../rate-limits/UsageLimitsSection';
 import {
@@ -48,6 +48,31 @@ function StatLine({ label, value }: { label: string; value: string }) {
       <Text style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 22, color: theme.fg2 }}>{label}</Text>
       <Text style={{ ...fontStyle('700'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 22, color: theme.fg }}>{value}</Text>
     </View>
+  );
+}
+
+/** One setting row on the context sheet (モデル / 思考の深さ): icon, label, value and a chevron when it can change. */
+function SettingRow({ icon, label, value, mono, onPress, accessibilityLabel }: {
+  icon: IconName; label: string; value: string; mono?: boolean; onPress?: () => void; accessibilityLabel: string;
+}) {
+  const { theme } = useTheme();
+  return (
+    <PressableRow
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: !onPress }}
+      disabled={!onPress}
+      onPress={onPress}
+      style={{ minHeight: 52, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+    >
+      <AppIcon name={icon} size={20} strokeWidth={2} color={theme.fg2} />
+      <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
+      <Text numberOfLines={1} style={{ maxWidth: '48%', ...fontStyle(mono ? '500' : '700', mono), fontSize: 15, lineHeight: 22,
+        color: mono ? theme.fg : theme.fg2 }}>
+        {value}
+      </Text>
+      {onPress ? <AppIcon name="chevron-right" size={18} strokeWidth={2.2} color={theme.fg2} /> : null}
+    </PressableRow>
   );
 }
 
@@ -167,14 +192,17 @@ export interface ContextSheetProps {
   subtitle?: string;
   /** Model shown in mono; tapping the row calls `onChangeModel` when provided. */
   model?: string | null;
+  /** 思考の深さ shown in its own row (independent of the model); tapping calls `onChangeReasoning` when provided. */
+  reasoning?: string | null;
   accentColor?: string;
   onChangeModel?: () => void;
+  onChangeReasoning?: () => void;
   onSearchInConversation?: () => void;
 }
 
 export function ContextSheet({
   visible, onClose, usage, limits, sessionId, running, offline, compacting, onCompact, breakdown, loading,
-  title, subtitle, model, accentColor, onChangeModel, onSearchInConversation,
+  title, subtitle, model, reasoning, accentColor, onChangeModel, onChangeReasoning, onSearchInConversation,
 }: ContextSheetProps) {
   const { theme } = useTheme();
   const { height } = useWindowDimensions();
@@ -205,6 +233,7 @@ export function ContextSheet({
     : [];
   const blocked = running ? '応答の実行中は圧縮できません' : offline ? '接続していません' : null;
   const hasModel = !!model || !!onChangeModel;
+  const hasReasoning = reasoning !== undefined || !!onChangeReasoning;
 
   return (
     <BottomSheet visible={visible} onClose={onClose} title={title ?? '使用状況'}>
@@ -214,23 +243,20 @@ export function ContextSheet({
           <Text style={{ marginTop: -8, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{subtitle}</Text>
         ) : null}
 
-        {hasModel ? (
-          <PressableRow
-            accessibilityRole={onChangeModel ? 'button' : 'text'}
-            accessibilityLabel={`モデル、${model ?? '未取得'}${onChangeModel ? '。タップでモデルを変更' : ''}`}
-            accessibilityState={{ disabled: !onChangeModel }}
-            disabled={!onChangeModel}
-            onPress={onChangeModel}
-            style={{ minHeight: 52, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 12,
-              borderTopWidth: 1, borderBottomWidth: 1, borderColor: theme.line, opacity: onChangeModel ? 1 : 0.85 }}
-          >
-            <AppIcon name="brain" size={20} strokeWidth={2} color={theme.fg2} />
-            <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>モデル</Text>
-            <Text numberOfLines={1} style={{ maxWidth: '56%', ...fontStyle('500', true), fontSize: 15, lineHeight: 22, color: theme.fg }}>
-              {model ?? '—'}
-            </Text>
-            {onChangeModel ? <AppIcon name="chevron-right" size={18} strokeWidth={2.2} color={theme.fg2} /> : null}
-          </PressableRow>
+        {hasModel || hasReasoning ? (
+          <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: theme.line }}>
+            {hasModel ? (
+              <SettingRow icon="brain" label="モデル" value={model ?? '—'} mono onPress={onChangeModel}
+                accessibilityLabel={`モデル、${model ?? '未取得'}${onChangeModel ? '。タップでモデルを変更' : ''}`} />
+            ) : null}
+            {hasReasoning ? (
+              <>
+                {hasModel ? <View style={{ height: 1, marginHorizontal: 4, backgroundColor: theme.line }} /> : null}
+                <SettingRow icon="gauge" label="思考の深さ" value={reasoning ?? '—'} onPress={onChangeReasoning}
+                  accessibilityLabel={`思考の深さ、${reasoning ?? '未取得'}${onChangeReasoning ? '。タップで思考の深さを変更' : ''}`} />
+              </>
+            ) : null}
+          </View>
         ) : null}
 
         <View style={{ gap: 8 }}>

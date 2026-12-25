@@ -8,7 +8,7 @@ import WebView from 'react-native-webview';
 import { HEADER_GAP, hapticLight } from '../../components';
 import { useTheme } from '../../theme';
 import { useLockCovered } from '../lock/lock-store';
-import { ActStatus, BrowserDock, BrowserHeader, BrowserNotice, DownloadBanner, PageError, TabSheet } from './BrowserChrome';
+import { BROWSER_BAR_HEIGHT, BrowserBar, BrowserHeader, BrowserNotice, DownloadBanner, PageError, TabSheet } from './BrowserChrome';
 import { handlePageMessage, registerPageController } from './bridge';
 import { nativeBrowser } from './native';
 import { blockedNavigation, downloadBlocked, historyOnLoadStart, isCurrentView, navigationHistory,
@@ -21,7 +21,8 @@ function minimize() {
   browserStore.show(null);
 }
 
-const downloadNotice = 'ダウンロードをブロックしました。外部ブラウザで開いてください。';
+const downloadNotice = 'ダウンロードをブロックしました。必要な場合は外部ブラウザで開いてください。';
+const PAGE_MARGIN = 10;
 
 const blank = { uri: 'about:blank' };
 function newMount(key: number, uri: string) {
@@ -156,85 +157,89 @@ function Page({ tab, state, fullVisible, preview, expanded, showTabs }: {
     ]);
   }
 
+  const paused = state.actPaused.has(sessionId);
+  const acting = state.acting.get(sessionId);
+  const toggleAct = () => paused ? browserStore.resumeActs(sessionId) : browserStore.pauseActs(sessionId);
   return <View style={[StyleSheet.absoluteFill, { opacity: fullVisible || preview ? 1 : 0, backgroundColor: theme.bg }]}>
     {/* Native SafeAreaView would recalculate its insets when the page moves into the preview. */}
-    <View style={{ flex: 1, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }}>
-      <BrowserHeader tab={tab} visible={fullVisible} preview={preview} count={count} expanded={expanded} progress={progress}
-        minimize={minimize} copy={copy} openExternal={openExternal} confirmClear={confirmClear}
-        clearDisabled={crashed || mount.source === blank} showTabs={showTabs} />
-      <View style={{ flex: 1 }}>
-        {/* WebView sends non-whitelisted schemes to Linking before our callback; route ALL schemes through it. */}
-        <WebView<object> key={mount.key} ref={web} source={mount.source} incognito={false} javaScriptEnabled domStorageEnabled
-          originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
-          setSupportMultipleWindows={false} javaScriptCanOpenWindowsAutomatically={false} mixedContentMode="never"
-          onLayout={e => {
-            if (!nativeBrowser || mount.source !== blank || currentView.current) return;
-            // WebView's imperative ref is not a host node. onLayout targets the Fabric RNCWebViewWrapper.
-            const tag = findNodeHandle(e.currentTarget);
-            const error = 'ブラウザの権限を制限できませんでした';
-            if (tag == null) return fail(error);
-            const view = { key: mount.key, tag };
-            currentView.current = view;
-            void nativeBrowser.harden(tag).then(() => {
-              if (isCurrentView(currentView.current, view)) setMount({ ...mount, source: { uri: mount.uri } });
-            }, () => { if (isCurrentView(currentView.current, view)) fail(error); });
-          }}
-          onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
-            if (initialBlank(url)) return true;
-            if (blocked.current || mount.source === blank) return false;
-            const reason = blockedNavigation(url, isTopFrame, browserStore.blockedHost);
-            if (reason) browserStore.setNotice(sessionId, reason);
-            return !reason;
-          }}
-          onNavigationStateChange={event => {
-            if (!allowNavigation(event.url)) return;
-            const { phase, canGoBack, canGoForward } = navigationHistory(history.current, event);
-            history.current = phase;
-            browserStore.patchTab(id, { url: event.url, title: event.title || '', canGoBack, canGoForward });
-          }}
-          onLoadStart={({ nativeEvent: { url, loading } }) => {
-            if (!allowNavigation(url)) return;
-            // Android has committed the first page here; waiting for load end could erase a later pushState.
-            if (history.current === 'dirty') web.current?.clearHistory?.();
-            history.current = historyOnLoadStart(history.current);
-            // Android also reports history.pushState here, without a matching load end.
-            setProgress(0);
-            browserStore.patchTab(id, { url, loading: !started.current || loading, error: null });
-            started.current = true;
-          }}
-          onLoadProgress={e => setProgress(e.nativeEvent.progress)}
-          onLoadEnd={({ nativeEvent }) => {
-            const { url } = nativeEvent;
-            if ('code' in nativeEvent || !allowNavigation(url)) return;
-            if (history.current === 'cleared') history.current = 'ending';
-            browserStore.patchTab(id, { url, loading: false });
-          }}
-          onError={e => { e.preventDefault(); fail('ページを読み込めませんでした'); }}
-          onHttpError={e => fail(`ページを読み込めませんでした（HTTP ${e.nativeEvent.statusCode}）`)}
-          onRenderProcessGone={() => {
-            setCrashed(true);
-            browserStore.patchTab(id, { loading: false, canGoBack: false, canGoForward: false, error: 'ページの表示が中断されました' });
-          }}
-          onMessage={e => handlePageMessage(id, e.nativeEvent.data, e.nativeEvent.url ?? '')} />
-        {fullVisible && tab.error &&
-          <PageError error={tab.error} reload={reload} openExternal={openExternal} />}
-        {fullVisible && <View pointerEvents="box-none" style={{ position: 'absolute', top: 8, left: 16, right: 16, alignItems: 'center' }}>
-          <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 360, alignItems: 'center', gap: 6 }}>
-            <ActStatus sessionId={sessionId} state={state} />
-            <BrowserNotice message={copyNote ?? (duplicate ? null : notice)} />
-          </View>
-        </View>}
-        {fullVisible && downloadBanner && <View pointerEvents="box-none"
-          style={{ position: 'absolute', left: 12, right: 12, bottom: 12, alignItems: 'center' }}>
-          <View style={{ width: '100%', maxWidth: 560 }}><DownloadBanner onDismiss={dismissDownload} /></View>
-        </View>}
+    <View style={{ flex: 1, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom }}>
+      <BrowserHeader tab={tab} visible={fullVisible} preview={preview} acting={acting} paused={paused}
+        onMinimize={minimize} onToggleAct={toggleAct} />
+      <View style={{ flex: 1, marginHorizontal: PAGE_MARGIN, marginBottom: PAGE_MARGIN, borderRadius: 28, overflow: 'hidden', backgroundColor: theme.surface }}>
+        <BrowserBar tab={tab} visible={fullVisible} preview={preview} expanded={expanded} count={count} progress={progress}
+          started={started.current} back={() => web.current?.goBack()} forward={() => web.current?.goForward()}
+          stop={() => {
+            web.current?.stopLoading();
+            browserStore.patchTab(id, { loading: false });
+          }} reload={reload} copy={copy} openExternal={openExternal} confirmClear={confirmClear}
+          clearDisabled={crashed || mount.source === blank} showTabs={showTabs} />
+        <View style={{ flex: 1 }}>
+          {/* WebView sends non-whitelisted schemes to Linking before our callback; route ALL schemes through it. */}
+          <WebView<object> key={mount.key} ref={web} source={mount.source} incognito={false} javaScriptEnabled domStorageEnabled
+            originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
+            setSupportMultipleWindows={false} javaScriptCanOpenWindowsAutomatically={false} mixedContentMode="never"
+            onLayout={e => {
+              if (!nativeBrowser || mount.source !== blank || currentView.current) return;
+              // WebView's imperative ref is not a host node. onLayout targets the Fabric RNCWebViewWrapper.
+              const tag = findNodeHandle(e.currentTarget);
+              const error = 'ブラウザの権限を制限できませんでした';
+              if (tag == null) return fail(error);
+              const view = { key: mount.key, tag };
+              currentView.current = view;
+              void nativeBrowser.harden(tag).then(() => {
+                if (isCurrentView(currentView.current, view)) setMount({ ...mount, source: { uri: mount.uri } });
+              }, () => { if (isCurrentView(currentView.current, view)) fail(error); });
+            }}
+            onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
+              if (initialBlank(url)) return true;
+              if (blocked.current || mount.source === blank) return false;
+              const reason = blockedNavigation(url, isTopFrame, browserStore.blockedHost);
+              if (reason) browserStore.setNotice(sessionId, reason);
+              return !reason;
+            }}
+            onNavigationStateChange={event => {
+              if (!allowNavigation(event.url)) return;
+              const { phase, canGoBack, canGoForward } = navigationHistory(history.current, event);
+              history.current = phase;
+              browserStore.patchTab(id, { url: event.url, title: event.title || '', canGoBack, canGoForward });
+            }}
+            onLoadStart={({ nativeEvent: { url, loading } }) => {
+              if (!allowNavigation(url)) return;
+              // Android has committed the first page here; waiting for load end could erase a later pushState.
+              if (history.current === 'dirty') web.current?.clearHistory?.();
+              history.current = historyOnLoadStart(history.current);
+              // Android also reports history.pushState here, without a matching load end.
+              setProgress(0);
+              browserStore.patchTab(id, { url, loading: !started.current || loading, error: null });
+              started.current = true;
+            }}
+            onLoadProgress={e => setProgress(e.nativeEvent.progress)}
+            onLoadEnd={({ nativeEvent }) => {
+              const { url } = nativeEvent;
+              if ('code' in nativeEvent || !allowNavigation(url)) return;
+              if (history.current === 'cleared') history.current = 'ending';
+              browserStore.patchTab(id, { url, loading: false });
+            }}
+            onError={e => { e.preventDefault(); fail('ページを読み込めませんでした'); }}
+            onHttpError={e => fail(`ページを読み込めませんでした（HTTP ${e.nativeEvent.statusCode}）`)}
+            onRenderProcessGone={() => {
+              setCrashed(true);
+              browserStore.patchTab(id, { loading: false, canGoBack: false, canGoForward: false, error: 'ページの表示が中断されました' });
+            }}
+            onMessage={e => handlePageMessage(id, e.nativeEvent.data, e.nativeEvent.url ?? '')} />
+          {fullVisible && tab.error &&
+            <PageError error={tab.error} reload={reload} openExternal={openExternal} />}
+          {fullVisible && <View pointerEvents="box-none" style={{ position: 'absolute', top: 8, left: 16, right: 16, alignItems: 'center' }}>
+            <View pointerEvents="box-none" style={{ width: '100%', maxWidth: 360, alignItems: 'center', gap: 6 }}>
+              <BrowserNotice message={copyNote ?? (duplicate ? null : notice)} />
+            </View>
+          </View>}
+          {fullVisible && downloadBanner && <View pointerEvents="box-none"
+            style={{ position: 'absolute', left: 12, right: 12, bottom: 12, alignItems: 'center' }}>
+            <View style={{ width: '100%', maxWidth: 560 }}><DownloadBanner onDismiss={dismissDownload} /></View>
+          </View>}
+        </View>
       </View>
-      <BrowserDock tab={tab} visible={fullVisible} preview={preview} started={started.current}
-        back={() => web.current?.goBack()} forward={() => web.current?.goForward()} reload={reload}
-        openExternal={openExternal} stop={() => {
-          web.current?.stopLoading();
-          browserStore.patchTab(id, { loading: false });
-        }} />
     </View>
   </View>;
 }
@@ -252,7 +257,8 @@ export function BrowserHost() {
     ? activeTabOf(state, surface.sessionId) : undefined;
   const transform = surface && previewTab && !previewTab.loading && !previewTab.error
     ? browserPreviewTransform({ windowWidth: win.width, topInset: insets.top,
-        leftInset: insets.left, rightInset: insets.right, headerHeight: HEADER_GAP, previewWidth: surface.width }) : null;
+        leftInset: insets.left + PAGE_MARGIN, rightInset: insets.right + PAGE_MARGIN,
+        headerHeight: HEADER_GAP + BROWSER_BAR_HEIGHT, previewWidth: surface.width }) : null;
   const sheetTabs = sheetSession ? state.tabs.filter(tab => tab.sessionId === sheetSession) : [];
   const sheetActive = sheetSession ? state.activeTabBySession.get(sheetSession) ?? null : null;
   return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>

@@ -1,21 +1,21 @@
 // The new-Agent creation screen (#227): design/mock/js/create.js + README.
 // A horizontal ring of the 12 LINE-order faces (drawn shapes join the ring), live 8-colour choice,
-// the centred face's colour as the page surface, a collapsed 詳細設定 (SOUL.md, favourite model
-// pills + all models + 思考, skill inheritance from up to 5 Agents with skills) and the reusable
-// Skia freehand canvas. The existing create/resume/expensive-model confirmation flow is kept, and
-// a chosen source Agent's skills are inherited exactly once after everything else saved.
+// the centred face's colour as the page surface, and the mock's bottom paper form: 名前 → 担当する仕事 →
+// 追加する, with 詳細設定 folded below (性格とルール / favourite model pills + all models + 思考 / skill
+// inheritance from up to 5 Agents with skills). The reusable Skia freehand canvas keeps the existing
+// create/resume/expensive-model confirmation flow, and a chosen source Agent's skills are inherited once.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BotFace, BottomSheet, ConfirmDialog, FieldNote, HeaderBack, HeaderCircleButton, PrimaryButton,
-  ScreenHeader, Spinner, Tap, TextField, faceOf, hapticSelection, useKeyboardHeight,
+  AppIcon, BotFace, BottomSheet, ConfirmDialog, CrewPicker, FieldNote, HeaderBack, HeaderCircleButton, PillButton, PillRow,
+  PrimaryButton, ScreenHeader, Spinner, Tap, faceOf, hapticSelection, useKeyboardHeight,
 } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import {
-  botProfileIdentity, displayName, faceKeyOf, PROFILE_NAME_PROBLEMS, profileNameProblem, readBotMeta, type BotMeta,
+  botProfileIdentity, PROFILE_NAME_PROBLEMS, profileNameProblem, type BotMeta,
 } from '../../hermes/bots/bot-meta';
 import {
   formatSkillInheritanceResult, inheritSkills, type SkillInheritanceResult,
@@ -32,7 +32,7 @@ import { setBotModel, setProfileReasoning, shortModelName } from '../chat/logic/
 import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { AgentColorPicker } from './agent-color-picker';
 import { guardMessage, useBotActions } from './bot-actions';
-import { AreaField, EffortRow } from './bot-parts';
+import { EffortRow, NoticeBar } from './bot-parts';
 import { DraftModelList, type ModelChoice } from './draft-model-list';
 import { LookCarousel, LookGlyph, type LookCarouselHandle } from './look-carousel';
 import type { LookBirth } from './look-birth';
@@ -41,12 +41,6 @@ import {
 } from './look-logic';
 import { StrokeCanvas, type StrokeCanvasResult } from './stroke-canvas';
 import { useToast } from './Toast';
-
-interface SkillSource {
-  profile: string;
-  label: string;
-  skills: number;
-}
 
 interface DoneState {
   profile: string;
@@ -60,7 +54,7 @@ function useSkillSources(rows: readonly ProfileRow[], active: boolean) {
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const namesKey = rows.map((row) => row.name).join('\n');
-  const [state, setState] = useState<{ loading: boolean; loadedKey: string; sources: SkillSource[] }>({
+  const [state, setState] = useState<{ loading: boolean; loadedKey: string; sources: ProfileRow[] }>({
     loading: false, loadedKey: '', sources: [],
   });
   useEffect(() => {
@@ -70,7 +64,7 @@ function useSkillSources(rows: readonly ProfileRow[], active: boolean) {
     void Promise.all(rowsRef.current.map(async (row) => {
       try {
         const count = row.skill_count ?? (await client.readRpc<ProfilesDescribeResult>('profiles.describe', { name: row.name })).skills?.length ?? 0;
-        return count > 0 ? { profile: row.name, label: displayName(row), skills: count } : null;
+        return count > 0 ? row : null;
       } catch {
         return null;
       }
@@ -78,7 +72,7 @@ function useSkillSources(rows: readonly ProfileRow[], active: boolean) {
       if (!live) return;
       setState({
         loading: false, loadedKey: namesKey,
-        sources: results.filter((row): row is SkillSource => row !== null).slice(0, 5),
+        sources: results.filter((row): row is ProfileRow => row !== null).slice(0, 5),
       });
     }, () => {
       if (live) setState({ loading: false, loadedKey: namesKey, sources: [] });
@@ -89,34 +83,6 @@ function useSkillSources(rows: readonly ProfileRow[], active: boolean) {
     loading: (active && state.loadedKey !== namesKey) || state.loading,
     sources: state.loadedKey === namesKey ? state.sources : [],
   };
-}
-
-function ModelPill({ label, checked, onPress, disabled, action }: {
-  label: string;
-  checked?: boolean;
-  onPress: () => void;
-  disabled?: boolean;
-  action?: boolean;
-}) {
-  const { theme } = useTheme();
-  return (
-    <Tap
-      accessibilityRole={action ? 'button' : 'radio'}
-      accessibilityState={action ? { disabled: !!disabled } : { checked: !!checked, disabled: !!disabled }}
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      style={{ height: 44, justifyContent: 'center' }}
-    >
-      <View style={{
-        height: 36, paddingHorizontal: 14, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 4,
-        backgroundColor: checked ? theme.inv : theme.fill,
-      }}>
-        <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: checked ? theme.invfg : theme.fg }}>{label}</Text>
-        {action ? <AppIcon name="chevron-right" size={14} strokeWidth={2.2} color={theme.fg2} /> : null}
-      </View>
-    </Tap>
-  );
 }
 
 export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
@@ -144,6 +110,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const carouselRef = useRef<LookCarouselHandle>(null);
 
   const [name, setName] = useState('');
+  const [nameFocused, setNameFocused] = useState(false);
   const [role, setRole] = useState('');
   const [soul, setSoul] = useState('');
   const [advanced, setAdvanced] = useState(false);
@@ -175,10 +142,27 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const favorites = (prefs?.favoriteModels ?? []).map((ref) => ({ ...ref }));
   const selectedOutside = choice && !favorites.some((ref) => ref.provider === choice.provider && ref.model === choice.model)
     ? choice : null;
-  const formMaxHeight = Math.min(windowHeight * (advanced ? 0.64 : 0.48), 560);
+  const modelOptions = [
+    ...favorites.map((ref) => ({ value: `${ref.provider}\0${ref.model}`, label: shortModelName(ref.model) })),
+    ...(selectedOutside ? [{ value: `${selectedOutside.provider}\0${selectedOutside.model}`, label: shortModelName(selectedOutside.model) }] : []),
+  ];
+  const modelValue = choice ? `${choice.provider}\0${choice.model}` : '';
+  const formMaxHeight = Math.min(windowHeight * 0.66, 580);
+  const detailsToggle = (
+    <Tap
+      accessibilityRole="button"
+      accessibilityState={{ expanded: advanced }}
+      accessibilityLabel="詳細設定"
+      onPress={() => setAdvanced((open) => !open)}
+      style={{ marginTop: 10, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+    >
+      <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>詳細設定</Text>
+      <AppIcon name={advanced ? 'chevron-down' : 'chevron-right'} size={18} strokeWidth={2.6} color={theme.fg2} />
+    </Tap>
+  );
 
   useEffect(() => {
-    if (!made.current && !skillState.loading && inheritFrom && !skillState.sources.some((source) => source.profile === inheritFrom)) {
+    if (!made.current && !skillState.loading && inheritFrom && !skillState.sources.some((source) => source.name === inheritFrom)) {
       setInheritFrom('');
     }
   }, [skillState.loading, skillState.sources, inheritFrom]);
@@ -189,6 +173,14 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
   const interactionStart = useCallback(() => {
     setHintVisible(false);
   }, []);
+
+  function pickModel(value: string) {
+    const ref = [...favorites, ...(selectedOutside ? [selectedOutside] : [])]
+      .find((item) => `${item.provider}\0${item.model}` === value);
+    if (!ref) return;
+    hapticSelection();
+    setChoice({ model: ref.model, provider: ref.provider });
+  }
 
   async function save(modelDecision?: 'confirm' | 'skip') {
     if (saving.current || busy || done) return;
@@ -335,8 +327,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
             disabled={!!blocked || busy === 'save'}
             onPress={drawFromStart}
             style={{
-              height: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: theme.surface,
-              flexDirection: 'row', alignItems: 'center', gap: 6, boxShadow: theme.elevSoft,
+              height: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: theme.fill,
+              flexDirection: 'row', alignItems: 'center', gap: 6,
             }}
           >
             <AppIcon name="pencil" size={16} strokeWidth={2.2} color={theme.fg} />
@@ -365,10 +357,10 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
         <View pointerEvents="none" style={{
           position: 'absolute', zIndex: 2, left: 22, right: 22, bottom: 98 + bottomInset, opacity: drawing ? 0 : 1,
         }}>
-          <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 32, lineHeight: 42, color: theme.fg }}>
+          <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 34, lineHeight: 43, letterSpacing: -0.6, color: theme.fg }}>
             一筆で、エージェントを描く
           </Text>
-          <Text style={{ marginTop: 8, ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>
+          <Text style={{ marginTop: 8, ...fontStyle(), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>
             どんな形でも構いません。指を離すと動きます。
           </Text>
           {rejectMessage ? (
@@ -385,6 +377,9 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
       </View>
     );
   }
+
+  const fieldLabel = { ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg } as const;
+  const noteText = { ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: pageBg }}>
@@ -427,7 +422,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
         </View>
 
         {!keyboard && !advanced ? (
-          <View style={{ paddingHorizontal: 14, paddingBottom: 8, gap: 2 }}>
+          <View style={{ paddingHorizontal: 14, paddingBottom: 12, gap: 2 }}>
             <Text style={{
               textAlign: 'center', ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg,
               opacity: hintVisible ? 1 : 0,
@@ -480,165 +475,119 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
             style={{ flexShrink: 1 }}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 16, paddingBottom: 6 }}
+            contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 20, paddingBottom: 2 }}
           >
-            {blocked ? (
-              <View accessible accessibilityRole="alert"
-                style={{ marginBottom: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: theme.warnbg }}>
-                <Text style={{ ...fontStyle('600'), fontSize: 13.5, lineHeight: 20, color: theme.warnfg }}>{blocked}</Text>
-              </View>
-            ) : null}
-            <TextField
-              label="名前"
+            {blocked ? <NoticeBar icon="lock" text={blocked} style={{ marginBottom: 12 }} /> : null}
+            <TextInput
               value={name}
               onChangeText={setName}
-              placeholder="例: コハル"
-              error={badName}
+              onFocus={() => setNameFocused(true)}
+              onBlur={() => setNameFocused(false)}
+              placeholder="名前"
+              placeholderTextColor={theme.fg2}
+              accessibilityLabel="名前"
               maxLength={64}
-              returnKeyType="next"
               editable={!lockedFields}
-            >
-              {nameProblem ? (
+              returnKeyType="next"
+              cursorColor={theme.fg}
+              selectionColor={theme.badge}
+              style={{
+                width: '100%', paddingVertical: 4, ...fontStyle('700'), fontSize: 28, lineHeight: 36, letterSpacing: -0.56,
+                color: theme.fg, borderBottomWidth: 2, borderBottomColor: nameFocused ? theme.fg : 'transparent',
+              }}
+            />
+            {nameProblem ? (
+              <View style={{ marginTop: 6 }}>
                 <FieldNote alert icon={<AppIcon name="circle-alert" size={15} strokeWidth={2.2} color={theme.red} />}>
                   {PROFILE_NAME_PROBLEMS[nameProblem]}
                 </FieldNote>
-              ) : null}
-            </TextField>
-            <View style={{ marginTop: 12 }}>
-              <AreaField
-                label="担当する仕事"
-                height={56}
-                value={role}
-                onChangeText={setRole}
-                placeholder="この Agent は何を手伝いますか？"
-                editable={!lockedFields}
-              />
-            </View>
+              </View>
+            ) : null}
+            <TextInput
+              value={role}
+              onChangeText={setRole}
+              placeholder="担当する仕事"
+              placeholderTextColor={theme.fg2}
+              accessibilityLabel="担当する仕事"
+              editable={!lockedFields}
+              multiline
+              textAlignVertical="top"
+              cursorColor={theme.fg}
+              selectionColor={theme.badge}
+              style={{
+                width: '100%', marginTop: 12, minHeight: 76, paddingHorizontal: 16, paddingVertical: 13, borderRadius: 18,
+                backgroundColor: theme.fill, ...fontStyle(), fontSize: 16, lineHeight: 25, color: theme.fg,
+              }}
+            />
 
-            <Tap
-              accessibilityRole="button"
-              accessibilityState={{ expanded: advanced }}
-              accessibilityLabel="詳細設定"
-              onPress={() => setAdvanced((open) => !open)}
-              style={{ marginTop: 10, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-            >
-              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>詳細設定</Text>
-              <Text numberOfLines={1} style={{ ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-                {choice ? shortModelName(choice.model) : ''}
-              </Text>
-              <AppIcon name={advanced ? 'chevron-down' : 'chevron-right'} size={18} strokeWidth={2.2} color={theme.fg2} />
-            </Tap>
-
+            {advanced ? detailsToggle : null}
             {advanced ? (
-              <View style={{ paddingTop: 4, paddingBottom: 8, gap: 14 }}>
-                <AreaField
-                  label="性格とルール"
-                  aside="SOUL.md"
-                  height={84}
+              <View style={{ paddingTop: 2, paddingBottom: 8 }}>
+                <Text style={{ ...fieldLabel, marginTop: 12, marginBottom: 6 }}>性格とルール</Text>
+                <TextInput
                   value={soul}
                   onChangeText={setSoul}
+                  placeholder="ルールや話し方など"
+                  placeholderTextColor={theme.fg2}
+                  accessibilityLabel="性格とルール"
                   editable={!lockedFields}
-                  placeholder={'例：結論から手短に答える。\n空欄なら、説明をもとに用意します。'}
+                  multiline
+                  textAlignVertical="top"
+                  cursorColor={theme.fg}
+                  selectionColor={theme.badge}
+                  style={{
+                    width: '100%', minHeight: 96, paddingHorizontal: 16, paddingVertical: 13, borderRadius: 18,
+                    backgroundColor: theme.fill, ...fontStyle(), fontSize: 16, lineHeight: 25, color: theme.fg,
+                  }}
                 />
 
-                <View style={{ gap: 6 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4 }}>
-                    <Text style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>モデル</Text>
-                    <Text style={{ ...fontStyle(), fontSize: 12, lineHeight: 20, color: theme.fg2 }}>
-                      {choice ? shortModelName(choice.model) : '既定のモデル'}
-                    </Text>
-                  </View>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
-                    {favorites.map((ref) => {
-                      const on = choice?.model === ref.model && choice?.provider === ref.provider;
-                      return (
-                        <ModelPill
-                          key={`${ref.provider}\0${ref.model}`}
-                          label={shortModelName(ref.model)}
-                          checked={on}
-                          disabled={!!blocked || busy === 'save'}
-                          onPress={() => {
-                            if (on) return;
-                            hapticSelection();
-                            setChoice({ model: ref.model, provider: ref.provider });
-                          }}
-                        />
-                      );
-                    })}
-                    {selectedOutside ? (
-                      <ModelPill
-                        label={shortModelName(selectedOutside.model)}
-                        checked
-                        disabled={!!blocked || busy === 'save'}
-                        onPress={() => {}}
-                      />
-                    ) : null}
-                    <ModelPill
-                      label="すべてのモデル"
-                      action
-                      disabled={!!blocked || busy === 'save'}
-                      onPress={() => setModelOpen(true)}
-                    />
-                  </ScrollView>
-                  {!favorites.length && !choice ? (
-                    <Text style={{ paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-                      お気に入りのモデルはありません。「すべてのモデル」から選べます。
-                    </Text>
-                  ) : null}
+                <Text style={{ ...fieldLabel, marginTop: 12, marginBottom: 2 }}>モデル</Text>
+                {modelOptions.length ? (
+                  <PillRow
+                    label="モデル"
+                    options={modelOptions}
+                    value={modelValue}
+                    onChange={pickModel}
+                    disabled={!!blocked || busy === 'save'}
+                  />
+                ) : null}
+                <PillButton
+                  label="すべてのモデル"
+                  disabled={!!blocked || busy === 'save'}
+                  onPress={() => setModelOpen(true)}
+                  style={{ alignSelf: 'flex-start', marginTop: 2 }}
+                />
+                {!favorites.length && !choice ? (
+                  <Text style={{ paddingHorizontal: 4, ...noteText }}>お気に入りのモデルはありません。「すべてのモデル」から選べます。</Text>
+                ) : null}
+                <View style={{ marginTop: 6 }}>
                   <EffortRow model={botModel} allowed={allowed} value={effort} onChange={setEffort} />
                 </View>
 
-                <View style={{ gap: 6 }}>
-                  <Text style={{ paddingHorizontal: 4, ...fontStyle('700'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>スキルを引き継ぐ</Text>
-                  {skillState.loading && !skillState.sources.length ? (
-                    <View style={{ height: 44, justifyContent: 'center' }}><Spinner size={16} /></View>
-                  ) : skillState.sources.length ? (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingVertical: 2 }}>
-                      {skillState.sources.map((source) => {
-                        const row = profiles.find((candidate) => candidate.name === source.profile);
-                        const meta = row ? readBotMeta(row) : undefined;
-                        const on = inheritFrom === source.profile;
-                        return (
-                          <Tap
-                            key={source.profile}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: on, disabled: !!blocked || busy === 'save' }}
-                            accessibilityLabel={`${source.label}、スキル ${source.skills} 件`}
-                            disabled={!!blocked || busy === 'save'}
-                            onPress={() => {
-                              hapticSelection();
-                              setInheritFrom(on ? '' : source.profile);
-                            }}
-                            style={{
-                              width: 76, minHeight: 76, borderRadius: 20, paddingVertical: 7, paddingHorizontal: 5,
-                              alignItems: 'center', gap: 4, backgroundColor: on ? theme.fill : 'transparent',
-                              boxShadow: on ? `inset 0 0 0 2.5px ${theme.inv}` : undefined,
-                            }}
-                          >
-                            <BotFace name={row ? faceKeyOf(row, meta) : 'haru'} size={44} color={meta?.color} outline={meta?.outline} />
-                            <Text numberOfLines={1} style={{ maxWidth: '100%', ...fontStyle('700'), fontSize: 13, lineHeight: 18, color: theme.fg }}>
-                              {source.label}
-                            </Text>
-                          </Tap>
-                        );
-                      })}
-                    </ScrollView>
-                  ) : (
-                    <Text style={{ paddingHorizontal: 4, ...fontStyle(), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
-                      スキルを持つ Agent がいません。
-                    </Text>
-                  )}
-                </View>
+                <Text style={{ ...fieldLabel, marginTop: 12, marginBottom: 6 }}>スキルを引き継ぐ</Text>
+                {skillState.loading && !skillState.sources.length ? (
+                  <View style={{ height: 44, justifyContent: 'center' }}><Spinner size={16} /></View>
+                ) : skillState.sources.length ? (
+                  <CrewPicker label="スキルを引き継ぐ" profiles={skillState.sources} value={inheritFrom}
+                    disabled={!!blocked || busy === 'save'} onChange={(profile) => {
+                      hapticSelection();
+                      setInheritFrom(profile === inheritFrom ? '' : profile);
+                    }} />
+                ) : (
+                  <Text style={{ paddingHorizontal: 4, ...noteText }}>スキルを持つ Agent がいません。</Text>
+                )}
               </View>
             ) : null}
           </ScrollView>
-          <View style={{ paddingHorizontal: 22, paddingTop: 10, paddingBottom: 12 + bottomInset }}>
+          <View style={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 14 + bottomInset }}>
             <PrimaryButton
               label="追加する"
               busy={busy === 'save'}
               disabled={!!blocked || !n || badName || busy === 'save'}
               onPress={() => void save()}
+              style={{ height: 58, borderRadius: 29 }}
             />
+            {!advanced ? detailsToggle : null}
           </View>
         </View>
       </View>

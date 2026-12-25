@@ -1,12 +1,12 @@
 // D-AppDetail: one app — its status, the accounts linked to it (rename, remove, add / re-sign in through the browser),
 // which of its operations agents may use (the member layer of connectors.policy; read-only when there is none) and
-// disconnecting it. No RPC sets a default account or assigns an app to agents, so the mock's 既定 chip, 利用できる
-// エージェント crew and 既定のアカウントにする are left out rather than invented.
+// disconnecting it, on the shared MockPage. The account sheet keeps 呼び名 → 保存 → 再サインイン → このアカウントを外す
+// in that order. No RPC sets a default account or assigns an app to agents, so the mock's 既定 chip and 利用できる
+// エージェント crew are left out rather than invented.
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { RefreshControl, Text, View } from 'react-native';
 import {
-  AppSwitch, BottomSheet, ConfirmDialog, FieldNote, HeaderBack, PressableRow, ScreenHeader, Spinner, useHeaderPad,
+  BottomSheet, ConfirmDialog, FieldNote, MockPage, PressableRow, Spinner, SwitchRow,
 } from '../../components';
 import {
   connectorAccounts, connectorPolicy, connectorProfile, connectorTools, describeError, disabledTools, memberRevision,
@@ -14,7 +14,7 @@ import {
 } from '../../hermes/connectors/connectors-api';
 import {
   accountName, accountStatusLabel, ALIAS_HINT, appAction, appBadge, facetLabel, liveAccounts, lockedTools, orgLocked,
-  policyModeLabel, riskyFacet, toolCountLabel,
+  policyModeLabel, toolCountLabel,
 } from '../../hermes/connectors/connectors-format';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ConnectorAccountRow } from '../../hermes/vendor/gateway-contract.generated';
@@ -24,8 +24,8 @@ import { fontStyle, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import { Icon } from './icons';
 import {
-  Blank, DangerLink, Field, Loading, Logo, MainButton, MiniAction, Note, Notice, NOUS_NEEDED, PageSection, PageSlab,
-  spaced, StatusLine, Waiting,
+  Blank, DangerLink, Field, Loading, Logo, MainButton, MiniAction, Note, Notice, NOUS_NEEDED, PageSection, spaced,
+  StatusLine, Waiting,
 } from './parts';
 import {
   accountNeedsReconnect, appConnectStartOptions, optionalAliasProblem, reconnectAccounts,
@@ -42,8 +42,6 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   const { slug, profile } = route.params;
   const p = connectorProfile(profile);
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(60);
   const client = useHermesClient();
   const apps = useApps(profile);
   const accounts = useRemote(`accounts:${slug}`, p,
@@ -210,11 +208,15 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
 
   const refreshing = accounts.refreshing || tools.refreshing || policy.refreshing || apps.refreshing;
   const refreshAll = () => { void accounts.refresh(); void tools.refresh(); void policy.refresh(); void apps.refresh(); };
+  const refresh = (
+    <RefreshControl refreshing={refreshing} onRefresh={refreshAll}
+      colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
+  );
   const loadError = apps.connected ? accounts.error ?? apps.error : null;
   const note = { ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 } as const;
   const mode = connect.mode;
   const connectTitle = mode.kind === 'add' ? 'アカウントを追加'
-    : mode.kind === 'connect' ? `${spaced(name)}をつなぐ`
+    : mode.kind === 'connect' ? `${spaced(name)}を接続`
       : mode.account ? 'アカウントに再サインイン' : `${spaced(name)}に再サインイン`;
   const connectBody = mode.kind === 'add'
     ? `ブラウザで、追加したい ${spaced(name)}のアカウントに\nサインインします。\n終わるとこの画面に戻ります。`
@@ -227,171 +229,158 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
   const reconnectNeeded = reconnectAccounts(accts);
   const warnText = badge.attention ? badge.label : reconnectNeeded.length ? `${reconnectNeeded.length} 件のアカウントで再サインインが必要です` : null;
   const startReconnect = () => openConnect({ kind: 'reconnect', account: reconnectNeeded[0] ?? null });
-  const rowBase = { minHeight: 64, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const rowBase = { minHeight: 58, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
   const hairline = { borderTopWidth: 1, borderTopColor: theme.line };
   const tileStyle = { width: 44, height: 44, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center' as const, justifyContent: 'center' as const };
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refreshAll} progressViewOffset={top}
-            colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
-        }>
-        <View style={{ paddingTop: 4, paddingHorizontal: 22, paddingBottom: 22, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+    <View style={{ flex: 1 }}>
+      <MockPage
+        title={name}
+        onBack={() => navigation.goBack()}
+        backLabel="連携に戻る"
+        refreshControl={refresh}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 }}>
           <Logo slug={slug} url={item?.logoUrl} name={name} />
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text accessibilityRole="header" numberOfLines={2}
-              style={{ ...fontStyle('700'), fontSize: 28, lineHeight: 35, letterSpacing: -0.4, color: theme.fg }}>{name}</Text>
+          <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0 }}>
             {loaded ? <StatusLine badge={badge} small />
               : apps.connected ? <Waiting label="読み込んでいます" small />
                 : <StatusLine badge={{ tone: 'idle', label: 'サーバーにつながっていません', attention: false }} small />}
           </View>
         </View>
 
-        <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
-          {!apps.connected || loadError || failure ? (
-            <View style={{ gap: 8, marginBottom: 12 }}>
-              {!apps.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-              {loadError ? <Notice tone="error" text={loadError} action="再試行" onAction={reloadLinks} /> : null}
-              {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
-            </View>
-          ) : null}
+        {!apps.connected || loadError || failure ? (
+          <View style={{ gap: 8, marginBottom: 12 }}>
+            {!apps.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
+            {loadError ? <Notice tone="error" text={loadError} action="再試行" onAction={reloadLinks} /> : null}
+            {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
+          </View>
+        ) : null}
 
-          {warnText ? (
-            <Notice tone="warn" text={warnText} action="再サインイン" actionLabel={`${name} のアカウントを再サインイン`}
-              onAction={startReconnect} style={{ marginBottom: 12 }} />
-          ) : null}
+        {warnText ? (
+          <Notice tone="warn" text={warnText} action="再サインイン" actionLabel={`${name} のアカウントを再サインイン`}
+            onAction={startReconnect} style={{ marginBottom: 12 }} />
+        ) : null}
 
-          {!loaded ? (
-            apps.connected ? <Loading style={{ minHeight: 180 }} /> : (
-              <Blank title="まだ連携していません" style={{ paddingTop: 4 }}>
-                つながると、このアプリのアカウントと許可する操作を表示します。
-              </Blank>
-            )
-          ) : (
-            <>
-              {/* ---------------------------------------------------------------- accounts */}
-              {accts.length ? (
-                <>
-                  <PageSection title="アカウント" style={{ marginTop: 0 }}
-                    action={<MiniAction label="追加" icon="plus" accessibilityLabel={`${spaced(name)}にアカウントを追加`}
-                      disabled={!apps.connected || item?.phase === 'off'} onPress={() => openConnect({ kind: 'add' })} />} />
-                  {accts.map((a, i) => {
-                    const label = accountName(a);
-                    const ok = a.status === 'active';
-                    const warn = accountNeedsReconnect(a.status);
-                    return (
-                      <PressableRow key={a.connection_id} onPress={() => openAccount(a)}
-                        accessibilityLabel={`${label}${label !== a.label ? `、${a.label}` : ''}${ok ? '' : `、${accountStatusLabel(a.status)}`}`}
-                        style={[rowBase, i ? hairline : null]}>
-                        {ok ? <IconTileUser /> : (
-                          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={tileStyle}>
-                            <Icon name={warn ? 'triangle-alert' : 'clock'} size={22} strokeWidth={1.9} color={warn ? theme.warn : theme.fg2} />
-                          </View>
+        {!loaded ? (
+          apps.connected ? <Loading style={{ minHeight: 180 }} /> : (
+            <Blank title="まだ連携していません" style={{ paddingTop: 4 }}>
+              つながると、このアプリのアカウントと許可する操作を表示します。
+            </Blank>
+          )
+        ) : (
+          <>
+            {/* ---------------------------------------------------------------- accounts */}
+            {accts.length ? (
+              <>
+                <PageSection title="アカウント" style={{ marginTop: 0 }}
+                  action={<MiniAction label="追加" icon="plus" accessibilityLabel={`${spaced(name)}にアカウントを追加`}
+                    disabled={!apps.connected || item?.phase === 'off'} onPress={() => openConnect({ kind: 'add' })} />} />
+                {accts.map((a, i) => {
+                  const label = accountName(a);
+                  const ok = a.status === 'active';
+                  const warn = accountNeedsReconnect(a.status);
+                  return (
+                    <PressableRow key={a.connection_id} onPress={() => openAccount(a)}
+                      accessibilityLabel={`${label}${label !== a.label ? `、${a.label}` : ''}${ok ? '' : `、${accountStatusLabel(a.status)}`}`}
+                      style={[rowBase, i ? hairline : null]}>
+                      {ok ? <IconTileUser /> : (
+                        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={tileStyle}>
+                          <Icon name={warn ? 'triangle-alert' : 'clock'} size={22} strokeWidth={1.9} color={warn ? theme.warn : theme.fg2} />
+                        </View>
+                      )}
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
+                        {ok ? (
+                          label !== a.label ? <Text numberOfLines={1} style={note}>{a.label}</Text> : null
+                        ) : (
+                          <Text numberOfLines={1} style={[note, { ...fontStyle('700'), color: warn ? theme.warn : theme.fg2 }]}>
+                            {`${accountStatusLabel(a.status)}${label !== a.label ? `・${a.label}` : ''}`}
+                          </Text>
                         )}
-                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                          <Text numberOfLines={1} style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{label}</Text>
-                          {ok ? (
-                            label !== a.label ? <Text numberOfLines={1} style={note}>{a.label}</Text> : null
-                          ) : (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                              <Text numberOfLines={1} style={[note, { flexShrink: 1, ...fontStyle('700'), color: warn ? theme.warn : theme.fg2 }]}>
-                                {`${accountStatusLabel(a.status)}${label !== a.label ? ` · ${a.label}` : ''}`}
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                        <Icon name="ellipsis" size={20} strokeWidth={2.2} color={theme.fg2} />
-                      </PressableRow>
-                    );
-                  })}
-                  <Note style={{ marginTop: 10 }}>{'呼び名を付けると、エージェントに頼むときに\nアカウントを名前で指定できます。'}</Note>
-                </>
-              ) : (
-                <View style={{ gap: 10 }}>
-                  <MainButton label={appActionNow?.kind === 'reconnect' ? '再接続' : 'つなぐ'}
-                    icon={appActionNow?.kind === 'reconnect' ? 'refresh-cw' : 'plus'}
-                    disabled={!apps.connected || item?.phase === 'off'}
-                    onPress={appActionNow?.kind === 'reconnect' ? startReconnect : () => openConnect({ kind: 'connect' })} />
-                  <Note center>{'ブラウザでサインインすると、\nエージェントがこのアプリを使えるようになります。'}</Note>
-                </View>
-              )}
+                      </View>
+                      <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />
+                    </PressableRow>
+                  );
+                })}
+                <Note style={{ marginTop: 10 }}>{'呼び名を付けると、エージェントに頼むときに\nアカウントを名前で指定できます。'}</Note>
+              </>
+            ) : (
+              <View style={{ gap: 10 }}>
+                <Blank title="まだ連携していません" style={{ paddingTop: 0, paddingBottom: 2 }}>
+                  ブラウザでサインインすると、エージェントがこのアプリを使えるようになります。
+                </Blank>
+                <MainButton label={appActionNow?.kind === 'reconnect' ? '再接続' : '接続'}
+                  icon={appActionNow?.kind === 'reconnect' ? 'refresh-cw' : 'plus'}
+                  disabled={!apps.connected || item?.phase === 'off'}
+                  onPress={appActionNow?.kind === 'reconnect' ? startReconnect : () => openConnect({ kind: 'connect' })} />
+              </View>
+            )}
 
-              {/* ---------------------------------------------------------------- tools */}
-              <PageSection title="許可する操作" aside={toolRows.length ? toolCountLabel(toolRows.length, offCount) : undefined}
-                style={{ marginTop: 22 }} />
-              {ruleError ? <Notice tone="error" text={ruleError} style={{ marginBottom: 8 }} /> : null}
-              {!policy.data && policy.error && apps.connected ? (
-                <Notice tone="error" text={policy.error} action="再試行" onAction={() => void policy.reload()} style={{ marginBottom: 8 }} />
-              ) : null}
-              {!tools.data ? (
-                tools.error && apps.connected ? (
-                  <Notice tone="error" text={tools.error} action="再試行" onAction={() => void tools.reload()} />
-                ) : apps.connected ? <Loading style={{ minHeight: 80 }} /> : null
-              ) : !toolRows.length ? (
-                <View style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 16 }}>
-                  <Text style={{ ...note, textAlign: 'center' }}>このアプリの操作は見つかりませんでした。</Text>
-                </View>
-              ) : (
-                <>
-                  {shownTools.map((t, i) => {
-                    const fixed = appLocked || locked.has(t.slug);
-                    const allowed = !fixed && !off.has(t.slug);
-                    return (
-                      <React.Fragment key={t.slug}>
-                        {i ? <View style={{ height: 1, backgroundColor: theme.line }} /> : null}
-                        <View style={{ minHeight: 60, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                            <Text numberOfLines={2} style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{t.name || t.slug}</Text>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                              {riskyFacet(t.facet) ? <Icon name="triangle-alert" size={13} strokeWidth={2.2} color={theme.warn} /> : null}
-                              <Text numberOfLines={1} style={{ ...note, fontSize: 13, lineHeight: 20, flexShrink: 1 }}>{facetLabel(t.facet)}</Text>
-                            </View>
-                          </View>
-                          <AppSwitch label={`${t.name || t.slug}、許可`} value={allowed} disabled={fixed || readOnly || !rules || !apps.connected}
-                            onValueChange={(on) => void flip(t.slug, on)} />
-                        </View>
-                      </React.Fragment>
-                    );
-                  })}
-                  {toolRows.length > FIRST_TOOLS ? (
-                    <>
-                      <View style={{ height: 1, backgroundColor: theme.line }} />
-                      <PressableRow onPress={() => setAllTools((v) => !v)} accessibilityState={{ expanded: allTools }}
-                        accessibilityLabel={allTools ? '少なく表示' : `すべて表示、${toolRows.length} 件`}
-                        style={{ minHeight: 52, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                        <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{allTools ? '少なく表示' : `すべて表示（${toolRows.length}）`}</Text>
-                        <View style={{ transform: [{ rotate: allTools ? '180deg' : '0deg' }] }}>
-                          <Icon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
-                        </View>
-                      </PressableRow>
-                    </>
-                  ) : null}
-                </>
-              )}
-              {tools.data && toolRows.length ? (
-                <View style={{ marginTop: 10, gap: 4 }}>
-                  <Note>{appLocked ? '管理者の設定で、このアプリは使えません。'
-                    : readOnly ? 'この接続先では、許可する操作を変えられません。' : 'オフにした操作は、どのエージェントも使えません。\n変更はすぐに反映されます。'}</Note>
-                  {!appLocked && locked.size ? <Note>管理者の設定でオフの操作は、ここでは変えられません。</Note> : null}
-                  {policy.data ? <Note>{`いまの許可のルール: ${policyModeLabel(policy.data.effective.mode)}`}</Note> : null}
-                </View>
-              ) : null}
+            {/* ---------------------------------------------------------------- tools */}
+            <PageSection title="許可する操作" aside={toolRows.length ? toolCountLabel(toolRows.length, offCount) : undefined}
+              style={{ marginTop: 22 }} />
+            {ruleError ? <Notice tone="error" text={ruleError} style={{ marginBottom: 8 }} /> : null}
+            {!policy.data && policy.error && apps.connected ? (
+              <Notice tone="error" text={policy.error} action="再試行" onAction={() => void policy.reload()} style={{ marginBottom: 8 }} />
+            ) : null}
+            {!tools.data ? (
+              tools.error && apps.connected ? (
+                <Notice tone="error" text={tools.error} action="再試行" onAction={() => void tools.reload()} />
+              ) : apps.connected ? <Loading style={{ minHeight: 80 }} /> : null
+            ) : !toolRows.length ? (
+              <View style={{ borderRadius: 18, backgroundColor: theme.fill, padding: 16 }}>
+                <Text style={{ ...note, textAlign: 'center' }}>このアプリの操作は見つかりませんでした。</Text>
+              </View>
+            ) : (
+              <>
+                {shownTools.map((t, i) => {
+                  const fixed = appLocked || locked.has(t.slug);
+                  const allowed = !fixed && !off.has(t.slug);
+                  return (
+                    <React.Fragment key={t.slug}>
+                      {i ? <View style={{ height: 1, backgroundColor: theme.line }} /> : null}
+                      <SwitchRow label={t.name || t.slug} description={facetLabel(t.facet)}
+                        value={allowed}
+                        disabled={fixed || readOnly || !rules || !apps.connected}
+                        onValueChange={(on) => void flip(t.slug, on)} />
+                    </React.Fragment>
+                  );
+                })}
+                {toolRows.length > FIRST_TOOLS ? (
+                  <>
+                    <View style={{ height: 1, backgroundColor: theme.line }} />
+                    <PressableRow onPress={() => setAllTools((v) => !v)} accessibilityState={{ expanded: allTools }}
+                      accessibilityLabel={allTools ? '少なく表示' : `すべて表示、${toolRows.length} 件`}
+                      style={{ minHeight: 52, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                      <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.fg }}>{allTools ? '少なく表示' : `すべて表示（${toolRows.length}）`}</Text>
+                      <View style={{ transform: [{ rotate: allTools ? '180deg' : '0deg' }] }}>
+                        <Icon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
+                      </View>
+                    </PressableRow>
+                  </>
+                ) : null}
+              </>
+            )}
+            {tools.data && toolRows.length ? (
+              <View style={{ marginTop: 10, gap: 4 }}>
+                <Note>{appLocked ? '管理者の設定で、このアプリは使えません。'
+                  : readOnly ? 'この接続先では、許可する操作を変えられません。' : 'オフにした操作は、どのエージェントも使えません。\n変更はすぐに反映されます。'}</Note>
+                {!appLocked && locked.size ? <Note>管理者の設定でオフの操作は、ここでは変えられません。</Note> : null}
+                {policy.data ? <Note>{`いまの許可のルール: ${policyModeLabel(policy.data.effective.mode)}`}</Note> : null}
+              </View>
+            ) : null}
 
-              {accts.length ? (
-                <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
-                  <DangerLink row label="接続をすべて解除" icon="unplug" busy={removing} onPress={() => setAsk('all')}
-                    style={{ alignSelf: 'stretch' }} />
-                </View>
-              ) : null}
-            </>
-          )}
-        </PageSlab>
-      </ScrollView>
-
-      <ScreenHeader left={<HeaderBack label="連携に戻る" onPress={() => navigation.goBack()} />} />
+            {accts.length ? (
+              <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
+                <DangerLink row label="接続をすべて解除" icon="unplug" busy={removing} onPress={() => setAsk('all')}
+                  style={{ alignSelf: 'stretch' }} />
+              </View>
+            ) : null}
+          </>
+        )}
+      </MockPage>
 
       {/* ---------------------------------------------------------------- one account */}
       <BottomSheet visible={acct.open} onClose={closeAccount} title={row ? accountName(row) : ''} avoidKeyboard>
@@ -415,14 +404,14 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
             <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: theme.line }}>
               <PressableRow onPress={() => { closeAccount(); openConnect({ kind: 'reconnect', account: row }); }}
                 accessibilityLabel={`${accountName(row)} を再サインイン`}
-                style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                style={{ minHeight: 56, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <Icon name="refresh-cw" size={20} strokeWidth={2} color={theme.fg2} />
                 <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>再サインイン</Text>
               </PressableRow>
               <PressableRow onPress={() => { closeAccount(); setAsk('account'); }}
                 accessibilityLabel={`${accountName(row)} を外す`}
-                style={{ minHeight: 54, borderTopWidth: 1, borderTopColor: theme.line, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Icon name="user-round-minus" size={20} strokeWidth={2} color={theme.warn} />
+                style={{ minHeight: 56, paddingVertical: 9, borderTopWidth: 1, borderTopColor: theme.line, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Icon name="trash-2" size={20} strokeWidth={2} color={theme.warn} />
                 <Text style={{ ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.warn }}>このアカウントを外す</Text>
               </PressableRow>
             </View>
@@ -440,7 +429,20 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
               <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.fg, textAlign: 'center' }}>ブラウザでの許可を待っています</Text>
               <Text style={{ maxWidth: 280, ...note, textAlign: 'center' }}>終わるとこの画面に戻ります。</Text>
             </View>
-            <MainButton label="キャンセル" tone="secondary" height={48} onPress={flow.cancel} style={{ marginTop: 12 }} />
+            <MainButton label="キャンセル" tone="secondary" height={50} onPress={closeConnect} style={{ marginTop: 12 }} />
+          </>
+        ) : flow.step === 'failed' ? (
+          <>
+            {/* the portal needs a Nous sign-in: retrying alone cannot fix it (CatalogScreen shows the same way out) */}
+            <Notice tone="error" text={flow.error ?? '接続できませんでした'} style={{ marginTop: 12 }}
+              action={flow.error === NOUS_NEEDED ? '設定を開く' : undefined}
+              onAction={() => { closeConnect(); navigation.navigate('Providers'); }} />
+            <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
+              <MainButton label="キャンセル" tone="secondary" height={50} onPress={closeConnect} style={{ flex: 1 }} />
+              <MainButton label="再試行" icon="refresh-cw" height={50}
+                disabled={!apps.connected || (mode.kind === 'add' && !!addProblem) || item?.phase === 'off'}
+                onPress={() => void go()} style={{ flex: 1.4 }} />
+            </View>
           </>
         ) : (
           <>
@@ -455,16 +457,12 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
                 </Field>
               </View>
             ) : null}
-            {flow.step === 'failed' && flow.error ? (
-              // the portal needs a Nous sign-in: retrying alone cannot fix it (CatalogScreen shows the same way out)
-              <Notice tone="error" text={flow.error} style={{ marginTop: 10 }}
-                action={flow.error === NOUS_NEEDED ? '設定を開く' : undefined}
-                onAction={() => { closeConnect(); navigation.navigate('Providers'); }} />
-            ) : null}
-            <MainButton label={flow.step === 'failed' ? 'もう一度試す' : 'ブラウザで続ける'}
-              icon={flow.step === 'failed' ? 'refresh-cw' : 'external-link'}
-              disabled={!apps.connected || (mode.kind === 'add' && !!addProblem) || item?.phase === 'off'}
-              onPress={() => void go()} style={{ marginTop: 14 }} />
+            <View style={{ marginTop: 14, flexDirection: 'row', gap: 8 }}>
+              <MainButton label="キャンセル" tone="secondary" height={50} onPress={closeConnect} style={{ flex: 1 }} />
+              <MainButton label="ブラウザで続ける" icon="external-link" height={50}
+                disabled={!apps.connected || (mode.kind === 'add' && !!addProblem) || item?.phase === 'off'}
+                onPress={() => void go()} style={{ flex: 1.6 }} />
+            </View>
           </>
         )}
       </BottomSheet>
@@ -487,7 +485,7 @@ export function AppDetailScreen({ navigation, route }: RootScreenProps<'AppDetai
         onCancel={() => setAsk(null)}
         onConfirm={() => void removeAll()}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

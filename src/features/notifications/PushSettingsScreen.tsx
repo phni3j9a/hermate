@@ -8,7 +8,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, AppSwitch, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, Spinner, StatusDot, Tap, useHeaderPad,
+  AppIcon, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, Spinner, StatusDot, SwitchRow, Tap, useHeaderPad,
 } from '../../components';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { PushError } from '../../hermes/push/service';
@@ -22,7 +22,7 @@ import { DangerLink, MainButton, Note, Notice, PageHead, PageSection, PageSlab }
 import {
   NOTIFY_ROWS, pushDeliveryRows, pushServerNote, pushStatusView, type PushViewInput,
 } from '../settings/settings-logic';
-import { KVList, ToggleRow } from '../settings/rows';
+import { ToggleRow } from '../settings/rows';
 import { syncBotMutes, syncPushPrefs, usePush } from './use-push';
 
 const PLUGIN_COMMAND = 'hermes plugins install hermes-mobile-app-connector';
@@ -40,10 +40,6 @@ const ERROR_TEXT: Partial<Record<PushError, string>> = {
 const errorText = (e?: PushError) => (!e || e === 'no_http_session' ? null : ERROR_TEXT[e] ?? 'サーバーとの通信に失敗しました。');
 
 type Test = 'idle' | 'sending' | 'sent' | 'failed';
-
-const PHASE_ICON = {
-  ok: 'bell-ring', perm: 'bell-off', plugin: 'puzzle', off: 'bell-off', busy: 'bell-off', signin: 'key-round',
-} as const;
 
 export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const { theme } = useTheme();
@@ -79,7 +75,9 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
   const agentCount = profiles.length ? `${notifying} / ${profiles.length} 人` : '0 人';
 
   const note = { ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 } as const;
-  const para = { ...fontStyle('400'), fontSize: 14, lineHeight: 22, color: theme.fg2 } as const;
+  const para = { ...fontStyle('400'), fontSize: 15, lineHeight: 24, color: theme.fg } as const;
+  const delivery = pushDeliveryRows(viewInput);
+  const broken = phase === 'off' && (!!creds || !!error);
 
   const copy = () => {
     void Clipboard.setStringAsync(PLUGIN_COMMAND).then(() => {
@@ -131,9 +129,8 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
     </View>
   );
 
-  const panelStyle = { backgroundColor: theme.fill, borderRadius: 24, padding: 16, gap: 12 };
-  const stateTile = { width: 44, height: 44, borderRadius: 14, backgroundColor: theme.surface, alignItems: 'center' as const, justifyContent: 'center' as const };
-  const rowStyle = { minHeight: 58, paddingVertical: 8, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const panelStyle = { backgroundColor: theme.fill, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 16, gap: 10 };
+  const rowStyle = { minHeight: 58, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -141,27 +138,17 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
         <PageHead title="プッシュ通知" />
         <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
           <View style={panelStyle}>
-            <View accessible accessibilityLiveRegion="polite" accessibilityLabel={`${view.title}、${view.sub}`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={stateTile}>
-                {phase === 'busy' ? <Spinner size={20} />
-                  : <AppIcon name={PHASE_ICON[phase]} size={22} strokeWidth={1.9} color={theme.fg} />}
-              </View>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 19, lineHeight: 26, color: theme.fg }}>{view.title}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  {view.tone === 'ok' ? <StatusDot tone="ok" />
-                    : view.tone === 'warn' ? <AppIcon name="triangle-alert" size={14} strokeWidth={2.2} color={theme.warn} />
-                      : view.tone === 'busy' ? <StatusDot tone="busy" />
-                        : <StatusDot tone="idle" />}
-                  <Text style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle('400'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>{view.sub}</Text>
-                </View>
+            <View accessible accessibilityLiveRegion="polite" accessibilityLabel={`${view.title}、${view.sub}`} style={{ gap: 5 }}>
+              <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 20, lineHeight: 28, color: theme.fg }}>{view.title}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <StatusDot tone={view.tone === 'ok' ? 'ok' : view.tone === 'warn' ? 'error' : view.tone === 'busy' ? 'busy' : 'idle'} />
+                <Text style={{ flexShrink: 1, ...TABULAR_NUMS, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }}>{view.sub}</Text>
               </View>
             </View>
 
             {phase === 'perm' ? (
               <View style={{ gap: 10 }}>
-                <Text style={para}>{'Agent からの報告や、承認の依頼に\nすぐ気づけるように使います。\nあとから端末の設定でいつでも止められます。'}</Text>
+                <Text style={para}>{'端末の設定で、Hermate の通知を許可してください。'}</Text>
                 <MainButton label="通知を許可" icon="bell-ring" height={48} onPress={() => void push.allow().catch(() => {})} />
                 {!creds ? switchNotice : null}
               </View>
@@ -169,7 +156,7 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
 
             {phase === 'plugin' ? (
               <View style={{ gap: 10 }}>
-                <Text style={para}>{'サーバーに、通知を送るためのプラグインが\n入っていません。サーバーで次のコマンドを\n実行してください。'}</Text>
+                <Text style={para}>{'サーバーに通知用のプラグインが入っていません。次のコマンドを実行してください。'}</Text>
                 <View style={{ borderRadius: 14, backgroundColor: theme.surface, paddingVertical: 4, paddingRight: 4, paddingLeft: 14,
                   flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                   {/* the break keeps the package name whole; the copy button gives the one-line command */}
@@ -189,15 +176,16 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             ) : null}
 
             {phase === 'off' ? (
-              <View style={{ gap: 12 }}>
-                <MainButton label={creds ? '修復' : '受け取りを始める'} icon={creds ? 'refresh-cw' : 'bell-ring'} height={48}
+              <View style={{ gap: 10 }}>
+                {view.warn ? <Text style={para}>{'再登録で解決することがあります。'}</Text> : null}
+                <MainButton label={creds ? '修復' : 'オンにする'} icon={creds ? 'refresh-cw' : 'bell-ring'} height={48}
                   onPress={creds ? repair : start} />
                 {switchNotice}
               </View>
             ) : null}
 
             {phase === 'signin' ? (
-              <Text style={para}>{'いまは開発用の接続でつないでいます。\n通知を使うには、\nGateway にサインインしてください。'}</Text>
+              <Text style={para}>{'この接続では通知を登録できません。\nGateway にサインインしてください。'}</Text>
             ) : null}
           </View>
 
@@ -206,17 +194,15 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
           <PageSection title="通知する内容" />
           <View>
             {NOTIFY_ROWS.map(({ key, label }, i) => (
-              <ToggleRow key={key} first={i === 0} label={label} value={prefs.notifications[key]}
+              <ToggleRow key={key} first={i === 0} label={label} value={prefs.notifications[key]} disabled={!ok}
                 onValueChange={(on) => toggleNotify(key, on)} />
             ))}
           </View>
 
           <PageSection title="表示" />
-          <ToggleRow first label="通知に内容を表示" value={preview} disabled={!ok}
-            onValueChange={(on) => void push.setPreview(on).catch(() => {})} />
-          <Text style={[note, { marginTop: 8, paddingHorizontal: 4 }]}>
-            {preview ? '内容は暗号化して届き、この端末で開きます。' : '「新しい動きがあります」とだけ表示します。\nロック画面を人に見られても安心です。'}
-          </Text>
+          <ToggleRow first label="通知に内容を表示"
+            sub={preview ? '内容は暗号化して届き、この端末で開きます。' : 'オフのときは内容を伏せて「新しい動きがあります」と表示します。'}
+            value={preview} disabled={!ok} onValueChange={(on) => void push.setPreview(on).catch(() => {})} />
 
           <View accessible accessibilityLabel={`通知の見え方の例。Hermate、${sample.title}、${sample.body}`}
             style={{ marginTop: 14, borderRadius: 22, backgroundColor: theme.fill, paddingVertical: 12, paddingHorizontal: 14,
@@ -237,7 +223,20 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
             style={{ marginTop: 6, paddingHorizontal: 4, ...fontStyle('400'), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>通知の見え方の例</Text>
 
           <PageSection title="配信状況" />
-          <KVList rows={pushDeliveryRows(viewInput)} />
+          <View style={{ marginTop: 6 }}>
+            {delivery.map(({ label, value }) => {
+              const bad = label === '登録' ? phase === 'perm' || phase === 'signin' || value === '登録を確認できません'
+                : label === 'サーバーのプラグイン' ? value === '見つかりません'
+                  : label === '配信経路' || label === '対象' ? broken : false;
+              return (
+                <View key={label} accessible accessibilityLabel={`${label}、${value}`}
+                  style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 4 }}>
+                  <Text style={{ maxWidth: '48%', ...fontStyle('700'), fontSize: 15, lineHeight: 24, color: theme.fg2 }}>{label}</Text>
+                  <Text style={{ flex: 1, minWidth: 0, ...TABULAR_NUMS, ...fontStyle(bad ? '700' : '400'), fontSize: 15, lineHeight: 24, color: bad ? theme.warn : theme.fg }}>{value}</Text>
+                </View>
+              );
+            })}
+          </View>
           {serverNote ? <Note icon="info" style={{ marginTop: 8 }}>{serverNote}</Note> : null}
 
           {ok ? (
@@ -275,9 +274,8 @@ export function PushSettingsScreen({ navigation }: RootScreenProps<'Push'>) {
                 {profiles.length ? profiles.map((p, i) => {
                   const name = p.display_name || p.name;
                   return (
-                    <View key={p.name} style={[rowStyle, i > 0 && { borderTopWidth: 1, borderTopColor: theme.line }]}>
-                      <Text numberOfLines={1} style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{name}</Text>
-                      <AppSwitch label={`${name} の通知`} value={notifyOn(botsLocal, p.name)} onValueChange={(on) => setMuted(p.name, on)} />
+                    <View key={p.name} style={i > 0 ? { borderTopWidth: 1, borderTopColor: theme.line } : undefined}>
+                      <SwitchRow label={name} value={notifyOn(botsLocal, p.name)} onValueChange={(on) => setMuted(p.name, on)} />
                     </View>
                   );
                 }) : <Note icon="info" style={{ paddingTop: 4 }}>エージェントが見つかりません。</Note>}
