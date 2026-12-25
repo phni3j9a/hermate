@@ -15,7 +15,9 @@ export interface WorldScene {
   draft?: { id: string; look: MateAppearance };
   /** Only the Team and Welcome heaps apply contact pressure. */
   heap?: boolean;
-  /** Optional: true when the scene has settled and the host may stop its rAF. */
+  /** Motion outside the Mate springs, e.g. a gesture or the moving sky. */
+  activity?(world: AgentWorld): 'active' | 'idle' | undefined;
+  /** Explicit handoff: hide the surface, unlike sleeping with a retained picture. */
   resting?(world: AgentWorld): boolean;
 }
 
@@ -33,7 +35,19 @@ export interface AgentWorldOptions {
  * every mate. Public fields (W/H, face, view, ptr) follow the mock's style.
  */
 export class AgentWorld implements MateWorld {
-  W: number; H: number; t = 0;
+  W: number; H: number;
+  private time = 0;
+  private parkedAt: number | null = null;
+
+  // Touch and smile handlers also read t between frames. While parked their
+  // timestamps must not be backdated to the beginning of the sleep interval.
+  get t() {
+    return this.time + (this.parkedAt === null ? 0 : (performance.now() - this.parkedAt) / 1000);
+  }
+  set t(value: number) { this.time = value; this.parkedAt = null; }
+  parkClock() { this.parkedAt = performance.now(); }
+  pauseClock() { this.time = this.t; this.parkedAt = null; }
+
   ptr: Pointer = { x: 0, y: 0, t: -9 };
   press: Spring; dark: Spring;
   face: FaceAnchor;
@@ -144,9 +158,9 @@ export class AgentWorld implements MateWorld {
   }
 
   /** The renderer owns z order. Hidden bodies stop integrating once shrunk. */
-  frame(dt: number): void {
+  frame(dt: number, elapsed = dt): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
-    this.t += dt;
+    this.t = this.time + elapsed;
     const S = this.scene, still = this.reducedMotion;
     this.press.step(dt, still);
     this.dark.step(dt, still);

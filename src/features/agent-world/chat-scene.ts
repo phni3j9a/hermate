@@ -34,6 +34,13 @@ export class ChatScene implements WorldScene {
   target: string | null = null;
   expansion = 1;
   cue: ChatComposerCue = {};
+  cardsMoving = false;
+
+  activity(world: AgentWorld) {
+    if (this.cardsMoving || this.cue.eat || this.expansion < 1 || this.cue.approvalHold) return 'active' as const;
+    // The pointer cue changes after .5/1.4s even without another touch.
+    if (this.cue.dictating || world.t - world.ptr.t <= 1.4) return 'idle' as const;
+  }
   private priorAway: Map<string, boolean> | null = null;
   private priorZ: Map<string, number> | null = null;
   private priorRT: Map<string, number> | null = null;

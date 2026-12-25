@@ -103,6 +103,10 @@ export class WelcomeScene implements WorldScene {
     return this.resolveRegion();
   }
 
+  activity(world: AgentWorld) {
+    if (this.drag || world.t - this.t0 < 1.5) return 'active' as const;
+  }
+
   /** Reset positions for a fresh Welcome visit (mock openGate('welcome')). */
   enter(world: AgentWorld): void {
     this.entered = true;

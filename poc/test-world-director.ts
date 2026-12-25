@@ -1,7 +1,7 @@
 // bun poc/test-world-director.ts — shell arbitration, animation clock and window-space handoffs.
 import assert from 'node:assert/strict';
 import { AgentWorld, ChatScene, LockGateScene, SignInScene, TeamScene, WelcomeScene, toward } from '../src/features/agent-world';
-import { SceneStack, frameLoop, needsNextFrame } from '../src/features/agent-world/director';
+import { SceneStack, frameLoop, nextFrame } from '../src/features/agent-world/director';
 
 const layers = new SceneStack<{ name: string; lock?: boolean }>();
 const team = { name: 'team' }, chat = { name: 'chat' }, lock = { name: 'lock', lock: true };
@@ -37,16 +37,17 @@ const world = new AgentWorld({ width: 412, height: 840 });
 const region = { x0: 7, x1: 405, y0: 208, y1: 738 };
 const home = new TeamScene({ region });
 world.setScene(home);
-assert.equal(needsNextFrame(world), false, 'empty');
+assert.equal(nextFrame(world), false, 'empty');
 const mate = world.addMate({ id: 'a' });
 const other = world.addMate({ id: 'b' });
 mate.R.set(0); other.R.set(0);
-assert.equal(needsNextFrame(world), false, 'fully collapsed cast');
+assert.equal(nextFrame(world), false, 'fully collapsed cast');
 mate.R.t = 24;
-assert.equal(needsNextFrame(world), true, 'growth target wakes the cast');
+assert.equal(nextFrame(world), 'active', 'growth target wakes the cast');
 const loop = frameLoop(dt => {
   world.frame(dt);
-  return needsNextFrame(world);
+  const pace = nextFrame(world);
+  return pace === 'clear' ? false : pace;
 });
 loop.wake(); loop.wake();
 step(1);
@@ -83,13 +84,13 @@ world.setScene({ resting: () => true });
 loop.wake(); step(5100);
 assert.equal(pending.size, 0);
 world.setScene({ covers: true });
-assert.equal(needsNextFrame(world), false);
+assert.equal(nextFrame(world), 'clear');
 world.setScene(null);
-assert.equal(needsNextFrame(world), false);
+assert.equal(nextFrame(world), 'clear');
 world.setScene(home);
 loop.wake(); loop.stop();
 assert.equal(pending.size, 0, 'blur/background cancels the pending frame');
-const interrupted = frameLoop(() => { interrupted.stop(); return true; });
+const interrupted = frameLoop(() => { interrupted.stop(); return 'active'; });
 interrupted.wake(); step(5200);
 assert.equal(pending.size, 0, 'a frame that changed focus cannot restart the old loop');
 

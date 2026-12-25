@@ -205,6 +205,13 @@ export class MoonScene implements WorldScene {
   private elapsed = 0;
   private lastHourEmit = -1;
   private emittedRot = NaN;
+  private skyChanging = false;
+
+  activity() {
+    if (this.dragging || this.v !== 0 || this.skyChanging ||
+        (this.goal != null && Math.abs(hourGap(this.goal, this.rot)) > 1e-9)) return 'active' as const;
+    if (starNight(this.ground) > 0.01) return 'idle' as const;
+  }
 
   constructor(options: MoonSceneOptions) {
     this.geometry = options.geometry;
@@ -377,6 +384,7 @@ export class MoonScene implements WorldScene {
         // Free coast: friction until the threshold, then spring toward the projected nearest occurrence.
         this.rot += this.v * dt;
         this.v *= Math.exp(-FREE_FRICTION * dt);
+        if (!events.length && Math.abs(this.v) < 0.001) this.v = 0;
         if (events.length && Math.abs(this.v) < STOP_SPEED) {
           const idx = nearestEventIndex(events, this.rot + this.v * COAST_PROJECTION);
           if (idx >= 0) this.goal = events[idx].hour;
@@ -402,14 +410,14 @@ export class MoonScene implements WorldScene {
 
     // Sky: ease toward the hour's sky (dark-harmonized); reduced motion snaps.
     const target = skyTarget(this.rot, this.theme);
-    if (still) this.ground = target;
-    else this.ground = mixRgb(this.ground, target, ease(SKY_EASE, dt));
+    this.skyChanging = !still && this.ground.some((c, i) => Math.abs(c - target[i]) > 0.1);
+    this.ground = this.skyChanging ? mixRgb(this.ground, target, ease(SKY_EASE, dt)) : target;
     this.groundHex = rgbHex(this.ground);
 
     // Clock state changes only when the 5-minute bucket changes, and no faster than ~12/s while
     // spinning; the exact settled hour always reports once (no per-frame React clock churn).
     const bucket = Math.round(this.rot * HOUR_BUCKETS);
-    const atRest = !this.dragging && (still || (this.goal !== null
+    const atRest = !this.dragging && (still || (!events.length && this.v === 0) || (this.goal !== null
       && Math.abs(hourGap(this.goal, this.rot)) < 1e-9 && Math.abs(this.v) < 1e-9));
     const exactChanged = atRest && Math.abs(this.rot - this.emittedRot) > 1e-9;
     if (exactChanged || (bucket !== this.bucket
