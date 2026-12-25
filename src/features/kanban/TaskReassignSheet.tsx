@@ -2,7 +2,7 @@
 // diagnostics sheet: pick a profile (or 未割当), optionally give a reason, and
 // reclaim a running worker first by default (Desktop's `reassignTask` default).
 // The API method nudges the dispatcher; callers only refresh state.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
   PrimaryButton, SecondaryButton,
@@ -16,7 +16,9 @@ import { Field, Notice, Note } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import { describeKanbanFailure } from './kanban-logic';
 import { assigneeProfileNames } from './kanban-phase3-logic';
-import { AssigneeFace, ChoiceRow, SectionTitle, ToggleRow, useAgentName } from './parts';
+import { SectionTitle, ToggleRow, useAgentName } from './parts';
+import { TaskCrewPicker } from './TaskCrewPicker';
+import { useCrewProfiles } from './use-crew-profiles';
 
 export interface KanbanTaskReassignTarget {
   id: string;
@@ -69,13 +71,22 @@ export function TaskReassignSheet({
     if ((readOnly || archived) && visible) onClose();
   }, [readOnly, archived, visible, onClose]);
 
-  const agentNames = assigneeProfileNames(profiles, assignees);
+  const profileNames = useMemo(() => {
+    const names = assigneeProfileNames(profiles, assignees);
+    const current = (target?.assignee ?? '').trim();
+    return current && !names.includes(current) ? [current, ...names] : names;
+  }, [profiles, assignees, target?.assignee]);
+  const crewProfiles = useCrewProfiles(profileNames);
   const current = (target?.assignee ?? '').trim();
   const running = target?.status === 'running';
   const scrollMax = Math.max(170, Math.min(height * 0.56, height - 190));
 
   const submit = async () => {
     if (!visible || !target || busyRef.current || readOnly || archived) return;
+    if (running && !reclaimFirst) {
+      setError('先に実行権を回収すると、変更できます');
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -110,27 +121,15 @@ export function TaskReassignSheet({
           ) : null}
           {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
 
-          <View style={{ gap: 4 }}>
+          <View style={{ gap: 6 }}>
             <SectionTitle>担当プロファイル</SectionTitle>
-            <View accessibilityRole="radiogroup" accessibilityLabel="再割当先の担当">
-              <ChoiceRow first title="未割当" subtitle="担当を外します（既定の担当が設定されている場合は自動で割り当てられることがあります）"
-                selected={selected === ''}
-                leading={(
-                  <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ ...fontStyle('600'), fontSize: 13, color: theme.fg2 }}>–</Text>
-                  </View>
-                )}
-                onPress={() => { setSelected(''); if (error) setError(null); }} />
-              {agentNames.map((name) => {
-                const display = nameOf(name);
-                return (
-                  <ChoiceRow key={name} title={display} subtitle={display !== name ? name : undefined}
-                    leading={<AssigneeFace name={name} size={28} />} selected={selected === name}
-                    accessibilityLabel={`担当: ${display}`}
-                    onPress={() => { setSelected(name); if (error) setError(null); }} />
-                );
-              })}
-            </View>
+            <TaskCrewPicker
+              profiles={crewProfiles}
+              value={selected}
+              onChange={(name) => { setSelected(name); if (error) setError(null); }}
+              label="再割当先の担当"
+              disabled={busy}
+            />
           </View>
 
           <Field flat label="理由（任意）" value={reason} onChangeText={(value) => { setReason(value); if (error) setError(null); }}
@@ -139,7 +138,7 @@ export function TaskReassignSheet({
           {running ? (
             <ToggleRow first title="先に実行権を回収"
               subtitle={reclaimFirst ? '実行中のワーカーを停止してから再割当します。' : 'オフのままでは実行中のタスクは再割当できません。'}
-              value={reclaimFirst} onValueChange={setReclaimFirst} disabled={busy} />
+              value={reclaimFirst} onValueChange={(next) => { setReclaimFirst(next); if (error) setError(null); }} disabled={busy} />
           ) : null}
 
           <Note icon="info">
@@ -149,6 +148,7 @@ export function TaskReassignSheet({
                 : '実行中のタスクは先に実行権を回収しない限り再割当できません。')
               : '再割当するとディスパッチャに反映されます。'}
           </Note>
+          <Note icon="info">担当を外すと、既定の担当が割り当てられる場合があります。</Note>
         </View>
       </ScrollView>
       <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>

@@ -1,40 +1,98 @@
-// Pieces of D-Group / D-GroupNew / D-GroupDetail and the group rows of D-Bots: member faces (stacked in a pill,
-// clustered in a disc), the member row, the leader chip, the check circle and radio of the mock, the header pill
-// (hpill) and a 52 dp sheet row (the recipient popover rows).
+// Pieces of D-Group / D-GroupNew / D-GroupDetail and the group rows of D-Bots: member faces, the face disc,
+// the flat member / radio rows of the mock page, the mock's crew rows (CrewPicker faces built from room
+// members), the leader chip of a turn, and a 52 dp sheet row.
 import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import AtSign from 'lucide-react-native/icons/at-sign';
 import CornerDownRight from 'lucide-react-native/icons/corner-down-right';
 import Users from 'lucide-react-native/icons/users';
-import { AppIcon, PressableRow, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
+import { AppIcon, PressableRow, faceOf } from '../../components';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { groupsApi } from '../../hermes/groups/groups-api';
 import { memberName } from '../../hermes/groups/group-format';
 import { timeLabel } from '../../hermes/bots/roster';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
-import { botTag } from '../../hermes/bots/bot-meta';
+import { BOT_META_KEY, botTag, faceKeyOf, readBotMeta } from '../../hermes/bots/bot-meta';
+import type { ProfileRow } from '../../hermes/transport/client';
 import type { Room, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
 import { BotAvatar } from '../bots/BotAvatar';
 import { BotIcon, type BotIconName } from '../bots/bot-icons';
-import { ROUTE_COPY } from './group-view';
 
 export function useGroups(profile?: string) {
   const client = useHermesClient();
   return useMemo(() => groupsApi(client, profile), [client, profile]);
 }
-export function GroupForm({ children }: { children: React.ReactNode }) {
-  const top = useHeaderPad(),
-    bottom = Math.max(useSafeAreaInsets().bottom, useKeyboardHeight());
+
+/** The mock `.fl` label inside a page sheet (14 / 700). */
+export function GroupLabel({ children, style }: { children: string; style?: StyleProp<TextStyle> }) {
+  const { theme } = useTheme();
   return (
-    <ScrollView
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingTop: top + 12, paddingBottom: bottom + 24, paddingHorizontal: 16, gap: 14 }}
-    >
+    <Text style={[{ marginBottom: 6, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg }, style]}>
       {children}
-    </ScrollView>
+    </Text>
   );
+}
+
+/** The mock `.note1` line under a block (14 / 400, soft ink). */
+export function GroupNote({ children, style }: { children: React.ReactNode; style?: StyleProp<TextStyle> }) {
+  const { theme } = useTheme();
+  return (
+    <Text style={[{ marginTop: 10, ...fontStyle('400'), fontSize: 14, lineHeight: 24, color: theme.fg2 }, style]}>
+      {children}
+    </Text>
+  );
+}
+
+/** The mock `.sh` section heading (18 / 700, at least 44 dp tall). */
+export function GroupSection({ children, first, style }: { children: string; first?: boolean; style?: StyleProp<ViewStyle> }) {
+  const { theme } = useTheme();
+  return (
+    <View style={[{ marginTop: first ? -8 : 20, minHeight: 44, justifyContent: 'center' }, style]}>
+      <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
+        {children}
+      </Text>
+    </View>
+  );
+}
+
+/** The mock `.crew`: 44 dp real faces with their names, one radio row per member. Only members with a member_id can lead. */
+export function useCrewRows(members: readonly RoomMember[]): ProfileRow[] {
+  const profiles = useProfiles();
+  return useMemo(() => members.flatMap((m): ProfileRow[] => {
+    const id = m.member_id;
+    if (!id) return [];
+    const name = memberName(m);
+    const local = (m.target == null || m.target.kind === 'local')
+      ? profiles.find((r) => r.name === m.profile)
+      : undefined;
+    if (local) {
+      const meta = readBotMeta(local);
+      const shape = faceKeyOf(local, meta);
+      const raw = local.ui_meta?.[BOT_META_KEY];
+      const inner: Record<string, unknown> = {
+        ...(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}),
+        custom: true, shape, imageKind: 'shape', title: name,
+      };
+      if (meta.color) inner.color = meta.color;
+      if (meta.outline) inner.outline = meta.outline;
+      return [{
+        ...local,
+        name: id,
+        path: local.path,
+        display_name: name,
+        has_avatar: false,
+        ui_meta: { ...(local.ui_meta ?? {}), [BOT_META_KEY]: inner },
+      }];
+    }
+    // Never borrow a local Bot's meta for a peer: its face comes from the member's own profile name.
+    const shape = faceOf(m.profile || m.handle || id || name);
+    return [{
+      name: id,
+      path: '',
+      display_name: name,
+      ui_meta: { [BOT_META_KEY]: { custom: true, shape, imageKind: 'shape', title: name } },
+    }];
+  }), [members, profiles]);
 }
 
 const GROUP_ICONS = { 'at-sign': AtSign, users: Users, 'corner-down-right': CornerDownRight };
@@ -48,13 +106,6 @@ export function GroupIcon({ name, size = 20, strokeWidth = 2, color }: { name: G
     <BotIcon name={name as BotIconName} size={size} strokeWidth={strokeWidth} color={color} />
   );
 }
-
-/** The hint under each routing choice (D-GroupDetail), also the sub line of 指名しない in the recipient sheet. */
-export const ROUTE_HINT: Record<string, string> = {
-  everyone: ROUTE_COPY.everyone.hint,
-  lead: ROUTE_COPY.lead.hint,
-  auto: ROUTE_COPY.auto.hint,
-};
 
 function useRowOf() {
   const profiles = useProfiles();
@@ -72,20 +123,7 @@ export function MemberFace({ member, size, box }: { member?: RoomMember; size: n
   const rowOf = useRowOf();
   return <BotAvatar size={size} box={box} row={rowOf(member)} />;
 }
-/** Small member faces in a row (the header pill); up to the 6 seats of a group. */
-export function Faces({ members, size = 32 }: { members: RoomMember[]; size?: number }) {
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ flexDirection: 'row', alignItems: 'center' }}>
-      {members.slice(0, 6).map((m, i) => (
-        <View key={i} style={{ marginLeft: i ? -Math.round(size * 0.23) : 0 }}>
-          <MemberFace member={m} size={size} />
-        </View>
-      ))}
-    </View>
-  );
-}
-// Where up to three faces sit in the disc, as fractions of its size (D-GroupDetail 104, D-Bots 48).
+// Where up to three faces sit in the disc, as fractions of its size (D-Group header 48, D-Bots 48).
 const SPOTS = [[], [[0.28, 0.28]], [[0.077, 0.28], [0.48, 0.28]], [[0.077, 0.115], [0.48, 0.115], [0.28, 0.46]]];
 /** Up to three faces gathered in a fill disc: the group's avatar. */
 export function FaceCluster({ members, size }: { members: RoomMember[]; size: number }) {
@@ -125,17 +163,6 @@ export function LeadChip({ onCard }: { onCard?: boolean }) {
     </View>
   );
 }
-/** 24 dp: a ring in fg2, or an inv disc with a check. The two are separate views (Fabric drops a toggled rounded fill). */
-export function CheckCircle({ on }: { on: boolean }) {
-  const { theme } = useTheme();
-  return on ? (
-    <View key="on" style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: theme.inv, alignItems: 'center', justifyContent: 'center' }}>
-      <AppIcon name="check" size={15} strokeWidth={3.2} color={theme.invfg} />
-    </View>
-  ) : (
-    <View key="off" style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: theme.fg2 }} />
-  );
-}
 /** 22 dp ring (inv when chosen, fg2 when not) with a 10 dp dot when chosen. */
 export function Radio({ on }: { on: boolean }) {
   const { theme } = useTheme();
@@ -156,70 +183,72 @@ export function Radio({ on }: { on: boolean }) {
   );
 }
 
-/** hpill: a 44 dp surface pill in the header (the group's name, 名前を変更). */
-export function HeaderPill({
-  label,
+/** A radio row of the mock pages and sheets (.rows.rad .r): optional lead face/mark, title, sub line and a radio ring. */
+export function RadioRow({
   lead,
-  trail,
+  title,
+  sub,
+  checked,
   onPress,
   disabled,
-  accessibilityLabel,
-  style,
+  first,
 }: {
-  label: string;
   lead?: React.ReactNode;
-  trail?: React.ReactNode;
+  title: string;
+  sub?: string;
+  checked: boolean;
   onPress: () => void;
   disabled?: boolean;
-  accessibilityLabel?: string;
-  style?: StyleProp<ViewStyle>;
+  first?: boolean;
 }) {
   const { theme } = useTheme();
   return (
-    <Tap
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: !!disabled }}
+    <PressableRow
+      accessibilityRole="radio"
+      accessibilityLabel={[title, sub].filter(Boolean).join('、')}
+      accessibilityState={{ checked, disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[
-        {
-          flexShrink: 1,
-          height: 44,
-          paddingLeft: 14,
-          paddingRight: 16,
-          borderRadius: 22,
-          backgroundColor: theme.surface,
-          boxShadow: theme.elev,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 7,
-        },
-        style,
-      ]}
+      style={{
+        minHeight: 56,
+        paddingVertical: 9,
+        width: '100%',
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: theme.line,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        opacity: disabled ? 0.48 : 1,
+      }}
     >
-      {lead}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, ...fontStyle('600'), color: theme.fg }}>
-        {label}
-      </Text>
-      {trail}
-    </Tap>
+      {lead ? (
+        <View style={{ flexShrink: 0, minWidth: 24, alignItems: 'center', justifyContent: 'center' }}>{lead}</View>
+      ) : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ fontSize: 16, ...fontStyle('700'), lineHeight: 23, color: theme.fg }}>{title}</Text>
+        {sub ? (
+          <Text style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>{sub}</Text>
+        ) : null}
+      </View>
+      <Radio on={checked} />
+    </PressableRow>
   );
 }
 
-/** A Bot in a group card: face 40 · name (600) and tag · リーダー chip, then a chevron, or a check circle when `checked` is given. */
+/** A Bot in the group detail (mock .rows .r): face 44, name (700) over the role tag, optional リーダー and a chevron. */
 export function MemberRow({
   member,
   name,
   lead,
   onPress,
-  checked,
+  first,
   disabled,
 }: {
   member: RoomMember;
   name: string;
   lead?: boolean;
   onPress: () => void;
-  checked?: boolean;
+  first?: boolean;
   disabled?: boolean;
 }) {
   const { theme } = useTheme();
@@ -228,35 +257,35 @@ export function MemberRow({
     <PressableRow
       disabled={disabled}
       accessibilityLabel={[name, tag, lead && 'リーダー'].filter(Boolean).join('、')}
-      accessibilityRole={checked == null ? 'button' : 'checkbox'}
-      accessibilityState={{ disabled, checked }}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
       onPress={onPress}
       style={{
-        minHeight: 60,
-        paddingLeft: 12,
-        paddingRight: checked == null ? 16 : 14,
+        minHeight: 58,
+        paddingVertical: 9,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-        opacity: disabled && !checked ? 0.5 : 1,
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: theme.line,
+        opacity: disabled ? 0.48 : 1,
       }}
     >
-      <MemberFace member={member} size={50} box={40} />
-      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-        <Text
-          numberOfLines={1}
-          style={[{ fontSize: 16, ...fontStyle('600'), lineHeight: 22, color: theme.fg }, tag ? { flexShrink: 0, maxWidth: '65%' } : { flexShrink: 1 }]}
-        >
+      <MemberFace member={member} size={44} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ fontSize: 16, ...fontStyle('700'), lineHeight: 23, color: theme.fg }}>
           {name}
         </Text>
         {tag ? (
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, ...fontStyle(), fontSize: 12, color: theme.fg2 }}>
+          <Text numberOfLines={1} style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>
             {tag}
           </Text>
         ) : null}
       </View>
-      {lead ? <LeadChip onCard /> : null}
-      {checked == null ? <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} /> : <CheckCircle on={checked} />}
+      {lead ? (
+        <Text style={{ flexShrink: 0, ...fontStyle('700'), fontSize: 14, lineHeight: 20, color: theme.fg2 }}>リーダー</Text>
+      ) : null}
+      <AppIcon name="chevron-right" size={18} strokeWidth={2.2} color={theme.fg2} />
     </PressableRow>
   );
 }

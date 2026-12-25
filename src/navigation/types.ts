@@ -41,6 +41,8 @@ export type MainTabParamList = {
  *  never show the chat-scoped Fast/Approve card. */
 export type ModelPickerChatContext = { profile: string; sessionId?: string | null; draft?: boolean };
 
+type BoardPageParams = { board: string; profile?: string; assignee?: string };
+
 /** Agents are identified by profile name. */
 export type RootStackParamList = {
   Welcome: undefined;
@@ -75,8 +77,15 @@ export type RootStackParamList = {
   // opens the board filtered to that Agent (`assignee` wins over `profile`).
   Kanban: { profile?: string; assignee?: string } | undefined;
   KanbanTask: { taskId: string; board?: string; profile?: string; assignee?: string };
+  NewTask: BoardPageParams & { initialStage: string };
+  BoardManagement: BoardPageParams;
+  BoardForm: BoardPageParams & { editSlug?: string };
+  Stats: BoardPageParams;
+  BoardDiagnostics: BoardPageParams;
+  Orchestration: BoardPageParams;
   // Settings
   Settings: undefined;
+  LockSettings: undefined;
   Server: undefined;
   About: undefined;
   // Navigation and tab bar editing (tab-only)
@@ -95,6 +104,7 @@ export type RootStackParamList = {
   VaultItem: { id?: string; profile?: string; initialKind?: VaultKind } | undefined;
   Managers: { profile?: string } | undefined;
   Providers: undefined;
+  ProviderDetail: { slug: string };
   RateLimits: { profile?: string; provider?: string } | undefined;
   ApiKeys: undefined;
   // 2D Groups & Computer Use

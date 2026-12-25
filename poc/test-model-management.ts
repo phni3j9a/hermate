@@ -50,17 +50,23 @@ assert.deepEqual(partitionProviderModels(provider, { hiddenModels: [], hiddenPro
 // ---------------------------------------------------------------- Phase 4a screen structure
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const providers = read('../src/features/settings/ProvidersScreen.tsx');
+const detail = read('../src/features/settings/ProviderDetailScreen.tsx');
 const manage = read('../src/features/settings/ModelManageScreen.tsx');
 const limits = read('../src/features/settings/RateLimitsScreen.tsx');
 const bars = read('../src/features/rate-limits/bars.tsx');
 const colors = read('../src/features/rate-limits/colors.ts');
 const shared = read('../src/features/rate-limits/UsageLimitsSection.tsx');
 const rateLogic = read('../src/features/rate-limits/logic.ts');
-for (const [name, source] of Object.entries({ providers, manage, limits, bars, colors, shared })) {
+for (const [name, source] of Object.entries({ providers, detail, manage, limits, bars, colors, shared })) {
   assert.doesNotMatch(source, /BotFace|faceOf|face-fill/, `${name}: no decorative faces`);
   assert.doesNotMatch(source, /theme\.yellow|theme\.red/, `${name}: warning colour is theme.warn only`);
 }
-for (const part of ['PageHead', 'PageSlab', 'PageSection', 'SearchField flat']) assert.ok(providers.includes(part), `providers: ${part}`);
+for (const part of ['MockPage', 'PageSection', 'SearchField flat', '接続済み', '追加できる', 'ProviderDetail', 'providerSub']) {
+  assert.ok(providers.includes(part), `providers: ${part}`);
+}
+assert.match(providers, /export type Outcome/);
+assert.match(providers, /export function OutcomeLine/);
+assert.doesNotMatch(providers, /useStepUp|saveProviderKey|disconnectProvider|signOutProvider|openInBrowser|SecretField|SheetConfirm/);
 for (const part of ['PageHead', 'PageSlab', 'PageSection', 'SearchField flat']) assert.ok(manage.includes(part), `model manage: ${part}`);
 for (const part of ['PageHead', 'PageSlab', 'PageSection', 'PillRow', 'Chip', 'BottomSheet', 'プロバイダーを追加', '使用状況はまだありません']) {
   assert.ok(limits.includes(part), `limits: ${part}`);
@@ -77,17 +83,30 @@ assert.match(colors, /remaining < 20 \? theme\.warn/);
 assert.match(shared, /navigation\.navigate\('RateLimits'/);
 assert.match(shared, /CompactBar/);
 
-assert.match(providers, /useStepUp/);
-assert.match(providers, /useProviderOauth/);
-assert.match(providers, /saveProviderKey/);
-assert.match(providers, /disconnectProvider/);
-assert.match(providers, /signOutProvider/);
-assert.match(providers, /openInBrowser/);
-assert.match(providers, /TEST_PROFILE_ONLY/);
-assert.match(providers, /SecretField/);
-assert.match(providers, /SheetConfirm/);
-assert.match(providers, /setDraft\(''\)/);
-assert.match(providers, /setCode\(''\)/);
+for (const part of ['MockPage', 'PageSection', '状態', '接続方法', '使えるモデル', 'API キー', 'ブラウザでサインイン',
+  'コマンドをコピー', '保存して確認', 'キーを入れ替える', '接続を解除', 'サインアウト']) {
+  assert.ok(detail.includes(part), `provider detail: ${part}`);
+}
+assert.match(detail, /useStepUp/);
+assert.match(detail, /useProviderOauth/);
+assert.match(detail, /saveProviderKey/);
+assert.match(detail, /disconnectProvider/);
+assert.match(detail, /signOutProvider/);
+assert.match(detail, /openInBrowser/);
+assert.match(detail, /TEST_PROFILE_ONLY/);
+assert.match(detail, /SecretField/);
+assert.match(detail, /SheetConfirm/);
+assert.match(detail, /setDraft\(''\)/);
+assert.match(detail, /setCode\(''\)/);
+assert.match(detail, /checkKey/);
+assert.match(detail, /secretValueProblem/);
+assert.match(detail, /deviceCodeForClipboard/);
+assert.match(detail, /providerCliCommand/);
+assert.match(detail, /currentAccount/);
+assert.match(detail, /useFocusEffect/);
+assert.match(detail, /cancelOauth/);
+assert.match(detail, /OutcomeLine/);
+assert.doesNotMatch(detail, /fontStyle\('800'\)/);
 assert.doesNotMatch(providers, /fontStyle\('800'\)/);
 
 assert.match(manage, /StarToggle/);

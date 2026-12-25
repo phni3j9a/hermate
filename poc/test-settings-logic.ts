@@ -108,8 +108,10 @@ for (const key of ['settings', 'server', 'about', 'push'] as const) {
   for (const part of ['PageHead', 'PageSlab']) assert.ok(files[key].includes(part), `${key}: ${part}`);
 }
 for (const key of ['settings', 'server', 'push'] as const) assert.ok(files[key].includes('PageSection'), `${key}: PageSection`);
-assert.match(files.settings, /LockSettingsSection/);
-assert.match(files.settings, /BottomSheet/);
+assert.match(files.settings, /navigation\.navigate\('LockSettings'\)/);
+assert.match(files.settings, /lockSummary\(lock\.settings\)/);
+assert.doesNotMatch(files.settings, /LockSettingsSection|BottomSheet/);
+assert.doesNotMatch(files.settings, /サインイン方法|displayUser|authMethod|navigate\('RateLimits'\)/);
 assert.match(files.settings, /pushEnabled && !snap\.demo/);
 assert.match(files.settings, /作業の画面を自動で開く/);
 assert.match(files.settings, /タブバー/);

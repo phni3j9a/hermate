@@ -1,19 +1,18 @@
-// D-Group (#229 Phase 5a): a group conversation on the neutral pale ground. The header pill stacks the members'
-// small faces and opens the group detail; ink bubbles and the ink composer come from ConversationMessages / InputBar,
-// with the recipient pill (@handle / 全員 / 指名しない) parked in the composer's top row. Approval, continue, retry
+// D-Group (#258): a group conversation on the neutral pale ground, with the same header structure as the personal
+// conversation (back at the left, the group's face disc, centred name and sub line, right action), the group detail
+// reached from the face / name / sub line, and the recipient selection in a radio-style bottom sheet (指名しない /
+// 全員 / each member with a face). The composer stays the single bottom dock: ink bubbles and the ink input come
+// from ConversationMessages / InputBar, with the recipient pill parked in its top row. Approval, continue, retry
 // and discard requests are white paper cards. Sending, roster guard, idempotent retry, uploads, search, reading
 // position, draft persistence, live member activity and tool details keep their existing behaviour.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon,
+  BottomSheet,
   ConfirmDialog,
   FieldNote,
-  FloatingPopover,
-  HeaderBack,
-  HeaderCircleButton,
-  ScreenHeader,
   SecondaryButton,
   Spinner,
   Tap,
@@ -36,20 +35,19 @@ import { ToolRow } from '../chat/thread/TurnParts';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
 import { friendlyError, toolTitle } from '../chat/thread/format';
 import { Markdown } from '../chat/thread/Markdown';
-import { AttachMenu, type PopoverAnchor } from '../chat/thread/Attachments';
+import { AttachMenu } from '../chat/thread/Attachments';
 import { FlashNote, InputBar, useComposerDraft, useFlash } from '../chat/thread/InputBar';
 import { InkUserBubble } from '../chat/thread/ConversationMessages';
 import { FindBar } from '../chat/thread/FindBar';
-import { findCountLabel } from '../chat/logic/chat-shell';
+import { chatHeaderLayout, findCountLabel } from '../chat/logic/chat-shell';
 import { deviceIO, discard as discardFile } from '../chat/thread/pickers';
 import type { ToolPart } from '../chat/logic/thread';
 import { Fill } from '../chat/thread/Fill';
-import { Faces, GroupIcon, HeaderPill, LeadChip, MemberFace, SheetRow, useMemberTag } from './group-parts';
-import { actionCardCopy, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
+import { FaceCluster, GroupIcon, LeadChip, MemberFace, RadioRow, useMemberTag } from './group-parts';
+import { actionCardCopy, groupSubtitle, mentionPrefix, recipientTargets, routingSummary, type RecipientTarget } from './group-view';
 import { useRoom } from './use-room';
 
 export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>) {
-  const windowHeight = useWindowDimensions().height;
   const { groupId, profile } = route.params,
     { state, events, error, api, refresh, loaded } = useRoom(groupId, profile);
   const room = state?.room,
@@ -58,14 +56,13 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const chatProfile = profile || (TEST_PROFILE_ONLY ? TEST_PROFILE : 'default');
   const { text, setText, entry } = useDraft(`group:${groupId}`);
   const [to, setTo] = useState(''),
-    [anchor, setAnchor] = useState<PopoverAnchor>(),
     [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false),
     [failure, setFailure] = useState('');
   const [discard, setDiscard] = useState<Extract<Action, { attempt: unknown }> | null>(null);
   const held = useRef({ key: '', id: '', uploads: [] as string[] });
-  const recipient = useRef<React.ComponentRef<typeof View>>(null);
   const { top } = useSafeAreaInsets(), foot = useDockFoot(), keyboard = useKeyboardHeight();
+  const layout = useMemo(() => chatHeaderLayout(top), [top]);
   const dockBottom = keyboard || foot;
   const [dockH, setDockH] = useState(72);
   const [selectedTool, setSelectedTool] = useState<{ row: string; member?: string | null; toolId: string } | null>(null);
@@ -120,7 +117,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     if (!handle) return <GroupIcon name="at-sign" size={big ? 21 : 15} strokeWidth={big ? 2 : 2.2} color={color} />;
     if (handle === 'all') return <GroupIcon name="users" size={big ? 21 : 15} strokeWidth={big ? 2 : 2.2} color={color} />;
     const member = room?.members.find((m) => m.handle === handle);
-    return <MemberFace member={member} size={big ? 46 : 20} box={big ? 36 : 20} />;
+    return <MemberFace member={member} size={big ? 36 : 20} box={big ? 36 : 20} />;
   }
   function targetTitle(target: RecipientTarget) {
     return target.kind === 'member' && target.member ? memberName(target.member) : target.label;
@@ -131,7 +128,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
     const m = target.member;
     return [`@${target.handle}`, tagOf(m), isLead(m, state?.context) && 'リーダー'].filter(Boolean).join(' · ');
   }
-  const composerName = activeTarget.kind === 'member' && activeTarget.member ? memberName(activeTarget.member) : activeTarget.label;
+  const composerName = targetTitle(activeTarget);
   const composerPlaceholder = `${activeTarget.kind === 'none' ? room?.name || 'グループ' : composerName}にメッセージ`;
   /** A 48 dp inv pill (the primary of a qcard); fill2 with fg2 words while it cannot act. */
   function go(label: string, disabled: boolean, onPress: () => void) {
@@ -280,6 +277,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
   const discardName = discard ? (discardTarget ? memberName(discardTarget) : discard.attempt.member_id) : '';
   return (
     <ArtifactHost><View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ flex: 1, marginTop: layout.headerHeight }}>
       <FlatList
         inverted ref={list} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         {...reading.props}
@@ -292,7 +290,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
         }}
         data={items}
         keyExtractor={(i) => i.key}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: dockH + 8 + dockBottom, paddingBottom: top + 72, gap: 16 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: dockH + 8 + dockBottom, paddingBottom: 8, gap: 16 }}
         ListEmptyComponent={
           // a View: the inverted list un-flips its empty component through the element's style prop
           <View style={{ alignItems: 'center', paddingVertical: 24 }}>
@@ -374,6 +372,7 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           );
         }}
       />
+      </View>
       {!keyboard ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: dockBottom + 2, backgroundColor: theme.bg }} /> : null}
       <View pointerEvents="box-none" onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: dockBottom, paddingBottom: keyboard ? 8 : 0,
@@ -407,29 +406,28 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           <View style={{ marginHorizontal: 12, marginTop: 6, marginBottom: 8, borderRadius: 34, backgroundColor: theme.inv }}>
             {room ? (
               <View style={{ paddingTop: 10, paddingBottom: 2, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
-                <View collapsable={false} ref={recipient}>
-                  <Tap
-                    accessibilityLabel={`宛先: ${activeTarget.label}。タップで変更`}
-                    accessibilityState={{ expanded: picker, disabled: busy }}
-                    disabled={busy}
-                    onPress={() => recipient.current?.measureInWindow((x, y, width, height) => { setAnchor({ x, y, width, height }); setPicker(true); })}
-                    style={{
-                      height: 30,
-                      paddingLeft: 10,
-                      paddingRight: 9,
-                      borderRadius: 15,
-                      backgroundColor: theme.dockActive,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 5,
-                      opacity: busy ? 0.5 : 1,
-                    }}
-                  >
-                    <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>{mark(activeTarget.handle, false)}</View>
-                    <Text style={{ fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.invfg }}>{activeTarget.label}</Text>
-                    <AppIcon name="chevron-down" size={14} strokeWidth={2.8} color={theme.invfg} />
-                  </Tap>
-                </View>
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel={`宛先: ${targetTitle(activeTarget)}。タップで変更`}
+                  accessibilityState={{ expanded: picker, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => setPicker(true)}
+                  style={{
+                    height: 30,
+                    paddingLeft: 10,
+                    paddingRight: 9,
+                    borderRadius: 15,
+                    backgroundColor: theme.dockActive,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    opacity: busy ? 0.5 : 1,
+                  }}
+                >
+                  <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>{mark(activeTarget.handle, false)}</View>
+                  <Text style={{ fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.invfg }}>{targetTitle(activeTarget)}</Text>
+                  <AppIcon name="chevron-down" size={14} strokeWidth={2.8} color={theme.invfg} />
+                </Tap>
               </View>
             ) : null}
             <View style={{ marginHorizontal: -12, marginTop: -6, marginBottom: -8 }}>
@@ -456,45 +454,88 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           </View>
         </View>
       </View>
-      <ScreenHeader
-        right={<HeaderCircleButton icon="search" iconSize={21} label={search ? '検索を閉じる' : 'この会話を検索'} onPress={() => search ? closeSearch() : setSearch(true)} />}
-        left={<HeaderBack onPress={search ? closeSearch : navigation.goBack} />}
-        center={
-          <HeaderPill
-            style={{ maxWidth: '72%', paddingLeft: 10, paddingRight: 12 }}
-            label={room?.name || 'グループ'}
+      <View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, height: layout.headerHeight }}>
+        <Tap
+          accessibilityRole="button"
+          accessibilityLabel={search ? '検索を閉じる' : '戻る'}
+          onPress={search ? closeSearch : navigation.goBack}
+          style={{ position: 'absolute', left: 8, top: top + 4, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <AppIcon name="arrow-left" size={26} strokeWidth={2} color={theme.fg} />
+        </Tap>
+        <Tap
+          accessibilityRole="button"
+          accessibilityLabel="グループの詳細を開く"
+          accessibilityState={{ disabled: !room }}
+          disabled={!room}
+          onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
+          style={{ position: 'absolute', left: '50%', marginLeft: -70, top: layout.faceTop, width: 140, height: 70, borderRadius: 35, alignItems: 'center', justifyContent: 'center' }}
+        >
+          {room ? <FaceCluster members={room.members ?? []} size={48} /> : null}
+        </Tap>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.nameTop, left: 22, right: 22, alignItems: 'center' }}>
+          <Tap
+            accessibilityRole="button"
             accessibilityLabel={`${room?.name || 'グループ'}の詳細を開く`}
-            lead={<Faces members={room?.members ?? []} size={26} />}
-            trail={<AppIcon name="chevron-right" size={15} strokeWidth={2.4} color={theme.fg2} />}
+            accessibilityState={{ disabled: !room }}
             disabled={!room}
             onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
-          />
-        }
-      />
+            style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 14, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Text numberOfLines={1} style={{ fontSize: 18, ...fontStyle('800'), lineHeight: 30, color: theme.fg }}>{room?.name || 'グループ'}</Text>
+          </Tap>
+        </View>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: layout.subTop, left: 12, right: 12, alignItems: 'center' }}>
+          <Tap
+            accessibilityRole="button"
+            accessibilityLabel={room ? `${groupSubtitle((room.members ?? []).length)}。グループの詳細を開く` : 'グループチャット'}
+            accessibilityState={{ disabled: !room }}
+            disabled={!room}
+            onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
+            style={{ minHeight: 34, maxWidth: '100%', paddingHorizontal: 12, borderRadius: 17, flexDirection: 'row', alignItems: 'center', gap: 7 }}
+          >
+            <GroupIcon name="users" size={15} strokeWidth={2.2} color={theme.fg2} />
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, ...fontStyle('700'), lineHeight: 20, color: theme.fg2 }}>
+              {room ? groupSubtitle((room.members ?? []).length) : 'グループチャット'}
+            </Text>
+          </Tap>
+        </View>
+        <Tap accessibilityRole="button" accessibilityLabel="メンバー" disabled={!room}
+          onPress={() => navigation.navigate('GroupDetail', { groupId, profile })}
+          style={{ position: 'absolute', right: 8, top: top + 4, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+          <GroupIcon name="users" size={26} strokeWidth={2} color={theme.fg} />
+        </Tap>
+        <Tap
+          accessibilityRole="button"
+          accessibilityLabel={search ? '検索を閉じる' : 'この会話を検索'}
+          accessibilityState={{ expanded: search }}
+          onPress={() => (search ? closeSearch() : setSearch(true))}
+          style={{ position: 'absolute', right: 52, top: top + 4, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <AppIcon name="search" size={24} strokeWidth={2.2} color={theme.fg} />
+        </Tap>
+      </View>
       <ToolDetailSheet tool={selectedTool ? detail ?? lastDetail.current : null} onClose={() => setSelectedTool(null)} />
       <AttachMenu visible={draft.menu} anchor={draft.anchor} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={draft.pick} />
-      <FloatingPopover visible={picker} onClose={() => setPicker(false)} width={272} accessibilityLabel="宛先"
-        anchor={anchor && { ...anchor, height: Math.max(anchor.height, windowHeight - anchor.y) }}>
-        <View style={{ padding: 6 }}>
-          <Text style={{ paddingTop: 8, paddingHorizontal: 10, paddingBottom: 4, ...fontStyle('600'), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>宛先</Text>
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup" style={{ maxHeight: Math.min(windowHeight * 0.6, Math.max(52, (anchor?.y ?? windowHeight) - top - 56)) }}>
-            {targets.map((t) => (
-              <SheetRow
-                key={`${t.kind}:${t.handle}`}
-                lead={mark(t.handle, true)}
-                title={targetTitle(t)}
-                sub={targetSub(t)}
-                checked={activeHandle === t.handle}
-                onPress={() => {
-                  hapticSelection();
-                  setTo(t.handle);
-                  setPicker(false);
-                }}
-              />
-            ))}
-          </ScrollView>
-        </View>
-      </FloatingPopover>
+      <BottomSheet visible={picker} title="回答者を選択" onClose={() => setPicker(false)}>
+        <ScrollView accessibilityRole="radiogroup" accessibilityLabel="回答者" keyboardShouldPersistTaps="handled">
+          {targets.map((t, i) => (
+            <RadioRow
+              key={`${t.kind}:${t.handle}`}
+              first={i === 0}
+              lead={t.kind === 'member' ? mark(t.handle, true) : undefined}
+              title={targetTitle(t)}
+              sub={targetSub(t)}
+              checked={activeHandle === t.handle}
+              onPress={() => {
+                hapticSelection();
+                setTo(t.handle);
+                setPicker(false);
+              }}
+            />
+          ))}
+        </ScrollView>
+      </BottomSheet>
       <ConfirmDialog
         visible={!!discard}
         title={discardName ? `${discardName}の応答を破棄しますか？` : '応答を破棄しますか？'}
