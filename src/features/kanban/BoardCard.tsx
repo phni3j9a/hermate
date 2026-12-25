@@ -139,7 +139,7 @@ export function BoardCardSurface({
 
       {card.progress ? (
         <View style={{ marginTop: 12 }}>
-          <ProgressBeads progress={card.progress} color={beadColor} />
+          <ProgressBeads progress={card.progress} color={beadColor} running={card.stage === 'running'} />
         </View>
       ) : null}
 
@@ -217,7 +217,6 @@ function BoardCardView({
       if (!latest.current.canWrite || latest.current.selecting) return;
       const fingerX = Number.isFinite(event.absoluteX) ? event.absoluteX : event.x;
       const fingerY = Number.isFinite(event.absoluteY) ? event.absoluteY : event.y;
-      hapticSelection();
       const pending: PendingDrag = {
         active: true,
         ready: false,

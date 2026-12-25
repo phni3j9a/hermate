@@ -38,7 +38,7 @@ export function AgentWorldHost({
   const w = width ?? measured.width;
   const h = height ?? measured.height;
   const [picture, setPicture] = useState<SkPicture | null>(null);
-  useEffect(() => () => picture?.dispose(), [picture]);
+  useEffect(() => () => { if (typeof picture?.dispose === 'function') picture.dispose(); }, [picture]);
 
   // Each activation owns a single pending frame. A stopped scene only wakes on invalidation.
   useLayoutEffect(() => {

@@ -16,6 +16,10 @@ import { useTheme } from '../../theme';
 const TAU = Math.PI * 2;
 const GUIDE_POINTS = 96;
 
+function disposeSkia(obj: { dispose?: () => void } | null): void {
+  if (typeof obj?.dispose === 'function') obj.dispose();
+}
+
 export interface StrokeCanvasResult {
   shape: StrokeShape;
   points: readonly StrokePoint[];
@@ -88,7 +92,7 @@ function buildStrokePicture(options: PictureOptions): SkPicture | null {
         for (let i = 1; i < points.length; i++) builder.lineTo(points[i]![0], points[i]![1]);
         const path = builder.detach();
         canvas.drawPath(path, paint);
-        path.dispose();
+        disposeSkia(path);
       }
     } else {
       const m = guide.length;
@@ -119,15 +123,15 @@ function buildStrokePicture(options: PictureOptions): SkPicture | null {
         paint.setAlphaf(guideAlpha);
         canvas.drawPath(path, paint);
         paint.setPathEffect(null);
-        dash.dispose();
-        path.dispose();
+        disposeSkia(dash);
+        disposeSkia(path);
       }
     }
     const picture = recorder.finishRecordingAsPicture();
-    recorder.dispose();
+    disposeSkia(recorder);
     return picture;
   } finally {
-    paint.dispose();
+    disposeSkia(paint);
   }
 }
 
@@ -173,7 +177,7 @@ export function StrokeCanvas({
     }),
     [version, size.w, size.h, outline, guideCenterY, guideRadius, ink, guideInk, guideAlpha, strokeWidth],
   );
-  useEffect(() => () => picture?.dispose(), [picture]);
+  useEffect(() => () => disposeSkia(picture), [picture]);
 
   const finish = useCallback((cancelled: boolean) => {
     if (!activeRef.current) return;

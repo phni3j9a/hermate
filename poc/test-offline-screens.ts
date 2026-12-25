@@ -4,7 +4,7 @@ import { mock } from 'bun:test';
 
 const noop = () => {};
 const zero = () => 0;
-let focus: () => void;
+let focus: () => void, askFocus: () => () => void;
 const slots: any[] = [];
 let cursor = 0;
 function useState(initial: any) {
@@ -15,7 +15,7 @@ function useState(initial: any) {
 const react = await import('react');
 mock.module('@react-navigation/native', () => ({
   useIsFocused: () => true,
-  useFocusEffect: (fn: typeof focus) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
+  useFocusEffect: (fn: typeof focus) => { askFocus = focus as typeof askFocus; focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
 }));
 const { InHub } = await import('../src/navigation/hub-mode');
 let inHub = false;
@@ -24,7 +24,7 @@ mock.module('react', () => ({
   useCallback: (fn: Function) => fn, useMemo: (fn: Function) => fn(),
 }));
 mock.module('react-native', () => ({
-  useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: { absoluteFill: {} }, AccessibilityInfo: {},
+  AppState: { currentState: 'active' }, useWindowDimensions: () => ({ width: 393, fontScale: 1 }), Animated: {}, Easing: {}, StyleSheet: { absoluteFill: {} }, AccessibilityInfo: {},
   View: noop, ScrollView: noop, RefreshControl: noop, Text: noop, TextInput: noop, FlatList: noop, KeyboardAvoidingView: noop, Keyboard: { dismiss: noop }, BackHandler: { addEventListener: () => ({ remove: noop }) },
 }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
@@ -40,6 +40,7 @@ let reconnects = 0, failProfiles = false, failGroups = true;
 let groupRooms: any[] = [], groupDriver: any = null, rosterStatus: any = {}, inboxState: any = { items: [], approvals: [] };
 let botsLocal: any = { folders: [], seen: {}, sessionSeen: {}, collapsed: {} };
 const client = {
+  getSnapshot: () => snap,
   onEvent: () => noop,
   reconnect: async () => { reconnects++; },
   refreshProfiles: async () => {
@@ -48,9 +49,15 @@ const client = {
   },
 };
 mock.module('../src/hermes/client-context', () => ({ useAuthState: () => snap, useHermesClient: () => client, useProfiles: () => snap.profiles }));
-mock.module('../src/features/agent-world/react', () => ({ TeamView: noop }));
+mock.module('../src/features/agent-world/react', () => ({ TeamView: noop, useAgentWorld: () => ({ world: { mates: [] }, invalidate: noop }) }));
+const attempts: { text: string; id: string }[] = [];
+const feedback: string[] = [];
 mock.module('../src/features/groups/group-parts', () => ({
   FaceCluster: noop, GroupIcon: noop, SheetRow: noop, RoomRow: noop, useGroups: () => ({
+    send: async (_: unknown, text: string, id: string) => {
+      attempts.push({ text, id });
+      if (attempts.length === 1) throw Error('send failed');
+    },
     list: async () => { if (failGroups) throw Error('timeout'); return groupRooms; },
     state: async () => ({ driver_status: groupDriver }),
     log: async () => ({ events: [], latest_seq: 0, has_more: false, cursor: 0 }),
@@ -61,11 +68,19 @@ mock.module('../src/config/release', () => ({ pushEnabled: false }));
 mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: noop }));
 mock.module('../src/features/bots/BotMenuSheet', () => ({ BotMenuSheet: noop }));
 mock.module('../src/features/bots/bot-actions', () => ({ guardMessage: (e: unknown) => String(e), useBotActions: () => ({ saveMeta: async () => ({}) }) }));
-mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({ show: noop, node: null }) }));
+mock.module('../src/features/bots/Toast', () => ({ useToast: () => ({ show: (m: string) => feedback.push(m), node: null }) }));
 mock.module('../src/features/bots/bots-store', () => ({
   useBotsLocal: () => botsLocal, useRosterStatus: () => rosterStatus, updateBotsLocal: noop,
 }));
 mock.module('../src/features/notifications/use-inbox', () => ({ useInbox: () => inboxState }));
+let land: (() => void) | undefined;
+mock.module('../src/features/agent-world/use-team-feed', () => ({
+  useTeamFeed: () => ({
+    start: (_id: string, _text: string, _point: unknown, _list: boolean, done: () => void) => { land = done; return true; },
+    cancel: () => { const done = land; land = undefined; done?.(); },
+    lookRef: { current: null }, body: { current: null }, node: null,
+  }),
+}));
 const { BotsScreen } = await import('../src/features/bots/BotsScreen');
 
 function collect(node: any, out: any[] = []): any[] {
@@ -194,7 +209,8 @@ groupDriver = { blocked: true, running: false, working: false, pending_actions: 
 focus!();
 await Bun.sleep(0);
 const teamRoutes: any[] = [];
-const nav = { navigate: (...args: any[]) => teamRoutes.push(args), dispatch: noop };
+let focused = true;
+const nav = { isFocused: () => focused, navigate: (...args: any[]) => teamRoutes.push(args), dispatch: noop };
 let rich = render(nav);
 let team = teamOf(rich);
 assert.equal(team.view, 'ok');
@@ -309,6 +325,35 @@ const groupSheet = byProps(rich, (p) => p.room && typeof p.onDetail === 'functio
 assert.equal(groupSheet.visible, true);
 assert.equal(groupSheet.room.name, 'グループ1');
 groupSheet.onOpen();
+assert.deepEqual(teamRoutes.splice(0), [['Group', { groupId: 'r1' }]]);
+
+// Blurring during a group feed hands it off once, then restores a failed request with its retry id.
+const { requestAsk, isAskOpen } = await import('../src/features/bots/ask-store');
+requestAsk();
+const blurAsk = askFocus!();
+const askDock = () => byProps(render(nav), (p) => p.onSubmit && 'recipientName' in p)[0];
+teamOf(render(nav)).onOpen('group:r1');
+askDock().onChangeText('チームに依頼');
+const send = askDock().onSubmit;
+send(); send();
+assert.equal(attempts.length, 0);
+focused = false;
+blurAsk();
+assert.equal(attempts.length, 1);
+assert.equal(isAskOpen(), false);
+await Bun.sleep(0);
+focused = true;
+askFocus!();
+assert.equal(isAskOpen(), true);
+assert.match(feedback.at(-1)!, /send failed/);
+assert.equal(askDock().value, 'チームに依頼');
+assert.equal(askDock().busy, false);
+askDock().onSubmit();
+askDock().onClose(); // back during the retry flight, then a successful RPC
+await Bun.sleep(0);
+assert.equal(attempts.length, 2);
+assert.deepEqual(attempts[1], attempts[0]);
+assert.equal(isAskOpen(), false);
 assert.deepEqual(teamRoutes.splice(0), [['Group', { groupId: 'r1' }]]);
 
 // MCP manual setup needs no initial read. A valid draft survives reconnect and requires step-up before writing.

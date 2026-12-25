@@ -13,6 +13,7 @@ import {
   AppSwitch, Card, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, PrimaryButton, Spinner, Tap,
   TextButton, useDockPad,
 } from '../../components';
+import { buzz, useReducedMotion } from '../../components/motion';
 import { useHermesClient, useProfiles } from '../../hermes/client-context';
 import type { ConnectionState, ProfileRow } from '../../hermes/transport/client';
 import { clock, findRunForFocus, normalizeRuns, routineKey, WEEK } from '../../hermes/routines/routine-format';
@@ -108,6 +109,7 @@ export function TodayScreen({
   const profiles = useProfiles();
   const nameOf = useBotName();
   const focused = useIsFocused();
+  const reduced = useReducedMotion();
   const compact = height < 700;
 
   const [now, setNow] = useState(() => new Date());
@@ -158,8 +160,10 @@ export function TodayScreen({
 
   const selectIndex = useCallback((idx: number) => {
     const ev = eventsRef.current[idx];
-    if (ev) setSelKey(eventKey(ev));
-  }, []);
+    if (!ev || idx === activeIdx) return;
+    buzz('selection', reduced);
+    setSelKey(eventKey(ev));
+  }, [activeIdx, reduced]);
   // Also covers midnight and editing/deleting the selected schedule while Today is in the background.
   useEffect(() => {
     if (!active) {

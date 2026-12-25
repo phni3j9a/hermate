@@ -58,7 +58,7 @@ export function TaskLiveWorkerCard({
           onAction={onReclaim}
         />
       ) : null}
-      {progress ? <ProgressBeads progress={progress} color={beadColor} /> : null}
+      {progress ? <ProgressBeads progress={progress} color={beadColor} running /> : null}
       {worker ? (
         <Text selectable
           style={{ ...fontStyle('400'), fontSize: 14, lineHeight: 23, color: theme.fg2 }}>

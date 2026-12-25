@@ -2,9 +2,14 @@
 // collapsible folds, the schedule field (preset chips + manual YYYY-MM-DD HH:mm),
 // the priority stepper, the multiline brief field, the warning callout, stage badge
 // and loading spinner.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import Animated, {
+  cancelAnimation, Easing, useAnimatedStyle, useReducedMotion as useInitialReducedMotion, useSharedValue,
+  withRepeat, withTiming,
+} from 'react-native-reanimated';
 import { AppIcon, AppSwitch, BotFace, hapticSelection, PressableRow, Spinner, Tap, type IconName } from '../../components';
+import { useReducedMotion } from '../../components/motion';
 import { useProfiles } from '../../hermes/client-context';
 import type { KanbanWorkflow } from '../../hermes/kanban/types';
 import { stageIcon, stageLabel } from '../../hermes/kanban/workflow';
@@ -14,6 +19,7 @@ import { Field, Note } from '../connectors/parts';
 import {
   formatDateTimeInput, parseDateTimeInput, schedulePresets, stepPriority,
 } from './kanban-logic';
+import { kanbanProgressBeadLayout, kanbanPulseMotion } from './kanban-motion-logic';
 
 /** A profile's display name (falls back to the profile name, then `未割当` when empty). */
 export function useAgentName() {
@@ -60,20 +66,46 @@ export function SectionTitle({ children, style }: { children: string; style?: St
   );
 }
 
-/** Up to twelve beads; the last one stays empty until every child has finished. */
-export function ProgressBeads({ progress, color }: { progress: { done: number; total: number }; color: string }) {
+/** Up to twelve beads; the last one stays empty until every child has finished. Only a running task's
+ *  current bead pulses (1.3 s cycle); reduced motion keeps that bead still at full opacity. */
+export function ProgressBeads({ progress, color, running = false }: {
+  progress: { done: number; total: number }; color: string; running?: boolean;
+}) {
   const { theme } = useTheme();
   const { done, total } = progress;
-  if (!(total > 0)) return null;
-  const count = Math.min(total, 12);
-  const filled = done >= total ? count : Math.min(count - 1, Math.ceil(done * count / total));
+  const layout = kanbanProgressBeadLayout(progress, running);
+  if (!(layout.count > 0)) return null;
   return (
     <View accessible accessibilityLabel={`進捗 ${done}/${total}`} style={{ flexDirection: 'row', gap: 5 }}>
-      {Array.from({ length: count }, (_, i) => (
-        <View key={i} style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: i < filled ? color : theme.fill }} />
+      {Array.from({ length: layout.count }, (_, i) => (
+        <View key={i} style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: theme.fill, overflow: 'hidden' }}>
+          {i < layout.filled ? <View style={{ width: '100%', height: '100%', backgroundColor: color }} /> : null}
+          {i === layout.current ? <CurrentBeadFill color={color} /> : null}
+        </View>
       ))}
     </View>
   );
+}
+
+function CurrentBeadFill({ color }: { color: string }) {
+  const reduced = useReducedMotion(useInitialReducedMotion());
+  const pulse = useSharedValue(1);
+  const motion = kanbanPulseMotion(reduced);
+  useEffect(() => {
+    if (motion.stepMs <= 0) {
+      pulse.value = motion.minOpacity;
+      return;
+    }
+    pulse.value = withRepeat(
+      withTiming(motion.minOpacity, { duration: motion.stepMs, easing: Easing.inOut(Easing.ease) }),
+      motion.repeat,
+      motion.reverse,
+    );
+    return () => cancelAnimation(pulse);
+  }, [pulse, motion.stepMs, motion.minOpacity, motion.repeat, motion.reverse]);
+  const animated = useAnimatedStyle(() => ({ opacity: pulse.value }));
+  const width = `${motion.fill * 100}%` as `${number}%`;
+  return <Animated.View style={[{ width, height: '100%', backgroundColor: color }, animated]} />;
 }
 
 /** A section heading on a paper slab (mock .sh): 18 / 700 with an optional summary and mini action. */

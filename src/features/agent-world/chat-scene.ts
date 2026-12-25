@@ -2,6 +2,7 @@
 // conversation and its eyes move to the header anchor (mock chat.js openChat / chat.tick). Pure TS so tests can
 // drive the shared world without Skia or React Native.
 import { clamp } from './constants';
+import type { Point } from './types';
 import type { AgentWorld, WorldScene } from './world';
 
 export interface ChatComposerCue {
@@ -9,13 +10,25 @@ export interface ChatComposerCue {
   dictating?: boolean;
   /** Current composer text length; the eyes glance along the typed line. */
   caret?: number;
+  /** Approval hold progress 0..1 (mock askCard `v`); drives wide.t = hold * 1.4 in real time. */
+  approvalHold?: number;
+  /** Window point near the newest streamed reply text (mock speak `speakTo`). */
+  reply?: Point | null;
+  /** Window point of the pending approval paper card. */
+  approval?: Point | null;
+  /** Window point the Mate follows while eating a card (mock eat `speakTo`). */
+  eat?: Point | null;
 }
+
+/** Boing amplitude when a 105 dp pull-down closes the conversation (mock closeChat `m.boing(200)`). */
+export const CHAT_CLOSE_BOING = 200;
 
 /**
  * World scene for BotChat. While active it keeps the selected Mate expanded to `expansion` (the header swipe
  * pulls it back toward 0.3) and hides the others by shrinking their radius in place — they keep their Team x/y
  * so they can grow back where they were when the conversation closes. The selected Mate's eyes follow the
- * composer (typed line, dictation wave) and widen during dictation.
+ * streaming reply, the approval card, a touch (world.ptr), the composer line or dictation, and widen during
+ * dictation / hold-to-allow / eating.
  */
 export class ChatScene implements WorldScene {
   target: string | null = null;
@@ -54,13 +67,26 @@ export class ChatScene implements WorldScene {
     return this;
   }
 
+  /** Header pull-down close: squash the body once and collapse it back to its Team size. */
+  close(world: AgentWorld, amp = CHAT_CLOSE_BOING): void {
+    const target = this.target ? world.mates.find((m) => m.id === this.target) : null;
+    if (!target) return;
+    target.boing(amp, world.reducedMotion);
+    target.e.t = 0;
+  }
+
   /** Put the Team world back the way it was before the conversation opened (positions and radii grow back). */
   leave(world: AgentWorld): void {
     if (this.priorAway) for (const m of world.mates) if (this.priorAway.has(m.id)) m.away = this.priorAway.get(m.id)!;
     if (this.priorZ) for (const m of world.mates) if (this.priorZ.has(m.id)) m.z = this.priorZ.get(m.id)!;
     if (this.priorRT) for (const m of world.mates) if (this.priorRT.has(m.id)) m.R.t = this.priorRT.get(m.id)!;
     const target = this.target ? world.mates.find((m) => m.id === this.target) : null;
-    if (target) { target.e.t = 0; target.wide.t = 0; target.look = null; }
+    if (target) {
+      target.e.t = 0;
+      target.wide.t = 0;
+      target.look = null;
+      target.mouth.t = 0;
+    }
     for (const m of world.mates) m.e.t = 0;
     this.priorAway = null;
     this.priorZ = null;
@@ -82,15 +108,40 @@ export class ChatScene implements WorldScene {
     target.z = 9;
     target.e.t = this.expansion;
     target.R.t = 24;
-    const { focused, dictating, caret = 0 } = this.cue;
-    if (dictating) {
+
+    const { focused, dictating, caret = 0, approvalHold, reply, approval, eat } = this.cue;
+    const hold = clamp(Number.isFinite(approvalHold) ? approvalHold! : 0, 0, 1);
+    const sincePtr = world.t - world.ptr.t;
+    const ptrRecent = sincePtr <= 1.4;
+    const eating = eat ?? null;
+
+    // Gaze priority mirrors the mock: eating card → streamed reply → approval card → dictation → typing line
+    // (only once the last touch is older than .5 s) → recent touch pointer.
+    if (eating) {
+      target.look = { x: eating.x, y: eating.y };
+    } else if (reply) {
+      target.look = { x: reply.x, y: reply.y };
+    } else if (approval) {
+      target.look = { x: approval.x, y: approval.y };
+    } else if (dictating) {
       target.look = { x: world.W / 2 + Math.sin(world.t * 3) * 40, y: world.H - 40 };
-      target.wide.t = 0.9;
-    } else if (focused) {
+    } else if (focused && sincePtr > 0.5) {
       target.look = { x: 80 + (Math.max(0, Math.floor(caret)) % 17) * 15, y: world.H - 44 };
-      target.wide.t = 0.5;
+    } else if (ptrRecent) {
+      target.look = { x: world.ptr.x, y: world.ptr.y };
     } else {
       target.look = null;
+    }
+
+    if (eating) {
+      target.wide.t = 1;
+    } else if (hold > 0) {
+      target.wide.t = hold * 1.4;
+    } else if (dictating) {
+      target.wide.t = 0.9;
+    } else if (focused) {
+      target.wide.t = 0.5;
+    } else {
       target.wide.t = 0;
     }
   }

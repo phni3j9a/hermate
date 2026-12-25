@@ -238,7 +238,7 @@ function recordPicture(scene: MoonScene): SkPicture {
   }
 
   const picture = recorder.finishRecordingAsPicture();
-  recorder.dispose();
+  if (typeof recorder?.dispose === 'function') recorder.dispose();
   return picture;
 }
 
@@ -252,7 +252,7 @@ export function MoonRing({
   const reduced = useReducedMotion();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [picture, setPicture] = useState<SkPicture | null>(null);
-  useEffect(() => () => picture?.dispose(), [picture]);
+  useEffect(() => () => { if (typeof picture?.dispose === 'function') picture.dispose(); }, [picture]);
 
   const state = useRef<RingState>({
     rot: initialHour, v: 0, goal: null, dragging: false, programmatic: false,

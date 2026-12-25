@@ -318,14 +318,14 @@ export function KanbanScreen({ navigation, route }: Props) {
     }
   };
 
-  const handleDropTask = (task: KanbanTask, plan: BoardDropPlan) => {
+  const handleDropTask = (task: KanbanTask, plan: BoardDropPlan): boolean => {
     // A live refresh may change the workflow or the card between lift and drop.
     const current = visibleTasks.find((t) => t.id === task.id);
     const latest = boardDropPlan(current, plan.column, workflow);
     if (!canWrite || !current || current.status !== task.status || !latest.enabled
       || latest.targets.length !== plan.targets.length || latest.targets.some((target) => !plan.targets.includes(target))) {
       toast.show('タスクの状態が変わりました。移動先を選び直してください。');
-      return;
+      return false;
     }
     if (latest.immediateTarget) {
       void handleMove(current, { status: latest.immediateTarget })
@@ -333,6 +333,7 @@ export function KanbanScreen({ navigation, route }: Props) {
     } else {
       setMoveSheet({ id: task.id, targets: latest.targets, initialTarget: latest.inputTarget ?? undefined });
     }
+    return true;
   };
 
   // ---------------------------------------------------------------- board management

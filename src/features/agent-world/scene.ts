@@ -6,6 +6,7 @@ import { hitTest, jostle, toward, type HeldMate } from './jostle';
 import type { AgentWorld } from './world';
 import type { Mate } from './mate';
 import type { Point, Region } from './types';
+import type { FeedLookSource } from './team-feed';
 
 export interface TeamSceneOptions {
   region: Region | (() => Region);
@@ -33,6 +34,8 @@ export class TeamScene {
   /** When set, bodies walk to the list rows instead of jostling in the team region. */
   rows: RowTargets | null = null;
   rowsSettled = true;
+  /** Ask feed flight: the target Mate watches the flying pill instead of the Ask dock. */
+  feedLook: FeedLookSource | null = null;
   private ready = false;
   private wasStill = false;
   private count = -1;
@@ -141,9 +144,11 @@ export class TeamScene {
     else world.press.t = 1;
 
     const view = world.view, drag = this.drag;
+    const flying = asking ? this.feedLook?.current ?? null : null;
     for (const m of shown) {
       let look: Point | null = null;
-      if (asking) look = { x: world.W * 0.4, y: world.H - 40 };
+      if (asking && flying?.id === m.id) look = { x: flying.x, y: flying.y };
+      else if (asking) look = { x: world.W * 0.4, y: world.H - 40 };
       else if (drag?.moved && drag.m !== m) look = { x: drag.x, y: drag.y };
       else if (view === 'loading') {
         look = { x: world.W / 2 + (still ? 0 : Math.sin(world.t * 2.2) * 200), y: region.y0 };
@@ -162,6 +167,7 @@ export class TeamScene {
     const many = shown.length > 9;
     for (const m of shown) {
       const layout = labelLayout(m, { view, asking, picked, many });
+      if (flying?.id === m.id) layout.opacity = 0;
       this.layouts.set(m, layout);
       m.eyeUp.t = layout.eyeUp;
       m.crewUp = layout.crewUp;

@@ -8,11 +8,13 @@ import {
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, {
-  Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withSpring, withTiming,
+  Easing, ReduceMotion, useAnimatedStyle, useReducedMotion as useInitialReducedMotion, useSharedValue,
+  withSpring, withTiming,
 } from 'react-native-reanimated';
 import {
-  AppIcon, SPRING_SNAPPY, Tap, hapticSelection,
+  AppIcon, SPRING_SNAPPY, Tap,
 } from '../../components';
+import { buzz, useReducedMotion } from '../../components/motion';
 import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { useTabReplacement } from '../../navigation/hub-mode';
 import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
@@ -25,6 +27,7 @@ import {
   boardColumnWidthFor, boardDropBandGeometry, boardDropPlans, boardDropSummary, dropColumnIndexAt,
   type BoardCardModel, type BoardColumnId, type BoardColumnModel, type BoardDropPlan, type BoardDropPlans,
 } from './kanban-board-logic';
+import { KANBAN_DRAG_BUZZ, kanbanDropMotion } from './kanban-motion-logic';
 
 export interface BoardChip {
   key: string;
@@ -56,7 +59,8 @@ export interface KanbanBoardProps {
   onOpenTask: (task: KanbanTask) => void;
   onOpenMove: (task: KanbanTask) => void;
   onToggleSelect: (id: string) => void;
-  onDropTask: (task: KanbanTask, plan: BoardDropPlan) => void;
+  /** Return `false` when live revalidation rejects the drop, so the ghost returns instead of dropping. */
+  onDropTask: (task: KanbanTask, plan: BoardDropPlan) => boolean;
   onRefuseDrop: (message: string) => void;
   staleTaskIds?: ReadonlySet<string>;
 }
@@ -80,6 +84,7 @@ export function KanbanBoard({
   onDropTask, onRefuseDrop, staleTaskIds,
 }: KanbanBoardProps) {
   const { theme } = useTheme();
+  const reduced = useReducedMotion(useInitialReducedMotion());
   const window = useWindowDimensions();
   const rootRef = useRef<React.ComponentRef<typeof View>>(null);
   const rootOriginRef = useRef({ x: 0, y: 0 });
@@ -212,13 +217,14 @@ export function KanbanBoard({
 
   const ghostX = useSharedValue(0);
   const ghostY = useSharedValue(0);
+  const ghostDropY = useSharedValue(0);
   const ghostScale = useSharedValue(1.03);
   const ghostOpacity = useSharedValue(0);
   const ghostStyle = useAnimatedStyle(() => ({
     opacity: ghostOpacity.value,
     transform: [
       { translateX: ghostX.value },
-      { translateY: ghostY.value },
+      { translateY: ghostY.value + ghostDropY.value },
       { scale: ghostScale.value },
     ],
   }));
@@ -235,7 +241,7 @@ export function KanbanBoard({
     }, delayMs);
   }, []);
 
-  const updateDragPosition = useCallback((fingerX: number, fingerY: number, state: DragState) => {
+  const updateDragPosition = useCallback((fingerX: number, fingerY: number, state: DragState, silent = false) => {
     const { width, height } = rootSizeRef.current;
     const geometry = boardDropBandGeometry(width, height, bottomOffsetRef.current);
     const index = dropColumnIndexAt(fingerX, fingerY, geometry);
@@ -243,7 +249,7 @@ export function KanbanBoard({
     if (index !== hoverIndexRef.current) {
       hoverIndexRef.current = index;
       setHoverIndex(index);
-      if (index >= 0) hapticSelection();
+      if (index >= 0 && !silent) buzz(KANBAN_DRAG_BUZZ.boundary, reduced);
     }
     ghostX.value = fingerX - state.grabX;
     ghostY.value = fingerY - state.grabY - (over ? 80 : 0);
@@ -251,7 +257,7 @@ export function KanbanBoard({
       overBandRef.current = over;
       ghostScale.value = withSpring(over ? 0.46 : 1.03, SPRING_SNAPPY);
     }
-  }, [ghostScale, ghostX, ghostY]);
+  }, [ghostScale, ghostX, ghostY, reduced]);
 
   const startDrag = useCallback((card: BoardCardModel, info: CardDragStartInfo) => {
     if (dragRef.current) return;
@@ -281,11 +287,13 @@ export function KanbanBoard({
     setHoverIndex(-1);
     ghostX.value = originX;
     ghostY.value = originY;
+    ghostDropY.value = 0;
     ghostScale.value = 1.03;
     ghostOpacity.value = 1;
+    buzz(KANBAN_DRAG_BUZZ.lift, reduced);
     measureRootOrigin();
-    updateDragPosition(info.fingerX - origin.x, info.fingerY - origin.y, state);
-  }, [ghostOpacity, ghostScale, ghostX, ghostY, measureRootOrigin, updateDragPosition]);
+    updateDragPosition(info.fingerX - origin.x, info.fingerY - origin.y, state, true);
+  }, [ghostDropY, ghostOpacity, ghostScale, ghostX, ghostY, measureRootOrigin, reduced, updateDragPosition]);
 
   const moveDrag = useCallback((fingerX: number, fingerY: number) => {
     const state = dragRef.current;
@@ -297,9 +305,10 @@ export function KanbanBoard({
   const returnGhost = useCallback((state: DragState) => {
     ghostX.value = withSpring(state.originX, SPRING_SNAPPY);
     ghostY.value = withSpring(state.originY, SPRING_SNAPPY);
+    ghostDropY.value = withSpring(0, SPRING_SNAPPY);
     ghostScale.value = withSpring(1, SPRING_SNAPPY);
     ghostOpacity.value = withTiming(0, { duration: 180, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.System });
-  }, [ghostOpacity, ghostScale, ghostX, ghostY]);
+  }, [ghostDropY, ghostOpacity, ghostScale, ghostX, ghostY]);
 
   const endDrag = useCallback((task: KanbanTask, fingerX: number, fingerY: number, canceled: boolean) => {
     const state = dragRef.current;
@@ -318,16 +327,35 @@ export function KanbanBoard({
 
     if (!canceled && plan) {
       if (plan.enabled) {
-        ghostOpacity.value = withTiming(0, { duration: 140, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.System });
-        scheduleDragClear(160);
-        dropTaskRef.current(state.task, plan);
+        if (!dropTaskRef.current(state.task, plan)) {
+          returnGhost(state);
+          scheduleDragClear(reduced ? 0 : 220);
+          return;
+        }
+        buzz(KANBAN_DRAG_BUZZ.drop, reduced);
+        const motion = kanbanDropMotion(reduced);
+        if (motion.durationMs <= 0) {
+          ghostOpacity.value = motion.opacity;
+          ghostScale.value = motion.scale;
+          ghostDropY.value = motion.translateY;
+        } else {
+          const timing = {
+            duration: motion.durationMs,
+            easing: Easing.bezier(0.42, 0, 1, 1),
+            reduceMotion: ReduceMotion.System,
+          };
+          ghostOpacity.value = withTiming(motion.opacity, timing);
+          ghostScale.value = withTiming(motion.scale, timing);
+          ghostDropY.value = withTiming(motion.translateY, timing);
+        }
+        scheduleDragClear(reduced ? 0 : motion.durationMs + 20);
         return;
       }
       refuseRef.current(plan.reason ?? 'この列には移動できません');
     }
     returnGhost(state);
-    scheduleDragClear(220);
-  }, [ghostOpacity, returnGhost, scheduleDragClear]);
+    scheduleDragClear(reduced ? 0 : 220);
+  }, [ghostDropY, ghostOpacity, ghostScale, reduced, returnGhost, scheduleDragClear]);
 
   // Removing a card during live sync also removes its gesture handler.
   useEffect(() => {

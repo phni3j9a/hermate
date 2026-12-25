@@ -241,6 +241,6 @@ export function renderWorldPicture(
   const order = world.mates.slice().sort((a, b) => (a.z - b.z) || (a.e.x - b.e.x));
   for (const m of order) drawMate(canvas, m, world, photos, paint);
   const picture = recorder.finishRecordingAsPicture();
-  recorder.dispose();
+  if (typeof recorder?.dispose === 'function') recorder.dispose();
   return picture;
 }
