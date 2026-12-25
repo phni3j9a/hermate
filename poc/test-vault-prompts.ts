@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HermesClient } from '../src/hermes/transport/client';
+import type { OpenRequestEntry } from '../src/hermes/vendor/gateway-contract.generated';
 import type { ServerRequest } from '../src/hermes/vendor/json-rpc-channel';
 import {
   attachVaultPrompts, VaultPromptStore, vaultPromptAnswer,
@@ -224,7 +225,7 @@ function watch(store: VaultPromptStore, profile = 'default') {
   }
 }
 
-// ---------------------------------------------------------------- open_requests replay during resume attaches by runtime session id
+// ---------------------------------------------------------------- open_requests replay during resume needs snapshot confirmation
 {
   const store = new VaultPromptStore(), viewer = {};
   store.registerViewer(viewer, 'default');
@@ -234,13 +235,13 @@ function watch(store: VaultPromptStore, profile = 'default') {
   assert.equal(store.handleRequest(replay.request), true);
   assert.equal(store.getSnapshot().prompts.length, 0, 'parked until the resume names the live runtime id');
   assert.deepEqual(replay.sent, []);
-  attach.resolve('rt-1');
+  attach.resolve('rt-1', [{ id: 'srq-replay', method: 'vault.save_login', params: SAVE('rt-1') }]);
   assert.equal(store.getSnapshot().prompts.length, 1);
   assert.equal(store.getSnapshot().prompts[0].sessionId, 'rt-1');
   assert.equal(store.respond('srq-replay', viewer, JSON.stringify({ identifier: 'me', password: 'pw' })), 'sent');
   assert.deepEqual(replay.sent, [{ kind: 'result', payload: { value: JSON.stringify({ identifier: 'me', password: 'pw' }) } }]);
 
-  // resolving another session declines the parked request (belongs to a session this chat is not showing)
+  // resolving another session leaves an unconfirmed replay hidden and undeclined
   const other = new VaultPromptStore(), v2 = {};
   other.registerViewer(v2, 'default');
   other.updateViewer(v2, { sessionId: null, focused: true, writable: true });
@@ -249,9 +250,9 @@ function watch(store: VaultPromptStore, profile = 'default') {
   assert.equal(other.handleRequest(wrong.request), true);
   wrongAttach.resolve('rt-y');
   assert.equal(other.getSnapshot().prompts.length, 0);
-  assert.deepEqual(wrong.sent.map((f) => f.kind), ['decline']);
+  assert.deepEqual(wrong.sent, [], 'an unconfirmed replay is never declined for another session');
 
-  // a canceled/failed attach declines parked requests; parked requests also expire
+  // a canceled/failed attach leaves parked replays unreplied; unconfirmed replays also expire silently
   const failed = new VaultPromptStore(), v3 = {};
   failed.registerViewer(v3, 'default');
   failed.updateViewer(v3, { sessionId: null, focused: true, writable: true });
@@ -259,7 +260,7 @@ function watch(store: VaultPromptStore, profile = 'default') {
   const stale = makeRequest('srq-failed', 'vault.code', CODE('rt-z'), { replayed: true });
   failed.handleRequest(stale.request);
   failedAttach.cancel();
-  assert.deepEqual(stale.sent.map((f) => f.kind), ['decline']);
+  assert.deepEqual(stale.sent, []);
   assert.equal(failed.getSnapshot().prompts.length, 0);
 
   const short = new VaultPromptStore({ parkedTimeoutMs: 20 }), v4 = {};
@@ -269,10 +270,10 @@ function watch(store: VaultPromptStore, profile = 'default') {
   const timed = makeRequest('srq-park-timeout', 'vault.code', CODE('rt-slow'), { replayed: true });
   short.handleRequest(timed.request);
   await Bun.sleep(60);
-  assert.deepEqual(timed.sent.map((f) => f.kind), ['decline']);
+  assert.deepEqual(timed.sent, [], 'an unconfirmed replay expires without a decline');
   hanging.cancel();
 
-  // blur while the resume is in flight: the parked prompt is declined, not shown
+  // blur while the resume is in flight: a confirmed replay abstains (decline) without showing
   const blurredStore = new VaultPromptStore(), v5 = {};
   blurredStore.registerViewer(v5, 'default');
   blurredStore.updateViewer(v5, { sessionId: null, focused: true, writable: true });
@@ -280,30 +281,150 @@ function watch(store: VaultPromptStore, profile = 'default') {
   const hidden = makeRequest('srq-hidden', 'vault.code', CODE('rt-b'), { replayed: true });
   blurredStore.handleRequest(hidden.request);
   blurredStore.updateViewer(v5, { focused: false });
-  blurredAttach.resolve('rt-b');
+  blurredAttach.resolve('rt-b', [{ id: 'srq-hidden', method: 'vault.code', params: CODE('rt-b') }]);
   assert.equal(blurredStore.getSnapshot().prompts.length, 0);
   assert.deepEqual(hidden.sent.map((f) => f.kind), ['decline']);
+
+  // blur before the resume confirms the request id must not decline it
+  const blurredUnconfirmed = new VaultPromptStore(), v6 = {};
+  blurredUnconfirmed.registerViewer(v6, 'default');
+  blurredUnconfirmed.updateViewer(v6, { sessionId: null, focused: true, writable: true });
+  const blurredUnconfirmedAttach = blurredUnconfirmed.beginAttach(v6);
+  const unconfirmedHidden = makeRequest('srq-hidden-unconfirmed', 'vault.code', CODE('rt-c'), { replayed: true });
+  blurredUnconfirmed.handleRequest(unconfirmedHidden.request);
+  blurredUnconfirmed.updateViewer(v6, { focused: false });
+  blurredUnconfirmedAttach.resolve('rt-c', [{ id: 'srq-other', method: 'vault.code', params: CODE('rt-c') }]);
+  assert.equal(blurredUnconfirmed.getSnapshot().prompts.length, 0);
+  assert.deepEqual(unconfirmedHidden.sent, []);
 }
 
-// ---------------------------------------------------------------- disconnect clears; reconnect replay answers once
+// ---------------------------------------------------------------- disconnect invalidates the old subscription; reconnect replays wait for resume confirmation
 {
   const store = new VaultPromptStore(), viewer = watch(store);
   const first = makeRequest('srq-disc', 'vault.unlock_prompt', UNLOCK());
   assert.equal(store.handleRequest(first.request), true);
+  assert.equal(store.getSnapshot().prompts.length, 1);
   store.onDisconnected();
   assert.equal(store.getSnapshot().prompts.length, 0);
   assert.deepEqual(first.sent, [], 'no answer while disconnected');
-  const replayed = makeRequest('srq-disc', 'vault.unlock_prompt', UNLOCK(), { replayed: true });
-  assert.equal(store.handleRequest(replayed.request), true);
-  assert.equal(store.getSnapshot().prompts.length, 1, 'still-open request returns after reconnect');
+
+  // Actual reconnect order: session.events.since forwards open_requests (replayed) before any session.resume.
+  const early = makeRequest('srq-disc', 'vault.unlock_prompt', UNLOCK(), { replayed: true });
+  assert.equal(store.handleRequest(early.request), true);
+  assert.equal(store.getSnapshot().prompts.length, 0, 'early replay is not displayed before resume confirms it');
+  assert.equal(store.respond('srq-disc', viewer, 'master-pass-1'), 'gone');
+  assert.equal(store.cancel('srq-disc', viewer), 'gone');
+  assert.deepEqual(early.sent, [], 'no answer or decline is sent before confirmation');
+
+  // A focus/rerender carrying the retained viewer session id must not rebind the invalidated subscription.
+  store.updateViewer(viewer, { focused: false });
+  store.updateViewer(viewer, { focused: true });
+  assert.equal(store.getSnapshot().prompts.length, 0);
+  assert.deepEqual(early.sent, []);
+
+  // Wrong runtime session id (even listing the request id) is unconfirmed.
+  const wrongSession = store.beginAttach(viewer);
+  wrongSession.resolve('rt-other', [{ id: 'srq-disc', method: 'vault.unlock_prompt', params: UNLOCK('rt-other') }]);
+  assert.equal(store.getSnapshot().prompts.length, 0);
+  assert.equal(store.respond('srq-disc', viewer, 'master-pass-1'), 'gone');
+  assert.deepEqual(early.sent, []);
+
+  // Matching runtime session id but a different open_requests id is still unconfirmed.
+  const wrongId = store.beginAttach(viewer);
+  wrongId.resolve('s1', [{ id: 'srq-other', method: 'vault.unlock_prompt', params: UNLOCK('s1') }]);
+  assert.equal(store.getSnapshot().prompts.length, 0);
+  assert.equal(store.cancel('srq-disc', viewer), 'gone');
+  assert.deepEqual(early.sent, []);
+
+  // Resume's own open_requests delivery arrives before resolve; both session id and request id confirm it.
+  const confirmed = store.beginAttach(viewer);
+  const resumeReplay = makeRequest('srq-disc', 'vault.unlock_prompt', UNLOCK(), { replayed: true });
+  assert.equal(store.handleRequest(resumeReplay.request), true, 'real open_requests delivered before resume resolves');
+  assert.equal(store.getSnapshot().prompts.length, 0);
+  assert.deepEqual(early.sent, []);
+  confirmed.resolve('s1', [{ id: 'srq-disc', method: 'vault.unlock_prompt', params: UNLOCK('s1') }]);
+  assert.equal(store.getSnapshot().prompts.length, 1, 'confirmed session id + open_requests id shows the prompt');
   assert.equal(store.respond('srq-disc', viewer, 'master-pass-1'), 'sent');
-  assert.deepEqual(replayed.sent, [{ kind: 'result', payload: { value: 'master-pass-1' } }]);
-  // an already answered request stays resolved across a reconnect
+  assert.deepEqual(resumeReplay.sent, [{ kind: 'result', payload: { value: 'master-pass-1' } }]);
+  assert.deepEqual(early.sent, [], 'only the live/confirmed request binding answers');
+
+  // An already answered request stays resolved across a reconnect.
   store.onDisconnected();
   const resolvedReplay = makeRequest('srq-disc', 'vault.unlock_prompt', UNLOCK(), { replayed: true });
   assert.equal(store.handleRequest(resolvedReplay.request), true);
   assert.equal(store.getSnapshot().prompts.length, 0);
   assert.deepEqual(resolvedReplay.sent, []);
+
+  // Replay delivered while resume is in flight waits; confirmed id then accepts an exact user cancel {value:''}.
+  const during = new VaultPromptStore(), duringViewer = watch(during);
+  during.onDisconnected();
+  const inFlight = during.beginAttach(duringViewer);
+  const duringReplay = makeRequest('srq-during', 'vault.code', CODE('s1'), { replayed: true });
+  assert.equal(during.handleRequest(duringReplay.request), true);
+  assert.equal(during.getSnapshot().prompts.length, 0);
+  assert.deepEqual(duringReplay.sent, []);
+  inFlight.resolve('s1', [{ id: 'srq-during', method: 'vault.code', params: CODE('s1') }]);
+  assert.equal(during.getSnapshot().prompts.length, 1);
+  assert.equal(during.cancel('srq-during', duringViewer), 'sent');
+  assert.deepEqual(duringReplay.sent, [{ kind: 'result', payload: { value: '' } }], 'confirmed replay cancel sends empty string');
+  assert.equal(during.getSnapshot().prompts.length, 0);
+  const lateCancelReplay = makeRequest('srq-during', 'vault.code', CODE('s1'), { replayed: true });
+  assert.equal(during.handleRequest(lateCancelReplay.request), true);
+  assert.equal(during.getSnapshot().prompts.length, 0, 'a cancelled replay is not revived');
+  assert.deepEqual(lateCancelReplay.sent, []);
+
+  // A replay arriving after resume is shown only when that resume snapshot confirmed its id.
+  const after = new VaultPromptStore(), afterViewer = watch(after);
+  after.onDisconnected();
+  const afterAttach = after.beginAttach(afterViewer);
+  afterAttach.resolve('s1', [{ id: 'srq-after', method: 'vault.save_login', params: SAVE('s1') }]);
+  const lateReplay = makeRequest('srq-after', 'vault.save_login', SAVE('s1'), { replayed: true });
+  assert.equal(after.handleRequest(lateReplay.request), true);
+  assert.equal(after.getSnapshot().prompts.length, 1, 'a replay after resume uses the confirmed id');
+  assert.equal(after.cancel('srq-after', afterViewer), 'sent');
+  assert.deepEqual(lateReplay.sent, [{ kind: 'result', payload: { value: '' } }]);
+
+  const stray = new VaultPromptStore(), strayViewer = watch(stray);
+  stray.onDisconnected();
+  const strayAttach = stray.beginAttach(strayViewer);
+  strayAttach.resolve('s1', [{ id: 'srq-confirmed-other', method: 'vault.code', params: CODE('s1') }]);
+  const strayReplay = makeRequest('srq-stray', 'vault.code', CODE('s1'), { replayed: true });
+  assert.equal(stray.handleRequest(strayReplay.request), true);
+  assert.equal(stray.getSnapshot().prompts.length, 0);
+  assert.equal(stray.cancel('srq-stray', strayViewer), 'gone');
+  assert.deepEqual(strayReplay.sent, [], 'an unconfirmed replay after resume sends no answer or decline');
+}
+
+// ---------------------------------------------------------------- live prompts still show/follow resume racing before the snapshot
+{
+  const store = new VaultPromptStore(), viewer = watch(store);
+  store.onDisconnected();
+  const beforeAttach = makeRequest('srq-live-before-attach', 'vault.unlock_prompt', UNLOCK());
+  assert.equal(store.handleRequest(beforeAttach.request), false, 'the previous socket cannot grant a new subscription');
+  assert.equal(store.getSnapshot().prompts.length, 0);
+  assert.equal(store.respond('srq-live-before-attach', viewer, 'stale'), 'gone');
+  assert.deepEqual(beforeAttach.sent, []);
+  const attach = store.beginAttach(viewer);
+  const live = makeRequest('srq-live-race', 'vault.unlock_prompt', UNLOCK());
+  assert.equal(store.handleRequest(live.request), true);
+  assert.equal(store.getSnapshot().prompts.length, 0, 'a live race waits for the runtime session');
+  attach.resolve('s1', []);
+  assert.equal(store.getSnapshot().prompts.length, 1, 'live races need no replay id');
+  assert.equal(store.respond('srq-live-race', viewer, 'master'), 'sent');
+  assert.deepEqual(live.sent, [{ kind: 'result', payload: { value: 'master' } }]);
+  attach.cancel();
+
+  const fresh = new VaultPromptStore(), freshViewer = {};
+  fresh.registerViewer(freshViewer, 'default');
+  fresh.updateViewer(freshViewer, { sessionId: null, focused: true, writable: true });
+  const freshAttach = fresh.beginAttach(freshViewer);
+  const racing = makeRequest('srq-live-racing', 'vault.code', CODE('rt-new'));
+  assert.equal(fresh.handleRequest(racing.request), true);
+  assert.equal(fresh.getSnapshot().prompts.length, 0, 'a live prompt racing the first snapshot waits for its session id');
+  freshAttach.resolve('rt-new', []);
+  assert.equal(fresh.getSnapshot().prompts.length, 1);
+  assert.equal(fresh.respond('srq-live-racing', freshViewer, '123456'), 'sent');
+  assert.deepEqual(racing.sent, [{ kind: 'result', payload: { value: '123456' } }]);
 }
 
 // ---------------------------------------------------------------- wiring / privacy source invariants
@@ -312,6 +433,7 @@ function watch(store: VaultPromptStore, profile = 'default') {
   assert.match(sheet, /BottomSheet/);
   assert.match(sheet, /useStepUp/);
   assert.match(sheet, /SecretField/);
+  assert.match(sheet, /submit\(e\.nativeEvent\.text\)/, 'keyboard submit uses the final IME text, not a stale render');
   assert.match(sheet, /autoComplete="off"/);
   assert.match(sheet, /importantForAutofill="no"/);
   assert.match(sheet, /textContentType="none"/);
@@ -417,10 +539,10 @@ try {
   store.updateViewer(viewer, { sessionId: null });
   const attach = store.beginAttach(viewer);
   openRequests.push({ id: 'srq-replay-wire', method: 'vault.save_login', params: SAVE('rt-2') });
-  const snap = await client.writeRpc<{ session_id: string; open_requests?: unknown[] }>('session.resume', { session_id: 'stored-2', profile: 'default' });
+  const snap = await client.writeRpc<{ session_id: string; open_requests?: OpenRequestEntry[] }>('session.resume', { session_id: 'stored-2', profile: 'default' });
   assert.equal(snap.session_id, 'rt-2');
   assert.equal(store.getSnapshot().prompts.length, 0, 'replay waits for the snapshot/session attach');
-  attach.resolve(snap.session_id);
+  attach.resolve(snap.session_id, snap.open_requests);
   assert.equal(store.getSnapshot().prompts.length, 1);
   assert.equal(store.getSnapshot().prompts[0].method, 'vault.save_login');
   assert.equal(store.respond('srq-replay-wire', viewer, JSON.stringify({ identifier: 'me@example.com', password: 'pw-2' })), 'sent');
@@ -431,8 +553,8 @@ try {
   // the server replays an already resolved id on another resume: no card, no second frame
   openRequests.push({ id: 'srq-replay-wire', method: 'vault.save_login', params: SAVE('rt-2') });
   const attach2 = store.beginAttach(viewer);
-  const again = await client.writeRpc<{ session_id: string }>('session.resume', { session_id: 'stored-2', profile: 'default' });
-  attach2.resolve(again.session_id);
+  const again = await client.writeRpc<{ session_id: string; open_requests?: OpenRequestEntry[] }>('session.resume', { session_id: 'stored-2', profile: 'default' });
+  attach2.resolve(again.session_id, again.open_requests);
   assert.equal(store.getSnapshot().prompts.length, 0);
   await Bun.sleep(30);
   assert.equal(received.filter((r) => r.id === 'srq-replay-wire').length, 1);

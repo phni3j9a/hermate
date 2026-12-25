@@ -890,7 +890,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       : initialKind === 'draft' ? storedSid.current ?? undefined : undefined;
     // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
     const seen = new Set(tailRef.current.map(tailKey)), o = ownRef.current;
-    // The resume/open_requests delivery names the runtime session id before this call's snapshot arrives.
+    // The resume/open_requests delivery names the runtime session id before this call's snapshot arrives;
+    // resolve() also hands over the snapshot's open_requests so replayed vault prompts need both confirmed.
     const attach = writable ? vaultPromptStore.beginAttach(vaultViewer) : undefined;
     try {
       let id: string | undefined, storedId: string | undefined;
@@ -916,7 +917,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         if (sub.current) detach(sub.current);
         sub.current = next;
         holdSession(next.sid);
-        attach?.resolve(next.sid || targetStored);
+        attach?.resolve(next.sid || targetStored, snap.open_requests);
         if (g !== openSeq.current) return;
         // S-6: prompts of ours whose answer was lost, and our own turn when it had no answer yet or ended while we
         // were away, are matched by pending[].input_id, else asked about by admission (prompt.receipt). Never resent.

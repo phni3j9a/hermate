@@ -38,16 +38,18 @@ export function VaultPromptSheet({ prompt, onAnswer }: {
   const code = prompt?.method === 'vault.code';
   const copy = prompt && labels[prompt.method];
   const ready = !!secret && (!save || !!identifier.trim()) && (!code || !!secret.replace(/[\s-]/g, ''));
-  const submit = async () => {
-    if (!ready || !prompt || !copy) return;
-    if (!code && !await authorize(copy.title)) return;
-    const value = vaultPromptAnswer(prompt.method, { identifier, password: secret, code: secret });
-    if (value !== null) reply(value);
+  // The IME can submit before React has rendered the last onChangeText. Use that event's final text.
+  const submit = async (input: string) => {
+    if (!prompt || !copy) return;
+    const value = vaultPromptAnswer(prompt.method, { identifier, password: input, code: input });
+    if (value === null || (!code && !await authorize(copy.title))) return;
+    reply(value);
   };
   return (
     <BottomSheet visible={!!prompt} avoidKeyboard title={copy?.title ?? ''} onClose={cancel}>
       {prompt && copy ? (
-        <ScrollView key={prompt.id} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 6, gap: 12 }}>
+        <ScrollView key={prompt.id} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -4 }}
+          contentContainerStyle={{ paddingTop: 6, paddingHorizontal: 4, gap: 12 }}>
           <Note icon="shield">{save ? `${prompt.site}（${prompt.origin}）のログイン情報をサーバーの保管庫に保存します。`
             : code ? `${prompt.site || '表示中のサイト'} に入力するコードを送ります。`
             : `${prompt.displayName} に保存されたログイン情報をこの会話で使います。`}</Note>
@@ -58,13 +60,13 @@ export function VaultPromptSheet({ prompt, onAnswer }: {
               autoCapitalize="none" autoCorrect={false} spellCheck={false} />
           ) : null}
           <SecretField flat mono label={copy.field} placeholder={copy.field} value={secret} onChangeText={setSecret}
-            autoFocus={!save} onSubmitEditing={submit}>
+            autoFocus={!save} onSubmitEditing={(e) => void submit(e.nativeEvent.text)}>
             <Note icon="lock">{`${copy.field}はサーバーに直接送られ、チャットには残りません。`}</Note>
           </SecretField>
           {failed ? <Notice tone="error" text="送信できませんでした。接続を確認して、もう一度お試しください。" /> : null}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <SecondaryButton label="キャンセル" onPress={cancel} />
-            <PrimaryButton label={copy.submit} disabled={!ready} onPress={submit} style={{ flex: 1.3, height: 48, borderRadius: 24 }} />
+            <PrimaryButton label={copy.submit} disabled={!ready} onPress={() => void submit(secret)} style={{ flex: 1.3, height: 48, borderRadius: 24 }} />
           </View>
         </ScrollView>
       ) : null}

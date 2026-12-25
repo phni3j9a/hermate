@@ -12,9 +12,10 @@ export function useVaultPromptViewer(profile: string, sessionId: string | null, 
     vaultPromptStore.registerViewer(viewer, profile);
     return () => { vaultPromptStore.removeViewer(viewer); };
   }, [viewer, profile]);
+  // Only a successful resume/create may bind a runtime id, never a focus change after disconnect.
   useLayoutEffect(() => {
-    vaultPromptStore.updateViewer(viewer, { profile, sessionId, focused, writable });
-  }, [viewer, profile, sessionId, focused, writable]);
+    vaultPromptStore.updateViewer(viewer, { profile, focused, writable });
+  }, [viewer, profile, focused, writable]);
   const snapshot = useSyncExternalStore(vaultPromptStore.subscribe, vaultPromptStore.getSnapshot);
   const prompt = focused && writable
     ? snapshot.prompts.find((p) => p.viewer === viewer && p.sessionId === sessionId && p.profile === profile) ?? null

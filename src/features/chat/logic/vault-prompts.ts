@@ -4,6 +4,7 @@
 // sends them straight to the live ServerRequest and only keeps them in its own local state until send/cancel/unmount.
 import { onAccountChange } from '../../../storage/account-data';
 import type { HermesClient } from '../../../hermes/transport/client';
+import type { OpenRequestEntry } from '../../../hermes/vendor/gateway-contract.generated';
 import type { ServerRequest } from '../../../hermes/vendor/json-rpc-channel';
 
 export type VaultPromptMethod = 'vault.unlock_prompt' | 'vault.save_login' | 'vault.code';
@@ -50,6 +51,8 @@ interface ViewerState {
   sessionId: string | null;
   focused: boolean;
   writable: boolean;
+  /** Runtime session id and open_requests ids confirmed by the active subscription's resume snapshot. */
+  confirmed: { sessionId: string; ids: Set<string> } | null;
 }
 
 // The callback is deliberately kept separate from the render snapshot; never retain the full frame.
@@ -57,6 +60,7 @@ interface Pending {
   context: PromptContext;
   info?: VaultPromptInfo;
   reply: Pick<ServerRequest, 'respond' | 'decline'>;
+  replayed: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -68,6 +72,17 @@ interface VaultPromptOptions {
 
 const text = (value: unknown, max: number): string =>
   typeof value === 'string' && value.length <= max ? value.trim() : '';
+
+/** Request ids a resume snapshot lists as still open for its runtime session. */
+function confirmedRequestIds(openRequests: OpenRequestEntry[] | null | undefined, sessionId: string) {
+  const ids = new Set<string>();
+  if (Array.isArray(openRequests)) {
+    for (const entry of openRequests) {
+      if (isVaultPromptMethod(entry?.method) && entry.params?.session_id === sessionId && typeof entry.id === 'string') ids.add(entry.id);
+    }
+  }
+  return ids;
+}
 
 /** Only the contract's public context fields are kept; unexpected params never enter the store. */
 function contextOf({ method, id, params }: ServerRequest): PromptContext | null {
@@ -126,7 +141,7 @@ export class VaultPromptStore {
     const oldest = this.finished.values().next().value;
     if (oldest !== undefined) this.finished.delete(oldest);
   }
-  private drop(id: string, reason: 'finished' | 'leave' | 'disconnect') {
+  private drop(id: string, reason: 'finished' | 'leave' | 'discard') {
     const entry = this.pending.get(id);
     if (!entry) return;
     this.pending.delete(id);
@@ -140,7 +155,7 @@ export class VaultPromptStore {
   }
 
   registerViewer(viewer: object, profile: string) {
-    this.viewers.set(viewer, { profile, sessionId: null, focused: false, writable: false });
+    this.viewers.set(viewer, { profile, sessionId: null, focused: false, writable: false, confirmed: null });
   }
 
   updateViewer(viewer: object, patch: Partial<ViewerState>) {
@@ -170,14 +185,21 @@ export class VaultPromptStore {
     return active[0][0];
   }
 
-  // The RPC channel delivers open_requests *before* session.resume resolves with the runtime session id.
+  // The RPC channel delivers open_requests *before* session.resume resolves with the runtime session id
+  // and snapshot. A new attach invalidates the previous subscription's confirmations; resolve() supplies
+  // the snapshot's open_requests so replayed prompts can be matched by both session and request id.
   beginAttach(viewer: object) {
     const token = {};
     this.attaches.set(token, viewer);
-    const end = (sessionId?: string) => {
+    const state = this.viewers.get(viewer);
+    if (state) state.confirmed = null;
+    const end = (sessionId?: string, openRequests?: OpenRequestEntry[] | null) => {
       if (!this.attaches.delete(token)) return;
-      const state = this.viewers.get(viewer);
-      if (state && sessionId) state.sessionId = sessionId;
+      const current = this.viewers.get(viewer);
+      if (current && sessionId) {
+        current.sessionId = sessionId;
+        current.confirmed = { sessionId, ids: confirmedRequestIds(openRequests, sessionId) };
+      }
       this.reconcile();
     };
     return { resolve: end, cancel: () => end() };
@@ -189,6 +211,18 @@ export class VaultPromptStore {
       if (entry.info) {
         // Never move a live form (including its input) between viewers.
         if (entry.info.viewer !== viewer) this.drop(id, 'leave');
+      } else if (entry.replayed) {
+        // A reconnect replay waits for this profile's own resume to confirm the session and request id.
+        // Until then it stays hidden with no answer or decline (it may belong to another profile).
+        const confirmed = viewer ? this.viewers.get(viewer)?.confirmed : null;
+        if (viewer && confirmed?.sessionId === entry.context.sessionId && confirmed.ids.has(id)) {
+          this.show(entry, viewer);
+        } else if (!this.attaches.size) {
+          // A later resume will redeliver its own open_requests. Only a confirmed viewer can abstain.
+          const ours = [...this.viewers.values()].some((s) =>
+            s.confirmed?.sessionId === entry.context.sessionId && s.confirmed.ids.has(id));
+          this.drop(id, ours ? 'leave' : 'discard');
+        }
       } else if (viewer) {
         this.show(entry, viewer);
       } else if (!this.attaches.size) {
@@ -210,17 +244,23 @@ export class VaultPromptStore {
     if (!context) return false;
     const { id, sessionId, method } = context;
     if (this.finished.has(id)) return true;
+    const replayed = request.replayed === true;
     const reply = { respond: request.respond, decline: request.decline };
     const existing = this.pending.get(id);
     if (existing) {
-      if (existing.context.method === method && existing.context.sessionId === sessionId) existing.reply = reply;
+      if (existing.context.method === method && existing.context.sessionId === sessionId) {
+        existing.reply = reply;
+        if (!replayed && existing.replayed) {
+          existing.replayed = false;
+          this.reconcile();
+        }
+      }
       return true;
     }
-    const viewer = this.matchViewer(sessionId);
-    if (!viewer && !this.attaches.size) return false;
-    const entry = { context, reply, timer: setTimeout(() => this.drop(id, 'leave'), this.parkedTimeoutMs) };
-    this.pending.set(id, entry);
-    if (viewer) this.show(entry, viewer);
+    if (!replayed && !this.attaches.size && !this.matchViewer(sessionId)) return false;
+    const timer = setTimeout(() => this.drop(id, replayed ? 'discard' : 'leave'), this.parkedTimeoutMs);
+    this.pending.set(id, { context, reply, replayed, timer });
+    this.reconcile();
     return true;
   }
 
@@ -250,7 +290,12 @@ export class VaultPromptStore {
 
   onDisconnected() {
     this.attaches.clear();
-    for (const id of this.pending.keys()) this.drop(id, 'disconnect');
+    // The displayed session id is not proof that the new socket has subscribed to that session.
+    for (const state of this.viewers.values()) {
+      state.sessionId = null;
+      state.confirmed = null;
+    }
+    for (const id of this.pending.keys()) this.drop(id, 'discard');
   }
 
   reset() {

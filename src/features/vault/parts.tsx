@@ -2,7 +2,7 @@
 // field (masked, with the eye), the amber test-mode banner, a bottom sheet that rides over the keyboard and the
 // destructive step a sheet confirms in place.
 import React, { useState } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, Modal, Pressable, StyleSheet, Text, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import Reanimated, { FadeIn, LinearTransition, ReduceMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LucideIcon } from 'lucide-react-native';
@@ -39,7 +39,7 @@ export function VaultIcon({ name, size = 24, strokeWidth = 2, color }: { name: V
  */
 export function SecretField({ label, value, onChangeText, placeholder, flat, mono, left, error, onSubmitEditing, autoFocus, numeric, children }: {
   label: string; value: string; onChangeText: (v: string) => void; placeholder?: string; flat?: boolean; mono?: boolean; left?: React.ReactNode;
-  error?: boolean; onSubmitEditing?: () => void; autoFocus?: boolean; numeric?: boolean; children?: React.ReactNode;
+  error?: boolean; onSubmitEditing?: TextInputProps['onSubmitEditing']; autoFocus?: boolean; numeric?: boolean; children?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const [shown, setShown] = useState(false);
