@@ -483,7 +483,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
               onChangeText={setName}
               onFocus={() => setNameFocused(true)}
               onBlur={() => setNameFocused(false)}
-              placeholder="名前を入力"
+              placeholder="名前"
               placeholderTextColor={theme.fg2}
               accessibilityLabel="名前"
               maxLength={64}
@@ -492,8 +492,8 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
               cursorColor={theme.fg}
               selectionColor={theme.badge}
               style={{
-                width: '100%', paddingTop: 4, paddingBottom: 6, ...fontStyle('700'), fontSize: 28, lineHeight: 36, letterSpacing: -0.56,
-                color: theme.fg, borderBottomWidth: 2, borderBottomColor: nameFocused ? theme.fg : theme.line,
+                width: '100%', paddingVertical: 4, ...fontStyle('700'), fontSize: 28, lineHeight: 36, letterSpacing: -0.56,
+                color: theme.fg, borderBottomWidth: 2, borderBottomColor: nameFocused ? theme.fg : 'transparent',
               }}
             />
             {nameProblem ? (
@@ -503,7 +503,6 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
                 </FieldNote>
               </View>
             ) : null}
-            <Text style={{ ...fieldLabel, marginTop: 14, marginBottom: 6 }}>担当する仕事（任意）</Text>
             <TextInput
               value={role}
               onChangeText={setRole}
@@ -516,7 +515,7 @@ export function BotCreateScreen({ navigation }: RootScreenProps<'BotEdit'>) {
               cursorColor={theme.fg}
               selectionColor={theme.badge}
               style={{
-                width: '100%', minHeight: 76, paddingHorizontal: 16, paddingVertical: 13, borderRadius: 18,
+                width: '100%', marginTop: 12, minHeight: 76, paddingHorizontal: 16, paddingVertical: 13, borderRadius: 18,
                 backgroundColor: theme.fill, ...fontStyle(), fontSize: 16, lineHeight: 25, color: theme.fg,
               }}
             />
