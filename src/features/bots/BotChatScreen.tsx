@@ -40,6 +40,9 @@ import { ConversationBotTurn, ConversationStepsRow, InkUserBubble } from '../cha
 import { ApprovalPromptCard, ClarifyPromptCard, type ApprovalCardVisual } from '../chat/thread/ConversationCards';
 import { CardCollapseGhost, ChatCardMotion, type CardMotionItem } from '../chat/thread/ChatCardMotion';
 import { ToolDetailSheet } from '../chat/thread/ToolDetailSheet';
+import { VaultPromptSheet } from '../chat/thread/VaultPromptSheet';
+import { useVaultPromptViewer } from '../chat/hooks/useVaultPromptViewer';
+import { vaultPromptStore } from '../chat/logic/vault-prompts';
 import { carriedUsage, compactNote, eventUsage, type ContextUsage } from '../chat/logic/context';
 import { ChatLivePanel, useChatLivePanel, type ChatLivePanelController, type ChatLivePanelAutoInput } from '../live/ChatLivePanel';
 import { isLiveToolName, liveDockSuppressed, livePanelInset, liveWatermark } from '../live/live-panel';
@@ -629,6 +632,12 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
 
   const sid = useRef<string | undefined>(undefined);
   const [runtimeSessionId, setRuntimeSessionId] = useState<string | null>(null);
+  // Agent-initiated vault prompts (unlock/save/code) belong only to the chat currently showing their session.
+  const { viewer: vaultViewer, prompt: vaultPrompt, answer: answerVaultPrompt } = useVaultPromptViewer(profile, runtimeSessionId, writable);
+  // A vault prompt is a secret input: never keep dictating into the composer behind it.
+  useEffect(() => {
+    if (vaultPrompt) draft.endDictation();
+  }, [vaultPrompt?.id, draft.endDictation]);
   const heldSession = useRef<string | null>(null);
   const searchSeen = useRef(searchRequest.id);
   const [provider, setProvider] = useState<string | null>(null);
@@ -881,6 +890,8 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       : initialKind === 'draft' ? storedSid.current ?? undefined : undefined;
     // what this open's snapshot may judge: a send started while it reads keeps its own bubble and turn
     const seen = new Set(tailRef.current.map(tailKey)), o = ownRef.current;
+    // The resume/open_requests delivery names the runtime session id before this call's snapshot arrives.
+    const attach = writable ? vaultPromptStore.beginAttach(vaultViewer) : undefined;
     try {
       let id: string | undefined, storedId: string | undefined;
       if (writable) {
@@ -905,6 +916,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         if (sub.current) detach(sub.current);
         sub.current = next;
         holdSession(next.sid);
+        attach?.resolve(next.sid || targetStored);
         if (g !== openSeq.current) return;
         // S-6: prompts of ours whose answer was lost, and our own turn when it had no answer yet or ended while we
         // were away, are matched by pending[].input_id, else asked about by admission (prompt.receipt). Never resent.
@@ -989,8 +1001,10 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     } catch {
       if (g !== openSeq.current || !alive.current) return;
       if (phaseRef.current === 'ready') toast('会話を開けませんでした'); else setPhase('error');
+    } finally {
+      attach?.cancel();
     }
-  }, [initialKind, initialStored, writable, client, profile, detach, holdSession, load, setOwn, setBusy, finish, toast, publishPending]);
+  }, [initialKind, initialStored, writable, client, profile, detach, holdSession, load, setOwn, setBusy, finish, toast, publishPending, vaultViewer]);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -1118,6 +1132,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         break;
       }
       case 'message.complete':
+        if (!e.replayed) vaultPromptStore.clearViewer(vaultViewer);
         if (isMain && worldActive && showHistory && phaseRef.current === 'ready' && navigation.isFocused() && !e.replayed) {
           pendingRead.current = true;
         }
@@ -1147,7 +1162,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
         void openRef.current();
         break;
     }
-  }), [client, profile, finish, load, setOwn, setBusy, publishPending, toast, isMain, worldActive, showHistory, navigation]);
+  }), [client, profile, finish, load, setOwn, setBusy, publishPending, toast, isMain, worldActive, showHistory, navigation, vaultViewer]);
 
   /** `retry`: an unsent bubble sent again. `same` (uncertain): its submission id replayed with exactly what it was
    *  sent with into the session it went to (S-6: the server dedupes it to the admission it may already have; nothing
@@ -1200,6 +1215,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
           promoted.current = true;
           snapped.current = true;
           sid.current = runtime;
+          vaultPromptStore.updateViewer(vaultViewer, { sessionId: runtime });
           setRuntimeSessionId(runtime);
           storedSid.current = stored;
           setLiveStoredId(stored);
@@ -1286,7 +1302,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
       sendLock.current = false;
       if (alive.current) setSending(false);
     }
-  }, [writable, startedAsDraft, client, profile, holdSession, onPromoted, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refreshOnQuota]);
+  }, [writable, startedAsDraft, client, profile, holdSession, onPromoted, finish, load, setOwn, markMine, toast, draft.clear, draft.restore, limits.refreshOnQuota, vaultViewer]);
 
   /** S-6's 再送信: an uncertain prompt replays its own submission; a refused one goes as a new prompt (its local
    *  attachments staged again). */
@@ -1308,12 +1324,15 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
     const o = ownRef.current, id = sid.current;
     if (!writable || !o || o.gen == null || o.stopping || !id) return;
     setOwn({ ...o, stopping: true });
-    try { await client.writeRpc('session.interrupt', { session_id: id, profile, execution_generation: o.gen }); } catch (e) {
+    try {
+      await client.writeRpc('session.interrupt', { session_id: id, profile, execution_generation: o.gen });
+      if (ownRef.current?.submission === o.submission) vaultPromptStore.clearViewer(vaultViewer);
+    } catch (e) {
       const cur = ownRef.current;
       if (cur?.submission === o.submission) setOwn({ ...cur, stopping: false });
       toast(e instanceof Error && e.message === 'Test authority required' ? guardMessage(e) : '停止できませんでした');
     }
-  }, [client, profile, setOwn, toast, writable]);
+  }, [client, profile, setOwn, toast, writable, vaultViewer]);
 
   const authorize = useStepUp(profile, client);
   const respond = useCallback(async (card: Prompt, value: string, visual?: ApprovalCardVisual): Promise<boolean> => {
@@ -2361,6 +2380,7 @@ function BotConversation({ scene, stage, navigation, conversation, archived, sid
 
       </>}
 
+      <VaultPromptSheet prompt={vaultPrompt} onAnswer={answerVaultPrompt} />
       {cardMotions.map((m) => (
         <ChatCardMotion key={m.id} item={m} onOpen={openMouth} onLand={landCard} onDone={finishCard} />
       ))}
