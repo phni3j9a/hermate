@@ -5,8 +5,10 @@
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BrandTile, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, useDockPad, useHeaderPad,
+  BottomActionBar, BrandTile, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, TAB_ROW, Tap,
+  useDockPad, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import {
   appAction, appBadge, categoryLabel, linkedApps, managerSummary, mcpBadge, mcpPhase,
@@ -26,8 +28,8 @@ import {
   RowPill, SearchField, StatusLine, TwoLine, Waiting,
 } from './parts';
 import {
-  catalogSearchResults, connectorCounts, CONNECT_FILTERS, filterConnectorRows, passwordVisibility, showAddSection,
-  type ConnectFilter, type ConnectorAppRow as AppRow, type ConnectorMcpRow as McpRow,
+  catalogSearchResults, connectorCounts, CONNECT_FILTERS, filterConnectorRows, passwordVisibility,
+  showAddSection, showConnectAction, type ConnectFilter, type ConnectorAppRow as AppRow, type ConnectorMcpRow as McpRow,
 } from './connector-logic';
 import { useApps, useConnectFlow, useMcpServers } from './use-connectors';
 
@@ -36,8 +38,11 @@ const WAITING = 'ブラウザでの許可を待っています';
 export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | HubStackScreenProps<'HubConnect'>) {
   const navigation = useNavigation();
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight();
   const top = useHeaderPad(60);
   const padTabs = useDockPad('dockt');
+  const inHub = route.name === 'HubConnect';
   const apps = useApps();
   const mcp = useMcpServers();
   const vault = useVault();
@@ -105,7 +110,23 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
   const pageHead = (
     <PageHead title="連携" subtitle="メール、予定、ツール、ログイン情報を、エージェントが使えるようにします" />
   );
-  const slabStyle = { paddingBottom: padTabs + 24 };
+  const connectAction = showConnectAction(route.name, TEST_PROFILE_ONLY) && !keyboard && connected && !initial
+    && !apps.error && apps.data?.available;
+  const slabStyle = { paddingBottom: inHub ? 24 + (connectAction ? 0 : insets.bottom) : padTabs + 24 };
+  const connectActionBar = connectAction ? (
+    <BottomActionBar>
+      <Tap accessibilityRole="button" accessibilityLabel="アプリを連携。カタログから選ぶ" onPress={toCatalog}
+        style={{
+          minHeight: TAB_ROW, paddingVertical: 12, paddingHorizontal: 20, borderRadius: TAB_ROW / 2,
+          backgroundColor: theme.inv,
+          boxShadow: theme.dark ? undefined : '0 0 0 1.5px rgba(255, 255, 255, 0.14)',
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+        }}>
+        <Icon name="plus" size={22} strokeWidth={2.5} color={theme.invfg} />
+        <Text style={{ flexShrink: 1, textAlign: 'center', ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.invfg }}>アプリを連携</Text>
+      </Tap>
+    </BottomActionBar>
+  ) : null;
 
   if (initial) {
     return (
@@ -368,6 +389,8 @@ export function ConnectorsScreen({ route }: MainTabScreenProps<'ConnectTab'> | H
       </ScrollView>
 
       <ScreenHeader {...controls} />
+
+      {connectActionBar}
 
       <UnlockSheet source={unlock} profile={vaultProfile()} onClose={() => setUnlock(null)}
         onDone={() => { setUnlock(null); void sources.reload(); void vault.reload(); }} />

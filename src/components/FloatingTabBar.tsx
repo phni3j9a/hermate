@@ -93,7 +93,8 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
           marginHorizontal,
           borderRadius: TAB_ROW / 2,
           backgroundColor: theme.inv,
-          boxShadow: theme.elevSoft,
+          // mock #dock: a 1.5 dp light edge in light mode, no edge in dark mode
+          boxShadow: theme.dark ? undefined : '0 0 0 1.5px rgba(255, 255, 255, 0.14)',
           flexDirection: 'row',
           alignItems: 'center',
           paddingHorizontal: padding,
@@ -130,7 +131,7 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
                 <AppIcon name={on ? meta.open : meta.rest} size={on ? 26 : 24} strokeWidth={on ? 2.3 : 2} color={on ? theme.invfg : theme.invfg2} />
                 {waiting && <AttentionDot border={theme.inv} />}
               </View>
-              <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={{ ...fontStyle('700'), fontSize: 12, lineHeight: 16, color: on ? theme.invfg : theme.invfg2 }}>
+              <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={{ ...fontStyle('700'), fontSize: 13, lineHeight: 16, color: on ? theme.invfg : theme.invfg2 }}>
                 {meta.label}
               </Text>
             </Tap>
@@ -149,7 +150,7 @@ export function FloatingTabBar({ state, navigation, onRequest }: FloatingTabBarP
             justifyContent: 'center',
           }}
         >
-          <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 22, color: theme.inv }}>依頼</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...fontStyle('800'), fontSize: 16, lineHeight: 22, color: theme.inv }}>依頼</Text>
         </Tap>
       </View>
     </View>

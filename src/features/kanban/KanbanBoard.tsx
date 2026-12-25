@@ -14,10 +14,11 @@ import {
   AppIcon, SPRING_SNAPPY, Tap, hapticSelection,
 } from '../../components';
 import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
+import { useTabReplacement } from '../../navigation/hub-mode';
 import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { useBot } from '../bots/use-bot';
 import { BoardCard, BoardCardSurface, type CardDragStartInfo } from './BoardCard';
-import { KANBAN_COLUMN_GAP, columnIndexAtOffset, columnOffsetFor, pillScrollX } from './kanban-logic';
+import { KANBAN_COLUMN_GAP, KANBAN_TAB_SNAP_INSET, columnIndexAtOffset, columnOffsetFor, pillScrollX } from './kanban-logic';
 import {
   BOARD_COLUMNS, BOARD_DROP_GAP, BOARD_DROP_HEIGHT, BOARD_DROP_MARGIN, BOARD_DROP_PADDING,
   BOARD_PEEK_TOP, boardColumnSelectAllLabel,
@@ -38,7 +39,7 @@ export interface KanbanBoardProps {
   topPad: number;
   /** Scroll content foot (clear of the tab bar / selection bar). */
   bottomPad: number;
-  /** Bottom offset of the selection bar and drag drop band (above the tab bar when shown). */
+  /** Bottom offset of the selection bar and drag drop band (replacing the tab bar). */
   bottomOffset: number;
   activeIndex: number;
   onActiveIndexChange: (index: number) => void;
@@ -185,22 +186,20 @@ export function KanbanBoard({
   }, [clearProgrammatic, updateIndexFromOffset]);
 
   const tabsRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const tabLayouts = useRef(new Map<BoardColumnId, { x: number; width: number }>()).current;
-  const tabsViewport = useRef(0);
+  const tabPositions = useRef(new Map<BoardColumnId, number>()).current;
+  const [lastTabWidth, setLastTabWidth] = useState(0);
   const activeColumnId = columns[Math.min(activeIndex, Math.max(0, columns.length - 1))]?.id;
-  useEffect(() => {
-    if (!activeColumnId) return;
-    const layout = tabLayouts.get(activeColumnId);
-    if (!layout || tabsViewport.current <= 0) return;
-    tabsRef.current?.scrollTo({
-      x: pillScrollX(layout.x, layout.width, tabsViewport.current),
-      y: 0,
-      animated: true,
-    });
-  }, [activeColumnId, tabLayouts]);
+  const snapTabsToActive = useCallback((animated: boolean) => {
+    const x = tabPositions.get(activeColumnId);
+    if (x !== undefined) tabsRef.current?.scrollTo({ x: pillScrollX(x), y: 0, animated });
+  }, [activeColumnId, tabPositions]);
+  useEffect(() => snapTabsToActive(true), [snapTabsToActive]);
+  // Leave exactly enough trailing space to align even the last column at the left edge.
+  const trailingSpace = Math.max(KANBAN_TAB_SNAP_INSET, window.width - KANBAN_TAB_SNAP_INSET - lastTabWidth);
 
   // ---------------------------------------------------------------- drag state (ghost + drop band)
   const [drag, setDrag] = useState<DragState | null>(null);
+  useTabReplacement(selecting || !!drag);
   const dragRef = useRef<DragState | null>(null);
   const [hoverIndex, setHoverIndex] = useState(-1);
   const hoverIndexRef = useRef(-1);
@@ -450,52 +449,55 @@ export function KanbanBoard({
           </ScrollView>
         ) : null}
 
-        <ScrollView
-          ref={tabsRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          accessibilityRole="tablist"
-          accessibilityLabel="タスクの列"
-          onLayout={(event: LayoutChangeEvent) => {
-            tabsViewport.current = event.nativeEvent.layout.width;
-            const layout = activeColumnId ? tabLayouts.get(activeColumnId) : undefined;
-            if (layout && tabsViewport.current > 0) {
-              tabsRef.current?.scrollTo({
-                x: pillScrollX(layout.x, layout.width, tabsViewport.current),
-                y: 0,
-                animated: false,
-              });
-            }
-          }}
-          contentContainerStyle={{ paddingHorizontal: 22, gap: 20, alignItems: 'flex-start' }}
-        >
-          {columns.map((column, index) => {
-            const on = index === Math.min(activeIndex, Math.max(0, columns.length - 1));
-            return (
-              <Tap
-                key={column.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={`${column.name}、${column.count}件`}
-                onPress={() => goToColumn(index)}
-                onLayout={(event) => tabLayouts.set(column.id, {
-                  x: event.nativeEvent.layout.x,
-                  width: event.nativeEvent.layout.width,
-                })}
-                style={{ height: 48, justifyContent: 'center' }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
-                  <Text style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: on ? theme.fg : theme.fg2 }}>
-                    {column.name}
-                  </Text>
-                  <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 24, color: on ? theme.fg : theme.fg2 }}>
-                    {column.count}
-                  </Text>
-                </View>
-              </Tap>
-            );
-          })}
-        </ScrollView>
+        <View style={{ height: 48 }}>
+          <ScrollView
+            ref={tabsRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            accessibilityRole="tablist"
+            accessibilityLabel="タスクの列"
+            style={{ flexGrow: 0 }}
+            onContentSizeChange={() => snapTabsToActive(false)}
+            contentContainerStyle={{ paddingLeft: KANBAN_TAB_SNAP_INSET, paddingRight: trailingSpace, gap: 20, alignItems: 'flex-start' }}
+          >
+            {columns.map((column, index) => {
+              const on = index === Math.min(activeIndex, Math.max(0, columns.length - 1));
+              return (
+                <Tap
+                  key={column.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${column.name}、${column.count}件`}
+                  onPress={() => on ? snapTabsToActive(true) : goToColumn(index)}
+                  onLayout={({ nativeEvent: { layout } }) => {
+                    tabPositions.set(column.id, layout.x);
+                    if (index === columns.length - 1) setLastTabWidth(layout.width);
+                    if (on) snapTabsToActive(false);
+                  }}
+                  style={{ height: 48, justifyContent: 'center' }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
+                    <Text style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 35, letterSpacing: -0.5, color: on ? theme.fg : theme.fg2 }}>
+                      {column.name}
+                    </Text>
+                    <Text style={{ ...fontStyle('800'), ...TABULAR_NUMS, fontSize: 15, lineHeight: 24, color: on ? theme.fg : theme.fg2 }}>
+                      {column.count}
+                    </Text>
+                  </View>
+                </Tap>
+              );
+            })}
+          </ScrollView>
+          {/* Edge fades hide cut-off kanji while the row scrolls; the selected heading rests past the left fade. */}
+          <View pointerEvents="none" style={{
+            position: 'absolute', left: 0, top: 0, bottom: 0, width: 18,
+            backgroundImage: `linear-gradient(to right, ${theme.bg}, ${theme.bg0})`,
+          }} />
+          <View pointerEvents="none" style={{
+            position: 'absolute', right: 0, top: 0, bottom: 0, width: 18,
+            backgroundImage: `linear-gradient(to left, ${theme.bg}, ${theme.bg0})`,
+          }} />
+        </View>
       </View>
 
       <FlatList

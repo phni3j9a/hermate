@@ -8,7 +8,7 @@ import {
   defaultCreateStage, describeAttachmentFailure, describeKanbanFailure, filterKanbanTasks, filterLinkCandidates,
   formatDateTimeInput, formatScheduleShort, formatTaskTime, hasActiveFilters, isLongKanbanText,
   isValidCreateStage, kanbanLinkSections, kanbanSyncActive, linkEdgesFromDetails, matchesTaskQuery, openTaskCount,
-  overrideDraftFromTask, overridePatch, parseDateTimeInput, pillScrollX, reasoningEffortLabel,
+  KANBAN_TAB_SNAP_INSET, overrideDraftFromTask, overridePatch, parseDateTimeInput, pillScrollX, reasoningEffortLabel,
   requeueOutcomeMessage, requeueRetryBlockedReason, retryIdempotencyKey, schedulePresets, shortTaskId,
   sortKanbanComments, stageMovePatch, stepPriority, taskBlockedReason, taskScheduledUntilMs, titleBodyPatch,
   UNASSIGNED_FILTER, validateDateTimeInput,
@@ -75,9 +75,11 @@ assert.equal(columnIndexAtOffset(500, 322, 8), 1);
 assert.equal(columnIndexAtOffset(99999, 322, 8), 7);
 assert.equal(columnIndexAtOffset(-50, 322, 8), 0);
 assert.equal(columnIndexAtOffset(100, 322, 0), 0);
-assert.equal(pillScrollX(0, 80, 300), 0);
-assert.equal(pillScrollX(400, 80, 300), 290);
-assert.equal(pillScrollX(NaN, 80, 300), 0);
+assert.equal(KANBAN_TAB_SNAP_INSET, 22);
+assert.equal(pillScrollX(22), 0);
+assert.equal(pillScrollX(400), 378);
+assert.equal(pillScrollX(10), 0);
+assert.equal(pillScrollX(NaN), 0);
 
 // ---------------------------------------------------------------- schedule presets / parsing
 

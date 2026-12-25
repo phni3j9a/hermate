@@ -1,13 +1,13 @@
-// Search floats over the tab bar and rides on the keyboard while typing, like the team's quick-send dock.
+// Search replaces the tabs and rides on the keyboard while typing.
 import { View } from 'react-native';
-import { TAB_ROW, useDockFoot, useKeyboardHeight } from '../../components';
+import { useDockFoot, useKeyboardHeight } from '../../components';
 import { useTheme } from '../../theme';
 
 export function SearchDockFrame({ children, extended = false }: { children: React.ReactNode; extended?: boolean }) {
   const { theme } = useTheme();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
-  const dockBottom = keyboard || TAB_ROW + foot;
+  const dockBottom = keyboard || foot;
   return (
     <>
       {!keyboard ? (

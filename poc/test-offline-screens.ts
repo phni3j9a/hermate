@@ -14,6 +14,7 @@ function useState(initial: any) {
 }
 const react = await import('react');
 mock.module('@react-navigation/native', () => ({
+  useIsFocused: () => true,
   useFocusEffect: (fn: typeof focus) => { focus = fn; }, StackActions: { popTo: (name: string) => ({ type: 'POP_TO', payload: { name } }) },
 }));
 const { InHub } = await import('../src/navigation/hub-mode');

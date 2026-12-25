@@ -10,8 +10,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollView, Text, type TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BottomSheet, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
-  SecondaryButton, Spinner, Tap, useHeaderPad, useKeyboardHeight,
+  AppIcon, BottomActionBar, BottomSheet, ConfirmDialog, EmptyState, FieldNote, HeaderBack, PrimaryButton, ScreenHeader,
+  SecondaryButton, Spinner, TAB_ROW, Tap, useHeaderPad, useKeyboardHeight,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import {
@@ -511,7 +511,7 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
 
     body = (
       <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: 24 + insets.bottom + (showDock ? 88 : 0) }}>
+        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: showDock ? 0 : 24 + insets.bottom }}>
         <View style={{ paddingHorizontal: 22, paddingBottom: 18 }}>
           <Text accessibilityRole="header" style={{ ...fontStyle('700'), fontSize: 27, lineHeight: 35, letterSpacing: -0.4, color: theme.fg }}>
             {task.title}
@@ -763,29 +763,31 @@ export function KanbanTaskScreen({ navigation, route }: RootScreenProps<'KanbanT
       <ScreenHeader title="タスク" left={<HeaderBack label="タスクに戻る" onPress={() => navigation.goBack()} />} />
 
       {showDock && task ? (
-        <View style={{
-          position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom, height: 68, borderRadius: 34,
-          backgroundColor: theme.inv, boxShadow: theme.elev2, padding: 6, flexDirection: 'row', gap: 6,
-          alignItems: 'center', zIndex: 5,
-        }}>
-          {replyAvailable && moveAvailable ? (
-            <Tap accessibilityRole="button" accessibilityLabel={archived ? 'アーカイブから戻す' : '移動'}
-              onPress={() => setMoveOpen(true)}
-              style={{ height: 56, paddingHorizontal: 20, borderRadius: 28, backgroundColor: theme.dockActive, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.invfg }}>{archived ? '戻す' : '移動'}</Text>
-            </Tap>
-          ) : null}
-          {replyAvailable || moveAvailable ? (
-            <Tap accessibilityRole="button" accessibilityLabel={replyAvailable ? '返信' : archived ? 'アーカイブから戻す' : '移動'}
-              onPress={replyAvailable ? focusReply : () => setMoveOpen(true)}
-              style={{ flex: 1, height: 56, borderRadius: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-              <AppIcon name={replyAvailable ? 'message-circle' : archived ? 'refresh-cw' : 'arrow-left-right'} size={20} strokeWidth={2.2} color={theme.invfg} />
-              <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.invfg }}>
-                {replyAvailable ? '返信' : archived ? '戻す' : '移動'}
-              </Text>
-            </Tap>
-          ) : null}
-        </View>
+        <BottomActionBar>
+          <View style={{
+            height: TAB_ROW, borderRadius: TAB_ROW / 2,
+            backgroundColor: theme.inv, boxShadow: theme.elev2, padding: 6, flexDirection: 'row', gap: 6,
+            alignItems: 'center',
+          }}>
+            {replyAvailable && moveAvailable ? (
+              <Tap accessibilityRole="button" accessibilityLabel={archived ? 'アーカイブから戻す' : '移動'}
+                onPress={() => setMoveOpen(true)}
+                style={{ height: 56, paddingHorizontal: 20, borderRadius: 28, backgroundColor: theme.dockActive, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ ...fontStyle('700'), fontSize: 15, lineHeight: 22, color: theme.invfg }}>{archived ? '戻す' : '移動'}</Text>
+              </Tap>
+            ) : null}
+            {replyAvailable || moveAvailable ? (
+              <Tap accessibilityRole="button" accessibilityLabel={replyAvailable ? '返信' : archived ? 'アーカイブから戻す' : '移動'}
+                onPress={replyAvailable ? focusReply : () => setMoveOpen(true)}
+                style={{ flex: 1, height: 56, borderRadius: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                <AppIcon name={replyAvailable ? 'message-circle' : archived ? 'refresh-cw' : 'arrow-left-right'} size={20} strokeWidth={2.2} color={theme.invfg} />
+                <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.invfg }}>
+                  {replyAvailable ? '返信' : archived ? '戻す' : '移動'}
+                </Text>
+              </Tap>
+            ) : null}
+          </View>
+        </BottomActionBar>
       ) : null}
 
       <StageMoveSheet visible={moveOpen && canWrite} task={task} workflow={workflow}

@@ -3,7 +3,7 @@
 // held); only leaving the chat (engaged=false) releases the lease like ComputerScreen.
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BackHandler } from 'react-native';
-import { TAB_ROW, useDockFoot, useKeyboardHeight } from '../../components';
+import { useDockFoot, useKeyboardHeight } from '../../components';
 import { ComputerLive } from '../computer/ComputerLive';
 import { useDisplayViewer } from '../computer/use-display-viewer';
 import { continueAfterRelease, type LiveView } from './live-panel';
@@ -53,9 +53,7 @@ export function BotLivePanel(props: BotLivePanelProps) {
     onSummary, onExpand, onCollapseFull, onMinimize, onContinue,
   } = props;
   const keyboard = useKeyboardHeight();
-  const foot = useDockFoot();
-  // Same offset as the chat composer: the tab bar is under the surface/toolbar when the keyboard is closed.
-  const bottomInset = TAB_ROW + foot;
+  const bottomInset = useDockFoot();
   // visible = engaged && not covered && view !== pill && not suppressed && dock has room.
   // Availability is checked for the visual surface and for the hook's stream plan (visible also requires available).
   const requestedVisible = engaged && !covered && panelView !== 'pill' && !suppressed

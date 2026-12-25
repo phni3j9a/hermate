@@ -11,7 +11,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon, ConfirmDialog, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PressableRow,
-  PrimaryButton, ScreenHeader, Spinner, Tap, hapticSelection, useDockPad, useHeaderPad,
+  PrimaryButton, ScreenHeader, Spinner, Tap, hapticSelection, useDockFoot, useDockPad, useHeaderPad,
 } from '../../components';
 import type { KanbanBulkTaskPatch } from '../../hermes/kanban/kanban-api';
 import type { KanbanBoardMeta, KanbanBulkResult, KanbanTask } from '../../hermes/kanban/types';
@@ -61,6 +61,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
   const top = useHeaderPad(62);
   const dockPad = useDockPad('dockt');
+  const barBottom = useDockFoot();
   const nameOf = useAgentName();
   const toast = useToast();
   const pushed = route.name === 'Kanban';
@@ -249,8 +250,7 @@ export function KanbanScreen({ navigation, route }: Props) {
   if (filters.tenant) chips.push({ key: 'tenant', label: filters.tenant, remove: () => kanban.setFilters({ tenant: '' }) });
   if (filters.includeArchived) chips.push({ key: 'archived', label: 'アーカイブも', remove: () => kanban.setFilters({ includeArchived: false }) });
 
-  const inTabBar = !pushed;
-  const barBottom = inTabBar ? dockPad + 8 : insets.bottom + 16;
+  const inTabBar = route.name === 'BoardTab';
   const selectionBarHeight = 68;
   const bottomPad = selectMode
     ? barBottom + selectionBarHeight + 16
