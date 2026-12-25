@@ -70,7 +70,7 @@ assert.match(inbox, /<MockPage/);
 assert.match(inbox, /PillRow accessibilityLabel="絞り込み"/);
 assert.match(inbox, /<Chip /);
 assert.doesNotMatch(inbox, /ScreenHeader|HeaderBack/);
-assert.match(inbox, /この端末では回答できません。サーバーのターミナルで入力すると続きます。/);
+assert.match(inbox, /保管庫の入力は会話の専用シートで、それ以外はサーバーのターミナルで行ってください。/);
 assert.match(inbox, /パスワードや秘密の値は、チャット欄に入力しないでください。/);
 assert.match(inbox, /dockExtra/);
 
