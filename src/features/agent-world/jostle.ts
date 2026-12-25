@@ -150,8 +150,10 @@ function advance(L: readonly Mate[], g: Region, dt: number, held: HeldMate | nul
         m.vx = (held.x - m.x) * 16;
         m.vy = (held.y - m.y) * 16;
       }
-      m.x = clamp(m.x + m.vx * h, g.x0 + 10, g.x1 - 10);
-      m.y = clamp(m.y + m.vy * h, g.y0 + 10, g.y1 - 10);
+      // A body returning from another scene can start outside this region.
+      // Let the wall force pull it in instead of snapping it to the edge.
+      m.x = clamp(m.x + m.vx * h, Math.min(m.x, g.x0 + 10), Math.max(m.x, g.x1 - 10));
+      m.y = clamp(m.y + m.vy * h, Math.min(m.y, g.y0 + 10), Math.max(m.y, g.y1 - 10));
     }
   }
 }

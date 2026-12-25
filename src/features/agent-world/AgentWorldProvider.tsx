@@ -1,12 +1,6 @@
-// Shared agent world provider (#224 Phase 3).
-// One AgentWorld + one Mate per id persists across focused screens; each screen's host
-// draws it and the scenes share the imperative director below:
-//   scene.expand(id)         Chat background: e.t = 1, z = 9 (others collapse)
-//   scene.setFaceAnchor({ y })  move the expanded eyes to the header anchor
-//   scene.lineUp(y)          Hub: arrange non-group mates in a row at y
-//   scene.setAsking(on, id)  Team weights / labels while choosing a recipient
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+// One world and one scene registry for the lifetime of the application.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, useWindowDimensions } from 'react-native';
 import { useReducedMotion as useInitialMotion } from 'react-native-reanimated';
 import { useIsFocused } from '@react-navigation/native';
 import { useLockCovered } from '../lock/lock-store';
@@ -16,7 +10,10 @@ import { clamp, ease } from './constants';
 import { toward } from './jostle';
 import type { MateInit } from './mate';
 import type { FaceAnchor, MateState } from './types';
-import { AgentWorld, type WorldScene } from './world';
+import { AgentWorld } from './world';
+import { SceneStack } from './director';
+import type { SceneEntry } from './WorldSceneLayer';
+import { browserStore } from '../browser/store';
 
 export type AgentWorldMateInput = MateInit & { id: string; name: string; state: MateState };
 export interface AgentWorldAsk { asking: boolean; pickedId: string | null; }
@@ -39,14 +36,13 @@ export interface AgentWorldApi {
   ask: AgentWorldAsk;
   /** Merge roster items into the shared Mate set by id, preserving placement/springs. */
   syncMates(items: readonly AgentWorldMateInput[]): void;
-  /** Wake the active drawing host (also used after direct world mutations / gesture input). */
+  /** Wake the drawing host (also used after direct world mutations / gesture input). */
   invalidate(): void;
 }
 
 interface HostBridge {
   applyDirector(dt: number): void;
-  activateScene(hostId: string, scene: WorldScene | null): void;
-  deactivateScene(hostId: string): void;
+  layers: SceneStack<SceneEntry>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -58,13 +54,14 @@ interface LineupTarget { y: number; ids?: readonly string[]; }
 export function AgentWorldProvider({ children }: { children: React.ReactNode }) {
   const { theme } = useTheme();
   const reduced = useReducedMotion(useInitialMotion());
+  const { width, height } = useWindowDimensions();
   const worldRef = useRef<AgentWorld | null>(null);
   if (!worldRef.current) {
-    worldRef.current = new AgentWorld({ width: 390, height: 780, dark: theme.dark, reducedMotion: reduced });
+    worldRef.current = new AgentWorld({ width, height, dark: theme.dark, reducedMotion: reduced });
   }
   const world = worldRef.current;
   const listenersRef = useRef(new Set<() => void>());
-  const activeHostRef = useRef<{ hostId: string; scene: WorldScene | null } | null>(null);
+  const [layers] = useState(() => new SceneStack<SceneEntry>());
   const faceTargetRef = useRef<Partial<FaceAnchor> | null>(null);
   const lineupRef = useRef<LineupTarget | null>(null);
   const askRef = useRef<AgentWorldAsk>({ asking: false, pickedId: null });
@@ -106,19 +103,6 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
     for (const mate of previous.values()) world.removeMate(mate);
     invalidate();
   }, [world, invalidate]);
-
-  const activateScene = useCallback((hostId: string, scene: WorldScene | null) => {
-    activeHostRef.current = { hostId, scene };
-    worldRef.current?.setScene(scene);
-    invalidate();
-  }, [invalidate]);
-
-  const deactivateScene = useCallback((hostId: string) => {
-    if (activeHostRef.current?.hostId !== hostId) return;
-    activeHostRef.current = null;
-    worldRef.current?.setScene(null);
-    invalidate();
-  }, [invalidate]);
 
   const applyDirector = useCallback((dt: number) => {
     const w = worldRef.current;
@@ -165,7 +149,6 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
         }
         m.e.t = clamp(amount, 0, 1.1);
         m.z = 9;
-        m.vx = 0; m.vy = 0;
       } else {
         m.e.t = 0;
         m.z = 0;
@@ -202,8 +185,8 @@ export function AgentWorldProvider({ children }: { children: React.ReactNode }) 
     [world, scene, ask, syncMates, invalidate],
   );
   const bridge = useMemo<HostBridge>(
-    () => ({ applyDirector, activateScene, deactivateScene, subscribe }),
-    [applyDirector, activateScene, deactivateScene, subscribe],
+    () => ({ applyDirector, layers, subscribe }),
+    [applyDirector, layers, subscribe],
   );
   const value = useMemo<ContextValue>(() => ({ api, bridge }), [api, bridge]);
 
@@ -221,19 +204,31 @@ export function useAgentWorld(): AgentWorldApi {
   return useContextValue().api;
 }
 
-/** Host-internal bridge (AgentWorldHost only). */
+/** Screen registration and host share this bridge, not the frame-by-frame picture. */
 export function useAgentWorldBridge(): HostBridge {
   return useContextValue().bridge;
 }
 
-/** Screen focus + AppState active: screens pass this to <AgentWorldHost active={...} />. */
+function subscribeApp(notify: () => void) {
+  const sub = AppState.addEventListener('change', notify);
+  return () => sub.remove();
+}
+const appActive = () => AppState.currentState === 'active';
+const browserOpen = () => {
+  const { shownSessionId, sheetSessionId } = browserStore.getSnapshot();
+  return !!(shownSessionId || sheetSessionId);
+};
+
+export function useWorldVisibility() {
+  const active = useSyncExternalStore(subscribeApp, appActive);
+  const browser = useSyncExternalStore(browserStore.subscribe, browserOpen);
+  const covered = useLockCovered();
+  return { active, browser, covered };
+}
+
+/** An unfocused, locked or covered route must not mutate the shared cast either. */
 export function useAgentWorldFocus(): boolean {
   const focused = useIsFocused();
-  const covered = useLockCovered();
-  const [active, setActive] = useState(() => AppState.currentState === 'active');
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => setActive(s === 'active'));
-    return () => sub.remove();
-  }, []);
-  return focused && active && !covered;
+  const { active, browser, covered } = useWorldVisibility();
+  return focused && active && !browser && !covered;
 }

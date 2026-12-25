@@ -1,0 +1,93 @@
+// A route contributes only a scene and drawing inputs. The surface, clock and
+// window coordinate system stay in the shell, never inside a scrolling route.
+import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import type { SkCanvas, SkImage } from '@shopify/react-native-skia';
+import { readBotMeta, type BotMeta } from '../../hermes/bots/bot-meta';
+import type { ProfileRow } from '../../hermes/transport/client';
+import { agentLook } from '../bots/team-model';
+import { useBotAvatar } from '../bots/use-bot';
+import { useAgentWorld, useAgentWorldBridge } from './AgentWorldProvider';
+import { useSkiaPhoto } from './photo';
+import type { WorldPhotos } from './renderer';
+import type { Region } from './types';
+import type { WorldScene } from './world';
+
+interface Drawing {
+  ground?: string;
+  under?: (canvas: SkCanvas) => void;
+  clip?: Region;
+  photos?: WorldPhotos;
+  onFrame?: () => void;
+  onRest?: (resting: boolean) => void;
+}
+
+export interface SceneEntry {
+  scene: WorldScene;
+  lock?: boolean;
+  drawing: Drawing;
+}
+
+interface AvatarSource {
+  id: string; row?: ProfileRow; meta?: BotMeta; uri?: string;
+}
+
+interface LayerProps extends Omit<Drawing, 'photos'> {
+  avatars?: readonly AvatarSource[];
+  active: boolean;
+  scene: WorldScene;
+  lock?: boolean;
+  profiles?: readonly ProfileRow[];
+  extraNames?: readonly string[];
+}
+
+export const hasPhoto = ({ uri, row, meta }: AvatarSource) =>
+  !!uri || !!(row?.has_avatar && (meta ?? readBotMeta(row)).imageKind !== 'shape');
+
+function AvatarBinding({ id, row, meta, uri, onPhoto }: AvatarSource & {
+  onPhoto: (id: string, image: SkImage | null) => void;
+}) {
+  const resolved = useBotAvatar(uri ? undefined : row, uri ? undefined : meta);
+  useSkiaPhoto(id, uri ?? resolved, onPhoto);
+  return null;
+}
+
+export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, avatars, ...drawing }: LayerProps) {
+  const { syncMates, invalidate } = useAgentWorld();
+  const { layers } = useAgentWorldBridge();
+  const photos = useRef(new Map<string, SkImage>());
+  const onPhoto = useCallback((id: string, image: SkImage | null) => {
+    if (image) photos.current.set(id, image);
+    else photos.current.delete(id);
+    invalidate();
+  }, [invalidate]);
+  const rows = useMemo(() => {
+    if (!active || !profiles) return null;
+    const byName = new Map(profiles.map(row => [row.name, row]));
+    for (const name of extraNames ?? []) if (!byName.has(name)) byName.set(name, { name, path: '' });
+    return [...byName.values()];
+  }, [active, profiles, extraNames]);
+
+  useLayoutEffect(() => {
+    if (rows) syncMates(rows.map(row => ({
+      id: row.name, name: row.name, state: 'idle', ...agentLook(row),
+    })));
+  }, [rows, syncMates]);
+
+  const entry = useMemo<SceneEntry>(() => ({ scene, lock, drawing: {} }), [scene, lock]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    entry.drawing = { ...drawing, photos: photos.current };
+    invalidate();
+  });
+  useLayoutEffect(() => {
+    if (!active) return;
+    const remove = layers.register(entry);
+    invalidate();
+    return () => { remove(); invalidate(); };
+  }, [active, entry, layers, invalidate]);
+
+  if (!active) return null;
+  const sources = avatars ?? rows?.map(row => ({ id: row.name, row }));
+  return sources?.map(source => hasPhoto(source)
+    ? <AvatarBinding key={source.id} {...source} onPhoto={onPhoto} /> : null) ?? null;
+}

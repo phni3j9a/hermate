@@ -14,7 +14,6 @@ import { BackHandler, FlatList, Text, TextInput, useWindowDimensions, View } fro
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useReducedMotion as useInitialMotion, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { SkImage } from '@shopify/react-native-skia';
 import { AppIcon, BottomSheet, EmptyState, hapticLight, PressableRow, PrimaryButton, Spinner, Tap, useDockFoot, useKeyboardHeight, useReducedMotion } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import { openCanonicalChat, readChatPage, type ChatItem } from '../../hermes/bots/canonical-chat';
@@ -27,9 +26,8 @@ import type { BotsStackScreenProps } from '../../navigation/types';
 import type { ReasoningLevel } from '../../storage/prefs-store';
 import { useDraft, useReading } from '../../storage/use-drafts';
 import { agentColor, agentSurface, fontStyle, mix, useTheme } from '../../theme';
-import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import { ChatScene } from '../agent-world';
-import { useSkiaPhoto } from '../agent-world/photo';
 import { agentLook } from './team-model';
 import { useStepUp } from '../lock/use-step-up';
 import { promptText, stageAttachments, type Attachment } from '../chat/logic/attachments';
@@ -80,7 +78,7 @@ import { currentAccount } from '../../storage/account-data';
 import { MAIN_ATTENTION_KEY, reportAttention, updateBotsLocal, useBotsLocal } from './bots-store';
 import { DayMark, Notice, type BotItem, type Prompt, type Who } from './chat-parts';
 import { useToast } from './Toast';
-import { holdBotSession, liveBotSession, releaseBotSession, useBot, useBotAvatar } from './use-bot';
+import { holdBotSession, liveBotSession, releaseBotSession, useBot } from './use-bot';
 import { conversationDraftKey, conversationFromParams, conversationKey, conversationParams, conversationSubtitle, newDraftId, sameConversation, sideChatRows, snapshotTitle, type AgentConversation, type ConversationDraftModel } from './conversation';
 import { useSessions } from '../chat/hooks/useSessions';
 import { AgentSidebar, type SidebarSessions } from './AgentSidebar';
@@ -105,13 +103,6 @@ type EditState = { target: BranchTarget; text: string; previous: string; revisio
 
 const Gap = () => <View style={{ height: 20 }} />;
 
-/** Loads the Agent's saved photo into the shared Skia world (round photo in the conversation header). */
-function FacePhoto({ id, uri, onPhoto }: {
-  id: string; uri?: string; onPhoto: (id: string, image: SkImage | null) => void;
-}) {
-  useSkiaPhoto(id, uri, onPhoto);
-  return null;
-}
 const sendError = (e: unknown) => (e instanceof Error && e.message === 'Test authority required' ? guardMessage(e)
   : e instanceof Error && /[\u3040-\u30ff]/.test(e.message) ? e.message : '送信できませんでした');
 const resendable = (list?: Attachment[]) => (list ?? []).filter((a) => /^file:/.test(a.uri));
@@ -386,9 +377,11 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
     },
   }), [sessions, onSessionGone]);
 
+  const [pendingScene] = useState(() => new ChatScene());
   if (checking) {
     return (
-      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, backgroundColor: agentSurface(shellLook.color, theme), alignItems: 'center', justifyContent: 'center' }}>
+      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <ChatBackdrop profile={profile} scene={pendingScene} bot={bot} look={shellLook} ground={agentSurface(shellLook.color, theme)} />
         <Spinner size={24} />
       </View>
     );
@@ -428,6 +421,52 @@ export function BotChatScreen({ navigation, route }: BotsStackScreenProps<'BotCh
   );
 }
 
+/** Also expand during the archived-session lookup, without mounting the writable conversation early. */
+function ChatBackdrop({ profile, scene, bot, look, ground, running = false }: {
+  profile: string; scene: ChatScene; bot: ReturnType<typeof useBot>; look: ReturnType<typeof agentLook>;
+  ground: string; running?: boolean;
+}) {
+  const worldActive = useAgentWorldFocus();
+  const { world, scene: worldScene, invalidate } = useAgentWorld();
+  const { faceY } = chatHeaderLayout(useSafeAreaInsets().top);
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  const lookRef = useRef(look);
+  lookRef.current = look;
+  const outlineKey = look.outline ? look.outline.join(',') : '';
+  // The selected Agent expands from the shared Team world into the conversation header; leaving collapses it and
+  // restores the other bodies. The face anchor sits where the mock draws its eyes (safe top + 38).
+  useLayoutEffect(() => {
+    if (!worldActive) return;
+    const current = lookRef.current;
+    let mate = world.mates.find((m) => m.id === profile);
+    const mateState = runningRef.current ? 'work' as const : 'idle' as const;
+    const descriptor = {
+      name: bot.name, role: bot.tag, color: current.color, darkColor: current.darkColor, face: current.face,
+      outline: current.outline, state: mateState,
+    };
+    if (!mate) mate = world.addMate({ id: profile, ...descriptor, away: false, awake: true, x: world.W / 2, y: world.H * 0.45 });
+    else {
+      mate.updateFrom({ ...descriptor, away: false });
+      mate.away = false;
+      mate.awake = true;
+    }
+    scene.enter(world, profile);
+    worldScene.setFaceAnchor({ y: faceY, h: 42, gap: 31 });
+    worldScene.expand(profile, 1);
+    invalidate();
+    return () => {
+      scene.leave(world);
+      worldScene.setFaceAnchor(null);
+      worldScene.expand(null);
+      invalidate();
+    };
+  }, [worldActive, scene, world, worldScene, invalidate, profile, bot.name, bot.tag, look.face, look.color, look.darkColor, outlineKey, faceY]);
+
+  return <WorldSceneLayer active={worldActive} scene={scene} ground={ground}
+    avatars={[{ id: profile, row: bot.row, meta: bot.meta }]} />;
+}
+
 interface BotConversationProps {
   navigation: BotsStackScreenProps<'BotChat'>['navigation'];
   conversation: AgentConversation;
@@ -462,7 +501,7 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const { theme } = useTheme();
   const top = useSafeAreaInsets().top;
   const layout = useMemo(() => chatHeaderLayout(top), [top]);
-  const { width: winW, height: winH } = useWindowDimensions();
+  const { height: winH } = useWindowDimensions();
   const foot = useDockFoot();
   const keyboard = useKeyboardHeight();
   const dockBottom = keyboard || foot;
@@ -475,22 +514,9 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const pageBg = agentSurface(look.color, theme);
   const accent = agentColor(look.color, theme.dark);
   const worldActive = useAgentWorldFocus();
-  const { world, scene: worldScene, invalidate } = useAgentWorld();
+  const { world, invalidate } = useAgentWorld();
   const chatScene = useRef<ChatScene | null>(null);
   if (!chatScene.current) chatScene.current = new ChatScene();
-  const photosRef = useRef<Map<string, SkImage>>(new Map());
-  const avatarUri = useBotAvatar(bot.row, bot.meta);
-  const onPhoto = useCallback((id: string, image: SkImage | null) => {
-    const map = photosRef.current;
-    if (image) {
-      if (map.get(id) === image) return;
-      map.set(id, image);
-    } else {
-      if (!map.has(id)) return;
-      map.delete(id);
-    }
-    invalidate();
-  }, [invalidate]);
   const { show: toast, node: toastNode } = useToast();
   // Under the test guard only the test Bot is opened for real; others are a read of their stored transcript.
   const canWrite = !TEST_PROFILE_ONLY || profile === TEST_PROFILE;
@@ -564,7 +590,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const sub = useRef<{ sid: string; id: string } | undefined>(undefined);
   const ownRef = useRef<Own | null>(null);
   const busyRef = useRef(false), compactingRef = useRef(false);
-  const runningRef = useRef(false);
   const wasRunning = useRef(false);
   // the session's CAS fences a compaction presents (snapshot, then session.info and the turns' frames)
   const fence = useRef<{ revision: number | null; generation: number | null }>({ revision: null, generation: null });
@@ -586,9 +611,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const stuck = useRef(new Set<string>()); // admissions published `unknown`: no message.complete will come
   const openSeq = useRef(0), loadSeq = useRef(0), alive = useRef(true), snapped = useRef(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lookRef = useRef(look);
-  lookRef.current = look;
-  const outlineKey = look.outline ? look.outline.join(',') : '';
   const approvalGazeRef = useRef(new Map<object, Point>());
 
 
@@ -662,36 +684,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     setCardMotions((items) => [...items, item]);
   }, [world, profile, setSceneCue]);
 
-  // The selected Agent expands from the shared Team world into the conversation header; leaving collapses it and
-  // restores the other bodies. The face anchor sits where the mock draws its eyes (safe top + 38).
-  useLayoutEffect(() => {
-    if (!worldActive) return;
-    const scene = chatScene.current!;
-    const current = lookRef.current;
-    let mate = world.mates.find((m) => m.id === profile);
-    const mateState = runningRef.current ? 'work' as const : 'idle' as const;
-    const descriptor = {
-      name: bot.name, role: bot.tag, color: current.color, darkColor: current.darkColor, face: current.face,
-      outline: current.outline, state: mateState,
-    };
-    if (!mate) mate = world.addMate({ id: profile, ...descriptor, away: false, awake: true, x: world.W / 2, y: world.H * 0.45 });
-    else {
-      mate.updateFrom({ ...descriptor, away: false });
-      mate.away = false;
-      mate.awake = true;
-    }
-    scene.enter(world, profile);
-    worldScene.setFaceAnchor({ y: layout.faceY, h: 42, gap: 31 });
-    worldScene.expand(profile, 1);
-    invalidate();
-    return () => {
-      scene.leave(world);
-      worldScene.setFaceAnchor(null);
-      worldScene.expand(null);
-      invalidate();
-    };
-  }, [worldActive, world, worldScene, invalidate, profile, bot.name, bot.tag, look.face, look.color, look.darkColor, outlineKey, layout.faceY]);
-
   // Eyes follow the composer text while typing and widen during dictation (mock chat.tick).
   useEffect(() => {
     const scene = chatScene.current;
@@ -699,8 +691,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
     scene.setCue({ focused: composerFocused, dictating: !!draft.dictating, caret: (edit ? edit.text : text).length });
     invalidate();
   }, [composerFocused, draft.dictating, edit, text, invalidate]);
-
-  const facePhoto = <FacePhoto id={profile} uri={avatarUri} onPhoto={onPhoto} />;
 
   const setOwn = useCallback((o: Own | null) => { ownRef.current = o; setOwnState(o); }, []);
   const setBusy = useCallback((v: boolean) => {
@@ -1271,7 +1261,6 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
 
   // A turn running anywhere (ours, another surface's, or one the server reports) makes the server refuse a compaction.
   const running = !!own || busy || tail.some((x) => x.t === 'live' && !x.done);
-  runningRef.current = running;
   useEffect(() => {
     const mate = worldActive ? world.mates.find((m) => m.id === profile) : undefined;
     if (!mate) { wasRunning.current = running; return; }
@@ -1945,12 +1934,10 @@ function BotConversation({ navigation, conversation, archived, sidebarOpen, init
   const contentFade = useAnimatedStyle(() => ({ opacity: swipe.value }));
 
   return (
-    <ArtifactHost><View style={{ flex: 1, backgroundColor: pageBg }}
+    <ArtifactHost><View style={{ flex: 1 }}
       onTouchStart={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}
       onTouchMove={(e) => updatePointer(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
-      {facePhoto}
-      <AgentWorldHost active={worldActive} scene={chatScene.current} width={winW} height={winH} photosRef={photosRef}
-        style={{ position: 'absolute', left: 0, top: 0, width: winW, height: winH }} />
+      <ChatBackdrop profile={profile} scene={chatScene.current} bot={bot} look={look} ground={pageBg} running={running} />
       <Animated.View style={[{ flex: 1, marginTop: headerBottom }, contentFade]}>
         {phase === 'ready' && data.length ? (
           <FlatList

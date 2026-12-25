@@ -10,7 +10,7 @@ import { clamp, lerp, TAU } from './constants';
 import { COS, RING_POINTS, SIN } from './outline';
 import type { AgentWorld } from './world';
 import type { Mate } from './mate';
-import type { RGB } from './types';
+import type { Region, RGB } from './types';
 
 const N = RING_POINTS;
 // engine.js constants (WHITE is #fafafa, NIGHT is the dark ground, INK/INKN the eye ink).
@@ -233,10 +233,20 @@ export function renderWorldPicture(
   photos: WorldPhotos | null,
   width: number,
   height: number,
+  under?: (canvas: SkCanvas) => void,
+  clip?: Region,
 ): SkPicture {
   const recorder = Skia.PictureRecorder();
   const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height));
   canvas.clear(TRANSPARENT);
+  if (under) {
+    canvas.save();
+    under(canvas);
+    canvas.restore();
+  }
+  if (clip) {
+    canvas.clipRect(Skia.XYWHRect(clip.x0, clip.y0, clip.x1 - clip.x0, clip.y1 - clip.y0), ClipOp.Intersect, false);
+  }
   const paint = paintOf();
   const order = world.mates.slice().sort((a, b) => (a.z - b.z) || (a.e.x - b.e.x));
   for (const m of order) drawMate(canvas, m, world, photos, paint);

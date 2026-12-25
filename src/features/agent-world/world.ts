@@ -12,6 +12,8 @@ export interface WorldScene {
   tick?(dt: number, world: AgentWorld): void;
   region?: Region | (() => Region | null) | null;
   covers?: boolean;
+  /** Only the Team and Welcome heaps apply contact pressure. */
+  heap?: boolean;
   /** Optional: true when the scene has settled and the host may stop its rAF. */
   resting?(world: AgentWorld): boolean;
 }
@@ -69,6 +71,13 @@ export class AgentWorld implements MateWorld {
   }
 
   setScene(scene: WorldScene | null): this {
+    if (scene && this.scene !== scene) {
+      this.press.t = scene.heap ? 1 : 0;
+      // Reset scene-specific targets, not the live springs, contour or momentum.
+      for (const m of this.mates) {
+        m.rot.t = 0; m.eyeK.t = 1; m.wide.t = 0; m.z = 0;
+      }
+    }
     this.scene = scene;
     return this;
   }

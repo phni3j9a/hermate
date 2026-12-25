@@ -4,7 +4,7 @@
 // All connection, OAuth wait/cancel, token, pending-sign-in and URL safety logic stays real.
 import { usePreventRemove } from '@react-navigation/native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Linking, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, SegmentedControl, Tap, useKeyboardHeight, useReducedMotion } from '../../components';
 import { PRIVACY_POLICY_URL } from '../../config/release';
@@ -15,7 +15,7 @@ import { normalizeOrigin, type LoginOptions } from '../../hermes/transport/clien
 import type { RootScreenProps } from '../../navigation/types';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
 import { LEAD_FACE_LIGHT, SignInScene, type Point } from '../agent-world';
-import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import {
   GateBackButton, GateButton, GateDivider, GateField, GateLoading, GateNotice, GateNote, GateRow,
   useGateWorldScene,
@@ -44,7 +44,7 @@ interface Failure { text: string; method: SignInMethod }
 export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width: winW, height: winH } = useWindowDimensions();
+  const { height: winH } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const reduced = useReducedMotion();
   const client = useHermesClient();
@@ -273,8 +273,8 @@ export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
   const hintStyle = { ...fontStyle('400'), fontSize: 14, lineHeight: 24, color: theme.fg2 } as const;
 
   return (
-    <View style={{ flex: 1, backgroundColor: ground }}>
-      <AgentWorldHost active={active} scene={scene} width={winW} height={winH} style={StyleSheet.absoluteFill} />
+    <View style={{ flex: 1 }}>
+      <WorldSceneLayer active={active} scene={scene} ground={ground} />
 
       {canGoBack && slabTop >= insets.top + 52 ? (
         <GateBackButton onPress={() => navigation.goBack()} style={{ position: 'absolute', zIndex: 5, left: 8, top: insets.top + 2 }} />
