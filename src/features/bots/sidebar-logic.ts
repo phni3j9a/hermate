@@ -30,6 +30,21 @@ export function sideRowUnread(
   return sessionUnread(local, profile, row) > 0;
 }
 
+/** The mock sideMenu's actions for an active or archived conversation, in order. */
+export interface ThreadMenuSpec { name: 'rename' | 'archive' | 'restore' | 'delete'; label: string; icon: 'pencil' | 'archive' | 'trash-2'; danger?: boolean }
+export function threadMenuActions(archived: boolean): ThreadMenuSpec[] {
+  return archived
+    ? [
+        { name: 'restore', label: '履歴に戻す', icon: 'archive' },
+        { name: 'delete', label: '削除', icon: 'trash-2', danger: true },
+      ]
+    : [
+        { name: 'rename', label: '名前を変更', icon: 'pencil' },
+        { name: 'archive', label: 'アーカイブ', icon: 'archive' },
+        { name: 'delete', label: '削除', icon: 'trash-2', danger: true },
+      ];
+}
+
 export interface SideSearchHit {
   row: SessionSummary;
   /** The row is archived: open it in the read-only view. */

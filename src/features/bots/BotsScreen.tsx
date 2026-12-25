@@ -9,17 +9,18 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BottomSheet, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
+  AppIcon, EmptyState, FloatingPopover, HeaderBack, HeaderCircleButton, PillButton, PressableRow,
   PrimaryButton, ScreenHeader, Spinner, Tap, setTabAttention, useDockFoot, useDockPad, useHeaderPad, useKeyboardHeight,
   type FloatingPopoverProps, type IconName,
 } from '../../components';
 import { readBotMeta, displayName, botTag } from '../../hermes/bots/bot-meta';
-import { baselineSeen, pushRecent, toggleCollapsed } from '../../hermes/bots/local-state';
+import { baselineSeen, folderChoices, pushRecent, setGroupPref, toggleCollapsed, type GroupPrefs } from '../../hermes/bots/local-state';
 import { canonicalIds, buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
+import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
 import { timeline } from '../../hermes/groups/group-format';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../../hermes/vendor/json-rpc-channel';
-import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { TEST_PROFILE, TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { featureLink } from '../../navigation/hub-layout';
 import { BACK_TO_HUB, InHub } from '../../navigation/hub-mode';
@@ -31,11 +32,11 @@ import { headline, type MateState, type ViewState } from '../agent-world';
 import { TeamView, useAgentWorld, type TeamItem, type TeamRowTarget } from '../agent-world/react';
 import type { FeedPoint } from '../agent-world/team-feed';
 import { useTeamFeed } from '../agent-world/use-team-feed';
-import { FaceCluster, GroupIcon, SheetRow, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
+import { FaceCluster, GroupIcon, useGroups, type GroupIconName, type RoomPreview } from '../groups/group-parts';
 import { unreadCount } from '../notifications/inbox-model';
 import { useInbox } from '../notifications/use-inbox';
 import { BotAvatar } from './BotAvatar';
-import { BotMenuSheet } from './BotMenuSheet';
+import * as BotMenus from './BotMenuSheet';
 import { guardMessage, useBotActions } from './bot-actions';
 import { newDraftId } from './conversation';
 import { askFallbackId, resolveAskPick, type AskCandidate } from './ask-logic';
@@ -218,18 +219,77 @@ function CenterMessage({ icon, title, body, actionLabel, onAction }: {
   );
 }
 
-function GroupMenuSheet({ room, visible, onClose, onOpen, onDetail }: {
+/** Long-press menu for a group (mock home.js mateMenu): shared operations plus a confirmed disband. */
+export function GroupMenuSheet({ room, visible, onClose, onOpen, onDetail, onDisband, notify }: {
   room?: Room; visible: boolean; onClose: () => void; onOpen: () => void; onDetail: () => void;
+  onDisband: (room: Room) => Promise<void>; notify?: (text: string) => void;
 }) {
+  const { theme } = useTheme();
+  const local = useBotsLocal(), rows = useProfiles();
+  const toast = useToast();
+  const runner = BotMenus.useRunner(toast.show);
+  const { busy, run } = runner;
+  const [step, setStep] = useState<'main' | 'folders' | 'confirm'>('main');
+  const [shown, setShown] = useState(visible);
+  if (shown !== visible) {
+    setShown(visible);
+    if (visible) setStep('main');
+  }
+  const roomId = room?.room_id ?? '';
+  const prefs: GroupPrefs = local.groupPrefs?.[roomId] ?? {};
+  const folders = folderChoices({ folders: local.folders ?? [] }, rows);
+  const folder = prefs.sectionId ? folders.find((f) => f.id === prefs.sectionId)?.name ?? prefs.sectionName ?? 'なし' : 'なし';
+  const name = room?.name || 'グループ';
+  const fav = !!prefs.pinned, hidden = !!prefs.hidden;
+  const leave = (go: () => void) => () => { onClose(); go(); };
+  const setPref = (patch: Partial<GroupPrefs>) => updateBotsLocal((s) => setGroupPref(s, roomId, patch));
+  const assignFolder = async (id: string, folderName: string, created?: boolean) => {
+    await setPref(id ? { sectionId: id, sectionName: folderName } : { sectionId: null, sectionName: null });
+    toast.show(created ? `「${folderName}」を作成して移動しました` : folderName ? `「${folderName}」に移動しました` : 'フォルダから出しました');
+  };
+  const blocked = !!room && rosterBlocked(room.members);
+  const dissolve = () => {
+    if (!room || blocked) return;
+    run('disband', async () => {
+      await onDisband(room);
+      setStep('main');
+      onClose();
+      notify?.('解散しました');
+    });
+  };
   return (
-    <BottomSheet visible={visible && !!room} onClose={onClose} title={room?.name || 'グループ'}>
-      <View style={{ paddingTop: 6 }}>
-        <SheetRow lead={<GroupIcon name="message-circle" size={20} strokeWidth={2} />} title="会話を開く"
-          sub="メンバーと話す" onPress={onOpen} />
-        <SheetRow lead={<GroupIcon name="users" size={20} strokeWidth={2} />} title="グループの詳細"
-          sub="メンバー・目的・解散" onPress={onDetail} />
-      </View>
-    </BottomSheet>
+    <>
+      <BotMenus.Sheet visible={visible && !!room && step !== 'confirm'} onClose={onClose} onBack={step === 'folders' ? () => setStep('main') : onClose}
+        label={step === 'folders' ? 'フォルダへ移動' : name} pad={step === 'folders' ? 16 : 12} toast={toast.node}>
+        {step === 'folders' ? (
+          <>
+            <BotMenus.FolderHead onBack={() => setStep('main')} />
+            <BotMenus.FolderPicker current={prefs.sectionId || ''} onAssign={assignFolder} runner={runner} done={() => setStep('main')} />
+          </>
+        ) : (
+          <>
+            <BotMenus.MenuHead face={<FaceCluster members={room?.members ?? []} size={54} />} title={name} sub="グループ" onClose={onClose} />
+            <ScrollView style={{ marginTop: 8 }}>
+              <BotMenus.MenuRow icon="message-circle" label="会話を開く" disabled={!!busy} onPress={leave(onOpen)} />
+              <BotMenus.MenuRow icon={<GroupIcon name="users" size={20} strokeWidth={2} color={theme.fg} />} label="グループの詳細" disabled={!!busy} onPress={leave(onDetail)} />
+              <BotMenus.MenuRow icon="star" label={fav ? 'お気に入りから外す' : 'お気に入りに追加'} busy={busy === 'fav'} disabled={!!busy}
+                onPress={() => run('fav', () => setPref({ pinned: !fav }), () =>
+                  toast.show(fav ? 'お気に入りから外しました' : 'お気に入りに追加しました'))} />
+              <BotMenus.MenuRow icon="folder" label="フォルダへ移動" value={folder} chevron disabled={!!busy} onPress={() => setStep('folders')} />
+              <BotMenus.MenuRow icon={hidden ? 'eye' : 'eye-off'} label={hidden ? '一覧に表示する' : '一覧に表示しない'} busy={busy === 'hide'} disabled={!!busy}
+                onPress={() => run('hide', () => setPref({ hidden: !hidden }), () =>
+                  toast.show(hidden ? `${name}を一覧に戻しました` : `${name}を非表示にしました`))} />
+              <BotMenus.MenuRow icon="trash-2" iconColor={theme.red} label="グループを解散" busy={busy === 'disband'} disabled={!!busy || blocked}
+                onPress={() => setStep('confirm')} />
+              {blocked ? <Text style={{ color: theme.fg2 }}>{rosterWarning}</Text> : null}
+            </ScrollView>
+          </>
+        )}
+      </BotMenus.Sheet>
+      <BotMenus.ConfirmActionSheet visible={visible && !!room && step === 'confirm'} onClose={() => setStep('main')}
+        title={`「${name}」を解散しますか？`} body="エージェントはそのまま残ります。元に戻せません。"
+        confirmLabel="解散する" onConfirm={dissolve} toast={toast.node} />
+    </>
   );
 }
 
@@ -291,6 +351,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [failedProfiles, setFailedProfiles] = useState<typeof rows | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [restoringGroup, setRestoringGroup] = useState<string | null>(null);
   const [bodySize, setBodySize] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [layoutTick, setLayoutTick] = useState(0);
   const [rowTargets, setRowTargets] = useState<ReadonlyMap<string, TeamRowTarget> | null>(null);
@@ -348,8 +409,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const botMap = useMemo(() => new Map([...roster.sections.flatMap((s) => s.bots), ...roster.hidden].map((b) => [b.row.name, b])), [roster]);
   const options = useMemo(() => filterOptions(local, rows), [local, rows]);
   const activeFilter = useMemo(() => normalizeFilter(filter, local.folders, rows), [filter, local.folders, rows]);
-  const listSections = useMemo(() => buildListSections({ rows, folders: local.folders, roster, rooms, filter: activeFilter }),
-    [rows, local.folders, roster, rooms, activeFilter]);
+  const listSections = useMemo(() => buildListSections({ rows, folders: local.folders, roster, rooms, filter: activeFilter, groupPrefs: local.groupPrefs }),
+    [rows, local.folders, roster, rooms, activeFilter, local.groupPrefs]);
+  const hiddenRooms = useMemo(() => rooms.filter((room) => !!local.groupPrefs?.[room.room_id]?.hidden), [rooms, local.groupPrefs]);
+  const hiddenCount = roster.hidden.length + hiddenRooms.length;
 
   const teamItems = useMemo<TeamItem[]>(() => {
     const agents: TeamItem[] = [];
@@ -382,11 +445,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         members: roomMemberIds(room, rows),
         state: mateStateForRoom(preview),
         line: roomLine(room, preview),
-        away: asking ? false : !roomMatchesFilter(activeFilter),
+        away: !roomMatchesFilter(asking ? 'all' : activeFilter, local.groupPrefs?.[room.room_id]),
       };
     });
     return [...agents, ...groups];
-  }, [rows, botMap, rooms, previews, activeFilter, asking]);
+  }, [rows, botMap, rooms, previews, activeFilter, asking, local.groupPrefs]);
 
   const askCandidates = useMemo<AskCandidate[]>(() => {
     const out: AskCandidate[] = [];
@@ -409,10 +472,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       });
     }
     for (const room of rooms) {
+      if (local.groupPrefs?.[room.room_id]?.hidden) continue;
       out.push({ id: roomMateId(room.room_id), name: room.name || 'グループ', role: 'グループ', group: true });
     }
     return out;
-  }, [rows, botMap, rooms, askExtras]);
+  }, [rows, botMap, rooms, askExtras, local.groupPrefs]);
 
   const pickedAskId = useMemo(
     () => resolveAskPick(askText, askCandidates, { pickedByHand: askPickedByHand, pickId: askPickId }),
@@ -464,6 +528,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         for (const room of section.rooms) out.push(roomMateId(room.room_id));
       } else if (section.kind === 'agents') {
         for (const bot of section.bots) out.push(bot.row.name);
+        for (const room of section.rooms ?? []) out.push(roomMateId(room.room_id));
       }
     }
     return out;
@@ -681,6 +746,18 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       setRestoring(null);
     }
   };
+  const restoreHiddenGroup = async (room: Room) => {
+    if (restoringGroup) return;
+    setRestoringGroup(room.room_id);
+    try {
+      await updateBotsLocal((s) => setGroupPref(s, room.room_id, { hidden: false }));
+      toast.show(`${room.name || 'グループ'}を一覧に戻しました`);
+    } catch (e) {
+      toast.show(guardMessage(e));
+    } finally {
+      setRestoringGroup(null);
+    }
+  };
 
   const toggleSection = (section: ListSection) => {
     if (section.kind === 'hidden') {
@@ -888,6 +965,40 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       </View>
     </FloatingPopover>
   );
+  const renderRoomRow = (room: Room, hiddenRow = false) => {
+    const mateId = roomMateId(room.room_id);
+    const members = room.members ?? [];
+    const preview = previews[room.room_id];
+    const state = mateStateForRoom(preview);
+    const line = roomLine(room, preview);
+    const time = preview?.at ? timeLabel(preview.at, now) : '';
+    const stateWord = STATE_LABEL[state] ?? '';
+    const title = room.name || 'グループ';
+    const tag = `${members.length} Agent${members.length === 1 ? '' : 's'}`;
+    if (hiddenRow) {
+      return (
+        <ListRow key={mateId} avatar={<FaceCluster members={members} size={AVATAR_SIZE} />} placeholder={false}
+          title={title} tag={tag} state="sleep"
+          preview={restoringGroup === room.room_id ? '一覧に戻しています…' : 'タップで一覧に戻す'} time=""
+          sideActive={false}
+          accessibilityLabel={`${title}、非表示、タップで一覧に戻す`} menuLabel={`${title}のメニュー`}
+          disabled={restoringGroup === room.room_id}
+          onPress={() => void restoreHiddenGroup(room)} onMenu={() => openMenu(mateId)}
+          onLayout={(e) => onRowLayout(mateId, e)}
+          highlighted={groupMenu.open && groupMenu.roomId === room.room_id} />
+      );
+    }
+    const placeholder = !listing || (!rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true);
+    return (
+      <ListRow key={mateId} avatar={<FaceCluster members={members} size={AVATAR_SIZE} />} placeholder={placeholder}
+        title={title} tag={tag} state={state} preview={line} time={time} sideActive={false}
+        accessibilityLabel={[room.name, 'グループ', `${members.length} Agent`, stateWord, line, time].filter(Boolean).join('、')}
+        menuLabel={`${title}のメニュー`}
+        onPress={() => openRoom(room.room_id)} onMenu={() => openMenu(mateId)}
+        onLayout={(e) => onRowLayout(mateId, e)}
+        highlighted={groupMenu.open && groupMenu.roomId === room.room_id} />
+    );
+  };
   const refreshControl = (
     <RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[theme.fg]}
       progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -972,39 +1083,11 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
             <SearchRow onPress={openSearch} />
             {listSections.map((section) => {
               const open = isSectionOpen(section);
-              const count = section.kind === 'groups' ? section.rooms.length : section.bots.length;
+              const count = section.kind === 'groups' ? section.rooms.length : section.bots.length + (section.rooms?.length ?? 0);
               return (
                 <React.Fragment key={section.key}>
                   <FoldHeader title={section.title} count={count} open={open} onPress={() => toggleSection(section)} />
-                  {open && section.kind === 'groups' ? section.rooms.map((room) => {
-                    const mateId = roomMateId(room.room_id);
-                    const members = room.members ?? [];
-                    const preview = previews[room.room_id];
-                    const state = mateStateForRoom(preview);
-                    const line = roomLine(room, preview);
-                    const time = preview?.at ? timeLabel(preview.at, now) : '';
-                    const stateWord = STATE_LABEL[state] ?? '';
-                    const placeholder = !listing || (!rowsSnapped && !handoffSkipped && rowTargets?.has(mateId) === true);
-                    return (
-                      <ListRow
-                        key={mateId}
-                        avatar={<FaceCluster members={members} size={AVATAR_SIZE} />}
-                        placeholder={placeholder}
-                        title={room.name || 'グループ'}
-                        tag={`${members.length} Agent${members.length === 1 ? '' : 's'}`}
-                        state={state}
-                        preview={line}
-                        time={time}
-                        sideActive={false}
-                        accessibilityLabel={[room.name, 'グループ', `${members.length} Agent`, stateWord, line, time].filter(Boolean).join('、')}
-                        menuLabel={`${room.name || 'グループ'}のメニュー`}
-                        onPress={() => openRoom(room.room_id)}
-                        onMenu={() => openMenu(mateId)}
-                        onLayout={(e) => onRowLayout(mateId, e)}
-                        highlighted={groupMenu.open && groupMenu.roomId === room.room_id}
-                      />
-                    );
-                  }) : null}
+                  {open && section.kind === 'groups' ? section.rooms.map((room) => renderRoomRow(room)) : null}
                   {open && section.kind === 'agents' ? section.bots.map((bot) => {
                     const mateId = bot.row.name;
                     const state = mateStateForBot(bot);
@@ -1034,9 +1117,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
                       />
                     );
                   }) : null}
+                  {open && section.kind === 'agents' && section.rooms?.length
+                    ? section.rooms.map((room) => renderRoomRow(room)) : null}
                   {open && section.kind === 'hidden' ? section.bots.map((bot) => (
                     <HiddenRow key={bot.row.name} bot={bot} busy={restoring === bot.row.name} onRestore={() => void restoreHidden(bot)} onMenu={() => openMenu(bot.row.name)} />
                   )) : null}
+                  {open && section.kind === 'hidden' && section.rooms?.length
+                    ? section.rooms.map((room) => renderRoomRow(room, true)) : null}
                 </React.Fragment>
               );
             })}
@@ -1088,8 +1175,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
               actionLabel="すべて表示" onAction={() => setFilter('all')} />
           ) : null}
 
-          {noVisibleInTeam && activeFilter === 'all' && roster.hidden.length > 0 ? (
-            <CenterMessage icon="eye-off" title={`非表示の Agent が ${roster.hidden.length} 人います`}
+          {noVisibleInTeam && activeFilter === 'all' && hiddenCount > 0 ? (
+            <CenterMessage icon="eye-off" title={`非表示の Agent が ${hiddenCount} 人います`}
               body={'リストの「非表示」から、\nいつでも一覧に戻せます。'}
               actionLabel="非表示の Agent を表示"
               onAction={() => {
@@ -1128,14 +1215,16 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       </View>
 
       {createMenu}
-      <BotMenuSheet
+      <BotMenus.BotMenuSheet
         profile={menu.profile}
         visible={menu.open}
         onClose={() => setMenu((m) => ({ ...m, open: false }))}
+        onMainChat={() => navigation.navigate('BotChat', { profile: menu.profile })}
         onChat={() => startNew(menu.profile)}
         onEdit={() => navigation.navigate('BotEdit', { profile: menu.profile })}
         onDetail={() => openDetail(menu.profile)}
         onComputer={() => navigation.navigate('Computer', { profile: menu.profile })}
+        onNotify={toast.show}
       />
       <GroupMenuSheet
         room={menuRoom}
@@ -1143,6 +1232,8 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         onClose={() => setGroupMenu((g) => ({ ...g, open: false }))}
         onOpen={() => { const id = groupMenu.roomId; setGroupMenu((g) => ({ ...g, open: false })); openRoom(id); }}
         onDetail={() => { const id = groupMenu.roomId; setGroupMenu((g) => ({ ...g, open: false })); openGroupDetail(id); }}
+        onDisband={async (room) => { await api.disband(room); await loadRooms.current(); }}
+        notify={toast.show}
       />
       {toast.node}
     </View>

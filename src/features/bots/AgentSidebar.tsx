@@ -10,8 +10,8 @@ import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-na
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, FloatingPopover, PillButton, SPRING_SHEET, Spinner, Tap,
-  useKeyboardHeight, type FloatingPopoverProps,
+  AppIcon, PillButton, SPRING_SHEET, Spinner, Tap,
+  useKeyboardHeight,
 } from '../../components';
 import { useAuthState } from '../../hermes/client-context';
 import type { BotsLocalState } from '../../hermes/bots/local-state';
@@ -23,14 +23,15 @@ import { useSessions } from '../chat/hooks/useSessions';
 import { relativeTime, type SessionSummary } from '../chat/logic/history';
 import { sideRowMeta } from '../chat/logic/chat-shell';
 import {
-  ChatDialog, ChatIcon, DialogAction, DialogBody, HistoryFooter, PopRow, RoundRow, useSettled,
+  ChatIcon, HistoryFooter, RoundRow, useSettled,
 } from '../chat/parts';
 import { InlineNotice } from '../chat/thread/ChatBanner';
 import { friendlyError } from '../chat/thread/format';
 import { BotAvatar } from './BotAvatar';
 import type { Who } from './chat-parts';
 import { conversationDraftKey, sideChatRows, type AgentConversation } from './conversation';
-import { mergeSideSearch, sideChatPreview, sideChatTitle, sideRowUnread, type SideSearchHit } from './sidebar-logic';
+import { mergeSideSearch, sideChatPreview, sideChatTitle, sideRowUnread, threadMenuActions, type SideSearchHit } from './sidebar-logic';
+import { ActionMenuSheet, ConfirmActionSheet, RenameSheet, type MenuAction } from './BotMenuSheet';
 import { drafts } from '../../storage/drafts-store';
 import { draftKey } from '../../storage/drafts-logic';
 
@@ -81,9 +82,12 @@ export interface AgentSidebarProps {
   activeRunning?: boolean;
 }
 
-type Box = NonNullable<FloatingPopoverProps['anchor']>;
-interface RowActionSpec { name: string; label: string; run: (row: SessionSummary) => void }
-type Menu = { open: boolean; row: SessionSummary | null; anchor?: Box };
+interface RowActionSpec { name: string; label: string; icon: MenuAction['icon']; danger?: boolean; run: (row: SessionSummary) => void }
+type Menu = { open: boolean; row: SessionSummary | null };
+
+function menuActionsFor(row: SessionSummary, actions: RowActionSpec[]): MenuAction[] {
+  return actions.map((a) => ({ icon: a.icon, label: a.label, danger: a.danger, onPress: () => a.run(row) }));
+}
 
 export function AgentSidebar(props: AgentSidebarProps) {
   const { visible } = props;
@@ -135,7 +139,6 @@ function Drawer({
   const [menu, setMenu] = useState<Menu>({ open: false, row: null });
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
   const [searchFocus, setSearchFocus] = useState(false);
-  const [draft, setDraft] = useState('');
   const [deleting, setDeleting] = useState<SessionSummary | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -161,14 +164,13 @@ function Drawer({
   const closeMenu = () => setMenu((m) => ({ ...m, open: false }));
   const askRename = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
-    setDraft(sideChatTitle(row));
     setRenaming(row);
   };
-  const saveName = () => {
-    const title = draft.trim();
-    if (!renaming || !title) return;
-    if (title !== sideChatTitle(renaming)) void sessions.rename(renaming.id, title);
+  const saveName = (title: string) => {
+    const row = renaming;
     setRenaming(null);
+    if (!row) return;
+    if (title !== sideChatTitle(row)) void sessions.rename(row.id, title);
   };
   const archiveRow = (row: SessionSummary) => {
     setMenu((m) => ({ ...m, open: false }));
@@ -197,11 +199,10 @@ function Drawer({
 
   const hits = useMemo(() => (q ? mergeSideSearch(sideRows, search.results, canonical, q) : []),
     [q, sideRows, search.results, canonical]);
-  const activeActions: RowActionSpec[] = [
-    { name: 'rename', label: '名前を変更', run: askRename },
-    { name: 'archive', label: 'アーカイブ', run: archiveRow },
-    { name: 'delete', label: '削除', run: askDelete },
-  ];
+  const activeActions: RowActionSpec[] = threadMenuActions(false).map((a) => ({
+    ...a,
+    run: a.name === 'rename' ? askRename : a.name === 'archive' ? archiveRow : askDelete,
+  }));
 
   // close first, then go: the drawer slides out over the screen being shown
   const go = (to: () => void) => () => {
@@ -380,7 +381,7 @@ function Drawer({
                         queued={queued}
                         unread={unread}
                         onPress={go(() => onOpenSession(row.id, row.archived === true))}
-                        onMenu={(anchor) => setMenu({ open: true, row, anchor })}
+                        onMenu={() => setMenu({ open: true, row })}
                         actions={activeActions}
                       />
                     );
@@ -423,51 +424,18 @@ function Drawer({
               </Tap>
             </View>
 
-            <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={212}
-              accessibilityLabel="サイドチャットの操作">
-              <View style={{ padding: 6 }}>
-                {menu.row ? (
-                  <>
-                    <PopRow icon="pencil" label="名前を変更" onPress={() => askRename(menu.row!)} />
-                    <PopRow icon="archive" label="アーカイブ" onPress={() => archiveRow(menu.row!)} />
-                    <PopRow icon="trash-2" iconColor={theme.red} label="削除" onPress={() => askDelete(menu.row!)} />
-                  </>
-                ) : null}
-              </View>
-            </FloatingPopover>
+            <ActionMenuSheet visible={menu.open && !!menu.row} onClose={closeMenu} label="サイドチャットの操作"
+              title={menu.row ? sideChatTitle(menu.row) : ''}
+              sub={menu.row ? relativeTime(menu.row.lastActive) : undefined}
+              actions={menu.row ? menuActionsFor(menu.row, activeActions) : []} />
           </AnimatedDrawer.View>
         </GestureDetector>
 
-        <ChatDialog visible={!!renaming} onClose={() => setRenaming(null)} title="会話の名前を変える">
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            autoFocus
-            selectTextOnFocus
-            maxLength={120}
-            returnKeyType="done"
-            onSubmitEditing={saveName}
-            accessibilityLabel="会話の名前"
-            placeholder="会話の名前"
-            placeholderTextColor={theme.fg2}
-            cursorColor={theme.fg}
-            selectionColor={theme.badge}
-            style={{ marginTop: 6, height: 52, paddingHorizontal: 16, paddingVertical: 0, borderRadius: 18, backgroundColor: theme.fill,
-              ...fontStyle('400'), fontSize: 16, lineHeight: 24, color: theme.fg }}
-          />
-          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-            <DialogAction label="キャンセル" onPress={() => setRenaming(null)} />
-            <DialogAction label="保存" tone="primary" disabled={!draft.trim()} onPress={saveName} />
-          </View>
-        </ChatDialog>
+        <RenameSheet visible={!!renaming} onClose={() => setRenaming(null)}
+          initial={renaming ? sideChatTitle(renaming) : ''} onSave={saveName} />
 
-        <ChatDialog visible={!!deleting} onClose={() => setDeleting(null)} title="この会話を削除しますか？" alert>
-          <DialogBody>{'サーバーから完全に削除します。\n元に戻せません。'}</DialogBody>
-          <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-            <DialogAction label="キャンセル" onPress={() => setDeleting(null)} />
-            <DialogAction label="削除する" icon="trash-2" tone="danger" onPress={confirmDelete} />
-          </View>
-        </ChatDialog>
+        <ConfirmActionSheet visible={!!deleting} onClose={() => setDeleting(null)} title="この会話を削除しますか？"
+          body={'サーバーから完全に削除します。\n元に戻せません。'} confirmLabel="削除する" onConfirm={confirmDelete} />
       </GestureHandlerRootView>
     </Modal>
   );
@@ -581,35 +549,32 @@ function SideRow({ row, profile, current, running, unread, queued, badge, onPres
   /** Show the small アーカイブ label (search results can mix archived and active chats). */
   badge?: boolean;
   onPress: () => void;
-  onMenu?: (anchor: Box) => void;
+  onMenu?: () => void;
   actions?: RowActionSpec[];
 }) {
-  const ref = useRef<React.ComponentRef<typeof View>>(null);
   const title = sideChatTitle(row);
   const preview = sideChatPreview(row) || (row.messageCount === 0 ? 'まだ会話はありません' : '');
   const time = relativeTime(row.lastActive);
   const hasDraft = !!useDraftPreview({ kind: 'session', profile, storedSessionId: row.id });
   const meta = sideRowMeta({ preview, draft: hasDraft, queued, running, unread, time, current });
-  const openMenu = () => ref.current?.measureInWindow((x, y, width, height) => onMenu?.({ x, y, width, height }));
+  const openMenu = () => onMenu?.();
   const label = [title, badge ? 'アーカイブ済み' : '', current ? '現在表示中' : '', meta.draft ? '下書き' : '',
     meta.preview, meta.unread ? '未読' : '', meta.running ? '実行中' : '', meta.time]
     .filter(Boolean).join('、');
   return (
-    <View ref={ref} collapsable={false}>
-      <ThreadRow
-        title={badge ? `${title}（アーカイブ）` : title}
-        meta={meta}
-        current={current}
-        accessibilityLabel={label}
-        accessibilityHint={onMenu ? '長押しでも操作メニューを開きます' : undefined}
-        accessibilityActions={actions?.map(({ name, label: actionLabel }) => ({ name, label: actionLabel }))}
-        onAccessibilityAction={(name) => actions?.find((a) => a.name === name)?.run(row)}
-        onPress={onPress}
-        onLongPress={onMenu ? openMenu : undefined}
-        onMenu={onMenu ? openMenu : undefined}
-        menuLabel={`${title}の操作`}
-      />
-    </View>
+    <ThreadRow
+      title={badge ? `${title}（アーカイブ）` : title}
+      meta={meta}
+      current={current}
+      accessibilityLabel={label}
+      accessibilityHint={onMenu ? '長押しでも操作メニューを開きます' : undefined}
+      accessibilityActions={actions?.map(({ name, label: actionLabel }) => ({ name, label: actionLabel }))}
+      onAccessibilityAction={(name) => actions?.find((a) => a.name === name)?.run(row)}
+      onPress={onPress}
+      onLongPress={onMenu ? openMenu : undefined}
+      onMenu={onMenu ? openMenu : undefined}
+      menuLabel={`${title}の操作`}
+    />
   );
 }
 
@@ -716,10 +681,10 @@ function ArchivedSection({ profile, archive, rows, currentId, onOpen, onRestored
     void archive.remove(row.id).then((ok) => { if (ok) onSessionGone(row.id); });
   };
 
-  const actions: RowActionSpec[] = [
-    { name: 'restore', label: '履歴に戻す', run: restore },
-    { name: 'delete', label: '削除', run: askDelete },
-  ];
+  const actions: RowActionSpec[] = threadMenuActions(true).map((a) => ({
+    ...a,
+    run: a.name === 'restore' ? restore : askDelete,
+  }));
   const failure = archive.error && rows.length && archive.error !== dismissed ? friendlyError(archive.error) : null;
 
   if (!rows.length) {
@@ -756,28 +721,15 @@ function ArchivedSection({ profile, archive, rows, currentId, onOpen, onRestored
       {rows.map((row) => (
         <SideRow key={row.id} row={row} profile={profile} current={row.id === currentId}
           onPress={() => onOpen(row.id)}
-          onMenu={(anchor) => setMenu({ open: true, row, anchor })} actions={actions} />
+          onMenu={() => setMenu({ open: true, row })} actions={actions} />
       ))}
       {archive.hasMore ? <HistoryFooter loading={archive.loading} loadingMore={archive.loadingMore} loadMore={archive.loadMore} /> : null}
       {failure ? <InlineNotice message={failure} onDismiss={() => setDismissed(archive.error)} /> : null}
-      <FloatingPopover visible={menu.open} onClose={closeMenu} anchor={menu.anchor} align="right" width={204}
-        accessibilityLabel="アーカイブ済みサイドチャットの操作">
-        <View style={{ padding: 6 }}>
-          {menu.row ? (
-            <>
-              <PopRow icon="archive-restore" label="履歴に戻す" onPress={() => restore(menu.row!)} />
-              <PopRow icon="trash-2" iconColor={theme.red} label="削除" onPress={() => askDelete(menu.row!)} />
-            </>
-          ) : null}
-        </View>
-      </FloatingPopover>
-      <ChatDialog visible={!!deleting} onClose={() => setDeleting(null)} title="この会話を削除しますか？" alert>
-        <DialogBody>{'サーバーから完全に削除します。\n元に戻せません。'}</DialogBody>
-        <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-          <DialogAction label="キャンセル" onPress={() => setDeleting(null)} />
-          <DialogAction label="削除する" icon="trash-2" tone="danger" onPress={confirmDelete} />
-        </View>
-      </ChatDialog>
+      <ActionMenuSheet visible={menu.open && !!menu.row} onClose={closeMenu} label="アーカイブ済みサイドチャットの操作"
+        title={menu.row ? sideChatTitle(menu.row) : ''} sub="アーカイブ済み"
+        actions={menu.row ? menuActionsFor(menu.row, actions) : []} />
+      <ConfirmActionSheet visible={!!deleting} onClose={() => setDeleting(null)} title="この会話を削除しますか？"
+        body={'サーバーから完全に削除します。\n元に戻せません。'} confirmLabel="削除する" onConfirm={confirmDelete} />
     </View>
   );
 }

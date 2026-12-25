@@ -1,14 +1,13 @@
 // D-ApiKeys: the secrets skills and tools use (GET /api/env; provider keys live in D-Providers, channel credentials on
 // their channel), by name with the server's masked preview. Following design/mock PAGES.keys: search once there are
 // more than two keys, monospace key names with their use and masked preview, a safety note and the provider-keys link;
-// a key opens a sheet to swap its value or delete it (confirmed inside the sheet), and + adds a new one by name
+// a key opens a sheet to swap its value or delete it (confirmed inside the sheet), and the fixed bottom action adds a new one by name
 // (PUT / DELETE /api/env). HermesClient refuses these HTTP writes under TEST_PROFILE_ONLY, so the screen is read-only
 // there; a dev-attach connection cannot read them at all. Typed values live only in this screen's state.
 import React, { useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { RefreshControl, Text, View } from 'react-native';
 import {
-  FieldNote, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SecondaryButton, useHeaderPad,
+  FieldNote, MockPage, PressableRow, SecondaryButton, useHeaderPad,
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
@@ -22,7 +21,7 @@ import { invalidateRateLimits } from '../rate-limits/useRateLimits';
 import { useStepUp } from '../lock/use-step-up';
 import { Icon } from '../connectors/icons';
 import {
-  Blank, Field, Loading, MainButton, Note, Notice, PageHead, PageSlab, SearchField,
+  Blank, Field, Loading, MainButton, Note, Notice, SearchField,
 } from '../connectors/parts';
 import { KeyboardSheet, SecretField, SheetConfirm, TestModeBanner, VaultIcon } from '../vault/parts';
 import { useEnvKeys } from '../vault/use-vault';
@@ -36,7 +35,6 @@ type Sheet = { kind: 'edit'; key: EnvKey } | { kind: 'new' };
 
 export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
   const top = useHeaderPad(60);
   const client = useHermesClient();
   const env = useEnvKeys();
@@ -130,7 +128,7 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   // ---------------------------------------------------------------- rows
   const monoName = { ...fontStyle('500', true), fontSize: 15, lineHeight: 22 } as const;
   const monoSmall = { ...fontStyle('400', true), fontSize: 13, lineHeight: 20 } as const;
-  const rowBase = { minHeight: 64, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+  const rowBase = { minHeight: 58, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
   const hairline = { borderTopWidth: 1, borderTopColor: theme.line };
   const chevron = <Icon name="chevron-right" size={17} strokeWidth={2.2} color={theme.fg2} />;
 
@@ -231,46 +229,46 @@ export function ApiKeysScreen({ navigation }: RootScreenProps<'ApiKeys'>) {
   const sheetTitle = sheet.kind === 'new' ? 'キーを追加' : swap ? '値を入れ替える' : edited?.name ?? 'API キー';
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-        <PageHead title="API キー" subtitle="スキルとツールが使う環境変数" />
-        <PageSlab style={{ paddingBottom: 28 + insets.bottom }}>
-          {banners ? (
-            <View style={{ gap: 8, marginBottom: 12 }}>
-              {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: 表示のみ">{TEST_BODY}</TestModeBanner> : null}
-              {!connected ? <Notice tone="offline" text={data ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると表示します。'} /> : null}
-              {noHttp ? <Notice tone="info" text={NO_HTTP_TEXT} /> : null}
-              {error ? <Notice tone="error" text={error} action="再試行" onAction={() => void env.reload()} /> : null}
-              <OutcomeLine value={outcome} onClose={() => setOutcome(null)} />
-            </View>
-          ) : null}
+    <View style={{ flex: 1 }}>
+      <MockPage
+        title="API キー"
+        subtitle="スキルとツールが使う環境変数"
+        onBack={() => navigation.goBack()}
+        act={{
+          label: 'APIキーを追加', onPress: () => show({ kind: 'new' }),
+          icon: <VaultIcon name="plus" size={20} strokeWidth={2.4} color={theme.invfg} />,
+        }}
+        refreshControl={refresh}
+      >
+        {banners ? (
+          <View style={{ gap: 8, marginBottom: 12 }}>
+            {TEST_PROFILE_ONLY ? <TestModeBanner title="テストモード: 表示のみ">{TEST_BODY}</TestModeBanner> : null}
+            {!connected ? <Notice tone="offline" text={data ? 'サーバーにつながっていません。前回の内容を表示しています。' : 'サーバーにつながっていません。つながると表示します。'} /> : null}
+            {noHttp ? <Notice tone="info" text={NO_HTTP_TEXT} /> : null}
+            {error ? <Notice tone="error" text={error} action="再試行" onAction={() => void env.reload()} /> : null}
+            <OutcomeLine value={outcome} onClose={() => setOutcome(null)} />
+          </View>
+        ) : null}
 
-          {keys && searchVisible ? <SearchField flat height={50} value={q} onChangeText={setQ} placeholder="キーを検索" /> : null}
+        {keys && searchVisible ? <SearchField flat height={50} value={q} onChangeText={setQ} placeholder="キーを検索" /> : null}
 
-          {!keys ? (connected && !env.error ? <Loading /> : null) : keys.length === 0 ? (
-            <Blank title="キーはまだありません">スキルやツールの説明に書かれている名前で、キーを追加します。</Blank>
-          ) : filtered.length === 0 ? (
-            <Blank title="見つかりませんでした">{`「${query}」に一致するキーはありません。`}</Blank>
-          ) : (
-            <View>{filtered.map(setRow)}</View>
-          )}
+        {!keys ? (connected && !env.error ? <Loading /> : null) : keys.length === 0 ? (
+          <Blank title="キーはまだありません">スキルやツールの説明に書かれている名前で、キーを追加します。</Blank>
+        ) : filtered.length === 0 ? (
+          <Blank title="見つかりませんでした">{`「${query}」に一致するキーはありません。`}</Blank>
+        ) : (
+          <View>{filtered.map(setRow)}</View>
+        )}
 
-          <Note icon="lock" style={{ marginTop: 14 }}>{'値は伏せ字で表示しています。保存したあとは、\nこのアプリからも読めません。'}</Note>
+        <Note icon="lock" style={{ marginTop: 14 }}>{'値は伏せ字で表示しています。保存したあとは、\nこのアプリからも読めません。'}</Note>
 
-          <PressableRow onPress={() => navigation.navigate('Providers')} accessibilityLabel="AI モデルのキーは「AI プロバイダー」へ"
-            style={[rowBase, { marginTop: 12 }]}>
-            <VaultIcon name="cpu" size={22} strokeWidth={2} color={theme.fg} />
-            <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>AI モデルのキーは「AI プロバイダー」へ</Text>
-            {chevron}
-          </PressableRow>
-        </PageSlab>
-      </ScrollView>
-
-      <ScreenHeader
-        left={<HeaderBack onPress={() => navigation.goBack()} />}
-        right={<HeaderCircleButton icon="plus" variant="inv" strokeWidth={2.3} label="API キーを追加" onPress={() => show({ kind: 'new' })} />}
-      />
+        <PressableRow onPress={() => navigation.navigate('Providers')} accessibilityLabel="AI モデルのキーは「AI プロバイダー」へ"
+          style={[rowBase, { marginTop: 12 }]}>
+          <VaultIcon name="cpu" size={22} strokeWidth={2} color={theme.fg} />
+          <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>AI モデルのキーは「AI プロバイダー」へ</Text>
+          {chevron}
+        </PressableRow>
+      </MockPage>
 
       <KeyboardSheet visible={open} onClose={close} title={sheetTitle} titleMono={sheet.kind === 'edit' && !swap && !!edited}>
         {edited ? editBody(edited) : newBody}

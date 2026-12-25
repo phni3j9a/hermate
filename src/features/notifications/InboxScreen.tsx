@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BottomSheet, EmptyState, HeaderBack, HeaderCircleButton, PressableRow, PrimaryButton, ScreenHeader,
+  AppIcon, BottomSheet, EmptyState, HeaderCircleButton, MockPage, PillRow, PressableRow, PrimaryButton,
   SecondaryButton, Spinner, Tap, useDockPad, useHeaderPad,
 } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
@@ -19,6 +19,7 @@ import { BACK_TO_HUB } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
 import { BotAvatar } from '../bots/BotAvatar';
+import { Chip } from '../connectors/parts';
 import { useRosterStatus } from '../bots/bots-store';
 import { Markdown } from '../chat/thread/Markdown';
 import { useStepUp } from '../lock/use-step-up';
@@ -57,9 +58,9 @@ function CardAction({ label, onPress, disabled, busy, primary, grow }: {
 export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | MainTabScreenProps<'InboxTab'> | HubStackScreenProps<'HubInbox'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const top = useHeaderPad(58);
+  const top = useHeaderPad(60);
   const dockPad = useDockPad('dockt');
-  const bottom = route.name === 'InboxTab' ? dockPad : 28 + insets.bottom;
+  const dockExtra = route.name === 'InboxTab' ? Math.max(0, dockPad - (32 + insets.bottom)) : 0;
   const rootNav = navigation as RootScreenProps<'Inbox'>['navigation'];
   const { height } = useWindowDimensions();
   const client = useHermesClient();
@@ -231,7 +232,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   let body: React.ReactNode;
   if (!inbox.loaded || (tap && connected)) {
     body = (
-      <View accessible accessibilityLabel="読み込んでいます" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <View accessible accessibilityLabel="読み込んでいます" style={{ minHeight: 180, alignItems: 'center', justifyContent: 'center' }}>
         <Spinner size={24} />
       </View>
     );
@@ -262,32 +263,16 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
   } else {
     body = (
       <>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 4 }}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 4, gap: 6 }}>
-          {filterOptions.map((o) => {
-            const on = o.value === filter;
-            return (
-              <Tap key={o.value} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                accessibilityLabel={o.count === undefined ? o.label : `${o.label} ${o.count}件`}
-                onPress={() => {
-                  setFilter(o.value);
-                  setNote(null);
-                }}
-                style={{ height: 44, paddingHorizontal: 16, borderRadius: 22, flexDirection: 'row', alignItems: 'center',
-                  backgroundColor: on ? theme.inv : theme.fill }}>
-                <Text numberOfLines={1} style={{ ...fontStyle('600'), fontSize: 14, lineHeight: 20, color: on ? theme.invfg : theme.fg }}>{o.label}</Text>
-                {o.count !== undefined ? (
-                  <Text style={{ marginLeft: 5, ...fontStyle('600'), ...TABULAR_NUMS, fontSize: 12, lineHeight: 20, color: on ? theme.invfg : theme.fg, opacity: 0.8 }}>
-                    {o.count}
-                  </Text>
-                ) : null}
-              </Tap>
-            );
-          })}
-        </ScrollView>
+        <PillRow accessibilityLabel="絞り込み">
+          {filterOptions.map((o) => (
+            <Chip key={o.value} label={o.label} count={o.count} on={o.value === filter} onPress={() => {
+              setFilter(o.value);
+              setNote(null);
+            }} />
+          ))}
+        </PillRow>
 
-        <View style={{ paddingHorizontal: 16 }}>
-          {TEST_PROFILE_ONLY && view.waiting.length > 0 ? <Text style={metaText}>テストモードでは回答できません。</Text> : null}
+        {TEST_PROFILE_ONLY && view.waiting.length > 0 ? <Text style={metaText}>テストモードでは回答できません。</Text> : null}
           {visibleQuestions.map((p) => {
             const st = status[p.name] ?? {};
             const bot = displayName(p);
@@ -313,11 +298,21 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
           })}
 
           {filter !== 'unread' && serverRequests.map(({ profile, id }) => (
-            <View key={`input:${profile}:${id}`} style={{ marginTop: 10, padding: 16, borderRadius: 26, backgroundColor: theme.fill, flexDirection: 'row', gap: 12 }}>
-              <BotAvatar row={rowOf(profile)} size={52} box={52} />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={eyebrow}>{displayName(rowOf(profile))}・入力を待っています</Text>
-                <Text style={metaText}>サーバーのターミナルで確認してください。パスワードや秘密の値はチャット欄に入力しないでください。</Text>
+            <View key={`input:${profile}:${id}`} style={{ marginTop: 10, borderRadius: 26, backgroundColor: theme.fill }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingTop: 14, paddingHorizontal: 16 }}>
+                <BotAvatar row={rowOf(profile)} size={52} box={52} />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text style={eyebrow}>{`${displayName(rowOf(profile))}・入力を待っています`}</Text>
+                  <Text style={metaText}>この端末では回答できません。サーバーのターミナルで入力すると続きます。</Text>
+                </View>
+              </View>
+              <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <View style={{ height: 20, justifyContent: 'center' }}>
+                  <AppIcon name="info" size={15} strokeWidth={2} color={theme.fg2} />
+                </View>
+                <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+                  パスワードや秘密の値は、チャット欄に入力しないでください。
+                </Text>
               </View>
             </View>
           ))}
@@ -367,7 +362,7 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
                 return (
                   <PressableRow key={e.session_id} accessibilityLabel={`${e.title}、${bot}${e.running ? '、実行中' : e.unread ? '、未読' : ''}`}
                     accessibilityState={{ disabled: e.running }} disabled={e.running} onPress={() => openResult(e)}
-                    style={{ minHeight: 64, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
+                    style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
                       borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
                     <BotAvatar row={rowOf(e.bot ?? e.profile)} size={40} box={40} running={e.running} />
                     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -402,15 +397,21 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
             </View>
             <Text style={[{ flex: 1, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>既読の状態は、他の端末やデスクトップと同期されます。</Text>
           </View>
-        </View>
       </>
     );
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: bottom }}
+    <View style={{ flex: 1 }}>
+      <MockPage
+        title="受信トレイ"
+        onBack={route.name === 'InboxTab' ? undefined : () => (
+          route.name === 'HubInbox' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()
+        )}
+        backLabel={route.name === 'HubInbox' ? '管理に戻る' : 'チームに戻る'}
+        right={!TEST_PROFILE_ONLY && unreadCount(inbox.items) > 0 ? (
+          <HeaderCircleButton icon="check-check" iconSize={22} label="すべて既読にする" onPress={() => void readAll()} />
+        ) : undefined}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={pull} progressViewOffset={top}
             colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
@@ -418,27 +419,16 @@ export function InboxScreen({ navigation, route }: RootScreenProps<'Inbox'> | Ma
       >
         <View accessibilityLiveRegion="polite">
           {note ? (
-            <View style={{ marginTop: 12, marginHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <AppIcon name={note.ok ? 'check' : 'circle-alert'} size={15} strokeWidth={note.ok ? 2.6 : 2.2} color={note.ok ? theme.green : theme.red} />
+            <View style={{ marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <AppIcon name={note.ok ? 'check' : 'circle-alert'} size={15} strokeWidth={note.ok ? 2.6 : 2.2} color={note.ok ? theme.green : theme.warn} />
               <Text style={[{ flexShrink: 1, ...fontStyle(), fontSize: 13, lineHeight: 20 }, fg2]}>{note.text}</Text>
             </View>
           ) : null}
         </View>
 
         {body}
-      </ScrollView>
-
-      <ScreenHeader
-        title="受信トレイ"
-        left={route.name === 'InboxTab' ? null : route.name === 'HubInbox'
-          ? <HeaderBack label="管理に戻る" onPress={() => navigation.dispatch(BACK_TO_HUB)} />
-          : <HeaderBack label="チームに戻る" onPress={() => navigation.goBack()} />}
-        right={
-          !TEST_PROFILE_ONLY && unreadCount(inbox.items) > 0 ? (
-            <HeaderCircleButton icon="check-check" iconSize={22} label="すべて既読にする" onPress={() => void readAll()} />
-          ) : undefined
-        }
-      />
+        {dockExtra > 0 ? <View style={{ height: dockExtra }} /> : null}
+      </MockPage>
 
       {other ? (
         <BottomSheet visible={open === 'other'} onClose={() => setOpen(null)} title="この端末では回答できません">

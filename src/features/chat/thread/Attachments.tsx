@@ -1,17 +1,16 @@
-// D-ChatRich's attachment pieces, shared by D-Home, D-Chat and D-BotChat: the 追加メニュー popover over the +,
+// D-ChatRich's attachment pieces, shared by D-Home, D-Chat and D-BotChat: the 添付 bottom sheet over the +,
 // the strip of what goes with the next message (送る前の添付), the images and file pills in a sent message, and
 // the full-screen image view a thumbnail opens.
 import React, { useRef, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, useWindowDimensions, Text, View } from 'react-native';
+import { Alert, Image, Modal, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FloatingPopover, Spinner, Tap, type FloatingPopoverProps } from '../../../components';
+import { BottomSheet, PressableRow, Spinner, Tap, type FloatingPopoverProps } from '../../../components';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { saveLocal } from '../../artifacts/files';
 import Download from 'lucide-react-native/icons/download';
 import { SPRING_SNAPPY } from '../../../components/motion';
 import { THEMES, TABULAR_NUMS, fontStyle, useTheme } from '../../../theme';
-import { PopRow } from '../parts';
-import { badgeOf, describe, type Attachment } from '../logic/attachments';
+import { badgeOf, describe, FILE_MAX_BYTES, IMAGE_MAX_BYTES, MAX_ATTACHMENTS, type Attachment } from '../logic/attachments';
 import { Icon } from './Icon';
 import type { PickSource } from './pickers';
 
@@ -48,33 +47,45 @@ export function MicButton({ disabled, muted, onPress }: { disabled?: boolean; mu
   );
 }
 
-/** [[popover]] at left 12, `bottom` px above the screen's foot; a clear veil behind it closes it. */
-export function AttachMenu({ visible, anchor, bottom, onClose, onPick, onCommand }: {
+/** The attachment bottom sheet (mock attachSheet): 写真 / カメラ / ファイル / コマンド with the per-pick limit note. */
+export function AttachMenu({ visible, onClose, onPick, onCommand }: {
   visible: boolean;
-  /** Fallback placement (callers without an anchor, e.g. BotChat): the menu's foot this far above the screen's foot. */
-  bottom: number;
-  /** The + button's box (draft.anchor); preferred over `bottom` when known. */
+  /** Retained for callers that still pass the + button's placement; the menu now rises from the screen's foot. */
   anchor?: PopoverAnchor;
+  bottom: number;
   onClose: () => void;
   onPick: (source: PickSource) => void;
   onCommand?: () => void;
 }) {
-  const { height } = useWindowDimensions();
+  const { theme } = useTheme();
   const pick = (s: PickSource) => () => {
     onClose();
     onPick(s);
   };
+  const rows: { key: string; icon: 'image' | 'camera' | 'paperclip' | 'terminal'; label: string; onPress: () => void }[] = [
+    { key: 'library', icon: 'image', label: '写真を選ぶ', onPress: pick('library') },
+    { key: 'camera', icon: 'camera', label: 'カメラで撮る', onPress: pick('camera') },
+    { key: 'file', icon: 'paperclip', label: 'ファイルを選ぶ', onPress: pick('file') },
+    ...(onCommand ? [{ key: 'command', icon: 'terminal' as const, label: 'コマンドを使う', onPress: () => { onClose(); onCommand(); } }] : []),
+  ];
   return (
-    <FloatingPopover visible={visible} onClose={onClose} width={216} accessibilityLabel="追加メニュー"
-      // reaching the screen's foot leaves no room below, so it opens above (FloatingPopover ignores the keyboard)
-      anchor={anchor ? { ...anchor, height: Math.max(anchor.height, height - anchor.y) } : { x: 12, y: height - bottom + 6, width: 44, height: bottom }}>
-      <View style={{ padding: 6 }}>
-        <PopRow icon="image" label="写真を選ぶ" onPress={pick('library')} />
-        <PopRow icon="camera" label="カメラで撮る" onPress={pick('camera')} />
-        <PopRow icon="paperclip" label="ファイルを選ぶ" onPress={pick('file')} />
-        {onCommand && <PopRow icon="terminal" label="コマンドを使う" onPress={() => { onClose(); onCommand(); }} />}
+    <BottomSheet visible={visible} onClose={onClose} title="添付">
+      <Text style={{ paddingHorizontal: 4, paddingBottom: 6, ...fontStyle(), fontSize: 14, lineHeight: 21, color: theme.fg2 }}>
+        {onCommand
+          ? `1回に${MAX_ATTACHMENTS}件、1件あたり画像は${IMAGE_MAX_BYTES / 1024 / 1024}MB、ファイルは${FILE_MAX_BYTES / 1024 / 1024}MBまで`
+          : '1回に8件、1件12MB、合計25MBまで'}
+      </Text>
+      <View accessibilityLabel="追加メニュー">
+        {rows.map((r, i) => (
+          <PressableRow key={r.key} accessibilityRole="button" accessibilityLabel={r.label} onPress={r.onPress}
+            style={{ minHeight: 56, paddingVertical: 9, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 12,
+              borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
+            <Icon name={r.icon} size={20} strokeWidth={2} color={theme.fg2} />
+            <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>{r.label}</Text>
+          </PressableRow>
+        ))}
       </View>
-    </FloatingPopover>
+    </BottomSheet>
   );
 }
 

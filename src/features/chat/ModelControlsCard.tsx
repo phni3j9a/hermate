@@ -1,12 +1,12 @@
-// The two-row Fast / コマンドの承認 card at the top of a chat's ModelPicker. Shown only with chat context (main or
-// side /model; never Settings' app default or BotDetail / BotEdit). Fast is session-scoped; コマンドの承認 is the
-// Agent's profile-wide approvals.mode and changing to Off always asks first (then the existing useStepUp check and
-// a target revalidation). Card reads are independent of the model list: their loading/failure never blocks the list,
-// and a failure offers its own retry.
+// The two flat rows (Fast / コマンドの承認) at the top of a chat's ModelPicker paper. Shown only with chat context
+// (main or side /model; never Settings' app default or BotDetail / BotEdit). Fast is session-scoped; コマンドの承認
+// is the Agent's profile-wide approvals.mode and changing to Off always asks first (then the existing useStepUp
+// check and a target revalidation). Their reads are independent of the model list: their loading/failure never
+// blocks the list, and a failure offers its own retry.
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import {
-  AppIcon, AppSwitch, BottomSheet, Card, ConfirmDialog, PillButton, PressableRow, Separator, Spinner,
+  AppIcon, AppSwitch, BottomSheet, ConfirmDialog, PillButton, PressableRow, Spinner,
 } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import type { ModelPickerChatContext } from '../../navigation/types';
@@ -20,7 +20,6 @@ import {
 } from './logic/model-controls';
 import { changeApprovalMode, changeSessionFast } from './logic/model-controls-actions';
 import { InlineNotice } from './thread/ChatBanner';
-import { Fill } from './thread/Fill';
 
 type ApproveIcon = 'sparkles' | 'hand' | 'shield-ban';
 const APPROVAL_ICON: Record<ApprovalMode, ApproveIcon> = {
@@ -231,63 +230,60 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
   const approveLabel = approveReady ? approvalModeLabel(approvalState.mode) : approvalState.kind === 'loading' ? '' : '—';
   const showRetry = fastState.kind === 'error' || approvalState.kind === 'error';
 
+  const flatRow = { minHeight: 58, paddingVertical: 9, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 };
+
   return (
-    <View style={{ marginBottom: 8 }}>
-      <Card>
-        <View style={{ minHeight: 64, paddingLeft: 16, paddingRight: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: fastDim ? 0.5 : 1 }}>
-            <AppIcon name="zap" size={20} strokeWidth={2} color={fastReady && fastOn ? theme.yellow : theme.fg2}
-              fill={fastReady && fastOn ? theme.yellow : 'none'} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle('500'), color: theme.fg, opacity: fastDim ? 0.5 : 1 }}>Fast</Text>
-            <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>{fastState.sub}</Text>
-          </View>
-          <AppSwitch label={`Fast、${fastState.sub}`} value={fastOn} disabled={!fastReady || fastPending}
-            onValueChange={(on) => void toggleFast(on)} />
+    <View>
+      <View style={[flatRow, { borderTopWidth: 0 }]}>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: fastDim ? 0.5 : 1 }}>
+          <AppIcon name="zap" size={20} strokeWidth={2} color={fastReady && fastOn ? theme.yellow : theme.fg2}
+            fill={fastReady && fastOn ? theme.yellow : 'none'} />
         </View>
-        <Separator left={48} />
-        <PressableRow
-          accessibilityRole="button"
-          accessibilityLabel={`コマンドの承認、${approvalRowSub(agentName)}${approveLabel ? `、${approveLabel}` : ''}`}
-          accessibilityState={{ expanded: approveOpen, disabled: !approveReady || approvePending }}
-          disabled={!approveReady || approvePending}
-          onPress={openApproveSheet}
-          style={[
-            { minHeight: 64, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-            approveOpen ? { backgroundColor: theme.codebg } : null,
-          ]}
-        >
-          <AppIcon name="shield-check" size={20} strokeWidth={2} color={theme.fg2} />
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle('500'), color: theme.fg }}>コマンドの承認</Text>
-            <Text style={{ fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>
-              {approvalState.kind === 'disabled' ? approvalState.sub : approvalRowSub(agentName)}
-            </Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ fontSize: 16, lineHeight: 23, ...fontStyle('700'), color: theme.fg, opacity: fastDim ? 0.5 : 1 }}>Fast</Text>
+          <Text style={{ fontSize: 14, lineHeight: 21, ...fontStyle(), color: theme.fg2 }}>{fastState.sub}</Text>
+        </View>
+        <AppSwitch label={`Fast、${fastState.sub}`} value={fastOn} disabled={!fastReady || fastPending}
+          onValueChange={(on) => void toggleFast(on)} />
+      </View>
+      <PressableRow
+        accessibilityRole="button"
+        accessibilityLabel={`コマンドの承認、${approvalRowSub(agentName)}${approveLabel ? `、${approveLabel}` : ''}`}
+        accessibilityState={{ expanded: approveOpen, disabled: !approveReady || approvePending }}
+        disabled={!approveReady || approvePending}
+        onPress={openApproveSheet}
+        style={[
+          flatRow,
+          { borderTopWidth: 1, borderTopColor: theme.line },
+          approveOpen ? { backgroundColor: theme.codebg } : null,
+        ]}
+      >
+        <AppIcon name="shield-check" size={20} strokeWidth={2} color={theme.fg2} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ fontSize: 16, lineHeight: 23, ...fontStyle('700'), color: theme.fg }}>コマンドの承認</Text>
+          <Text style={{ fontSize: 14, lineHeight: 21, ...fontStyle(), color: theme.fg2 }}>
+            {approvalState.kind === 'disabled' ? approvalState.sub : approvalRowSub(agentName)}
+          </Text>
+        </View>
+        {approvalState.kind === 'loading' || approvePending ? (
+          <View style={{ width: 52, height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={16} /></View>
+        ) : (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={{ fontSize: 15, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>{approveLabel}</Text>
+            <View style={{ transform: [{ rotate: approveOpen ? '180deg' : '0deg' }] }}>
+              <AppIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
+            </View>
           </View>
-          {approvalState.kind === 'loading' || approvePending ? (
-            <View style={{ width: 52, height: 44, alignItems: 'center', justifyContent: 'center' }}><Spinner size={16} /></View>
-          ) : (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={{ fontSize: 15, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>{approveLabel}</Text>
-              <View style={{ transform: [{ rotate: approveOpen ? '180deg' : '0deg' }] }}>
-                <AppIcon name="chevron-down" size={16} strokeWidth={2.2} color={theme.fg2} />
-              </View>
-            </View>
-          )}
-        </PressableRow>
-        {showRetry ? (
-          <>
-            <Separator left={16} />
-            <View style={{ minHeight: 52, paddingLeft: 16, paddingRight: 8, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <AppIcon name="circle-alert" size={16} strokeWidth={2.2} color={theme.red} />
-              <Text style={{ flex: 1, fontSize: 13, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>設定を読み込めませんでした</Text>
-              <PillButton label="再読み込み" icon="refresh-cw" onCard onPress={retryCards}
-                accessibilityLabel="Fast と コマンドの承認の設定を再読み込み" />
-            </View>
-          </>
-        ) : null}
-      </Card>
+        )}
+      </PressableRow>
+      {showRetry ? (
+        <View style={[flatRow, { minHeight: 52, borderTopWidth: 1, borderTopColor: theme.line, paddingHorizontal: 0 }]}>
+          <AppIcon name="circle-alert" size={16} strokeWidth={2.2} color={theme.red} />
+          <Text style={{ flex: 1, fontSize: 14, lineHeight: 21, ...fontStyle(), color: theme.fg2 }}>設定を読み込めませんでした</Text>
+          <PillButton label="再読み込み" icon="refresh-cw" onCard onPress={retryCards}
+            accessibilityLabel="Fast と コマンドの承認の設定を再読み込み" />
+        </View>
+      ) : null}
 
       {notice ? (
         <View style={{ marginTop: 8 }}>
@@ -300,21 +296,22 @@ export function ModelControlsCard({ chat, agentName, connected, modelKey = '' }:
           {approvalScope(agentName)}
         </Text>
         <View accessibilityRole="radiogroup" accessibilityLabel="コマンドの承認">
-          {APPROVAL_OPTIONS.map(({ mode, label, description }) => {
+          {APPROVAL_OPTIONS.map(({ mode, label, description }, i) => {
             const selected = approvalState.kind === 'ready' && approvalState.mode === mode;
             return (
               <PressableRow key={mode} accessibilityRole="radio" accessibilityLabel={`${label}、${description}`}
                 accessibilityState={{ checked: selected, disabled: approvePending }} haptic="selection"
                 disabled={approvePending} onPress={() => chooseApproval(mode)}
-                style={{ minHeight: 56, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 15, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                {selected ? <Fill radius={15} color={theme.fill} /> : null}
+                style={{ minHeight: 56, paddingVertical: 9, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 12,
+                  borderTopWidth: i ? 1 : 0, borderTopColor: theme.line }}>
                 <AppIcon name={APPROVAL_ICON[mode]} size={20} strokeWidth={2} color={theme.fg} />
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Text style={{ fontSize: 15, lineHeight: 22, ...fontStyle('600'), color: theme.fg }}>{label}</Text>
-                  <Text style={{ fontSize: 13, lineHeight: 19, ...fontStyle(), color: theme.fg2 }}>{description}</Text>
+                  <Text style={{ fontSize: 16, lineHeight: 22, ...fontStyle('700'), color: theme.fg }}>{label}</Text>
+                  <Text style={{ fontSize: 14, lineHeight: 20, ...fontStyle(), color: theme.fg2 }}>{description}</Text>
                 </View>
-                <View style={{ width: 18, opacity: selected ? 1 : 0 }}>
-                  <AppIcon name="check" size={18} strokeWidth={2.5} color={theme.fg} />
+                <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: selected ? theme.inv : theme.fg2,
+                  alignItems: 'center', justifyContent: 'center' }}>
+                  {selected ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: theme.inv }} /> : null}
                 </View>
               </PressableRow>
             );

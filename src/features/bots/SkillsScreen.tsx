@@ -10,7 +10,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState, HeaderBack, PrimaryButton, SegmentedControl, Spinner } from '../../components';
 import { faceColors, faceOf } from '../../components/face-colors';
 import { useHermesClient } from '../../hermes/client-context';
+import { fetchMemoryGraph } from '../../hermes/bots/memory-api';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
+import type { MemoryGraph } from '../memory/memory-logic';
 import type { RootScreenProps } from '../../navigation/types';
 import { currentAccount } from '../../storage/account-data';
 import { fontStyle, useTheme } from '../../theme';
@@ -31,7 +33,11 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
-interface Item { name: string; label: string; note?: string; on: boolean; openName?: string; expectedPath?: string; blocked?: string }
+export interface Item {
+  name: string; label: string; note?: string; on: boolean; openName?: string; expectedPath?: string; blocked?: string;
+  /** Real values from `/api/learning/graph` when that read succeeds: no invented counts or states. */
+  useCount?: number; archived?: boolean;
+}
 type Lists = Record<Tab, Item[]>;
 
 function listsOf(res: ProfilesDescribeResult): Lists {
@@ -44,6 +50,38 @@ function listsOf(res: ProfilesDescribeResult): Lists {
       name: m.name, label: m.name, note: mcpTransportNote(m.transport), on: m.enabled !== false,
     })),
   };
+}
+
+/** Merge what `/api/learning/graph` knows about skills into the describe rows. Duplicate names stay untouched
+ *  (the graph id is a declared name, not a directory path); archived nodes missing from describe add restore rows. */
+export function addSkillStats(rows: Item[], graph: MemoryGraph): Item[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+  const nodes = graph.nodes.filter((node) => node.kind === 'skill');
+  const matched = new Set<string>();
+  const out = rows.map((row) => {
+    if ((counts.get(row.name) ?? 0) !== 1) return row;
+    const hits = nodes.filter((node) => node.id === row.name);
+    if (hits.length !== 1) return row;
+    const node = hits[0]!;
+    matched.add(node.id);
+    const useCount = Number.isFinite(node.useCount) ? Math.max(0, Math.trunc(node.useCount)) : 0;
+    const usage = `${useCount}回使用`;
+    return {
+      ...row,
+      note: row.note ? `${row.note}・${usage}` : usage,
+      useCount,
+      archived: node.state === 'archived',
+    };
+  });
+  for (const node of nodes) {
+    if (node.state !== 'archived' || matched.has(node.id) || counts.has(node.id)) continue;
+    out.push({
+      name: node.id, label: (node.label || '').trim() || node.id, on: true, openName: node.id, archived: true,
+      useCount: Number.isFinite(node.useCount) ? Math.max(0, Math.trunc(node.useCount)) : 0,
+    });
+  }
+  return out;
 }
 
 /** The whole list a tab writes back (profiles.configure replaces it). */
@@ -79,6 +117,12 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
     const next = listsOf(described);
     next.skills = await loadSkillRows(client, profile, described.skills ?? []);
     if (!active()) return;
+    if (!tools) {
+      // An empty catalog can still have archived skills. Old gateways may lack the graph entirely.
+      const graph = await fetchMemoryGraph(client, profile).catch(() => null);
+      if (!active()) return;
+      if (graph) next.skills = addSkillStats(next.skills, graph);
+    }
     if (tools && confirmed.current && latest.current) {
       confirmed.current = { ...confirmed.current, tools: next.tools };
       if (latest.current.tools !== tools) return; // another tools flip is queued
@@ -138,11 +182,14 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
     load().catch(() => setFailed(true));
   };
 
-  const all = lists?.[tab] ?? [];
+  const skillRows = lists?.skills ?? [];
+  const archivedSkills = filterSkillItems(skillRows.filter((i) => i.archived), q, 'all');
+  const showArchived = tab === 'skills' && filter !== 'on' && archivedSkills.length > 0;
+  const all = tab === 'skills' ? skillRows.filter((i) => !i.archived) : (lists?.[tab] ?? []);
   const shown = filterSkillItems(all, q, filter);
   const needle = q.trim();
   const agentTint = faceColors(faceOf(bot.face), theme, bot.meta?.color).head;
-  const skillCount = lists?.skills?.length ?? 0;
+  const skillCount = skillRows.filter((i) => !i.archived).length;
   const tabOptions = TABS.map((t) => ({ value: t.value, label: t.value === 'skills' && lists ? `スキル ${skillCount}` : t.label }));
   const openItem = (item: Item) => {
     if (tab === 'skills') {
@@ -264,10 +311,32 @@ export function SkillsScreen({ navigation, route }: RootScreenProps<'Skills'>) {
                     );
                   })}
                 </View>
-              ) : (
+              ) : showArchived ? null : (
                 <EmptyState icon={all.length ? 'search' : 'info'} title={emptyTitle} body={emptyBody || undefined}
                   style={{ paddingVertical: 36 }} />
               )}
+
+              {showArchived ? (
+                <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 18 }}>
+                  <Text accessibilityRole="header"
+                    style={{ ...fontStyle('700'), fontSize: 18, lineHeight: 26, color: theme.fg }}>
+                    アーカイブしたスキル
+                  </Text>
+                  <View style={{ marginTop: 4 }}>
+                    {archivedSkills.map((i, n) => (
+                      <View key={`archived:${i.name}:${n}`} accessible
+                        accessibilityLabel={`${i.label}、アーカイブ済み、hermes curator restore ${i.name}`}
+                        style={{ minHeight: 58, paddingVertical: 9, justifyContent: 'center', gap: 2,
+                          ...(n === 0 ? null : { borderTopWidth: 1, borderTopColor: theme.line }) }}>
+                        <Text style={{ ...fontStyle('700'), fontSize: 16, lineHeight: 23, color: theme.fg }}>{i.label}</Text>
+                        <Text selectable style={{ ...fontStyle('400', true), fontSize: 13, lineHeight: 20, color: theme.fg2 }}>
+                          {`アーカイブ済み・hermes curator restore ${i.name}`}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
 
               {tab === 'tools' ? (
                 <Text style={{ marginTop: 10, paddingHorizontal: 2, ...fontStyle('400'), fontSize: 12.5, lineHeight: 19, color: theme.fg2 }}>

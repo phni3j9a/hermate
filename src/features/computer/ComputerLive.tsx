@@ -202,8 +202,8 @@ function RecentOperations({ recent }: { recent: RecentOperation[] }) {
   const { theme } = useTheme();
   if (!recent.length) return null;
   return <View style={{ gap: 3 }}>
-    <Text style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>最近の操作</Text>
-    <ScrollView style={{ maxHeight: 78 }} nestedScrollEnabled showsVerticalScrollIndicator={false} accessibilityLabel="最近の操作">
+    <Text style={{ ...fontStyle('600'), fontSize: 12, lineHeight: 16, color: theme.fg2 }}>これまでの操作</Text>
+    <ScrollView style={{ maxHeight: 78 }} nestedScrollEnabled showsVerticalScrollIndicator={false} accessibilityLabel="これまでの操作">
       {recent.map((op, i) => <View key={`${op.key}:${op.at}:${i}`} style={{ paddingVertical: 6, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: theme.line }}>
         <Text numberOfLines={2} style={{ ...fontStyle(i === 0 ? '600' : '400'), fontSize: 13, lineHeight: 19, color: i === 0 ? theme.fg : theme.fg2 }}>{op.text}</Text>
       </View>)}
@@ -277,7 +277,7 @@ function ManualPanel({ viewer, botName, typing, canFinish, finishing, onFinish }
         onPress={() => { if (typing) { closeKeyboard(); setPad(true); } else setPad(value => !value); }} />
       <StripButton icon={KeyboardIcon} label="キーボード" selected={typing} accessibilityLabel={typing ? 'キーボードを閉じる' : 'キーボードを開く'} busy={viewer.busy && !typing}
         onPress={() => { if (typing) { viewer.control(false); Keyboard.dismiss(); } else void viewer.openKeyboard(); }} />
-      <StripButton icon={zoomed ? ZoomOut : ZoomIn} label="ズーム" selected={zoomed} accessibilityLabel={zoomed ? 'ズームを元に戻す' : '2倍にズーム'} onPress={viewer.toggleZoom} />
+      <StripButton icon={zoomed ? ZoomOut : ZoomIn} label={zoomed ? 'ズームを戻す' : 'ズーム'} selected={zoomed} accessibilityLabel={zoomed ? 'ズームを元に戻す' : '2倍にズーム'} onPress={viewer.toggleZoom} />
     </View>
     <View style={{ flexDirection: 'row', gap: 8 }}>
       <ActionButton height={52} primary={!showFinish} label={`${botName}に戻す`} accessibilityLabel={`${botName}に戻す`}
