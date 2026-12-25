@@ -45,6 +45,12 @@ import { MemoryEntryScreen } from '../features/memory/MemoryEntryScreen';
 import { MemoryScreen } from '../features/memory/MemoryScreen';
 import { InboxScreen } from '../features/notifications/InboxScreen';
 import { KanbanScreen } from '../features/kanban/KanbanScreen';
+import { NewTaskScreen } from '../features/kanban/NewTaskScreen';
+import { BoardManagementScreen } from '../features/kanban/BoardManagementScreen';
+import { BoardFormScreen } from '../features/kanban/BoardFormScreen';
+import { StatsScreen } from '../features/kanban/StatsScreen';
+import { BoardDiagnosticsScreen } from '../features/kanban/BoardDiagnosticsScreen';
+import { OrchestrationScreen } from '../features/kanban/OrchestrationScreen';
 import { KanbanTaskScreen } from '../features/kanban/KanbanTaskScreen';
 import { currentAccount } from '../storage/account-data';
 import { pushEnabled } from '../config/release';
@@ -58,9 +64,11 @@ import { RoutinesScreen } from '../features/routines/RoutinesScreen';
 import { AboutScreen } from '../features/settings/AboutScreen';
 import { ApiKeysScreen } from '../features/settings/ApiKeysScreen';
 import { ModelManageScreen } from '../features/settings/ModelManageScreen';
+import { ProviderDetailScreen } from '../features/settings/ProviderDetailScreen';
 import { ProvidersScreen } from '../features/settings/ProvidersScreen';
 import { RateLimitsScreen } from '../features/settings/RateLimitsScreen';
 import { ServerScreen } from '../features/settings/ServerScreen';
+import { LockSettingsScreen } from '../features/lock/LockSettingsScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { ManagersScreen } from '../features/vault/ManagersScreen';
 import { VaultItemScreen } from '../features/vault/VaultItemScreen';
@@ -283,6 +291,7 @@ export function AppNavigator() {
           <Stack.Group navigationKey={`app-${currentAccount().epoch}`}>
             <Stack.Screen name="Main" options={worldScreen} component={MainTabs} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
+            <Stack.Screen name="LockSettings" component={LockSettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
             <Stack.Screen name="HubReorder" component={HubReorderScreen} />
@@ -309,6 +318,12 @@ export function AppNavigator() {
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Kanban" options={worldScreen} component={KanbanScreen} />
             <Stack.Screen name="KanbanTask" component={KanbanTaskScreen} />
+            <Stack.Screen name="NewTask" component={NewTaskScreen} />
+            <Stack.Screen name="BoardManagement" component={BoardManagementScreen} />
+            <Stack.Screen name="BoardForm" component={BoardFormScreen} />
+            <Stack.Screen name="Stats" component={StatsScreen} />
+            <Stack.Screen name="BoardDiagnostics" component={BoardDiagnosticsScreen} />
+            <Stack.Screen name="Orchestration" component={OrchestrationScreen} />
             {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
             <Stack.Screen name="Catalog" component={CatalogScreen} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} />
@@ -318,6 +333,7 @@ export function AppNavigator() {
             <Stack.Screen name="VaultItem" component={VaultItemScreen} />
             <Stack.Screen name="Managers" component={ManagersScreen} />
             <Stack.Screen name="Providers" component={ProvidersScreen} />
+            <Stack.Screen name="ProviderDetail" component={ProviderDetailScreen} />
             <Stack.Screen name="RateLimits" component={RateLimitsScreen} options={{ title: '使用状況とレート制限' }} />
             <Stack.Screen name="ApiKeys" component={ApiKeysScreen} />
             <Stack.Screen name="GroupNew" component={GroupNewScreen} />

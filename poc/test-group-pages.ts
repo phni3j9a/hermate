@@ -1,0 +1,564 @@
+// bun poc/test-group-pages.ts — the mock-aligned group pages (#258): GroupNew's MockPage face grid and
+// dynamic fixed bottom create action, GroupDetail's MockPage heading / rename sheet / radio responder rows /
+// CrewPicker leader faces / disband confirmation, and GroupScreen's personal-chat-style header, radio bottom
+// sheet for the recipient and single composer dock. No native renderer, no network.
+import assert from 'node:assert/strict';
+import { mock } from 'bun:test';
+
+const noop = () => {};
+const tick = () => Bun.sleep(0);
+const settle = async () => { await tick(); await tick(); };
+
+// ---------------------------------------------------------------- React hooks (tiny synchronous harness)
+const hookSlots: any[] = [];
+let hookCursor = 0;
+function canReuse(slot: any, deps?: unknown[]) {
+  return !!slot && (!deps || (slot.deps.length === deps.length && deps.every((d, i) => Object.is(d, slot.deps[i]))));
+}
+const react = await import('react');
+mock.module('react', () => ({
+  ...react,
+  useState(initial: any) {
+    const i = hookCursor++;
+    if (!(i in hookSlots)) hookSlots[i] = { value: typeof initial === 'function' ? initial() : initial };
+    return [hookSlots[i].value, (next: any) => {
+      hookSlots[i].value = typeof next === 'function' ? next(hookSlots[i].value) : next;
+    }];
+  },
+  useRef(initial: any) {
+    const i = hookCursor++;
+    if (!(i in hookSlots)) hookSlots[i] = { current: initial };
+    return hookSlots[i];
+  },
+  useMemo(fn: () => any, deps?: unknown[]) {
+    const i = hookCursor++;
+    if (!canReuse(hookSlots[i], deps)) hookSlots[i] = { deps, value: fn() };
+    return hookSlots[i].value;
+  },
+  useCallback(fn: any, deps?: unknown[]) {
+    const i = hookCursor++;
+    if (!canReuse(hookSlots[i], deps)) hookSlots[i] = { deps, value: fn };
+    return hookSlots[i].value;
+  },
+  useEffect(fn: () => any, deps?: unknown[]) {
+    const i = hookCursor++;
+    if (!canReuse(hookSlots[i], deps)) {
+      hookSlots[i]?.cleanup?.();
+      hookSlots[i] = { deps, cleanup: fn() };
+    }
+  },
+  useLayoutEffect(fn: () => any, deps?: unknown[]) {
+    const i = hookCursor++;
+    if (!canReuse(hookSlots[i], deps)) {
+      hookSlots[i]?.cleanup?.();
+      hookSlots[i] = { deps, cleanup: fn() };
+    }
+  },
+}));
+
+// ---------------------------------------------------------------- mutable test fixtures
+const alerts: unknown[][] = [];
+const profiles: any[] = [
+  { name: 'luna', path: '/robots/luna', display_name: 'ルナ', description: '観測係', ui_meta: {} },
+  { name: 'letter', path: '/robots/letter', display_name: '広報', description: '広報係', ui_meta: {} },
+  { name: 'mech', path: '/robots/mech', display_name: '整備', description: '整備係', ui_meta: {} },
+];
+const readCalls: { method: string; params: any }[] = [];
+const writeCalls: { method: string; params: any }[] = [];
+let readImpl: (method: string, params: any) => any = () => { throw Error('unexpected read'); };
+let writeImpl: (method: string, params: any) => any = () => { throw Error('unexpected write'); };
+const client = {
+  readRpc: async (method: string, params: any) => { readCalls.push({ method, params }); return readImpl(method, params); },
+  writeRpc: async (method: string, params: any) => { writeCalls.push({ method, params }); return writeImpl(method, params); },
+};
+const auth = { state: 'connected', profiles };
+
+let roomHook: any;
+let draftText = '';
+const nav = {
+  calls: [] as any[],
+  navigate(name: string, params?: any) { this.calls.push({ kind: 'navigate', name, params }); },
+  goBack() { this.calls.push({ kind: 'goBack' }); },
+  popTo(name: string, params?: any) { this.calls.push({ kind: 'popTo', name, params }); },
+  isFocused() { return true; },
+};
+function resetNav() { nav.calls.length = 0; }
+function resetCalls() { readCalls.length = 0; writeCalls.length = 0; alerts.length = 0; resetNav(); }
+function mount() { hookSlots.length = 0; hookCursor = 0; }
+function rerender<T>(fn: () => T): T { hookCursor = 0; return fn(); }
+
+// ---------------------------------------------------------------- module mocks (no native views / network)
+const theme = {
+  dark: false, bg: '#fafafa', surface: '#fff', fill: '#f0f0f0', fill2: '#f0f0f0', line: '#e4e4e4',
+  fg: '#383a42', fg2: '#5d606b', inv: '#383a42', invfg: '#fafafa', invfg2: '#c5c8d0',
+  blue: '#0184bc', green: '#50a14f', red: '#b5352a', warn: '#b5352a', yellow: '#c18401',
+  badge: '#bfceff', elevSoft: {}, elev: {}, elev2: {}, scrim: '#000', bg0: 'rgba(0,0,0,0)',
+  warnbg: '#fee', warnfg: '#b5352a', dockActive: '#4a4d57', blue_t: '#def', red_t: '#fee',
+};
+mock.module('../src/theme', () => ({
+  useTheme: () => ({ theme }), fontStyle: () => ({}), TABULAR_NUMS: {}, mix: (v: any) => v,
+}));
+mock.module('react-native', () => ({
+  View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', ScrollView: 'ScrollView',
+  FlatList: 'FlatList', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView',
+  Modal: 'Modal', StyleSheet: { absoluteFill: {}, flatten: (x: any) => x },
+  useWindowDimensions: () => ({ width: 393, height: 852 }),
+  BackHandler: { addEventListener: () => ({ remove: noop }) },
+  Alert: { alert: (...args: unknown[]) => { alerts.push(args); } },
+}));
+mock.module('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
+}));
+mock.module('lucide-react-native/icons/at-sign', () => ({ default: 'AtSign' }));
+mock.module('lucide-react-native/icons/corner-down-right', () => ({ default: 'CornerDownRight' }));
+mock.module('lucide-react-native/icons/users', () => ({ default: 'Users' }));
+mock.module('../src/components', () => ({
+  AppIcon: 'AppIcon', BottomSheet: 'BottomSheet', ConfirmDialog: 'ConfirmDialog', CrewPicker: 'CrewPicker',
+  FieldNote: 'FieldNote', MockPage: 'MockPage', PressableRow: 'PressableRow', PrimaryButton: 'PrimaryButton',
+  SecondaryButton: 'SecondaryButton', Spinner: 'Spinner', Tap: 'Tap', TextButton: 'TextButton', TextField: 'TextField',
+  hapticLight: noop, hapticSelection: noop, useDockFoot: () => 0, useKeyboardHeight: () => 0, useHeaderPad: () => 62,
+  faceOf: () => 'haru',
+}));
+mock.module('../src/hermes/client-context', () => ({
+  useAuthState: () => auth, useHermesClient: () => client, useProfiles: () => profiles,
+}));
+mock.module('../src/hermes/transport/client', () => ({ TEST_PROFILE: 'hermate-test', TEST_PROFILE_ONLY: false }));
+mock.module('../src/storage/prefs-store', () => ({ getPrefs: () => ({ pinnedTabs: ['home'] }) }));
+mock.module('../src/navigation/hub-layout', () => ({ featureLink: (_prefs: any, _feature: any, link: any) => link }));
+mock.module('../src/features/bots/BotAvatar', () => ({ BotAvatar: 'BotAvatar' }));
+mock.module('../src/features/bots/bot-icons', () => ({ BotIcon: 'BotIcon' }));
+mock.module('../src/features/bots/bot-parts', () => ({ AreaField: 'AreaField', HeaderAction: 'HeaderAction' }));
+mock.module('../src/features/bots/chat-parts', () => ({ DayMark: 'DayMark' }));
+mock.module('../src/features/artifacts/Artifacts', () => ({ ArtifactChips: 'ArtifactChips', ArtifactHost: 'ArtifactHost' }));
+mock.module('../src/hermes/artifacts/refs', () => ({ safeName: (n: string) => n }));
+mock.module('../src/features/chat/logic/api', () => ({ uuid: () => 'uuid-test' }));
+mock.module('../src/features/chat/thread/TurnParts', () => ({ ToolRow: 'ToolRow' }));
+mock.module('../src/features/chat/thread/ToolDetailSheet', () => ({ ToolDetailSheet: 'ToolDetailSheet' }));
+mock.module('../src/features/chat/thread/format', () => ({ friendlyError: (s: string) => s, toolTitle: (s: string) => s }));
+mock.module('../src/features/chat/thread/Markdown', () => ({ Markdown: 'Markdown' }));
+mock.module('../src/features/chat/thread/Attachments', () => ({ AttachMenu: 'AttachMenu' }));
+mock.module('../src/features/chat/thread/ConversationMessages', () => ({ InkUserBubble: 'InkUserBubble' }));
+mock.module('../src/features/chat/thread/FindBar', () => ({ FindBar: 'FindBar' }));
+mock.module('../src/features/chat/thread/Fill', () => ({ Fill: 'Fill' }));
+mock.module('../src/features/chat/thread/pickers', () => ({ deviceIO: { base64: async () => '' }, discard: noop }));
+mock.module('../src/features/chat/thread/InputBar', () => ({
+  FlashNote: 'FlashNote', InputBar: 'InputBar',
+  useFlash: () => ({ note: '', flash: noop }),
+  useComposerDraft: () => ({ items: [], preparing: false, menu: false, anchor: undefined, pick: noop, closeMenu: noop, clear: noop, remove: noop }),
+}));
+mock.module('../src/storage/use-drafts', () => ({
+  useDraft: () => ({ text: draftText, setText: (v: string) => { draftText = v; }, entry: { update: noop, read: () => undefined } }),
+  useReading: () => ({ props: {}, onFailed: () => false }),
+}));
+mock.module('../src/features/groups/use-room', () => ({ useRoom: () => roomHook }));
+
+const { GroupNewScreen } = await import('../src/features/groups/GroupNewScreen');
+const { GroupDetailScreen } = await import('../src/features/groups/GroupDetailScreen');
+const { GroupScreen } = await import('../src/features/groups/GroupScreen');
+const { createActionLabel, groupSubtitle, routingSummary } = await import('../src/features/groups/group-view');
+const { FaceCluster, MemberRow, RadioRow, Radio, useCrewRows } = await import('../src/features/groups/group-parts');
+
+// ---------------------------------------------------------------- tree helpers (elements only)
+function walk(node: any, out: any[] = []): any[] {
+  if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return out;
+  if (Array.isArray(node)) { for (const item of node) walk(item, out); return out; }
+  if (typeof node !== 'object') return out;
+  if ('props' in node) {
+    out.push(node);
+    const visit = (value: any) => {
+      if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+      if (value && typeof value === 'object' && '$$typeof' in value) walk(value, out);
+    };
+    for (const value of Object.values(node.props ?? {})) visit(value);
+  }
+  return out;
+}
+const elements = (tree: any) => walk(tree);
+const find = (tree: any, pred: (el: any) => boolean) => elements(tree).find(pred);
+const findType = (tree: any, type: string) => elements(tree).find((el) => el.type === type);
+const textList = (tree: any): string[] => {
+  const out: string[] = [];
+  const visit = (n: any) => {
+    if (typeof n === 'string' || typeof n === 'number') { out.push(String(n)); return; }
+    if (Array.isArray(n)) { n.forEach(visit); return; }
+    if (n && typeof n === 'object' && 'props' in n) visit(n.props?.children);
+  };
+  visit(tree);
+  return out;
+};
+
+// ---------------------------------------------------------------- pure helpers
+assert.equal(createActionLabel(0), 'あと2人選んでください');
+assert.equal(createActionLabel(1), 'あと1人選んでください');
+assert.equal(createActionLabel(2), '2人で作成');
+assert.equal(createActionLabel(6), '6人で作成');
+assert.equal(groupSubtitle(3), 'グループチャット · 3人');
+
+// ---------------------------------------------------------------- RadioRow / MemberRow shapes
+{
+  const radio = RadioRow({ title: '全員', sub: '3人全員が回答します', checked: true, onPress: noop, first: true });
+  assert.equal(radio.type, 'PressableRow');
+  assert.equal(radio.props.accessibilityRole, 'radio');
+  assert.equal(radio.props.accessibilityLabel, '全員、3人全員が回答します');
+  assert.deepEqual(radio.props.accessibilityState, { checked: true, disabled: false });
+  assert.ok(elements(radio).some((el) => el.type === Radio && el.props.on === true), 'checked radio ring');
+  const member = MemberRow({
+    member: { member_id: 'm1', profile: 'luna', display_name: 'ルナ' },
+    name: 'ルナ',
+    lead: true,
+    first: true,
+    onPress: noop,
+  });
+  assert.equal(member.type, 'PressableRow');
+  assert.equal(member.props.accessibilityLabel, 'ルナ、観測係、リーダー');
+  assert.ok(elements(member).some((el) => el.type === 'Text' && el.props.children === '観測係'), 'role tag is the sub line');
+  assert.ok(elements(member).some((el) => el.type === 'Text' && el.props.children === 'リーダー'), 'leader is plain text');
+}
+
+// ---------------------------------------------------------------- GroupNew: MockPage, 3-column grid, dynamic bottom action, create
+{
+  resetCalls();
+  readImpl = (method) => {
+    assert.equal(method, 'groups.capabilities');
+    return { seatable_profiles: ['luna', 'letter', 'mech'] };
+  };
+  writeImpl = (method, params) => {
+    if (method === 'groups.create') return { room: { room_id: 'r1', name: params.name, members: params.members } };
+    if (method === 'groups.context') return { context: { purpose: params.purpose, notes: params.notes }, event: {} };
+    throw Error(`unexpected ${method}`);
+  };
+  mount();
+  let tree = GroupNewScreen({ navigation: nav } as any);
+  let page = findType(tree, 'MockPage');
+  assert.ok(page, 'GroupNew renders MockPage');
+  assert.equal(page.props.title, 'グループを作成');
+  assert.equal(page.props.subtitle, '2〜6人で1つの会話をします');
+  assert.equal(page.props.close, true);
+  assert.equal(page.props.backLabel, '作成をやめる');
+  assert.equal(page.props.right, undefined);
+  assert.equal(page.props.act.label, 'あと2人選んでください');
+  assert.equal(page.props.act.disabled, true);
+  page.props.onBack();
+  assert.deepEqual(nav.calls.pop(), { kind: 'goBack' });
+
+  await settle();
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  page = findType(tree, 'MockPage');
+  assert.equal(page.props.act.label, 'あと2人選んでください');
+  const grid = elements(tree).filter((el) => el.type === 'Tap' && el.props.accessibilityRole === 'checkbox');
+  assert.deepEqual(grid.map((el) => el.props.accessibilityLabel), ['ルナ', '広報', '整備']);
+  const firstWrap = find(tree, (el) => el.type === 'View' && el.props.style?.width === '33.333%');
+  assert.ok(firstWrap, 'grid items are a third wide');
+  assert.ok(elements(tree).some((el) => typeof el.type === 'function' && el.type.name === 'MemberFace' && el.props.size === 62), 'faces are 62 dp');
+  assert.ok(textList(tree).includes('メンバーは作成時に決まり、後から変更できません。'));
+  assert.ok(textList(tree).includes('メンバー'));
+
+  // one person is not enough
+  grid[0].props.onPress();
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  page = findType(tree, 'MockPage');
+  assert.equal(page.props.act.label, 'あと1人選んでください');
+  assert.equal(page.props.act.disabled, true);
+
+  // two people: an empty group name falls back to their display names
+  const grid2 = elements(tree).filter((el) => el.type === 'Tap' && el.props.accessibilityRole === 'checkbox');
+  grid2[1].props.onPress();
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  page = findType(tree, 'MockPage');
+  assert.equal(page.props.act.label, '2人で作成');
+  assert.equal(page.props.act.disabled, false);
+  assert.equal(elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'ルナ').props.accessibilityState.checked, true);
+
+  const nameField = elements(tree).find((el) => el.type === 'TextField' && el.props.label === 'グループ名');
+  nameField.props.onChangeText('観測会準備室');
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  const purposeField = elements(tree).find((el) => el.type === 'TextField' && el.props.label === '目的（任意）');
+  purposeField.props.onChangeText('金曜の観測会を進める');
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  page = findType(tree, 'MockPage');
+  assert.equal(page.props.act.label, '2人で作成');
+  assert.equal(page.props.act.disabled, false);
+  await page.props.act.onPress();
+  await settle();
+
+  assert.deepEqual(writeCalls.map((c) => c.method), ['groups.create', 'groups.context']);
+  const created = writeCalls[0].params;
+  assert.equal(created.name, '観測会準備室');
+  assert.equal(created.profile, 'default');
+  assert.deepEqual(created.members, [
+    { member_id: 'luna', profile: 'luna', handle: 'luna', display_name: 'ルナ', target: { kind: 'local', profile: 'luna' } },
+    { member_id: 'letter', profile: 'letter', handle: 'letter', display_name: '広報', target: { kind: 'local', profile: 'letter' } },
+  ]);
+  assert.equal(writeCalls[1].params.purpose, '金曜の観測会を進める');
+  assert.equal(writeCalls[1].params.notes, '');
+  assert.deepEqual(nav.calls.pop(), { kind: 'popTo', name: 'Main', params: { screen: 'Group', params: { groupId: 'r1' } } });
+}
+
+// ---------------------------------------------------------------- GroupNew: seatable filter, unsupported capabilities, purpose save fallback
+{
+  resetCalls();
+  readImpl = () => ({ seatable_profiles: ['luna'] });
+  mount();
+  GroupNewScreen({ navigation: nav } as any);
+  await settle();
+  let tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  assert.deepEqual(elements(tree).filter((el) => el.type === 'Tap' && el.props.accessibilityRole === 'checkbox').map((el) => el.props.accessibilityLabel), ['ルナ']);
+
+  // capabilities unsupported (rejected): keep all profiles and let the person create
+  resetCalls();
+  readImpl = () => { throw Error('capabilities unavailable'); };
+  writeImpl = (method, params) => {
+    if (method === 'groups.create') return { room: { room_id: 'r3', name: params.name, members: params.members } };
+    if (method === 'groups.context') throw Error('context unsupported');
+    throw Error(`unexpected ${method}`);
+  };
+  mount();
+  GroupNewScreen({ navigation: nav } as any);
+  await settle();
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  const boxes = elements(tree).filter((el) => el.type === 'Tap' && el.props.accessibilityRole === 'checkbox');
+  assert.deepEqual(boxes.map((el) => el.props.accessibilityLabel), ['ルナ', '広報', '整備']);
+  boxes[0].props.onPress();
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  elements(tree).filter((el) => el.type === 'Tap' && el.props.accessibilityRole === 'checkbox')[1].props.onPress();
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  elements(tree).find((el) => el.type === 'TextField' && el.props.label === '目的（任意）').props.onChangeText('目的あり');
+  tree = rerender(() => GroupNewScreen({ navigation: nav } as any));
+  await findType(tree, 'MockPage').props.act.onPress();
+  await settle();
+  assert.equal(writeCalls[0].params.name, 'ルナ・広報');
+  assert.equal(alerts.length, 1, 'purpose save fallback alerts once');
+  assert.equal(alerts[0][0], 'グループは作成しました');
+  assert.deepEqual(nav.calls.pop(), { kind: 'popTo', name: 'Main', params: { screen: 'Group', params: { groupId: 'r3' } } });
+}
+
+// ---------------------------------------------------------------- GroupDetail: heading, responders, CrewPicker leader, save, rename sheet, disband
+{
+  const members = [
+    { member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ' },
+    { member_id: 'm2', profile: 'letter', handle: 'letter', display_name: '広報' },
+    { member_id: 'm3', profile: 'mech', handle: 'mech', display_name: '整備' },
+  ];
+  resetCalls();
+  let detailState: any = {
+    room: { room_id: 'r1', name: '観測会準備室', members, revision: 1, authority_gateway_id: 'gw', authority_epoch: 1, created_at: 1, updated_at: 1 },
+    context: { purpose: '金曜の観測会', notes: '会場は展望デッキ', routing: 'everyone', lead_member_id: '' },
+    driver_status: { running: false, working: false, blocked: false, counts: {}, pending_actions: [], routing_modes: ['everyone', 'lead'], peer_routes: [] },
+  };
+  readImpl = (method, params) => {
+    assert.equal(method, 'groups.state');
+    assert.equal(params.room_id, 'r1');
+    return detailState;
+  };
+  writeImpl = (method, params) => {
+    if (method === 'groups.context') {
+      const context = { purpose: params.purpose, notes: params.notes, routing: params.routing, lead_member_id: params.lead_member_id };
+      detailState = { ...detailState, context };
+      return { context, event: {} };
+    }
+    if (method === 'groups.rename') {
+      const room = { ...detailState.room, name: params.name };
+      detailState = { ...detailState, room };
+      return { room };
+    }
+    if (method === 'groups.disband') return { tombstone: { room_id: 'r1' } };
+    throw Error(`unexpected ${method}`);
+  };
+  mount();
+  let tree = GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any);
+  await settle();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  let page = findType(tree, 'MockPage');
+  assert.ok(page, 'GroupDetail renders MockPage');
+  assert.equal(page.props.title, '観測会準備室');
+  assert.equal(page.props.subtitle, 'グループチャット · 3人');
+  assert.equal(page.props.act.label, '保存');
+  assert.equal(page.props.act.disabled, true);
+  assert.ok(page.props.right, 'rename control sits at the top right');
+  assert.equal(page.props.right.props.accessibilityLabel, '名前を変更');
+  const memberRows = elements(tree).filter((el) => el.type === MemberRow);
+  assert.deepEqual(memberRows.map((r) => r.props.name), ['ルナ', '広報', '整備']);
+  assert.ok(memberRows.every((r) => r.props.first === undefined || typeof r.props.first === 'boolean'));
+  assert.ok(memberRows.every((r) => r.props.disabled === false));
+  memberRows[0].props.onPress();
+  assert.deepEqual(nav.calls.pop(), { kind: 'navigate', name: 'BotDetail', params: { profile: 'luna' } });
+  assert.ok(textList(tree).includes('メンバーはグループ作成時に決まります。'));
+  let radios = elements(tree).filter((el) => el.type === RadioRow);
+  assert.deepEqual(radios.map((r) => r.props.title), ['全員が回答', 'リーダーが選択']);
+  assert.ok(!radios.some((r) => r.props.title === '自動で選択'), 'auto hidden without gateway support');
+  assert.equal(radios[0].props.checked, true);
+  assert.equal(radios[0].props.sub, '全メンバーが順に回答します。');
+  assert.equal(elements(tree).some((el) => el.type === 'CrewPicker'), false);
+
+  // choosing リーダーが選択 shows the CrewPicker crew built from the members' member_ids
+  radios[1].props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  const crew = findType(tree, 'CrewPicker');
+  assert.ok(crew, 'leader faces use the shared CrewPicker');
+  assert.equal(crew.props.label, 'リーダー');
+  assert.equal(crew.props.value, 'm1');
+  assert.deepEqual(crew.props.profiles.map((p: any) => [p.name, p.display_name]), [['m1', 'ルナ'], ['m2', '広報'], ['m3', '整備']]);
+  assert.ok(crew.props.profiles.every((p: any) => p.has_avatar === false && p.ui_meta?.['hermes-bots']?.custom === true));
+  page = findType(tree, 'MockPage');
+  assert.equal(page.props.act.disabled, false, 'routing change marks the draft dirty');
+  crew.props.onChange('m2');
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  assert.equal(findType(tree, 'CrewPicker').props.value, 'm2');
+  page = findType(tree, 'MockPage');
+  await page.props.act.onPress();
+  await settle();
+  const saved = writeCalls.find((c) => c.method === 'groups.context');
+  assert.ok(saved);
+  assert.equal(saved.params.purpose, '金曜の観測会');
+  assert.equal(saved.params.notes, '会場は展望デッキ');
+  assert.equal(saved.params.routing, 'lead');
+  assert.equal(saved.params.lead_member_id, 'm2');
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  assert.equal(findType(tree, 'MockPage').props.act.disabled, true);
+
+  // top-right pencil opens the rename BottomSheet and saves through groups.rename
+  const edit = elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '名前を変更');
+  edit.props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  let sheet = findType(tree, 'BottomSheet');
+  assert.ok(sheet && sheet.props.visible && sheet.props.title === 'グループ名を変更');
+  const nameField = elements(tree).find((el) => el.type === 'TextField' && el.props.label === 'グループ名');
+  assert.equal(nameField.props.value, '観測会準備室');
+  nameField.props.onChangeText('観測会本部');
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  const saveName = elements(tree).find((el) => el.type === 'PrimaryButton' && el.props.label === '保存');
+  assert.equal(saveName.props.disabled, false);
+  saveName.props.onPress();
+  await settle();
+  assert.equal(writeCalls.find((c) => c.method === 'groups.rename')?.params.name, '観測会本部');
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  assert.equal(findType(tree, 'MockPage').props.title, '観測会本部');
+
+  // disband asks for confirmation first, then disbands and pops to home
+  const disband = elements(tree).find((el) => el.type === 'PressableRow' && el.props.accessibilityLabel === 'グループを解散');
+  disband.props.onPress();
+  tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1', profile: 'luna' } } } as any));
+  let confirm = find(tree, (el) => el.type === 'ConfirmDialog' && el.props.title === 'グループチャットを解散しますか？');
+  assert.ok(confirm && confirm.props.visible);
+  assert.equal(writeCalls.some((c) => c.method === 'groups.disband'), false, 'no disband before confirming');
+  confirm.props.onConfirm();
+  await settle();
+  assert.equal(writeCalls.filter((c) => c.method === 'groups.disband').length, 1);
+  assert.deepEqual(nav.calls.pop(), { kind: 'popTo', name: 'Main', params: { screen: 'BotsHome', pop: true } });
+}
+
+// ---------------------------------------------------------------- GroupDetail: auto shown only when the gateway supports it
+{
+  resetCalls();
+  const members = [{ member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ' }];
+  readImpl = () => ({
+    room: { room_id: 'r1', name: '部屋', members, revision: 1, authority_gateway_id: 'gw', authority_epoch: 1, created_at: 1, updated_at: 1 },
+    context: { purpose: '', notes: '', routing: 'auto', lead_member_id: '' },
+    driver_status: { running: false, working: false, blocked: false, counts: {}, pending_actions: [], routing_modes: ['everyone', 'lead', 'auto'], peer_routes: [] },
+  });
+  mount();
+  GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any);
+  await settle();
+  const tree = rerender(() => GroupDetailScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  const radios = elements(tree).filter((el) => el.type === RadioRow);
+  assert.deepEqual(radios.map((r) => r.props.title), ['全員が回答', 'リーダーが選択', '自動で選択']);
+  assert.equal(radios[2].props.checked, true);
+}
+
+// ---------------------------------------------------------------- useCrewRows: local face meta vs peer isolation
+{
+  const original = [...profiles];
+  profiles.length = 0;
+  profiles.push({ name: 'luna', path: '/p/luna', display_name: 'ルナ', description: '観測係', has_avatar: true, ui_meta: { 'hermes-bots': { custom: true, shape: 'yui', color: '#7ABADC' } } });
+  mount();
+  const rows = useCrewRows([
+    { member_id: 'm1', profile: 'luna', display_name: 'ルナ' },
+    { member_id: 'm2', profile: 'luna', target: { kind: 'peer' }, display_name: '外部ルナ' },
+  ]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual([rows[0].name, rows[0].display_name], ['m1', 'ルナ']);
+  assert.equal(rows[0].has_avatar, false, 'never fetches a local avatar under a member id');
+  assert.equal(rows[0].ui_meta?.['hermes-bots']?.shape, 'yui');
+  assert.equal(rows[0].ui_meta?.['hermes-bots']?.color, '#7ABADC');
+  assert.deepEqual([rows[1].name, rows[1].display_name], ['m2', '外部ルナ']);
+  assert.notEqual(rows[1].ui_meta?.['hermes-bots']?.color, '#7ABADC', 'peer never borrows local Bot meta');
+  profiles.length = 0;
+  profiles.push(...original);
+}
+
+// ---------------------------------------------------------------- GroupScreen: personal-chat header, radio bottom sheet, single dock
+{
+  resetCalls();
+  const members = [
+    { member_id: 'm1', profile: 'luna', handle: 'luna', display_name: 'ルナ' },
+    { member_id: 'm2', profile: 'mech', handle: 'mech', display_name: '整備' },
+  ];
+  const roomState = {
+    room: { room_id: 'r1', name: '観測会準備室', members },
+    context: { purpose: '観測会', notes: '', routing: 'lead', lead_member_id: 'm1' },
+    driver_status: { running: false, working: false, blocked: false, counts: {}, pending_actions: [], routing_modes: ['everyone', 'lead'], peer_routes: [] },
+  };
+  const apiCalls: string[] = [];
+  roomHook = {
+    state: roomState, events: [], error: '', loaded: true, refresh: noop,
+    api: {
+      send: async () => { apiCalls.push('send'); }, stop: async () => { apiCalls.push('stop'); },
+      approve: async () => { apiCalls.push('approve'); }, continue: async () => { apiCalls.push('continue'); },
+      retry: async () => { apiCalls.push('retry'); }, discard: async () => { apiCalls.push('discard'); },
+      upload: async () => ({ attachment_id: 'a1', name: 'f', mime: 'text/plain', kind: 'file', size: 1 }),
+    },
+  };
+  mount();
+  let tree = GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any);
+  assert.equal(elements(tree).some((el) => el.type === 'MockPage'), false);
+  const nameTap = elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '観測会準備室の詳細を開く');
+  assert.ok(nameTap, 'group name is the centred header target');
+  nameTap.props.onPress();
+  assert.deepEqual(nav.calls.pop(), { kind: 'navigate', name: 'GroupDetail', params: { groupId: 'r1', profile: undefined } });
+  const faceTap = elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'グループの詳細を開く');
+  assert.ok(faceTap, 'face disc opens the group detail');
+  assert.ok(elements(tree).some((el) => el.type === FaceCluster && el.props.size === 48));
+  const subTap = elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'グループチャット · 2人。グループの詳細を開く');
+  assert.ok(subTap, 'sub line shows the group subtitle');
+  assert.ok(elements(tree).some((el) => el.type === 'Tap' && el.props.accessibilityLabel === '戻る'));
+  assert.ok(elements(tree).some((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'この会話を検索'));
+  assert.equal(elements(tree).filter((el) => el.type === 'FlatList').length, 1);
+  assert.ok(elements(tree).some((el) => el.type === 'View' && el.props.style?.marginTop === 160), 'content starts below the 136 dp chat header');
+
+  // the recipient pill opens the radio-style bottom sheet instead of a popover
+  let pill = elements(tree).find((el) => el.type === 'Tap' && typeof el.props.accessibilityLabel === 'string' && el.props.accessibilityLabel.startsWith('宛先:'));
+  assert.equal(pill.props.accessibilityLabel, '宛先: 指名しない。タップで変更');
+  assert.ok(textList(pill).includes('指名しない'));
+  pill.props.onPress();
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  let sheet = findType(tree, 'BottomSheet');
+  assert.ok(sheet && sheet.props.visible && sheet.props.title === '回答者を選択');
+  const rows = elements(tree).filter((el) => el.type === RadioRow);
+  assert.deepEqual(rows.map((r) => r.props.title), ['指名しない', '全員', 'ルナ', '整備']);
+  assert.equal(rows[0].props.checked, true);
+  assert.equal(rows[0].props.sub, routingSummary('lead', members, 'm1'));
+  assert.equal(rows[1].props.sub, '2人全員が回答します');
+  assert.ok(String(rows[2].props.sub).includes('@luna'));
+  assert.ok(rows[2].props.sub.includes('リーダー'));
+  rows[2].props.onPress();
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  sheet = findType(tree, 'BottomSheet');
+  assert.equal(sheet.props.visible, false);
+  pill = elements(tree).find((el) => el.type === 'Tap' && typeof el.props.accessibilityLabel === 'string' && el.props.accessibilityLabel.startsWith('宛先:'));
+  assert.equal(pill.props.accessibilityLabel, '宛先: ルナ。タップで変更');
+  assert.ok(textList(pill).includes('ルナ'));
+
+  // single composer dock remains (one InputBar) and search still opens in that dock
+  assert.equal(elements(tree).filter((el) => el.type === 'InputBar').length, 1);
+  const searchTap = elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'この会話を検索');
+  searchTap.props.onPress();
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.ok(elements(tree).some((el) => el.type === 'FindBar'));
+  const close = elements(tree).find((el) => el.type === 'Tap' && el.props.accessibilityLabel === '検索を閉じる');
+  assert.ok(close);
+  close.props.onPress();
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.equal(elements(tree).some((el) => el.type === 'FindBar'), false);
+}
+
+console.log('test-group-pages: GroupNew / GroupDetail / GroupScreen mock pages passed');

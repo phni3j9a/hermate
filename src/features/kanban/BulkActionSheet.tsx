@@ -11,13 +11,15 @@ import {
 import type {
   KanbanAssignee, KanbanProfile, KanbanWorkflow,
 } from '../../hermes/kanban/types';
-import { stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
 import { KeyboardSheet } from '../vault/parts';
 import { Note, Notice } from '../connectors/parts';
 import { assigneeProfileNames } from './kanban-phase3-logic';
 import { bulkStatusTargets } from './kanban-phase4-logic';
-import { AssigneeFace, BriefField, PaperRow, PriorityStepper, useAgentName } from './parts';
+import { BriefField, PriorityStepper } from './parts';
+import { StageOptionRow } from './detail-parts';
+import { TaskCrewPicker } from './TaskCrewPicker';
+import { useCrewProfiles } from './use-crew-profiles';
 
 export type KanbanBulkSheetMode = 'status' | 'assignee' | 'priority';
 
@@ -47,7 +49,6 @@ export function BulkActionSheet({
   const { theme } = useTheme();
   const height = useWindowDimensions().height;
   const keyboard = useKeyboardHeight();
-  const nameOf = useAgentName();
   // Keep the last content while the sheet slides out after `mode` clears.
   const [shownMode, setShownMode] = useState<KanbanBulkSheetMode>('status');
   const [priority, setPriority] = useState(initialPriority);
@@ -69,6 +70,7 @@ export function BulkActionSheet({
   const activeMode = mode ?? shownMode;
   const statuses = useMemo(() => bulkStatusTargets(workflow), [workflow]);
   const agentNames = useMemo(() => assigneeProfileNames(profiles, assignees), [profiles, assignees]);
+  const crewProfiles = useCrewProfiles(agentNames);
   const title = activeMode === 'status' ? 'ステータスを移動' : activeMode === 'assignee' ? '担当を変更' : '優先度を変更';
   const sub = { ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 } as const;
   const scrollMax = Math.max(150, Math.min(height * 0.56, height - keyboard - 240));
@@ -77,12 +79,6 @@ export function BulkActionSheet({
     if (busy) return;
     onClose();
   };
-
-  const iconTile = (node: React.ReactNode) => (
-    <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
-      {node}
-    </View>
-  );
 
   return (
     <KeyboardSheet visible={visible && !!mode} onClose={close} title={title}>
@@ -146,29 +142,24 @@ export function BulkActionSheet({
               </View>
             ) : statuses.length ? (
               <View accessibilityRole="menu" accessibilityLabel="一括移動先のステータス">
-                {statuses.map((status, index) => {
-                  const help = stageHelp(status);
-                  return (
-                    <PaperRow
-                      key={status}
-                      first={index === 0}
-                      disabled={busy}
-                      leading={iconTile(<Text style={{ fontSize: 15, lineHeight: 20, color: theme.fg2 }}>{stageIcon(status, workflow)}</Text>)}
-                      title={stageLabel(status, workflow)}
-                      subtitle={help || undefined}
-                      accessibilityLabel={help ? `${stageLabel(status, workflow)}、${help}` : stageLabel(status, workflow)}
-                      onPress={() => {
-                        if (busy) return;
-                        if (status === 'done') {
-                          setDoneOpen(true);
-                          setNoteError(null);
-                          return;
-                        }
-                        onPickStatus(status);
-                      }}
-                    />
-                  );
-                })}
+                {statuses.map((status, index) => (
+                  <StageOptionRow
+                    key={status}
+                    first={index === 0}
+                    stage={status}
+                    workflow={workflow}
+                    disabled={busy}
+                    onPress={() => {
+                      if (busy) return;
+                      if (status === 'done') {
+                        setDoneOpen(true);
+                        setNoteError(null);
+                        return;
+                      }
+                      onPickStatus(status);
+                    }}
+                  />
+                ))}
               </View>
             ) : (
               <Note icon="info">一括で移動できるステータスがありません。</Note>
@@ -176,30 +167,16 @@ export function BulkActionSheet({
           ) : null}
 
           {activeMode === 'assignee' ? (
-            <View accessibilityRole="menu" accessibilityLabel="一括変更先の担当">
-              <PaperRow
-                first
+            <View style={{ gap: 12, paddingTop: 2 }}>
+              <TaskCrewPicker
+                profiles={crewProfiles}
+                onChange={(name) => { if (!busy) onPickAssignee(name); }}
+                label="一括変更先の担当"
                 disabled={busy}
-                leading={iconTile(<Text style={{ ...fontStyle('600'), fontSize: 13, lineHeight: 18, color: theme.fg2 }}>–</Text>)}
-                title="未割当"
-                subtitle="担当を外します（既定の担当がある場合は自動で割り当てられることがあります）"
-                accessibilityLabel="担当: 未割当"
-                onPress={() => { if (!busy) onPickAssignee(''); }}
               />
-              {agentNames.map((name) => {
-                const display = nameOf(name);
-                return (
-                  <PaperRow
-                    key={name}
-                    disabled={busy}
-                    leading={<AssigneeFace name={name} size={30} />}
-                    title={display}
-                    subtitle={display !== name ? name : undefined}
-                    accessibilityLabel={`担当: ${display}`}
-                    onPress={() => { if (!busy) onPickAssignee(name); }}
-                  />
-                );
-              })}
+              <Note icon="info">
+                実行中のタスクは、実行権を回収してから変更します。未割当にすると、既定の担当が割り当てられる場合があります。
+              </Note>
             </View>
           ) : null}
 

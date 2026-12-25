@@ -119,6 +119,12 @@ export function canCreateGroup(name: string, count: number): boolean {
   return !!name.trim() && count >= GROUP_MIN_MEMBERS && count <= GROUP_MAX_MEMBERS;
 }
 
+/** The fixed bottom action label of グループを作成 (mock roomnew act): あとN人選んでください / N人で作成. */
+export function createActionLabel(count: number): string {
+  const n = Math.max(0, Math.floor(count));
+  return n < GROUP_MIN_MEMBERS ? `あと${GROUP_MIN_MEMBERS - n}人選んでください` : `${n}人で作成`;
+}
+
 /** The mention handle proposed for a local profile (all / everyone would collide with the 全員 target). */
 export function memberHandle(profile: string): string {
   return /^(all|everyone)$/i.test(profile) ? `bot-${profile}` : profile;

@@ -27,14 +27,13 @@ export interface TaskCommentsProps {
   onChanged: () => Promise<void>;
   onWriteError: (error: unknown) => unknown;
   onToast: (message: string) => void;
-  inputRef: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
-  onComposerLayout: (y: number) => void;
+  inputRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
 }
 
 type RequeueFailure = { message: string; retry?: () => Promise<KanbanTask> };
 
 export function TaskComments({
-  task, comments, workflow, readOnly, api, onChanged, onWriteError, onToast, inputRef, onComposerLayout,
+  task, comments, workflow, readOnly, api, onChanged, onWriteError, onToast, inputRef,
 }: TaskCommentsProps) {
   const { theme } = useTheme();
   const profiles = useProfiles();
@@ -198,7 +197,7 @@ export function TaskComments({
       )}
 
       {canWrite ? (
-        <View onLayout={(e) => onComposerLayout(e.nativeEvent.layout.y)} style={{ gap: 10, paddingTop: 14 }}>
+        <View style={{ gap: 10, paddingTop: 14 }}>
           {requeueMessage ? (
             <Notice tone="error" text={requeueMessage}
               action={retryAllowed && !retrying ? '再試行' : undefined}

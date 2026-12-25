@@ -30,7 +30,7 @@ export function TaskEstimate({ taskId, title, body, readOnly, api }: TaskEstimat
   const seqRef = useRef(0);
   const busyRef = useRef(false);
 
-  // Same rule as NewTaskSheet: any title/body change (including a live sync
+  // Same rule as NewTaskScreen: any title/body change (including a live sync
   // refresh) invalidates the shown result and in-flight estimate.
   useEffect(() => {
     seqRef.current++;

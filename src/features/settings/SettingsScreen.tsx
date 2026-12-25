@@ -1,13 +1,13 @@
-// D-Settings: account & server, models (with providers, limits and API keys), notifications & security (push and
-// app lock / step-up auth in a sheet), appearance (theme, live panel auto-open, tab bar) and this app. Following
+// D-Settings: account & server, models (with providers and API keys), notifications & security (push and app lock /
+// step-up auth on its own page), appearance (theme, live panel auto-open, tab bar) and this app. Following
 // design/mock PAGES.setup: one paper slab with アカウント / モデル / 通知と安全 / 外観 / このアプリ sections, no
-// decorative faces. The lock settings stay the existing LockSettingsSection (in a BottomSheet, no new route).
+// decorative faces. The account and sign-in details live on Server; usage lives on Hub / RateLimits.
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useState } from 'react';
-import { Linking, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Linking, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AppIcon, BottomSheet, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, SegmentedControl,
+  AppIcon, ConfirmDialog, HeaderBack, PressableRow, ScreenHeader, SegmentedControl,
   useDockPad, useHeaderPad, type IconName,
 } from '../../components';
 import { PRIVACY_POLICY_URL, pushEnabled } from '../../config/release';
@@ -19,9 +19,8 @@ import { fontStyle, TABULAR_NUMS, useTheme, type ThemeMode } from '../../theme';
 import { loadProviders } from '../../hermes/vault/providers-api';
 import { shortModelName } from '../chat/logic/api';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
-import { authMethod, connectionStatus, displayHost, displayUser, signOutBody } from '../connection';
-import { Loading, Notice, PageHead, PageSection, PageSlab } from '../connectors/parts';
-import { LockSettingsSection } from '../lock/LockSettingsSection';
+import { connectionStatus, displayHost, signOutBody } from '../connection';
+import { PageHead, PageSection, PageSlab } from '../connectors/parts';
 import { useLock } from '../lock/lock-store';
 import { usePushPaired } from '../notifications/use-push';
 import { APP_VERSION } from './app-info';
@@ -92,7 +91,6 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
   const dockPad = useDockPad('dockt');
   const { theme, mode, setMode } = useTheme();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   const top = useHeaderPad(60);
   const client = useHermesClient();
   const snap = useAuthState();
@@ -102,7 +100,6 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
   const lock = useLock();
   const pushPaired = usePushPaired();
   const [askOut, setAskOut] = useState(false);
-  const [lockOpen, setLockOpen] = useState(false);
   const [providerCount, setProviderCount] = useState<number>();
   useFocusEffect(useCallback(() => {
     let live = true;
@@ -114,7 +111,6 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
   }, [client, snap.state, snap.origin, snap.username]));
   const status = connectionStatus(snap);
   const host = displayHost(snap);
-  const user = displayUser(snap);
   const connected = snap.state === 'connected';
   const serverTone = snap.state === 'offline' || snap.state === 'auth_expired' ? 'error' as const : status.tone;
   const serverStatus = connected ? '接続中' : status.label;
@@ -135,12 +131,8 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
                 <Row icon="log-out" label="デモを終了" onPress={() => client.stopDemo()} />
               </>
             ) : (
-              <>
-                <ServerRow label="接続先" host={host || '—'} tone={serverTone} status={serverStatus}
-                  onPress={() => navigation.navigate('Server')} />
-                <Row icon="user-round" label="アカウント" value={user || '—'} />
-                <Row icon="key-round" label="サインイン方法" value={authMethod(snap) || '—'} />
-              </>
+              <ServerRow label="接続先" host={host || '—'} tone={serverTone} status={serverStatus}
+                onPress={() => navigation.navigate('Server')} />
             )}
           </View>
 
@@ -154,7 +146,6 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
             <Row icon="server" label="AI プロバイダー" value={providerCount === undefined ? undefined : `${providerCount} 件`}
               accessibilityLabel={providerCount === undefined ? 'AI プロバイダー' : `AI プロバイダー、${providerCount} 件`}
               onPress={() => navigation.navigate('Providers')} />
-            <Row icon="gauge" label="利用枠" onPress={() => navigation.navigate('RateLimits')} />
             <Row icon="key-round" label="API キー" onPress={() => navigation.navigate('ApiKeys')} />
           </View>
 
@@ -169,7 +160,7 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
             ) : (
               <Row first={!showPush} icon="lock" label="アプリロック・生体認証" value={lockValue}
                 accessibilityLabel={`アプリロック・生体認証${lockValue ? `、${lockValue}` : ''}`}
-                onPress={() => setLockOpen(true)} />
+                onPress={() => navigation.navigate('LockSettings')} />
             )}
           </View>
 
@@ -201,14 +192,6 @@ export function SettingsScreen({ route }: RootScreenProps<'Settings'> | MainTabS
 
       <ScreenHeader left={route.name === 'SetupTab' ? null : <HeaderBack label={route.name === 'HubSetup' ? '管理に戻る' : undefined}
         onPress={() => route.name === 'HubSetup' ? navigation.dispatch(BACK_TO_HUB) : navigation.goBack()} />} />
-
-      <BottomSheet visible={lockOpen} onClose={() => setLockOpen(false)} title="ロックと本人確認">
-        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.68 }} contentContainerStyle={{ paddingBottom: 4 }}>
-          {lock.settings ? <LockSettingsSection /> : lock.error ? (
-            <View style={{ marginTop: 8 }}><Notice tone="error" text={lock.error} /></View>
-          ) : <Loading />}
-        </ScrollView>
-      </BottomSheet>
 
       <ConfirmDialog
         visible={askOut}

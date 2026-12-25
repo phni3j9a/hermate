@@ -7,10 +7,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import {
-  AppIcon, FieldNote, PressableRow, PrimaryButton, SecondaryButton, Spinner, hapticSelection, useKeyboardHeight,
+  AppIcon, FieldNote, PrimaryButton, SecondaryButton, hapticSelection, useKeyboardHeight,
 } from '../../components';
 import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
-import { allowedTargets, stageHelp, stageIcon, stageLabel } from '../../hermes/kanban/workflow';
+import { allowedTargets, stageHelp, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
 import { Field, Notice, Note } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
@@ -19,6 +19,7 @@ import {
 } from './kanban-logic';
 import { boardStageNeedsInput, moveDestinationNote } from './kanban-board-logic';
 import { BriefField, ScheduleInput } from './parts';
+import { StageGlyphTile, StageOptionRow } from './detail-parts';
 
 export type { KanbanStageMove } from './kanban-logic';
 
@@ -32,20 +33,6 @@ export interface StageMoveSheetProps {
   initialTarget?: string;
   onClose: () => void;
   onMove: (task: KanbanTask, move: KanbanStageMove) => Promise<void> | void;
-}
-
-function StageIconTile({ stage, workflow, size }: { stage: string; workflow: KanbanWorkflow; size: number }) {
-  const { theme } = useTheme();
-  return (
-    <View style={{
-      width: size, height: size, borderRadius: size / 2, backgroundColor: theme.fill,
-      alignItems: 'center', justifyContent: 'center',
-    }}>
-      <Text style={{ fontSize: size * 0.4, lineHeight: size * 0.55, color: theme.fg2 }}>
-        {stageIcon(stage, workflow)}
-      </Text>
-    </View>
-  );
 }
 
 export function StageMoveSheet({
@@ -157,7 +144,6 @@ export function StageMoveSheet({
   const labels: Record<string, string> = {
     scheduled: 'スケジュールする', blocked: 'ブロックする', done: '完了にする',
   };
-  const sub = { ...fontStyle('400'), fontSize: 12.5, lineHeight: 18, color: theme.fg2 } as const;
   const noteStyle = { ...fontStyle('400'), fontSize: 13, lineHeight: 20, color: theme.fg } as const;
   const chosenNote = chosen ? moveDestinationNote(workflow, task.status, chosen) : null;
   const showReviewConfirm = fromReview && chosen === 'todo';
@@ -186,45 +172,19 @@ export function StageMoveSheet({
             candidates.length ? (
               <View accessibilityRole="menu" accessibilityLabel="移動先">
                 <View style={{ gap: 2 }}>
-                  {candidates.map((to) => {
-                    const help = stageHelp(to);
+                  {candidates.map((to, index) => {
                     const destinationNote = moveDestinationNote(workflow, task.status, to);
-                    const labelBits = [
-                      stageLabel(to, workflow),
-                      help,
-                      destinationNote ? `${destinationNote}（先行タスクが未完了なら Todo のままです）` : '',
-                    ].filter(Boolean).join('、');
                     return (
-                      <PressableRow
+                      <StageOptionRow
                         key={to}
+                        first={index === 0}
+                        stage={to}
+                        workflow={workflow}
                         disabled={busy !== null}
-                        accessibilityRole="button"
-                        accessibilityLabel={labelBits}
+                        busy={busy === to}
+                        note={destinationNote ? `${destinationNote}（先行タスクが未完了なら Todo のままです）` : undefined}
                         onPress={() => pick(to)}
-                        style={{
-                          minHeight: 62, paddingHorizontal: 8, paddingVertical: 8, borderRadius: 16,
-                          flexDirection: 'row', alignItems: 'center', gap: 10, opacity: busy !== null ? 0.55 : 1,
-                        }}
-                      >
-                        <StageIconTile stage={to} workflow={workflow} size={38} />
-                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                          <Text style={{ fontSize: 15, ...fontStyle('700'), lineHeight: 22, color: theme.fg }}>
-                            {stageLabel(to, workflow)}
-                          </Text>
-                          {help ? <Text numberOfLines={2} style={sub}>{help}</Text> : null}
-                          {destinationNote ? (
-                            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 5, marginTop: 2 }}>
-                              <View style={{ height: 18, justifyContent: 'center' }}>
-                                <AppIcon name="info" size={14} strokeWidth={2} color={theme.fg2} />
-                              </View>
-                              <Text style={{ flex: 1, ...fontStyle('700'), fontSize: 12.5, lineHeight: 18, color: theme.fg }}>
-                                {`${destinationNote}（先行タスクが未完了なら Todo のままです）`}
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        {busy === to ? <Spinner size={16} /> : <AppIcon name="chevron-right" size={16} strokeWidth={2.2} color={theme.fg2} />}
-                      </PressableRow>
+                      />
                     );
                   })}
                 </View>
@@ -242,12 +202,16 @@ export function StageMoveSheet({
           ) : (
             <View style={{ gap: 12, paddingHorizontal: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <StageIconTile stage={chosen} workflow={workflow} size={40} />
+                <StageGlyphTile stage={chosen} workflow={workflow} size={40} />
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ fontSize: 15, ...fontStyle('700'), lineHeight: 22, color: theme.fg }}>
+                  <Text style={{ fontSize: 16, ...fontStyle('700'), lineHeight: 23, color: theme.fg }}>
                     {stageLabel(chosen, workflow)}
                   </Text>
-                  {stageHelp(chosen) ? <Text style={sub}>{stageHelp(chosen)}</Text> : null}
+                  {stageHelp(chosen) ? (
+                    <Text style={{ ...fontStyle('400'), fontSize: 13.5, lineHeight: 20, color: theme.fg2 }}>
+                      {stageHelp(chosen)}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
 

@@ -71,7 +71,7 @@ export interface KanbanController {
   modelOptionsError: string | null;
   reload: () => Promise<void>;
   refresh: () => Promise<void>;
-  setBoard: (slug: string) => void;
+  setBoard: (slug: string) => Promise<void>;
   setFilters: (patch: Partial<KanbanFilters>) => void;
   clearFilters: () => void;
   clearConflict: () => void;
@@ -303,10 +303,32 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
   loadRef.current = load;
 
   useFocusEffect(useCallback(() => {
-    // The live-sync controller owns focus-return refreshes once a board is
-    // selected; this initial load only discovers/selects the board on mount.
-    if (connected && !boardRef.current) void load();
-  }, [connected, load]));
+    if (!connected) return;
+    if (!preparedRef.current || !boardRef.current) {
+      void load();
+      return;
+    }
+    // Management persists the selection before popping. Do not retarget an editor,
+    // or reload the old board's filters into the new board while live sync resumes.
+    if (explicitBoard) return;
+    let live = true;
+    const owner = currentAccount();
+    void loadKanbanBoard(AsyncStorage, snapRef.current, scopeProfile).then(next => {
+      if (!live || owner !== currentAccount() || !next || next === boardRef.current) return;
+      boardRef.current = next;
+      boardLoadedRef.current = false;
+      needFiltersRef.current = true;
+      setBoardSlug(next);
+      setBoardData(null);
+      setActiveWorkers([]);
+      setConflict(null);
+      setError(null);
+      setNotice(null);
+      setState('loading');
+      void load();
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [connected, explicitBoard, load, scopeProfile]));
 
   // One live-sync controller for the board surface; only the focused Kanban
   // screen is active (the task detail owns its own controller while pushed).
@@ -325,22 +347,8 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     setRefreshing(false);
   }, [load]);
 
-  const setBoard = useCallback((slug: string) => {
-    const next = slug.trim();
-    if (!next || next === boardRef.current) return;
-    boardRef.current = next;
-    boardLoadedRef.current = false;
-    needFiltersRef.current = true;
-    setBoardSlug(next);
-    setBoardData(null);
-    setActiveWorkers([]);
-    setError(null);
-    setConflict(null);
-    setNotice(null);
-    setState('loading');
-    void saveKanbanBoard(AsyncStorage, snapRef.current, scopeProfile, next).catch(() => {});
-    return load();
-  }, [load, scopeProfile]);
+  const setBoard = useCallback((slug: string) =>
+    saveKanbanBoard(AsyncStorage, snapRef.current, scopeProfile, slug), [scopeProfile]);
 
   const setBoardPrefs = useCallback((next: KanbanBoardPrefs) => {
     const normalized = normalizeKanbanBoardPrefs(next);
@@ -433,14 +441,13 @@ export function useKanban(options: KanbanQueryOptions = {}): KanbanController {
     try {
       const result = await api.createBoard(input);
       setConflict(null);
-      if (result.board.slug === boardRef.current) await load();
-      else await setBoard(result.board.slug);
+      await load();
       return result;
     } catch (e) {
       recordFailure(e, false);
       throw e;
     }
-  }, [api, load, recordFailure, setBoard]);
+  }, [api, load, recordFailure]);
 
   const updateBoard = useCallback(async (slug: string, patch: KanbanBoardPatch) => {
     try {
