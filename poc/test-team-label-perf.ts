@@ -72,10 +72,10 @@ assert.equal(quantizeLabelWidth(250), 250);
   assert.equal(lunaWait?.showReply, true);
   assert.equal(lunaWait?.line, '短い行');
 
-  // A sub-threshold drift is skipped; a visible move recomputes.
+  // Even sub-pixel geometry changes must recheck contour intersections. Only the SV write is gated.
   luna.x += 0.05;
   world.frame(1 / 60);
-  assert.equal(scene.labelFor(luna), lunaWait, 'sub-pixel drift reuses the cached layout');
+  assert.notEqual(scene.labelFor(luna), lunaWait, 'sub-pixel motion rechecks the outline');
   luna.x += 30;
   world.frame(1 / 60);
   const lunaMoved = scene.labelFor(luna);

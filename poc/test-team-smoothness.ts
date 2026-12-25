@@ -1,6 +1,6 @@
 // bun poc/test-team-smoothness.ts — deterministic 120 Hz clock, grab response and label sizing.
 import assert from 'node:assert/strict';
-import { AgentWorld, TeamScene, labelLayout } from '../src/features/agent-world';
+import { AgentWorld, TeamScene, labelLayout, spanAt } from '../src/features/agent-world';
 import { frameLoop, nextFrame, type FramePace } from '../src/features/agent-world/director';
 
 const region = { x0: 0, y0: 100, x1: 390, y1: 680 };
@@ -71,6 +71,29 @@ for (const fps of [scene.idleFps, 30] as const) {
   const t = clock.t;
   clock.frame(1);
   assert.ok(Math.abs(clock.t - t - 0.034) < 1e-9);
+}
+
+// A tiny deformation can move an intersection across a concavity, even if
+// every sixth vertex barely moves. Always compare against this frame's span.
+{
+  const heap = new TeamScene({ region: { x0: 7, y0: 150, x1: 383, y1: 672 } });
+  const w = new AgentWorld({ scene: heap });
+  const outline = Array.from({ length: 48 }, (_, j) => 1 + 0.38 * Math.cos(j * Math.PI / 24 * 5 + 17));
+  for (let i = 0; i < 6; i++) {
+    const m = w.addMate({ id: String(i), outline, state: i % 3 ? 'idle' : 'wait', line: 'あ'.repeat(15) });
+    m.ph = i;
+  }
+  let maxError = 0;
+  for (let i = 0; i < 240; i++) {
+    w.frame(1 / 120);
+    for (const m of w.mates) {
+      const box = heap.labelFor(m)!;
+      const cy = m.y + m.oy + m.vis * 0.47 / 2;
+      const [left, right] = spanAt(m, cy + box.height * 0.34);
+      maxError = Math.max(maxError, Math.abs(box.x + box.width / 2 - (left + right) / 2));
+    }
+  }
+  assert.ok(maxError < 0.5, `concave contour error: ${maxError} dp`);
 }
 
 // Use real contours of different sizes, not just a threshold helper.
