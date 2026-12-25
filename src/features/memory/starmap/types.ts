@@ -143,6 +143,8 @@ export interface NodeHit {
   radius: number
   x: number
   y: number
+  /** Camera-space depth from the perspective projection; larger = in front. */
+  depth?: number
 }
 
 export interface FadeBuckets {

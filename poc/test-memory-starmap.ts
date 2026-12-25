@@ -769,6 +769,34 @@ const topology = (g: StarmapGraph): [number, number][] => {
   assert.equal(pickNodeHitAt(hits, 121, 100, 14)?.id, 'b');
   assert.equal(pickNodeHitAt(hits, 0, 0, 14), null);
   assert.equal(pickNodeHitAt([], 100, 100, 14), null);
+  // Front (greater projection depth) wins when hit circles overlap, even when its
+  // centre is farther from the tap; hits without depth keep the nearest-centre pick.
+  const depthHits: NodeHit[] = [
+    { id: 'far', kind: 'memory', label: 'far', x: 100, y: 100, radius: 10, depth: -100 },
+    { id: 'back', kind: 'memory', label: 'back', x: 100, y: 100, radius: 10, depth: -50 },
+    { id: 'front', kind: 'skill', label: 'front', x: 106, y: 100, radius: 8, depth: 50 },
+  ];
+  assert.equal(pickNodeHitAt(depthHits, 100, 100, 0)?.id, 'front');
+  assert.equal(pickNodeHitAt(depthHits, 110, 100, 0)?.id, 'front');
+  assert.equal(pickNodeHitAt(depthHits, 120, 100, 0), null);
+  // The front star's 14px padding reaches the back star but its disc doesn't.
+  assert.equal(pickNodeHitAt(depthHits, 92, 100)?.id, 'back');
+  assert.equal(pickNodeHitAt(depthHits, 86, 100)?.id, 'back', 'nearest wins in padding alone');
+  const noFront = depthHits.filter((hit) => hit.id !== 'front');
+  assert.equal(pickNodeHitAt(noFront, 100, 100, 0)?.id, 'back'); // deeper than far
+  const onFace = (x: number, y: number) => Math.hypot(x - 100, y - 100) < 12;
+  assert.equal(pickNodeHitAt(noFront, 100, 100, 14, onFace), null, 'hidden by face');
+  assert.equal(pickNodeHitAt(noFront, 113, 100, 14, onFace), null, 'no padding from an occluded centre');
+  assert.equal(pickNodeHitAt(depthHits, 100, 100, 14, onFace)?.id, 'front');
+  const diamond: NodeHit = { ...depthHits[0]!, radius: 11.31, depth: 80 };
+  const behind: NodeHit = { ...depthHits[2]!, x: 107, y: 107 };
+  assert.equal(pickNodeHitAt([diamond, behind], 107, 107)?.id, behind.id, 'outside the rotated square');
+  assert.equal(pickNodeHitAt([diamond, behind], 105, 105)?.id, diamond.id, 'inside the diamond');
+  const noDepth: NodeHit[] = [
+    { id: 'centre', kind: 'skill', label: 'centre', x: 100, y: 100, radius: 10 },
+    { id: 'offset', kind: 'skill', label: 'offset', x: 104, y: 100, radius: 10 },
+  ];
+  assert.equal(pickNodeHitAt(noDepth, 100, 100, 0)?.id, 'centre');
   const byId = new Map(simNodes.map((n) => [n.id, n]));
   const links = [{ source: 'near', target: 'far' }, { source: simNodes[0]!, target: 'mem' }];
   assert.equal(pickLinkAt(links, byId, vp, 200, 201), 'near->far');

@@ -27,6 +27,10 @@ export interface TextOpts {
   color?: SkColor
 }
 
+function safeDispose(obj: { dispose?: () => void } | null | undefined): void {
+  if (typeof obj?.dispose === 'function') obj.dispose()
+}
+
 function buildParagraph(text: string, { size, weight = '400', mono = false, color = WHITE }: TextOpts) {
   const textStyle = {
     color,
@@ -38,7 +42,9 @@ function buildParagraph(text: string, { size, weight = '400', mono = false, colo
   const builder = Skia.ParagraphBuilder.Make({ maxLines: 1, textStyle })
   builder.pushStyle(textStyle)
   builder.addText(text)
-  return builder.build()
+  const paragraph = builder.build()
+  safeDispose(builder)
+  return paragraph
 }
 
 const widthCache = new Map<string, number>()
@@ -52,6 +58,7 @@ export function measureText(text: string, opts: TextOpts): number {
   const paragraph = buildParagraph(text, { ...opts, color: WHITE })
   paragraph.layout(1_000_000)
   const width = paragraph.getLongestLine()
+  safeDispose(paragraph)
   if (widthCache.size > 4000) widthCache.clear()
   widthCache.set(key, width)
   return width
@@ -76,7 +83,6 @@ export function drawText(canvas: SkCanvas, text: string, x: number, y: number, o
   const width = paragraph.getLongestLine()
   const align = opts.align ?? 'left'
   const left = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x
-  const metrics = paragraph.getLineMetrics()[0]
   let top: number
   if ((opts.baseline ?? 'alphabetic') === 'middle') {
     // SkParagraph's ascent/descent are positive distances above/below the
@@ -85,7 +91,8 @@ export function drawText(canvas: SkCanvas, text: string, x: number, y: number, o
     // push the text up by another ascent.)
     top = y - paragraph.getHeight() / 2
   } else {
-    top = y - (metrics?.baseline ?? 0)
+    top = y - (paragraph.getLineMetrics()[0]?.baseline ?? 0)
   }
   paragraph.paint(canvas, left, top)
+  safeDispose(paragraph)
 }
