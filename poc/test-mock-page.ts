@@ -387,6 +387,21 @@ assert.ok(fixedBeta, 'fixed profile is readable');
 assert.ok(ring(fixedBeta!), 'fixed row still shows the selected frame');
 assert.equal(ring(collect(fixed).find((e) => e.type === 'View' && e.props.accessibilityLabel === 'アルファ先生')!), undefined);
 
+// Multi-select uses W3C role="group" (Android ScrollView throws on legacy accessibilityRole="group").
+const crewMultiToggled: string[] = [];
+const crewMulti = (CrewPicker as any)({ profiles, values: ['alpha', 'gamma'], onToggle: (n: string) => crewMultiToggled.push(n), label: '保存先' });
+assert.equal(crewMulti.props.accessibilityRole, undefined, 'multi-select must not pass invalid Android accessibilityRole="group"');
+assert.equal(crewMulti.props.role, 'group');
+assert.equal(crewMulti.props.accessibilityLabel, '保存先');
+const crewMultiTaps = ofType(crewMulti, 'Tap');
+assert.deepEqual(crewMultiTaps.map((e) => [e.props.accessibilityRole, e.props.accessibilityState.checked]), [
+  ['checkbox', true],
+  ['checkbox', false],
+  ['checkbox', true],
+]);
+crewMultiTaps[1].props.onPress();
+assert.deepEqual(crewMultiToggled, ['beta']);
+
 // ---------------------------------------------------------------- SwitchRow: label, description, AppSwitch
 const switchCalls: boolean[] = [];
 const sw = (SwitchRow as any)({ value: true, onValueChange: (v: boolean) => switchCalls.push(v), label: '通知に内容を表示', description: 'ロック画面にも表示します' });

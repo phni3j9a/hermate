@@ -74,7 +74,8 @@ export function CrewPicker({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      accessibilityRole={interactive ? (multiple ? 'group' : 'radiogroup') : undefined}
+      accessibilityRole={interactive && !multiple ? 'radiogroup' : undefined}
+      role={interactive && multiple ? 'group' : undefined}
       accessibilityLabel={interactive ? label : undefined}
       style={{ flexGrow: 0, marginHorizontal: -20 }}
       contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 3, gap: 2, flexDirection: 'row', alignItems: 'flex-start' }}
