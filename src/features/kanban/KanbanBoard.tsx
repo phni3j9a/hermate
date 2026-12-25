@@ -199,7 +199,7 @@ export function KanbanBoard({
 
   // ---------------------------------------------------------------- drag state (ghost + drop band)
   const [drag, setDrag] = useState<DragState | null>(null);
-  useTabReplacement(selecting || !!drag);
+  useTabReplacement(!!drag && !selecting);
   const dragRef = useRef<DragState | null>(null);
   const [hoverIndex, setHoverIndex] = useState(-1);
   const hoverIndexRef = useRef(-1);
@@ -531,7 +531,7 @@ export function KanbanBoard({
         renderItem={renderColumn}
       />
 
-      {drag ? (
+      {drag && !selecting ? (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <View style={{
             position: 'absolute', left: drag.originX, top: drag.originY - (drag.card.peeks ? BOARD_PEEK_TOP : 0),

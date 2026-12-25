@@ -15,7 +15,7 @@ import {
 } from '../../components';
 import type { KanbanBulkTaskPatch } from '../../hermes/kanban/kanban-api';
 import type { KanbanBoardMeta, KanbanBulkResult, KanbanTask } from '../../hermes/kanban/types';
-import { BACK_TO_HUB } from '../../navigation/hub-mode';
+import { BACK_TO_HUB, useTabReplacement } from '../../navigation/hub-mode';
 import type { HubStackScreenProps, MainTabScreenProps, RootScreenProps } from '../../navigation/types';
 import { fontStyle, readableInk, TABULAR_NUMS, useTheme } from '../../theme';
 import { Notice } from '../connectors/parts';
@@ -251,8 +251,11 @@ export function KanbanScreen({ navigation, route }: Props) {
   if (filters.includeArchived) chips.push({ key: 'archived', label: 'アーカイブも', remove: () => kanban.setFilters({ includeArchived: false }) });
 
   const inTabBar = route.name === 'BoardTab';
+  // The selection bar also exists on an empty board, where KanbanBoard is not mounted.
+  const showSelectionBar = canWrite && selectMode && !!board;
+  useTabReplacement(showSelectionBar);
   const selectionBarHeight = 68;
-  const bottomPad = selectMode
+  const bottomPad = showSelectionBar
     ? barBottom + selectionBarHeight + 16
     : inTabBar ? dockPad + 24 : insets.bottom + 32;
   const boardName = boardMeta?.name || boardSlug || 'Kanban';
@@ -597,9 +600,9 @@ export function KanbanScreen({ navigation, route }: Props) {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flex: 1 }}>{body}</View>
 
-      {canWrite && selectMode && board ? (
+      {showSelectionBar ? (
         <View style={{
-          position: 'absolute', left: 12, right: 12, bottom: barBottom, height: 68, borderRadius: 34,
+          position: 'absolute', left: 12, right: 12, bottom: barBottom, height: selectionBarHeight, borderRadius: 34,
           backgroundColor: theme.inv, boxShadow: theme.elev2, padding: 6, flexDirection: 'row',
           gap: 6, alignItems: 'center', zIndex: 5,
         }}>
