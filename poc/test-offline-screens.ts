@@ -38,7 +38,7 @@ mock.module('../src/components', () => ({
 }));
 const snap = { state: 'offline', profiles: [] as any[] };
 let reconnects = 0, failProfiles = false, failGroups = true;
-let groupRooms: any[] = [], groupDriver: any = null, rosterStatus: any = {}, inboxState: any = { items: [], approvals: [] };
+let groupRooms: any[] = [], groupEvents: any[] = [], groupDriver: any = null, rosterStatus: any = {}, inboxState: any = { items: [], approvals: [] };
 let botsLocal: any = { folders: [], seen: {}, sessionSeen: {}, collapsed: {} };
 const client = {
   getSnapshot: () => snap,
@@ -63,7 +63,7 @@ mock.module('../src/features/groups/group-parts', () => ({
     },
     list: async () => { if (failGroups) throw Error('timeout'); return groupRooms; },
     state: async () => ({ driver_status: groupDriver }),
-    log: async () => ({ events: [], latest_seq: 0, has_more: false, cursor: 0 }),
+    log: async () => ({ events: groupEvents, latest_seq: 0, has_more: false, cursor: 0 }),
   }),
 }));
 mock.module('../src/features/bots/FirstAskTip', () => ({ FirstAskTip: 'FirstAskTip' }));
@@ -229,10 +229,14 @@ assert.equal(item('a').meta.title, 'アルファ');
 assert.equal(item('a').line, '承認してよいですか？');
 assert.equal(item('a').away, false);
 assert.equal(item('b').state, 'sleep');
+assert.equal(item('b').line, '');
 assert.equal(item('b').away, true);
 assert.equal(item('c').state, 'news');
+assert.equal(item('c').line, '新しい返信');
 assert.equal(item('d').state, 'idle');
+assert.equal(item('d').line, '');
 assert.equal(item('group:r1').state, 'wait');
+assert.equal(item('group:r1').line, '返信待ち');
 assert.equal(item('group:r1').color, '#E2E4E9');
 assert.equal(item('group:r1').darkColor, '#9AA1AF');
 assert.deepEqual(item('group:r1').members, ['a', 'c']);
@@ -309,6 +313,29 @@ assert.equal(rowC.preview, '新着の返信');
 assert.equal(rowG.tag, '2 Agents');
 assert.equal(rowG.state, 'wait');
 assert.equal(rowG.preview, 'アルファ、チャーリー');
+
+// The list keeps the latest message even when the face shows a different status or approval.
+rosterStatus.d.running = true;
+groupEvents = [{ kind: 'message.member', payload: { member_id: 'a', text: '**進めますか？**\n補足です' } }];
+async function refreshRoom(driver: unknown) {
+  groupDriver = driver;
+  focus!();
+  await Bun.sleep(0);
+  rich = render(nav);
+  team = teamOf(rich);
+  return item('group:r1').line;
+}
+assert.equal(await refreshRoom({}), '');
+assert.equal(item('d').line, '作業中');
+assert.equal(item('d').doing, undefined);
+rosterStatus.d.running = false;
+assert.equal(await refreshRoom({ running: true }), '作業中');
+assert.equal(await refreshRoom({ blocked: true }), '進めますか？');
+assert.equal(await refreshRoom({ pending_actions: [{
+  kind: 'approval', member_id: 'a', task_id: 'task', execution_generation: 1, request_id: 'q',
+  approval: { choices: ['once', 'deny'], description: '予定の登録を許可しますか？詳細' },
+}] }), '予定の登録を許可しますか？');
+assert.equal(byProps(rich, (p) => p.title === 'グループ1')[0].preview, 'アルファ: 進めますか？ 補足です');
 const pills = byProps(rich, (p) => p.accessibilityRole === 'radio' && typeof p.accessibilityLabel === 'string');
 assert.deepEqual(pills.map((p) => p.accessibilityLabel), ['すべて', 'お気に入り', '仕事', 'グループ']);
 // Filter to a folder: pinned member + other folder member stay, other agents/groups are away.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AgentWorld, COS, LABEL_REPLY_TEXT, Mate, OUTLINE_POINTS, RING_POINTS, SHAPES, SHAPE_NAMES, SIN, Spring, TAU,
   TeamScene, clamp, customRing, headline, hitTest, jostle, labelHeight, labelLayout, labelTiersFor,
-  shapeOf, spanAt, toward, weight, type MateState, type Region,
+  selectLabelTier, shapeOf, spanAt, toward, weight, type MateState, type Region,
 } from '../src/features/agent-world';
 import { LABEL_LINE_HEIGHT, labelLineCount } from '../src/features/agent-world/labels';
 const W = 390, H = 780, REGION: Region = { x0: 7, y0: 150, x1: 383, y1: 672 };
@@ -102,6 +102,18 @@ function circleMate(radius: number, extra: Record<string, unknown> = {}) {
   // Empty preview reserves no line space, while a roomy mid face still wraps to 2 lines.
   const noLine = labelLayout(circleMate(120, { state: 'wait', line: '' }).mate);
   assert.equal(noLine.height, 82); assert.equal(noLine.showLine, false); assert.equal(noLine.lineCount, 0);
+  const blankIdle = labelLayout(circleMate(120, { state: 'idle', line: '' }).mate);
+  assert.equal(blankIdle.height, 31); assert.equal(blankIdle.showLine, false); assert.equal(blankIdle.ariaLabel, 'テスト');
+  assert.equal(labelLayout(circleMate(120, { state: 'wait', line: '返信待ち' }).mate).ariaLabel, 'テスト、返信待ち');
+  assert.equal(labelLayout(circleMate(120, { state: 'news', line: '新しい返信' }).mate).ariaLabel, 'テスト、新しい返信');
+  assert.equal(labelLayout(circleMate(120, { state: 'work', line: '作業中' }).mate).ariaLabel, 'テスト、作業中');
+  {
+    const { mate: tightWait } = circleMate(100, { state: 'wait', line: '' });
+    tightWait.r[18] = tightWait.r[24] = tightWait.r[30] = 70;
+    assert.equal(selectLabelTier(tightWait), 'big');
+    tightWait.line = '短い行';
+    assert.equal(selectLabelTier(tightWait), 'mid');
+  }
   const midLong = labelLayout(circleMate(80, { line: '今日の予定と献立を、時刻の早い順にまとめて全員に届けます。' }).mate);
   assert.equal(midLong.tier, 'mid'); assert.equal(midLong.lineCount, 2); assert.equal(midLong.height, 63.7);
   assert.equal(midLong.showReply, false);

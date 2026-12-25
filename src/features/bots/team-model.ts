@@ -3,7 +3,7 @@
 import { faceColors, faceOf } from '../../components/face-colors';
 import { folderChoices, otherSideChatActivity, type BotsLocalState, type GroupPrefs, type SessionSummaryLike } from '../../hermes/bots/local-state';
 import { readBotMeta, faceKeyOf, type BotMeta } from '../../hermes/bots/bot-meta';
-import type { buildRoster, LocalFolder, RosterBot } from '../../hermes/bots/roster';
+import { stripPreviewMarkdown, type buildRoster, type LocalFolder, type RosterBot } from '../../hermes/bots/roster';
 import type { ProfileRow } from '../../hermes/transport/client';
 import type { Room, RoomMember } from '../../hermes/vendor/gateway-contract.generated';
 import { THEMES, agentColor } from '../../theme/tokens';
@@ -84,6 +84,27 @@ export function mateStateForRoom(preview?: Pick<RoomPreviewInfo, 'attention' | '
   if (preview?.attention) return 'wait';
   if (preview?.running) return 'work';
   return 'idle';
+}
+
+const FACE_WAIT_MAX = 28;
+
+// Unlike a list preview, the face never falls back to chat history for an agent.
+export function faceLine(state: MateState, waiting?: string): string {
+  if (state === 'work') return '作業中';
+  if (state === 'news') return '新しい返信';
+  if (state !== 'wait') return '';
+
+  // Preserve line breaks until we have the first non-empty line of prose.
+  const prose = (waiting ?? '').replace(/```[\s\S]*?```/g, '\n');
+  for (const line of prose.split(/[\r\n]/)) {
+    const text = stripPreviewMarkdown(line);
+    if (!text) continue;
+    const end = /[。！？]+|[.!?](?=\s|$)/.exec(text);
+    const sentence = end ? text.slice(0, end.index + end[0].length) : text;
+    const chars = Array.from(sentence);
+    return chars.length <= FACE_WAIT_MAX ? sentence : `${chars.slice(0, FACE_WAIT_MAX - 1).join('').trimEnd()}…`;
+  }
+  return '返信待ち';
 }
 
 /** Never revive a hidden profile as background decoration. An explicit card or detail can still name it. */

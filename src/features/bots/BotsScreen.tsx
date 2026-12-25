@@ -17,7 +17,7 @@ import { readBotMeta, displayName, botTag } from '../../hermes/bots/bot-meta';
 import { baselineSeen, folderChoices, pushRecent, setGroupPref, toggleCollapsed, type GroupPrefs } from '../../hermes/bots/local-state';
 import { canonicalIds, buildRoster, stripPreviewMarkdown, timeLabel, type RosterBot } from '../../hermes/bots/roster';
 import { rosterBlocked, rosterWarning } from '../../hermes/groups/groups-api';
-import { timeline } from '../../hermes/groups/group-format';
+import { pendingAction, timeline } from '../../hermes/groups/group-format';
 import type { Room } from '../../hermes/vendor/gateway-contract.generated';
 import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../../hermes/vendor/json-rpc-channel';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
@@ -54,9 +54,9 @@ import { openSearchTarget } from './search-open';
 import type { UnifiedItem } from './search-unified';
 import { updateBotsLocal, useBotsLocal, useRosterStatus, type RosterStatus } from './bots-store';
 import {
-  GROUP_LOOK, agentLook, botMatchesFilter, botPreview, buildListSections, dateLabel, filterOptions, mateStateForBot,
-  mateStateForRoom, normalizeFilter, roomIdOfMate, roomLine, roomMateId, roomMemberIds, roomMatchesFilter,
-  type ListSection, type TeamFilter,
+  GROUP_LOOK, agentLook, botMatchesFilter, botPreview, buildListSections, dateLabel, faceLine, filterOptions,
+  mateStateForBot, mateStateForRoom, normalizeFilter, roomIdOfMate, roomLine, roomMateId, roomMemberIds,
+  roomMatchesFilter, type ListSection, type TeamFilter,
 } from './team-model';
 import { useToast } from './Toast';
 
@@ -67,7 +67,7 @@ const AVATAR_SIZE = 48;
 const AVATAR_CENTER_X = 12 + AVATAR_SIZE / 2;
 const STATE_LABEL: Partial<Record<MateState, string>> = { wait: '返信待ち', work: '作業中', news: '新着' };
 
-type PreviewState = RoomPreview & { running?: boolean };
+type PreviewState = RoomPreview & { running?: boolean; attentionText?: string };
 type Box = NonNullable<FloatingPopoverProps['anchor']>;
 
 // The most recent focused roster owns the room previews; only the permanent Agents tab writes the dot.
@@ -314,7 +314,10 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
   const items = timeline(events, members);
   const last = [...items].reverse().find((i) => i.kind === 'bot' || i.kind === 'user');
   const driver = state?.driver_status;
+  const approval = driver?.pending_actions?.map(pendingAction).find((a) => a?.kind === 'approval');
   return {
+    // Keep the prompt separate: the latest list message may be the user's own words.
+    attentionText: approval?.preview ?? (last?.kind === 'bot' ? last.body : undefined),
     text: last && stripPreviewMarkdown(last.body),
     who: last && (last.kind === 'user' ? 'あなた' : last.label),
     at: (last ? events.find((e) => e.event_id === last.key) : events[events.length - 1])?.created_at,
@@ -435,15 +438,13 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
       if (!bot) continue;
       const look = agentLook(bot.row, bot.meta);
       const state = mateStateForBot(bot);
-      const preview = botPreview(bot);
       agents.push({
         id: row.name,
         name: bot.name,
         role: bot.tag,
         ...look,
         state,
-        line: preview,
-        doing: state === 'work' && preview ? preview : undefined,
+        line: faceLine(state, bot.attentionText),
         away: bot.meta.hidden ? true : asking ? false : !botMatchesFilter(bot.meta, activeFilter),
         row: bot.row,
         meta: bot.meta,
@@ -451,14 +452,15 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     const groups: TeamItem[] = rooms.map((room) => {
       const preview = previews[room.room_id];
+      const state = mateStateForRoom(preview);
       return {
         id: roomMateId(room.room_id),
         name: room.name || 'グループ',
         role: 'グループ',
         ...GROUP_LOOK,
         members: roomMemberIds(room, rows),
-        state: mateStateForRoom(preview),
-        line: roomLine(room, preview),
+        state,
+        line: faceLine(state, preview?.attentionText),
         away: !roomMatchesFilter(asking ? 'all' : activeFilter, local.groupPrefs?.[room.room_id]),
       };
     });

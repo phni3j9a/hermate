@@ -7,9 +7,9 @@ import { AGENT_PALETTE } from '../src/theme/tokens';
 import { EMPTY_LOCAL, type SeenMark } from '../src/hermes/bots/local-state';
 import { buildRoster, type BotStatus } from '../src/hermes/bots/roster';
 import {
-  GROUP_LOOK, agentLook, botMatchesFilter, botPreview, buildListSections, dateLabel, filterOptions, mateStateForBot,
-  mateStateForRoom, normalizeFilter, roomIdOfMate, roomLine, roomMateId, roomMemberIds, roomMatchesFilter,
-  sceneProfiles, sideChatActive, sortListBots,
+  GROUP_LOOK, agentLook, botMatchesFilter, botPreview, buildListSections, dateLabel, faceLine, filterOptions,
+  mateStateForBot, mateStateForRoom, normalizeFilter, roomIdOfMate, roomLine, roomMateId, roomMemberIds,
+  roomMatchesFilter, sceneProfiles, sideChatActive, sortListBots,
 } from '../src/features/bots/team-model';
 
 const metaKey = 'hermes-bots';
@@ -90,6 +90,27 @@ assert.equal(botPreview({ attention: false, attentionText: '古い待ち', previ
 assert.equal(mateStateForRoom({ attention: true, running: true }), 'wait');
 assert.equal(mateStateForRoom({ attention: false, running: true }), 'work');
 assert.equal(mateStateForRoom({}), 'idle');
+
+// Face-card text is state-based and separate from the list botPreview/roomLine.
+assert.equal(faceLine('idle', '前の返信'), '');
+assert.equal(faceLine('sleep', '前の返信'), '');
+assert.equal(faceLine('work', '前の返信'), '作業中');
+assert.equal(faceLine('news', '前の返信'), '新しい返信');
+assert.equal(faceLine('wait', '観測会を予定表に登録してよいですか？'), '観測会を予定表に登録してよいですか？');
+assert.equal(faceLine('wait'), '返信待ち');
+assert.equal(faceLine('wait', '  \n '), '返信待ち');
+assert.equal(faceLine('wait', '**確認してください**。詳細はこちら'), '確認してください。');
+assert.equal(faceLine('wait', '一行目です\n二行目です'), '一行目です');
+assert.equal(faceLine('wait', '一行目です。二行目です。'), '一行目です。');
+assert.equal(faceLine('wait', 'Are you sure? Next line'), 'Are you sure?');
+assert.equal(faceLine('wait', '送信先：東京でよいですか？'), '送信先：東京でよいですか？');
+assert.equal(faceLine('wait', '12:30 に集合してください'), '12:30 に集合してください');
+assert.equal(faceLine('wait', 'https://example.com/a?b=1'), 'https://example.com/a?b=1');
+assert.equal(faceLine('wait', '間隔   を\n詰めて   ください'), '間隔 を');
+assert.equal(faceLine('wait', '## 確認してください\n詳細'), '確認してください');
+assert.equal(faceLine('wait', '```\ncode\n```\n本当の質問？'), '本当の質問？');
+assert.equal(faceLine('wait', '[承認](https://example.com) しますか？ 続き'), '承認 しますか？');
+assert.equal(faceLine('wait', '📝'.repeat(30) + '。次'), '📝'.repeat(27) + '…');
 
 // Colours: explicit palette colour + dark pair + saved outline, or face default.
 const favRow = rows[0], favMeta = roster.sections.find((s) => s.key === 'fav')!.bots[0].meta;
