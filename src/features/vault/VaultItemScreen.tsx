@@ -3,15 +3,14 @@
 // settles. The server has no update RPC and never returns a secret, so the view shows metadata only (never made-up
 // digits or dates). A local item can be replaced by reusing the add form in this screen: the new item is saved first,
 // then the user explicitly confirms and verifies identity before the old id is removed (never automatically).
-// Layout follows design/mock PAGES.vaultadd / PAGES.vaultitem.
+// Layout follows design/mock PAGES.vaultadd / PAGES.vaultitem through the shared MockPage (safe areas + keyboard,
+// scroll paper and the fixed bottom save action).
 import { usePreventRemove } from '@react-navigation/native';
 import React, { useEffect, useRef, useState } from 'react';
-import { BackHandler, KeyboardAvoidingView, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  ConfirmDialog, EmptyState, FieldNote, HeaderBack, HeaderCircleButton, PressableRow, ScreenHeader, SegmentedControl, useHeaderPad,
-} from '../../components';
+import { BackHandler, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ConfirmDialog, EmptyState, FieldNote, MockPage, PressableRow, SegmentedControl } from '../../components';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
+import { displayName } from '../../hermes/bots/bot-meta';
 import { TEST_PROFILE_ONLY } from '../../hermes/transport/client';
 import { describeError } from '../../hermes/vault/secrets';
 import {
@@ -24,11 +23,11 @@ import { currentAccount } from '../../storage/account-data';
 import { fontStyle, useTheme } from '../../theme';
 import { useStepUp } from '../lock/use-step-up';
 import {
-  Blank, DangerLink, Field, HeaderAction, Loading, MainButton, Note, Notice, PageHead, PageSlab, spaced,
+  Blank, DangerLink, Field, Loading, MainButton, Note, Notice, spaced,
 } from '../connectors/parts';
 import { SecretField, VaultIcon } from './parts';
 import { useVault, useVaultSources } from './use-vault';
-import { ShieldNote, scopeOf, useVaultScopes } from './vault-screen-parts';
+import { ShieldNote, useVaultOwner } from './vault-screen-parts';
 import {
   addReplacementVaultItem, removeOldVaultItem, VAULT_REPLACE_BOTH_REMAIN, VAULT_REPLACE_KEEP_OLD, vaultReplaceBlock,
   vaultReplaceGuard, vaultReplaceGuardMessage, vaultReplaceSeed,
@@ -82,11 +81,10 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
   onReload?: () => void;
 }) {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(60);
   const client = useHermesClient();
   const auth = useAuthState();
   const connected = auth.state === 'connected';
+  const owner = useVaultOwner(profile);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const seed = replace ? vaultReplaceSeed(replace) : null;
   const replaceBlock = replace ? vaultReplaceBlock(replace, { testMode: TEST_PROFILE_ONLY, demo: auth.demo || currentAccount().demo }) : null;
@@ -219,47 +217,48 @@ function ItemNew({ navigation, profile, initialKind, replace, onReplaced, onCanc
   );
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-        <PageHead title={replace ? '入れ替える' : '保管庫に追加'}
-          subtitle={replace ? `${VAULT_KIND_LABEL[kind]}・元の項目は保存後に確認して削除します` : undefined} />
-        <PageSlab style={{ paddingBottom: 24 + insets.bottom }}>
-          {!connected || error || replaceBlock ? (
-            <View style={{ gap: 8, marginBottom: 14 }}>
-              {!connected ? <Notice tone="offline" text="サーバーにつながっていません。つながると保存できます。" /> : null}
-              {replaceBlock ? <Notice tone="error" text={replaceBlock} /> : null}
-              {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
-            </View>
-          ) : null}
+    <MockPage
+      title={replace ? '入れ替える' : '保管庫に追加'}
+      subtitle={replace ? `${VAULT_KIND_LABEL[kind]}・元の項目は保存後に確認して削除します` : undefined}
+      who={owner}
+      close
+      backLabel={replace ? '入れ替えをやめる' : '追加をやめる'}
+      onBack={cancel}
+      act={{
+        label: '保存', onPress: () => { void save(); },
+        disabled: !connected || problem !== null || saving || !!replaceBlock, busy: saving,
+        icon: <VaultIcon name="lock" size={20} strokeWidth={2.2} color={theme.invfg} />,
+      }}
+      scrollRef={scroll}
+    >
+      {!connected || error || replaceBlock ? (
+        <View style={{ gap: 8, marginBottom: 14 }}>
+          {!connected ? <Notice tone="offline" text="サーバーにつながっていません。つながると保存できます。" /> : null}
+          {replaceBlock ? <Notice tone="error" text={replaceBlock} /> : null}
+          {error ? <Notice tone="error" text={error} action="閉じる" onAction={() => setError(null)} /> : null}
+        </View>
+      ) : null}
 
-          {replace ? (
-            <Note icon="info" style={{ marginBottom: 14 }}>
-              {`元の項目は残したまま、新しい内容を保存します。\n保存後、確認してから元の項目を削除します。\n${
-                kind === 'payment' ? `${VAULT_REPLACE_PAYMENT_REENTER}\n` : ''}${VAULT_REPLACE_BOTH_REMAIN}`}
-            </Note>
-          ) : null}
+      {replace ? (
+        <Note icon="info" style={{ marginBottom: 14 }}>
+          {`元の項目は残したまま、新しい内容を保存します。\n保存後、確認してから元の項目を削除します。\n${
+            kind === 'payment' ? `${VAULT_REPLACE_PAYMENT_REENTER}\n` : ''}${VAULT_REPLACE_BOTH_REMAIN}`}
+        </Note>
+      ) : null}
 
-          {replace ? null : (
-            <SegmentedControl label="種類" options={tabs} value={kind}
-              onChange={(k) => { if (k === kind) return; setKind(k); setError(null); setForm((f) => ({ ...f, ...NO_SECRETS })); }} stretch />
-          )}
+      {replace ? null : (
+        <SegmentedControl label="種類" options={tabs} value={kind}
+          onChange={(k) => { if (k === kind) return; setKind(k); setError(null); setForm((f) => ({ ...f, ...NO_SECRETS })); }} stretch />
+      )}
 
-          <View style={{ marginTop: 14, gap: 16 }}>
-            <Field flat label="名前" value={form.label} onChangeText={set('label')} maxLength={80}
-              placeholder={kind === 'login' ? '例: レストラン予約' : kind === 'payment' ? '例: メインのカード' : '例: 自宅'} />
-            {fields}
-          </View>
+      <View style={{ marginTop: 14, gap: 16 }}>
+        <Field flat label="名前" value={form.label} onChangeText={set('label')} maxLength={80}
+          placeholder={kind === 'login' ? '例: レストラン予約' : kind === 'payment' ? '例: メインのカード' : '例: 自宅'} />
+        {fields}
+      </View>
 
-          <ShieldNote style={{ marginTop: 16 }}>{VAULT_KIND_NOTES[kind]}</ShieldNote>
-        </PageSlab>
-      </ScrollView>
-
-      <ScreenHeader
-        left={<HeaderCircleButton icon="x" label={replace ? '入れ替えをやめる' : '追加をやめる'} onPress={cancel} />}
-        right={<HeaderAction label="保存" disabled={!connected || problem !== null || saving || !!replaceBlock} busy={saving} onPress={save} />}
-      />
-    </KeyboardAvoidingView>
+      <ShieldNote style={{ marginTop: 16 }}>{VAULT_KIND_NOTES[kind]}</ShieldNote>
+    </MockPage>
   );
 }
 
@@ -308,12 +307,10 @@ interface PendingReplace {
 
 function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; profile: string }) {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const top = useHeaderPad(60);
   const client = useHermesClient();
   const vault = useVault(profile);
   const sources = useVaultSources(profile);
-  const scope = scopeOf(useVaultScopes(), profile);
+  const owner = useVaultOwner(profile);
   const auth = useAuthState();
   const [ask, setAsk] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -368,9 +365,8 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
     void vault.reload();
   };
 
-  const back = <HeaderBack onPress={() => navigation.goBack()} />;
   const refresh = (
-    <RefreshControl refreshing={vault.refreshing} onRefresh={() => void vault.refresh()} progressViewOffset={top}
+    <RefreshControl refreshing={vault.refreshing} onRefresh={() => void vault.refresh()}
       colors={[theme.fg]} progressBackgroundColor={theme.surface} tintColor={theme.fg2} />
   );
 
@@ -383,32 +379,25 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
 
   if (!entry) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-          <PageHead title="保管庫" />
-          <PageSlab style={{ flexGrow: 1, paddingBottom: 24 + insets.bottom }}>
-            {replaceOutcome ? (
-              <Notice tone={replaceOutcome.tone} text={replaceOutcome.text} action="閉じる" onAction={() => setReplaceOutcome(null)} style={{ marginBottom: 12 }} />
-            ) : activePending ? (
-              <Notice tone="info" text="新しい項目を保存しました。元の項目は見つかりません。" style={{ marginBottom: 12 }} />
-            ) : null}
-            {vault.data ? (
-              <Blank title="この項目は見つかりません"
-                action={<MainButton label="保管庫に戻る" tone="secondary" height={48} onPress={() => navigation.goBack()} style={{ marginTop: 12 }} />}>
-                削除されたか、ほかの保管庫の項目です。
-              </Blank>
-            ) : !vault.connected ? (
-              <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、この項目を表示します。'} />
-            ) : vault.error ? (
-              <EmptyState icon="circle-alert" title="読み込めませんでした" body={vault.error}>
-                <View style={{ marginTop: 12 }}><MainButton label="もう一度試す" tone="secondary" height={48} onPress={() => void vault.reload()} /></View>
-              </EmptyState>
-            ) : <Loading />}
-          </PageSlab>
-        </ScrollView>
-        <ScreenHeader left={back} />
-      </View>
+      <MockPage title="保管庫" who={owner} onBack={() => navigation.goBack()} refreshControl={refresh}>
+        {replaceOutcome ? (
+          <Notice tone={replaceOutcome.tone} text={replaceOutcome.text} action="閉じる" onAction={() => setReplaceOutcome(null)} style={{ marginBottom: 12 }} />
+        ) : activePending ? (
+          <Notice tone="info" text="新しい項目を保存しました。元の項目は見つかりません。" style={{ marginBottom: 12 }} />
+        ) : null}
+        {vault.data ? (
+          <Blank title="この項目は見つかりません"
+            action={<MainButton label="保管庫に戻る" tone="secondary" height={48} onPress={() => navigation.goBack()} style={{ marginTop: 12 }} />}>
+            削除されたか、ほかの保管庫の項目です。
+          </Blank>
+        ) : !vault.connected ? (
+          <EmptyState icon="cloud-off" title="サーバーにつながっていません" body={'つながると、この項目を表示します。'} />
+        ) : vault.error ? (
+          <EmptyState icon="circle-alert" title="読み込めませんでした" body={vault.error}>
+            <View style={{ marginTop: 12 }}><MainButton label="もう一度試す" tone="secondary" height={48} onPress={() => void vault.reload()} /></View>
+          </EmptyState>
+        ) : <Loading />}
+      </MockPage>
     );
   }
 
@@ -422,7 +411,7 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
   const replaceBlock = vaultReplaceBlock(entry, { testMode: TEST_PROFILE_ONLY, demo });
   const replaceLabel = vaultReplaceLabel(entry);
   const canReplace = vault.connected && replaceBlock === null && !replaceBusy && !removing;
-  const storage = manager ?? `${spaced(scope.who)}の保管庫`;
+  const storage = manager ?? `${spaced(owner ? displayName(owner) : profile)}の保管庫`;
   const info: VaultDetailField[] = [
     { label: '保管先', value: storage },
     ...(added ? [{ label: '追加した日', value: added }] : []),
@@ -475,45 +464,40 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView refreshControl={refresh} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top }}>
-        <PageHead title={entry.label} />
-        <PageSlab style={{ paddingBottom: 24 + insets.bottom }}>
-          {!vault.connected || failure || replaceOutcome || replaceBusy ? (
-            <View style={{ marginBottom: 12, gap: 8 }}>
-              {!vault.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
-              {replaceOutcome ? (
-                <Notice tone={replaceOutcome.tone} text={replaceOutcome.text} action="閉じる" onAction={() => setReplaceOutcome(null)} />
-              ) : null}
-              {replaceBusy ? <Notice tone="info" text="元の項目を削除しています…" /> : null}
-              {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
+    <>
+      <MockPage title={entry.label} who={owner} onBack={() => navigation.goBack()} refreshControl={refresh}>
+        {!vault.connected || failure || replaceOutcome || replaceBusy ? (
+          <View style={{ marginBottom: 12, gap: 8 }}>
+            {!vault.connected ? <Notice tone="offline" text="サーバーにつながっていません。前回の内容を表示しています。" /> : null}
+            {replaceOutcome ? (
+              <Notice tone={replaceOutcome.tone} text={replaceOutcome.text} action="閉じる" onAction={() => setReplaceOutcome(null)} />
+            ) : null}
+            {replaceBusy ? <Notice tone="info" text="元の項目を削除しています…" /> : null}
+            {failure ? <Notice tone="error" text={failure} action="閉じる" onAction={() => setFailure(null)} /> : null}
+          </View>
+        ) : null}
+
+        <DetailList fields={fields} first />
+        <Notice tone="info" icon="eye-off" text={kindNote} style={{ marginTop: 14 }} />
+        <DetailList fields={info} />
+        <Note style={{ marginTop: 12 }}>{note}</Note>
+
+        <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
+          <PressableRow accessibilityLabel={replaceLabel} accessibilityState={{ disabled: !canReplace }}
+            disabled={!canReplace} onPress={() => startReplace(entry)}
+            style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
+              opacity: canReplace ? 1 : 0.45 }}>
+            <VaultIcon name="pencil" size={21} strokeWidth={2} color={theme.fg} />
+            <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{replaceLabel}</Text>
+          </PressableRow>
+          {entry.local ? (
+            <View style={{ borderTopWidth: 1, borderTopColor: theme.line }}>
+              <DangerLink row label={`この${kindLabel}を削除`} icon="trash-2" busy={removing || replaceBusy} onPress={() => setAsk(true)} style={{ alignSelf: 'stretch' }} />
             </View>
           ) : null}
-
-          <DetailList fields={fields} first />
-          <Notice tone="info" icon="eye-off" text={kindNote} style={{ marginTop: 14 }} />
-          <DetailList fields={info} />
-          <Note style={{ marginTop: 12 }}>{note}</Note>
-
-          <View style={{ marginTop: 24, borderTopWidth: 1, borderTopColor: theme.line }}>
-            <PressableRow accessibilityLabel={replaceLabel} accessibilityState={{ disabled: !canReplace }}
-              disabled={!canReplace} onPress={() => startReplace(entry)}
-              style={{ minHeight: 58, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12,
-                opacity: canReplace ? 1 : 0.45 }}>
-              <VaultIcon name="pencil" size={21} strokeWidth={2} color={theme.fg} />
-              <Text style={{ flex: 1, ...fontStyle('400'), fontSize: 16, lineHeight: 22, color: theme.fg }}>{replaceLabel}</Text>
-            </PressableRow>
-            {entry.local ? (
-              <View style={{ borderTopWidth: 1, borderTopColor: theme.line }}>
-                <DangerLink row label={`この${kindLabel}を削除`} icon="trash-2" busy={removing || replaceBusy} onPress={() => setAsk(true)} style={{ alignSelf: 'stretch' }} />
-              </View>
-            ) : null}
-          </View>
-          {replaceBlock ? <Note style={{ marginTop: 8 }}>{replaceBlock}</Note> : null}
-        </PageSlab>
-      </ScrollView>
-
-      <ScreenHeader left={back} />
+        </View>
+        {replaceBlock ? <Note style={{ marginTop: 8 }}>{replaceBlock}</Note> : null}
+      </MockPage>
 
       <ConfirmDialog
         visible={ask}
@@ -536,6 +520,6 @@ function ItemView({ navigation, id, profile }: { navigation: Nav; id: string; pr
         onCancel={cancelReplacePending}
         onConfirm={() => void confirmReplace()}
       />
-    </View>
+    </>
   );
 }

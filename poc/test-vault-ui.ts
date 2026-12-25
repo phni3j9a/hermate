@@ -1,14 +1,14 @@
-// bun poc/test-vault-ui.ts — pure presentation logic of the Vault / Managers / API key screens: kind tab labels and
-// counts, search visibility and key-name filtering, metadata-only item detail fields (never made-up secret values),
-// storage notes, manager state words / CLI setup commands, and the two-stage local replace guards (add first, never
-// auto-remove the old item on cancel/failure/unknown/same-id/missing-old/owner-change).
+// bun poc/test-vault-ui.ts — pure presentation logic of the Vault / Managers / API key screens: kind tab labels / counts / bottom add labels, search visibility and
+// key-name filtering, metadata-only item detail fields (never made-up secret values), storage notes, manager state
+// words / CLI setup commands, and the two-stage local replace guards (add first, never auto-remove the old item on
+// cancel/failure/unknown/same-id/missing-old/owner-change).
 import assert from 'node:assert/strict';
 import type { EnvKey } from '../src/hermes/vault/providers-api';
 import type { VaultClient, VaultDraft, VaultEntry } from '../src/hermes/vault/vault-api';
 import {
   apiKeySearchVisible, filterApiKeys, managerSetupCommand, managerStatusText, SECRET_NOUN, VAULT_BILLING_POSTAL_LABEL,
-  VAULT_KIND_LABEL, VAULT_KIND_NOTES, VAULT_REPLACE_PAYMENT_REENTER, vaultItemFields, vaultItemNote, vaultKindTabs,
-  vaultReplaceLabel, vaultSearchVisible,
+  VAULT_KIND_LABEL, VAULT_KIND_NOTES, VAULT_REPLACE_PAYMENT_REENTER, vaultItemFields, vaultItemNote, vaultKindAddLabel,
+  vaultKindTabs, vaultReplaceLabel, vaultSearchVisible,
 } from '../src/features/vault/vault-ui-logic';
 import { addVaultItemWithBillingPostalCode } from '../src/features/vault/vault-payment';
 import {
@@ -27,6 +27,7 @@ const key = (name: string, preview: string | null = '••••1234'): EnvKey 
 
 // kinds: mock labels, counts only when the owner has items of that kind, in VAULT_KINDS order
 assert.deepEqual(VAULT_KIND_LABEL, { login: 'ログイン', payment: 'カード', address: '住所' });
+assert.deepEqual(['login', 'payment', 'address'].map(vaultKindAddLabel), ['ログインを追加', 'カードを追加', '住所を追加']);
 assert.equal(Object.keys(VAULT_KIND_NOTES).length, 3);
 const items = [entry({}), entry({ id: 'v2', kind: 'login' }), entry({ id: 'v3', kind: 'payment', label: 'メインのカード', host: 'shop.moon.example', origin: 'https://shop.moon.example' })];
 assert.deepEqual(vaultKindTabs(items), [
@@ -64,14 +65,14 @@ assert.deepEqual(vaultItemFields(entry({ identifier: null, hasOtp: false })), [
 // card / address have no server-side field values: only the site and the stored-secret status (no made-up last 4 / expiry)
 const cardFields = vaultItemFields(entry({ kind: 'payment', identifier: null, label: 'メインのカード', origin: 'https://shop.moon.example', host: 'shop.moon.example' }));
 assert.deepEqual(cardFields, [
-  { label: '使うサイト', value: 'https://shop.moon.example', mono: true },
   { label: 'カード情報', value: '保存済み', locked: true },
+  { label: '使うサイト', value: 'https://shop.moon.example', mono: true },
 ]);
 assert.ok(!JSON.stringify(cardFields).match(/4242|08 \/ 28|末尾|\d{4}/));
 const addressFields = vaultItemFields(entry({ kind: 'address', identifier: null, origin: null, host: '静かの海 1-2-3' }));
 assert.deepEqual(addressFields, [
-  { label: '使うサイト', value: '静かの海 1-2-3', mono: true },
   { label: '住所', value: '保存済み', locked: true },
+  { label: '使うサイト', value: '静かの海 1-2-3', mono: true },
 ]);
 assert.deepEqual(vaultItemFields(entry({ kind: 'other', identifier: null, origin: null, host: '' })), [
   { label: '中身', value: '保存済み', locked: true },

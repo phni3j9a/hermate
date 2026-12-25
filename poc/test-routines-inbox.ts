@@ -32,7 +32,8 @@ assert.equal(parseRoutineName(routineName('hermate-test', 'a')).bot, 'hermate-te
 // ---------------------------------------------------------------- schedules (all modes)
 const draft = (patch: Partial<ScheduleDraft>): ScheduleDraft => ({ ...defaultDraft(), hour: 21, minute: 30, ...patch });
 const cases: [Partial<ScheduleDraft>, string, string][] = [
-  [{ freq: 'once' }, 'in 30m', '30 分後に 1 回だけ実行します'],
+  [{ freq: 'once' }, 'in 1h', '1 時間後に 1 回だけ実行します'],
+  [{ freq: 'once', onceN: 30, onceUnit: 'm' }, 'in 30m', '30 分後に 1 回だけ実行します'],
   [{ freq: 'once', onceN: 2, onceUnit: 'h' }, 'in 2h', '2 時間後に 1 回だけ実行します'],
   [{ freq: 'hourly' }, 'every 1h', '1 時間ごとに実行します'],
   [{ freq: 'daily' }, '30 21 * * *', '毎日 21:30 に実行します'],
@@ -42,7 +43,8 @@ const cases: [Partial<ScheduleDraft>, string, string][] = [
   [{ freq: 'weekly', weekdays: [] }, '30 21 * * 1', '毎週月曜の 21:30 に実行します'],
   [{ freq: 'monthly', monthday: 25 }, '30 21 25 * *', '毎月 25 日の 21:30 に実行します'],
   [{ freq: 'monthly', monthday: 31 }, '30 21 31 * *', '毎月 31 日の 21:30 に実行します（その日がない月は休み）'],
-  [{ freq: 'interval' }, 'every 2h', '2 時間ごとに実行します'],
+  [{ freq: 'interval' }, 'every 30m', '30 分ごとに実行します'],
+  [{ freq: 'interval', intervalN: 2, intervalUnit: 'h' }, 'every 2h', '2 時間ごとに実行します'],
   [{ freq: 'interval', intervalN: 45, intervalUnit: 'm' }, 'every 45m', '45 分ごとに実行します'],
   [{ freq: 'advanced', raw: '  0 9 * * 1  ' }, '0 9 * * 1', '入力した式のとおりに実行します'],
   [{ freq: 'daily', hour: 7, minute: 5 }, '5 7 * * *', '毎日 7:05 に実行します'],
@@ -53,7 +55,7 @@ for (const [patch, schedule, summary] of cases) {
   assert.equal(draftSummary(draft(patch)), summary, JSON.stringify(patch));
 }
 assert.equal(draftSummary(draft({ freq: 'daily' }), 10), '毎日 21:30 に実行します（10 回まで）');
-assert.equal(draftSummary(draft({ freq: 'once' }), 10), '30 分後に 1 回だけ実行します', 'no limit on a one-off');
+assert.equal(draftSummary(draft({ freq: 'once' }), 10), '1 時間後に 1 回だけ実行します', 'no limit on a one-off');
 assert.equal(draftSummary(draft({ freq: 'advanced' }), 3), '入力した式のとおりに実行します');
 
 // labels of existing jobs (what the server keeps as schedule_display / expr)

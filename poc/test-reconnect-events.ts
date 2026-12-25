@@ -111,13 +111,14 @@ assert.equal(events.listenerCount('state') + events.listenerCount('event'), 0);
 
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 mock.module('../src/components', () => ({
-  AppIcon: noop, BottomSheet: noop, Card: noop, EmptyState: noop, HeaderBack: noop, PressableRow: noop,
-  PrimaryButton: noop, ScreenHeader: noop, SectionLabel: noop, Spinner: noop, useHeaderPad: () => 0,
+  AppIcon: noop, BottomSheet: noop, Card: noop, EmptyState: noop, HeaderBack: noop, MockPage: noop, PressableRow: noop,
+  PrimaryButton: noop, ScreenHeader: noop, SectionLabel: noop, Spinner: noop, SwitchRow: noop, useHeaderPad: () => 0,
 }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: {} }), fontStyle: noop, TABULAR_NUMS: {} }));
 mock.module('../src/features/routines/parts', () => ({
-  AlertLine: noop, Line: noop, Loading: noop, nextText: noop, NoticeLine: noop, ResultMark: noop, ScheduleChip: noop, TextBox: noop,
-  useBotName: () => noop, WideButton: noop,
+  AlertLine: noop, Line: noop, Loading: noop, nextText: noop, NoticeLine: noop, PageNote: noop, PageSection: noop, PaperRow: noop,
+  ResultMark: noop, RunDot: noop, ScheduleChip: noop, TextBox: noop, useBotName: () => noop, useProfileRow: () => () => undefined,
+  WideButton: noop,
 }));
 mock.module('../src/features/routines/use-routines', () => ({ useRoutines: () => ({ connected }) }));
 const { RoutineRunsScreen } = await import('../src/features/routines/RoutineRunsScreen');

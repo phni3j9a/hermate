@@ -1,13 +1,17 @@
 // Pure presentation logic for the Vault / Managers / API key screens (no React Native imports, so
-// `bun poc/test-vault-ui.ts` can check it): labels and counts the screens show, the server-metadata-only detail
-// fields (a secret is never read back), the local replace action label, manager state words with the server's CLI
-// setup commands, and the top-search visibility / key-name filter rules of design/mock PAGES.vault and PAGES.keys.
+// `bun poc/test-vault-ui.ts` can check it): kind labels, counts and
+// add labels, the server-metadata-only detail fields (a secret is never read back), the local replace action label,
+// manager state words with the server's CLI setup commands, and the top-search visibility / key-name filter rules of
+// design/mock PAGES.vault and PAGES.keys.
 import type { EnvKey } from '../../hermes/vault/providers-api';
 import { VAULT_KINDS, type SourceState, type VaultEntry } from '../../hermes/vault/vault-api';
 import type { VaultKind } from '../../hermes/vendor/gateway-contract.generated';
 
 /** The mock's kind labels (ログイン / カード / 住所). */
 export const VAULT_KIND_LABEL: Record<VaultKind, string> = { login: 'ログイン', payment: 'カード', address: '住所' };
+
+/** The fixed bottom add action for the selected kind (ログインを追加 / カードを追加 / 住所を追加). */
+export const vaultKindAddLabel = (kind: VaultKind): string => `${VAULT_KIND_LABEL[kind]}を追加`;
 
 /** What each kind does, in the fill note under its list (mock VKIND[2]). */
 export const VAULT_KIND_NOTES: Record<VaultKind, string> = {
@@ -57,10 +61,12 @@ export interface VaultDetailField {
 export function vaultItemFields(entry: VaultEntry): VaultDetailField[] {
   const fields: VaultDetailField[] = [];
   const site = entry.origin || entry.host;
-  if (site) fields.push({ label: '使うサイト', value: site, mono: true });
+  const siteField = site ? { label: '使うサイト', value: site, mono: true } : null;
+  if (entry.kind === 'login' && siteField) fields.push(siteField);
   if (entry.kind === 'login' && entry.identifier) fields.push({ label: 'ユーザー名', value: entry.identifier, mono: true });
   fields.push({ label: SECRET_NOUN[entry.kind], value: '保存済み', locked: true });
   if (entry.kind === 'login' && entry.hasOtp) fields.push({ label: 'ワンタイムコード', value: '使えます' });
+  if (entry.kind !== 'login' && siteField) fields.push(siteField);
   return fields;
 }
 

@@ -66,8 +66,10 @@ export type RootStackParamList = {
   MemoryEntry: { profile: string; id: string; source: 'memory' | 'profile' };
   // 1D Routines & Inbox. Routines without a profile lists every Bot's routines.
   Routines: { profile?: string } | undefined;
-  RoutineNew: { profile?: string; jobId?: string } | undefined;
-  RoutineRuns: { jobId: string; profile?: string };
+  RoutineNew: { profile?: string; jobId?: string; duplicateId?: string } | undefined;
+  RoutineDetail: { jobId: string; profile?: string };
+  RoutineRuns: { jobId: string; profile?: string; focusAt?: number; previous?: boolean };
+  RoutineRun: { jobId: string; runId: string; profile?: string };
   Inbox: InboxParams;
   // Kanban (Phase 1). Kanban without params lists every board; a profile/assignee
   // opens the board filtered to that Agent (`assignee` wins over `profile`).

@@ -72,14 +72,14 @@ export type Freq = 'once' | 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthl
 export type Unit = 'm' | 'h' | 'd';
 
 export const FREQS: readonly { value: Freq; label: string }[] = [
-  { value: 'once', label: '1 回' },
+  { value: 'once', label: '1回' },
   { value: 'hourly', label: '毎時' },
   { value: 'daily', label: '毎日' },
   { value: 'weekdays', label: '平日' },
   { value: 'weekly', label: '毎週' },
   { value: 'monthly', label: '毎月' },
   { value: 'interval', label: '間隔' },
-  { value: 'advanced', label: '詳細' },
+  { value: 'advanced', label: '高度な式（cron）' },
 ];
 export const UNIT_WORD: Record<Unit, string> = { m: '分', h: '時間', d: '日' };
 
@@ -95,6 +95,8 @@ export interface ScheduleDraft {
   monthday: number;
   onceN: number;
   onceUnit: Unit;
+  /** Selected device-local wall time, sent as an absolute instant. */
+  onceAt?: number;
   intervalN: number;
   intervalUnit: Unit;
   /** 詳細: the schedule string as typed (cron expression or Hermes' own words). */
@@ -102,13 +104,35 @@ export interface ScheduleDraft {
 }
 
 export function defaultDraft(): ScheduleDraft {
-  return { freq: 'daily', hour: 9, minute: 0, hourlyMinute: null, weekdays: [1], monthday: 1, onceN: 30, onceUnit: 'm', intervalN: 2, intervalUnit: 'h', raw: '' };
+  return { freq: 'daily', hour: 8, minute: 0, hourlyMinute: null, weekdays: [1], monthday: 1, onceN: 1, onceUnit: 'h', intervalN: 30, intervalUnit: 'm', raw: '' };
 }
 
 /** The minutes a new hourly routine can pick (the hour stays `*` in its cron expression). */
 export const HOURLY_MINUTES = [0, 15, 30, 45] as const;
+/** Inline candidates (design/mock/js/daily.js routineedit): the rest is typed in a small auxiliary field. */
+export const MONTHDAY_PRESETS = [1, 5, 10, 15, 20, 25, 28] as const;
+export const INTERVAL_PRESETS: readonly { n: number; unit: Unit }[] = [
+  { n: 10, unit: 'm' }, { n: 30, unit: 'm' }, { n: 1, unit: 'h' }, { n: 6, unit: 'h' }, { n: 2, unit: 'd' },
+];
+export const ONCE_PRESETS: readonly { n: number; unit: Unit }[] = [
+  { n: 30, unit: 'm' }, { n: 1, unit: 'h' },
+];
+
+export function onceTimes(now = new Date()) {
+  const at = (day: number, hour: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + day, hour).getTime();
+  const tonight = at(0, 21);
+  return [
+    { value: String(tonight), label: '今夜 21:00', disabled: tonight <= now.getTime() },
+    { value: String(at(1, 9)), label: '明日 9:00' },
+  ];
+}
 
 const clampInt = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number.isFinite(n) ? n : lo)));
+/** The inline clock steps: ±1 hour wraps within a day, ±5 minutes within the hour (mock `hh` / `mm`). */
+export const stepHour = (hour: number, delta: number) => ((clampInt(hour, 0, 23) + delta) % 24 + 24) % 24;
+export const stepMinute = (minute: number, delta: number) => ((clampInt(minute, 0, 59) + delta) % 60 + 60) % 60;
+
 const daysOf = (list: number[]) => [...new Set(list.map((d) => clampInt(d, 0, 6)))];
 const dayWords = (list: number[]) => WEEK_ORDER.filter((d) => list.includes(d)).map((d) => WEEK[d]).join('・');
 
@@ -126,6 +150,7 @@ export function composeSchedule(d: ScheduleDraft): string {
   const h = clampInt(d.hour, 0, 23);
   switch (d.freq) {
     case 'once':
+      if (d.onceAt != null) return new Date(d.onceAt).toISOString();
       return `in ${clampInt(d.onceN, 1, 9999)}${d.onceUnit}`;
     case 'hourly':
       // existing `every 1h` drafts keep their shape; a new pick is a minute cron expression
@@ -150,7 +175,8 @@ export function draftSummary(d: ScheduleDraft, repeat: number | null = null): st
   const t = hm(clampInt(d.hour, 0, 23), clampInt(d.minute, 0, 59));
   const days = daysOf(d.weekdays);
   const base = {
-    once: `${clampInt(d.onceN, 1, 9999)} ${UNIT_WORD[d.onceUnit]}後に 1 回だけ実行します`,
+    once: d.onceAt != null ? `${nextWhen(d.onceAt)}（端末の時刻）に 1 回だけ実行します`
+      : `${clampInt(d.onceN, 1, 9999)} ${UNIT_WORD[d.onceUnit]}後に 1 回だけ実行します`,
     hourly: d.hourlyMinute === null ? '1 時間ごとに実行します' : `毎時 ${clampInt(d.hourlyMinute, 0, 59)} 分に実行します`,
     daily: `毎日 ${t} に実行します`,
     weekdays: `月曜〜金曜の ${t} に実行します`,
@@ -241,6 +267,9 @@ export function scheduleLabel(schedule: string | null | undefined, runAt?: numbe
   const every = /^every\s+(.+)$/i.exec(s)?.[1].trim() ?? s;
   const dur = DURATION.exec(every);
   if (dur) return everyLabel(toMinutes(Number(dur[1]), dur[2]));
+  if (/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(s) && Number.isFinite(Date.parse(s))) {
+    return `1 回 · ${nextWhen(Date.parse(s), now)}`;
+  }
   if (/^(once|in)\b/i.test(s)) {
     if (runAt) return `1 回 · ${nextWhen(runAt, now)}`;
     const at = /^once at (\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2})$/.exec(s);
@@ -274,8 +303,8 @@ export function parseRepeat(raw: unknown): RepeatInfo | null {
   return times ? { times: Number(times[1]), completed: 0 } : null;
 }
 
-export const REPEAT_OPTIONS: readonly (number | null)[] = [null, 1, 3, 5, 10, 30];
-export const repeatOptionLabel = (n: number | null) => (n ? `${n} 回` : 'なし');
+export const REPEAT_OPTIONS: readonly (number | null)[] = [null, 1, 5, 30];
+export const repeatOptionLabel = (n: number | null) => (n ? `${n}回` : 'なし');
 
 /** なし / 10 回まで / 3 / 10 回. */
 export function repeatLabel(r: RepeatInfo | null): string {

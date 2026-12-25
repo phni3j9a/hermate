@@ -50,7 +50,9 @@ import { currentAccount } from '../storage/account-data';
 import { pushEnabled } from '../config/release';
 import { PushSettingsScreen } from '../features/notifications/PushSettingsScreen';
 import { usePushLinks } from '../features/notifications/use-push';
+import { RoutineDetailScreen } from '../features/routines/RoutineDetailScreen';
 import { RoutineNewScreen } from '../features/routines/RoutineNewScreen';
+import { RoutineRunScreen } from '../features/routines/RoutineRunScreen';
 import { RoutineRunsScreen } from '../features/routines/RoutineRunsScreen';
 import { RoutinesScreen } from '../features/routines/RoutinesScreen';
 import { AboutScreen } from '../features/settings/AboutScreen';
@@ -301,7 +303,9 @@ export function AppNavigator() {
             <Stack.Screen name="MemoryEntry" component={MemoryEntryScreen} />
             <Stack.Screen name="Routines" options={worldScreen} component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
+            <Stack.Screen name="RoutineDetail" component={RoutineDetailScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
+            <Stack.Screen name="RoutineRun" component={RoutineRunScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Kanban" options={worldScreen} component={KanbanScreen} />
             <Stack.Screen name="KanbanTask" component={KanbanTaskScreen} />
