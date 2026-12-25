@@ -8,7 +8,7 @@ import { Text, View } from 'react-native';
 import {
   AppIcon, EmptyState, FieldNote, MockPage, PrimaryButton, Spinner, Tap, hapticSelection,
 } from '../../components';
-import type { KanbanProject } from '../../hermes/kanban/types';
+import type { KanbanBoardMeta, KanbanProject } from '../../hermes/kanban/types';
 import type { RootScreenProps } from '../../navigation/types';
 import { agentColor, fontStyle, readableInk, useTheme } from '../../theme';
 import { Field, Note, Notice } from '../connectors/parts';
@@ -38,7 +38,7 @@ export function BoardFormScreen({ navigation, route }: RootScreenProps<'BoardFor
   const aliveRef = useRef(true);
   useEffect(() => () => { aliveRef.current = false; }, []);
   const busyRef = useRef(false);
-  const hydratedRef = useRef(editing ? '' : '__create__');
+  const editBase = useRef<KanbanBoardMeta | null>(null);
 
   const [form, setForm] = useState<KanbanBoardFormState>(emptyKanbanBoardForm);
   const [slugEdited, setSlugEdited] = useState(false);
@@ -51,7 +51,7 @@ export function BoardFormScreen({ navigation, route }: RootScreenProps<'BoardFor
   const [projectsTick, setProjectsTick] = useState(0);
 
   const meta = useMemo(
-    () => (editing ? (boards ?? []).find((board) => board.slug === editSlug) ?? null : null),
+    () => (editing ? (boards ?? []).find((board) => board.slug === editSlug && !board.archived) ?? null : null),
     [boards, editing, editSlug],
   );
   const groups = useMemo(() => groupProjectsByAgent(projects), [projects]);
@@ -63,16 +63,10 @@ export function BoardFormScreen({ navigation, route }: RootScreenProps<'BoardFor
 
   // Populate the form once per target; a live board-list refresh must not overwrite edits.
   useEffect(() => {
-    const key = editing ? `edit:${editSlug}` : '__create__';
-    if (hydratedRef.current === key) return;
-    if (editing) {
-      if (!meta) return;
-      hydratedRef.current = key;
-      setForm(boardFormFromMeta(meta));
-    } else {
-      hydratedRef.current = key;
-      setForm(emptyKanbanBoardForm());
-    }
+    if (editing && !meta) return;
+    if (editBase.current?.slug === meta?.slug) return;
+    editBase.current = meta;
+    setForm(meta ? boardFormFromMeta(meta) : emptyKanbanBoardForm());
     setSlugEdited(false);
     setErrors({});
     setServerError(null);
@@ -172,12 +166,18 @@ export function BoardFormScreen({ navigation, route }: RootScreenProps<'BoardFor
       }
       return;
     }
-    if (!meta) return;
-    const built = buildBoardUpdatePatch(form, meta);
+    if (!meta || meta.slug !== editBase.current?.slug) return;
+    const built = buildBoardUpdatePatch(form, editBase.current);
     if (!built.ok) {
       setErrors({ [built.field]: built.message });
       return;
     }
+    // Do not overwrite concurrent changes to fields the editor left alone.
+    const before = boardFormFromMeta(editBase.current);
+    for (const key of ['name', 'icon', 'color', 'description'] as const) {
+      if (before[key].trim() === built.value[key]) delete built.value[key];
+    }
+    if (!Object.keys(built.value).length) return finish();
     setErrors({});
     busyRef.current = true;
     setBusy(true);
@@ -238,7 +238,7 @@ export function BoardFormScreen({ navigation, route }: RootScreenProps<'BoardFor
           style={{ paddingHorizontal: 4, paddingBottom: 24 }} />
       );
     }
-    if (editing && hydratedRef.current !== `edit:${editSlug}`) return <KanbanLoading />;
+    if (editing && editBase.current?.slug !== editSlug) return <KanbanLoading />;
     return null;
   })();
 

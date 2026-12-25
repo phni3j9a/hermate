@@ -323,9 +323,9 @@ export function OrchestrationScreen({ navigation, route }: RootScreenProps<'Orch
         body="ボードを開き直してから割り当てルールを表示してください。"
         style={{ flex: 0, paddingVertical: 28, paddingHorizontal: 8 }} />
     );
-  } else if (loading && !settings) {
+  } else if (loading) {
     body = <KanbanLoading label="割り当てルールを読み込んでいます" />;
-  } else if (loadError && !settings) {
+  } else if (loadError) {
     body = (
       <Notice tone="error" text={loadError} action="再試行"
         onAction={() => setReloadTick((tick) => tick + 1)} />

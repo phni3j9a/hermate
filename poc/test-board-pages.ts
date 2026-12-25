@@ -447,11 +447,14 @@ function tooltipState(tree: any, label: string) {
   assert.equal(choice(tree, 'プロジェクト: Observatory').selected, true);
 
   field(tree, 'ボード名').onChangeText('図書館の改装2');
+  // A live refresh updates the server metadata, not the user's untouched fields.
+  ctl.boards = ctl.boards.map((b: any) => b.slug === 'library'
+    ? { ...b, project_id: 'p2', default_workdir: '/srv/updated', description: '他の端末の変更' } : b);
   tree = renderForm(params);
   await propOf(tree, 'MockPage', () => true).act.onPress();
   assert.deepEqual(calls.updateBoard, [{
     slug: 'library',
-    patch: { name: '図書館の改装2', description: '新刊棚を増設する', icon: '', color: '#E5C98B' },
+    patch: { name: '図書館の改装2' },
   }]);
   assert.equal(nav.calls.at(-1).kind, 'goBack');
 

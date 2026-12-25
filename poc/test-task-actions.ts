@@ -88,12 +88,15 @@ assert.match(workerLog, /enabled: open && connected/);
 assert.match(workerLog, /accessibilityState=\{\{ expanded: open \}\}/);
 assert.match(workerLog, /onPress=\{\(\) => setOpen\(\(value\) => !value\)\}/);
 assert.match(workerLog, /\{open \? \(/);
+assert.match(workerLog, /nestedScrollEnabled/);
 assert.match(workerLog, /useWorkerLogPoll\(/);
 assert.match(workerLog, /\{log\.content\}/);
 assert.match(workerLog, /useEffect\(\(\) => \{ setOpen\(false\); \}, \[taskId\]\)/);
 assert.match(screen, /useKanbanSync\(/);
 
 // ---------------------------------------------------------------- shared stage heading rows
+for (const title of ['移動先を選択', '開始日時', 'ブロックの理由', '完了メモ']) assert.ok(stageMove.includes(title));
+assert.ok(bulk.includes("doneOpen ? '完了メモ' : '移動先'"));
 assert.match(stageMove, /import \{ StageGlyphTile, StageOptionRow \} from '\.\/detail-parts'/);
 assert.ok(!stageMove.includes('function StageIconTile'), 'old move row tile removed');
 assert.match(stageMove, /<StageOptionRow[\s\S]*stage=\{to\}/);

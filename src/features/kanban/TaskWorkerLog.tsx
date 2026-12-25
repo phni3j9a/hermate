@@ -171,6 +171,7 @@ export function TaskWorkerLog({
             <View style={{ borderRadius: 18, backgroundColor: theme.codebg, overflow: 'hidden' }}>
               <ScrollView
                 ref={scrollRef}
+                nestedScrollEnabled
                 style={{ maxHeight: logMax }}
                 contentContainerStyle={{ padding: 14 }}
                 showsVerticalScrollIndicator

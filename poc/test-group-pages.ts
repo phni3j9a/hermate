@@ -74,6 +74,8 @@ const client = {
 const auth = { state: 'connected', profiles };
 
 let roomHook: any;
+let attachment = '';
+const pick = (kind: string) => { attachment = kind; };
 let draftText = '';
 const nav = {
   calls: [] as any[],
@@ -144,7 +146,7 @@ mock.module('../src/features/chat/thread/pickers', () => ({ deviceIO: { base64: 
 mock.module('../src/features/chat/thread/InputBar', () => ({
   FlashNote: 'FlashNote', InputBar: 'InputBar',
   useFlash: () => ({ note: '', flash: noop }),
-  useComposerDraft: () => ({ items: [], preparing: false, menu: false, anchor: undefined, pick: noop, closeMenu: noop, clear: noop, remove: noop }),
+  useComposerDraft: () => ({ items: [], preparing: false, menu: false, anchor: undefined, pick, closeMenu: noop, clear: noop, remove: noop }),
 }));
 mock.module('../src/storage/use-drafts', () => ({
   useDraft: () => ({ text: draftText, setText: (v: string) => { draftText = v; }, entry: { update: noop, read: () => undefined } }),
@@ -524,6 +526,21 @@ assert.equal(groupSubtitle(3), 'グループチャット · 3人');
   assert.ok(elements(tree).some((el) => el.type === 'Tap' && el.props.accessibilityLabel === 'この会話を検索'));
   assert.equal(elements(tree).filter((el) => el.type === 'FlatList').length, 1);
   assert.ok(elements(tree).some((el) => el.type === 'View' && el.props.style?.marginTop === 160), 'content starts below the 136 dp chat header');
+
+  const menu = findType(tree, 'AttachMenu');
+  menu.props.onPick('image');
+  assert.equal(attachment, 'image');
+  const tool = { toolId: 'tool-1' };
+  const toolRow = findType(tree, 'FlatList').props.renderItem({
+    index: 0, item: { key: 'msg-1', kind: 'bot', member: members[0], attachments: [], tools: [tool] },
+  });
+  findType(toolRow, 'ToolRow').props.onOpen();
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.equal(findType(tree, 'ToolDetailSheet').props.tool, tool);
+  findType(tree, 'ToolDetailSheet').props.onClose();
+  tree = rerender(() => GroupScreen({ navigation: nav, route: { params: { groupId: 'r1' } } } as any));
+  assert.equal(findType(tree, 'ToolDetailSheet').props.tool, null);
+  assert.ok(elements(tree).some(el => el.props.accessibilityLabel === 'メンバー'));
 
   // the recipient pill opens the radio-style bottom sheet instead of a popover
   let pill = elements(tree).find((el) => el.type === 'Tap' && typeof el.props.accessibilityLabel === 'string' && el.props.accessibilityLabel.startsWith('宛先:'));

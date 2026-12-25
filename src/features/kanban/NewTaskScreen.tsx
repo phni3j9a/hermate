@@ -5,7 +5,7 @@
 // The bottom fixed 追加 action sends one idempotent POST /tasks; a failed follow-up PATCH keeps the created
 // card and offers retry. Title/body edits invalidate any shown or in-flight estimate. All data comes from
 // useKanban({ board, profile, assignee: '' }) so the board's persisted filters stay untouched.
-import { assigneeProfileNames } from './kanban-phase3-logic';
+import { usePreventRemove } from '@react-navigation/native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native';
 import {
@@ -24,7 +24,7 @@ import {
   REASONING_EFFORT_OPTIONS, autoAssigneeName, createIdempotencyKey, createPayloadSignature, createStages,
   defaultCreateStage, describeKanbanFailure, isValidCreateStage, retryIdempotencyKey,
 } from './kanban-logic';
-import { estimateFailureMessage, formatEstimateSummary } from './kanban-phase3-logic';
+import { assigneeProfileNames, estimateFailureMessage, formatEstimateSummary } from './kanban-phase3-logic';
 import {
   WORKSPACE_KINDS, WORKSPACE_LABELS, buildNewTaskInput, newTaskGate, normalizeWorkspaceKind,
   skillsFromDescribe, toggleSkillName, type NewTaskDraft, type NewTaskField, type WorkspaceKind,
@@ -202,6 +202,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
   const [pending, setPending] = useState<KanbanCreateResult | null>(null);
+  const [completed, setCompleted] = useState<string | null>(null);
   const [pendingError, setPendingError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [estimate, setEstimate] = useState<KanbanTaskEstimate | null>(null);
@@ -337,7 +338,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
   const activeSkills = skillState.assignee === skillAssignee ? skillState : null;
   const readOnlyView = gate === 'read-only';
   const formVisible = gate === 'ready' || readOnlyView;
-  const canSubmit = gate === 'ready' && title.trim().length > 0 && !busy && !pending;
+  const canSubmit = completed === null && gate === 'ready' && title.trim().length > 0 && !busy && !pending;
 
   const scrollTop = () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -349,6 +350,12 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
     if (typeof navigation.isFocused === 'function' && !navigation.isFocused()) return;
     navigation.goBack();
   };
+
+  // Block Android Back and swipe dismissal until the idempotent write settles.
+  usePreventRemove(busy || retrying, () => {});
+  useEffect(() => {
+    if (completed === '' && !busy && !retrying && navigation.isFocused()) navigation.goBack();
+  }, [busy, retrying, completed, navigation]);
 
   const close = () => {
     if (busy || retrying || sendingRef.current || retryingRef.current) return;
@@ -464,9 +471,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
         setPendingError(describeKanbanFailure(result.error, workflow));
         return;
       }
-      sendingRef.current = false;
-      setBusy(false);
-      leave();
+      setCompleted(result.warning ?? '');
     } catch (e) {
       if (!aliveRef.current) return;
       failedPayloadRef.current = signature;
@@ -479,16 +484,14 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
   };
 
   const retry = async () => {
-    if (!pending || !pending.retry || retrying || retryingRef.current) return;
+    if (gate !== 'ready' || !pending?.retry || retryingRef.current || completed !== null) return;
     retryingRef.current = true;
     setRetrying(true);
     setPendingError(null);
     try {
       await retryCreate(pending);
       if (!aliveRef.current) return;
-      retryingRef.current = false;
-      setRetrying(false);
-      leave();
+      setCompleted('');
     } catch (e) {
       if (!aliveRef.current) return;
       setPendingError(describeKanbanFailure(e, workflow));
@@ -518,7 +521,14 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
       : '空欄にするとボードのプロジェクト既定に従います。';
 
   let content: React.ReactNode;
-  if (!formVisible) {
+  if (completed !== null) {
+    content = (
+      <View style={{ gap: 12 }}>
+        <Note icon="check">タスクを追加しました。</Note>
+        {completed ? <Notice tone="info" text={completed} /> : null}
+      </View>
+    );
+  } else if (!formVisible) {
     const loadText = loadError ? describeKanbanFailure(loadError, workflow) : null;
     if (gate === 'loading') {
       content = <KanbanLoading label="ボードを読み込んでいます" />;
@@ -792,7 +802,9 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
     );
   }
 
-  const act: PageAction | null = !formVisible ? null : pending ? {
+  const act: PageAction | null = completed !== null ? {
+    label: '閉じる', onPress: close,
+  } : !formVisible ? null : pending ? {
     label: retrying ? '再試行中…' : '再試行',
     onPress: () => { void retry(); },
     disabled: readOnlyView || retrying || !pending.retry,
@@ -805,7 +817,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
     busy,
     icon: <AppIcon name="plus" size={20} strokeWidth={2.4} color={theme.invfg} />,
   };
-  const alt: PageAction | null = formVisible && pending
+  const alt: PageAction | null = completed === null && formVisible && pending
     ? { label: '閉じる', onPress: close, disabled: retrying }
     : null;
 
@@ -817,6 +829,7 @@ export function NewTaskScreen({ navigation, route }: RootScreenProps<'NewTask'>)
       backLabel="作成をやめる"
       act={act}
       alt={alt}
+      who={crewProfiles.find(row => row.name === effectiveAssignee)}
       scrollRef={scrollRef}
     >
       {content}

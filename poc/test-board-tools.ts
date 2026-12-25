@@ -82,6 +82,8 @@ const nav = {
   isFocused() { return true; },
 };
 
+let focused = true;
+mock.module('@react-navigation/native', () => ({ useIsFocused: () => focused }));
 mock.module('react-native', () => ({
   View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl',
   useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -349,6 +351,15 @@ function renderOrchestration(board = 'library') {
   assert.deepEqual(nav.calls.at(-1), {
     kind: 'navigate', name: 'KanbanTask', params: { taskId: 't1', board: 'library', profile: 'p1', assignee: 'luna' },
   });
+
+  focused = false;
+  renderDiagnostics();
+  focused = true;
+  tree = renderDiagnostics();
+  assert.equal(findLabel(tree, '実行権を回収'), undefined, 'never act on stale diagnostics after opening a task');
+  await tick();
+  tree = renderDiagnostics();
+  assert.equal(apiCalls.filter(([name]) => name === 'fetchDiagnostics').length, 2);
 
   // Reclaim asks first; cancel never calls the API.
   let reclaimBtn = findLabel(tree, '実行権を回収');
@@ -679,7 +690,6 @@ function renderOrchestration(board = 'library') {
     behaviors: {
       fetchOrchestration: () => orchState,
       fetchProfiles: () => profiles,
-      saveOrchestration: ([patch]: any[]) => { orchState = { ...orchState, ...patch }; return orchState; },
       saveOrchestration: () => { throw new Error('ボードが見つかりません'); },
     },
   });
@@ -693,6 +703,21 @@ function renderOrchestration(board = 'library') {
   tree = renderOrchestration('library');
   assert.ok(textList(tree).some((t) => t.includes('ボードが見つかりません')));
   assert.equal(findAll(tree, (el) => el.type === 'SwitchRow')[1]!.props.value, true, 'draft stays after a failed save');
+
+  auth.state = 'offline';
+  renderOrchestration();
+  apiBehavior.fetchOrchestration = () => { throw new Error('再取得に失敗'); };
+  auth.state = 'connected';
+  renderOrchestration();
+  await tick();
+  tree = renderOrchestration();
+  const retry = find(tree, el => el.type === 'Notice' && el.props.action === '再試行');
+  assert.equal(retry.props.text, '再取得に失敗');
+  apiBehavior.fetchOrchestration = () => orchState;
+  retry.props.onAction();
+  renderOrchestration();
+  await tick();
+  assert.equal(findAll(renderOrchestration(), el => el.type === 'SwitchRow').length, 2);
 }
 
 console.log('board tool pages (stats / diagnostics / orchestration) passed');

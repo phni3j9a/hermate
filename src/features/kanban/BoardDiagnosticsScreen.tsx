@@ -5,6 +5,7 @@
 // a ConfirmDialog before `POST /tasks/{id}/reclaim`. Write actions require both
 // a live connection and the writable guard (never while read-only); reads stay
 // available. The API instance is pinned to the route's board.
+import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { ConfirmDialog, EmptyState, MockPage, PrimaryButton } from '../../components';
@@ -34,7 +35,7 @@ export function BoardDiagnosticsScreen({ navigation, route }: RootScreenProps<'B
 
   const [guardReadOnly, setGuardReadOnly] = useState(false);
   const readOnly = guardReadOnly || !kanbanWritable(snap);
-  const canWrite = connected && !!board && !readOnly;
+  const focused = useIsFocused();
 
   const [workflow, setWorkflow] = useState(DEFAULT_WORKFLOW);
   const [profiles, setProfiles] = useState<KanbanProfile[]>([]);
@@ -47,6 +48,7 @@ export function BoardDiagnosticsScreen({ navigation, route }: RootScreenProps<'B
   const [reclaimBusy, setReclaimBusy] = useState(false);
   const [reassignTarget, setReassignTarget] = useState<KanbanTaskReassignTarget | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const canWrite = focused && connected && !!board && !readOnly && !loading && !error;
   const seqRef = useRef(0);
   const reclaimBusyRef = useRef(false);
   const workflowRef = useRef(workflow);
@@ -82,9 +84,15 @@ export function BoardDiagnosticsScreen({ navigation, route }: RootScreenProps<'B
   }, [api, board, connected]);
 
   useEffect(() => {
+    // A task opened from this list may already have a different worker on return.
+    if (!focused) {
+      setRows([]);
+      setLoading(true);
+      return;
+    }
     void load();
     return () => { seqRef.current++; };
-  }, [load, reloadTick]);
+  }, [focused, load, reloadTick]);
 
   useEffect(() => {
     setGuardReadOnly(false);

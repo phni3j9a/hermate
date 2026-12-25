@@ -12,7 +12,7 @@ import {
 import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { allowedTargets, stageHelp, stageLabel } from '../../hermes/kanban/workflow';
 import { fontStyle, useTheme } from '../../theme';
-import { Field, Notice, Note } from '../connectors/parts';
+import { Notice, Note } from '../connectors/parts';
 import { KeyboardSheet } from '../vault/parts';
 import {
   describeKanbanFailure, formatDateTimeInput, schedulePresets, validateDateTimeInput, type KanbanStageMove,
@@ -141,6 +141,9 @@ export function StageMoveSheet({
     onClose();
   };
 
+  const headings: Record<string, string> = {
+    scheduled: '開始日時', blocked: 'ブロックの理由', done: '完了メモ', todo: 'Todo に戻す',
+  };
   const labels: Record<string, string> = {
     scheduled: 'スケジュールする', blocked: 'ブロックする', done: '完了にする',
   };
@@ -149,7 +152,7 @@ export function StageMoveSheet({
   const showReviewConfirm = fromReview && chosen === 'todo';
 
   return (
-    <KeyboardSheet visible={visible} onClose={close} title="タスクを移動">
+    <KeyboardSheet visible={visible} onClose={close} title={headings[chosen ?? ''] ?? '移動先を選択'}>
       <ScrollView
         style={{ maxHeight: Math.max(140, Math.min(height * 0.58, height - keyboard - 190)) }}
         showsVerticalScrollIndicator={false}
@@ -236,15 +239,15 @@ export function StageMoveSheet({
 
               {chosen === 'blocked' ? (
                 <>
-                  <Field flat label="確認してほしい内容（任意）" value={reason} onChangeText={setReason}
-                    placeholder="何を確認してほしいか" multiline={false} />
+                  <BriefField label="確認してほしい内容（任意）" value={reason} onChangeText={setReason}
+                    placeholder="何を確認してほしいか" minHeight={76} />
                   <Note icon="info">人に確認してほしいことを書いておくと、カードに表示されます。</Note>
                 </>
               ) : null}
 
               {chosen === 'done' ? (
                 <>
-                  <BriefField label={fromReview ? '完了メモ（任意）' : '完了メモ'} value={note} onChangeText={setNote}
+                  <BriefField label={fromReview ? '何をしたか・結果（任意）' : '何をしたか・結果'} value={note} onChangeText={setNote}
                     placeholder="何をしたか・結果" minHeight={76} />
                   <Note icon="info">
                     {fromReview ? 'レビューからの完了は、メモが空でも完了できます。' : '完了には結果または完了メモが必要です。'}

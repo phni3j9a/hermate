@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type
 import AtSign from 'lucide-react-native/icons/at-sign';
 import CornerDownRight from 'lucide-react-native/icons/corner-down-right';
 import Users from 'lucide-react-native/icons/users';
-import { AppIcon, PressableRow, Tap, faceOf } from '../../components';
+import { AppIcon, PressableRow, faceOf } from '../../components';
 import { TABULAR_NUMS, fontStyle, useTheme } from '../../theme';
 import { groupsApi } from '../../hermes/groups/groups-api';
 import { memberName } from '../../hermes/groups/group-format';

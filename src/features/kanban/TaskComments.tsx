@@ -27,13 +27,12 @@ export interface TaskCommentsProps {
   onChanged: () => Promise<void>;
   onWriteError: (error: unknown) => unknown;
   onToast: (message: string) => void;
-  inputRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
 }
 
 type RequeueFailure = { message: string; retry?: () => Promise<KanbanTask> };
 
 export function TaskComments({
-  task, comments, workflow, readOnly, api, onChanged, onWriteError, onToast, inputRef,
+  task, comments, workflow, readOnly, api, onChanged, onWriteError, onToast,
 }: TaskCommentsProps) {
   const { theme } = useTheme();
   const profiles = useProfiles();
@@ -209,7 +208,6 @@ export function TaskComments({
             ...(focused ? { boxShadow: `0 0 0 2.5px ${theme.fg}` } : null),
           }}>
             <TextInput
-              ref={inputRef}
               multiline
               value={body}
               onChangeText={(value) => { setBody(value); if (error) setError(null); }}

@@ -515,6 +515,8 @@ export function GroupScreen({ route, navigation }: BotsStackScreenProps<'Group'>
           <AppIcon name="search" size={24} strokeWidth={2.2} color={theme.fg} />
         </Tap>
       </View>
+      <ToolDetailSheet tool={selectedTool ? detail ?? lastDetail.current : null} onClose={() => setSelectedTool(null)} />
+      <AttachMenu visible={draft.menu} anchor={draft.anchor} bottom={dockBottom + dockH - 2} onClose={draft.closeMenu} onPick={draft.pick} />
       <BottomSheet visible={picker} title="回答者を選択" onClose={() => setPicker(false)}>
         <ScrollView accessibilityRole="radiogroup" accessibilityLabel="回答者" keyboardShouldPersistTaps="handled">
           {targets.map((t, i) => (

@@ -71,7 +71,8 @@ export function BulkActionSheet({
   const statuses = useMemo(() => bulkStatusTargets(workflow), [workflow]);
   const agentNames = useMemo(() => assigneeProfileNames(profiles, assignees), [profiles, assignees]);
   const crewProfiles = useCrewProfiles(agentNames);
-  const title = activeMode === 'status' ? 'ステータスを移動' : activeMode === 'assignee' ? '担当を変更' : '優先度を変更';
+  const title = activeMode === 'status' ? (doneOpen ? '完了メモ' : '移動先')
+    : activeMode === 'assignee' ? '担当を選択' : '優先度';
   const sub = { ...fontStyle('400'), fontSize: 13, lineHeight: 19, color: theme.fg2 } as const;
   const scrollMax = Math.max(150, Math.min(height * 0.56, height - keyboard - 240));
 

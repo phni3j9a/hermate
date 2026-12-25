@@ -219,6 +219,10 @@ mock.module('react', () => ({
   },
 }));
 
+let removalBlocked = false;
+mock.module('@react-navigation/native', () => ({
+  usePreventRemove: (prevent: boolean) => { removalBlocked = prevent; },
+}));
 mock.module('react-native', () => ({ View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView' }));
 mock.module('../src/theme', () => ({ useTheme: () => ({ theme: THEMES.light }), fontStyle: () => ({}), TABULAR_NUMS: {} }));
 
@@ -753,6 +757,7 @@ function reset() {
     idempotencyKey: input.idempotencyKey,
   });
   assert.match(input.idempotencyKey, /^kanban-/);
+  draw();
   assert.equal(calls.goBack, 1);
 }
 
@@ -897,6 +902,7 @@ function reset() {
   assert.equal(page.props.act.disabled, true);
   page.props.act.onPress();
   assert.equal(calls.create.length, 1, 'double tap is blocked while sending');
+  assert.equal(removalBlocked, true, 'system back and swipe are blocked during creation');
   // Back is ignored while sending.
   page.props.onBack();
   assert.equal(calls.goBack, 0);
@@ -904,8 +910,25 @@ function reset() {
   assert.equal(calls.create[0].stage, 'ready');
   finish(null);
   await tick();
+  draw();
   assert.equal(calls.goBack, 1);
   assert.equal(calls.create.length, 1);
+
+  assert.equal(removalBlocked, false);
+  reset();
+  createImpl = async () => {
+    const created = makeCreated({});
+    return { task: created, created, warning: '設定を確認してください' };
+  };
+  field(draw(), 'タイトル').props.onChangeText('警告つき');
+  one(draw(), 'MockPage').props.act.onPress();
+  await tick();
+  tree = draw();
+  assert.ok(hasText(tree, '設定を確認してください'));
+  assert.equal(calls.goBack, 0);
+  one(tree, 'MockPage').props.act.onPress();
+  assert.equal(calls.goBack, 1);
+  assert.equal(calls.create.length, 1, 'acknowledging a warning must not create a second task');
 
   // Safe return: losing focus before the response does not pop another screen.
   reset();
@@ -916,6 +939,7 @@ function reset() {
   one(tree, 'MockPage').props.act.onPress();
   await tick();
   assert.equal(calls.create.length, 1);
+  draw();
   assert.equal(calls.goBack, 0, 'unfocused page must not navigate back');
 
   // Uncertain failure keeps the key for an unchanged retry and rotates it after an edit.
@@ -949,6 +973,7 @@ function reset() {
   await tick();
   assert.equal(calls.create.length, 3);
   assert.notEqual(keys[2], keys[1], 'an edited payload gets a fresh key');
+  draw();
   assert.equal(calls.goBack, 1);
 }
 
@@ -1012,8 +1037,11 @@ function reset() {
   assert.equal(one(tree, 'MockPage').props.act.label, '再試行');
   retryImpl = async () => retryCreated;
   one(tree, 'MockPage').props.act.onPress();
+  draw();
+  assert.equal(removalBlocked, true, 'system back is blocked during retry');
   await tick();
   assert.equal(calls.retry.length, 2);
+  draw();
   assert.equal(calls.goBack, 1);
 
   // No retry function -> the retry action is disabled, close still works.

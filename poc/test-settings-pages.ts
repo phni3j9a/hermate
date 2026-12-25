@@ -44,7 +44,13 @@ assert.match(detail, /actions\.note/);
 assert.match(detail, /SecretField/);
 assert.match(detail, /secretValueProblem\(draft\)/);
 assert.match(detail, /checkKey\(client, entry\.keyEnv, value\)/);
-assert.ok(detail.indexOf('checkKey(') < detail.indexOf('saveProviderKey('), 'the key is checked before it is saved');
+assert.match(detail, /const forget = [\s\S]*?keyGeneration\.current\+\+/);
+assert.match(detail, /useFocusEffect\(useCallback\([\s\S]*?forget\(\);/);
+assert.match(detail, /const leave = [\s\S]*?forget\(\);\s*navigation\.goBack\(\)/);
+const saving = detail.slice(detail.indexOf('const saveKey ='), detail.indexOf('const turnOff ='));
+assert.match(saving, /generation === keyGeneration\.current && navigation\.isFocused\(\)/);
+assert.match(saving, /await checkKey\(.*\);\s*if \(!active\(\)\) return;[\s\S]*?await saveProviderKey\(/,
+  'leaving while validation is pending must prevent the follow-up write');
 assert.match(detail, /setDraft\(''\)/);
 assert.match(detail, /setCode\(''\)/);
 assert.match(detail, /useStepUp/);

@@ -77,6 +77,7 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<'Pro
   const [outcome, setOutcome] = useState<Outcome>(null);
   const turningOff = useRef(false);
   const mounted = useRef(true);
+  const keyGeneration = useRef(0);
   const slugRef = useRef(slug);
   slugRef.current = slug;
 
@@ -86,6 +87,8 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<'Pro
   }, []);
 
   const forget = useCallback(() => {
+    keyGeneration.current++;
+    setSaving(false);
     setDraft('');
     setCode('');
     setKeyError(null);
@@ -134,12 +137,14 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<'Pro
   // ---------------------------------------------------------------- key: check, then save (model.save_key)
   const saveKey = async () => {
     if (!entry || !actions?.saveKey || saving || !keyOk || !connected) return;
-    if (!await authorize('プロバイダーの API キーを確認・保存する')) return;
+    const generation = keyGeneration.current;
+    if (!await authorize('プロバイダーの API キーを確認・保存する') || generation !== keyGeneration.current) return;
     const { epoch, scope } = currentAccount();
     const value = draft;
     const active = () => {
       const now = currentAccount();
-      return mounted.current && slugRef.current === slug && epoch === now.epoch && scope === now.scope;
+      return generation === keyGeneration.current && navigation.isFocused() && mounted.current
+        && slugRef.current === slug && epoch === now.epoch && scope === now.scope;
     };
     setDraft('');
     setSaving(true);
@@ -161,7 +166,7 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<'Pro
     } catch (e) {
       if (active()) setKeyError(describeError(e, '保存できませんでした'));
     } finally {
-      if (mounted.current) setSaving(false);
+      if (mounted.current && generation === keyGeneration.current) setSaving(false);
     }
   };
 
