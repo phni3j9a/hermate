@@ -354,10 +354,11 @@ assert.ok(collect(tree).some((n) => n.type === 'View' && n.props.accessibilityLa
 // ---------------------------------------------------------------- source contracts: create basic order / avatar continuity
 const source = (name: string) => readFileSync(new URL(`../src/features/bots/${name}`, import.meta.url), 'utf8');
 const create = source('BotCreateScreen.tsx');
-for (const text of ['placeholder="名前"', 'placeholder="担当する仕事"', '詳細設定', '追加する', 'PillRow', 'すべてのモデル', 'スキルを引き継ぐ']) {
+for (const text of ['placeholder="名前を入力"', 'borderBottomColor: nameFocused ? theme.fg : theme.line', '担当する仕事（任意）', 'placeholder="担当する仕事"', '詳細設定', '追加する', 'PillRow', 'すべてのモデル', 'スキルを引き継ぐ']) {
   assert.ok(create.includes(text), `BotCreate has ${text}`);
 }
-assert.ok(create.indexOf('placeholder="名前"') < create.indexOf('placeholder="担当する仕事"'));
+assert.ok(create.indexOf('placeholder="名前を入力"') < create.indexOf('担当する仕事（任意）'));
+assert.ok(create.indexOf('担当する仕事（任意）') < create.indexOf('placeholder="担当する仕事"'));
 assert.ok(create.indexOf('placeholder="担当する仕事"') < create.indexOf('label="追加する"'));
 assert.ok(create.indexOf('label="追加する"') < create.indexOf('{!advanced ? detailsToggle'));
 assert.ok(create.includes('<CrewPicker label="スキルを引き継ぐ"'));
