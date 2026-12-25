@@ -314,10 +314,11 @@ async function readPreview(api: ReturnType<typeof useGroups>, room: Room): Promi
   const items = timeline(events, members);
   const last = [...items].reverse().find((i) => i.kind === 'bot' || i.kind === 'user');
   const driver = state?.driver_status;
-  const approval = driver?.pending_actions?.map(pendingAction).find((a) => a?.kind === 'approval');
+  const actions = driver?.pending_actions?.map(pendingAction).filter(Boolean);
+  const approval = actions?.find((a) => a?.kind === 'approval');
   return {
-    // Keep the prompt separate: the latest list message may be the user's own words.
-    attentionText: approval?.preview ?? (last?.kind === 'bot' ? last.body : undefined),
+    // A retry or discard can follow an unrelated message from another member.
+    attentionText: actions?.length ? approval?.preview : last?.kind === 'bot' ? last.body : undefined,
     text: last && stripPreviewMarkdown(last.body),
     who: last && (last.kind === 'user' ? 'あなた' : last.label),
     at: (last ? events.find((e) => e.event_id === last.key) : events[events.length - 1])?.created_at,

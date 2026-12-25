@@ -331,8 +331,10 @@ assert.equal(item('d').doing, undefined);
 rosterStatus.d.running = false;
 assert.equal(await refreshRoom({ running: true }), '作業中');
 assert.equal(await refreshRoom({ blocked: true }), '進めますか？');
+const attempt = { member_id: 'c', task_id: 'task', execution_generation: 1 };
+assert.equal(await refreshRoom({ pending_actions: [{ ...attempt, kind: 'retry' }, { ...attempt, kind: 'discard' }] }), '返信待ち');
 assert.equal(await refreshRoom({ pending_actions: [{
-  kind: 'approval', member_id: 'a', task_id: 'task', execution_generation: 1, request_id: 'q',
+  ...attempt, kind: 'approval', request_id: 'q',
   approval: { choices: ['once', 'deny'], description: '予定の登録を許可しますか？詳細' },
 }] }), '予定の登録を許可しますか？');
 assert.equal(byProps(rich, (p) => p.title === 'グループ1')[0].preview, 'アルファ: 進めますか？ 補足です');
