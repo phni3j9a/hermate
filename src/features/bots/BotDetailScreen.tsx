@@ -1,11 +1,12 @@
 // D-BotDetail (#227): the profile screen from design/mock/js/agent.js — the Bot's face above a rounded paper
 // sheet on its pale colour, with its name/role/state, four quick actions, thinking and memory, tasks, and display
-// and notification switches, plus the ... menu.
-import React, { useCallback, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+// and notification switches, plus the ... menu. Its face is the shared AgentWorld Mate on the profile scene
+// (design/mock/js/agent.js selfSc), drawn by the shell layer above the sheet.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, HeaderBack, HeaderCircleButton, Spinner, Tap, useHeaderPad } from '../../components';
+import { EmptyState, HeaderBack, HeaderCircleButton, Spinner, Tap, useHeaderPad, useKeyboardHeight } from '../../components';
 import { useAuthState, useHermesClient, useProfiles } from '../../hermes/client-context';
 import { displayStatus } from '../../hermes/computer/display-api';
 import { listConnectors, listMcpServers } from '../../hermes/connectors/connectors-api';
@@ -21,16 +22,17 @@ import { getPrefs, type ReasoningLevel } from '../../storage/prefs-store';
 import { currentAccount } from '../../storage/account-data';
 import { pushEnabled } from '../../config/release';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
-import type { MateState } from '../agent-world';
+import type { MateState, Region } from '../agent-world';
+import { useAgentWorld, useAgentWorldFocus, WorldSceneLayer } from '../agent-world/react';
 import { useModelOptions } from '../chat/hooks/useModelOptions';
 import { getProfileReasoning, setProfileReasoning } from '../chat/logic/api';
 import { botModelLabel, resolveBotModel } from '../chat/logic/bot-model';
-import { modelEfforts } from '../chat/logic/effort';
+import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import { syncBotMutes } from '../notifications/use-push';
 import { buildMemoryEntries } from '../memory/memory-logic';
-import { BotAvatar } from './BotAvatar';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { CardRow, EffortSlider, NoticeBar, PaperHeading } from './bot-parts';
+import { ProfileScene, profileThinkDepth } from './profile-scene';
 import { guardMessage, useBotActions } from './bot-actions';
 import { canWriteProfile, TEST_MODE_NOTICE } from './guard-message';
 import { BotDetailMenu, DeleteBotDialog, FolderSheet } from './BotMenuSheet';
@@ -101,6 +103,79 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const options = useModelOptions(undefined, profile);
   const [effort, setEffort] = useState<ReasoningLevel | null>(null);
   const effortSeq = useRef(0); // a pick outranks a read still on its way
+  const { width: winW, height: winH } = useWindowDimensions();
+  const keyboard = useKeyboardHeight();
+  const worldActive = useAgentWorldFocus();
+  const { world, invalidate } = useAgentWorld();
+  const stageRef = useRef<React.ComponentRef<typeof View>>(null);
+  const sceneRef = useRef<ProfileScene | null>(null);
+  if (!sceneRef.current) sceneRef.current = new ProfileScene(profile);
+  const scene = sceneRef.current;
+  scene.setTargetId(profile);
+  // The face slot keeps the old 132 dp area between the header and the paper sheet.
+  const stageH = (top ?? 0) + 132 + 10;
+  const fallbackRegion = useMemo<Region>(() => ({ x0: 0, y0: 0, x1: winW, y1: stageH }), [winW, stageH]);
+  const [measured, setMeasured] = useState<Region | null>(null);
+  const region = measured ?? fallbackRegion;
+  const layerActive = worldActive && !!bot.row;
+  const extraNames = useMemo(() => [profile], [profile]);
+  scene.setSheetTop(region.y1);
+
+  const measureStage = useCallback(() => {
+    stageRef.current?.measureInWindow((x, y, width, height) => {
+      if (!(width > 0) || !(height > 0)) return;
+      const next = { x0: x, y0: y, x1: x + width, y1: y + height };
+      setMeasured((prev) => (prev && prev.x0 === next.x0 && prev.y0 === next.y0
+        && prev.x1 === next.x1 && prev.y1 === next.y1 ? prev : next));
+    });
+  }, []);
+  useEffect(() => {
+    measureStage();
+  }, [measureStage, winW, winH, top, keyboard, layerActive]);
+  useEffect(() => {
+    if (layerActive) invalidate();
+  }, [layerActive, region.x0, region.y0, region.x1, region.y1, invalidate]);
+
+  // A tap on the profile face pokes and smiles; moving the finger lets the eyes follow it.
+  const touchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const pointOf = (e: { pageX: number; pageY: number; locationX?: number; locationY?: number }) => ({
+    x: Number.isFinite(e.pageX) ? e.pageX : region.x0 + (e.locationX ?? 0),
+    y: Number.isFinite(e.pageY) ? e.pageY : region.y0 + (e.locationY ?? 0),
+  });
+  const onTouchStart = (e: { nativeEvent: { pageX: number; pageY: number; locationX?: number; locationY?: number } }) => {
+    if (!layerActive) return;
+    const { x, y } = pointOf(e.nativeEvent);
+    touchRef.current = { x, y, moved: false };
+    world.ptr.x = x; world.ptr.y = y; world.ptr.t = world.t;
+    invalidate();
+  };
+  const onTouchMove = (e: { nativeEvent: { pageX: number; pageY: number; locationX?: number; locationY?: number } }) => {
+    if (!layerActive) return;
+    const { x, y } = pointOf(e.nativeEvent);
+    const touch = touchRef.current;
+    if (touch && Math.hypot(x - touch.x, y - touch.y) > 8) touch.moved = true;
+    world.ptr.x = x; world.ptr.y = y; world.ptr.t = world.t;
+    invalidate();
+  };
+  const onTouchEnd = (e: { nativeEvent: { pageX: number; pageY: number; locationX?: number; locationY?: number } }, cancelled: boolean) => {
+    const touch = touchRef.current;
+    touchRef.current = null;
+    if (!layerActive || !touch || touch.moved || cancelled) return;
+    const { x, y } = pointOf(e.nativeEvent);
+    const hit = world.hitTest(x, y);
+    if (!hit || hit.id !== profile) return;
+    scene.tap(world, x, y);
+    invalidate();
+  };
+
+  const sceneFocused = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (!layerActive) return;
+    scene.enter(world);
+    if (sceneFocused.current) scene.react(world, 1.2);
+    sceneFocused.current = true;
+    invalidate();
+  }, [layerActive, scene, world, invalidate, profile]));
 
   useFocusEffect(useCallback(() => {
     let live = true;
@@ -166,16 +241,43 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const current = resolveBotModel(options, bot.row);
   const model = current.choice?.model;
   const allowed = modelEfforts(options, model, current.choice?.provider);
+  const shownEffort = effort ? clampEffortToModel(effort, allowed, model) : null;
+  const depth = profileThinkDepth(shownEffort, allowed);
+  const depthRef = useRef(depth);
+  depthRef.current = depth;
+  useEffect(() => {
+    scene.setDepth(depth);
+    if (layerActive) invalidate();
+  }, [depth, scene, layerActive, invalidate]);
+  const previewEffort = useCallback((level: ReasoningLevel | null) => {
+    const next = level ? profileThinkDepth(level, allowed) : depthRef.current;
+    scene.setDepth(next);
+    if (layerActive) invalidate();
+  }, [allowed, scene, layerActive, invalidate]);
+  const leaveWithReaction = useCallback((go: () => void) => {
+    scene.react(world, 1.2);
+    if (layerActive) invalidate();
+    go();
+  }, [scene, world, layerActive, invalidate]);
   const pickEffort = (level: ReasoningLevel) => {
     if (!canWrite) {
       toast.show(TEST_MODE_NOTICE);
       return;
     }
-    const n = ++effortSeq.current, before = effort;
+    const n = ++effortSeq.current, before = effort, beforeDepth = depthRef.current;
+    const nextDepth = profileThinkDepth(level, allowed);
+    depthRef.current = nextDepth;
+    scene.setDepth(nextDepth);
+    if (layerActive) invalidate();
     setEffort(level);
     // the open BotChat's session takes it at once; config.yaml carries it to the next one
     setProfileReasoning(client, profile, level, liveBotSession.get(profile)).catch((e: unknown) => {
-      if (n === effortSeq.current) setEffort(before);
+      if (n === effortSeq.current) {
+        setEffort(before);
+        depthRef.current = beforeDepth;
+        scene.setDepth(beforeDepth);
+        if (layerActive) invalidate();
+      }
       toast.show(guardMessage(e));
     });
   };
@@ -213,7 +315,8 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
 
   if (!bot.row) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ flex: 1 }}>
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.bg }} />
         {rows.length ? (
           <EmptyState icon="circle-alert" title="Agent が見つかりません" body={'削除されたか、\n名前が変わった可能性があります。'} style={{ paddingTop: top }} />
         ) : (
@@ -232,13 +335,20 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
   const pageBg = agentSurface(color, theme);
 
   return (
-    <View style={{ flex: 1, backgroundColor: pageBg }}>
+    <View style={{ flex: 1 }}>
+      <WorldSceneLayer active={layerActive} scene={scene} profiles={rows} extraNames={extraNames}
+        clip={region} ground={pageBg} />
+      <View ref={stageRef} collapsable={false} onLayout={measureStage}
+        accessible={false} importantForAccessibility="no-hide-descendants"
+        onStartShouldSetResponder={() => layerActive}
+        onMoveShouldSetResponder={() => layerActive}
+        onResponderGrant={onTouchStart}
+        onResponderMove={onTouchMove}
+        onResponderRelease={(e) => onTouchEnd(e, false)}
+        onResponderTerminate={(e) => onTouchEnd(e, true)}
+        onResponderTerminationRequest={() => false}
+        style={{ height: stageH, alignSelf: 'stretch' }} />
       {header}
-      <View style={{ alignItems: 'center', paddingTop: top, paddingBottom: 10 }}>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <BotAvatar row={row} meta={meta} size={132} />
-        </View>
-      </View>
 
       <View style={{ flex: 1, borderTopLeftRadius: 34, borderTopRightRadius: 34, backgroundColor: theme.surface, overflow: 'hidden' }}>
         <ScrollView showsVerticalScrollIndicator={false}
@@ -256,7 +366,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
               {bot.tag ? <Text style={{ marginTop: 2, ...fontStyle(), fontSize: 15, lineHeight: 22, color: theme.fg2 }}>{bot.tag}</Text> : null}
             </View>
             {canWrite ? (
-              <Tap accessibilityLabel="名前と説明を編集" onPress={() => navigation.navigate('BotEdit', { profile })}
+              <Tap accessibilityLabel="名前と説明を編集" onPress={() => leaveWithReaction(() => navigation.navigate('BotEdit', { profile }))}
                 style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.fill, alignItems: 'center', justifyContent: 'center' }}>
                 <BotIcon name="pencil" size={20} strokeWidth={2.2} color={theme.fg} />
               </Tap>
@@ -276,10 +386,11 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
           </View>
 
           <PaperHeading>思考と記憶</PaperHeading>
-          <EffortSlider model={model} allowed={allowed} value={effort} onChange={pickEffort} disabled={!canWrite} />
+          <EffortSlider model={model} allowed={allowed} value={effort} onChange={pickEffort} onPreview={previewEffort} disabled={!canWrite} />
           <CardRow paper first icon="brain" label="モデル" value={botModelLabel(current)} valueMono note={current.choice?.provider}
             onPress={() => navigation.navigate('ModelPicker', { scope: 'bot', profile })} />
-          <CardRow paper icon="heart" label="性格とルール" value="SOUL.md" onPress={() => navigation.navigate('BotSoul', { profile })} />
+          <CardRow paper icon="heart" label="性格とルール" value="SOUL.md"
+            onPress={() => leaveWithReaction(() => navigation.navigate('BotSoul', { profile }))} />
           <CardRow paper icon="list" label="記憶の一覧" value={memoryCount != null ? `${memoryCount}個` : undefined}
             onPress={() => navigation.navigate('Memory', { profile })} />
           <CardRow paper icon="tools" label="スキルとツール" value={typeof row.skill_count === 'number' ? `${row.skill_count}個` : undefined}
@@ -304,7 +415,7 @@ export function BotDetailScreen({ navigation, route }: RootScreenProps<'BotDetai
       </View>
 
       <BotDetailMenu profile={profile} visible={menuOpen} onClose={() => setMenuOpen(false)} canWrite={canWrite}
-        hidden={flag('hidden')} onEdit={() => navigation.navigate('BotEdit', { profile })}
+        hidden={flag('hidden')} onEdit={() => leaveWithReaction(() => navigation.navigate('BotEdit', { profile }))}
         onToggleHidden={() => flip('hidden')(!flag('hidden'))}
         onDelete={() => setDeleting(true)} />
       <DeleteBotDialog visible={deleting} name={bot.name} onCancel={() => setDeleting(false)} onConfirm={remove} />

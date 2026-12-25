@@ -161,9 +161,9 @@ const { useTeamFeed } = await import('../src/features/agent-world/use-team-feed'
 const world = new AgentWorld();
 const mate = world.addMate({ id: 'agent', name: 'Agent', color: '#7ABADC', state: 'idle' });
 const feed = useTeamFeed(world, noop);
-feed.body.current = { x: 0, y: 60 };
 const start = () => feed.start('agent', '本文', inputWindow, false, () => sends++);
 assert.equal(start(), true);
+assert.deepEqual(feed.lookRef.current, { id: 'agent', ...inputWindow }, 'the dock and the mouth use window coordinates');
 assert.equal(mate.mouth.t, 1);
 onState!('inactive');
 onState!('background');
@@ -171,6 +171,7 @@ queuedFrame!();
 assert.equal(mate.mouth.t, 0);
 assert.equal(sends, 1);
 assert.equal(start(), true);
+assert.deepEqual(feed.lookRef.current, { id: 'agent', ...inputWindow }, 'the dock and the mouth use window coordinates');
 cleanup!();
 queuedFrame!();
 assert.equal(removed, true);

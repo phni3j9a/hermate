@@ -1,7 +1,7 @@
 // Pieces shared by the Bot detail / edit / avatar / skills screens: a card row with a Lucide icon (ListRow only takes
 // AppIcon names), the header's text action (hact / hactoff), a multi-line field, the thinking slider, notices and
 // the quiet action under a card.
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet, Text, TextInput, View,
   type LayoutChangeEvent, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
@@ -124,14 +124,16 @@ export function effortSummary(level: ReasoningLevel): readonly [string, string] 
   return EFFORT_TEXT[level];
 }
 
-/** 思考の深さ: the mock's 44 dp slider over the levels this model takes, committed on release. */
-export function EffortSlider({ model, allowed, value, onChange, disabled }: {
+/** 思考の深さ: the mock's 44 dp slider over the levels this model takes, committed on release.
+ *  `onPreview` reports the level under the finger while dragging (and null on release/cancel) for live cues. */
+export function EffortSlider({ model, allowed, value, onChange, onPreview, disabled }: {
   model: string | null | undefined; allowed: readonly ReasoningLevel[]; value: ReasoningLevel | null;
-  onChange: (level: ReasoningLevel) => void; disabled?: boolean;
+  onChange: (level: ReasoningLevel) => void; onPreview?: (level: ReasoningLevel | null) => void; disabled?: boolean;
 }) {
   const { theme } = useTheme();
   const [trackW, setTrackW] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
+  const dragRef = useRef<number | null>(null);
   if (!allowed.length) return <CardRow paper first icon="brain" label="思考の深さ" value="非対応" />;
   const current = value ? clampEffortToModel(value, allowed, model) : null;
   const index = current ? Math.max(0, allowed.indexOf(current)) : -1;
@@ -152,11 +154,17 @@ export function EffortSlider({ model, allowed, value, onChange, disabled }: {
     hapticSelection();
     onChange(nextLevel);
   };
+  const preview = (next: number | null) => {
+    if (dragRef.current === next) return;
+    dragRef.current = next;
+    setDrag(next);
+    onPreview?.(next == null ? null : allowed[next] ?? null);
+  };
   const onLayout = (e: LayoutChangeEvent) => setTrackW(e.nativeEvent.layout.width);
   const onRelease = (e: { nativeEvent: { locationX: number } }) => {
     if (!interactive) return;
     const next = indexAt(e.nativeEvent.locationX);
-    setDrag(null);
+    preview(null);
     commit(next);
   };
   return (
@@ -183,10 +191,10 @@ export function EffortSlider({ model, allowed, value, onChange, disabled }: {
         onLayout={onLayout}
         onStartShouldSetResponder={() => interactive}
         onMoveShouldSetResponder={() => interactive}
-        onResponderGrant={(e) => { if (interactive) setDrag(indexAt(e.nativeEvent.locationX)); }}
-        onResponderMove={(e) => { if (interactive) setDrag(indexAt(e.nativeEvent.locationX)); }}
+        onResponderGrant={(e) => { if (interactive) preview(indexAt(e.nativeEvent.locationX)); }}
+        onResponderMove={(e) => { if (interactive) preview(indexAt(e.nativeEvent.locationX)); }}
         onResponderRelease={onRelease}
-        onResponderTerminate={() => setDrag(null)}
+        onResponderTerminate={() => preview(null)}
         style={{ height: 44, justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}
       >
         <View pointerEvents="none" style={{ height: 14, borderRadius: 7, backgroundColor: theme.fill, overflow: 'hidden' }}>

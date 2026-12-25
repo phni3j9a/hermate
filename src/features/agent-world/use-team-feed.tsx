@@ -7,14 +7,13 @@ import { fontStyle, useTheme } from '../../theme';
 import type { AgentWorld } from './world';
 import {
   FEED_DURATION_MS, FEED_IMPACT_BOING, FEED_IMPACT_SMILE, canFeed, createFeedGate, feedFrame,
-  feedText, pointInView, type FeedFrame, type FeedGate, type FeedLook, type FeedPoint,
+  feedText, type FeedFrame, type FeedGate, type FeedLook, type FeedPoint,
 } from './team-feed';
 
 type Finish = 'impact' | 'finish' | 'abort';
 
 export function useTeamFeed(world: AgentWorld, invalidate: () => void) {
   const { theme } = useTheme();
-  const body = useRef<FeedPoint | null>(null);
   const lookRef = useRef<FeedLook | null>(null);
   const active = useRef<{ id: string; gate: FeedGate; raf: number } | null>(null);
   const [pill, setPill] = useState<string | null>(null);
@@ -64,11 +63,11 @@ export function useTeamFeed(world: AgentWorld, invalidate: () => void) {
 
   const start = useCallback((id: string, text: string, origin: FeedPoint | undefined, listing: boolean, onFinish: () => void) => {
     const mate = world.mates.find((m) => m.id === id);
-    if (AppState.currentState !== 'active' || active.current || !body.current || !mate || !origin ||
+    if (AppState.currentState !== 'active' || active.current || !mate || !origin ||
         !canFeed({ reducedMotion: world.reducedMotion, listing, targetVisible: !mate.away, origin })) return false;
     const flight = { id, gate: createFeedGate(onFinish), raf: 0 };
     active.current = flight;
-    lookRef.current = { id, ...pointInView(origin, body.current) };
+    lookRef.current = { id, ...origin };
     mate.mouth.t = 1;
     invalidate();
     setPill(feedText(text));
@@ -77,14 +76,13 @@ export function useTeamFeed(world: AgentWorld, invalidate: () => void) {
     const startTime = performance.now();
     const step = () => {
       if (active.current !== flight) return;
-      const offset = body.current;
-      if (!offset || world.reducedMotion || mate.away || !world.mates.includes(mate)) return cancel('finish');
+      if (world.reducedMotion || mate.away || !world.mates.includes(mate)) return cancel('finish');
       const [mx, my] = mate.mouthAt();
       const t = (performance.now() - startTime) / FEED_DURATION_MS;
       if (t >= 1) return cancel('impact');
-      const point = feedFrame(t, origin, { x: mx + offset.x, y: my + offset.y });
+      const point = feedFrame(t, origin, { x: mx, y: my });
       frame.value = point;
-      lookRef.current = { id, ...pointInView(point, offset) };
+      lookRef.current = { id, x: point.x, y: point.y };
       flight.raf = requestAnimationFrame(step);
     };
     flight.raf = requestAnimationFrame(step);
@@ -102,5 +100,5 @@ export function useTeamFeed(world: AgentWorld, invalidate: () => void) {
     </View>
   ) : null;
 
-  return { start, cancel, lookRef, body, node };
+  return { start, cancel, lookRef, node };
 }

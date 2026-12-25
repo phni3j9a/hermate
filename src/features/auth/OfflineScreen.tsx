@@ -1,20 +1,20 @@
 // D-Offline (#240 Phase 7): stone/night ground with dozing faces at the bottom edge and four real states
 // (down, trying/reconnecting, back, auth expired). Host, last connection and actions all use live snapshot data.
 import React, { useEffect, useRef } from 'react';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthState, useHermesClient } from '../../hermes/client-context';
 import type { RootScreenProps } from '../../navigation/types';
 import { fontStyle, mix, useTheme } from '../../theme';
 import { OfflineScene } from '../agent-world';
-import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import { GateButton, useGateWorldScene } from './gate-parts';
 import { offlineGround, offlinePhase, offlineView, type OfflineActionKind } from './gate-logic';
 
 export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const active = useAgentWorldFocus();
   const { invalidate } = useAgentWorld();
   const client = useHermesClient();
@@ -22,7 +22,8 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
   const sceneRef = useRef<OfflineScene | null>(null);
   if (!sceneRef.current) sceneRef.current = new OfflineScene();
   const scene = sceneRef.current;
-  useGateWorldScene(scene, active);
+  const profiles = route.params.reason === 'down' && snap.profiles.length ? snap.profiles : undefined;
+  useGateWorldScene(scene, active && !profiles);
 
   const phase = offlinePhase({ reason: route.params.reason, state: snap.state });
   scene.setPhase(phase);
@@ -50,8 +51,8 @@ export function OfflineScreen({ navigation, route }: RootScreenProps<'Offline'>)
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: ground }}>
-      <AgentWorldHost active={active} scene={scene} width={width} height={height} style={StyleSheet.absoluteFill} />
+    <View style={{ flex: 1 }}>
+      <WorldSceneLayer active={active} scene={scene} ground={ground} profiles={profiles} />
       <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           flexGrow: 1, paddingTop: insets.top + 26, paddingHorizontal: 24,

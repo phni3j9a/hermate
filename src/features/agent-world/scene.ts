@@ -27,6 +27,7 @@ export type RowTargets = ReadonlyMap<string, RowTarget>;
  * The first tick settles bodies with the same jostle() used by reduced motion.
  */
 export class TeamScene {
+  readonly heap = true;
   regionSource: Region | (() => Region);
   asking = false;
   picked: Mate | null = null;
@@ -127,13 +128,14 @@ export class TeamScene {
     let settle = false;
 
     if (first || resized || countChanged) {
-      // Initial paint, region changes and agent add/remove converge in one jostle call.
-      const reset = first || (countChanged && this.count <= 0);
-      jostle(shown, region, 0, null, { asking, picked, reducedMotion: true, reset, width: world.W });
+      // A newly mounted Team can inherit a live cast from Today, Board or a deep link.
+      const arriving = !still && world.t > dt && shown.some(m => m.R.x > 4 || m.e.x > 0.01);
+      const reset = !arriving && (first || (countChanged && this.count <= 0));
+      settle = !arriving;
+      jostle(shown, region, dt, null, { asking, picked, reducedMotion: settle, reset, width: world.W });
       this.ready = true;
       this.regionSig = sig;
       this.count = shown.length;
-      settle = true;
     } else if (still) {
       if (jostle(shown, region, dt, this.drag, { asking, picked, reducedMotion: true })) settle = true;
     } else {

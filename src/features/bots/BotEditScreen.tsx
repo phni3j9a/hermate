@@ -4,7 +4,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BotFace, HeaderCircleButton, Tap, TextField, faceOf, useHeaderPad, useKeyboardHeight } from '../../components';
+import { HeaderCircleButton, Tap, TextField, faceOf, useHeaderPad, useKeyboardHeight } from '../../components';
 import { useHermesClient } from '../../hermes/client-context';
 import { loadSoulDocument, saveSoulDocument } from '../../hermes/bots/soul-api';
 import type { ProfilesDescribeResult } from '../../hermes/vendor/gateway-contract.generated';
@@ -19,6 +19,7 @@ import { clampEffortToModel, modelEfforts } from '../chat/logic/effort';
 import {
   avatarLookPatch, clearAvatarDraft, resolveAvatarLook, setAvatarDraft, useAvatarDraft, type AvatarDraft,
 } from './avatar-draft';
+import { ProfilePreview } from './ProfilePreview';
 import { BotIcon, type BotIconName } from './bot-icons';
 import { AreaField, CardRow, EffortRow, HeaderAction, NoticeBar, QuietAction, randomFace } from './bot-parts';
 import { guardMessage, useBotActions } from './bot-actions';
@@ -67,6 +68,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
     look: { face: bot.face, custom: !!bot.meta.custom } as AvatarDraft,
   }));
   const [name, setName] = useState(init.name);
+  const [nameFocused, setNameFocused] = useState(false);
   const [desc, setDesc] = useState(init.desc);
   const [soul, setSoul] = useState('');
   const [soulInitial, setSoulInitial] = useState('');
@@ -191,13 +193,16 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
 
   const lockedFields = !canWrite || busy === 'save' || busy === 'delete';
 
+  const preview = <ProfilePreview profile={profile} look={look} image={image} ground={pageBg}
+    size={keyboard ? 36 : 96} label={image ? 'Agent の画像' : 'Agent の顔'} textLength={nameFocused ? name.length : undefined} />;
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: pageBg }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <View pointerEvents="box-none" style={{
         position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
         paddingTop: (insets.top ?? 0) + 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8,
       }}>
         <HeaderCircleButton icon="x" label="編集をやめる" onPress={() => navigation.goBack()} />
+        {keyboard ? preview : null}
         <Text numberOfLines={1} accessibilityRole="header"
           style={{ flex: 1, textAlign: 'center', ...fontStyle('700'), fontSize: 17, lineHeight: 24, color: theme.fg }}>
           名前と説明を編集
@@ -208,10 +213,7 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
       <View style={{ flex: 1, paddingTop: keyboard ? top : 0 }}>
         {!keyboard ? (
           <View style={{ alignItems: 'center', paddingTop: top, paddingBottom: 10 }}>
-            <View accessible accessibilityRole="image" accessibilityLabel={image ? 'Agent の画像' : 'Agent の顔'}
-              style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}>
-              <BotFace name={look.face} size={96} uri={image} color={look.color} outline={look.outline} />
-            </View>
+            {preview}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <LookPill icon="dices" label="ランダム" disabled={!canWrite || busy === 'save'} onPress={reroll} />
               <LookPill icon="face" label="外見を編集" disabled={!canWrite || busy === 'save'} onPress={() => navigation.navigate('Avatar', { profile })} />
@@ -224,7 +226,8 @@ function EditProfile({ navigation, profile }: { navigation: RootScreenProps<'Bot
             contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 26, paddingBottom: 28 + (insets.bottom ?? 0) }}>
             {!canWrite ? <NoticeBar icon="lock" text={TEST_MODE_NOTICE} style={{ marginBottom: 12 }} /> : null}
 
-            <TextField label="名前" value={name} onChangeText={setName} placeholder="例: コハル" maxLength={64} returnKeyType="next" editable={!lockedFields} />
+            <TextField label="名前" value={name} onChangeText={setName} onFocus={() => setNameFocused(true)}
+              onBlur={() => setNameFocused(false)} placeholder="例: コハル" maxLength={64} returnKeyType="next" editable={!lockedFields} />
             <View style={{ marginTop: 14 }}>
               <AreaField variant="paper" label="説明" height={48} value={desc} onChangeText={setDesc}
                 placeholder="この Agent は何を手伝いますか？" editable={!lockedFields} />

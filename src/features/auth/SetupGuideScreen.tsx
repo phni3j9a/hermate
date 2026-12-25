@@ -2,7 +2,7 @@
 // the two PC modes, the three steps, the real prompt actions (copy/share) and a fixed sign-in CTA.
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ScrollView, Share, StyleSheet, Text, View, useWindowDimensions,
+  ScrollView, Share, Text, View, useWindowDimensions,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,7 +11,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs } from '../../storage/prefs-store';
 import { agentSurface, fontStyle, useTheme } from '../../theme';
 import { GUIDE_FACE_LIGHT, GuideScene } from '../agent-world';
-import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import {
   GateBackButton, GateButton, GateCode, GateCopyButton, useGateWorldScene,
 } from './gate-parts';
@@ -22,7 +22,7 @@ import {
 export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const active = useAgentWorldFocus();
   const { invalidate } = useAgentWorld();
   const [mode, setMode] = useState<SetupMode>('fresh');
@@ -77,8 +77,8 @@ export function SetupGuideScreen({ navigation }: RootScreenProps<'SetupGuide'>) 
     : { flex: 1, minHeight: 56, borderRadius: 28, paddingHorizontal: 10 };
 
   return (
-    <View style={{ flex: 1, backgroundColor: ground }}>
-      <AgentWorldHost active={active} scene={scene} width={width} height={height} style={StyleSheet.absoluteFill} />
+    <View style={{ flex: 1 }}>
+      <WorldSceneLayer active={active} scene={scene} ground={ground} />
 
       <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} onScroll={onScroll} scrollEventThrottle={16}
         contentContainerStyle={{ flexGrow: 1 }}>

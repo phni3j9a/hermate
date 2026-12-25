@@ -489,6 +489,13 @@ export function KanbanScreen({ navigation, route }: Props) {
     }
   };
 
+  // Any sheet, dialog or anchored popover covers the board: unregister the shared world
+  // scene so a Mate can never show through the overlay (mock sheets are opaque).
+  const boardWorldHidden = filterOpen || newOpen || !!moveSheet || diagnosticsOpen || orchestrationOpen
+    || statsOpen || !!reassignTarget || boardManageOpen || !!boardFormTarget || !!archiveTarget
+    || !!hardDeleteTarget || !!bulkSheet || !!bulkResult || !!bulkDelete
+    || boardMenu.open || menu.open || bulkMenu.open;
+
   const workersSummary = activeWorkersSummary(activeWorkers);
   const hasNotices = activeWorkers.length > 0 || !!conflict || !!(error && state === 'ready') || !!notice || (readOnly && connected);
   const boardNotices = hasNotices ? (
@@ -591,14 +598,16 @@ export function KanbanScreen({ navigation, route }: Props) {
         onDropTask={handleDropTask}
         onRefuseDrop={(message) => toast.show(message)}
         staleTaskIds={staleTaskIds}
+        worldHidden={boardWorldHidden}
       />
     );
   }
 
   const activeFilterDot = chips.length > 0;
 
+  // Transparent route root: the shared full-window Skia host draws behind the navigation stack (#249).
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, backgroundColor: 'transparent' }}>
       <View style={{ flex: 1 }}>{body}</View>
 
       {showSelectionBar ? (

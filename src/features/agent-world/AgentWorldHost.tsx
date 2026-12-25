@@ -1,95 +1,57 @@
-// Skia drawing host for the shared AgentWorld (#224 Phase 3).
-// Canvas + Picture + PictureRecorder lifecycle follows src/features/memory/starmap/StarMap.tsx:
-// only one recorded picture is alive at a time and the previous one is disposed on replace/unmount.
-// The host runs its rAF only while focused & app-active & visible, and stops when a scene rests,
-// the screen is empty, or reduced motion settles; invalidations wake it for exactly one frame.
-import React, { useEffect, useId, useLayoutEffect, useState } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { Canvas, Picture, type SkPicture } from '@shopify/react-native-skia';
-import { useAgentWorld, useAgentWorldBridge } from './AgentWorldProvider';
-import { renderWorldPicture, type WorldPhotos } from './renderer';
-import type { WorldScene } from './world';
+// The shell owns the only frame loop and Skia surface. A native lock Modal is
+// a different Android window; move the output there, never punch through it.
+import React, { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { SkiaPictureView, type SkPicture } from '@shopify/react-native-skia';
+import { useAgentWorld, useAgentWorldBridge, useWorldVisibility } from './AgentWorldProvider';
+import { frameLoop, needsNextFrame } from './director';
+import { renderWorldPicture } from './renderer';
 
-export interface AgentWorldHostProps {
-  /** Screen is focused AND the app is active (see useAgentWorldFocus). */
-  active: boolean;
-  /** Active WorldScene for this host (Team passes its TeamScene). */
-  scene?: WorldScene | null;
-  /** Optional explicit size; otherwise the host measures its own bounds. */
-  width?: number;
-  height?: number;
-  /** Hide the host (e.g. after the list-row handoff snapped) and stop its rAF. */
-  hidden?: boolean;
-  photosRef?: { current: WorldPhotos | null };
-  /** Called after world.frame so overlays (labels) can read the latest Mate/layout values. */
-  onFrame?: () => void;
-  /** Called once when scene.resting(world) becomes true (row handoff settled). */
-  onRest?: (resting: boolean) => void;
-  style?: StyleProp<ViewStyle>;
-}
-
-export function AgentWorldHost({
-  active, scene = null, width, height, hidden = false, photosRef, onFrame, onRest, style,
-}: AgentWorldHostProps) {
+export function AgentWorldHost({ lockWindow }: {
+  lockWindow?: (surface: React.ReactNode) => React.ReactNode;
+}) {
   const { world } = useAgentWorld();
   const bridge = useAgentWorldBridge();
-  const hostId = useId();
-  const [measured, setMeasured] = useState({ width: 0, height: 0 });
-  const w = width ?? measured.width;
-  const h = height ?? measured.height;
-  const [picture, setPicture] = useState<SkPicture | null>(null);
+  const { width, height } = useWindowDimensions();
+  const { active, covered, browser } = useWorldVisibility();
+  const entry = useSyncExternalStore(bridge.subscribe, () => bridge.layers.current(active, covered, browser));
+  const [frame, setFrame] = useState<{ picture: SkPicture; lock: boolean; ground?: string } | null>(null);
+  const picture = frame?.picture;
   useEffect(() => () => { if (typeof picture?.dispose === 'function') picture.dispose(); }, [picture]);
 
-  // Each activation owns a single pending frame. A stopped scene only wakes on invalidation.
   useLayoutEffect(() => {
-    if (!active || hidden || w <= 0 || h <= 0) {
-      setPicture(null);
+    world.resize(width, height);
+    world.setScene(entry?.scene ?? null);
+    if (!entry || width <= 0 || height <= 0) {
+      setFrame(null);
       return;
     }
-    world.resize(w, h);
-    bridge.activateScene(hostId, scene);
-    let raf: number | null = null;
-    let last = 0;
-    function wake() {
-      if (raf === null) raf = requestAnimationFrame(frame);
-    }
-    function frame(ts: number) {
-      raf = null;
-      const dt = last ? Math.min(0.034, Math.max(0.001, (ts - last) / 1000)) : 1 / 60;
-      last = ts;
+    const loop = frameLoop(dt => {
+      const { scene, drawing } = entry;
       bridge.applyDirector(dt);
       world.frame(dt);
-      if (scene?.resting?.(world)) {
-        onRest?.(true);
-        last = 0;
-        return;
+      if (scene.resting?.(world) || scene.covers) {
+        setFrame(null);
+        drawing.onRest?.(true);
+        return false;
       }
-      onFrame?.();
-      setPicture(renderWorldPicture(world, photosRef?.current ?? null, w, h));
-      if (!world.reducedMotion && !scene?.covers && world.mates.some(m => !m.away || m.R.x >= 3 || m.e.x > 0.01)) {
-        wake();
-      } else last = 0;
-    }
-    const unsubscribe = bridge.subscribe(wake);
-    wake();
-    return () => {
-      unsubscribe();
-      if (raf !== null) cancelAnimationFrame(raf);
-      bridge.deactivateScene(hostId);
-    };
-  }, [world, bridge, hostId, active, hidden, w, h, scene, photosRef, onFrame, onRest]);
+      drawing.onFrame?.();
+      const next = renderWorldPicture(world, drawing.photos ?? null, width, height, drawing.under, drawing.clip);
+      setFrame({ picture: next, lock: !!entry.lock, ground: drawing.ground });
+      return needsNextFrame(world);
+    });
+    const unsubscribe = bridge.subscribe(loop.wake);
+    loop.wake();
+    return () => { unsubscribe(); loop.stop(); };
+  }, [world, bridge, entry, width, height]);
 
-  return (
-    <View pointerEvents="none" style={[styles.root, style]}
-      onLayout={width && height ? undefined : e => setMeasured(e.nativeEvent.layout)}>
-      {active && !hidden && w > 0 && h > 0 ? (
-        <Canvas pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-          style={{ width: w, height: h }}>
-          {picture ? <Picture picture={picture} /> : null}
-        </Canvas>
-      ) : null}
+  // Do not show even the previous frame while a lock (or the app) takes over.
+  const visible = entry && frame?.lock === covered && covered === !!lockWindow ? frame : null;
+  const surface = (
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={[StyleSheet.absoluteFill, { backgroundColor: visible?.ground, opacity: visible ? 1 : 0 }]}>
+      <SkiaPictureView pointerEvents="none" accessible={false} style={StyleSheet.absoluteFill} picture={visible?.picture} />
     </View>
   );
+  return lockWindow ? lockWindow(surface) : surface;
 }
-
-const styles = StyleSheet.create({ root: { flex: 1 } });

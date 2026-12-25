@@ -291,7 +291,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const [failedProfiles, setFailedProfiles] = useState<typeof rows | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
-  const [bodySize, setBodySize] = useState({ width: 0, height: 0 });
+  const [bodySize, setBodySize] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [layoutTick, setLayoutTick] = useState(0);
   const [rowTargets, setRowTargets] = useState<ReadonlyMap<string, TeamRowTarget> | null>(null);
   const [rowsSnapped, setRowsSnapped] = useState(false);
@@ -311,7 +311,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   const askError = useRef<string | null>(null);
 
   const plusRef = useRef<React.ComponentRef<typeof View>>(null);
-  const { start: startFeed, cancel: cancelFeed, lookRef: feedLookRef, body: feedBody, node: feedNode } = useTeamFeed(world, invalidate);
+  const { start: startFeed, cancel: cancelFeed, lookRef: feedLookRef, node: feedNode } = useTeamFeed(world, invalidate);
   const loadRooms = useRef<() => Promise<void>>(async () => {});
   const bodySizeRef = useRef({ width: 0, height: 0 });
   const rowLayoutsRef = useRef(new Map<string, { y: number; height: number }>());
@@ -468,11 +468,6 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
     }
     return out;
   }, [listSections, isSectionOpen]);
-
-  const region = useMemo(() => {
-    const width = bodySize.width || 390, height = bodySize.height || 780;
-    return { x0: 7, y0: 6, x1: Math.max(24, width - 7), y1: Math.max(66, height - 8) };
-  }, [bodySize.width, bodySize.height]);
 
   const refresh = useCallback(() => {
     if (state !== 'connected') {
@@ -642,7 +637,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
         navigation.navigate('BotChat', { profile, sessionId: undefined, draftId: undefined });
       }
     };
-    if (startFeed(recipient.id, text, origin, listing, finish)) setAskBusy(true);
+    if (startFeed(recipient.id, text, bodySizeRef.current.height > 0 ? origin : undefined, listing, finish)) setAskBusy(true);
     else finish();
   }, [asking, askBusy, askText, askRecipient, askSideActive, state, rooms, api, endAsk, toast, navigation, client, listing, startFeed, showAskError]);
 
@@ -708,10 +703,10 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
 
   const onBodyLayout = useCallback((e: LayoutChangeEvent) => {
     const { x, y, width, height } = e.nativeEvent.layout;
-    feedBody.current = { x, y };
+    // The body, Ask dock and flying pill share the full-window content parent.
     bodySizeRef.current = { width, height };
-    setBodySize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-  }, [feedBody]);
+    setBodySize({ x, y, width, height });
+  }, []);
 
   const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
@@ -913,7 +908,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1 }}>
       <ScreenHeader left={headerLeft} right={headerRight} />
 
       <View style={{ flex: 1, paddingTop: top, paddingBottom: asking ? keyboard || foot : bottom }}>
@@ -950,7 +945,7 @@ export function BotsScreen({ navigation }: BotsStackScreenProps<'BotsHome'>) {
           <TeamView
             items={teamItems}
             view={teamView}
-            region={region}
+            bounds={bodySize}
             rowTargets={rowTargets}
             onRowsSettled={setRowsSnapped}
             skipHandoff={handoffSkipped}

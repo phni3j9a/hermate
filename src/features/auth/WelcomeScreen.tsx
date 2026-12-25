@@ -11,7 +11,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { updatePrefs } from '../../storage/prefs-store';
 import { fontStyle, useTheme } from '../../theme';
 import { WelcomeScene, type Region } from '../agent-world';
-import { AgentWorldHost, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
+import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import { GateButton, GatePlainButton, useGateWorldScene } from './gate-parts';
 import { welcomeGround } from './gate-logic';
 
@@ -72,14 +72,14 @@ export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
   const headingSize = height < 700 ? 44 : 56;
 
   return (
-    <View style={{ flex: 1, backgroundColor: ground }}>
+    <View style={{ flex: 1 }}>
       <View style={{ flex: 1, minHeight: 140 }} onLayout={onStageLayout}>
         {stage.width > 0 && stage.height > 0 ? (
           <GestureDetector gesture={pan}>
             <View style={StyleSheet.absoluteFill} collapsable={false}
               accessible={false} importantForAccessibility="no-hide-descendants">
-              <AgentWorldHost active={active} scene={scene} width={stage.width} height={stage.height}
-                style={StyleSheet.absoluteFill} />
+              <WorldSceneLayer active={active} scene={scene} ground={ground}
+                clip={{ x0: 0, y0: 0, x1: stage.width, y1: stage.height }} />
             </View>
           </GestureDetector>
         ) : null}

@@ -50,7 +50,7 @@ export class ChatScene implements WorldScene {
     this.expansion = 1;
     for (const m of world.mates) {
       if (m.id === id) {
-        m.away = false; m.z = 9; m.e.t = 1; m.vx = 0; m.vy = 0;
+        m.away = false; m.z = 9; m.e.t = 1;
       } else {
         m.e.t = 0; m.z = 0;
       }
@@ -96,13 +96,15 @@ export class ChatScene implements WorldScene {
     this.cue = {};
   }
 
-  tick(_dt: number, world: AgentWorld): void {
+  tick(dt: number, world: AgentWorld): void {
     if (!this.target) return;
     const target = world.mates.find((m) => m.id === this.target);
     if (!target) return;
+    const drag = Math.exp(-14 * dt);
     for (const m of world.mates) {
+      m.vx *= drag; m.vy *= drag;
       if (m === target) continue;
-      m.z = 0; m.e.t = 0; m.R.t = 0; m.vx = 0; m.vy = 0;
+      m.z = 0; m.e.t = 0; m.R.t = 0;
     }
     target.away = false;
     target.z = 9;

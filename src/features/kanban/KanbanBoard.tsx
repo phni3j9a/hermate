@@ -2,11 +2,13 @@
 // removable filter chips / selection strip, peek-paging horizontal column swipe,
 // stage hints + subheadings, paper cards, and the RNGH long-press drag with a
 // following ghost + four-column drop band (enabled/disabled, hover, refusal copy).
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+// Each active-column owner's Mate follows its card via the shared world scene (#249).
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View, useWindowDimensions,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
+import type { CellRendererProps } from '@react-native/virtualized-lists';
 import Animated, {
   Easing, ReduceMotion, useAnimatedStyle, useReducedMotion as useInitialReducedMotion, useSharedValue,
   withSpring, withTiming,
@@ -15,11 +17,17 @@ import {
   AppIcon, SPRING_SNAPPY, Tap,
 } from '../../components';
 import { buzz, useReducedMotion } from '../../components/motion';
+import { useProfiles } from '../../hermes/client-context';
 import type { KanbanTask, KanbanWorkflow } from '../../hermes/kanban/types';
 import { useTabReplacement } from '../../navigation/hub-mode';
 import { AGENT_PALETTE, agentColor, fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { WorldSceneLayer, useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import { useBot } from '../bots/use-bot';
 import { BoardCard, BoardCardSurface, type CardDragStartInfo } from './BoardCard';
+import {
+  BOARD_DRAG_GHOST_SCALE, BOARD_DRAG_GHOST_SCALE_DOWN, BOARD_DRAG_OVER_LIFT, BOARD_REST_DROP,
+  BoardScene, boardDragGhostRect, boardListClip, boardSceneActive, type BoardSceneCard,
+} from './board-scene';
 import { KANBAN_COLUMN_GAP, KANBAN_TAB_SNAP_INSET, columnIndexAtOffset, columnOffsetFor, pillScrollX } from './kanban-logic';
 import {
   BOARD_COLUMNS, BOARD_DROP_GAP, BOARD_DROP_HEIGHT, BOARD_DROP_MARGIN, BOARD_DROP_PADDING,
@@ -63,6 +71,8 @@ export interface KanbanBoardProps {
   onDropTask: (task: KanbanTask, plan: BoardDropPlan) => boolean;
   onRefuseDrop: (message: string) => void;
   staleTaskIds?: ReadonlySet<string>;
+  /** A sheet / popover covers the board: unregister the world scene so Mates never show through. */
+  worldHidden?: boolean;
 }
 
 interface DragState {
@@ -81,7 +91,7 @@ export function KanbanBoard({
   columns, workflow, topPad, bottomPad, bottomOffset, activeIndex, onActiveIndexChange,
   canWrite, selecting, selectedIds, selectedCount, columnAllSelected, onToggleColumnSelect,
   chips, notices, refreshing, onRefresh, onOpenTask, onOpenMove, onToggleSelect,
-  onDropTask, onRefuseDrop, staleTaskIds,
+  onDropTask, onRefuseDrop, staleTaskIds, worldHidden = false,
 }: KanbanBoardProps) {
   const { theme } = useTheme();
   const reduced = useReducedMotion(useInitialReducedMotion());
@@ -125,6 +135,72 @@ export function KanbanBoard({
   const openMove = useCallback((task: KanbanTask) => openMoveRef.current(task), []);
   const toggleSelect = useCallback((id: string) => toggleSelectRef.current(id), []);
 
+  // ---------------------------------------------------------------- shared agent world scene (#249)
+  const profiles = useProfiles();
+  const focused = useAgentWorldFocus();
+  const { invalidate } = useAgentWorld();
+  const [scene] = useState(() => new BoardScene());
+  const column = columns[activeIndex];
+  const activeColumnId = column?.id;
+  const listWrapRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [listRect, setListRect] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const columnScroll = useRef(new Map<BoardColumnId, number>()).current;
+  const owners = useMemo<BoardSceneCard[]>(() => column?.sections.flatMap(section =>
+    section.cards.filter(card => card.peeks).map(card => ({
+      id: card.task.id, assignee: card.task.assignee!.trim(), stage: card.stage, owner: true,
+    }))) ?? [], [column]);
+  const extraNames = useMemo(() => owners.map(card => card.assignee), [owners]);
+
+  // Only the list's origin needs a native window measurement. A SectionList cell's own layout
+  // is in content coordinates, even when preceding rows reflow or the list is mid-fling.
+  const measureList = useCallback(() => {
+    listWrapRef.current?.measureInWindow((x, y, width, height) => {
+      if (width > 0 && height > 0) setListRect({ x, y, width, height });
+    });
+  }, []);
+  const renderCell = useCallback(({ item, children, onLayout, onFocusCapture, style }: CellRendererProps<BoardCardModel>) => (
+    <View style={style} onFocusCapture={onFocusCapture} onLayout={event => {
+      onLayout?.(event);
+      if (!item?.peeks) return; // Includes section headers and footers.
+      const { y, height } = event.nativeEvent.layout;
+      scene.setCardLayout(item.task.id, y + BOARD_PEEK_TOP, height);
+      invalidate();
+    }}>{children}</View>
+  ), [scene, invalidate]);
+
+  const onColumnScroll = useCallback((id: BoardColumnId, event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const scrollY = event.nativeEvent.contentOffset.y;
+    columnScroll.set(id, scrollY);
+    if (id === activeColumnId) {
+      scene.setGeometry({ scrollY });
+      invalidate();
+    }
+  }, [activeColumnId, columnScroll, scene, invalidate]);
+
+  useLayoutEffect(() => {
+    const ids = new Set<string>();
+    for (const col of columns) for (const section of col.sections) {
+      for (const card of section.cards) if (card.peeks) ids.add(card.task.id);
+    }
+    scene.retainCardLayouts(ids);
+  }, [columns, scene]);
+  const clip = useMemo(() => boardListClip(listRect), [listRect]);
+  useLayoutEffect(() => {
+    scene.clip = clip;
+    scene.setCards(owners);
+    scene.setGeometry({
+      windowWidth: window.width, windowHeight: window.height, listLeft: listRect.x, listTop: listRect.y,
+      columnIndex: activeIndex, columnWidth: colWidth, scrollY: columnScroll.get(activeColumnId) ?? 0,
+    });
+    invalidate();
+  }, [owners, activeColumnId, listRect, clip, activeIndex, colWidth, window.width, window.height, columnScroll, scene, invalidate]);
+
+  const worldActive = boardSceneActive({
+    focused, hidden: worldHidden, hasCards: !!column?.count,
+    listWidth: listRect.width, listHeight: listRect.height,
+  });
+  useEffect(() => { if (focused) measureList(); }, [focused, measureList, window.width, window.height]);
+
   // ---------------------------------------------------------------- horizontal column paging + tab sync
   const columnsRef = useRef<FlatList<BoardColumnModel>>(null);
   const programmaticRef = useRef(false);
@@ -141,8 +217,13 @@ export function KanbanBoard({
   useEffect(() => clearProgrammatic, [clearProgrammatic]);
 
   const scrollToColumn = useCallback((index: number, animated: boolean) => {
-    columnsRef.current?.scrollToOffset({ offset: columnOffsetFor(index, colWidthRef.current), animated });
-  }, []);
+    const offset = columnOffsetFor(index, colWidthRef.current);
+    columnsRef.current?.scrollToOffset({ offset, animated });
+    if (!animated) {
+      scene.setGeometry({ horizontalOffset: offset });
+      invalidate();
+    }
+  }, [invalidate, scene]);
 
   const goToColumn = useCallback((index: number) => {
     if (index < 0 || index >= columnCountRef.current) return;
@@ -182,18 +263,23 @@ export function KanbanBoard({
     }
   }, []);
   const onColumnsScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const x = event.nativeEvent.contentOffset.x;
+    scene.setGeometry({ horizontalOffset: x });
+    invalidate();
     if (programmaticRef.current) return;
-    updateIndexFromOffset(event.nativeEvent.contentOffset.x);
-  }, [updateIndexFromOffset]);
+    updateIndexFromOffset(x);
+  }, [invalidate, scene, updateIndexFromOffset]);
   const onColumnsSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const x = event.nativeEvent.contentOffset.x;
+    scene.setGeometry({ horizontalOffset: x });
+    invalidate();
     clearProgrammatic();
-    updateIndexFromOffset(event.nativeEvent.contentOffset.x);
-  }, [clearProgrammatic, updateIndexFromOffset]);
+    updateIndexFromOffset(x);
+  }, [clearProgrammatic, invalidate, scene, updateIndexFromOffset]);
 
   const tabsRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tabPositions = useRef(new Map<BoardColumnId, number>()).current;
   const [lastTabWidth, setLastTabWidth] = useState(0);
-  const activeColumnId = columns[Math.min(activeIndex, Math.max(0, columns.length - 1))]?.id;
   const snapTabsToActive = useCallback((animated: boolean) => {
     const x = tabPositions.get(activeColumnId);
     if (x !== undefined) tabsRef.current?.scrollTo({ x: pillScrollX(x), y: 0, animated });
@@ -214,11 +300,16 @@ export function KanbanBoard({
   useEffect(() => () => {
     if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
   }, []);
+  // Mock drop/selection band (150 dp) hides idle Mates below the window while it is up.
+  useEffect(() => {
+    scene.setRestDrop(drag || selecting ? BOARD_REST_DROP : 0);
+    invalidate();
+  }, [drag, selecting, scene, invalidate]);
 
   const ghostX = useSharedValue(0);
   const ghostY = useSharedValue(0);
   const ghostDropY = useSharedValue(0);
-  const ghostScale = useSharedValue(1.03);
+  const ghostScale = useSharedValue(BOARD_DRAG_GHOST_SCALE);
   const ghostOpacity = useSharedValue(0);
   const ghostStyle = useAnimatedStyle(() => ({
     opacity: ghostOpacity.value,
@@ -251,13 +342,25 @@ export function KanbanBoard({
       setHoverIndex(index);
       if (index >= 0 && !silent) buzz(KANBAN_DRAG_BUZZ.boundary, reduced);
     }
+    const lift = over ? BOARD_DRAG_OVER_LIFT : 0;
     ghostX.value = fingerX - state.grabX;
-    ghostY.value = fingerY - state.grabY - (over ? 80 : 0);
+    ghostY.value = fingerY - state.grabY - lift;
+    const scale = over ? BOARD_DRAG_GHOST_SCALE_DOWN : BOARD_DRAG_GHOST_SCALE;
     if (over !== overBandRef.current) {
       overBandRef.current = over;
-      ghostScale.value = withSpring(over ? 0.46 : 1.03, SPRING_SNAPPY);
+      ghostScale.value = withSpring(scale, SPRING_SNAPPY);
     }
-  }, [ghostScale, ghostX, ghostY, reduced]);
+    // Share the floating ghost's window rect with the board scene (mock drag.g getBoundingClientRect).
+    const origin = rootOriginRef.current;
+    const ghost = boardDragGhostRect(
+      origin.x + fingerX - state.grabX,
+      origin.y + fingerY - state.grabY - lift,
+      state.width, state.height, scale,
+    );
+    const assignee = (state.card.task.assignee ?? '').trim();
+    scene.setDrag(assignee ? { assignee, rect: ghost } : null);
+    invalidate();
+  }, [ghostScale, ghostX, ghostY, invalidate, reduced, scene]);
 
   const startDrag = useCallback((card: BoardCardModel, info: CardDragStartInfo) => {
     if (dragRef.current) return;
@@ -288,7 +391,7 @@ export function KanbanBoard({
     ghostX.value = originX;
     ghostY.value = originY;
     ghostDropY.value = 0;
-    ghostScale.value = 1.03;
+    ghostScale.value = BOARD_DRAG_GHOST_SCALE;
     ghostOpacity.value = 1;
     buzz(KANBAN_DRAG_BUZZ.lift, reduced);
     measureRootOrigin();
@@ -324,6 +427,8 @@ export function KanbanBoard({
     hoverIndexRef.current = -1;
     overBandRef.current = false;
     setHoverIndex(-1);
+    scene.setDrag(null);
+    invalidate();
 
     if (!canceled && plan) {
       if (plan.enabled) {
@@ -355,7 +460,7 @@ export function KanbanBoard({
     }
     returnGhost(state);
     scheduleDragClear(reduced ? 0 : 220);
-  }, [ghostDropY, ghostOpacity, ghostScale, reduced, returnGhost, scheduleDragClear]);
+  }, [ghostDropY, ghostOpacity, ghostScale, invalidate, reduced, returnGhost, scheduleDragClear, scene]);
 
   // Removing a card during live sync also removes its gesture handler.
   useEffect(() => {
@@ -379,10 +484,13 @@ export function KanbanBoard({
       <SectionList
         sections={column.sections.map((section) => ({ ...section, key: section.stage, data: section.cards }))}
         keyExtractor={(card) => card.task.id}
+        CellRendererComponent={renderCell}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled
         style={{ flex: 1 }}
+        scrollEventThrottle={16}
+        onScroll={(event) => onColumnScroll(column.id, event)}
         contentContainerStyle={{ paddingBottom: bottomPad }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
@@ -430,10 +538,18 @@ export function KanbanBoard({
   ), [
     colWidth, colHeight, bottomPad, refreshing, onRefresh, theme, canWrite, selecting,
     selectedIds, staleTaskIds, openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag,
+    onColumnScroll, renderCell,
   ]);
 
   return (
     <View ref={rootRef} collapsable={false} onLayout={onRootLayout} style={{ flex: 1 }}>
+      <WorldSceneLayer
+        active={worldActive}
+        scene={scene}
+        profiles={profiles}
+        extraNames={extraNames}
+        clip={clip}
+      />
       <View style={{ paddingTop: topPad }}>
         {notices ? (
           <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 6 }}>{notices}</View>
@@ -528,36 +644,38 @@ export function KanbanBoard({
         </View>
       </View>
 
-      <FlatList
-        ref={columnsRef}
-        data={columns}
-        keyExtractor={(column) => column.id}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        snapToInterval={colWidth + KANBAN_COLUMN_GAP}
-        snapToAlignment="start"
-        decelerationRate="fast"
-        disableIntervalMomentum
-        contentContainerStyle={{ paddingHorizontal: Math.max(0, (window.width - colWidth) / 2), gap: KANBAN_COLUMN_GAP }}
-        onScroll={onColumnsScroll}
-        scrollEventThrottle={32}
-        onScrollBeginDrag={clearProgrammatic}
-        onMomentumScrollEnd={onColumnsSettled}
-        onLayout={(event) => {
-          const next = event.nativeEvent.layout.height;
-          setListHeight((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
-        }}
-        style={{ flex: 1 }}
-        getItemLayout={(_, index) => ({
-          length: colWidth + KANBAN_COLUMN_GAP,
-          offset: columnOffsetFor(index, colWidth),
-          index,
-        })}
-        initialNumToRender={4}
-        maxToRenderPerBatch={4}
-        windowSize={5}
-        renderItem={renderColumn}
-      />
+      <View ref={listWrapRef} collapsable={false} onLayout={measureList} style={{ flex: 1 }}>
+        <FlatList
+          ref={columnsRef}
+          data={columns}
+          keyExtractor={(column) => column.id}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          snapToInterval={colWidth + KANBAN_COLUMN_GAP}
+          snapToAlignment="start"
+          decelerationRate="fast"
+          disableIntervalMomentum
+          contentContainerStyle={{ paddingHorizontal: Math.max(0, (window.width - colWidth) / 2), gap: KANBAN_COLUMN_GAP }}
+          onScroll={onColumnsScroll}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={clearProgrammatic}
+          onMomentumScrollEnd={onColumnsSettled}
+          onLayout={(event) => {
+            const next = event.nativeEvent.layout.height;
+            setListHeight((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+          }}
+          style={{ flex: 1 }}
+          getItemLayout={(_, index) => ({
+            length: colWidth + KANBAN_COLUMN_GAP,
+            offset: columnOffsetFor(index, colWidth),
+            index,
+          })}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          windowSize={5}
+          renderItem={renderColumn}
+        />
+      </View>
 
       {drag && !selecting ? (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>

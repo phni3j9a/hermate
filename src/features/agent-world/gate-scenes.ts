@@ -83,6 +83,7 @@ export interface WelcomeSceneOptions {
  * held body. Reduced motion lays them out once and keeps every frame static.
  */
 export class WelcomeScene implements WorldScene {
+  readonly heap = true;
   regionSource: Region | (() => Region);
   drag: HeldMate | null = null;
   private t0 = 0;
@@ -296,16 +297,20 @@ export class LockGateScene implements WorldScene {
     this.targetId = gateLead(world.mates, LEAD_FACE_ID)?.id ?? null;
     const lead = this.lead(world);
     const y = world.H * 0.42;
+    world.press.set(0);
     for (const m of world.mates) {
-      m.e.t = 0; m.z = 0; m.look = null; m.stuck = false; m.vx = 0; m.vy = 0;
+      // A chat can still be fully expanded when Android enters the lock window.
+      m.e.set(0); m.mouth.set(0); m.z = 0; m.look = null; m.stuck = false; m.vx = 0; m.vy = 0;
       if (m !== lead) {
         m.R.t = 0; m.R.set(0); m.r.fill(0);
         m.dozing = true; m.awake = false; m.happyUntil = 0;
       }
     }
     if (lead) {
+      // Reset interpolated tint and contour too: an editor draft must never reach the lock window.
+      lead.snap();
       lead.away = false;
-      lead.x = world.W / 2; lead.y = y; lead.ox = 0; lead.oy = 0;
+      lead.x = world.W / 2; lead.y = y;
       lead.R.set(120); lead.r.fill(120); lead.R.t = 120;
       if (unlocked) {
         lead.dozing = false; lead.awake = true; lead.wide.t = 1; this.celebrate = true;

@@ -23,6 +23,7 @@ import {
   type TodayEvent,
 } from '../../hermes/routines/today-timeline';
 import { fontStyle, TABULAR_NUMS, useTheme } from '../../theme';
+import { useAgentWorld, useAgentWorldFocus } from '../agent-world/react';
 import { BotAvatar } from '../bots/BotAvatar';
 import { Icon, type FeatureIconName } from './icons';
 import { MoonRing } from './MoonRing';
@@ -109,6 +110,8 @@ export function TodayScreen({
   const profiles = useProfiles();
   const nameOf = useBotName();
   const focused = useIsFocused();
+  const worldFocused = useAgentWorldFocus();
+  const { invalidate: invalidateWorld } = useAgentWorld();
   const reduced = useReducedMotion();
   const compact = height < 700;
 
@@ -150,6 +153,9 @@ export function TodayScreen({
   const activeIdx = selectedIdx >= 0 ? selectedIdx : nearestNowIdx;
   const active = activeIdx >= 0 ? events[activeIdx] : null;
   const listedShown = listed && ready;
+  // The shell's full-window world host sits behind this route: keep the layer registered only on the live ring.
+  const ringActive = focused && appActive && !listedShown && !sheetOpen && worldFocused;
+  useEffect(() => { if (ringActive) invalidateWorld(); }, [ringActive, invalidateWorld]);
   const output = useSlotOutput(http && connected && focused && appActive && !listedShown && !sheetOpen
     && active?.routine.enabled && active.at <= nowMs ? active : null);
 
@@ -317,7 +323,7 @@ export function TodayScreen({
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: sky }}>
+    <View style={{ flex: 1, backgroundColor: ringActive ? 'transparent' : sky }}>
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { display: listedShown ? 'none' : 'flex' }]}>
         <MoonRing
           events={events}
@@ -328,7 +334,7 @@ export function TodayScreen({
           selectedIndex={activeIdx}
           moonTop={moonTop}
           bottomPad={dockPad}
-          active={focused && appActive && !listedShown && !sheetOpen}
+          active={ringActive}
           profiles={profiles}
           focusRequest={focusReq}
           onSelect={selectIndex}

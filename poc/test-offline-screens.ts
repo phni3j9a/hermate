@@ -78,7 +78,7 @@ mock.module('../src/features/agent-world/use-team-feed', () => ({
   useTeamFeed: () => ({
     start: (_id: string, _text: string, _point: unknown, _list: boolean, done: () => void) => { land = done; return true; },
     cancel: () => { const done = land; land = undefined; done?.(); },
-    lookRef: { current: null }, body: { current: null }, node: null,
+    lookRef: { current: null }, node: null,
   }),
 }));
 const { BotsScreen } = await import('../src/features/bots/BotsScreen');

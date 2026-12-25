@@ -83,6 +83,17 @@ export function mateStateForRoom(preview?: Pick<RoomPreviewInfo, 'attention' | '
   return 'idle';
 }
 
+/** Never revive a hidden profile as background decoration. An explicit card or detail can still name it. */
+export function sceneProfiles(profiles: readonly ProfileRow[], names: readonly string[] = []): ProfileRow[] {
+  const explicit = new Set(names);
+  const rows = new Map<string, ProfileRow>();
+  for (const row of profiles) {
+    if (explicit.has(row.name) || !readBotMeta(row).hidden) rows.set(row.name, row);
+  }
+  for (const name of explicit) if (!rows.has(name)) rows.set(name, { name, path: '' });
+  return [...rows.values()];
+}
+
 export function agentLook(row: ProfileRow, meta: BotMeta = readBotMeta(row)): AgentLook {
   const key = faceOf(faceKeyOf(row, meta));
   const light = faceColors(key, THEMES.light, meta.color).head;

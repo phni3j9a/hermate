@@ -76,12 +76,17 @@ const BotsStack = createNativeStackNavigator<BotsStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const HubStack = createNativeStackNavigator<HubStackParamList>();
 
+// Native-stack also paints its enclosing ScreenStack from theme.colors.background.
+// Only world routes opt out of the opaque per-screen paper, including nested Hub copies.
+const worldScreen = { contentStyle: { backgroundColor: 'transparent' }, animation: 'none' } as const;
+const worldTab = { sceneStyle: { backgroundColor: 'transparent' } };
+
 function BotsScreens() {
   const { theme } = useTheme();
   return (
     <BotsStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
-      <BotsStack.Screen name="BotsHome" component={BotsScreen} />
-      <BotsStack.Screen name="BotChat" component={BotChatScreen} getId={({ params }) => params.profile} />
+      <BotsStack.Screen name="BotsHome" options={worldScreen} component={BotsScreen} />
+      <BotsStack.Screen name="BotChat" options={worldScreen} component={BotChatScreen} getId={({ params }) => params.profile} />
       <BotsStack.Screen name="Group" component={GroupScreen} getId={({ params }) => params.groupId} />
     </BotsStack.Navigator>
   );
@@ -96,9 +101,9 @@ function HubScreens() {
     <InHub.Provider value={true}>
       <HubStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
         <HubStack.Screen name="HubHome" component={HubHomeScreen} />
-        <HubStack.Screen name="HubTeam" component={BotsScreens} getId={hubFeatureId} />
-        <HubStack.Screen name="HubToday" component={RoutinesScreen} getId={hubFeatureId} />
-        <HubStack.Screen name="HubBoard" component={KanbanScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubTeam" options={worldScreen} component={BotsScreens} getId={hubFeatureId} />
+        <HubStack.Screen name="HubToday" options={worldScreen} component={RoutinesScreen} getId={hubFeatureId} />
+        <HubStack.Screen name="HubBoard" options={worldScreen} component={KanbanScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubInbox" component={InboxScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubConnect" component={ConnectorsScreen} getId={hubFeatureId} />
         <HubStack.Screen name="HubLimits" component={RateLimitsScreen} getId={hubFeatureId} />
@@ -171,14 +176,14 @@ function MainTabs() {
           tabBar={(props) => <KeyboardAwareTabs {...props} replaced={replaced} />}
         >
           {/* Keep the inbox monitor running even when Home isn't pinned. */}
-          <Tab.Screen name="HomeTab" component={BotsScreens} options={{ lazy: false }} />
-          <Tab.Screen name="TodayTab" component={RoutinesScreen} />
-          <Tab.Screen name="BoardTab" component={KanbanScreen} />
+          <Tab.Screen name="HomeTab" component={BotsScreens} options={{ ...worldTab, lazy: false }} />
+          <Tab.Screen name="TodayTab" options={worldTab} component={RoutinesScreen} />
+          <Tab.Screen name="BoardTab" options={worldTab} component={KanbanScreen} />
           <Tab.Screen name="InboxTab" component={InboxScreen} />
           <Tab.Screen name="ConnectTab" component={ConnectorsScreen} />
           <Tab.Screen name="LimitsTab" component={RateLimitsScreen} />
           <Tab.Screen name="SetupTab" component={SettingsScreen} />
-          <Tab.Screen name="Hub" component={HubScreens} />
+          <Tab.Screen name="Hub" options={worldTab} component={HubScreens} />
         </Tab.Navigator>
       </RoomAttention.Provider>
     </SetTabReplacement.Provider>
@@ -231,7 +236,7 @@ export function AppNavigator() {
     return {
       ...base,
       dark: theme.dark,
-      colors: { primary: theme.fg, background: theme.bg, card: theme.bg, text: theme.fg, border: theme.line, notification: theme.yellow },
+      colors: { primary: theme.fg, background: 'transparent', card: theme.bg, text: theme.fg, border: theme.line, notification: theme.yellow },
     };
   }, [theme]);
 
@@ -266,39 +271,39 @@ export function AppNavigator() {
       >
         {gate === 'auth' ? (
           <Stack.Group navigationKey="auth">
-            {expired && !fromDemo ? <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
-            {welcome ? <Stack.Screen name="Welcome" component={WelcomeScreen} /> : null}
-            <Stack.Screen name="SignIn" component={SignInScreen} />
-            <Stack.Screen name="SetupGuide" component={SetupGuideScreen} />
+            {expired && !fromDemo ? <Stack.Screen name="Offline" options={worldScreen} component={OfflineScreen} initialParams={{ reason: 'auth' }} /> : null}
+            {welcome ? <Stack.Screen name="Welcome" options={worldScreen} component={WelcomeScreen} /> : null}
+            <Stack.Screen name="SignIn" options={worldScreen} component={SignInScreen} />
+            <Stack.Screen name="SetupGuide" options={worldScreen} component={SetupGuideScreen} />
             {expired ? <Stack.Screen name="Server" component={ServerScreen} /> : null}
           </Stack.Group>
         ) : (
           <Stack.Group navigationKey={`app-${currentAccount().epoch}`}>
-            <Stack.Screen name="Main" component={MainTabs} />
+            <Stack.Screen name="Main" options={worldScreen} component={MainTabs} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Server" component={ServerScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
             <Stack.Screen name="HubReorder" component={HubReorderScreen} />
             <Stack.Screen name="TabBarEditor" component={TabBarEditorScreen} />
             {pushEnabled && !snap.demo && <Stack.Screen name="Push" component={PushSettingsScreen} />}
-            <Stack.Screen name="Offline" component={OfflineScreen} initialParams={{ reason: 'down' }} />
+            <Stack.Screen name="Offline" options={worldScreen} component={OfflineScreen} initialParams={{ reason: 'down' }} />
             {/* Wave 2: each PR swaps its own line for the real screen */}
             <Stack.Screen name="ModelPicker" component={ModelPickerScreen} />
             <Stack.Screen name="ModelManage" component={ModelManageScreen} />
-            <Stack.Screen name="BotDetail" component={BotDetailScreen} />
-            <Stack.Screen name="BotEdit" component={BotEditScreen} />
+            <Stack.Screen name="BotDetail" options={worldScreen} component={BotDetailScreen} />
+            <Stack.Screen name="BotEdit" options={({ route }) => route.params?.profile ? worldScreen : {}} component={BotEditScreen} />
             <Stack.Screen name="BotSearch" component={BotSearchScreen} />
-            <Stack.Screen name="Avatar" component={AvatarScreen} />
+            <Stack.Screen name="Avatar" options={worldScreen} component={AvatarScreen} />
             <Stack.Screen name="Skills" component={SkillsScreen} />
             <Stack.Screen name="BotSoul" component={BotSoulScreen} />
             <Stack.Screen name="BotSkill" component={BotSkillScreen} />
             <Stack.Screen name="Memory" component={MemoryScreen} />
             <Stack.Screen name="MemoryEntry" component={MemoryEntryScreen} />
-            <Stack.Screen name="Routines" component={RoutinesScreen} />
+            <Stack.Screen name="Routines" options={worldScreen} component={RoutinesScreen} />
             <Stack.Screen name="RoutineNew" component={RoutineNewScreen} />
             <Stack.Screen name="RoutineRuns" component={RoutineRunsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
-            <Stack.Screen name="Kanban" component={KanbanScreen} />
+            <Stack.Screen name="Kanban" options={worldScreen} component={KanbanScreen} />
             <Stack.Screen name="KanbanTask" component={KanbanTaskScreen} />
             {/* Wave 3 (Phase 2): each PR swaps its own lines for the real screens */}
             <Stack.Screen name="Catalog" component={CatalogScreen} />
