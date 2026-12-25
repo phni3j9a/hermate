@@ -29,10 +29,12 @@ export function needsNextFrame(world: AgentWorld): boolean {
 export function frameLoop(draw: (dt: number) => boolean) {
   let raf: number | null = null;
   let last = 0;
+  let stopped = false;
   function wake() {
-    if (raf === null) raf = requestAnimationFrame(frame);
+    if (!stopped && raf === null) raf = requestAnimationFrame(frame);
   }
   function frame(ts: number) {
+    if (stopped) return;
     raf = null;
     const dt = last ? Math.min(0.034, Math.max(0.001, (ts - last) / 1000)) : 1 / 60;
     last = ts;
@@ -40,6 +42,7 @@ export function frameLoop(draw: (dt: number) => boolean) {
     else last = 0;
   }
   function stop() {
+    stopped = true;
     if (raf !== null) cancelAnimationFrame(raf);
     raf = null;
     last = 0;

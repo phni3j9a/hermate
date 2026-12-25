@@ -4,7 +4,7 @@ import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { SkCanvas, SkImage } from '@shopify/react-native-skia';
 import { readBotMeta, type BotMeta } from '../../hermes/bots/bot-meta';
 import type { ProfileRow } from '../../hermes/transport/client';
-import { agentLook } from '../bots/team-model';
+import { agentLook, sceneProfiles } from '../bots/team-model';
 import { useBotAvatar } from '../bots/use-bot';
 import { useAgentWorld, useAgentWorldBridge } from './AgentWorldProvider';
 import { useSkiaPhoto } from './photo';
@@ -60,12 +60,8 @@ export function WorldSceneLayer({ active, scene, lock, profiles, extraNames, ava
     else photos.current.delete(id);
     invalidate();
   }, [invalidate]);
-  const rows = useMemo(() => {
-    if (!active || !profiles) return null;
-    const byName = new Map(profiles.map(row => [row.name, row]));
-    for (const name of extraNames ?? []) if (!byName.has(name)) byName.set(name, { name, path: '' });
-    return [...byName.values()];
-  }, [active, profiles, extraNames]);
+  const rows = useMemo(() => active && profiles ? sceneProfiles(profiles, extraNames) : null,
+    [active, profiles, extraNames]);
 
   useLayoutEffect(() => {
     if (rows) syncMates(rows.map(row => ({

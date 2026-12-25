@@ -89,6 +89,9 @@ assert.equal(needsNextFrame(world), false);
 world.setScene(home);
 loop.wake(); loop.stop();
 assert.equal(pending.size, 0, 'blur/background cancels the pending frame');
+const interrupted = frameLoop(() => { interrupted.stop(); return true; });
+interrupted.wake(); step(5200);
+assert.equal(pending.size, 0, 'a frame that changed focus cannot restart the old loop');
 
 const welcome = new WelcomeScene({ region });
 world.setScene(welcome);

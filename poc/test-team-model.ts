@@ -9,7 +9,7 @@ import { buildRoster, type BotStatus } from '../src/hermes/bots/roster';
 import {
   GROUP_LOOK, agentLook, botMatchesFilter, botPreview, buildListSections, dateLabel, filterOptions, mateStateForBot,
   mateStateForRoom, normalizeFilter, roomIdOfMate, roomLine, roomMateId, roomMemberIds, roomMatchesFilter,
-  sideChatActive, sortListBots,
+  sceneProfiles, sideChatActive, sortListBots,
 } from '../src/features/bots/team-model';
 
 const metaKey = 'hermes-bots';
@@ -31,6 +31,10 @@ const rows: ProfileRow[] = [
   profile('hidden', { hidden: true, pinned: true, sectionId: 'known', sectionName: '既知' }),
   profile('remote', { sectionId: 'far', sectionName: '別フォルダ' }),
 ];
+const secret = profile('secret', { hidden: true }, { has_avatar: true });
+assert.deepEqual(sceneProfiles([rows[0], secret]), [rows[0]], 'Offline must not revive hidden faces or load their photos');
+assert.deepEqual(sceneProfiles([secret]), []);
+assert.deepEqual(sceneProfiles([secret], ['secret', 'unknown', 'unknown']), [secret, { name: 'unknown', path: '' }]);
 const status: Record<string, BotStatus> = {
   fav: { attention: true, attentionText: '観測会を登録してよいですか？' },
   old: { running: true, lastReply: '**計測中**' },
