@@ -8,6 +8,7 @@ import {
   FlatList, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View, useWindowDimensions,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
+import type { CellRendererProps } from '@react-native/virtualized-lists';
 import Animated, {
   Easing, ReduceMotion, useAnimatedStyle, useReducedMotion as useInitialReducedMotion, useSharedValue,
   withSpring, withTiming,
@@ -86,15 +87,6 @@ interface DragState {
   height: number;
 }
 
-interface CardWorldMeta {
-  columnId: BoardColumnId;
-  assignee: string;
-  stage: string;
-  owner: boolean;
-  /** BoardCard reserves BOARD_PEEK_TOP above the paper for the live Mate. */
-  peekPad: boolean;
-}
-
 export function KanbanBoard({
   columns, workflow, topPad, bottomPad, bottomOffset, activeIndex, onActiveIndexChange,
   canWrite, selecting, selectedIds, selectedCount, columnAllSelected, onToggleColumnSelect,
@@ -144,175 +136,69 @@ export function KanbanBoard({
   const toggleSelect = useCallback((id: string) => toggleSelectRef.current(id), []);
 
   // ---------------------------------------------------------------- shared agent world scene (#249)
-  // Scene ticks read this mutable layout/scroll/drag snapshot; cards are measured on
-  // layout (and discrete re-layouts), never every frame.
   const profiles = useProfiles();
   const focused = useAgentWorldFocus();
   const { invalidate } = useAgentWorld();
-  const sceneRef = useRef<BoardScene | null>(null);
-  if (!sceneRef.current) sceneRef.current = new BoardScene();
-  const scene = sceneRef.current;
-  const windowSizeRef = useRef({ width: window.width, height: window.height });
-  windowSizeRef.current = { width: window.width, height: window.height };
-  const activeColumnId = columns[Math.min(activeIndex, Math.max(0, columns.length - 1))]?.id;
-  const activeColumnIdRef = useRef(activeColumnId); activeColumnIdRef.current = activeColumnId;
-  const [listRect, setListRect] = useState({ x: 0, y: 0, width: 0, height: 0 });
-  const listRectRef = useRef(listRect); listRectRef.current = listRect;
+  const [scene] = useState(() => new BoardScene());
+  const column = columns[activeIndex];
+  const activeColumnId = column?.id;
   const listWrapRef = useRef<React.ComponentRef<typeof View>>(null);
-  const columnScrollRef = useRef(new Map<BoardColumnId, number>());
-  const horizontalOffsetRef = useRef(0);
-  const cardNodesRef = useRef(new Map<string, React.ComponentRef<typeof View>>());
-  const remeasureRafRef = useRef<number | null>(null);
+  const [listRect, setListRect] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const columnScroll = useRef(new Map<BoardColumnId, number>()).current;
+  const owners = useMemo<BoardSceneCard[]>(() => column?.sections.flatMap(section =>
+    section.cards.filter(card => card.peeks).map(card => ({
+      id: card.task.id, assignee: card.task.assignee!.trim(), stage: card.stage, owner: true,
+    }))) ?? [], [column]);
+  const extraNames = useMemo(() => owners.map(card => card.assignee), [owners]);
 
-  const cardMeta = useMemo(() => {
-    const map = new Map<string, CardWorldMeta>();
-    for (const column of columns) {
-      for (const section of column.sections) {
-        for (const card of section.cards) {
-          map.set(card.task.id, {
-            columnId: column.id,
-            assignee: (card.task.assignee ?? '').trim(),
-            stage: card.stage,
-            owner: card.peeks,
-            peekPad: card.peeks,
-          });
-        }
-      }
-    }
-    return map;
-  }, [columns]);
-  const cardMetaRef = useRef(cardMeta); cardMetaRef.current = cardMeta;
-  const activeSceneCards = useMemo<BoardSceneCard[]>(() => {
-    const column = columns[Math.min(activeIndex, Math.max(0, columns.length - 1))];
-    if (!column) return [];
-    return column.sections.flatMap((section) => section.cards.map((card) => ({
-      id: card.task.id,
-      assignee: (card.task.assignee ?? '').trim(),
-      stage: card.stage,
-      owner: card.peeks,
-    })));
-  }, [columns, activeIndex]);
-  const extraNames = useMemo(() => {
-    const known = new Set(profiles.map((profile) => profile.name));
-    const names: string[] = [];
-    for (const column of columns) {
-      for (const section of column.sections) {
-        for (const card of section.cards) {
-          const assignee = (card.task.assignee ?? '').trim();
-          if (assignee && !known.has(assignee) && !names.includes(assignee)) names.push(assignee);
-        }
-      }
-    }
-    return names;
-  }, [columns, profiles]);
-
-  const syncSceneGeometry = useCallback(() => {
-    const rect = listRectRef.current;
-    const columnId = activeColumnIdRef.current;
-    scene.setGeometry({
-      windowWidth: windowSizeRef.current.width,
-      windowHeight: windowSizeRef.current.height,
-      listLeft: rect.x,
-      listTop: rect.y,
-      columnIndex: activeIndexRef.current,
-      columnWidth: colWidthRef.current,
-      columnGap: KANBAN_COLUMN_GAP,
-      horizontalOffset: horizontalOffsetRef.current,
-      scrollY: columnId ? (columnScrollRef.current.get(columnId) ?? 0) : 0,
-    });
-  }, [scene]);
-
-  const measureCard = useCallback((taskId: string) => {
-    const node = cardNodesRef.current.get(taskId);
-    const meta = cardMetaRef.current.get(taskId);
-    const list = listRectRef.current;
-    // Only the first card per assignee/column feeds a Mate; duplicates keep their meta face.
-    if (!node || !meta || !meta.owner || !meta.assignee || !(list.width > 0 && list.height > 0)) return;
-    node.measureInWindow((_x, y, width, height) => {
-      if (!(width > 0) || !(height > 0)) return;
-      const rect = listRectRef.current;
-      const scrollY = columnScrollRef.current.get(meta.columnId) ?? 0;
-      // The measured wrapper starts at BoardCard's reserved peek gap; the paper starts below it.
-      const paperTop = y + (meta.peekPad ? BOARD_PEEK_TOP : 0);
-      scene.setCardLayout(taskId, paperTop - rect.y + scrollY, height);
-      invalidate();
-    });
-  }, [scene, invalidate]);
-
-  const remeasureAllCards = useCallback(() => {
-    for (const id of cardNodesRef.current.keys()) measureCard(id);
-  }, [measureCard]);
-  const scheduleRemeasure = useCallback(() => {
-    if (remeasureRafRef.current != null) return;
-    remeasureRafRef.current = requestAnimationFrame(() => {
-      remeasureRafRef.current = null;
-      remeasureAllCards();
-    });
-  }, [remeasureAllCards]);
-  useEffect(() => () => {
-    if (remeasureRafRef.current != null) cancelAnimationFrame(remeasureRafRef.current);
-  }, []);
-
+  // Only the list's origin needs a native window measurement. A SectionList cell's own layout
+  // is in content coordinates, even when preceding rows reflow or the list is mid-fling.
   const measureList = useCallback(() => {
     listWrapRef.current?.measureInWindow((x, y, width, height) => {
-      if (!(width > 0) || !(height > 0)) return;
-      const prev = listRectRef.current;
-      if (prev.x === x && prev.y === y && prev.width === width && prev.height === height) return;
-      const next = { x, y, width, height };
-      listRectRef.current = next;
-      setListRect(next);
+      if (width > 0 && height > 0) setListRect({ x, y, width, height });
     });
   }, []);
-  const onListLayout = useCallback(() => {
-    measureList();
-    scheduleRemeasure();
-  }, [measureList, scheduleRemeasure]);
+  const renderCell = useCallback(({ item, children, onLayout, onFocusCapture, style }: CellRendererProps<BoardCardModel>) => (
+    <View style={style} onFocusCapture={onFocusCapture} onLayout={event => {
+      onLayout?.(event);
+      if (!item?.peeks) return; // Includes section headers and footers.
+      const { y, height } = event.nativeEvent.layout;
+      scene.setCardLayout(item.task.id, y + BOARD_PEEK_TOP, height);
+      invalidate();
+    }}>{children}</View>
+  ), [scene, invalidate]);
 
-  const registerCardNode = useCallback((taskId: string, node: React.ComponentRef<typeof View> | null) => {
-    if (node) cardNodesRef.current.set(taskId, node);
-    else cardNodesRef.current.delete(taskId);
-  }, []);
-  const onColumnScroll = useCallback((columnId: BoardColumnId, event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = event.nativeEvent.contentOffset.y;
-    const scrolls = columnScrollRef.current;
-    if (scrolls.get(columnId) === y) return;
-    scrolls.set(columnId, y);
-    if (columnId === activeColumnIdRef.current) {
-      scene.setGeometry({ scrollY: y });
+  const onColumnScroll = useCallback((id: BoardColumnId, event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const scrollY = event.nativeEvent.contentOffset.y;
+    columnScroll.set(id, scrollY);
+    if (id === activeColumnId) {
+      scene.setGeometry({ scrollY });
       invalidate();
     }
-  }, [scene, invalidate]);
+  }, [activeColumnId, columnScroll, scene, invalidate]);
 
   useLayoutEffect(() => {
-    scene.setCards(activeSceneCards);
-    scene.retainCardLayouts(new Set(cardMeta.keys()));
-    syncSceneGeometry();
-    scheduleRemeasure();
-    invalidate();
-  }, [activeSceneCards, cardMeta, scene, syncSceneGeometry, scheduleRemeasure, invalidate]);
-
+    const ids = new Set<string>();
+    for (const col of columns) for (const section of col.sections) {
+      for (const card of section.cards) if (card.peeks) ids.add(card.task.id);
+    }
+    scene.retainCardLayouts(ids);
+  }, [columns, scene]);
   useLayoutEffect(() => {
-    syncSceneGeometry();
-    if (listRect.width > 0 && listRect.height > 0) scheduleRemeasure();
+    scene.setCards(owners);
+    scene.setGeometry({
+      windowWidth: window.width, windowHeight: window.height, listLeft: listRect.x, listTop: listRect.y,
+      columnIndex: activeIndex, columnWidth: colWidth, scrollY: columnScroll.get(activeColumnId) ?? 0,
+    });
     invalidate();
-  }, [listRect, activeIndex, colWidth, window.width, window.height, syncSceneGeometry, scheduleRemeasure, invalidate]);
+  }, [owners, activeColumnId, listRect, activeIndex, colWidth, window.width, window.height, columnScroll, scene, invalidate]);
 
-  useEffect(() => {
-    measureList();
-  }, [measureList, topPad, selecting, chips.length, window.width, window.height]);
-
-  const clip = useMemo(() => boardListClip(listRect), [listRect]);
-  const hasVisibleCards = columns.some((column) => column.count > 0);
+  const clip = boardListClip(listRect);
   const worldActive = boardSceneActive({
-    focused, hidden: worldHidden, hasCards: hasVisibleCards,
+    focused, hidden: worldHidden, hasCards: !!column?.count,
     listWidth: listRect.width, listHeight: listRect.height,
   });
-  useEffect(() => {
-    if (!worldActive) return;
-    syncSceneGeometry();
-    scheduleRemeasure();
-    invalidate();
-  }, [worldActive, syncSceneGeometry, scheduleRemeasure, invalidate]);
+  useEffect(() => { if (focused) measureList(); }, [focused, measureList, window.width, window.height]);
 
   // ---------------------------------------------------------------- horizontal column paging + tab sync
   const columnsRef = useRef<FlatList<BoardColumnModel>>(null);
@@ -333,11 +219,10 @@ export function KanbanBoard({
     const offset = columnOffsetFor(index, colWidthRef.current);
     columnsRef.current?.scrollToOffset({ offset, animated });
     if (!animated) {
-      horizontalOffsetRef.current = offset;
-      syncSceneGeometry();
+      scene.setGeometry({ horizontalOffset: offset });
       invalidate();
     }
-  }, [invalidate, syncSceneGeometry]);
+  }, [invalidate, scene]);
 
   const goToColumn = useCallback((index: number) => {
     if (index < 0 || index >= columnCountRef.current) return;
@@ -378,7 +263,6 @@ export function KanbanBoard({
   }, []);
   const onColumnsScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = event.nativeEvent.contentOffset.x;
-    horizontalOffsetRef.current = x;
     scene.setGeometry({ horizontalOffset: x });
     invalidate();
     if (programmaticRef.current) return;
@@ -386,7 +270,6 @@ export function KanbanBoard({
   }, [invalidate, scene, updateIndexFromOffset]);
   const onColumnsSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = event.nativeEvent.contentOffset.x;
-    horizontalOffsetRef.current = x;
     scene.setGeometry({ horizontalOffset: x });
     invalidate();
     clearProgrammatic();
@@ -600,6 +483,7 @@ export function KanbanBoard({
       <SectionList
         sections={column.sections.map((section) => ({ ...section, key: section.stage, data: section.cards }))}
         keyExtractor={(card) => card.task.id}
+        CellRendererComponent={renderCell}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled
@@ -632,12 +516,7 @@ export function KanbanBoard({
           </View>
         ) : null}
         renderItem={({ item: card }) => (
-          <View
-            ref={(node) => { registerCardNode(card.task.id, node); }}
-            collapsable={false}
-            onLayout={() => measureCard(card.task.id)}
-            style={{ paddingBottom: 14 }}
-          >
+          <View style={{ paddingBottom: 14 }}>
             <BoardCard
               card={card}
               canWrite={canWrite}
@@ -658,7 +537,7 @@ export function KanbanBoard({
   ), [
     colWidth, colHeight, bottomPad, refreshing, onRefresh, theme, canWrite, selecting,
     selectedIds, staleTaskIds, openTask, openMove, toggleSelect, startDrag, moveDrag, endDrag,
-    onColumnScroll, registerCardNode, measureCard,
+    onColumnScroll, renderCell,
   ]);
 
   return (
@@ -764,7 +643,7 @@ export function KanbanBoard({
         </View>
       </View>
 
-      <View ref={listWrapRef} collapsable={false} onLayout={onListLayout} style={{ flex: 1 }}>
+      <View ref={listWrapRef} collapsable={false} onLayout={measureList} style={{ flex: 1 }}>
         <FlatList
           ref={columnsRef}
           data={columns}
@@ -777,7 +656,7 @@ export function KanbanBoard({
           disableIntervalMomentum
           contentContainerStyle={{ paddingHorizontal: Math.max(0, (window.width - colWidth) / 2), gap: KANBAN_COLUMN_GAP }}
           onScroll={onColumnsScroll}
-          scrollEventThrottle={32}
+          scrollEventThrottle={16}
           onScrollBeginDrag={clearProgrammatic}
           onMomentumScrollEnd={onColumnsSettled}
           onLayout={(event) => {
